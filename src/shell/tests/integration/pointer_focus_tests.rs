@@ -93,7 +93,6 @@ fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTe
         DockWorkspace::new(
             "pointer-dock",
             catalog,
-            1,
             move |area, window, cx| {
                 let group = |name: &str, cx: &App| {
                     DockLayout::tabs().panel_view(panels.get(name).unwrap().panel_view(), cx)
@@ -104,7 +103,6 @@ fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTe
                 area.update(cx, |area, cx| area.set_center(layout, window, cx));
                 WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
             },
-            WorkspaceEnvelope::new("Translation", Default::default()),
             SideBarFrameState::with_defaults(&[], &[], 1200.0),
             FloatingWindowConfig::default(),
             window,

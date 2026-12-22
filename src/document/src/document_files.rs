@@ -16,12 +16,10 @@ use crate::session::{DEFAULT_ASS_SCRIPT, DocumentSession, SubtitleDocument};
 use crate::state::{
     ContentId, DocumentId, PermitId, SaveRefusal, SaveStatus, Selection, WriteOutcome,
 };
-use crate::store::{ACTIVE_LINE_KEY, GENERATOR_URL};
+use crate::store::{ACTIVE_LINE_KEY, GENERATOR_URL, LAYOUT_KEY};
 use crate::write_coordinator::{
     DestinationKey, FilePort, PermitRefusal, WriteCoordinator, WriteResult,
 };
-
-pub const HIKARI_LAYOUT_KEY: &[u8] = b"Layout";
 
 const PROJECT_GARBAGE_ORDER: [&[u8]; 14] = [
     b"Automation Scripts",
@@ -641,7 +639,7 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
         let mut saved = with_active_line(Document::new(snapshot.parts), active_line.as_deref());
         let layout = self.layout_to_save(document, &saved);
         if let Some(ref layout_bytes) = layout {
-            saved.set_hikari_property(HIKARI_LAYOUT_KEY, layout_bytes.clone());
+            saved.set_hikari_property(LAYOUT_KEY, layout_bytes.clone());
         }
         self.apply_project_garbage(document, &destination, &mut saved, active_line.as_deref());
 
@@ -939,9 +937,7 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
             amend_active_line(&mut entry.session, &row);
         }
         if let Some(layout) = pending.layout {
-            entry
-                .session
-                .amend_hikari_property(HIKARI_LAYOUT_KEY, layout);
+            entry.session.amend_hikari_property(LAYOUT_KEY, layout);
         }
         entry.known_bytes = pending.bytes;
         if pending.save_as {

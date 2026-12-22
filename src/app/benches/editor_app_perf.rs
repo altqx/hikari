@@ -139,11 +139,9 @@ fn bench_app_editor_keystroke_50k() -> BenchmarkResult {
 
             let catalog_for_init = catalog.clone();
             let sidebars = SideBarFrameState::with_defaults(&[], &[], 1200.0);
-            let translation_preset = WorkspaceEnvelope::new("translation", Default::default());
             DockWorkspace::new(
                 "hikari-bench-dock",
                 catalog,
-                1,
                 move |dock_area, window, cx| {
                     let editor_view = catalog_for_init
                         .get(EDITOR_PANEL_NAME)
@@ -164,7 +162,6 @@ fn bench_app_editor_keystroke_50k() -> BenchmarkResult {
                     });
                     WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
                 },
-                translation_preset,
                 sidebars,
                 FloatingWindowConfig::default(),
                 window,

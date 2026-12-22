@@ -3824,6 +3824,7 @@ dependencies = [
  "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
+ "hikari-base64",
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",

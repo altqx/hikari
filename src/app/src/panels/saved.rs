@@ -19,6 +19,7 @@ const UNREADABLE_SUFFIX: &str = ".unrestored";
 const SAVED_LAYOUTS_SCHEMA: i64 = 1;
 const MAX_NAME_LENGTH: usize = 64;
 pub(crate) const MAX_LAYOUT_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const QT_LAYOUT_SCHEMA: i64 = 1;
 const QT_HORIZONTAL: i64 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,8 +92,13 @@ pub(crate) enum Arrangement {
     Envelope(String),
     Qt {
         preset: String,
+        locked: bool,
         tree: QtNode,
         floats: Vec<QtFloat>,
+    },
+    Preset {
+        preset: String,
+        locked: bool,
     },
 }
 
@@ -100,7 +106,7 @@ impl Arrangement {
     pub(crate) fn preset(&self) -> Option<String> {
         let preset = match self {
             Self::Envelope(raw) => serde_json::from_str::<WorkspaceEnvelope>(raw).ok()?.preset,
-            Self::Qt { preset, .. } => preset.clone(),
+            Self::Qt { preset, .. } | Self::Preset { preset, .. } => preset.clone(),
         };
         PRESETS.contains(&preset.as_str()).then_some(preset)
     }
@@ -111,7 +117,16 @@ pub(crate) fn parse_arrangement(value: &Value) -> Option<Arrangement> {
         let envelope: WorkspaceEnvelope = serde_json::from_value(value.clone()).ok()?;
         return envelope.to_json().ok().map(Arrangement::Envelope);
     }
-    let payload = value.get("payload")?;
+    let locked = value.get("locked").and_then(Value::as_bool) == Some(true);
+    let Some(payload) = value.get("payload") else {
+        let preset = value.get("preset").and_then(Value::as_str)?;
+        let readable = value.get("schema").and_then(Value::as_i64) == Some(QT_LAYOUT_SCHEMA)
+            && PRESETS.contains(&preset);
+        return readable.then(|| Arrangement::Preset {
+            preset: preset.to_owned(),
+            locked,
+        });
+    };
     let main = payload.get("mainWindows")?.as_array()?.first()?;
     let tree = qt_splitter(main)?;
     let floats = payload
@@ -134,6 +149,7 @@ pub(crate) fn parse_arrangement(value: &Value) -> Option<Arrangement> {
         .to_owned();
     Some(Arrangement::Qt {
         preset,
+        locked,
         tree,
         floats,
     })
@@ -277,6 +293,11 @@ pub(crate) enum LayoutNotice {
     PanelLayoutNotWritten {
         path: PathBuf,
     },
+    TabNotRestored {
+        title: Option<String>,
+        problem: &'static str,
+        kept: Option<PathBuf>,
+    },
     SavedKept {
         problem: String,
         kept: PathBuf,
@@ -306,6 +327,26 @@ impl LayoutNotice {
             Self::PanelLayoutLocked { path } => about("workspace-the-saved-panel-layout-at", path),
             Self::PanelLayoutNotWritten { path } => {
                 about("workspace-the-panel-layout-could-not", path)
+            }
+            Self::TabNotRestored {
+                title,
+                problem,
+                kept,
+            } => {
+                let problem = i18n.get(problem).into_owned();
+                let mut text = match title {
+                    Some(title) => with_args(
+                        i18n,
+                        "workspace-the-panel-layout-of-was",
+                        &[title.clone(), problem],
+                    ),
+                    None => with_arg(i18n, "workspace-the-panel-layout-of-this", problem),
+                };
+                if let Some(kept) = kept {
+                    text.push(' ');
+                    text.push_str(&about("workspace-the-layout-is-kept-at", kept));
+                }
+                text
             }
             Self::SavedKept { problem, kept } => with_args(
                 i18n,
@@ -815,7 +856,7 @@ pub(crate) fn preset_label_key(preset: &str) -> &'static str {
     }
 }
 
-fn with_arg(i18n: &I18n, id: &str, arg1: String) -> String {
+pub(super) fn with_arg(i18n: &I18n, id: &str, arg1: String) -> String {
     with_args(i18n, id, &[arg1])
 }
 
@@ -828,10 +869,10 @@ fn with_args(i18n: &I18n, id: &str, values: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    const QT_LAYOUTS: &str = r#"{
+    pub(in crate::panels) const QT_LAYOUTS: &str = r#"{
       "schema": 1,
       "layouts": [
         {"name": "Wide grid", "arrangement": {
@@ -893,6 +934,7 @@ mod tests {
             preset,
             tree,
             floats,
+            ..
         }) = saved.arrangement("wide GRID")
         else {
             panic!("the Qt record converts");

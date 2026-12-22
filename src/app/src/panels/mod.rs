@@ -9,6 +9,7 @@ mod notices;
 mod saved;
 mod side_bars;
 mod status;
+pub(crate) mod tab_layouts;
 mod view_menu;
 
 pub(crate) use guide::focused_guide_page;
@@ -219,7 +220,7 @@ fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32) -
 
 #[derive(Default)]
 struct LayoutRead {
-    arrangement: Option<(Arrangement, Option<String>)>,
+    arrangement: Option<(Arrangement, serde_json::Value)>,
     notices: Vec<LayoutNotice>,
     locked: bool,
 }
@@ -238,12 +239,10 @@ fn read_layout(folder: Option<&Path>) -> LayoutRead {
             return read;
         }
     };
-    let value = (raw.len() <= saved::MAX_LAYOUT_BYTES)
+    read.arrangement = (raw.len() <= saved::MAX_LAYOUT_BYTES)
         .then(|| serde_json::from_slice::<serde_json::Value>(&raw).ok())
-        .flatten();
-    read.arrangement = value
-        .as_ref()
-        .and_then(|value| Some((saved::parse_arrangement(value)?, arrangement_name(value))));
+        .flatten()
+        .and_then(|value| Some((saved::parse_arrangement(&value)?, value)));
     if read.arrangement.is_none() {
         let notice = set_aside_layout(&path, "workspace-its-format-is-not-known");
         read.locked = matches!(notice, LayoutNotice::PanelLayoutLocked { .. });
@@ -291,9 +290,10 @@ fn startup_restore_rejected(cx: &mut App) {
         &folder.join(LAYOUT_FILE),
         "workspace-the-docking-engine-could-not",
     );
-    if matches!(notice, LayoutNotice::PanelLayoutLocked { .. }) {
-        cx.global_mut::<Panels>().layout_locked = true;
-    }
+    let panels = cx.global_mut::<Panels>();
+    panels.layout_locked |= matches!(notice, LayoutNotice::PanelLayoutLocked { .. });
+    panels.preset = PRESET_EDITING.to_owned();
+    panels.saved_layout = None;
     add_panel_notice(notice, cx);
 }
 
@@ -370,7 +370,6 @@ pub(crate) fn build_dock(
         DockWorkspace::new(
             "hikari-main-dock",
             catalog.clone(),
-            1,
             move |dock_area, window, cx| {
                 let panel = |name: &str| catalog_for_init.get(name).map(|e| e.panel_view());
                 if let Some(tree) = preset_layout(PRESET_EDITING, area, &panel, cx) {
@@ -378,7 +377,6 @@ pub(crate) fn build_dock(
                 }
                 WorkspaceEnvelope::new(PRESET_EDITING, dock_area.read(cx).dump(cx))
             },
-            WorkspaceEnvelope::new(layout::PRESET_TRANSLATION, Default::default()),
             sidebars,
             FloatingWindowConfig {
                 labels,
@@ -429,7 +427,7 @@ pub(crate) fn build_dock(
         preset: preset.clone(),
         saved_layout: saved
             .as_ref()
-            .and_then(|(_, name)| name.clone())
+            .and_then(|(_, value)| arrangement_name(value))
             .filter(|name| saved_layouts.named(name).is_some()),
         saved: saved_layouts,
         panel_notices,
@@ -440,26 +438,15 @@ pub(crate) fn build_dock(
         pending_save: None,
     });
 
-    match saved {
-        Some((Arrangement::Envelope(raw), _)) => {
-            let restore = dock.update(cx, |dock, cx| {
-                dock.restore_layout_json(&raw, true, None, window, cx)
-            });
-            cx.spawn(async move |cx| {
-                if let Ok(RestoreOutcome::Rejected { .. }) = restore.await {
-                    cx.update(startup_restore_rejected);
-                }
-                cx.update(crate::reference_wiring::follow_layout);
-            })
-            .detach();
-        }
-        Some((Arrangement::Qt { tree, floats, .. }, _)) => {
-            install_qt_tree(&dock, &tree, window, cx);
-            install_qt_floats(&dock, &tree, &floats, window, cx);
-        }
-        None if preset != PRESET_EDITING => apply_preset(&preset, window, cx),
-        None => {}
-    }
+    let restoring = saved.map(|(arrangement, value)| {
+        let restored = install_arrangement(arrangement, window, cx);
+        let told = cx.spawn(async move |cx| {
+            if !restored.await {
+                cx.update(startup_restore_rejected);
+            }
+        });
+        (value, told)
+    });
 
     PanelHost::install(window.window_handle(), run_panel_action, cx);
     commands::register(cx);
@@ -473,6 +460,7 @@ pub(crate) fn build_dock(
     install_pointer_focus(&dock, ids::shortcut_scope, cx);
     status::install(cx);
     subscribe(&dock, context_menu, cx);
+    tab_layouts::install(&dock, restoring, window, cx);
     api::install(&dock, cx);
     crate::reference_wiring::follow_layout(cx);
     dock
@@ -1006,12 +994,13 @@ fn install_qt_floats(
     floats: &[QtFloat],
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Vec<Task<Result<AnyWindowHandle, DockError>>> {
     let host = dock.read(cx).floating_host().clone();
     host.update(cx, |host, cx| host.close_all_without_docking(cx));
     let catalog = dock.read(cx).catalog().clone();
     let i18n = cx.global::<Panels>().i18n.clone();
     let sidebars = dock.read(cx).sidebars().clone();
+    let mut opening = Vec::new();
     let mut taken: Vec<String> = main.panels().into_iter().map(str::to_owned).collect();
     for (index, float) in floats.iter().enumerate() {
         let names: Vec<String> = float
@@ -1048,11 +1037,23 @@ fn install_qt_floats(
             .bounds
             .map(SavedWindowBounds::from_gpui)
             .unwrap_or_else(|| SavedWindowBounds::default_floating(index));
-        FloatingHost::open_floating_layout(host.clone(), layout, panels, bounds, cx).detach();
+        opening.push(FloatingHost::open_floating_layout(
+            host.clone(),
+            layout,
+            panels,
+            bounds,
+            cx,
+        ));
     }
+    opening
 }
 
-fn install_qt_tree(dock: &Entity<DockWorkspace>, tree: &QtNode, window: &mut Window, cx: &mut App) {
+fn install_qt_tree(
+    dock: &Entity<DockWorkspace>,
+    tree: &QtNode,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
     let catalog = dock.read(cx).catalog().clone();
     let i18n = cx.global::<Panels>().i18n.clone();
     let sidebars = dock.read(cx).sidebars().clone();
@@ -1070,14 +1071,18 @@ fn install_qt_tree(dock: &Entity<DockWorkspace>, tree: &QtNode, window: &mut Win
             .then(|| catalog.get(name).map(|e| e.panel_view()))
             .flatten()
     };
-    if let Some(layout) = tree.to_layout(&panel, cx) {
-        set_center(dock, layout, window, cx);
-    }
+    let Some(layout) = tree.to_layout(&panel, cx) else {
+        return false;
+    };
+    set_center(dock, layout, window, cx);
+    true
 }
 
-fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut App) {
+/// Shows `arrangement`. The task ends when its floating windows are open; `false` when it could
+/// not be shown.
+fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut App) -> Task<bool> {
     let Some(dock) = dock(cx) else {
-        return;
+        return Task::ready(false);
     };
     if let Some(preset) = arrangement.preset() {
         cx.global_mut::<Panels>().preset = preset;
@@ -1090,18 +1095,54 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
     }
     match arrangement {
         Arrangement::Envelope(raw) => {
-            let restore = dock.update(cx, |dock, cx| {
+            let restored = dock.update(cx, |dock, cx| {
                 dock.restore_layout_json(&raw, false, None, window, cx)
             });
-            follow_restored_layout(restore, cx);
+            cx.spawn(async move |cx| {
+                let restored = restored.await;
+                cx.update(arrangement_shown);
+                matches!(restored, Ok(RestoreOutcome::Restored(_)))
+            })
         }
-        Arrangement::Qt { tree, floats, .. } => {
-            install_qt_tree(&dock, &tree, window, cx);
-            install_qt_floats(&dock, &tree, &floats, window, cx);
-            crate::reference_wiring::follow_layout(cx);
+        Arrangement::Qt {
+            locked,
+            tree,
+            floats,
+            ..
+        } => {
+            if !install_qt_tree(&dock, &tree, window, cx) {
+                return Task::ready(false);
+            }
+            let opening = install_qt_floats(&dock, &tree, &floats, window, cx);
+            lock(&dock, locked && floats.is_empty(), window, cx);
+            arrangement_shown(cx);
+            cx.spawn(async move |_| {
+                for window in opening {
+                    let _ = window.await;
+                }
+                true
+            })
+        }
+        Arrangement::Preset { preset, locked } => {
+            let host = dock.read(cx).floating_host().clone();
+            host.update(cx, |host, cx| host.close_all_without_docking(cx));
+            install_tree(&dock, &preset, window, cx);
+            lock(&dock, locked, window, cx);
+            arrangement_shown(cx);
+            Task::ready(true)
         }
     }
+}
+
+fn arrangement_shown(cx: &mut App) {
+    crate::reference_wiring::follow_layout(cx);
     arrangement_swapped(cx);
+}
+
+fn lock(dock: &Entity<DockWorkspace>, locked: bool, window: &mut Window, cx: &mut App) {
+    dock.update(cx, |dock, cx| {
+        let _ = dock.set_locked(locked, window, cx);
+    });
 }
 
 pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
@@ -1249,7 +1290,7 @@ pub(crate) fn restore_backup(window: &mut Window, cx: &mut App) {
     panels.saved_layout =
         arrangement_name(&value).and_then(|name| panels.saved.named(&name).map(str::to_owned));
     panels.panel_notices.clear();
-    install_arrangement(arrangement, window, cx);
+    install_arrangement(arrangement, window, cx).detach();
     schedule_save(cx);
 }
 
@@ -1308,7 +1349,7 @@ pub(crate) fn apply_saved_layout(name: &str, window: &mut Window, cx: &mut App) 
         return false;
     };
     let name = name.to_owned();
-    install_arrangement(arrangement, window, cx);
+    install_arrangement(arrangement, window, cx).detach();
     cx.global_mut::<Panels>().saved_layout = Some(name);
     schedule_save(cx);
     true
@@ -1369,9 +1410,7 @@ pub(crate) fn transfer_saved_layout(
 
 pub(crate) fn set_locked(locked: bool, window: &mut Window, cx: &mut App) {
     if let Some(dock) = dock(cx) {
-        dock.update(cx, |dock, cx| {
-            let _ = dock.set_locked(locked, window, cx);
-        });
+        lock(&dock, locked, window, cx);
         schedule_save(cx);
     }
 }
@@ -1974,6 +2013,19 @@ fn schedule_save(cx: &mut App) {
     cx.global_mut::<Panels>().pending_save = Some(task);
 }
 
+fn shown_envelope(cx: &mut App) -> Option<WorkspaceEnvelope> {
+    let panels = cx.try_global::<Panels>()?;
+    let dock = panels.dock.upgrade()?;
+    let (preset, saved_layout) = (panels.preset.clone(), panels.saved_layout.clone());
+    let mut envelope = match &panels.before_node_effects {
+        Some((json, _)) => serde_json::from_str(json).ok()?,
+        None => DockWorkspace::capture_envelope(&dock, cx),
+    };
+    envelope.preset = preset;
+    envelope.saved_layout = saved_layout;
+    Some(envelope)
+}
+
 fn save_now(cx: &mut App) {
     let Some(panels) = cx.try_global::<Panels>() else {
         return;
@@ -1984,23 +2036,13 @@ fn save_now(cx: &mut App) {
     let Some(dock) = panels.dock.upgrade() else {
         return;
     };
-    let preset = panels.preset.clone();
-    let saved_layout = panels.saved_layout.clone();
     let layout_locked = panels.layout_locked;
-    let before = panels.before_node_effects.clone();
-    let sidebars = before
+    let sidebars = panels
+        .before_node_effects
         .as_ref()
-        .map(|(_, s)| s.clone())
+        .map(|(_, sidebars)| sidebars.clone())
         .unwrap_or_else(|| dock.read(cx).sidebars().clone());
-    let layout_json = match before {
-        Some((json, _)) => Some(json),
-        None => {
-            let mut envelope = DockWorkspace::capture_envelope(&dock, cx);
-            envelope.preset = preset;
-            envelope.saved_layout = saved_layout;
-            envelope.to_json().ok()
-        }
-    };
+    let layout_json = shown_envelope(cx).and_then(|envelope| envelope.to_json().ok());
     let layout_json = layout_json.filter(|_| !layout_locked);
     if let Some(json) = layout_json {
         let path = folder.join(LAYOUT_FILE);
@@ -2025,10 +2067,11 @@ fn save_now(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use hikari_ass::load_ass;
-    use hikari_document::Document;
+    use hikari_document::{Document, SubtitleDocument};
     use hikari_plugins_ui::PluginRuntimeGlobal;
-    use hikari_shell::dialog_host_for;
+    use hikari_shell::{WorkspaceHandle, dialog_host_for};
     use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
+    use serde_json::json;
 
     use super::*;
     use crate::{ShellWindow, build_service_registry, install_standard_globals};
@@ -2055,6 +2098,118 @@ mod tests {
                 cx.new(|cx| ShellWindow::new(window, cx))
             })
             .await
+    }
+
+    #[test]
+    fn each_tab_keeps_its_layout_and_an_unusable_one_is_kept_in_a_file() {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-tab-layouts-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let user_folder = folder.clone();
+        run_headless_no_gpu(|session| async move {
+            let main = open_shell(&session).await?;
+            let settle = || async {
+                for _ in 0..50 {
+                    session.update(|cx| cx.spawn(async |_| {})).await;
+                }
+            };
+            let open = |document: SubtitleDocument| {
+                session.update(|cx| {
+                    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                    workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx))
+                })
+            };
+            let state = |id| {
+                session.update(|cx| {
+                    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+                    let session = workspace.session(id, cx).expect("an open document");
+                    (session.is_dirty(), session.revision())
+                })
+            };
+            let show = |id| {
+                session.update(|cx| {
+                    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                    workspace.update(cx, |ws, cx| ws.set_active(id, cx))
+                })
+            };
+            let choose = |preset: &'static str| {
+                session.update_window(main, |_, window, cx| apply_preset(preset, window, cx))
+            };
+            let preset = || session.update(|cx| current_preset(cx).expect("a preset"));
+            let plain = || Document::new(load_ass(b"[Script Info]\n").document);
+
+            let first = session.update(|cx| {
+                cx.global_mut::<Panels>().folder = Some(user_folder.clone());
+                let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+                workspace.active_document().expect("the first document")
+            });
+            settle().await;
+            choose("Timing")?;
+            let second = open(plain());
+            settle().await;
+            assert_eq!(preset(), "Timing", "a new tab starts with what is shown");
+            choose("Typesetting")?;
+            let translated = open(Document::new(
+                load_ass(b"[Script Info]\nTLMode: Yes\n").document,
+            ));
+            settle().await;
+            assert_eq!(preset(), "Translation");
+
+            let before = [first, second, translated].map(state);
+            for (id, expected) in [
+                (first, "Timing"),
+                (second, "Typesetting"),
+                (translated, "Translation"),
+                (first, "Timing"),
+            ] {
+                show(id);
+                settle().await;
+                assert_eq!(preset(), expected);
+            }
+            session.draw_window(main)?;
+            let audio =
+                session.update(|cx| dock(cx).unwrap().read(cx).is_panel_shown(ids::AUDIO, cx));
+            assert!(audio, "Timing shows Audio");
+
+            let written = session.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |settings, cx| {
+                    let id = hikari_settings::ids::SUBTITLES_LAYOUT_IN_FILE;
+                    settings.set(id, true, cx).unwrap();
+                });
+                tab_layouts::layout_for_file(first, cx).expect("a layout to write")
+            });
+            show(translated);
+            settle().await;
+            let mut with_layout = plain();
+            with_layout.set_hikari_property(hikari_document::LAYOUT_KEY, written);
+            let from_file = open(with_layout);
+            let opened = state(from_file);
+            settle().await;
+            assert_eq!(preset(), "Timing", "the file's layout wins over a copy");
+            assert_eq!(state(from_file), opened);
+            assert_eq!([first, second, translated].map(state), before);
+
+            let unusable = [json!({ "dock": 1 }), json!({ "dock": 2 })];
+            show(second);
+            for value in &unusable {
+                session.update(|cx| {
+                    tab_layouts::set_tab_layout(second, value, Some("b.ass"), cx);
+                });
+            }
+            settle().await;
+            assert_eq!(preset(), "Editing");
+            for (name, value) in ["", ".2"].iter().zip(&unusable) {
+                let kept = user_folder.join(format!("layout.json.tab.unrestored{name}"));
+                assert_eq!(fs::read_to_string(kept)?, value.to_string());
+            }
+            show(first);
+            settle().await;
+            assert_eq!(preset(), "Timing");
+            Ok(())
+        })
+        .expect("tabs switch layouts in a headless window");
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]

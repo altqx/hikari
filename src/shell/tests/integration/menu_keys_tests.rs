@@ -141,9 +141,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             DockWorkspace::new(
                 "menu-keys-dock",
                 PanelCatalog::new(),
-                1,
                 |area, _, cx| WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx)),
-                WorkspaceEnvelope::new("Translation", Default::default()),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,

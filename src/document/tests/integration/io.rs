@@ -204,7 +204,7 @@ fn document_store_save_save_as_external_change_and_edits_during_write() {
     let saved_bytes = fs::read(&path_a).unwrap();
     let saved_text = String::from_utf8_lossy(&saved_bytes);
     assert!(saved_text.contains("Active Line: 1"));
-    assert!(saved_text.contains("layout=v1-layout"));
+    assert!(saved_text.contains("Layout=v1-layout"));
     assert!(saved_text.contains("HikariSub v0.1.0-beta.7"));
 
     fs::write(&path_a, generate_ass(1)).unwrap();

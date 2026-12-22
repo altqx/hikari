@@ -15,7 +15,6 @@ pub mod place;
 mod pointer;
 pub mod separator;
 pub mod sidebars;
-pub mod tabs;
 mod tooltip;
 pub mod workspace;
 
@@ -83,7 +82,6 @@ pub use sidebars::{
     SideBarFrameState, SideBarSlot, SideBarStripIconLayout, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
 };
-pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
 pub use tooltip::set_dock_tooltip;
 pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent};
 

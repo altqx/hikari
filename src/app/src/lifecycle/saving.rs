@@ -140,7 +140,7 @@ fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     false
 }
 
-pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
+pub(crate) fn tab_title(id: DocumentId, cx: &App) -> String {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).name(id))
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())

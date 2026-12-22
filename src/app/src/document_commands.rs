@@ -221,8 +221,9 @@ pub(crate) fn try_save_document(
         crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
     }
     crate::lifecycle::before_save(id, cx);
+    let layout = crate::panels::tab_layouts::layout_for_file(id, cx);
     let plan = ws
-        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
+        .update(cx, |w, cx| w.prepare_save(id, save_as, layout, cx))
         .map_err(|err| {
             SaveFailure::Refused(CommandError::Execution(format!(
                 "cannot save document: {err:?}"

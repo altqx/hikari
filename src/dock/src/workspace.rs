@@ -42,7 +42,6 @@ use crate::sidebars::{
     SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
 };
-use crate::tabs::{TabLayoutController, TabSwitchOutcome};
 
 /// Lets the window system move its windows first when a screen changes.
 const SCREENS_SETTLE: Duration = Duration::from_millis(250);
@@ -83,14 +82,15 @@ pub type PanelBuilder = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<DockPan
 pub type DockAtFirstPlace = fn(&Entity<DockWorkspace>, &DockPanelEntry, &mut Window, &mut App);
 
 /// High-level per-window docking coordinator combining [`DockArea`], [`FloatingHost`],
-/// [`TabLayoutController`] (ADR 0020), [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
+/// [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
 pub struct DockWorkspace {
     dock_area: Entity<DockArea>,
     skin: Rc<DockSkin>,
     a11y: Rc<DockA11yShared>,
     catalog: PanelCatalog,
     floating_host: Entity<FloatingHost>,
-    tabs: TabLayoutController,
+    preset: String,
+    saved_layout: Option<String>,
     sidebars: SideBarFrameState,
     sidebars_loaded: bool,
     pending_show_before_load: Vec<String>,
@@ -133,9 +133,7 @@ impl DockWorkspace {
     pub fn new(
         id: impl Into<SharedString>,
         catalog: PanelCatalog,
-        initial_tab_id: u64,
         build_initial: impl FnOnce(&Entity<DockArea>, &mut Window, &mut App) -> WorkspaceEnvelope,
-        translation_preset: WorkspaceEnvelope,
         sidebars: SideBarFrameState,
         config: FloatingWindowConfig,
         window: &mut Window,
@@ -156,7 +154,6 @@ impl DockWorkspace {
         let initial = build_initial(&dock_area, window, cx);
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
-        let tabs = TabLayoutController::new(initial_tab_id, initial.clone(), translation_preset);
         let weak = cx.entity().downgrade();
         let requester: MenuRequester = Rc::new(
             move |name: String,
@@ -260,7 +257,8 @@ impl DockWorkspace {
             a11y,
             catalog,
             floating_host,
-            tabs,
+            preset: initial.preset.clone(),
+            saved_layout: initial.saved_layout.clone(),
             sidebars,
             sidebars_loaded: true,
             pending_show_before_load: Vec::new(),
@@ -385,14 +383,6 @@ impl DockWorkspace {
 
     pub fn floating_host(&self) -> &Entity<FloatingHost> {
         &self.floating_host
-    }
-
-    pub fn tabs(&self) -> &TabLayoutController {
-        &self.tabs
-    }
-
-    pub fn tabs_mut(&mut self) -> &mut TabLayoutController {
-        &mut self.tabs
     }
 
     pub fn sidebars(&self) -> &SideBarFrameState {
@@ -633,10 +623,9 @@ impl DockWorkspace {
     pub fn capture_envelope(ws: &Entity<Self>, cx: &mut App) -> WorkspaceEnvelope {
         let (preset, saved_layout, dock_area, floating_host, places, closed_floating) = {
             let state = ws.read(cx);
-            let active = &state.tabs.active_tab().arrangement;
             (
-                active.preset.clone(),
-                active.saved_layout.clone(),
+                state.preset.clone(),
+                state.saved_layout.clone(),
                 state.dock_area.clone(),
                 state.floating_host.clone(),
                 state.places.clone(),
@@ -699,9 +688,10 @@ impl DockWorkspace {
             return Task::ready(Err(DockError::Engine(err.to_string())));
         }
 
-        self.places = target.places.clone();
-        self.closed_floating = target.closed_floating.clone();
-        self.tabs.set_active_arrangement(target.clone());
+        self.places.clone_from(&target.places);
+        self.closed_floating.clone_from(&target.closed_floating);
+        self.preset.clone_from(&target.preset);
+        self.saved_layout.clone_from(&target.saved_layout);
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
         for panel in floating.iter().flat_map(|window| &window.panels) {
@@ -884,25 +874,6 @@ impl DockWorkspace {
         host.update(cx, |host, cx| {
             host.dock_back_in_window(panel_name, window, cx)
         })
-    }
-
-    pub fn switch_tab(
-        &mut self,
-        target_index: usize,
-        available: Option<Bounds<Pixels>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<TabSwitchOutcome, DockError>> {
-        let task = self.tabs.switch_to(
-            target_index,
-            window,
-            self.dock_area.clone(),
-            self.floating_host.clone(),
-            available,
-            cx,
-        );
-        cx.notify();
-        task
     }
 
     pub fn move_panel_to_sidebar(
@@ -1641,9 +1612,13 @@ impl DockWorkspace {
     }
 
     fn focus_a_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.focused(cx).is_some() {
-            return;
+        if window.focused(cx).is_none() {
+            self.focus_main_panel(window, cx);
         }
+    }
+
+    /// Focuses the Grid, or the first panel shown when the layout has none.
+    pub fn focus_main_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.f6_panel_cycle(cx);
         let target = shown
             .iter()
@@ -2569,7 +2544,6 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |a, cx| {
                         a.add_panel_view(
@@ -2589,10 +2563,6 @@ mod tests {
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new(
-                    "Translation",
-                    gpui_component::dock::DockAreaState::default(),
-                ),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,
@@ -2700,7 +2670,6 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |a, cx| {
                         let view = |name| panels.get(name).unwrap().panel_view();
@@ -2715,7 +2684,6 @@ mod tests {
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&["Styles", "Search"], &[], 2400.0),
                 FloatingWindowConfig::default(),
                 window,
@@ -2824,7 +2792,6 @@ mod tests {
             let mut ws = DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |area, cx| {
                         let tabs = crate::DockLayout::tabs().panel_view(editor, cx);
@@ -2832,7 +2799,6 @@ mod tests {
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,
@@ -2912,7 +2878,6 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |a, cx| {
                         let mut split = crate::DockLayout::v_split();
@@ -2927,7 +2892,6 @@ mod tests {
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,
@@ -3014,12 +2978,10 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |area, cx| arrange(area, &panels, window, cx));
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&[], &[], 2400.0),
                 FloatingWindowConfig::default(),
                 window,
