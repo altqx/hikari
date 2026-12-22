@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use hikari_os_hooks::{
     HANDOFF_ACK, HANDOFF_MAGIC, RawServerListener, SingleInstance, SingleInstanceLocation,
     SingleInstanceRequest, SingleInstanceRole, WindowRequest, connect_raw_client, encode_commit,
-    encode_options_request, encode_request, launch_files,
+    encode_options_request, encode_request, launch_files, save_handed_on, take_handed_on,
 };
 
 const HELPER_BIN: &str = env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper");
@@ -294,6 +294,37 @@ fn an_app_that_does_not_answer_in_time_cannot_open_the_files_later() {
         .expect("write commit");
     assert!(wait_disconnected(&mut client, Duration::from_secs(30)));
     assert!(holder.drain_requests().is_empty());
+}
+
+#[test]
+fn a_saved_list_has_one_taker_and_outlives_a_start_that_died() {
+    let dir = TempDir::new("kept");
+    let path = dir.join("HandedOn-test.json");
+    let take = || take_handed_on(&path, 3600);
+    let names = |list: &[&str]| list.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+
+    assert!(save_handed_on(&path, &names(&["a.ass"])));
+    let first = take();
+    assert_eq!(first.to_open.files(), names(&["a.ass"]));
+    assert!(take().to_open.files().is_empty());
+    assert!(save_handed_on(&path, &names(&["b.ass"])));
+    drop(first);
+    let second = take();
+    assert_eq!(second.to_open.files(), names(&["a.ass", "b.ass"]));
+    second.to_open.finish();
+    assert!(take().to_open.files().is_empty());
+
+    assert!(save_handed_on(&path, &names(&["crashes.ass"])));
+    for _ in 0..2 {
+        assert_eq!(take().to_open.files(), names(&["crashes.ass"]));
+    }
+    for _ in 0..2 {
+        let taken = take();
+        assert!(taken.to_open.files().is_empty());
+        assert_eq!(taken.given_up.files(), names(&["crashes.ass"]));
+    }
+    take().given_up.finish();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 #[test]

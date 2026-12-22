@@ -25,6 +25,8 @@ const VERSION_OPTIONS: u32 = 3;
 const MAX_PAYLOAD_BYTES: usize = 1 << 20;
 const COMMIT_SIZE: usize = 5;
 const HANDED_ON_MAX_BYTES: u64 = 1 << 20;
+/// How many starts may try to open one saved list.
+pub const HANDED_ON_MAX_TRIES: u32 = 2;
 
 /// Window routing preference forwarded alongside launch files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,10 +277,7 @@ fn now_epoch_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn read_handed_on(path: &Path, max_age_secs: i64) -> Vec<String> {
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
+fn read_handed_on(file: &File, max_age_secs: i64) -> Vec<String> {
     let mut buf = Vec::new();
     if file
         .take(HANDED_ON_MAX_BYTES + 1)
@@ -306,7 +305,9 @@ pub fn save_handed_on(path: &Path, files: &[String]) -> bool {
 
 /// Persists `files` into `path` using an explicit Unix timestamp (seconds).
 pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool {
-    let mut kept = read_handed_on(path, i64::MAX);
+    let mut kept = File::open(path)
+        .map(|file| read_handed_on(&file, i64::MAX))
+        .unwrap_or_default();
     for file in files {
         if !kept.contains(file) {
             kept.push(file.clone());
@@ -354,19 +355,100 @@ pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool 
     true
 }
 
-/// Atomically claims and removes the handed-on queue at `path`, dropping entries older than `max_age_secs`.
-pub fn take_handed_on(path: &Path, max_age_secs: i64) -> Vec<String> {
-    if !path.exists() {
-        return Vec::new();
+/// Files with the locked lists they came from. The lists stay on disk until [`Self::finish`];
+/// if this start dies first, a later one takes them again.
+#[derive(Debug, Default)]
+pub struct KeptFiles {
+    files: Vec<String>,
+    lists: Vec<(PathBuf, File)>,
+}
+
+impl KeptFiles {
+    pub fn files(&self) -> &[String] {
+        &self.files
     }
-    let taken = PathBuf::from(format!("{}.{}", path.display(), std::process::id()));
-    let _ = fs::remove_file(&taken);
-    if fs::rename(path, &taken).is_err() {
-        return Vec::new();
+
+    /// Removes the lists, once nothing needs their files any more.
+    pub fn finish(self) {
+        for (path, _lock) in &self.lists {
+            let _ = fs::remove_file(path);
+        }
     }
-    let files = read_handed_on(&taken, max_age_secs);
-    let _ = fs::remove_file(&taken);
-    files
+
+    fn add(&mut self, files: Vec<String>, list: (PathBuf, File)) {
+        for file in files {
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        self.lists.push(list);
+    }
+}
+
+/// Files earlier starts left behind.
+#[derive(Debug, Default)]
+pub struct HandedOn {
+    /// To finish once the files are open, passed on or saved again.
+    pub to_open: KeptFiles,
+    /// Files that [`HANDED_ON_MAX_TRIES`] starts died with. To finish once the user has been told.
+    pub given_up: KeptFiles,
+}
+
+/// Claims the list at `path` and those of starts that died with one, dropping lists older than `max_age_secs`.
+pub fn take_handed_on(path: &Path, max_age_secs: i64) -> HandedOn {
+    let mut taken = HandedOn::default();
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return taken;
+    };
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_nanos());
+    let claimed = |tries: u32, id: &str| folder.join(format!("{name}.{tries}.{id}"));
+    let _ = fs::rename(
+        path,
+        claimed(0, &format!("{id:032x}-{}", std::process::id())),
+    );
+
+    let Ok(entries) = fs::read_dir(folder) else {
+        return taken;
+    };
+    let mut lists: Vec<(String, u32)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.file_name();
+            let (tries, id) = entry
+                .to_str()?
+                .strip_prefix(name)?
+                .strip_prefix('.')?
+                .split_once('.')?;
+            Some((id.to_owned(), tries.parse().ok()?))
+        })
+        .collect();
+    lists.sort();
+    for (id, tries) in lists {
+        let found = claimed(tries, &id);
+        let Ok(lock) = File::open(&found) else {
+            continue;
+        };
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let own = claimed(tries + 1, &id);
+        // MUST KILL: only this rename proves the list is ours; another start may have finished it before we got the lock
+        if fs::rename(&found, &own).is_err() {
+            continue;
+        }
+        let files = read_handed_on(&lock, max_age_secs);
+        if files.is_empty() {
+            let _ = fs::remove_file(&own);
+        } else if tries < HANDED_ON_MAX_TRIES {
+            taken.to_open.add(files, (own, lock));
+        } else {
+            taken.given_up.add(files, (own, lock));
+        }
+    }
+    taken
 }
 
 fn write_str(buf: &mut Vec<u8>, s: &str) {
