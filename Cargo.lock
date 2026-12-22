@@ -3820,6 +3820,7 @@ dependencies = [
  "hikari-document",
  "hikari-editor",
  "hikari-editor-core",
+ "hikari-export",
  "hikari-ffms2",
  "hikari-font-sys",
  "hikari-fonts-ui",
