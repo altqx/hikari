@@ -167,8 +167,10 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
 pub fn tab_menu_items(
     tab: Option<DocumentId>,
     first_visible: Option<DocumentId>,
-    cx: &App,
+    cx: &mut App,
 ) -> Vec<MenuItem> {
+    let comparison = tab.map(|id| crate::comparison::comparison_submenu(id, cx));
+    let cx = &*cx;
     let (open_docs, dirty, destination, switch_rows) = cx
         .try_global::<WorkspaceHandle>()
         .map(|handle| {
@@ -257,6 +259,7 @@ pub fn tab_menu_items(
             row(COPY_PATH_CMD, "tabs-copy-path", "copy-path").args(json!({ "path": &path })),
         )));
     }
+    items.extend(comparison);
     items.extend([
         switch_to,
         MenuItem::Separator,
