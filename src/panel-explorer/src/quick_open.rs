@@ -1304,7 +1304,7 @@ fn home_short(folder: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext};
     use hikari_shell::{I18nEntity, ensure_theme_initialized};
 
     use super::*;
@@ -1362,7 +1362,7 @@ mod tests {
                 )
                 .detach();
         });
-        let show = |cx: &mut gpui::VisualTestContext| {
+        let show = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 palette.update(cx, |palette, cx| {
                     palette.show(QuickOpenShortcut::CommandPalette, "", window, cx)
@@ -1373,13 +1373,32 @@ mod tests {
 
         show(cx);
         cx.simulate_input("undo");
-        let text = |cx: &mut gpui::VisualTestContext| {
+        let text = |cx: &mut VisualTestContext| {
             palette.read_with(cx, |palette, _| palette.controller().text().to_owned())
         };
         assert_eq!(text(cx), ">undo");
         cx.simulate_keystrokes("ctrl-a");
         cx.simulate_input(">about");
         assert_eq!(text(cx), ">about");
+
+        let field = palette.read_with(cx, |palette, _| palette.field.clone());
+        cx.simulate_keystrokes("ctrl-a backspace");
+        field.update_in(cx, |field, window, cx| {
+            field.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            field.replace_text_in_range(None, "日本", window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(text(cx), "日本");
+
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("view ");
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text(cx), "");
+        assert_eq!(
+            field.read_with(cx, |field, _| field.value().to_string()),
+            ""
+        );
+
         cx.simulate_keystrokes("escape");
         assert!(cx.update(|window, _| editor.is_focused(window)));
 
