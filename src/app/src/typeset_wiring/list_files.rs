@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::StreamExt as _;
@@ -6,14 +6,17 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::App;
 use hikari_i18n::FluentArgs;
 use hikari_settings::FileProblem;
-use hikari_shell::{I18nHandle, SettingsHandle, ToastHandle, ToastLevel};
+use hikari_shell::{
+    I18nHandle, LogNoticeRequest, LogSeverity, SettingsHandle, log_line, post_notice,
+};
 use hikari_visual_overlay::VisualToolsHandle;
 use hikari_workspace::list_files::{
     ConvertFn, ListFile, ListFormat, ListReport, SHAPES_FORMAT, TAGS_FORMAT, read_legacy_shapes,
     read_legacy_tags, shapes_to_toml, tags_to_toml,
 };
 
-enum Trouble {
+enum FileEvent {
+    Converted { legacy: PathBuf, file: PathBuf },
     AtDefaults(FileProblem),
     Replaced(FileProblem),
 }
@@ -25,43 +28,70 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn tell(trouble: Trouble, cx: &mut App) {
-    let (id, problem) = match trouble {
-        Trouble::AtDefaults(p) if p.kept_as.is_none() => {
-            ("main-window-could-not-be-read-so-c40a5a0d", p)
-        }
-        Trouble::AtDefaults(p) => ("main-window-could-not-be-read-so-a8394731", p),
-        Trouble::Replaced(p) => ("main-window-could-not-be-read-so-fb9e1bb3", p),
-    };
-    let (Some(toasts), Some(i18n)) = (
-        cx.try_global::<ToastHandle>().map(|h| h.0.clone()),
-        cx.try_global::<I18nHandle>().map(|h| h.0.clone()),
-    ) else {
-        return;
-    };
-    let mut args = FluentArgs::new();
-    args.set("arg1", file_name(&problem.file));
-    if let Some(kept) = &problem.kept_as {
-        args.set("arg2", file_name(kept));
+fn message(id: &'static str, args: &[String], cx: &App) -> String {
+    const NAMES: [&str; 3] = ["arg1", "arg2", "arg3"];
+    let mut named = FluentArgs::new();
+    for (name, value) in NAMES.into_iter().zip(args) {
+        named.set(name, value.clone());
     }
-    let i18n = i18n.read(cx);
-    let title = i18n.get("main-window-settings").into_owned();
-    let text = i18n.format(id, &args);
-    toasts.update(cx, |host, cx| {
-        host.push_notice(ToastLevel::Warning, title, text, cx);
-    });
+    cx.global::<I18nHandle>().0.read(cx).format(id, &named)
 }
 
-fn report_to(tell: &UnboundedSender<Trouble>) -> ListReport {
-    let (problem, replaced) = (tell.clone(), tell.clone());
+fn details(problem: &FileProblem, cx: &App) -> String {
+    let failure = &problem.failure;
+    let mut place = problem.file.display().to_string();
+    if failure.line > 0 {
+        let args = [place, failure.line.to_string(), failure.column.to_string()];
+        place = message("main-window-line-column", &args, cx);
+    }
+    format!("{place}: {}", failure.message)
+}
+
+fn warn(id: &'static str, problem: &FileProblem, cx: &mut App) {
+    let mut args = vec![file_name(&problem.file)];
+    args.extend(problem.kept_as.as_deref().map(file_name));
+    let title = message("main-window-settings", &[], cx);
+    let request = LogNoticeRequest::new(LogSeverity::Warning, title, message(id, &args, cx))
+        .details(details(problem, cx));
+    post_notice(cx, request);
+}
+
+fn log_event(event: FileEvent, cx: &mut App) {
+    match event {
+        FileEvent::Converted { legacy, file } => {
+            let old = file_name(&legacy);
+            let args = [old.clone(), file_name(&file), format!("{old}.old")];
+            let title = message("main-window-settings", &[], cx);
+            let text = message("main-window-moved-to-the-old-file", &args, cx);
+            log_line(cx, LogSeverity::Info, title, text);
+        }
+        FileEvent::AtDefaults(problem) if problem.kept_as.is_none() => {
+            warn("main-window-could-not-be-read-so-c40a5a0d", &problem, cx);
+        }
+        FileEvent::AtDefaults(problem) => {
+            warn("main-window-could-not-be-read-so-a8394731", &problem, cx);
+        }
+        FileEvent::Replaced(problem) => {
+            warn("main-window-could-not-be-read-so-fb9e1bb3", &problem, cx);
+        }
+    }
+}
+
+fn report_to(events: &UnboundedSender<FileEvent>) -> ListReport {
+    let (converted, problem, replaced) = (events.clone(), events.clone(), events.clone());
     ListReport {
+        converted: Some(Arc::new(move |legacy, file| {
+            let _ = converted.unbounded_send(FileEvent::Converted {
+                legacy: legacy.to_path_buf(),
+                file: file.to_path_buf(),
+            });
+        })),
         problem: Some(Arc::new(move |p| {
-            let _ = problem.unbounded_send(Trouble::AtDefaults(p.clone()));
+            let _ = problem.unbounded_send(FileEvent::AtDefaults(p.clone()));
         })),
         replaced: Some(Arc::new(move |p| {
-            let _ = replaced.unbounded_send(Trouble::Replaced(p.clone()));
+            let _ = replaced.unbounded_send(FileEvent::Replaced(p.clone()));
         })),
-        ..ListReport::default()
     }
 }
 
@@ -94,7 +124,7 @@ pub(super) fn install(cx: &mut App) {
     }) else {
         return;
     };
-    let (sender, mut troubles) = unbounded();
+    let (sender, mut events) = unbounded();
     let shapes = list_file(
         &folder,
         "shapes.toml",
@@ -116,8 +146,8 @@ pub(super) fn install(cx: &mut App) {
         tools.set_all_tags_file(tags, cx);
     });
     cx.spawn(async move |cx| {
-        while let Some(trouble) = troubles.next().await {
-            cx.update(|cx| tell(trouble, cx));
+        while let Some(event) = events.next().await {
+            cx.update(|cx| log_event(event, cx));
         }
     })
     .detach();
