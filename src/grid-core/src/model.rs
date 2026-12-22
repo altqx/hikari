@@ -1030,11 +1030,14 @@ impl LineTableModel {
         }
 
         let mut updated_rows: Vec<(usize, SharedLine)> = Vec::new();
-        for (_chunk_start, new_slice) in diff_chunks {
-            for record in new_slice {
-                let Record::Line(new_line) = record else {
+        for (old_slice, new_slice) in diff_chunks {
+            for (old_record, new_record) in old_slice.iter().zip(new_slice) {
+                let Record::Line(new_line) = new_record else {
                     continue;
                 };
+                if !matches!(old_record, Record::Line(old_line) if old_line.id == new_line.id) {
+                    return false;
+                }
                 let Some(&row_idx) = self.row_by_id.get(&new_line.id) else {
                     return false;
                 };

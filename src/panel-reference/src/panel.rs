@@ -132,7 +132,7 @@ impl Render for ReferencePanel {
             .id("referenceTray")
             .track_focus(&self.focus)
             .key_context("ReferenceTray")
-            .on_key_down(cx.listener(Self::on_key_down))
+            .capture_key_down(cx.listener(Self::on_key_down))
             .size_full()
             .flex()
             .flex_col()
