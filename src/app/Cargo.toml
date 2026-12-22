@@ -42,7 +42,6 @@ hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
-gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
