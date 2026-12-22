@@ -164,6 +164,9 @@ pub trait VideoFrameSource: Send + Sync + 'static {
 
     fn on_seek_requested(&self, _frame: i64) {}
 
+    /// No further seek came for a moment: the last one requested must be shown now.
+    fn on_seek_settled(&self) {}
+
     fn on_play_pause_requested(&self) {}
 
     fn on_stop_requested(&self) {}

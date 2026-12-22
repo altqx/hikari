@@ -716,6 +716,15 @@ impl LiveState {
         true
     }
 
+    fn finish_seek(&mut self, now: Instant) {
+        let waiting = self.seek_throttle.waiting();
+        let last = self.seek_throttle.release(now);
+        if let Some(frame) = last.filter(|_| waiting) {
+            let _ = self.session.seek_frame(frame, now);
+            self.sync_cached_frames(false);
+        }
+    }
+
     fn shown_color(
         &self,
         space: ColorSpace,
@@ -1304,10 +1313,16 @@ impl VideoFrameSource for LiveVideoFrameSource {
         }
     }
 
+    fn on_seek_settled(&self) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.finish_seek(Instant::now());
+    }
+
     fn on_play_pause_requested(&self) {
         let now = Instant::now();
         let playing_from_ms = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            s.finish_seek(now);
             if s.session.is_playing() {
                 s.session.pause(now);
                 s.last_pts_us = None;
@@ -1327,6 +1342,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
         self.follow_with_audio(None);
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.finish_seek(now);
         s.session.pause(now);
         s.last_pts_us = None;
         s.metrics.on_paused();
@@ -1337,6 +1353,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
     fn on_step_frame(&self, delta: i64) {
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.finish_seek(now);
         let _ = s.session.step_frames(delta, now);
         s.sync_cached_frames(false);
     }
@@ -1948,6 +1965,32 @@ mod tests {
             let matrix = source.metadata().map(|meta| meta.matrix);
             assert_eq!(matrix, Some(shown), "{own} {height} {script}");
         }
+    }
+
+    #[test]
+    fn the_last_of_quick_seeks_is_shown_and_can_be_repeated_after_stepping() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::new(AtomicUsize::new(0)),
+            }),
+        );
+        source
+            .open_decoder(
+                Box::new(FakeDecoder::new(20, false)),
+                "sample.mkv",
+                Instant::now(),
+            )
+            .expect("open decoder");
+        source.on_seek_requested(5);
+        source.on_seek_requested(9);
+        source.on_seek_settled();
+        assert_eq!(source.presented_frame(), Some(9));
+        source.on_step_frame(1);
+        assert_eq!(source.presented_frame(), Some(10));
+        source.on_seek_requested(9);
+        source.on_seek_settled();
+        assert_eq!(source.presented_frame(), Some(9));
     }
 
     #[test]

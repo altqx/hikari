@@ -40,6 +40,7 @@ use hikari_video::properties::{
     LayoutResMismatch, Resolution, SubtitleDocument, VideoColour, VideoOpenPlan, VideoOpenPolicy,
     VideoPropertyAction, evaluate_video_open_checks,
 };
+use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::view_model::{
     video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
@@ -366,6 +367,8 @@ pub struct VideoPanelView {
     playing: bool,
     current_frame: i64,
     media_frame_seen: Option<i64>,
+    media_playing_seen: Option<bool>,
+    seek_settle: Option<Task<()>>,
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
@@ -464,20 +467,27 @@ impl VideoPanelView {
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
                 &media_handle,
-                |this, entity, _event: &MediaSessionChanged, cx| {
+                |this, entity, event: &MediaSessionChanged, cx| {
                     let media = entity.read(cx);
-                    this.playing = media.is_playing();
+                    if event.clock_changed {
+                        this.playing = media.is_playing();
+                    }
+                    let clock_plays = media.is_playing();
                     let frame = media.current_frame();
                     let clock_ms = media.position_ms(Instant::now());
                     if frame != this.media_frame_seen {
                         this.media_frame_seen = frame;
+                        this.media_playing_seen = None;
+                        this.playing = event.clock_changed && clock_plays;
                         if let Some(frame) = frame {
                             this.current_frame = frame;
                             this.pts_ms = this.frame_pts_ms(frame, cx).unwrap_or(this.pts_ms);
                         }
                     }
-                    if this.playing {
+                    if this.playing && clock_plays {
                         this.pts_ms = clock_ms;
+                    } else if this.playing {
+                        return;
                     } else if let Some(ms) = this.frame_pts_ms(this.current_frame, cx) {
                         this.pts_ms = ms;
                     }
@@ -494,6 +504,8 @@ impl VideoPanelView {
                 },
             ));
         }
+
+        subscriptions.push(cx.observe_self(|this, cx| this.report_shown_frame(cx)));
 
         let entity = cx.entity();
         let entity_id = entity.entity_id();
@@ -550,6 +562,8 @@ impl VideoPanelView {
             playing: false,
             current_frame: 0,
             media_frame_seen: None,
+            media_playing_seen: None,
+            seek_settle: None,
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
             volume_steps: initial_volume_steps,
@@ -2020,6 +2034,9 @@ impl VideoPanelView {
     }
 
     pub fn step_frame(&mut self, delta: i64, cx: &mut Context<Self>) {
+        if self.playing {
+            return;
+        }
         let max_frame = self
             .active_meta(cx)
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
@@ -2127,8 +2144,56 @@ impl VideoPanelView {
         }
         if let Some(source) = self.active_source(cx) {
             source.on_seek_requested(clamped);
+            self.settle_seek_soon(cx);
         }
         cx.notify();
+    }
+
+    fn settle_seek_soon(&mut self, cx: &mut Context<Self>) {
+        self.seek_settle = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(SeekThrottle::DEFAULT_INTERVAL)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.seek_settle = None;
+                if let Some(source) = view.active_source(cx) {
+                    source.on_seek_settled();
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The frame on screen, which a seek reaches only once it is decoded.
+    pub fn shown_frame(&self, cx: &App) -> Option<i64> {
+        let source = self.active_source(cx)?;
+        source.metadata()?;
+        Some(source.presented_frame().unwrap_or(self.current_frame))
+    }
+
+    fn report_shown_frame(&mut self, cx: &mut Context<Self>) {
+        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+            return;
+        }
+        let Some(frame) = self.shown_frame(cx) else {
+            return;
+        };
+        let playing = self.playing;
+        if self.media_frame_seen == Some(frame) && self.media_playing_seen == Some(playing) {
+            return;
+        }
+        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        self.media_frame_seen = Some(frame);
+        self.media_playing_seen = Some(playing);
+        let pts_us = self
+            .frame_pts_ms(frame, cx)
+            .unwrap_or(self.pts_ms)
+            .saturating_mul(1_000);
+        media.update(cx, |media, cx| {
+            media.show_video_frame(frame, pts_us, playing, Instant::now(), cx);
+        });
     }
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
@@ -2177,8 +2242,12 @@ impl VideoPanelView {
         if playing && ready {
             self.adopt_presented_frame(cx);
         }
+        let next_frame_ms = self
+            .shown_frame(cx)
+            .and_then(|frame| self.frame_pts_ms(frame + 1, cx))
+            .unwrap_or(pts_us / 1_000);
         if let Some(end_ms) = self.play_until_ms
-            && pts_us / 1_000 >= end_ms
+            && next_frame_ms >= end_ms
         {
             self.play_until_ms = None;
             if self.playing {
@@ -3640,12 +3709,15 @@ fn frame_ms(frame: i64, meta: &VideoSourceMeta) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use hikari_settings::{Defaults, SettingValue, ids};
     use hikari_shell::{
-        I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
+        I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
+        SettingsEntity, SettingsHandle, install_shell_globals,
     };
     use hikari_video::follow::{
         LineSelectionTrigger, MoveToActiveLine, PlayAfterSelection, VideoFollowPlaySpan,
@@ -3726,6 +3798,62 @@ mod tests {
         });
         let (view, vcx) = cx.add_window_view(|_window, cx| VideoPanelView::new(i18n, cx));
         (settings, view, vcx)
+    }
+
+    #[gpui::test]
+    fn the_media_session_has_the_shown_frame_and_a_playing_video_keeps_playing(
+        cx: &mut TestAppContext,
+    ) {
+        let media = cx.update(|cx| {
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media.clone()));
+            media
+        });
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let timeline_changes = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&timeline_changes);
+        let _sub = vcx.update(|_, cx| {
+            cx.subscribe(&media, move |_, event: &MediaSessionChanged, _| {
+                counted.set(counted.get() + usize::from(event.timeline_changed));
+            })
+        });
+        let session_frame = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            media.read_with(vcx, |media, _| media.current_frame())
+        };
+
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+            v.seek_to_frame(40, cx);
+        });
+        assert_eq!(session_frame(vcx), Some(40));
+        view.update(vcx, |v, cx| {
+            v.step_frame(1, cx);
+            v.set_playing(true, None, cx);
+            v.step_frame(1, cx);
+        });
+        assert_eq!(session_frame(vcx), Some(41));
+        media.read_with(vcx, |media, _| {
+            assert!(media.is_playing());
+            assert_eq!(media.clock().anchor_pts_us(), 41 * 40_000);
+        });
+        view.update(vcx, |v, cx| v.set_playing(false, None, cx));
+        assert_eq!(session_frame(vcx), Some(41));
+        media.read_with(vcx, |media, _| {
+            assert!(!media.is_playing());
+            assert_eq!(media.clock().anchor_pts_us(), 41 * 40_000);
+        });
+        view.update(vcx, |v, cx| v.set_playing(true, None, cx));
+        assert_eq!(session_frame(vcx), Some(41));
+        assert_eq!(timeline_changes.get(), 0);
+        view.read_with(vcx, |v, _| assert!(v.is_playing()));
+
+        media.update(vcx, |media, cx| media.set_current_frame(Some(7), cx));
+        assert_eq!(session_frame(vcx), Some(7));
+        view.read_with(vcx, |v, _| {
+            assert_eq!(v.current_frame(), 7);
+            assert!(!v.is_playing());
+        });
     }
 
     #[gpui::test]

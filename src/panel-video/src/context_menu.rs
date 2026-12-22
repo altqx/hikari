@@ -323,6 +323,7 @@ pub struct RecentMenuFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoContextMenuModel {
     pub opened: bool,
+    pub playing: bool,
     pub show_export_frame: bool,
     pub show_recent: bool,
     pub show_fullscreen_bar: bool,
@@ -569,6 +570,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
 
     VideoContextMenuModel {
         opened: inputs.opened,
+        playing: inputs.is_playing,
         show_export_frame: inputs.has_video,
         show_recent: inputs.is_fullscreen && has_recent,
         show_fullscreen_bar: inputs.is_fullscreen,
@@ -621,6 +623,13 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
     }
     if id == "videoMenuFullScreen" {
         row = row.closes_menu();
+    }
+    if id == "videoMenuPlayPause" {
+        row = row.icon(if model.playing {
+            "media-pause"
+        } else {
+            "media-play"
+        });
     }
     Some(row.into())
 }

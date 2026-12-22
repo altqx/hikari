@@ -276,7 +276,7 @@ fn load_associations(
                         cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()),
                     ) {
                         media.update(cx, |media, cx| {
-                            media.update_timeline(|t| t.set_current_frame(Some(frame)), cx);
+                            media.set_current_frame(Some(frame), cx);
                         });
                     }
                 }

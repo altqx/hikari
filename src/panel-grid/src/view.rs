@@ -2744,7 +2744,7 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
-                    if event.timeline_changed || event.clock_changed {
+                    if event.timeline_changed || event.frame_changed || event.clock_changed {
                         this.sync_playing_frame(&media, cx);
                     }
                 }),

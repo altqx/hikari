@@ -441,6 +441,7 @@ pub fn open_video_file(
             .map(|(_, _, _, keyframes)| keyframes.into_iter().map(i64::from).collect())
             .unwrap_or_default();
         view.update(cx, |view, cx| {
+            view.set_playing(false, None, cx);
             view.set_keyframes(keyframes, cx);
             view.seek_to_frame(0, cx);
         });

@@ -73,10 +73,14 @@ fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>
     if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
         return;
     }
-    let shown = video.time_and_length_ms(cx).map(|(ms, _)| ShownVideo {
-        frame: video.current_frame(),
-        playing_ms: video.is_playing().then_some(ms),
-    });
+    let frame = video.shown_frame(cx);
+    let shown = video
+        .time_and_length_ms(cx)
+        .zip(frame)
+        .map(|((ms, _), frame)| ShownVideo {
+            frame,
+            playing_ms: video.is_playing().then_some(ms),
+        });
     if let Some(panel) = active_audio_panel(cx) {
         panel.update(cx, |panel, cx| panel.set_shown_video(shown, cx));
     }
