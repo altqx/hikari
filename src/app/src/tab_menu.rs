@@ -4,9 +4,11 @@ use std::path::Path;
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, Global, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle,
     KeymapHandle, LiteralMenuItem, MenuItem, WorkspaceEntity, WorkspaceHandle,
+    is_shell_window_open, other_shell_windows,
 };
 use serde_json::{Value, json};
 
@@ -14,6 +16,7 @@ const SAVE_CMD: &str = "tabs.menu.save";
 const SHOW_IN_FOLDER_CMD: &str = "tabs.menu.show_in_folder";
 const COPY_PATH_CMD: &str = "tabs.menu.copy_path";
 const SWITCH_CMD: &str = "tabs.menu.switch";
+const MOVE_TO_WINDOW_CMD: &str = "tabs.menu.move_to_window";
 const CLOSE_CMD: &str = "tabs.menu.close";
 const CLOSE_REVIEWED_CMD: &str = "tabs.menu.close_reviewed";
 const CLOSE_ALL_CMD: &str = "tabs.menu.close_all";
@@ -50,6 +53,14 @@ fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
         .and_then(Value::as_u64)
         .map(DocumentId)
         .ok_or_else(|| CommandError::InvalidArgs("missing numeric `document`".into()))
+}
+
+fn window_arg(args: &Value) -> Result<WindowId, CommandError> {
+    args.get("window")
+        .and_then(Value::as_u64)
+        .and_then(|window| u32::try_from(window).ok())
+        .map(WindowId)
+        .ok_or_else(|| CommandError::InvalidArgs("missing numeric `window`".into()))
 }
 
 fn documents_arg(args: &Value) -> Result<Vec<DocumentId>, CommandError> {
@@ -106,7 +117,7 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
     if count == 0 {
         return Ok(Value::Null);
     }
-    let message = {
+    let (message, detail) = {
         let i18n = cx.global::<I18nHandle>().0.read(cx);
         let prompt = if count == 1 {
             i18n.get("tabs-close-the-tab").into_owned()
@@ -115,10 +126,14 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
             args.set("count", count as i64);
             i18n.format("tabs-close-all-tabs-6e2e37c9", &args)
         };
-        format!("{prompt}\n{}", i18n.get("tabs-you-are-asked-about-unsaved"))
+        (
+            prompt,
+            i18n.get("tabs-you-are-asked-about-unsaved").into_owned(),
+        )
     };
     let spec = DialogSpec::new("closeAllTabs", "tabs-close-all-tabs-78c4326d")
         .message(message)
+        .detail(detail)
         .buttons(vec![
             DialogButton {
                 id: Cow::Borrowed("close"),
@@ -162,13 +177,42 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
     Ok(Value::Null)
 }
 
+/// qt-final `MoveTabMenu`: a row per other window, named after its current tab.
+fn move_to_window_submenu(document: DocumentId, cx: &App) -> MenuItem {
+    let rows = cx.try_global::<WorkspaceHandle>().map(|handle| {
+        let ws = handle.0.read(cx);
+        let own = ws.window_of(document).unwrap_or_else(|| ws.active_window());
+        other_shell_windows(own, cx)
+            .into_iter()
+            .map(|window| {
+                let title = ws
+                    .active_in(window)
+                    .and_then(|current| ws.tab_name(current, cx))
+                    .unwrap_or_else(|| tr("home-home", cx));
+                LiteralMenuItem::new(MOVE_TO_WINDOW_CMD, title)
+                    .args(json!({ "document": document.0, "window": window.0 }))
+                    .icon("window-restore")
+                    .into()
+            })
+            .collect()
+    });
+    MenuItem::submenu(
+        "moveTabToWindowMenu",
+        "tabs-move-tab-to-window",
+        rows.unwrap_or_default(),
+    )
+    .submenu_icon("tab-to-window")
+}
+
 /// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip.
 /// "Switch to" puts the chosen tab in the place of `first_visible`, so it can be seen.
 pub fn tab_menu_items(
     tab: Option<DocumentId>,
     first_visible: Option<DocumentId>,
-    cx: &App,
+    cx: &mut App,
 ) -> Vec<MenuItem> {
+    let comparison = tab.map(|id| crate::comparison::comparison_submenu(id, first_visible, cx));
+    let cx = &*cx;
     let (open_docs, dirty, destination, switch_rows) = cx
         .try_global::<WorkspaceHandle>()
         .map(|handle| {
@@ -188,7 +232,7 @@ pub fn tab_menu_items(
                                 "document": doc_id.0,
                                 "first_visible": first_visible.map(|first| first.0),
                             }))
-                            .checked(active == Some(doc_id)),
+                            .radio(active == Some(doc_id)),
                     )))
                 })
                 .collect::<Vec<_>>();
@@ -257,6 +301,7 @@ pub fn tab_menu_items(
             row(COPY_PATH_CMD, "tabs-copy-path", "copy-path").args(json!({ "path": &path })),
         )));
     }
+    items.extend(comparison);
     items.extend([
         switch_to,
         MenuItem::Separator,
@@ -268,6 +313,7 @@ pub fn tab_menu_items(
             )
             .args(json!({ "document": id.0 })),
         )),
+        move_to_window_submenu(id, cx),
         MenuItem::Separator,
         MenuItem::Literal(Box::new(
             with_shortcut(
@@ -326,6 +372,14 @@ pub fn register_tab_menu_commands(cx: &mut App) {
             });
             Ok(Value::Null)
         });
+        reg.register_handler(MOVE_TO_WINDOW_CMD, |args, _, cx| {
+            let id = document_arg(args)?;
+            let window = window_arg(args)?;
+            if is_shell_window_open(window, cx) {
+                workspace(cx)?.update(cx, |ws, cx| ws.move_document(id, window, cx));
+            }
+            Ok(Value::Null)
+        });
         reg.register_handler(CLOSE_CMD, |args, window, cx| {
             let documents = documents_arg(args)?;
             let kind = args.get("kind").and_then(Value::as_str).unwrap_or("tab");
@@ -343,4 +397,106 @@ pub fn register_tab_menu_commands(cx: &mut App) {
         });
         reg.register_handler(CLOSE_ALL_CMD, |_, _, cx| confirm_close_all(cx));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{AppContext as _, Empty, TestAppContext};
+    use hikari_shell::{
+        I18nEntity, LogNoticeRequest, LogPost, LogSeverity, OpenProject, ProjectsHandle,
+        document_project, install_shell_globals, register_shell_window, set_app_log_sink,
+    };
+
+    use super::*;
+
+    fn window_rows(document: DocumentId, cx: &App) -> Vec<LiteralMenuItem> {
+        let MenuItem::Submenu { items, .. } = move_to_window_submenu(document, cx) else {
+            unreachable!("a submenu row")
+        };
+        items
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Literal(row) => Some(*row),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_tab_moves_to_any_other_open_window_and_joins_its_project(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            register_tab_menu_commands(cx);
+            crate::projects::install(None, None, cx);
+            workspace
+        });
+        let notices = Rc::new(RefCell::new(Vec::new()));
+        let log = notices.clone();
+        cx.update(|cx| set_app_log_sink(cx, move |post, _| log.borrow_mut().push(post)));
+        let open_window = |cx: &mut TestAppContext| {
+            let window = cx.add_window(|_, _| Empty);
+            let id = window
+                .update(cx, |_, window, cx| register_shell_window(window, cx))
+                .expect("open");
+            (window, id)
+        };
+        let (_, first) = open_window(cx);
+        let document = workspace.update(cx, |ws, cx| ws.create_new_in(first, cx));
+        assert!(cx.update(|cx| window_rows(document, cx)).is_empty());
+
+        let (second_window, _) = open_window(cx);
+        let (_, third) = open_window(cx);
+        let shown = workspace.update(cx, |ws, cx| ws.create_new_in(third, cx));
+        cx.update(|cx| {
+            let project = OpenProject {
+                root: "/show".into(),
+                name: "Show".to_owned(),
+                trusted: false,
+            };
+            let projects = cx.global::<ProjectsHandle>().0.clone();
+            projects.update(cx, |p, cx| p.set_project(third, Some(project), cx));
+        });
+        let project_of = |id, cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update(|cx| document_project(id, cx).map(|p| p.name))
+        };
+        assert_eq!(project_of(document, cx), None);
+        cx.update(|cx| {
+            let labels: Vec<_> = window_rows(document, cx)
+                .iter()
+                .map(|row| row.label.to_string())
+                .collect();
+            let tab = workspace.read(cx).tab_name(shown, cx).expect("open");
+            assert_eq!(labels, ["Home".to_owned(), tab]);
+        });
+
+        let rows = cx.update(|cx| window_rows(document, cx));
+        let choose = |row: &LiteralMenuItem, cx: &mut TestAppContext| {
+            cx.update(|cx| CommandRegistry::dispatch_global(&row.command_id, &row.args, None, cx))
+                .expect("runs");
+            workspace.read_with(cx, |ws, _| ws.window_of(document))
+        };
+        assert_eq!(choose(&rows[1], cx), Some(third));
+        assert_eq!(project_of(document, cx).as_deref(), Some("Show"));
+        let text = "This tab now uses the project Show.";
+        let joined = LogNoticeRequest::new(LogSeverity::Info, text, "").window(third);
+        assert_eq!(*notices.borrow(), [LogPost::Notice(joined)]);
+
+        second_window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert_eq!(choose(&rows[0], cx), Some(third));
+
+        workspace.update(cx, |ws, cx| ws.move_document(document, first, cx));
+        assert_eq!(project_of(document, cx), None);
+        assert_eq!(notices.borrow().len(), 1);
+    }
 }

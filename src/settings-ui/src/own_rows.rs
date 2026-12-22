@@ -26,7 +26,7 @@ use crate::control_specs::number_spec;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::SCRIPT_FIELDS;
 use crate::qt_page::{
-    InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_look, sized_input,
+    InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_frame, sized_input,
 };
 use crate::questions::Question;
 use crate::renderers::subtitle_renderers;
@@ -709,7 +709,6 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
         let (text, written) = {
             let settings = self.settings.read(cx);
             (
@@ -730,10 +729,10 @@ impl SettingsPanelView {
             });
         });
         let input = self.input_for(&text_id, InputKind::Text, &text, window, cx);
-        let field = field_frame(input_look(&input, false, window, cx), &c)
+        let field = input_frame(&input, false, window, cx)
             .flex_1()
             .min_w_0()
-            .child(sized_input(&input, body_text_px(cx)));
+            .child(sized_input(&input, body_text_px(cx), cx));
         let mut frame = RowFrame::plain(text_id.clone(), self.tr(name, cx));
         frame.settings = vec![text_id, switch_id];
         self.render_frame(
