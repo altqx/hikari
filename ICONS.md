@@ -35,13 +35,26 @@ Values are in viewBox units; one unit is one pixel at 16 px.
 
 ## Pipeline
 
-`draw_icons.py` writes every icon through `quiet_corners`, which reads the stroked paths and `rect`s and applies the frame-corner and fill rules above, then `arrowheads`, which turns each chevron drawn at a line's end into the head above. So the per-icon geometry keeps the plain corners and chevrons it was drawn with. `SHARP_ROLES` lists the icons it leaves alone. The script is the pipeline; nothing else builds the icons.
+`draw_icons.py` writes every icon through `quiet_corners`, which reads the stroked paths and `rect`s and applies the frame-corner and fill rules above, then `arrowheads`, which turns each chevron drawn at a line's end into the head above. So the per-icon geometry keeps the plain corners and chevrons it was drawn with. `SHARP_ROLES` lists the icons it leaves alone. Both passes take the size's `Grid` (`GRID_16`, `GRID_32`), which holds the radii, heads and clearances below. The script is the pipeline; nothing else builds the icons.
 
 ## Sizes
 
 - **16 px** in menus, tool strips, panel headers, the tool rail, tabs and the status bar: the drawings above.
-- **32 px** in message boxes, empty states, the Home page's Recent rows, What's New, the update and crash windows, and a few large buttons. These draw the 16 px vectors at the device's pixels for now. Dedicated 32 px drawings, with the full detail a 32-unit canvas allows, are [#1579](https://github.com/altqx/hikari/issues/1579): they need the Icon item to pick a per-size file.
-- Gaps are checked at 16 px, 100 %.
+- **32 px** in message boxes, empty states, the Home page's Recent rows, What's New, the update and crash windows, the Plugins panel and a few large buttons. A role with `size32` in the manifest has its own drawing in `assets/icons/32/` ([#1579](https://github.com/altqx/hikari/issues/1579)), the same picture with the detail a 32-unit canvas allows, to the rules below. The others draw the 16 px vectors at the device's pixels.
+- Gaps are checked at each drawing's own size, 100 %.
+
+| Trait (32 px) | Value |
+| --- | --- |
+| Canvas | `0 0 32 32`, quarter grid |
+| Weight | 1.5. Straight strokes on .25 or .75, so both edges land on pixels at 200 % |
+| Live area | Stroke centres from 2.75 to 29.25 |
+| Optical size | A lone circle has radius 13.25; a lone square is 26.5 × 22.5 or smaller |
+| Frame corners | 4 on frames whose shorter side is 12 or more; 3 when it is 8 to 12; 2 below 8; 1 on small filled marks; 2 or 3 on the warning triangle and the error octagon |
+| Minimum gap | 1.5 |
+| Modifiers | Lower-right box 18–30, centre (24, 24); the base's stroke edges stop 1.5 outside it |
+| Arrowheads | 4.5 deep, 8 wide, 1.5 notch; 3 deep, 4.5 wide, 1 notch in a badge, on an arm of 3.6 or less or on a shaft shorter than 12 per head. Clearance 3 (2 for the small head) |
+
+Weight 1.5 because, next to the empty state's 13-unit title at 2×, it sat closest to the text's stems in the muted colour. 2 closed the 32-unit gaps, and 1.25 faded.
 
 ## Decisions
 
@@ -51,7 +64,7 @@ Values are in viewBox units; one unit is one pixel at 16 px.
 - **Corners come from the pipeline, not from each icon.** One pass keeps the radius the same on every icon and makes a radius change one constant.
 - **`rect` with `rx="1"` means "a frame".** The pass rounds those to the frame rule; other radii are kept as drawn.
 - **No brand marks.** GitHub, GitLab and Forgejo show their own logos where a host is named; a redrawn logo reads as fake.
-- **32 px keeps the 16 px drawings for now.** A separate 32 px set needs the Icon item to choose a file by size; until then a second drawing would never be shown.
+- **32 px weight 1.5, not 2.** The 16 px drawings scaled up are 2, and 2 was drawn too ([#1579](https://github.com/altqx/hikari/issues/1579) contact sheets). At 2 the extra detail fills in (the waveform's bars, the film's perforations, the mux stripes) and the icon reads heavier than its title.
 
 ## Neighbours
 

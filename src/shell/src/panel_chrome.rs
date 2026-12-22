@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_theme::{ThemeMetrics, bundled_icon_svg};
+use hikari_theme::{IconManifest, ThemeMetrics, bundled_icon_svg};
 
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
@@ -30,6 +30,7 @@ pub fn empty_state_icon_asset_path(icon: &str) -> Option<String> {
         .or_else(|| trimmed.strip_prefix("icons/"))
         .unwrap_or(trimmed);
     let role = role.strip_suffix(".svg").unwrap_or(role);
+    let role = IconManifest::global().drawing(role, EMPTY_STATE_ICON_SIZE);
     bundled_icon_svg(role).map(|_| format!("hikari/icons/{role}.svg"))
 }
 
@@ -167,15 +168,19 @@ mod tests {
         assert_eq!(EMPTY_STATE_ICON_SIZE, 32.0);
         assert_eq!(
             empty_state_icon_asset_path("qc-notes").as_deref(),
-            Some("hikari/icons/qc-notes.svg")
+            Some("hikari/icons/32/qc-notes.svg")
         );
         assert_eq!(
             empty_state_icon_asset_path("hikari/icons/reference.svg").as_deref(),
-            Some("hikari/icons/reference.svg")
+            Some("hikari/icons/32/reference.svg")
         );
         assert_eq!(
             empty_state_icon_asset_path("icons/automation.svg").as_deref(),
-            Some("hikari/icons/automation.svg")
+            Some("hikari/icons/32/automation.svg")
+        );
+        assert_eq!(
+            empty_state_icon_asset_path("undo").as_deref(),
+            Some("hikari/icons/undo.svg")
         );
         assert_eq!(empty_state_icon_asset_path("nonexistent-icon-role"), None);
         assert_eq!(empty_state_icon_asset_path(""), None);

@@ -16,7 +16,12 @@ pub struct IconMetadata {
     pub label: String,
     pub accent: bool,
     pub mirror: bool,
+    /// The bundled drawing for large sizes, such as `32/styles`, when the role has one.
+    pub size32: Option<String>,
 }
+
+/// Icons shown at 1.5 times the 16 px grid or more use their 32 px drawing.
+const LARGE_ICON_MIN_PX: f32 = 24.0;
 
 /// Parsed icon catalog loaded from `assets/icons/manifest.json`.
 pub struct IconManifest {
@@ -46,6 +51,11 @@ static ICON_MANIFEST: LazyLock<IconManifest> = LazyLock::new(|| {
                 .to_string();
             let accent = obj.get("accent").and_then(|v| v.as_bool()).unwrap_or(false);
             let mirror = obj.get("mirror").and_then(|v| v.as_bool()).unwrap_or(false);
+            let size32 = obj
+                .get("size32")
+                .and_then(|v| v.as_str())
+                .and_then(|file| file.strip_suffix(".svg"))
+                .map(str::to_string);
             roles.push(role.to_string());
             entries.insert(
                 role.to_string(),
@@ -54,6 +64,7 @@ static ICON_MANIFEST: LazyLock<IconManifest> = LazyLock::new(|| {
                     label,
                     accent,
                     mirror,
+                    size32,
                 },
             );
         }
@@ -80,6 +91,15 @@ impl IconManifest {
 
     pub fn mirrors(&self, role: &str) -> bool {
         self.entries.get(role).is_some_and(|meta| meta.mirror)
+    }
+
+    /// The bundled drawing of `role` for an icon `logical_px` wide, before display scaling.
+    pub fn drawing<'a>(&'a self, role: &'a str, logical_px: f32) -> &'a str {
+        self.entries
+            .get(role)
+            .filter(|_| logical_px >= LARGE_ICON_MIN_PX)
+            .and_then(|meta| meta.size32.as_deref())
+            .unwrap_or(role)
     }
 
     pub fn label(&self, role: &str) -> Option<&str> {

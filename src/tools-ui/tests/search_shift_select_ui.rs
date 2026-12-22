@@ -9,8 +9,8 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::CommandRegistry;
 use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
 use hikari_tools_ui::{
-    EXPORT_COMMAND_ID, FIND_PANEL_NAME, FIND_REPLACE_COMMAND_ID, FindReplacePanelView,
-    ProblemsPanelView, ScriptPropertiesDialogView, StyleManagerView,
+    EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, ProblemsPanelView,
+    ScriptPropertiesDialogView, StyleManagerView,
 };
 use serde_json::{Value, json};
 
@@ -440,9 +440,11 @@ Dialogue: 0,0:00:03.00,0:00:04.00,MissingStyle,,0,0,0,,Line 2 plain
             .session_entity(doc_id)
             .expect("session entity");
 
-        let open_panel = CommandRegistry::dispatch_global(FIND_REPLACE_COMMAND_ID, &Value::Null, None, cx)
-            .expect("panel opener");
-        assert_eq!(open_panel, json!({ "panel": FIND_PANEL_NAME }));
+        assert!(
+            CommandRegistry::dispatch_global(FIND_REPLACE_COMMAND_ID, &Value::Null, None, cx)
+                .is_err(),
+            "no window here has a Find panel to open"
+        );
 
         let open_dialog =
             CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &Value::Null, None, cx)

@@ -473,6 +473,10 @@ impl IconBridge {
     /// Resolves raw SVG bytes for `role` across active plugin themes, plugin own icons, and
     /// built-in `assets/icons/*.svg`.
     pub fn resolve_svg(&self, role: &str) -> Option<Cow<'static, [u8]>> {
+        self.resolve_drawing(role, role)
+    }
+
+    fn resolve_drawing(&self, role: &str, drawing: &str) -> Option<Cow<'static, [u8]>> {
         let state = self.plugins.read().unwrap_or_else(|e| e.into_inner());
         if role.starts_with(PLUGIN_PREFIX) {
             return state.own_icons.get(role).cloned().map(Cow::Owned);
@@ -483,7 +487,7 @@ impl IconBridge {
             return Some(Cow::Owned(bytes.clone()));
         }
         drop(state);
-        bundled_icon_svg(role).map(Cow::Borrowed)
+        bundled_icon_svg(drawing).map(Cow::Borrowed)
     }
 
     /// Returns a DPR-scaled, tinted GPUI [`RenderImage`] for `role` from a single bounded LRU
@@ -509,17 +513,18 @@ impl IconBridge {
         };
         let byte_len = params.expected_len()?;
         let generation = self.generation();
+        let drawing = IconManifest::global().drawing(role, logical_width.min(logical_height));
 
         if let Some(cached) = self
             .cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .lookup(generation, role, params)
+            .lookup(generation, drawing, params)
         {
             return Some(cached);
         }
 
-        let svg = self.resolve_svg(role)?;
+        let svg = self.resolve_drawing(role, drawing)?;
         let mut rgba = rasterize_svg(
             &svg,
             params.colour,
@@ -544,7 +549,7 @@ impl IconBridge {
         if self.generation() == generation {
             let key = OwnedRenderKey {
                 generation,
-                role: role.into(),
+                role: drawing.into(),
                 params,
             };
             state.insert(key, Arc::clone(&image), byte_len, self.max_bytes);
