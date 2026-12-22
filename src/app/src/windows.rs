@@ -10,7 +10,7 @@ use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
-use hikari_shell::window_frame::{FrameMode, frame_mode};
+use hikari_shell::window_frame::{FrameMode, frame_mode, granted_frame};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
     LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link, shell_window_of,
@@ -95,6 +95,51 @@ pub(crate) fn placed_rect(
     })
 }
 
+/// The part of `screen` a window's contents can fill with the whole window on it.
+fn room_on(screen: ScreenRect, frame: FrameMode) -> ScreenRect {
+    // MUST KILL: a guess at the system frame, because gpui doesn't report its margins yet.
+    const TITLE: i32 = 32;
+    const BORDER: i32 = 8;
+    match frame {
+        FrameMode::Custom => screen,
+        FrameMode::System => ScreenRect::new(
+            screen.x + BORDER,
+            screen.y + TITLE,
+            screen.width - 2 * BORDER,
+            screen.height - TITLE - BORDER,
+        ),
+    }
+}
+
+/// Where a window with no saved place opens: Qt's `QPlatformWindow::initialGeometry` centres it if
+/// it is under 8/9 of the screen and puts it in the top left corner otherwise. Here it also shrinks
+/// to a screen it is too big for.
+fn first_rect(screen: ScreenRect, frame: FrameMode) -> ScreenRect {
+    let room = room_on(screen, frame);
+    let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), DEFAULT_SIZE));
+    let (width, height) = (wanted.width.min(room.width), wanted.height.min(room.height));
+    let centred = width < screen.width * 8 / 9 && height < screen.height * 8 / 9;
+    if centred {
+        ScreenRect::new(
+            screen.x + (screen.width - width) / 2,
+            screen.y + (screen.height - height) / 2,
+            width,
+            height,
+        )
+    } else {
+        ScreenRect::new(room.x, room.y, width, height)
+    }
+}
+
+/// The smallest a window at `rect` gets: like Qt's, never larger than its screen has room for.
+fn least_size(rect: ScreenRect, screens: &[ScreenRect], frame: FrameMode) -> Size<Pixels> {
+    let screens = screens.iter().rev();
+    match screens.max_by_key(|screen| screen.intersected(rect).area()) {
+        Some(&screen) => MIN_SIZE.min(&pixel_bounds(room_on(screen, frame)).size),
+        None => MIN_SIZE,
+    }
+}
+
 /// Whether enough of the window's title row is on one screen to drag the window by.
 fn title_row_in_reach(window: ScreenRect, screens: &[ScreenRect]) -> bool {
     const LEAST_WIDTH: i32 = 80;
@@ -136,10 +181,13 @@ fn screens(cx: &App) -> Vec<ScreenRect> {
 fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
     let wayland = is_wayland(cx);
     let screens = screens(cx);
-    let normal = match placed_rect(place, &screens, wayland) {
-        Some(rect) if wayland => Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx),
-        Some(rect) => pixel_bounds(rect),
-        None => Bounds::centered(None, DEFAULT_SIZE, cx),
+    let normal = match (placed_rect(place, &screens, wayland), screens.first()) {
+        (Some(rect), _) if wayland => {
+            Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx)
+        }
+        (Some(rect), _) => pixel_bounds(rect),
+        (None, Some(&screen)) if !wayland => pixel_bounds(first_rect(screen, frame_mode(cx))),
+        (None, _) => Bounds::centered(None, DEFAULT_SIZE, cx),
     };
     if place.maximized {
         WindowBounds::Maximized(normal)
@@ -149,6 +197,7 @@ fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
 }
 
 fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
+    let normal = screen_rect(bounds.get_bounds());
     WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
@@ -157,7 +206,7 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
             ..Default::default()
         }),
         app_id: Some(APP_ID.to_owned()),
-        window_min_size: Some(MIN_SIZE),
+        window_min_size: Some(least_size(normal, &screens(cx), frame_mode(cx))),
         window_decorations: Some(frame_mode(cx).decorations()),
         ..Default::default()
     }
@@ -231,11 +280,14 @@ fn place_normal(window: &mut Window, place: WindowPlace, cx: &App) {
     if !wayland {
         window.set_maximized(false);
     }
-    if let Some(target) = placed_rect(&place, &screens(cx), wayland).map(pixel_bounds) {
+    let screens = screens(cx);
+    if let Some(rect) = placed_rect(&place, &screens, wayland) {
+        let target = pixel_bounds(rect);
         if !wayland {
             window.set_position(target.origin);
         }
-        window.resize(target.size.max(&MIN_SIZE));
+        let least = least_size(rect, &screens, granted_frame(window, cx));
+        window.resize(target.size.max(&least));
     }
     if place.maximized {
         window.set_maximized(true);
@@ -437,7 +489,8 @@ fn open_at(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
     let mut options = shell_window_options(window_bounds_for(&place, cx), cx);
-    options.platform_placement = place.geometry.is_none();
+    // X11 window managers place a window Qt gives no position; on Windows Qt picks the position.
+    options.platform_placement = place.geometry.is_none() && !cfg!(windows);
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
         let shell = build(window, cx);
         track(&shell, place, window, cx);
@@ -746,6 +799,59 @@ mod tests {
         workspace.update(cx, |ws, cx| ws.close(edited[0], cx));
         run_close_window(cx);
         assert!(!cx.windows().contains(&first), "nothing is unsaved");
+    }
+
+    #[test]
+    fn a_first_window_opens_whole_on_its_screen() {
+        let rect = ScreenRect::new;
+        for (screen, frame, opens) in [
+            (
+                rect(0, 0, 1920, 1040),
+                FrameMode::Custom,
+                rect(320, 120, 1280, 800),
+            ),
+            (
+                rect(-1920, 40, 1920, 1040),
+                FrameMode::Custom,
+                rect(-1600, 160, 1280, 800),
+            ),
+            (
+                rect(0, 0, 1440, 860),
+                FrameMode::Custom,
+                rect(0, 0, 1280, 800),
+            ),
+            (
+                rect(0, 0, 1280, 752),
+                FrameMode::Custom,
+                rect(0, 0, 1280, 752),
+            ),
+            (
+                rect(0, 48, 1280, 752),
+                FrameMode::Custom,
+                rect(0, 48, 1280, 752),
+            ),
+            (
+                rect(0, 0, 1280, 752),
+                FrameMode::System,
+                rect(8, 32, 1264, 712),
+            ),
+            (
+                rect(0, 0, 1024, 592),
+                FrameMode::Custom,
+                rect(0, 0, 1024, 592),
+            ),
+        ] {
+            assert_eq!(first_rect(screen, frame), opens, "{screen:?} {frame:?}");
+            assert!(screen.contains_rect(opens));
+            let least = least_size(opens, &[screen], frame);
+            assert_eq!(
+                pixel_bounds(opens).size.max(&least),
+                pixel_bounds(opens).size
+            );
+        }
+        let screens = [rect(0, 0, 1024, 592), rect(1024, 0, 1920, 1040)];
+        let on_second = rect(1200, 100, 1280, 800);
+        assert_eq!(least_size(on_second, &screens, FrameMode::Custom), MIN_SIZE);
     }
 
     #[test]
