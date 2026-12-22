@@ -7,6 +7,7 @@ pub mod panel;
 mod project_pages;
 mod qt_page;
 mod renderers;
+mod section_views;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod sync;
