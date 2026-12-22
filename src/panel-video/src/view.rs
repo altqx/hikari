@@ -329,15 +329,6 @@ impl AspectChoice {
         }
     }
 
-    pub const fn cycle_next(self) -> Self {
-        match self {
-            Self::Auto => Self::Standard4x3,
-            Self::Standard4x3 => Self::Wide16x9,
-            Self::Wide16x9 => Self::Scope235,
-            Self::Scope235 | Self::Custom(_) => Self::Auto,
-        }
-    }
-
     pub fn code(self) -> String {
         match self {
             Self::Auto => String::from("1:1"),
@@ -2051,10 +2042,6 @@ impl VideoPanelView {
             "GLOBAL_PLAY_PAUSE" => self.toggle_play_pause_opt(window, cx),
             "VIDEO_FULLSCREEN_BAR" => {
                 let _ = self.cycle_fullscreen_bar_mode(cx);
-            }
-            "VIDEO_ASPECT_RATIO" => {
-                let next = self.aspect_choice.cycle_next();
-                self.set_aspect_choice(next, cx);
             }
             "GLOBAL_RESET_VIDEO_ZOOM" => self.reset_zoom_and_pan(cx),
             "GLOBAL_VIDEO_ZOOM_FIT" => self.set_zoom_preset(ZoomPreset::Fit, cx),

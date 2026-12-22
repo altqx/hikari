@@ -57,6 +57,7 @@ pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
 pub mod quick_input;
+pub mod save_request;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -68,6 +69,7 @@ pub mod theme_bridge;
 pub mod timing_keys;
 pub mod unapplied_work;
 pub mod video_overlay;
+mod video_preview;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -258,6 +260,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -303,6 +306,9 @@ pub use video_overlay::{
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
     VideoToolChromeFactory, VisualTool,
 };
+pub use video_preview::{
+    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
+};
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
     WheelSource, wheel_scroll_pixels,
@@ -323,7 +329,8 @@ pub use window_grammar::{
     ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
-    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+    WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
+    window_spell_checker,
 };
 
 use gpui::AppContext as _;
