@@ -5018,6 +5018,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
+ "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
  "regex",

@@ -7,6 +7,7 @@ mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
+mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
 mod background_open;
@@ -821,6 +822,7 @@ fn install_standard_globals(
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
+    assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
             lua_helper_path(),
@@ -1132,6 +1134,10 @@ impl ShellWindow {
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
+        assistant_wiring::bind_assistant_hosts(&dialogs, cx);
+        cx.set_global(hikari_tools_ui::ShownLines(
+            hikari_panel_grid::grid_action_lines,
+        ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
