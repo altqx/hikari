@@ -362,7 +362,13 @@ impl SettingsPanelView {
                     cx.notify();
                     return;
                 };
-                number_setting_value(setting, n.clamp(spec.min, spec.max))
+                let n = n.clamp(spec.min, spec.max);
+                let stored = self.settings.read(cx).value(setting, WindowId::YOURS);
+                if n == number_shown(setting, &stored) {
+                    cx.notify();
+                    return;
+                }
+                number_setting_value(setting, n)
             }
             InputKind::Text => SettingValue::Text(text.to_owned()),
         };
@@ -374,10 +380,7 @@ impl SettingsPanelView {
 
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
         let value = self.settings.read(cx).value(setting, WindowId::YOURS);
-        let current = match number_of(&value) {
-            0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
-            n => n,
-        };
+        let current = number_shown(setting, &value);
         let next = (current + delta).clamp(spec.min, spec.max);
         if next != current {
             let _ = self.set_setting(setting, number_setting_value(setting, next), cx);
@@ -689,12 +692,7 @@ impl SettingsPanelView {
         let c = ControlColours::active(cx);
         match control {
             RowControl::Number(spec) => {
-                let current = match number_of(value) {
-                    0 if id == ids::PROGRAM_TAB_TEXT_MAX_CHARS => {
-                        TAB_TEXT_SHOWN_WHEN_UNSET.to_string()
-                    }
-                    n => n.to_string(),
-                };
+                let current = number_shown(id, value).to_string();
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
                 let step_id = id.to_owned();
                 let this = cx.entity().downgrade();
@@ -1065,6 +1063,13 @@ fn start_zoom_shown(stored: i64) -> i64 {
     }
 }
 
+fn number_shown(setting: &str, stored: &SettingValue) -> i64 {
+    match number_of(stored) {
+        0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
+        n => n,
+    }
+}
+
 fn number_of(value: &SettingValue) -> i64 {
     match value {
         SettingValue::Int(n) => *n,
@@ -1109,8 +1114,14 @@ mod tests {
         let stored =
             |setting: &str, cx: &App| number_of(&settings.read(cx).value(setting, WindowId::YOURS));
 
+        let unset = ids::PROGRAM_TAB_TEXT_MAX_CHARS;
         cx.update(|window, cx| {
             window.activate_window();
+            let unset = field(&panel, unset, cx);
+            unset.update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
             let kept = field(&panel, kept, cx);
             kept.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -1123,6 +1134,7 @@ mod tests {
             every.update(cx, |input, cx| input.focus(window, cx));
         });
         cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(stored(unset, cx), 0));
         cx.update(|_, cx| {
             assert_eq!(stored(kept, cx), 9);
             assert_eq!(field(&panel, kept, cx).read(cx).value().as_ref(), "9");
