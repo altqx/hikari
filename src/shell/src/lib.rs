@@ -49,6 +49,7 @@ pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
 pub mod pending_edits;
+pub mod pointer_focus;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
@@ -60,6 +61,7 @@ pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
+pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
@@ -89,8 +91,9 @@ pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use command_needs::{Need, needs_met};
 pub use commands::{
-    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
-    CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
+    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    MenuRowExtras,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -182,8 +185,9 @@ pub use launch::{
 };
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
-    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
-    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
+    MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
+    menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
 pub use menu_help::menu_help_text;
@@ -222,6 +226,7 @@ pub use panel_chrome::{
     empty_state_icon_asset_path, panel_padding_px,
 };
 pub use pending_edits::commit_pending_edits;
+pub use pointer_focus::{focus_stays, note_used_text_field};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
@@ -265,8 +270,10 @@ pub use settings_page::{
 };
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
+    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
+    shell_window_of,
 };
+pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
@@ -278,6 +285,7 @@ pub use status_bar::{
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
     build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
+    with_text_menu,
 };
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,

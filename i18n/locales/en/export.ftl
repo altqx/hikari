@@ -82,6 +82,8 @@ export-the-file-couldn-t-be = The file couldn’t be written in { $arg1 }.
 
 export-couldn-t-write = Couldn’t write { $arg1 }: { $arg2 }
 
+export-couldn-t-write-try-again = Couldn’t write { $arg1 }. Try again, or choose another folder.
+
 export-export-as = Export as
 
 export-plain-text-9a04a9b5 = Plain text

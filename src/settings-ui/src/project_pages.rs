@@ -730,7 +730,7 @@ impl SettingsPanelView {
                 let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
                 field_frame(input_look(&input, !enabled, window, cx), &c)
                     .flex_1()
-                    .child(sized_input(&input, font_px))
+                    .child(sized_input(&input, font_px, cx))
                     .into_any_element()
             }
             Control::Script => {
@@ -774,7 +774,7 @@ impl SettingsPanelView {
                     .child(
                         field_frame(look, &c)
                             .flex_1()
-                            .child(sized_input(&input, font_px)),
+                            .child(sized_input(&input, font_px, cx)),
                     )
                     .into_any_element()
             }

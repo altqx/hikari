@@ -6,8 +6,9 @@ use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::controls::mark_focused_as_tab;
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
+use crate::pointer_focus::note_used_text_field;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -70,6 +71,7 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             let details = PressDetails::of(event, window);
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
+        note_used_text_field(window, cx);
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }
@@ -134,7 +136,7 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     };
     let m = ks.modifiers;
     if ks.key == "alt" && !m.modified() {
-        bar.update(cx, |bar, cx| bar.toggle_keyboard_focus(cx));
+        bar.update(cx, |bar, cx| bar.alt_tapped(cx));
         return true;
     }
     if ks.is_modifier_key() {
@@ -162,10 +164,11 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
         return None;
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    let id = resolve(&event.keystroke, key_ctx, cx)?;
+    let action = resolve(&event.keystroke, key_ctx, cx)?;
+    let id = command_id_of(&action);
     cx.try_global::<CommandRegistry>()?
-        .has_handler(&id)
-        .then_some(id)
+        .has_handler(id)
+        .then(|| id.to_owned())
 }
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
@@ -197,7 +200,7 @@ fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut A
     let m = event.modifiers;
     let only_alt = m.alt && !m.control && !m.shift && !m.platform && !m.function;
     if let Some(bar) = menu_bar_for(window.window_handle().window_id(), cx) {
-        bar.update(cx, |bar, cx| bar.set_show_mnemonics(only_alt, cx));
+        bar.update(cx, |bar, cx| bar.alt_changed(only_alt, cx));
     }
 }
 
@@ -227,6 +230,14 @@ fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) ->
 /// the menu hosts install.
 pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
     element
+        .capture_any_mouse_down(|_, window, cx| {
+            let before = window.focused(cx);
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx) != before {
+                    note_used_text_field(window, cx);
+                }
+            });
+        })
         .on_key_down(|event, window, cx| {
             if dispatch_shortcut(event, window, cx) || move_focus_by_tab(event, window, cx) {
                 cx.stop_propagation();

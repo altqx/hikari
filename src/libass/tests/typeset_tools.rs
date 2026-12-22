@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use hikari_api::{
     Api, ApiHost, Caller, DocumentHost, MediaHost, OverlayFrame, PixelRect, RenderHost,
-    WorkspaceDocument,
+    VideoFrameData, WorkspaceDocument,
 };
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -164,10 +164,6 @@ impl MediaHost for FakeMedia {
         (WIDTH, HEIGHT)
     }
 
-    fn frame_count(&self) -> u64 {
-        250
-    }
-
     fn frame_from_ms(&self, ms: i64) -> Option<u64> {
         Some((ms.max(0) / 40) as u64)
     }
@@ -176,7 +172,7 @@ impl MediaHost for FakeMedia {
         Some((frame * 40) as i64)
     }
 
-    fn frame_bgra(&mut self, _frame: u64, _subtitles: bool) -> Option<Vec<u8>> {
+    fn frame_bgra(&mut self, _frame: u64, _subtitles: bool) -> Option<VideoFrameData> {
         None
     }
 }

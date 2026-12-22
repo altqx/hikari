@@ -62,7 +62,7 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
         return Err(CompileFailure::Refused {
             problems: errors
                 .into_iter()
-                .map(|d| Problem::in_file(job.file, d))
+                .map(|d| Problem::in_file(job.file, &source, d))
                 .collect(),
             reasons,
         });
@@ -115,7 +115,7 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
     let mut warnings: Vec<Problem> = warnings
         .into_iter()
         .chain(compiled.diagnostics)
-        .map(|d| Problem::in_file(job.file, d))
+        .map(|d| Problem::in_file(job.file, &source, d))
         .collect();
     warnings.dedup();
     let (bytes, notes) = match job.target {
