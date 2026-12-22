@@ -1,12 +1,12 @@
 use std::fmt;
 
-use hikari_seams::CredentialStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{VcsFailure, VcsProblem};
+use crate::hosts::sign_in::{HostSignIn, HostSignIns, Keep, api_header};
 use crate::hosts::{
-    HostAccount, HostInstance, HostKind, HttpRequest, HttpTransport, SignInMethod,
+    HostAccount, HostInstance, HostKind, HttpRequest, HttpResponse, HttpTransport, SignInMethod,
     normalize_https_origin, percent_encode, validate_https_url,
 };
 
@@ -45,15 +45,64 @@ impl fmt::Debug for DeviceCodeChallenge {
     }
 }
 
+/// The tokens a site gives for a sign-in, a refresh, or a token the user pasted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TokenGrant {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    /// Seconds from now, or `None` for a token that stays valid.
+    pub expires_in: Option<u64>,
+    pub scopes: Vec<String>,
+}
+
+impl TokenGrant {
+    pub fn pasted(token: &str) -> Self {
+        Self {
+            access_token: token.to_owned(),
+            refresh_token: None,
+            expires_in: None,
+            scopes: Vec::new(),
+        }
+    }
+
+    fn read(v: &Value) -> Option<Self> {
+        let text = |name: &str| {
+            v.get(name)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        };
+        let scopes = text("scope").unwrap_or_default().split([' ', ',']);
+        Some(Self {
+            access_token: text("access_token")?.to_owned(),
+            refresh_token: text("refresh_token").map(str::to_owned),
+            expires_in: v
+                .get("expires_in")
+                .and_then(Value::as_u64)
+                .filter(|seconds| *seconds > 0),
+            scopes: scopes
+                .filter(|scope| !scope.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+}
+
+impl fmt::Debug for TokenGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenGrant")
+            .field("access_token", &"[redacted]")
+            .field("expires_in", &self.expires_in)
+            .field("scopes", &self.scopes)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Polling state for a device-code flow.
 #[derive(Clone, PartialEq, Eq)]
 pub enum DevicePollStatus {
     Pending,
     SlowDown,
-    Authorized {
-        access_token: String,
-        scopes: Vec<String>,
-    },
+    Authorized(TokenGrant),
 }
 
 impl fmt::Debug for DevicePollStatus {
@@ -61,11 +110,7 @@ impl fmt::Debug for DevicePollStatus {
         match self {
             Self::Pending => f.write_str("Pending"),
             Self::SlowDown => f.write_str("SlowDown"),
-            Self::Authorized { scopes, .. } => f
-                .debug_struct("Authorized")
-                .field("access_token", &"[redacted]")
-                .field("scopes", scopes)
-                .finish(),
+            Self::Authorized(grant) => f.debug_tuple("Authorized").field(grant).finish(),
         }
     }
 }
@@ -160,25 +205,19 @@ pub fn probe_unknown_host(
     Ok(None)
 }
 
-/// Validates a token against `instance`'s user endpoint and saves it only in `credentials`.
-pub fn sign_in_with_token(
+/// Asks the Host whose tokens `grant` holds, and keeps them only when it answers.
+pub fn sign_in(
     transport: &dyn HttpTransport,
-    credentials: &dyn CredentialStore,
+    sign_ins: &HostSignIns,
     instance: &HostInstance,
-    token: &str,
+    grant: TokenGrant,
     method: SignInMethod,
-    scopes: Vec<String>,
+    keep: Keep,
 ) -> Result<HostAccount, VcsFailure> {
-    let _ = validate_https_url(&instance.api_url)?;
-    let username = fetch_authenticated_username(transport, instance, token)?;
-    credentials
-        .write(HOST_CREDENTIAL_SERVICE, &instance.host, token)
-        .map_err(|e| {
-            VcsFailure::new(
-                VcsProblem::Failed,
-                format!("Could not store credential in OS keychain: {e}"),
-            )
-        })?;
+    let username = fetch_authenticated_username(transport, instance, method, &grant.access_token)?;
+    let scopes = grant.scopes.clone();
+    let sign_in = HostSignIn::new(username.clone(), method, grant);
+    sign_ins.save(&instance.host, &sign_in, keep)?;
     Ok(HostAccount {
         host: instance.host.clone(),
         kind: instance.kind,
@@ -189,31 +228,75 @@ pub fn sign_in_with_token(
     })
 }
 
-/// Reads the stored token for `host` from the OS keychain.
-pub fn read_host_token(
-    credentials: &dyn CredentialStore,
-    host: &str,
-) -> Result<Option<String>, VcsFailure> {
-    credentials
-        .read(HOST_CREDENTIAL_SERVICE, host)
-        .map_err(|e| {
-            VcsFailure::new(
-                VcsProblem::Failed,
-                format!("Could not read credential from OS keychain: {e}"),
-            )
-        })
+/// New tokens for `refresh_token`, which the Host then no longer takes.
+/// [`VcsProblem::SignInNeeded`] means that it refused, and any other failure that it may still work.
+pub(crate) fn refresh_grant(
+    transport: &dyn HttpTransport,
+    instance: &HostInstance,
+    refresh_token: &str,
+) -> Result<TokenGrant, VcsFailure> {
+    let client_id = instance.client_id.as_deref().unwrap_or_default();
+    let resp = post_form(
+        transport,
+        &instance.token_url(),
+        &[
+            ("client_id", client_id),
+            ("refresh_token", refresh_token),
+            ("grant_type", "refresh_token"),
+        ],
+    )?;
+    let v: Value = serde_json::from_slice(&resp.body).unwrap_or_default();
+    if let Some(grant) = TokenGrant::read(&v).filter(|_| resp.status == 200) {
+        return Ok(grant);
+    }
+    let is_refused = matches!(
+        v.get("error").and_then(Value::as_str),
+        Some("invalid_grant" | "bad_refresh_token" | "unauthorized_client")
+    );
+    let problem = if is_refused {
+        VcsProblem::SignInNeeded
+    } else {
+        VcsProblem::Failed
+    };
+    Err(VcsFailure::new(
+        problem,
+        format!("The sign-in wasn't renewed (HTTP {})", resp.status),
+    ))
 }
 
-/// Removes the stored token for `host` from the OS keychain.
-pub fn sign_out_host(credentials: &dyn CredentialStore, host: &str) -> Result<bool, VcsFailure> {
-    credentials
-        .remove(HOST_CREDENTIAL_SERVICE, host)
-        .map_err(|e| {
-            VcsFailure::new(
-                VcsProblem::Failed,
-                format!("Could not remove credential from OS keychain: {e}"),
-            )
-        })
+fn post_form(
+    transport: &dyn HttpTransport,
+    url: &str,
+    fields: &[(&str, &str)],
+) -> Result<HttpResponse, VcsFailure> {
+    let url = validate_https_url(url)?;
+    let body: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{name}={}", percent_encode(value)))
+        .collect();
+    transport.send(HttpRequest {
+        method: "POST".to_owned(),
+        url: url.to_owned(),
+        headers: vec![
+            ("Accept".to_owned(), "application/json".to_owned()),
+            (
+                "Content-Type".to_owned(),
+                "application/x-www-form-urlencoded".to_owned(),
+            ),
+        ],
+        body: Some(body.join("&").into_bytes()),
+    })
+}
+
+fn asked_scope(scope: &str) -> Result<&str, VcsFailure> {
+    let scope = scope.trim();
+    if scope.is_empty() {
+        return Err(VcsFailure::new(
+            VcsProblem::Failed,
+            "A sign-in has to name the rights it asks for.",
+        ));
+    }
+    Ok(scope)
 }
 
 /// Starts an OAuth device-code sign-in flow against `device_endpoint`.
@@ -223,20 +306,12 @@ pub fn start_device_code(
     client_id: &str,
     scope: &str,
 ) -> Result<DeviceCodeChallenge, VcsFailure> {
-    let device_endpoint = validate_https_url(device_endpoint)?;
-    let body = serde_json::json!({
-        "client_id": client_id,
-        "scope": scope,
-    });
-    let resp = transport.send(HttpRequest {
-        method: "POST".to_owned(),
-        url: device_endpoint.to_owned(),
-        headers: vec![
-            ("Accept".to_owned(), "application/json".to_owned()),
-            ("Content-Type".to_owned(), "application/json".to_owned()),
-        ],
-        body: Some(body.to_string().into_bytes()),
-    })?;
+    let scope = asked_scope(scope)?;
+    let resp = post_form(
+        transport,
+        device_endpoint,
+        &[("client_id", client_id), ("scope", scope)],
+    )?;
     if resp.status < 200 || resp.status >= 300 {
         return Err(VcsFailure::new(
             VcsProblem::Failed,
@@ -265,38 +340,19 @@ pub fn poll_device_code(
     client_id: &str,
     device_code: &str,
 ) -> Result<DevicePollStatus, VcsFailure> {
-    let token_endpoint = validate_https_url(token_endpoint)?;
-    let body = serde_json::json!({
-        "client_id": client_id,
-        "device_code": device_code,
-        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-    });
-    let resp = transport.send(HttpRequest {
-        method: "POST".to_owned(),
-        url: token_endpoint.to_owned(),
-        headers: vec![
-            ("Accept".to_owned(), "application/json".to_owned()),
-            ("Content-Type".to_owned(), "application/json".to_owned()),
+    let resp = post_form(
+        transport,
+        token_endpoint,
+        &[
+            ("client_id", client_id),
+            ("device_code", device_code),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ],
-        body: Some(body.to_string().into_bytes()),
-    })?;
+    )?;
     let v: Value = serde_json::from_slice(&resp.body)
         .map_err(|e| VcsFailure::new(VcsProblem::Failed, format!("Invalid token JSON: {e}")))?;
-    if let Some(tok) = v.get("access_token").and_then(Value::as_str) {
-        let scopes = v
-            .get("scope")
-            .and_then(Value::as_str)
-            .map(|s| {
-                s.split([' ', ','])
-                    .filter(|p| !p.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        return Ok(DevicePollStatus::Authorized {
-            access_token: tok.to_owned(),
-            scopes,
-        });
+    if let Some(grant) = TokenGrant::read(&v) {
+        return Ok(DevicePollStatus::Authorized(grant));
     }
     match v.get("error").and_then(Value::as_str) {
         Some("authorization_pending") => Ok(DevicePollStatus::Pending),
@@ -326,6 +382,7 @@ pub fn build_pkce_request(
     scope: &str,
 ) -> Result<PkceRequest, VcsFailure> {
     let authorize_endpoint = validate_https_url(authorize_endpoint)?;
+    let scope = asked_scope(scope)?;
     let verifier = random_base64url(32)?;
     let state = random_base64url(16)?;
     let challenge = pkce_s256_challenge(&verifier);
@@ -345,7 +402,7 @@ pub fn build_pkce_request(
     })
 }
 
-/// Exchanges an OAuth PKCE authorization code for an access token.
+/// Exchanges an OAuth PKCE authorization code for its tokens.
 pub fn exchange_pkce_code(
     transport: &dyn HttpTransport,
     token_endpoint: &str,
@@ -353,24 +410,18 @@ pub fn exchange_pkce_code(
     redirect_uri: &str,
     code: &str,
     verifier: &str,
-) -> Result<(String, Vec<String>), VcsFailure> {
-    let token_endpoint = validate_https_url(token_endpoint)?;
-    let body = serde_json::json!({
-        "client_id": client_id,
-        "code": code,
-        "redirect_uri": redirect_uri,
-        "code_verifier": verifier,
-        "grant_type": "authorization_code",
-    });
-    let resp = transport.send(HttpRequest {
-        method: "POST".to_owned(),
-        url: token_endpoint.to_owned(),
-        headers: vec![
-            ("Accept".to_owned(), "application/json".to_owned()),
-            ("Content-Type".to_owned(), "application/json".to_owned()),
+) -> Result<TokenGrant, VcsFailure> {
+    let resp = post_form(
+        transport,
+        token_endpoint,
+        &[
+            ("client_id", client_id),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", verifier),
+            ("grant_type", "authorization_code"),
         ],
-        body: Some(body.to_string().into_bytes()),
-    })?;
+    )?;
     if resp.status < 200 || resp.status >= 300 {
         return Err(VcsFailure::new(
             VcsProblem::Failed,
@@ -379,45 +430,22 @@ pub fn exchange_pkce_code(
     }
     let v: Value = serde_json::from_slice(&resp.body)
         .map_err(|e| VcsFailure::new(VcsProblem::Failed, format!("Invalid token JSON: {e}")))?;
-    let tok = v
-        .get("access_token")
-        .and_then(Value::as_str)
-        .ok_or_else(|| VcsFailure::new(VcsProblem::Failed, "Missing access_token in response"))?;
-    let scopes = v
-        .get("scope")
-        .and_then(Value::as_str)
-        .map(|s| {
-            s.split([' ', ','])
-                .filter(|p| !p.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((tok.to_owned(), scopes))
+    TokenGrant::read(&v)
+        .ok_or_else(|| VcsFailure::new(VcsProblem::Failed, "Missing access_token in response"))
 }
 
 fn fetch_authenticated_username(
     transport: &dyn HttpTransport,
     instance: &HostInstance,
+    method: SignInMethod,
     token: &str,
 ) -> Result<String, VcsFailure> {
     let base = validate_https_url(&instance.api_url)?.trim_end_matches('/');
-    let (url, auth_header, field) = match instance.kind {
-        HostKind::GitHub => (
-            format!("{base}/user"),
-            ("Authorization".to_owned(), format!("Bearer {token}")),
-            "login",
-        ),
-        HostKind::GitLab => (
-            format!("{base}/user"),
-            ("PRIVATE-TOKEN".to_owned(), token.to_owned()),
-            "username",
-        ),
-        HostKind::Forgejo => (
-            format!("{base}/user"),
-            ("Authorization".to_owned(), format!("token {token}")),
-            "login",
-        ),
+    let url = format!("{base}/user");
+    let auth_header = api_header(instance.kind, method, token);
+    let field = match instance.kind {
+        HostKind::GitHub | HostKind::Forgejo => "login",
+        HostKind::GitLab => "username",
     };
     let resp = transport.send(HttpRequest {
         method: "GET".to_owned(),

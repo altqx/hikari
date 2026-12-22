@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -14,7 +15,9 @@ use hikari_a11y::ControlA11yExt;
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
     Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
-    ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    ScrollBar, ToolButton, control_focus, control_scope, focus_as_tab, focus_outline, footer_order,
+    is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
+    tab_focused,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
@@ -96,6 +99,10 @@ pub struct MessageBoxSpec {
     pub detail: Option<String>,
     pub severity: NoticeSeverity,
     pub dont_ask: bool,
+    /// The check box's own words; "Don't ask again" when unset.
+    pub dont_ask_text: Option<String>,
+    /// Opens with the check box ticked.
+    pub dont_ask_checked: bool,
     pub details: Option<String>,
     pub choices: Vec<MessageChoice>,
 }
@@ -259,10 +266,10 @@ impl MessageBoxView {
         callback: Option<MessageBoxCallback>,
         cx: &mut Context<Self>,
     ) {
+        self.dont_ask_checked = spec.dont_ask && spec.dont_ask_checked;
         self.active = Some(ActiveMessage { spec, callback });
         self.focus_pending = true;
         self.details_expanded = false;
-        self.dont_ask_checked = false;
         cx.notify();
     }
 
@@ -386,6 +393,8 @@ fn prompt_spec(
             PromptLevel::Critical => NoticeSeverity::Error,
         },
         dont_ask: false,
+        dont_ask_text: None,
+        dont_ask_checked: false,
         details: None,
         choices,
     }
@@ -470,11 +479,14 @@ impl MessageBoxView {
             div()
                 .mt(px(8.0))
                 .child(
-                    CheckBox::new("hikari-message-box-dont-ask", dont_ask_label)
-                        .checked(self.dont_ask_checked)
-                        .on_toggle(move |_, _, cx| {
-                            toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
-                        }),
+                    CheckBox::new(
+                        "hikari-message-box-dont-ask",
+                        spec.dont_ask_text.clone().unwrap_or(dont_ask_label),
+                    )
+                    .checked(self.dont_ask_checked)
+                    .on_toggle(move |_, _, cx| {
+                        toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
+                    }),
                 )
                 .into_any_element()
         });
@@ -498,8 +510,17 @@ impl MessageBoxView {
         if let Some(details) = spec.details.clone() {
             let expanded = self.details_expanded;
             let toggler = entity.clone();
+            let id = gpui::ElementId::from("hikari-message-box-disclosure");
+            let focus = control_focus(&id, None, true, window, cx);
+            note_push_button(&focus, window, cx);
+            let space = space_held(&id, window, cx);
+            let on_space = toggler.clone();
             let mut disclosure = div()
-                .id("hikari-message-box-disclosure")
+                .id(id)
+                .track_focus(&focus)
+                .when(tab_focused(&focus, window, cx), |button| {
+                    button.child(focus_outline(4.0, 0.0, &c))
+                })
                 .role(gpui::accesskit::Role::Button)
                 .aria_label(details_label.clone())
                 .aria_expanded(expanded)
@@ -514,9 +535,16 @@ impl MessageBoxView {
                     let hover = c.hover;
                     move |s| s.bg(rgba(hover))
                 })
-                .on_click(move |_, _, cx| {
-                    toggler.update(cx, |this, cx| this.toggle_details(cx));
+                .on_click(move |event, _, cx| {
+                    if !is_space_click(event) {
+                        toggler.update(cx, |this, cx| this.toggle_details(cx));
+                    }
                 });
+            disclosure = space_activates(
+                disclosure,
+                space,
+                Rc::new(move |_, cx| on_space.update(cx, |this, cx| this.toggle_details(cx))),
+            );
             if let Some(chevron) = message_icon_role(
                 if expanded {
                     "chevron-down"
@@ -622,10 +650,9 @@ impl MessageBoxView {
                 .w_full()
                 .text_color(rgba(c.text))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    let on_other_button = button_focus
-                        .iter()
-                        .enumerate()
-                        .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
+                    let on_default =
+                        default_index.is_some_and(|index| button_focus[index].is_focused(window));
+                    let on_other_button = !on_default && push_button_focused(window, cx);
                     match event.keystroke.key.as_str() {
                         "escape" => {
                             this.press_escape(cx);
@@ -1365,218 +1392,6 @@ impl InlineBarHost {
         }
         self.closed = true;
         cx.emit(InlineBarEvent::Closed);
-        cx.notify();
-        true
-    }
-}
-
-/// Events emitted by [`ChooseStylesPopover`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChooseStylesEvent {
-    Changed(Vec<String>),
-    Acted(Vec<String>),
-}
-
-/// Multi-select style chooser popover with live apply, Esc revert, filter search, and 50k-style speed.
-pub struct ChooseStylesPopover {
-    i18n: Entity<I18nEntity>,
-    opened: bool,
-    all_styles: Vec<String>,
-    checked: HashSet<String>,
-    initial_checked: HashSet<String>,
-    counts: BTreeMap<String, usize>,
-    search: String,
-    action_text: Option<String>,
-    highlighted_shown: Option<usize>,
-    search_focused: bool,
-}
-
-impl EventEmitter<ChooseStylesEvent> for ChooseStylesPopover {}
-
-impl ChooseStylesPopover {
-    pub fn new(i18n: Entity<I18nEntity>) -> Self {
-        Self {
-            i18n,
-            opened: false,
-            all_styles: Vec::new(),
-            checked: HashSet::new(),
-            initial_checked: HashSet::new(),
-            counts: BTreeMap::new(),
-            search: String::new(),
-            action_text: None,
-            highlighted_shown: None,
-            search_focused: false,
-        }
-    }
-
-    pub const fn is_open(&self) -> bool {
-        self.opened
-    }
-
-    pub const fn search_focused(&self) -> bool {
-        self.search_focused
-    }
-
-    pub fn counts(&self) -> &BTreeMap<String, usize> {
-        &self.counts
-    }
-
-    pub fn open_for(
-        &mut self,
-        styles: Vec<String>,
-        selected: Vec<String>,
-        counts: BTreeMap<String, usize>,
-        action_text: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.all_styles = styles;
-        let checked: HashSet<String> = selected.into_iter().collect();
-        self.initial_checked = checked.clone();
-        self.checked = checked;
-        self.counts = counts;
-        self.search.clear();
-        self.action_text = action_text;
-        self.highlighted_shown = None;
-        self.opened = true;
-        self.search_focused = true;
-        cx.notify();
-    }
-
-    pub fn set_search(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
-        self.search = query.into();
-        self.highlighted_shown = None;
-        cx.notify();
-    }
-
-    pub fn shown(&self) -> Vec<&str> {
-        if self.search.is_empty() {
-            return self.all_styles.iter().map(String::as_str).collect();
-        }
-        let needle = self.search.to_lowercase();
-        self.all_styles
-            .iter()
-            .filter(|s| s.to_lowercase().contains(&needle))
-            .map(String::as_str)
-            .collect()
-    }
-
-    pub fn checked_names(&self) -> Vec<String> {
-        self.all_styles
-            .iter()
-            .filter(|s| self.checked.contains(s.as_str()))
-            .cloned()
-            .collect()
-    }
-
-    pub fn selection_summary(&self, cx: &gpui::App) -> String {
-        let mut args = FluentArgs::new();
-        args.set("arg1", self.checked.len());
-        args.set("arg2", self.all_styles.len());
-        self.i18n
-            .read(cx)
-            .runtime()
-            .format("main-window-of-selected", &args)
-    }
-
-    pub fn action_enabled(&self) -> bool {
-        !self.checked.is_empty()
-    }
-
-    pub fn toggle_style(&mut self, name: &str, cx: &mut Context<Self>) {
-        if !self.checked.remove(name) {
-            self.checked.insert(name.to_owned());
-        }
-        if self.action_text.is_none() {
-            cx.emit(ChooseStylesEvent::Changed(self.checked_names()));
-        }
-        cx.notify();
-    }
-
-    pub fn select_all_shown(&mut self, cx: &mut Context<Self>) {
-        if self.search.is_empty() {
-            self.checked = self.all_styles.iter().cloned().collect();
-        } else {
-            let needle = self.search.to_lowercase();
-            for style in &self.all_styles {
-                if style.to_lowercase().contains(&needle) {
-                    self.checked.insert(style.clone());
-                }
-            }
-        }
-        if self.action_text.is_none() {
-            cx.emit(ChooseStylesEvent::Changed(self.checked_names()));
-        }
-        cx.notify();
-    }
-
-    pub fn select_none_shown(&mut self, cx: &mut Context<Self>) {
-        if self.search.is_empty() {
-            self.checked.clear();
-        } else {
-            let needle = self.search.to_lowercase();
-            self.checked.retain(|s| !s.to_lowercase().contains(&needle));
-        }
-        if self.action_text.is_none() {
-            cx.emit(ChooseStylesEvent::Changed(self.checked_names()));
-        }
-        cx.notify();
-    }
-
-    pub fn move_highlight_down(&mut self, cx: &mut Context<Self>) {
-        let len = self.shown().len();
-        if len == 0 {
-            return;
-        }
-        self.highlighted_shown = Some(match self.highlighted_shown {
-            None => 0,
-            Some(i) => (i + 1).min(len - 1),
-        });
-        cx.notify();
-    }
-
-    pub fn toggle_highlighted(&mut self, cx: &mut Context<Self>) {
-        if let Some(idx) = self.highlighted_shown {
-            let name = self.shown().get(idx).map(|s| (*s).to_owned());
-            if let Some(name) = name {
-                self.toggle_style(&name, cx);
-            }
-        }
-    }
-
-    pub fn act(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.opened || (self.action_text.is_some() && self.checked.is_empty()) {
-            return false;
-        }
-        self.opened = false;
-        self.search_focused = false;
-        if self.action_text.is_some() {
-            cx.emit(ChooseStylesEvent::Acted(self.checked_names()));
-        }
-        cx.notify();
-        true
-    }
-
-    pub fn press_enter(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.action_text.is_some() {
-            self.act(cx)
-        } else {
-            self.opened = false;
-            self.search_focused = false;
-            cx.notify();
-            true
-        }
-    }
-
-    pub fn revert(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.opened {
-            return false;
-        }
-        self.opened = false;
-        self.search_focused = false;
-        if self.action_text.is_none() && self.checked != self.initial_checked {
-            self.checked = self.initial_checked.clone();
-            cx.emit(ChooseStylesEvent::Changed(self.checked_names()));
-        }
         cx.notify();
         true
     }
