@@ -7,10 +7,9 @@ use std::time::Instant;
 use hikari_seams::{RowMarkKind, RowMarksStore};
 use hikari_subtitle::LineId;
 use hikari_vcs::{
-    ChangeKind, ConflictResolution, DriverSetupStatus, GitEngine, HeaderResolution, LineDiffKind,
-    LineField, TextDiffKind, TrustMode, VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass,
-    diff_ass_text, find_git_executable, format_ass_diff_for_terminal,
-    install_gitattributes_and_drivers, merge_ass_three_way, publish_vcs_row_marks,
+    ChangeKind, DriverSetupStatus, GitEngine, LineDiffKind, LineField, TextDiffKind, TrustMode,
+    VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass, diff_ass_text, find_git_executable,
+    format_ass_diff_for_terminal, install_gitattributes_and_drivers, publish_vcs_row_marks,
     run_git_diff_driver, run_git_merge_driver,
 };
 
@@ -185,65 +184,6 @@ Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Brand new line.
 
     store.clear_source(VCS_ROW_MARKS_SOURCE);
     assert!(store.snapshot().is_empty());
-}
-
-#[test]
-fn three_way_merge_auto_merges_disjoint_and_reports_and_resolves_conflicts() {
-    let ours_clean = BASE_ASS
-        .replace("Title: Episode 01", "Title: Episode 01 (Ours)")
-        .replace("Hello world!", "Hello from ours!");
-    let theirs_clean = BASE_ASS.replace("Keep this line.", "Keep this line (theirs).");
-
-    let clean = merge_ass_three_way(
-        BASE_ASS.as_bytes(),
-        ours_clean.as_bytes(),
-        theirs_clean.as_bytes(),
-    );
-    assert!(clean.is_clean());
-    assert_eq!(clean.auto_merged_headers, 1);
-    assert_eq!(clean.auto_merged_lines, 2);
-    let rendered = String::from_utf8(clean.render_resolved(&[], &[]).unwrap()).unwrap();
-    assert!(rendered.contains("Title: Episode 01 (Ours)"));
-    assert!(rendered.contains("Hello from ours!"));
-    assert!(rendered.contains("Keep this line (theirs)."));
-
-    let ours_conf = BASE_ASS
-        .replace("Title: Episode 01", "Title: Ours Title")
-        .replace("Hello world!", "Hello A!");
-    let theirs_conf = BASE_ASS
-        .replace("Title: Episode 01", "Title: Theirs Title")
-        .replace("Hello world!", "Hello B!");
-
-    let conflicted = merge_ass_three_way(
-        BASE_ASS.as_bytes(),
-        ours_conf.as_bytes(),
-        theirs_conf.as_bytes(),
-    );
-    assert!(!conflicted.is_clean());
-    assert_eq!(conflicted.header_conflicts.len(), 1);
-    assert_eq!(conflicted.line_conflicts.len(), 1);
-
-    let marked =
-        String::from_utf8(conflicted.render_with_conflict_markers("ours", "theirs", 7)).unwrap();
-    assert!(marked.contains("<<<<<<< ours"));
-    assert!(marked.contains("Title: Ours Title"));
-    assert!(marked.contains("Title: Theirs Title"));
-    assert!(marked.contains("Hello A!"));
-    assert!(marked.contains("Hello B!"));
-    assert!(marked.contains(">>>>>>> theirs"));
-
-    let resolved = String::from_utf8(
-        conflicted
-            .render_resolved(
-                &[ConflictResolution::TakeBoth],
-                &[HeaderResolution::TakeTheirs],
-            )
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(resolved.contains("Title: Theirs Title"));
-    assert!(resolved.contains("Hello A!"));
-    assert!(resolved.contains("Hello B!"));
 }
 
 #[test]

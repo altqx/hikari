@@ -11,7 +11,7 @@ The karaoke templater turns timed karaoke Lines into effect Lines. Template and 
 
 1. **Read the karaoke.** Find the karaoke Lines and their Styles with `lines_find`. Run `karaoke_check`; when Lines aren't timed yet, time them first (below).
 2. **Write the template** as a Comment Line with the karaoke Lines' Style, using `document_apply`. Start from the simplest template that does what the user wants, such as one `template syl` Line, and add `code` Lines only for values used more than once.
-3. **Preview it.** `karaoke_template_preview` on one karaoke Line answers the Lines the templater would generate from it, without changing anything. A `templater_failed` error carries the templater's message, with the `Template Line: N` or `Code Line: N` to fix.
+3. **Preview it.** `karaoke_template_preview` on one karaoke Line answers the Lines the templater would generate from it, without changing anything. A `templater_failed` error carries the templater's message, with the `Template Line: N` or `Code Line: N` to fix. A `lua_not_trusted` error means the templates hold Lua the user hasn't allowed: tell the user to choose Preview in the Template editor's bar, then try again. Don't retry before that.
 4. **Apply it.** `karaoke_apply_template` with the Document's revision runs the templater on every karaoke Line, or the Lines you name, as one undo step that waits in the user's review.
 5. **Check the result.** Read a few generated Lines and look at a frame in the middle of a syllable with `video_frame`. Fix the template, not the generated Lines, and apply again.
 

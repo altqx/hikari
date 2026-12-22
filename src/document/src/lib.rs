@@ -34,8 +34,8 @@ pub use groups::{
 };
 pub use loader::{
     BackgroundLoadOptions, ImportHookFn, LoadCompletion, LoadHandle, LyricsDecodeFn, ReloadTarget,
-    StagedOpen, WakeFn, load_ass_file_sync, start_background_load,
-    start_background_load_with_options,
+    StagedOpen, WakeFn, load_ass_file_sync, load_subtitle_file_sync, parse_subtitle_file,
+    start_background_load, start_background_load_with_options,
 };
 pub use session::{
     Command, CommandRefusal, Companion, DEFAULT_ASS_SCRIPT, DocumentSession, HistoryStep,
