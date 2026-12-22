@@ -1,5 +1,4 @@
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Global, IntoElement, Render,
@@ -7,15 +6,16 @@ use gpui::{
 };
 use hikari_i18n::FluentValue;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionHandle, Modality,
-    WorkspaceHandle, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, WorkspaceHandle,
+    open_dialog_window,
 };
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
 
 use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
 use crate::media_tabs::shown_media;
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
+use crate::window_media::window_session;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Details {
@@ -111,9 +111,7 @@ fn pixel_format_parts(
 }
 
 fn gather(cx: &App) -> Option<Details> {
-    let live = cx
-        .try_global::<LiveVideoHandle>()
-        .map(|h| Arc::clone(&h.0))?;
+    let live = live_video(cx)?;
     let (path, meta, _, _) = live.timeline_snapshot()?;
     let dummy = path
         .as_ref()
@@ -253,22 +251,19 @@ pub(crate) struct VideoDetailsWindow {
 
 impl VideoDetailsWindow {
     fn new(details: Details, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
-        let media = cx
-            .try_global::<MediaSessionHandle>()
-            .map(|h| h.0.clone())
-            .map(|media| {
-                cx.observe(&media, |this, _, cx| match gather(cx) {
-                    Some(details) => {
-                        this.details = details;
-                        cx.notify();
+        let media = window_session(cx).map(|media| {
+            cx.observe(&media, |this, _, cx| match gather(cx) {
+                Some(details) => {
+                    this.details = details;
+                    cx.notify();
+                }
+                None => {
+                    if let Some(handle) = this.handle.borrow().clone() {
+                        handle.reject(cx);
                     }
-                    None => {
-                        if let Some(handle) = this.handle.borrow().clone() {
-                            handle.reject(cx);
-                        }
-                    }
-                })
-            });
+                }
+            })
+        });
         Self {
             close_focus: cx.focus_handle().tab_stop(true),
             details,

@@ -5,13 +5,13 @@ use gpui::App;
 use hikari_document::DocumentId;
 use hikari_document::document_files::{ProjectGarbageEdit, aegisub_decimal, aspect_garbage};
 use hikari_panel_grid::grid_scroll_position;
-use hikari_panel_video::active_video_panel;
 use hikari_shell::WorkspaceHandle;
 use hikari_tools_ui::export_filters_to_save;
 use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY};
 
-use crate::media_tabs::is_dummy_media;
+use crate::media_tabs::{is_dummy_media, window_showing};
 use crate::tab_media::{MediaFile, tab_media};
+use crate::window_media::video_panel_of;
 
 /// Installs the save-time source of qt-final's `[Aegisub Project Garbage]` media rows.
 pub fn install_project_garbage(cx: &mut App) {
@@ -61,7 +61,9 @@ fn media_file_garbage(
     if !shown {
         return edits;
     }
-    let Some(view) = active_video_panel(cx).and_then(|panel| panel.read(cx).project_view_state(cx))
+    let Some(view) = window_showing(document, cx)
+        .and_then(|window| video_panel_of(window, cx))
+        .and_then(|panel| panel.read(cx).project_view_state(cx))
     else {
         return edits;
     };

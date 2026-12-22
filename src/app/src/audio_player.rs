@@ -13,11 +13,14 @@ use hikari_audio_output::{
 use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer, active_audio_panel};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{CommandError, CommandRegistry, I18nHandle, SettingsChanged, SettingsHandle};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, SettingsChanged, SettingsHandle, active_shell_window,
+};
 use serde_json::{Value, json};
 
 use crate::audio_wiring::AppAudioHandle;
 use crate::video_wiring::LiveVideoHandle;
+use crate::window_media::{set_window_state, state_in, window_state};
 
 /// Plays a short tone on one output device, then returns to the configured one.
 /// Args: `{"device": <row of AUDIO_OUTPUT_CHOICES> | "<device name>"}`; `""` and row 0 are the
@@ -43,6 +46,7 @@ const STARTING: u8 = 1;
 const PLAYING: u8 = 2;
 
 type Job = Box<dyn FnOnce(&AudioBoxPlayer) + Send>;
+type AudioSlot = Arc<Mutex<Option<Arc<DisplayAudio>>>>;
 
 #[derive(Clone, Copy)]
 struct Heard {
@@ -68,10 +72,12 @@ struct ControlShared {
 pub struct AudioControl {
     jobs: Mutex<Sender<Job>>,
     shared: Arc<ControlShared>,
+    /// The audio of the window that played last.
+    heard_audio: Arc<Mutex<AudioSlot>>,
 }
 
 impl AudioControl {
-    fn spawn(player: AudioBoxPlayer) -> Arc<Self> {
+    fn spawn(player: AudioBoxPlayer, heard_audio: Arc<Mutex<AudioSlot>>) -> Arc<Self> {
         let (jobs, rx) = mpsc::channel::<Job>();
         let shared = Arc::new(ControlShared {
             state: AtomicU8::new(IDLE),
@@ -102,6 +108,7 @@ impl AudioControl {
         Arc::new(Self {
             jobs: Mutex::new(jobs),
             shared,
+            heard_audio,
         })
     }
 
@@ -180,13 +187,17 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
     }
 }
 
-impl AudioOutputControl for AudioControl {
-    fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64 {
+impl AudioControl {
+    fn play(&self, audio: &AudioSlot, (start, count): (i64, i64), volume: f64, speed: f64) -> u64 {
         let generation = self.begin();
+        let (audio, heard_audio) = (Arc::clone(audio), Arc::clone(&self.heard_audio));
         self.run_started(generation, move |player| {
+            if let Ok(mut heard) = heard_audio.lock() {
+                *heard = audio;
+            }
             player.set_volume(volume);
             player.set_speed(speed);
-            player.play(start_sample, sample_count);
+            player.play(start, count);
         });
         generation
     }
@@ -200,6 +211,10 @@ impl AudioOutputControl for AudioControl {
         generation
     }
 
+    fn last_play(&self) -> u64 {
+        self.shared.generation.load(Ordering::Acquire)
+    }
+
     fn stop(&self) {
         self.shared.generation.fetch_add(1, Ordering::AcqRel);
         self.shared.state.store(IDLE, Ordering::Release);
@@ -211,8 +226,7 @@ impl AudioOutputControl for AudioControl {
     }
 
     fn current_play(&self) -> Option<u64> {
-        (self.shared.state.load(Ordering::Acquire) != IDLE)
-            .then(|| self.shared.generation.load(Ordering::Acquire))
+        (self.shared.state.load(Ordering::Acquire) != IDLE).then(|| self.last_play())
     }
 
     fn position_ms(&self) -> Option<i64> {
@@ -222,6 +236,56 @@ impl AudioOutputControl for AudioControl {
         let heard = (*self.shared.heard.lock().ok()?)?;
         let since = heard.at.elapsed().as_secs_f64() * 1000.0 * heard.speed;
         Some(heard.ms + since as i64)
+    }
+}
+
+/// A shell window's use of the one sound output: it plays its own audio, and what another window
+/// plays is neither its to stop nor its position.
+struct WindowSound {
+    control: Arc<AudioControl>,
+    audio: AudioSlot,
+    own_play: AtomicU64,
+}
+
+impl WindowSound {
+    fn started(&self, play: u64) -> u64 {
+        self.own_play.store(play, Ordering::Release);
+        play
+    }
+
+    fn is_heard(&self) -> bool {
+        self.control.last_play() == self.own_play.load(Ordering::Acquire)
+    }
+}
+
+impl AudioOutputControl for WindowSound {
+    fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64 {
+        let samples = (start_sample, sample_count);
+        self.started(self.control.play(&self.audio, samples, volume, speed))
+    }
+
+    fn play_clip(&self, clip: Arc<DisplayAudio>, volume: f64) -> u64 {
+        self.started(self.control.play_clip(clip, volume))
+    }
+
+    fn stop(&self) {
+        if self.is_heard() {
+            self.control.stop();
+        }
+    }
+
+    fn set_volume(&self, volume: f64) {
+        if self.is_heard() {
+            self.control.set_volume(volume);
+        }
+    }
+
+    fn current_play(&self) -> Option<u64> {
+        self.control.current_play().filter(|_| self.is_heard())
+    }
+
+    fn position_ms(&self) -> Option<i64> {
+        self.control.position_ms().filter(|_| self.is_heard())
     }
 }
 
@@ -239,23 +303,17 @@ pub fn install_audio_player(cx: &mut App) {
     if cx.has_global::<AudioOutputState>() {
         return;
     }
-    let audio = cx
-        .try_global::<AppAudioHandle>()
-        .map(|h| Arc::clone(&h.shared.audio))
-        .unwrap_or_default();
-    let player_audio = Arc::clone(&audio);
+    let heard_audio: Arc<Mutex<AudioSlot>> = Arc::default();
+    let player_audio = Arc::clone(&heard_audio);
     let player = AudioBoxPlayer::from_factory(
         || -> Box<dyn AudioOutputPort + Send> { Box::new(CpalOutput::default()) },
-        move || player_audio.lock().ok().and_then(|slot| slot.clone()),
+        move || {
+            let window_audio = Arc::clone(&*player_audio.lock().ok()?);
+            window_audio.lock().ok()?.clone()
+        },
     );
     player.set_output_device(configured_device_name(cx));
-    let control = AudioControl::spawn(player);
-    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
-        live.attach_audio_output(Arc::clone(&control) as Arc<dyn AudioOutputControl>, audio);
-    }
-    cx.set_global(AudioPanelPlayer(
-        Arc::clone(&control) as Arc<dyn AudioOutputControl>
-    ));
+    let control = AudioControl::spawn(player, heard_audio);
     let settings = cx
         .try_global::<SettingsHandle>()
         .map(|h| h.0.clone())
@@ -280,7 +338,37 @@ pub fn install_audio_player(cx: &mut App) {
         test_sounds: 0,
         _settings: settings,
     });
+    add_window_sound(cx);
     register_output_commands(cx);
+}
+
+/// Lets the window's video and Audio panel play its audio, once there is an output.
+pub(crate) fn add_window_sound(cx: &mut App) {
+    let Some(state) = cx.try_global::<AudioOutputState>() else {
+        return;
+    };
+    let audio = window_state::<AppAudioHandle>(cx)
+        .map(|h| Arc::clone(&h.shared.audio))
+        .unwrap_or_default();
+    let sound = Arc::new(WindowSound {
+        control: Arc::clone(&state.control),
+        audio: Arc::clone(&audio),
+        own_play: AtomicU64::new(0),
+    });
+    if let Some(live) = window_state::<LiveVideoHandle>(cx) {
+        live.0
+            .attach_audio_output(Arc::clone(&sound) as Arc<dyn AudioOutputControl>, audio);
+    }
+    set_window_state(sound, cx);
+    publish_window_sound(cx);
+}
+
+/// Makes the active window's sound the one its Audio panel plays with.
+pub(crate) fn publish_window_sound(cx: &mut App) {
+    let sound = state_in::<Arc<WindowSound>>(active_shell_window(cx), cx).map(Arc::clone);
+    if let Some(sound) = sound {
+        cx.set_global(AudioPanelPlayer(sound));
+    }
 }
 
 fn register_output_commands(cx: &mut App) {

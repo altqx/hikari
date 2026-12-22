@@ -26,7 +26,7 @@ use hikari_workspace::{
 use serde_json::json;
 
 use crate::media_tabs::drop_launch_video;
-use crate::video_wiring::{LiveVideoHandle, renderer_script};
+use crate::video_wiring::{live_video, renderer_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -225,9 +225,7 @@ impl BackgroundOpenService {
                         .map(|ws| ws.update(cx, |w, cx| w.activate_staged(staged.clone(), cx)));
                     if let Some(Err(err)) = activated {
                         push_load_error_toast(&staged.path, &err, cx);
-                    } else if let Some(live) =
-                        cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
-                    {
+                    } else if let Some(live) = live_video(cx) {
                         let _ = live.set_subtitles(encoded);
                     }
                 }

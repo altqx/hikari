@@ -2,15 +2,13 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, SharedString, Window};
-use hikari_audio_panel::active_audio_panel;
 use hikari_document::{DocumentId, atomic_write};
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::{VideoFrameSource, active_video_panel};
+use hikari_panel_video::VideoFrameSource;
 use hikari_seams::Timecodes as SeamsTimecodes;
 use hikari_settings::ids;
 use hikari_shell::{
-    CommandError, FileDialogRole, FileFilter, MediaSessionHandle, SaveFileRequest, ToastLevel,
-    picker_folder,
+    CommandError, FileDialogRole, FileFilter, SaveFileRequest, ToastLevel, picker_folder,
 };
 use hikari_tools::{
     AegisubFrameTimes, Timecodes, TimecodesError, TimecodesFormat, TimecodesProblem,
@@ -21,11 +19,13 @@ use serde_json::{Value, json};
 
 use super::recent::{forget_recent, native_separators, remember_recent};
 use super::{
-    current_video_path, first_recent, folder_of, live_video, pick_file_from, pick_save_file,
-    post_error_notice, post_notice, settings_list, translate, translate_args,
+    current_video_path, first_recent, folder_of, pick_file_from, pick_save_file, post_error_notice,
+    post_notice, settings_list, translate, translate_args,
 };
 use crate::media_tabs::{document_for_media, media_path, shown_media, update_shown_media};
 use crate::tab_media::{MediaFile, TabMedia, tab_media, update_tab_media};
+use crate::video_wiring::live_video;
+use crate::window_media::{window_audio_panel, window_session, window_video_panel};
 
 const OPEN_TITLE_FTL: &str = "video-open-timecodes-file";
 const SAVE_TITLE_FTL: &str = "video-save-timecodes-file";
@@ -121,7 +121,7 @@ fn seams_timecodes(times: &AegisubFrameTimes, frame_count: i64) -> SeamsTimecode
 }
 
 fn refresh_media_views(cx: &mut App) {
-    if let Some(view) = active_video_panel(cx) {
+    if let Some(view) = window_video_panel(cx) {
         view.update(cx, |view, cx| {
             if view.has_video(cx) && !view.is_playing() {
                 let frame = view.current_frame();
@@ -131,7 +131,7 @@ fn refresh_media_views(cx: &mut App) {
             }
         });
     }
-    if let Some(panel) = active_audio_panel(cx) {
+    if let Some(panel) = window_audio_panel(cx) {
         panel.update(cx, |_, cx| cx.notify());
     }
 }
@@ -200,7 +200,7 @@ pub(crate) fn show_tab_frame_times(cx: &mut App) {
     let replaced = open_timecodes_times(cx).map(|times| seams_timecodes(&times, meta.frame_count));
     live.set_replaced_timecodes(replaced.clone());
     let shown = replaced.or_else(|| live.timeline_snapshot().map(|(_, _, own, _)| own));
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+    if let Some(media) = window_session(cx)
         && let Some(shown) = shown
     {
         media.update(cx, |media, cx| {

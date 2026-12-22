@@ -41,6 +41,7 @@ mod video_follow;
 mod video_open;
 mod video_source;
 mod video_wiring;
+mod window_media;
 mod windows;
 
 use std::env;
@@ -745,6 +746,7 @@ fn install_standard_globals(
         audio_wiring::index_files_in(folders.cache())
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
@@ -754,7 +756,7 @@ fn install_standard_globals(
     chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
     audio_wiring::register_app_audio_commands(cx);
-    audio_wiring::follow_media_timeline(cx);
+    audio_wiring::follow_shown_video(cx);
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
@@ -1123,6 +1125,7 @@ impl ShellWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let win_id = window.window_handle().window_id();
         let shell_window = register_shell_window(window, cx);
+        window_media::open_window_media(shell_window, cx);
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active()
                 && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())

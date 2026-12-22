@@ -2,15 +2,14 @@ mod list_files;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_video::VideoFrameSource as _;
-use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, MediaSessionHandle, WorkspaceHandle,
-};
+use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, WorkspaceHandle};
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::timing_helpers::snap_to_scene;
 use hikari_visual_overlay::open_align_to_video;
 use serde_json::json;
 
 use crate::video_wiring::LiveVideoHandle;
+use crate::window_media::{window_session, window_state};
 
 fn has_editing_target(cx: &App) -> bool {
     cx.try_global::<WorkspaceHandle>()
@@ -18,12 +17,11 @@ fn has_editing_target(cx: &App) -> bool {
 }
 
 fn has_video(cx: &App) -> bool {
-    cx.try_global::<MediaSessionHandle>()
-        .is_some_and(|h| h.0.read(cx).timeline().video().is_some())
+    window_session(cx).is_some_and(|media| media.read(cx).timeline().video().is_some())
 }
 
 fn exact_timebase(cx: &App) -> Option<LegacyTimebase> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+    let media = window_session(cx)?.read(cx);
     let timeline = media.timeline();
     if timeline.video().is_none() || !timeline.has_exact_timebase() {
         return None;
@@ -41,7 +39,7 @@ fn exact_timebase(cx: &App) -> Option<LegacyTimebase> {
 }
 
 fn shown_frame(cx: &App) -> Option<i64> {
-    let live = cx.try_global::<LiveVideoHandle>()?;
+    let live = window_state::<LiveVideoHandle>(cx)?;
     live.0.metadata()?;
     Some(live.0.metrics_snapshot().current_frame)
 }
@@ -64,10 +62,10 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
     let Some(timebase) = exact_timebase(cx) else {
         return false;
     };
-    let Some(media) = cx.try_global::<MediaSessionHandle>() else {
+    let Some(media) = window_session(cx) else {
         return false;
     };
-    let keyframes = media.0.read(cx).timeline().keyframes().to_vec();
+    let keyframes = media.read(cx).timeline().keyframes().to_vec();
     let frame = shown_frame(cx)
         .and_then(|f| i32::try_from(f).ok())
         .unwrap_or(0);

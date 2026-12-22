@@ -6,6 +6,7 @@ use super::{
     ActiveDocumentChanged, DocumentSessionEntity, WindowDocumentChanged, WorkspaceChanged,
     WorkspaceEntity,
 };
+use crate::shell_windows::publish_active_window;
 
 /// qt-final's `Workspace` window rules: a document is in exactly one shell window, each window has
 /// its own current document, and [`WorkspaceEntity::active_document`] is the active window's.
@@ -48,6 +49,7 @@ impl WorkspaceEntity {
             self.other_active.insert(self.active_window, id);
         }
         self.active_window = window;
+        publish_active_window(window, cx);
         self.active = self.other_active.remove(&window);
         self.end_active_reference(cx);
         if previous != self.active {
