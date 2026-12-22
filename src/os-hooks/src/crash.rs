@@ -99,7 +99,8 @@ impl ServerHandler for DumpHandler {
     }
 }
 
-const DEFAULT_SERVER_POLL_TIMEOUT: Duration = Duration::from_millis(25);
+const STALE_CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
+const PING_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Runs the out-of-process minidump server until a crash dump is written, all clients disconnect, or `stop` is raised.
 pub fn run_crash_monitor_server(
@@ -107,15 +108,10 @@ pub fn run_crash_monitor_server(
     dump_dir: &Path,
     stop: &Arc<AtomicBool>,
 ) -> Result<(), CrashError> {
-    run_crash_monitor_server_with_poll_timeout(
-        socket_path,
-        dump_dir,
-        stop,
-        DEFAULT_SERVER_POLL_TIMEOUT,
-    )
+    run_crash_monitor_server_with_poll_timeout(socket_path, dump_dir, stop, STALE_CLIENT_TIMEOUT)
 }
 
-/// Runs the out-of-process minidump server with a custom abort-poll timeout.
+/// Runs the out-of-process minidump server, dropping a client that sends nothing for `poll_timeout`.
 pub fn run_crash_monitor_server_with_poll_timeout(
     socket_path: &Path,
     dump_dir: &Path,
@@ -154,6 +150,23 @@ pub struct CrashGuard {
     handler: Option<CrashHandler>,
     client: Option<Arc<Client>>,
     monitor_child: Option<Child>,
+    keepalive: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
+}
+
+fn keep_alive(client: &Arc<Client>) -> Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let client = Arc::clone(client);
+    std::thread::Builder::new()
+        .name("hikari-crash-ping".to_owned())
+        .spawn(move || {
+            while !stopped.load(Ordering::Acquire) {
+                let _ = client.ping();
+                std::thread::park_timeout(PING_INTERVAL);
+            }
+        })
+        .ok()
+        .map(|thread| (stop, thread))
 }
 
 impl CrashGuard {
@@ -181,10 +194,12 @@ impl CrashGuard {
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let _ = monitor_pid;
 
+        let keepalive = keep_alive(&client);
         Ok(Self {
             handler: Some(handler),
             client: Some(client),
             monitor_child: None,
+            keepalive,
         })
     }
 
@@ -223,7 +238,7 @@ impl CrashGuard {
         }
     }
 
-    /// Sends a heartbeat ping to the out-of-process crash monitor.
+    /// Sends a heartbeat ping to the out-of-process crash monitor; the guard also pings it every second.
     pub fn ping(&self) -> Result<(), CrashError> {
         if let Some(client) = &self.client {
             client.ping()?;
@@ -234,6 +249,11 @@ impl CrashGuard {
 
 impl Drop for CrashGuard {
     fn drop(&mut self) {
+        if let Some((stop, thread)) = self.keepalive.take() {
+            stop.store(true, Ordering::Release);
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
         if let Some(client) = self.client.take() {
             let _ = client.send_message(MSG_SHUTDOWN, Vec::new());
             drop(client);

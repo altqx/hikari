@@ -2,17 +2,19 @@ use gpui::AppContext as _;
 use hikari_panel_workspace::{LogSeverity, app_log};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    I18nEntity, LogNoticeRequest, ToastHandle, ToastHost, ToastLevel, log_notice, post_notice,
+    I18nEntity, LogNoticeRequest, ToastHandle, ToastHost, ToastLevel, log_line, log_notice,
+    post_notice,
 };
 
 #[test]
-fn notices_reach_the_one_app_log_in_order_with_their_windows_and_pop_toasts() {
+fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
     hikari_test_support::run_headless_no_gpu(|session| async move {
         session.update(|cx| {
             let i18n = cx.new(|_| I18nEntity::bundled());
             let toasts = cx.new(|_| ToastHost::new(i18n));
             cx.set_global(ToastHandle(toasts.clone()));
             log_notice(cx, LogSeverity::Warning, "Fonts", "first");
+            log_line(cx, LogSeverity::Info, "Shapes", "quiet");
             post_notice(
                 cx,
                 LogNoticeRequest::new(LogSeverity::Error, "Open", "second")
@@ -46,6 +48,12 @@ fn notices_reach_the_one_app_log_in_order_with_their_windows_and_pop_toasts() {
                         String::new()
                     ),
                     (
+                        LogSeverity::Info,
+                        "Shapes".into(),
+                        "quiet".into(),
+                        String::new()
+                    ),
+                    (
                         LogSeverity::Error,
                         "Open".into(),
                         "second".into(),
@@ -75,7 +83,7 @@ fn notices_reach_the_one_app_log_in_order_with_their_windows_and_pop_toasts() {
             drop(store);
             assert_eq!(log.lock().error_count(), 1);
 
-            let popped: Vec<_> = (1..=3)
+            let popped: Vec<_> = (1..=4)
                 .filter_map(|id| toasts.read(cx).toast(id))
                 .map(|t| (t.level, t.message.to_string(), t.expires_at.is_some()))
                 .collect();
