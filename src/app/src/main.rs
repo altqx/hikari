@@ -21,6 +21,7 @@ mod mux;
 mod panels;
 mod project_garbage;
 mod projects;
+mod reference_wiring;
 mod sample_frame;
 mod tab_menu;
 mod update_transport;
@@ -722,6 +723,7 @@ fn install_standard_globals(
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
     mux::register(cx);
+    reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
