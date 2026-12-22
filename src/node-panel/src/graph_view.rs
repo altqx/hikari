@@ -34,6 +34,8 @@ pub const PANEL_NODE_GRAPH: &str = "NodeGraph";
 
 const REFUSAL_TIME: Duration = Duration::from_secs(3);
 const FRAME_TITLE: &str = "node-effects-frame";
+/// GPUI reports a wheel notch as three lines; Qt counts 120 for it.
+const ROTATION_PER_LINE: f64 = 120.0 / 3.0;
 
 /// A wire being dragged from an output, or picked up from an input.
 #[derive(Debug, Clone, PartialEq)]
@@ -1926,7 +1928,7 @@ impl NodeGraphView {
     fn scroll(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let at = self.local(ev.position);
         let angle = match ev.delta {
-            ScrollDelta::Lines(l) => f64::from(l.y) * 120.0,
+            ScrollDelta::Lines(l) => f64::from(l.y) * ROTATION_PER_LINE,
             ScrollDelta::Pixels(p) => f64::from(p.y),
         };
         self.zoom_at(at, self.zoom * 1.0015f64.powf(angle));
