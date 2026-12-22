@@ -468,32 +468,31 @@ impl RenderOnce for SegmentedButtons {
 /// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
 /// icon and its 6 px spacing.
 fn segment_width(segment: &Segment, window: &Window) -> f32 {
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let width = |weight: FontWeight| {
-        let mut font = style.font();
-        font.weight = weight;
-        let run = TextRun {
-            len: segment.text.len(),
-            font,
-            ..Default::default()
-        };
-        f32::from(
-            window
-                .text_system()
-                .shape_line(segment.text.clone(), size, &[run], None)
-                .width,
-        )
-    };
-    let label = width(FontWeight::NORMAL)
-        .max(width(FontWeight::SEMIBOLD))
-        .ceil();
+    let width = |weight| label_width(&segment.text, weight, window);
+    let label = width(FontWeight::NORMAL).max(width(FontWeight::SEMIBOLD));
     let icon = if segment.icon.is_some() {
         16.0 + 6.0
     } else {
         0.0
     };
     label + 20.0 + icon
+}
+
+/// The whole pixels `text` takes in the window's current text style, at `weight`.
+pub(crate) fn label_width(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let mut font = style.font();
+    font.weight = weight;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    let shaped = window
+        .text_system()
+        .shape_line(text.clone(), size, &[run], None);
+    f32::from(shaped.width).ceil()
 }
 
 /// One tab of a [`TabBar`].
