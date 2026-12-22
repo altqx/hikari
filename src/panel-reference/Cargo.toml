@@ -1,6 +1,6 @@
 [package]
 name = "hikari-panel-reference"
-description = "L3 GPUI Reference panel: read-only reference grid chrome, linked navigation, Also-in occurrences and the Original text tools row"
+description = "L3 GPUI Reference panel: read-only reference grid chrome, linked navigation and Also-in occurrences"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
