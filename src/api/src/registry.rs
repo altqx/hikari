@@ -799,6 +799,10 @@ impl Api {
         result
     }
 
+    pub fn has_open_group(&self, caller_id: &str) -> bool {
+        self.groups.is_open(caller_id)
+    }
+
     pub fn end_group(&mut self, caller_id: &str, host: &mut ApiHost<'_>) {
         if let Some(docs) = host.documents.as_deref_mut() {
             self.groups.end(caller_id, docs);

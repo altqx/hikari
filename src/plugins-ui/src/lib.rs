@@ -44,7 +44,7 @@ pub use status_items::{
 };
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
-    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, PluginsUnsandboxed,
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApi, PluginApiFallback, PluginsUnsandboxed,
     ShowPanel, install_dev_folder, load_installed_plugins, plugins_changed,
     register_plugins_wiring, report_program_refusal, report_sandbox_refusal, run_plugin_command,
     set_plugin_enabled,

@@ -1,6 +1,7 @@
 mod commands;
 mod grid;
 mod panels;
+mod plugin_calls;
 mod ports;
 #[cfg(test)]
 mod tests;
@@ -19,7 +20,8 @@ use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
-    FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost, WorkspaceDocument,
+    FROZEN_REFERENCE_JSON, PanelHost, Problems, ProgramHost, Registry, RowMarks, SettingsHost,
+    WorkspaceDocument,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -35,7 +37,7 @@ use serde_json::Value;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
-pub(crate) use ports::app_places;
+pub(crate) use plugin_calls::{PluginAnswer, call_for_plugin, end_open_group, forget_caller};
 use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
@@ -168,7 +170,22 @@ fn return_documents(open: OpenDocuments, cx: &mut App) {
     }
 }
 
+/// What only a plugin's call reaches.
+#[derive(Default)]
+struct PluginReach<'a> {
+    programs: Option<&'a mut dyn ProgramHost>,
+    problems: Option<&'a mut Problems>,
+}
+
 pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R) -> R {
+    with_plugin_reach(cx, PluginReach::default(), f)
+}
+
+fn with_plugin_reach<R>(
+    cx: &mut App,
+    reach: PluginReach<'_>,
+    f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R,
+) -> R {
     let ApiState {
         mut api,
         skills,
@@ -224,7 +241,11 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
             skills: skills.as_ref().map(|skills| skills as &dyn SkillHost),
             project: Some(&project_port),
             translation: Some(&translation_port),
-            problems: Some(&mut problems),
+            problems: Some(match reach.problems {
+                Some(own) => own,
+                None => &mut problems,
+            }),
+            programs: reach.programs.map(|port| port as &mut dyn ProgramHost),
             marks: Some(&mut marks),
             regex: regex.as_deref(),
             vcs: Some(&git),

@@ -6,6 +6,11 @@ use hikari_ai::ApiCaller;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
+use hikari_os_hooks::OsSandbox;
+use hikari_plugin_protocol::manifest::Manifest;
+use hikari_plugin_runtime::api_hosts::plugin_caller;
+use hikari_plugin_runtime::confinement::ProgramConfinement;
+use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
@@ -14,7 +19,10 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use super::{AppApi, install_api_host, with_api_host};
+use super::{
+    AppApi, PluginAnswer, call_for_plugin, end_open_group, forget_caller, install_api_host,
+    with_api_host,
+};
 
 const SAMPLE_ASS: &[u8] = concat!(
     "[Script Info]\n",
@@ -684,4 +692,83 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
     call(cx, "marks.clear", json!({ "document": marked.0 }));
     cx.run_until_parked();
     assert!(shown(cx).is_empty());
+}
+
+fn no_programs() -> Arc<PluginPrograms> {
+    Arc::new(PluginPrograms::new(
+        |_| None,
+        |_, _| None,
+        ProgramConfinement {
+            launcher: Arc::new(OsSandbox),
+            network_allowed: Arc::new(|| false),
+            low_rights_helper: None,
+            refused: Arc::new(|_, _| {}),
+        },
+        |_, _| {},
+        |_| {},
+    ))
+}
+
+#[gpui::test]
+fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
+    cx: &mut TestAppContext,
+) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let (other, open) = workspace.update(cx, |ws, cx| {
+        let mut sample =
+            || ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx);
+        (sample(), sample())
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let caller = plugin_caller(&Manifest {
+        id: "org.example.writer".to_owned(),
+        ..Manifest::default()
+    });
+    let programs = no_programs();
+    let call = |operation: &str, params: Value, cx: &mut TestAppContext| {
+        let answer =
+            cx.update(|cx| call_for_plugin(caller.clone(), &programs, None, operation, params, cx));
+        match answer {
+            PluginAnswer::Now(result) => result,
+            PluginAnswer::Later(work) => work(),
+        }
+    };
+    let steps = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let session = workspace.read(cx).session_entity(open).unwrap();
+            session.read(cx).history_steps().len()
+        })
+    };
+    let before = steps(cx);
+
+    let refused = call("documents.get", json!({ "document": other.0 }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+    let refused = call("vcs.refs", json!({}), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+    let refused = call("programs.start", json!({ "program": "tool" }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+
+    call("document.group_begin", json!({ "name": "Tidy" }), cx).unwrap();
+    for text in ["One", "Two"] {
+        let line = call("lines.list", json!({}), cx).unwrap();
+        let edit = json!({
+            "op": "set_line",
+            "line": line["lines"][0]["id"],
+            "fields": { "text": text }
+        });
+        let params = json!({ "revision": line["revision"], "name": text, "edits": [edit] });
+        call("document.apply", params, cx).unwrap();
+    }
+    assert_eq!(steps(cx), before + 2);
+    cx.update(|cx| end_open_group(&caller.id, cx));
+    assert_eq!(steps(cx), before + 1);
+
+    let handle =
+        cx.update(|cx| with_api_host(cx, |api, _| api.grant_file(&caller.id, "/subs/a.txt", true)));
+    cx.update(|cx| forget_caller(&caller.id, cx));
+    let refused = call("files.read", json!({ "file": handle }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
 }

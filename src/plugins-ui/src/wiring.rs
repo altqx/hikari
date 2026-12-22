@@ -52,24 +52,37 @@ pub struct PluginsUnsandboxed(pub bool);
 
 impl Global for PluginsUnsandboxed {}
 
-/// Returns the reply, or `None` when it will come later through [`answer_plugin`].
-pub type PluginApiHandler = Rc<dyn Fn(&mut App, &PluginCall, ServiceCall) -> Option<ServiceReply>>;
+/// The app's side of a running plugin.
+pub trait PluginApi {
+    /// Answers an API, files or setting call that the plugins UI doesn't serve itself. Returns
+    /// `None` when the reply will come later through [`answer_plugin`].
+    fn answer(&self, call: &PluginCall, request: ServiceCall, cx: &mut App)
+    -> Option<ServiceReply>;
 
-/// Answers the API, files and setting calls of plugins that the plugins UI doesn't serve itself.
+    /// The plugin finished a command, an event or a timer.
+    fn unit_ended(&self, plugin: &str, cx: &mut App);
+
+    /// The plugin's process ended.
+    fn stopped(&self, plugin: &str, cx: &mut App);
+}
+
 #[derive(Clone, Default)]
-pub struct PluginApiFallback(Option<PluginApiHandler>);
+pub struct PluginApiFallback(Option<Rc<dyn PluginApi>>);
 
 impl Global for PluginApiFallback {}
 
 impl PluginApiFallback {
-    pub fn set(&mut self, handler: PluginApiHandler) {
-        self.0 = Some(handler);
+    pub fn set(&mut self, api: Rc<dyn PluginApi>) {
+        self.0 = Some(api);
+    }
+
+    pub(crate) fn of(cx: &App) -> Option<Rc<dyn PluginApi>> {
+        cx.try_global::<Self>()?.0.clone()
     }
 
     fn answer(cx: &mut App, call: &PluginCall, request: ServiceCall) -> Option<ServiceReply> {
-        let handler = cx.default_global::<Self>().0.clone();
-        match handler {
-            Some(handler) => handler(cx, call, request),
+        match Self::of(cx) {
+            Some(api) => api.answer(call, request, cx),
             None => Some(ServiceReply::refused(PluginRpcError::refused(
                 "unavailable",
                 "HikariSub offers no API here",

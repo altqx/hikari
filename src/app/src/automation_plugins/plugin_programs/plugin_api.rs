@@ -1,86 +1,31 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::fs;
+use std::sync::Arc;
+use std::thread;
 
-use hikari_api::host::{DocumentHost, WorkspaceDocument};
+use futures::channel::oneshot;
+use gpui::App;
 use hikari_api::registry::ApiResult;
-use hikari_api::{AppPlaces, ProblemField, ProblemSeverity, Problems};
+use hikari_api::{ProblemField, ProblemSeverity, Problems};
 use hikari_automation::{
     DiagnosticSeverity, LanguageField, LanguageProblem, LanguageProblemFix,
     LanguageProblemsSink as _, ProblemEdit,
 };
-use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
-use hikari_plugin_runtime::api_hosts::{
-    PluginApiReach, PluginApiSession, PluginCallOutcome, ProgramRunCall,
-};
+use hikari_plugin_runtime::api_hosts::{file_in_place, plugin_caller};
 use hikari_plugin_runtime::programs::PluginPrograms;
-use serde_json::Value;
+use hikari_plugins_ui::{PluginApi, PluginCall, answer_plugin};
+use hikari_shell::WorkspaceHandle;
+use serde_json::{Value, json};
 
-use super::{Shared, lock};
-
-pub(super) struct SnapshotDocument {
-    pub session: DocumentSession,
-    pub title: String,
-    pub path: Option<String>,
-}
-
-/// The open documents as plugins last saw them, refreshed on the UI thread.
-#[derive(Default)]
-pub(super) struct Snapshots {
-    pub docs: BTreeMap<u64, SnapshotDocument>,
-    pub active: Option<u64>,
-}
-
-impl DocumentHost for Snapshots {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.docs
-            .iter()
-            .map(|(&id, doc)| WorkspaceDocument {
-                id: DocumentId(id),
-                title: doc.title.clone(),
-                path: doc.path.clone(),
-                plugin_format: None,
-            })
-            .collect()
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        self.active.map(DocumentId)
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.docs.get(&document.0).map(|d| &d.session)
-    }
-
-    fn session_mut(&mut self, _document: DocumentId) -> Option<&mut DocumentSession> {
-        None
-    }
-
-    fn select(&mut self, _document: DocumentId, _selection: Selection) -> bool {
-        false
-    }
-
-    fn committed(&mut self, _document: DocumentId) {}
-}
-
-#[derive(Default)]
-pub(super) struct ApiState {
-    sessions: BTreeMap<String, PluginApiSession>,
-    sets: BTreeMap<String, BTreeSet<String>>,
-}
-
-impl ApiState {
-    pub fn forget(&mut self, plugin: &str) {
-        self.sessions.remove(plugin);
-    }
-}
+use super::{PluginEntry, Shared, lock};
+use crate::api_host::{
+    PluginAnswer, call_for_plugin, end_open_group, forget_caller, with_api_host,
+};
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
-    ServiceReply {
-        ok: false,
-        payload_json: None,
-        error: Some(PluginRpcError::refused(kind, message)),
-    }
+    ServiceReply::refused(PluginRpcError::refused(kind, message))
 }
 
 fn answer(value: &Value) -> ServiceReply {
@@ -94,153 +39,158 @@ fn answer(value: &Value) -> ServiceReply {
 fn answer_of(result: ApiResult) -> ServiceReply {
     match result {
         Ok(value) => answer(&value),
-        Err(err) => refusal(&err.code, err.message.clone()),
+        Err(err) => ServiceReply::refused(err.to_rpc_error()),
     }
 }
 
-pub(super) enum Served {
-    Now(ServiceReply),
-    Run(ProgramRunCall),
+fn caller_id(plugin: &str) -> String {
+    format!("plugin:{plugin}")
 }
 
-/// Runs a program to its end; this blocks, so never on the UI thread.
-pub(super) fn run_program(run: ProgramRunCall, programs: &PluginPrograms) -> ServiceReply {
-    answer_of(run.run(programs))
+/// Answers plugins from the app's shared API host, as the caller `plugin:<id>`.
+#[derive(Clone)]
+pub(super) struct AppPluginApi {
+    pub shared: Arc<Shared>,
+    pub programs: Arc<PluginPrograms>,
 }
 
-/// Serves a plugin's API, files and setting calls from the open documents' snapshots, its
-/// folders and its programs; problems it sets join the Problems list.
-pub(super) fn serve(
-    shared: &Shared,
-    programs: &PluginPrograms,
-    plugin: &str,
-    call: ServiceCall,
-    app_places: &dyn Fn() -> AppPlaces,
-) -> Served {
-    match call {
-        ServiceCall::FilesCall {
-            operation,
-            params_json,
-        } if operation == "files.open" => Served::Now(open_file(shared, plugin, &params_json)),
-        ServiceCall::ApiCall {
-            operation,
-            params_json,
+impl PluginApi for AppPluginApi {
+    fn answer(
+        &self,
+        call: &PluginCall,
+        request: ServiceCall,
+        cx: &mut App,
+    ) -> Option<ServiceReply> {
+        match request {
+            ServiceCall::ApiCall {
+                operation,
+                params_json,
+            }
+            | ServiceCall::FilesCall {
+                operation,
+                params_json,
+            } => {
+                let (api, call) = (self.clone(), call.clone());
+                cx.defer(move |cx| api.call(call, &operation, &params_json, cx));
+                None
+            }
+            ServiceCall::SettingGet { id } => {
+                let plugins = lock(&self.shared.plugins);
+                let value = plugins
+                    .get(call.plugin())
+                    .and_then(|entry| entry.settings.get(&id));
+                Some(match value {
+                    Some(value) => answer(value),
+                    None => refusal("not_found", "The setting isn’t set."),
+                })
+            }
+            _ => Some(ServiceReply::refused(PluginRpcError::unknown_operation(
+                "host service",
+            ))),
         }
-        | ServiceCall::FilesCall {
-            operation,
-            params_json,
-        } => api_call(
-            shared,
-            programs,
-            plugin,
-            &operation,
-            &params_json,
-            app_places,
-        ),
-        ServiceCall::SettingGet { id } => Served::Now(
-            match lock(&shared.plugins)
-                .get(plugin)
-                .and_then(|p| p.settings.get(&id).cloned())
-            {
-                Some(value) => answer(&value),
-                None => refusal("not_found", "The setting isn’t set."),
-            },
-        ),
-        _ => Served::Now(ServiceReply {
-            ok: false,
-            payload_json: None,
-            error: Some(PluginRpcError::unknown_operation("host service")),
-        }),
+    }
+
+    fn unit_ended(&self, plugin: &str, cx: &mut App) {
+        let caller = caller_id(plugin);
+        cx.defer(move |cx| end_open_group(&caller, cx));
+    }
+
+    fn stopped(&self, plugin: &str, cx: &mut App) {
+        clear_problems(&self.shared, plugin, &Value::Null);
+        let caller = caller_id(plugin);
+        cx.defer(move |cx| forget_caller(&caller, cx));
     }
 }
 
-fn open_file(shared: &Shared, plugin: &str, params_json: &str) -> ServiceReply {
-    let Ok(params) = serde_json::from_str::<Value>(params_json) else {
-        return refusal("invalid_params", "params aren't JSON");
+impl AppPluginApi {
+    fn call(&self, call: PluginCall, operation: &str, params_json: &str, cx: &mut App) {
+        let entry = lock(&self.shared.plugins).get(call.plugin()).cloned();
+        let reply = match (entry, serde_json::from_str::<Value>(params_json)) {
+            (None, _) => refusal("unavailable", "Plugin is not running."),
+            (_, Err(_)) => refusal("invalid_params", "params aren't JSON"),
+            (Some(entry), Ok(params)) if operation == "files.open" => {
+                open_file(&entry, &params, cx)
+            }
+            (Some(entry), Ok(params)) => {
+                match self.call_api(call.plugin(), &entry, operation, params, cx) {
+                    PluginAnswer::Now(result) => answer_of(result),
+                    PluginAnswer::Later(work) => return answer_later(call, work, cx),
+                }
+            }
+        };
+        answer_plugin(&call, &reply, cx);
+    }
+
+    // MUST KILL: a plugin's problems bypass the shared problems until the Problems panel shows those (#2379).
+    fn call_api(
+        &self,
+        plugin: &str,
+        entry: &PluginEntry,
+        operation: &str,
+        params: Value,
+        cx: &mut App,
+    ) -> PluginAnswer {
+        let caller = plugin_caller(&entry.manifest);
+        if !matches!(operation, "problems.set" | "problems.clear") {
+            return call_for_plugin(caller, &self.programs, None, operation, params, cx);
+        }
+        let mut given = Problems::new();
+        let outcome = call_for_plugin(
+            caller,
+            &self.programs,
+            Some(&mut given),
+            operation,
+            params.clone(),
+            cx,
+        );
+        if matches!(&outcome, PluginAnswer::Now(Ok(_))) {
+            if operation == "problems.clear" {
+                clear_problems(&self.shared, plugin, &params);
+            } else if let Some(document) = params
+                .get("document")
+                .and_then(Value::as_u64)
+                .or_else(|| active_document(cx))
+            {
+                take_problems(&self.shared, plugin, &params, document, &given);
+            }
+        }
+        outcome
+    }
+}
+
+fn active_document(cx: &App) -> Option<u64> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?;
+    workspace.0.read(cx).active_document().map(|id| id.0)
+}
+
+fn open_file(entry: &PluginEntry, params: &Value, cx: &mut App) -> ServiceReply {
+    let granted = |place: &str| {
+        let (_, folder, writable) = entry.folders.iter().find(|(id, ..)| id == place)?;
+        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+        Some((folder, *writable))
     };
-    let mut state = lock(&shared.api);
-    let Some(session) = session_of(shared, &mut state, plugin) else {
-        return refusal("unavailable", "Plugin is not running.");
-    };
-    match session.open(&params) {
-        Ok(value) => answer(&value),
+    match file_in_place(&entry.data_dir, granted, params) {
+        Ok((path, writable)) => {
+            let caller = caller_id(&entry.manifest.id);
+            let path = path.to_string_lossy();
+            let handle = with_api_host(cx, |api, _| api.grant_file(&caller, &path, writable));
+            answer(&json!({ "file": handle }))
+        }
         Err(message) => refusal("not_granted", message),
     }
 }
 
-fn session_of<'a>(
-    shared: &Shared,
-    state: &'a mut ApiState,
-    plugin: &str,
-) -> Option<&'a mut PluginApiSession> {
-    if !state.sessions.contains_key(plugin) {
-        let plugins = lock(&shared.plugins);
-        let entry = plugins.get(plugin)?;
-        let mut session = PluginApiSession::new(&entry.manifest, entry.data_dir.clone());
-        for (permission, folder, writable) in &entry.folders {
-            session.grant(permission, folder, *writable);
+fn answer_later(call: PluginCall, work: Box<dyn FnOnce() -> ApiResult + Send>, cx: &mut App) {
+    let (done, ended) = oneshot::channel();
+    thread::spawn(move || {
+        let _ = done.send(answer_of(work()));
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(reply) = ended.await {
+            cx.update(|cx| answer_plugin(&call, &reply, cx));
         }
-        state.sessions.insert(plugin.to_owned(), session);
-    }
-    state.sessions.get_mut(plugin)
-}
-
-fn reaches_documents(operation: &str) -> bool {
-    !(operation.starts_with("programs.") || operation.starts_with("files."))
-}
-
-fn api_call(
-    shared: &Shared,
-    programs: &PluginPrograms,
-    plugin: &str,
-    operation: &str,
-    params_json: &str,
-    app_places: &dyn Fn() -> AppPlaces,
-) -> Served {
-    let Ok(params) = serde_json::from_str::<Value>(params_json) else {
-        return Served::Now(refusal("invalid_params", "params aren't JSON"));
-    };
-    let mut state = lock(&shared.api);
-    let Some(session) = session_of(shared, &mut state, plugin) else {
-        return Served::Now(refusal("unavailable", "Plugin is not running."));
-    };
-    let mut problems = Problems::new();
-    let outcome = if reaches_documents(operation) {
-        let mut snapshots = lock(&shared.snapshots);
-        let reach = PluginApiReach {
-            app_places,
-            documents: Some(&mut *snapshots),
-            problems: Some(&mut problems),
-        };
-        let outcome = session.call(programs, reach, operation, &params);
-        if matches!(&outcome, PluginCallOutcome::Done(Ok(_))) {
-            let document = params
-                .get("document")
-                .and_then(Value::as_u64)
-                .or(snapshots.active);
-            match operation {
-                "problems.set" => {
-                    if let Some(document) = document {
-                        take_problems(shared, &mut state, plugin, &params, document, &problems);
-                    }
-                }
-                "problems.clear" => clear_problems(shared, &mut state, plugin, &params),
-                _ => {}
-            }
-        }
-        outcome
-    } else {
-        let reach = PluginApiReach {
-            app_places,
-            documents: None,
-            problems: None,
-        };
-        session.call(programs, reach, operation, &params)
-    };
-    match outcome {
-        PluginCallOutcome::Done(result) => Served::Now(answer_of(result)),
-        PluginCallOutcome::Run(run) => Served::Run(run),
-    }
+    })
+    .detach();
 }
 
 fn source_of(plugin: &str, set: &str) -> String {
@@ -260,14 +210,7 @@ fn severity_of(severity: ProblemSeverity) -> DiagnosticSeverity {
     }
 }
 
-fn take_problems(
-    shared: &Shared,
-    state: &mut ApiState,
-    plugin: &str,
-    params: &Value,
-    document: u64,
-    given: &Problems,
-) {
+fn take_problems(shared: &Shared, plugin: &str, params: &Value, document: u64, given: &Problems) {
     let set = set_of(params).unwrap_or("default");
     let source = source_of(plugin, set);
     let mut by_field: BTreeMap<&'static str, Vec<LanguageProblem>> =
@@ -316,20 +259,18 @@ fn take_problems(
             .problems
             .set(plugin, &source, &name, document, field, problems);
     }
-    state
-        .sets
+    lock(&shared.problem_sets)
         .entry(plugin.to_owned())
         .or_default()
         .insert(set.to_owned());
     shared.problems_changed();
 }
 
-fn clear_problems(shared: &Shared, state: &mut ApiState, plugin: &str, params: &Value) {
+fn clear_problems(shared: &Shared, plugin: &str, params: &Value) {
     let document = params.get("document").and_then(Value::as_u64);
     let sets: Vec<String> = match set_of(params) {
         Some(set) => vec![set.to_owned()],
-        None => state
-            .sets
+        None => lock(&shared.problem_sets)
             .get(plugin)
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default(),

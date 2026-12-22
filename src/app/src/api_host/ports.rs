@@ -94,7 +94,7 @@ impl FileHost for FilesPort<'_, '_> {
 }
 
 /// Where no plugin may write, whatever folders the user gave it.
-pub(crate) fn app_places(cx: &App) -> AppPlaces {
+fn app_places(cx: &App) -> AppPlaces {
     let projects = cx
         .try_global::<ProjectsHandle>()
         .into_iter()

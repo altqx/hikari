@@ -246,7 +246,7 @@ struct RunningProcess {
 #[derive(Default)]
 struct StartedTable {
     processes: BTreeMap<String, RunningProcess>,
-    runs_stopped: BTreeMap<String, Arc<AtomicBool>>,
+    plugin_ended: BTreeMap<String, Arc<AtomicBool>>,
     output: BTreeMap<String, Arc<Backlog>>,
     reserved: BTreeMap<String, usize>,
 }
@@ -305,6 +305,13 @@ impl PluginPrograms {
             event_sink: Arc::new(event_sink),
             started: Arc::new(Mutex::new(StartedTable::default())),
         }
+    }
+
+    /// Set once the plugin ends, for the programs it was starting or running until then.
+    fn ended_flag(&self, plugin_id: &str) -> Arc<AtomicBool> {
+        let mut table = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let flag = table.plugin_ended.entry(plugin_id.to_owned());
+        Arc::clone(flag.or_default())
     }
 
     fn authorize<'a>(&self, caller: &'a ProgramCaller) -> Result<&'a str, ProgramError> {
@@ -511,14 +518,7 @@ impl PluginPrograms {
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(1, MAX_TIMEOUT_MS);
 
-        let stopped = Arc::clone(
-            self.started
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .runs_stopped
-                .entry(plugin_id.to_owned())
-                .or_default(),
-        );
+        let stopped = self.ended_flag(plugin_id);
         let StartedProcess {
             handle: mut child,
             stdin: mut stdin_pipe,
@@ -573,10 +573,7 @@ impl PluginPrograms {
         let (stderr_bytes, err_overflow) = err_handle.join().unwrap_or((Vec::new(), false));
 
         if stopped.load(Ordering::SeqCst) {
-            return Err(ProgramError::Refused {
-                reason: "stopped".to_owned(),
-                message: format!("{} was stopped with its plugin", req.program),
-            });
+            return Err(stopped_with_plugin(&req.program));
         }
         if timed_out {
             return Err(ProgramError::Refused {
@@ -617,6 +614,7 @@ impl PluginPrograms {
         req: &ProgramRunRequest,
     ) -> Result<String, ProgramError> {
         let plugin_id = self.authorize(caller)?;
+        let plugin_ended = self.ended_flag(plugin_id);
         let mut slot = {
             let mut table = self.started.lock().unwrap();
             let active = table
@@ -655,6 +653,12 @@ impl PluginPrograms {
 
         {
             let mut table = self.started.lock().unwrap();
+            if plugin_ended.load(Ordering::SeqCst) {
+                drop(table);
+                let mut child = child_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                child.kill_tree();
+                return Err(stopped_with_plugin(&req.program));
+            }
             release_reserved(&mut table.reserved, plugin_id);
             slot.committed = true;
             table.processes.insert(
@@ -781,7 +785,7 @@ impl PluginPrograms {
     pub fn end(&self, plugin_id: &str) {
         let mut to_kill = Vec::new();
         if let Ok(mut table) = self.started.lock() {
-            if let Some(stopped) = table.runs_stopped.remove(plugin_id) {
+            if let Some(stopped) = table.plugin_ended.remove(plugin_id) {
                 stopped.store(true, Ordering::SeqCst);
             }
             let keys: Vec<String> = table
@@ -808,7 +812,7 @@ impl PluginPrograms {
     pub fn end_all(&self) {
         let mut to_kill = Vec::new();
         if let Ok(mut table) = self.started.lock() {
-            for (_, stopped) in std::mem::take(&mut table.runs_stopped) {
+            for (_, stopped) in std::mem::take(&mut table.plugin_ended) {
                 stopped.store(true, Ordering::SeqCst);
             }
             for (_, p) in std::mem::take(&mut table.processes) {
@@ -821,6 +825,13 @@ impl PluginPrograms {
                 child.kill_tree();
             }
         }
+    }
+}
+
+fn stopped_with_plugin(program: &str) -> ProgramError {
+    ProgramError::Refused {
+        reason: "stopped".to_owned(),
+        message: format!("{program} was stopped with its plugin"),
     }
 }
 

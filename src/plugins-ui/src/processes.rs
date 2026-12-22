@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::events::PluginEvents;
 use crate::runtime::PluginRuntimeGlobal;
-use crate::wiring::{notice, report_sandbox_refusal, serve, tr};
+use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr};
 
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
@@ -168,6 +168,9 @@ fn forget_running(plugin: &str, cx: &mut App) {
         events.forget(plugin);
     }
     release_edit_turn(plugin, cx);
+    if let Some(api) = PluginApiFallback::of(cx) {
+        api.stopped(plugin, cx);
+    }
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         rt.with_state_mut(|st, _| st.forget_running(plugin));
     }
@@ -418,7 +421,12 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
         Notice::EventFailed { event, message } => {
             eprintln!("plugin {plugin}: its {event} handler failed: {message}");
         }
-        Notice::UnitEnded => release_edit_turn(plugin, cx),
+        Notice::UnitEnded => {
+            release_edit_turn(plugin, cx);
+            if let Some(api) = PluginApiFallback::of(cx) {
+                api.unit_ended(plugin, cx);
+            }
+        }
         Notice::JobBegan { work, title, .. } => {
             let title = if title.is_empty() {
                 match work {

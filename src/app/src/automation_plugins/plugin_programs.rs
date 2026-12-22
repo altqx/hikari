@@ -27,8 +27,6 @@ use hikari_plugin_protocol::manifest::{
     LanguageServerScope, LanguageServerTags, Manifest, setting_values,
 };
 use hikari_plugin_protocol::project_plugins::{ProjectPlugins, project_settings};
-use hikari_plugin_protocol::wire::ServiceCall;
-use hikari_plugin_runtime::api_hosts::ProgramRunCall;
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugin_runtime::process::ProcessState;
@@ -39,9 +37,8 @@ use hikari_plugin_runtime::programs::{
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginCall, PluginRuntimeGlobal, answer_plugin, emit_plugin_event,
-    emit_program_event, plugin_process_state, plugin_secrets, report_program_refusal,
-    set_start_settings, start_plugin,
+    PluginApiFallback, PluginRuntimeGlobal, emit_plugin_event, emit_program_event,
+    plugin_process_state, plugin_secrets, report_program_refusal, set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -52,8 +49,6 @@ use hikari_shell::{
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
 use serde_json::{Map, Value, json};
-
-use crate::api_host::app_places;
 
 use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project_plugins};
 
@@ -93,8 +88,7 @@ struct Shared {
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
     revision: AtomicU64,
-    snapshots: Mutex<plugin_api::Snapshots>,
-    api: Mutex<plugin_api::ApiState>,
+    problem_sets: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
 
 impl Shared {
@@ -264,23 +258,12 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         }
     })
     .detach();
-    let api_shared = global.shared.clone();
-    let api_programs = global.programs.clone();
-    cx.default_global::<PluginApiFallback>().set(Rc::new(
-        move |cx: &mut App, call: &PluginCall, request: ServiceCall| {
-            let served =
-                plugin_api::serve(&api_shared, &api_programs, call.plugin(), request, &|| {
-                    app_places(cx)
-                });
-            match served {
-                plugin_api::Served::Now(reply) => Some(reply),
-                plugin_api::Served::Run(run) => {
-                    run_program_for(call.clone(), run, Arc::clone(&api_programs), cx);
-                    None
-                }
-            }
-        },
-    ));
+    let plugin_api = plugin_api::AppPluginApi {
+        shared: global.shared.clone(),
+        programs: global.programs.clone(),
+    };
+    cx.default_global::<PluginApiFallback>()
+        .set(Rc::new(plugin_api));
     if !cx.has_global::<ExternalProblemsHandle>() {
         let external = cx.new(|_| ExternalProblems::default());
         cx.set_global(ExternalProblemsHandle(external));
@@ -377,24 +360,6 @@ fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
         }
     }
     out
-}
-
-fn run_program_for(
-    call: PluginCall,
-    run: ProgramRunCall,
-    programs: Arc<PluginPrograms>,
-    cx: &mut App,
-) {
-    let (done, ended) = oneshot::channel();
-    thread::spawn(move || {
-        let _ = done.send(plugin_api::run_program(run, &programs));
-    });
-    cx.spawn(async move |cx| {
-        if let Ok(reply) = ended.await {
-            cx.update(|cx| answer_plugin(&call, &reply, cx));
-        }
-    })
-    .detach();
 }
 
 fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
@@ -665,7 +630,6 @@ fn sync_plugins(
         if !wanted.contains(id) {
             tracked.started.remove(id);
             global.programs.end(id);
-            lock(&global.shared.api).forget(id);
         }
     }
     *lock(&global.shared.plugins) = plugins.iter().cloned().collect();
@@ -772,31 +736,6 @@ fn sync_documents(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
                 }),
             }
         }
-    }
-    {
-        let previous: BTreeMap<u64, u64> = tracked.docs.iter().copied().collect();
-        let mut snapshots = lock(&global.shared.snapshots);
-        snapshots
-            .docs
-            .retain(|id, _| docs.iter().any(|(d, _)| d == id));
-        for (id, session) in &sessions {
-            let revision = session.read(cx).session().revision();
-            if previous.get(id) == Some(&revision) && snapshots.docs.contains_key(id) {
-                continue;
-            }
-            let doc_id = hikari_document::DocumentId(*id);
-            snapshots.docs.insert(
-                *id,
-                plugin_api::SnapshotDocument {
-                    session: session.read(cx).session().read_only_copy(),
-                    title: ws.tab_label(doc_id, cx).unwrap_or_default(),
-                    path: ws
-                        .destination(doc_id)
-                        .map(|p| p.to_string_lossy().into_owned()),
-                },
-            );
-        }
-        snapshots.active = active.map(|(doc, _)| doc);
     }
     *lock(&global.shared.editing) = editing;
     tracked.docs = docs;

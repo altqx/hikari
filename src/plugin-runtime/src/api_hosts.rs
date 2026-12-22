@@ -4,9 +4,9 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use hikari_api::folder::path_inside;
-use hikari_api::host::{ApiHost, DocumentHost, FileHost, ProgramCall, ProgramHost};
+use hikari_api::host::{ApiHost, FileHost, ProgramCall, ProgramHost};
 use hikari_api::registry::{Api, ApiResult, Caller, fail, fail_with};
-use hikari_api::{AppPlaces, Problems};
+use hikari_api::AppPlaces;
 use hikari_plugin_protocol::manifest::Manifest;
 use serde_json::{Value, json};
 
@@ -43,19 +43,47 @@ impl FileHost for DiskFiles<'_> {
     }
 }
 
-struct Programs<'a> {
+/// Answers a plugin's `programs.*` calls. What starts a program is only checked and kept in
+/// `waiting`, because setting up its sandbox takes too long for the UI thread.
+pub struct ProgramsPort<'a> {
     programs: &'a PluginPrograms,
-    run: Option<ProgramRunCall>,
+    pub waiting: Option<WaitingProgram>,
 }
 
-/// A `programs.run` that passed every check and waits to run; it blocks until the program ends.
-pub struct ProgramRunCall {
+impl<'a> ProgramsPort<'a> {
+    pub fn new(programs: &'a PluginPrograms) -> Self {
+        Self {
+            programs,
+            waiting: None,
+        }
+    }
+
+    fn wait(&mut self, caller: &Caller, call: ProgramCall, keeps_running: bool) -> ApiResult {
+        self.waiting = Some(WaitingProgram {
+            caller: caller_of(caller),
+            request: request_of(call),
+            keeps_running,
+        });
+        Ok(Value::Null)
+    }
+}
+
+/// A `programs.run` or `programs.start` that passed every check and waits for its program.
+pub struct WaitingProgram {
     caller: ProgramCaller,
     request: ProgramRunRequest,
+    keeps_running: bool,
 }
 
-impl ProgramRunCall {
-    pub fn run(self, programs: &PluginPrograms) -> ApiResult {
+impl WaitingProgram {
+    /// Starts the program, and waits for its end if it was called with `programs.run`.
+    pub fn answer(self, programs: &PluginPrograms) -> ApiResult {
+        if self.keeps_running {
+            return match programs.start(&self.caller, &self.request) {
+                Ok(process) => Ok(json!({ "process": process })),
+                Err(err) => program_failure(&err),
+            };
+        }
         match programs.run(&self.caller, &self.request) {
             Ok(out) => Ok(json!({
                 "exitCode": out.exit_code,
@@ -66,12 +94,6 @@ impl ProgramRunCall {
             Err(err) => program_failure(&err),
         }
     }
-}
-
-/// What a plugin's API call came to.
-pub enum PluginCallOutcome {
-    Done(ApiResult),
-    Run(ProgramRunCall),
 }
 
 fn program_failure(err: &ProgramError) -> ApiResult {
@@ -123,20 +145,13 @@ fn request_of(call: ProgramCall) -> ProgramRunRequest {
     }
 }
 
-impl ProgramHost for Programs<'_> {
+impl ProgramHost for ProgramsPort<'_> {
     fn run(&mut self, caller: &Caller, call: ProgramCall) -> ApiResult {
-        self.run = Some(ProgramRunCall {
-            caller: caller_of(caller),
-            request: request_of(call),
-        });
-        Ok(Value::Null)
+        self.wait(caller, call, false)
     }
 
     fn start(&mut self, caller: &Caller, call: ProgramCall) -> ApiResult {
-        match self.programs.start(&caller_of(caller), &request_of(call)) {
-            Ok(process) => Ok(json!({ "process": process })),
-            Err(err) => program_failure(&err),
-        }
+        self.wait(caller, call, true)
     }
 
     fn send(&mut self, caller: &Caller, process: &str, data: &str, close: bool) -> ApiResult {
@@ -155,7 +170,43 @@ impl ProgramHost for Programs<'_> {
     }
 }
 
-/// One plugin's view of the API: its files, the folders it was granted and its programs.
+/// Who a plugin is to the API: what its manifest was granted, and nothing the user reviews.
+pub fn plugin_caller(manifest: &Manifest) -> Caller {
+    let permissions = &manifest.permissions;
+    Caller {
+        id: format!("plugin:{}", manifest.id),
+        label: manifest.name.clone(),
+        all_documents: permissions.all_documents.is_some(),
+        vcs_read: permissions.vcs_read.is_some(),
+        programs: permissions.programs.is_some(),
+        presence: permissions.presence.is_some(),
+        ..Caller::default()
+    }
+}
+
+/// Finds the file a `files.open` call names in the plugin's data folder or a granted folder, and
+/// whether the plugin may write it.
+pub fn file_in_place(
+    data_dir: &Path,
+    granted: impl Fn(&str) -> Option<(PathBuf, bool)>,
+    params: &Value,
+) -> Result<(PathBuf, bool), String> {
+    let place = params.get("place").and_then(Value::as_str).unwrap_or("");
+    let rel = params.get("path").and_then(Value::as_str).unwrap_or("");
+    let (root, writable) = if place == PLACE_DATA {
+        fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+        (data_dir.to_path_buf(), true)
+    } else {
+        granted(place).ok_or_else(|| format!("no folder is granted for “{place}”"))?
+    };
+    let path = path_inside(&root, rel)?;
+    if writable && let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    Ok((path, writable))
+}
+
+/// One plugin's view of the API outside the app: its files, the folders it was granted and its programs.
 pub struct PluginApiSession {
     api: Api,
     caller: Caller,
@@ -163,24 +214,11 @@ pub struct PluginApiSession {
     granted: HashMap<String, (PathBuf, bool)>,
 }
 
-/// What a call may reach besides the plugin's own files and programs.
-pub struct PluginApiReach<'a> {
-    /// Where the plugin can't write, whatever folders it was granted; asked only before a write.
-    pub app_places: &'a dyn Fn() -> AppPlaces,
-    pub documents: Option<&'a mut dyn DocumentHost>,
-    pub problems: Option<&'a mut Problems>,
-}
-
 impl PluginApiSession {
     pub fn new(manifest: &Manifest, data_dir: PathBuf) -> Self {
         Self {
             api: Api::new(),
-            caller: Caller {
-                id: format!("plugin:{}", manifest.id),
-                label: manifest.name.clone(),
-                programs: manifest.permissions.programs.is_some(),
-                ..Caller::default()
-            },
+            caller: plugin_caller(manifest),
             data_dir,
             granted: HashMap::new(),
         }
@@ -193,52 +231,33 @@ impl PluginApiSession {
         self.granted.insert(permission.to_owned(), (path, writable));
     }
 
-    /// Makes a call, except for running a program to its end, which the caller does off the UI thread.
+    /// Makes a call and waits for its answer. `app_places` is where the plugin can't write,
+    /// whatever folders it was granted.
     pub fn call(
         &mut self,
         programs: &PluginPrograms,
-        reach: PluginApiReach<'_>,
+        app_places: &dyn Fn() -> AppPlaces,
         operation: &str,
         params: &Value,
-    ) -> PluginCallOutcome {
-        let mut files = DiskFiles {
-            app_places: reach.app_places,
-        };
-        let mut programs = Programs {
-            programs,
-            run: None,
-        };
+    ) -> ApiResult {
+        let mut files = DiskFiles { app_places };
+        let mut port = ProgramsPort::new(programs);
         let mut host = ApiHost {
             files: Some(&mut files),
-            programs: Some(&mut programs),
-            documents: reach.documents.map(|d| d as &mut dyn DocumentHost),
-            problems: reach.problems,
+            programs: Some(&mut port),
             ..ApiHost::default()
         };
         let result = self.api.call(&mut host, &self.caller, operation, params);
-        match programs.run {
-            Some(run) => PluginCallOutcome::Run(run),
-            None => PluginCallOutcome::Done(result),
+        match port.waiting {
+            Some(program) => program.answer(programs),
+            None => result,
         }
     }
 
     /// Answers `files.open` for the plugin's data folder or a granted folder, without a dialog.
     pub fn open(&mut self, params: &Value) -> Result<Value, String> {
-        let place = params.get("place").and_then(Value::as_str).unwrap_or("");
-        let rel = params.get("path").and_then(Value::as_str).unwrap_or("");
-        let (root, writable) = if place == PLACE_DATA {
-            fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
-            (self.data_dir.clone(), true)
-        } else {
-            self.granted
-                .get(place)
-                .cloned()
-                .ok_or_else(|| format!("no folder is granted for “{place}”"))?
-        };
-        let path = path_inside(&root, rel)?;
-        if writable && let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
+        let granted = |place: &str| self.granted.get(place).cloned();
+        let (path, writable) = file_in_place(&self.data_dir, granted, params)?;
         let handle = self
             .api
             .grant_file(&self.caller.id, &path.to_string_lossy(), writable);
