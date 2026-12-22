@@ -74,7 +74,8 @@ impl Render for Tip {
             .text_color(p.text)
             .text_size(px(12.0))
             .flex()
-            .flex_col();
+            .flex_col()
+            .child(hikari_shell::cuts_into_web_views());
         for line in self.text.split('\n') {
             body = body.child(SharedString::from(line.to_owned()));
         }

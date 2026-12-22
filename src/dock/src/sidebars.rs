@@ -17,6 +17,7 @@ use crate::focus::mark_tab_focus;
 use crate::group_header::{HeaderState, activates_control, redraw_after_this_frame};
 use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
+use crate::tooltip::with_dock_tooltip;
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
@@ -691,9 +692,7 @@ impl SideBarFrameState {
                     .rounded(palette.radius)
                     .when(is_active, |d| d.bg(palette.select))
                     .when(!is_active, |d| d.hover(|s| s.bg(palette.hover)))
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                    })
+                    .map(|icon| with_dock_tooltip(icon, title, cx))
                     .children(icon_el)
                     .when(by_keyboard && icon_focus[ix].is_focused(window), |icon| {
                         icon.child(
