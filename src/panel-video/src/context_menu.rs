@@ -7,9 +7,11 @@ use std::sync::{Arc, Mutex};
 static SNAPSHOT_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use gpui::{App, Global, VideoFrameData, VideoPixelFormat};
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{HotkeyWindow, Keymap};
+use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition};
 use image::{ColorType, ImageEncoder, codecs::png::PngEncoder};
+use serde_json::json;
 
 /// DirectShow/decoder filter entry shown in the Video context menu's Filters submenu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -326,8 +328,12 @@ pub struct VideoContextMenuModel {
     pub playing: bool,
     pub show_export_frame: bool,
     pub show_recent: bool,
-    pub show_fullscreen_bar: bool,
-    pub show_fullscreen_on: bool,
+    /// The full screen bar's settings, only in full screen.
+    pub fullscreen_bar: Option<(FullscreenBarPosition, FullscreenBarMode)>,
+    pub fullscreen_bar_keys: String,
+    /// How many monitors "Full screen on" lists; 0 hides it.
+    pub monitors: usize,
+    pub fullscreen_monitor: Option<usize>,
     pub show_filters: bool,
     pub recent_subtitles: Vec<RecentMenuFile>,
     pub recent_videos: Vec<RecentMenuFile>,
@@ -350,6 +356,8 @@ pub struct VideoContextMenuInputs<'a> {
     pub is_fullscreen: bool,
     pub render_cost_visible: bool,
     pub monitor_count: usize,
+    pub fullscreen_monitor: Option<usize>,
+    pub fullscreen_bar: (FullscreenBarPosition, FullscreenBarMode),
     pub recent_subtitles: &'a [String],
     pub recent_videos: &'a [String],
     pub filters: &'a [VideoFilterEntry],
@@ -441,7 +449,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             id: "videoMenuCopyCoords",
             text: i18n.get("video-copy-video-position").into_owned(),
             keys_text: keys("VIDEO_COPY_COORDS", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video,
+            visible: inputs.has_video && !inputs.is_fullscreen,
             enabled: inputs.has_video,
             checkable: false,
             checked: false,
@@ -573,8 +581,14 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
         playing: inputs.is_playing,
         show_export_frame: inputs.has_video,
         show_recent: inputs.is_fullscreen && has_recent,
-        show_fullscreen_bar: inputs.is_fullscreen,
-        show_fullscreen_on: inputs.is_fullscreen && inputs.monitor_count > 1,
+        fullscreen_bar: inputs.is_fullscreen.then_some(inputs.fullscreen_bar),
+        fullscreen_bar_keys: keys("VIDEO_FULLSCREEN_BAR", Some(HotkeyWindow::Video)),
+        monitors: if inputs.monitor_count > 1 {
+            inputs.monitor_count
+        } else {
+            0
+        },
+        fullscreen_monitor: inputs.fullscreen_monitor,
         show_filters: !inputs.filters.is_empty(),
         recent_subtitles,
         recent_videos,
@@ -609,6 +623,146 @@ const MENU_ROW_IDS: [(&str, &str); 17] = [
     ),
 ];
 
+pub(crate) const FULLSCREEN_ON_MONITOR: &str = "video.menu.fullscreenOnMonitor";
+pub(crate) const FULLSCREEN_BAR_POSITION: &str = "video.menu.fullscreenBarPosition";
+pub(crate) const FULLSCREEN_BAR_MODE: &str = "video.menu.fullscreenBarMode";
+pub(crate) const FULLSCREEN_SETTINGS: &str = "GLOBAL_SETTINGS";
+
+fn radio_row(
+    command: &'static str,
+    label: String,
+    value: usize,
+    checked: bool,
+) -> hikari_shell::LiteralMenuItem {
+    hikari_shell::LiteralMenuItem::new(command, label)
+        .args(json!({ "value": value }))
+        .enabled(true)
+        .radio(checked)
+}
+
+fn monitors_menu(model: &VideoContextMenuModel, i18n: &I18n) -> hikari_shell::MenuItem {
+    let rows = (0..model.monitors)
+        .map(|monitor| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", monitor + 1);
+            let label = i18n.format("video-monitor", &args);
+            let checked = model.fullscreen_monitor == Some(monitor);
+            radio_row(FULLSCREEN_ON_MONITOR, label, monitor, checked).into()
+        })
+        .collect();
+    hikari_shell::MenuItem::submenu("video-full-screen-on", "video-full-screen-on", rows)
+        .submenu_icon("monitor")
+}
+
+fn recent_menu(model: &VideoContextMenuModel) -> hikari_shell::MenuItem {
+    use hikari_shell::MenuItem as M;
+    let files = |files: &[RecentMenuFile], command: &'static str, icon: &'static str| {
+        files
+            .iter()
+            .map(|file| {
+                hikari_shell::LiteralMenuItem::new(command, file.label.clone())
+                    .args(json!({ "file": file.path }))
+                    .icon(icon)
+                    .enabled(true)
+                    .into()
+            })
+            .collect::<Vec<M>>()
+    };
+    let mut rows = Vec::new();
+    if !model.recent_subtitles.is_empty() {
+        rows.push(M::heading("video-subtitles"));
+        rows.extend(files(
+            &model.recent_subtitles,
+            "GLOBAL_OPEN_SUBS",
+            "recent-subtitles",
+        ));
+    }
+    if !model.recent_videos.is_empty() {
+        if !rows.is_empty() {
+            rows.push(M::Separator);
+        }
+        rows.push(M::heading("video-videos"));
+        rows.extend(files(
+            &model.recent_videos,
+            "GLOBAL_OPEN_VIDEO",
+            "recent-video",
+        ));
+    }
+    M::submenu("video-recently-opened", "video-recently-opened", rows)
+        .submenu_icon("recent-subtitles")
+}
+
+fn fullscreen_bar_menu(
+    (position, mode): (FullscreenBarPosition, FullscreenBarMode),
+    keys: &str,
+    i18n: &I18n,
+) -> hikari_shell::MenuItem {
+    use hikari_shell::MenuItem as M;
+    let text = |id: &str| i18n.get(id).into_owned();
+    let positions = [
+        (
+            FullscreenBarPosition::Below,
+            "video-below-the-picture-letterbox",
+        ),
+        (FullscreenBarPosition::Over, "video-over-the-picture"),
+    ]
+    .map(|(value, label)| {
+        radio_row(
+            FULLSCREEN_BAR_POSITION,
+            text(label),
+            value as usize,
+            value == position,
+        )
+        .into()
+    });
+    let modes = [
+        (
+            FullscreenBarMode::Auto,
+            "video-auto-hide",
+            "video-show-it-when-the-pointer",
+        ),
+        (
+            FullscreenBarMode::Always,
+            "video-always",
+            "video-keep-the-bar-shown",
+        ),
+        (
+            FullscreenBarMode::Never,
+            "video-never",
+            "video-picture-only",
+        ),
+    ]
+    .map(|(value, label, help)| {
+        radio_row(
+            FULLSCREEN_BAR_MODE,
+            text(label),
+            value as usize,
+            value == mode,
+        )
+        .help(text(help))
+        .into()
+    });
+    M::submenu(
+        "video-full-screen-bar",
+        "video-full-screen-bar",
+        vec![
+            M::submenu("video-bar-position", "video-bar-position", positions.into())
+                .submenu_icon("align-bottom"),
+            M::submenu("video-show-bar", "video-show-bar", modes.into()).submenu_icon("show"),
+            hikari_shell::LiteralMenuItem::new(
+                FULLSCREEN_SETTINGS,
+                text("video-full-screen-settings"),
+            )
+            .args(json!({ "page": "video" }))
+            .icon("settings-video")
+            .enabled(true)
+            .into(),
+        ],
+    )
+    .submenu_icon("show-toolbar")
+    .submenu_detail(keys.to_owned())
+}
+
 fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::MenuItem> {
     let item = model.item(id)?;
     if !item.visible {
@@ -618,11 +772,8 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
     let mut row = hikari_shell::LiteralMenuItem::new(command, item.text.clone())
         .shortcut(item.keys_text.clone())
         .enabled(item.enabled);
-    if item.checkable {
-        row = row.checked(item.checked);
-    }
     if id == "videoMenuFullScreen" {
-        row = row.closes_menu();
+        row = row.checked(item.checked).closes_menu();
     }
     if id == "videoMenuAspectRatio" {
         row = row.icon("aspect-ratio");
@@ -655,10 +806,16 @@ pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikar
     items.push(M::command("VIDEO_NEXT_FILE", "video-next-file"));
     items.push(M::command("GLOBAL_JUMP_TO", "video-jump-to"));
     items.extend(row("videoMenuFullScreen"));
+    if model.monitors > 0 {
+        items.push(monitors_menu(model, i18n));
+    }
     items.extend(row("videoMenuOpenEditor"));
     items.push(M::Separator);
     items.extend(row("videoMenuOpenVideo"));
     items.extend(row("videoMenuOpenSubtitles"));
+    if model.show_recent {
+        items.push(recent_menu(model));
+    }
     items.push(M::Separator);
     if model.show_export_frame {
         let export: Vec<M> = [
@@ -689,6 +846,9 @@ pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikar
     items.push(M::Separator);
     items.extend(row("videoMenuProgressBar"));
     items.extend(row("videoMenuRenderCost"));
+    if let Some(bar) = model.fullscreen_bar {
+        items.push(fullscreen_bar_menu(bar, &model.fullscreen_bar_keys, i18n));
+    }
     items.extend(row("videoMenuAspectRatio"));
     items.extend(row("videoMenuResetZoom"));
     if model.show_filters {
