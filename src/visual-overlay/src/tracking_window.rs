@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -7,16 +5,14 @@ use gpui::{
     Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::{
-    DialogContent, DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService,
-    I18nHandle, Modality, OpenFileRequest, all_files_filter, open_dialog_window,
-};
+use hikari_shell::{DialogContent, DialogWindowSpec, I18nHandle, Modality, open_dialog_window};
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
+use crate::tracking_file::choose_tracking_file;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
@@ -64,43 +60,13 @@ impl PerspectiveTrackingWindow {
     }
 
     fn open_file(&mut self, cx: &mut Context<Self>) {
-        let Some(service) = cx.try_global::<FileDialogService>() else {
-            return;
-        };
-        let backend = service.backend().clone();
-        let this = cx.entity().downgrade();
-        let prompt = translate(cx, "tracking-open-tracking-data");
-        backend.open_files(
-            OpenFileRequest {
-                role: FileDialogRole::Custom("tracking"),
-                prompt_ftl: Cow::Borrowed("tracking-open-tracking-data"),
-                filters: vec![all_files_filter()],
-                multiple: false,
-                initial_dir: None,
-            },
-            PathBuf::new(),
-            prompt,
-            cx,
-            Box::new(move |outcome, cx| {
-                let FileDialogOutcome::Selected(paths) = outcome else {
-                    return;
-                };
-                let Some(path) = paths.into_iter().next() else {
-                    return;
-                };
-                let _ = this.update(cx, |w, cx| match std::fs::read(&path) {
-                    Ok(bytes) => w.set_data(String::from_utf8_lossy(&bytes).into_owned(), cx),
-                    Err(err) => {
-                        w.load_error = format1(
-                            cx,
-                            "tracking-could-not-read-the-file",
-                            &[("arg1", err.to_string())],
-                        );
-                        cx.notify();
-                    }
-                });
-            }),
-        );
+        choose_tracking_file(cx, |this, read, cx| match read {
+            Ok(text) => this.set_data(text, cx),
+            Err(message) => {
+                this.load_error = message;
+                cx.notify();
+            }
+        });
     }
 
     fn accept(&self, cx: &mut App) {
