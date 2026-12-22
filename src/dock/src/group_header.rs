@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, FocusHandle, Font,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
     ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, TextRun, Window, WindowControlArea, accesskit, canvas, div, font,
     linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
@@ -42,6 +42,7 @@ pub(crate) struct HeaderState {
     pub(crate) rtl: Cell<bool>,
     /// Whether the header moves its window, as the only header of a floating window does.
     pub(crate) moves_window: Cell<bool>,
+    pub(crate) move_press: MovePress,
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
     suffix_widths: RefCell<HashMap<(u64, String), f32>>,
     pub(crate) stops: HeaderStops,
@@ -231,12 +232,37 @@ fn free_spans(width: f32, mut taken: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     spans
 }
 
-/// A strip of header, from `start` to `end`, that moves the window. The system also handles a
-/// double-click on it, unless the header stops that event.
+/// How far the pointer goes with the button down before the window follows it.
+const MOVE_THRESHOLD: f64 = 4.0;
+
+/// Where the button went down on a strip that moves its window.
+pub(crate) type MovePress = Rc<Cell<Option<Point<Pixels>>>>;
+
+/// A strip of header, from `start` to `end`, that moves the window. On Windows the system does the
+/// moving, and maximises on a double-click unless the header stops that event.
 pub(crate) fn window_move_strip(
     id: impl Into<ElementId>,
     (start, end): (f32, f32),
+    press: MovePress,
 ) -> impl IntoElement {
+    let pressed = press.clone();
+    // A move that starts with the press would leave the window manager holding the second click.
+    let follow = canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                let Some(from) = press.get().filter(|_| phase.bubble()) else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    press.set(None);
+                } else if (event.position - from).magnitude() >= MOVE_THRESHOLD {
+                    press.set(None);
+                    window.start_window_move();
+                }
+            });
+        },
+    );
     div()
         .id(id)
         .absolute()
@@ -245,12 +271,11 @@ pub(crate) fn window_move_strip(
         .w(px(end - start))
         .h_full()
         .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count != 2 {
-                window.start_window_move();
-            }
+        .on_mouse_down(MouseButton::Left, move |event, _, _| {
+            pressed.set((event.click_count == 1).then_some(event.position));
         })
         .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(follow)
 }
 
 pub(crate) fn render_group_header(
@@ -531,7 +556,8 @@ pub(crate) fn render_group_header(
                 }
             })
             .children(strips.map(|(ix, span)| {
-                window_move_strip(("hikari-dock-move", node * 64 + ix as u64), span)
+                let id = ("hikari-dock-move", node * 64 + ix as u64);
+                window_move_strip(id, span, state.move_press.clone())
             }));
     }
 

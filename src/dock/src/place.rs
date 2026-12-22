@@ -46,6 +46,39 @@ impl PanelPlace {
             .or_else(|| edge(&state.bottom_dock, DockPlacement::Bottom))
     }
 
+    /// Adds the panels that already left: `absent` holds their places. Panels that left one after
+    /// another then go back beside each other, in any order.
+    pub(crate) fn beside_absent<'a>(
+        mut self,
+        panel_name: &str,
+        absent: impl IntoIterator<Item = &'a PanelPlace>,
+    ) -> Self {
+        for gone in absent.into_iter().filter(|gone| gone.dock == self.dock) {
+            if self.group.iter().all(|name| gone.group.contains(name)) {
+                self.group.clone_from(&gone.group);
+                continue;
+            }
+            let Some(split) = gone.splits.first() else {
+                continue;
+            };
+            let Some(index) = split.child_with(panel_name).filter(|ix| *ix != split.index) else {
+                continue;
+            };
+            let seen = SplitPlace {
+                index,
+                ..split.clone()
+            };
+            match self.splits.first() {
+                Some(own) if own.is_part_of(split) => self.splits[0] = seen,
+                own if own.map(SplitPlace::slot) == gone.splits.get(1).map(SplitPlace::slot) => {
+                    self.splits.insert(0, seen);
+                }
+                _ => {}
+            }
+        }
+        self
+    }
+
     fn within(state: &PanelState, dock: DockPlacement, panel_name: &str) -> Option<Self> {
         let mut splits = Vec::new();
         let group = find_group(state, panel_name, &mut splits)?;
@@ -125,6 +158,20 @@ impl PanelPlace {
 }
 
 impl SplitPlace {
+    fn slot(&self) -> (bool, usize) {
+        (self.vertical, self.index)
+    }
+
+    fn child_with(&self, panel_name: &str) -> Option<usize> {
+        let holds = |names: &Vec<String>| names.iter().any(|name| name == panel_name);
+        self.children.iter().position(holds)
+    }
+
+    fn is_part_of(&self, whole: &Self) -> bool {
+        let mut names = self.children.iter().flatten();
+        self.vertical == whole.vertical && names.all(|name| whole.child_with(name).is_some())
+    }
+
     /// The nearest child still docked, and whether the panel goes before it.
     fn neighbour(
         &self,
@@ -402,6 +449,56 @@ mod tests {
             "without its row it goes back above the grid"
         );
         assert_eq!(order(&tree), [id("Video").unwrap(), id("Grid").unwrap()]);
+    }
+
+    #[test]
+    fn panels_that_left_together_go_back_beside_each_other_in_any_order() {
+        let row = |children| split(Axis::Horizontal, &[500.0, 700.0], children);
+        let column = split(
+            Axis::Vertical,
+            &[300.0, 200.0],
+            vec![tabs(&["Editor"]), tabs(&["Grid"])],
+        );
+        let full = DockAreaState {
+            center: row(vec![tabs(&["Video"]), column]),
+            ..Default::default()
+        };
+        let without_editor = DockAreaState {
+            center: row(vec![tabs(&["Video"]), tabs(&["Grid"])]),
+            ..Default::default()
+        };
+        let editor = PanelPlace::of(&full, "Editor").expect("docked");
+        let grid = PanelPlace::of(&without_editor, "Grid")
+            .expect("docked")
+            .beside_absent("Grid", [&editor]);
+
+        for (first, second) in [("Editor", "Grid"), ("Grid", "Editor")] {
+            let place = |name| if name == "Grid" { &grid } else { &editor };
+            let mut tree = PaneTree::new(RootKind::Split);
+            let root = tree.root().id();
+            tree.split(root, id("Video").unwrap(), Placement::Right, None);
+            put_back(place(first), &mut tree, first);
+            assert_eq!(
+                put_back(place(second), &mut tree, second),
+                Some(vec![px(300.0), px(200.0)]),
+                "one above the other, {first} first"
+            );
+            assert_eq!(
+                order(&tree),
+                ["Video", "Editor", "Grid"].map(|name| id(name).unwrap())
+            );
+        }
+
+        let moved = DockAreaState {
+            center: split(
+                Axis::Vertical,
+                &[400.0, 400.0],
+                vec![tabs(&["Grid"]), tabs(&["Video"])],
+            ),
+            ..Default::default()
+        };
+        let own = PanelPlace::of(&moved, "Grid").expect("docked");
+        assert_eq!(own.clone().beside_absent("Grid", [&editor]), own);
     }
 
     #[test]

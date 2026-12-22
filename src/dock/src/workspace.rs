@@ -744,6 +744,12 @@ impl DockWorkspace {
     fn remember_place(&mut self, panel_name: &str, cx: &App) {
         let docked = self.dock_area.read(cx).dump(cx);
         if let Some(place) = PanelPlace::of(&docked, panel_name) {
+            let absent = self
+                .places
+                .iter()
+                .filter(|(name, _)| PanelPlace::of(&docked, name).is_none())
+                .map(|(_, place)| place);
+            let place = place.beside_absent(panel_name, absent);
             self.places.insert(panel_name.to_owned(), place);
         }
     }

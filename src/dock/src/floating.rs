@@ -449,7 +449,11 @@ impl Render for FloatingWindowView {
                                 .child(title.clone()),
                         )
                     })
-                    .child(window_move_strip("hikari-floating-move", move_span))
+                    .child(window_move_strip(
+                        "hikari-floating-move",
+                        move_span,
+                        self.a11y.header.move_press.clone(),
+                    ))
                     .child(menu_button)
                     .on_mouse_down(MouseButton::Left, |event, _, cx| {
                         if event.click_count == 2 {
