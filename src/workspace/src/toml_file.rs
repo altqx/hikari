@@ -1,6 +1,7 @@
 use hikari_settings::{
     ParseFailure, SettingType, SettingValue, check_file_version, convert, line_column_at,
 };
+use std::collections::BTreeSet;
 
 pub fn parse_toml_file(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
     let mut table: toml::Table = text.parse().map_err(|err: toml::de::Error| {
@@ -259,8 +260,12 @@ pub fn toml_parent<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Tabl
 
 pub fn toml_parent_mut<'a>(root: &'a mut toml::Table, id: &str) -> &'a mut toml::Table {
     let parts = id_segments(id);
+    table_at_mut(root, &parts[..parts.len().saturating_sub(1)])
+}
+
+fn table_at_mut<'a>(root: &'a mut toml::Table, parts: &[&str]) -> &'a mut toml::Table {
     let mut table = root;
-    for part in &parts[..parts.len().saturating_sub(1)] {
+    for part in parts {
         let needs_table = !matches!(table.get(*part), Some(toml::Value::Table(_)));
         if needs_table {
             table.insert((*part).to_owned(), toml::Value::Table(toml::Table::new()));
@@ -446,6 +451,8 @@ struct TomlEntry {
 
 struct TomlTableSpan {
     path: Vec<String>,
+    header_begin: usize,
+    header_end: usize,
     end: usize,
 }
 
@@ -460,6 +467,8 @@ fn scan_toml(text: &str) -> Option<TomlLayout> {
         entries: Vec::new(),
         tables: vec![TomlTableSpan {
             path: Vec::new(),
+            header_begin: 0,
+            header_end: 0,
             end: 0,
         }],
     };
@@ -486,7 +495,12 @@ fn scan_toml(text: &str) -> Option<TomlLayout> {
             i = after_line(bytes, i);
             current_table = None;
             if !is_array {
-                layout.tables.push(TomlTableSpan { path: key, end: i });
+                layout.tables.push(TomlTableSpan {
+                    path: key,
+                    header_begin: line_begin,
+                    header_end: i,
+                    end: i,
+                });
                 current_table = Some(layout.tables.len() - 1);
             }
             continue;
@@ -519,27 +533,20 @@ fn scan_toml(text: &str) -> Option<TomlLayout> {
     Some(layout)
 }
 
-fn patch_toml(
-    text: &str,
-    path: &[String],
-    value: Option<&str>,
-    holds: impl FnOnce(Option<&toml::Value>) -> bool,
-) -> Option<String> {
+fn patch_line(text: &str, path: &[String], value: Option<&toml::Value>) -> Option<String> {
+    let (key, parent) = path.split_last()?;
     let layout = scan_toml(text)?;
-    if path.len() < 2 {
-        return None;
-    }
+    let formatted = value.map(format_toml_value);
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = text.to_owned();
     if let Some(entry) = layout.entries.iter().find(|e| e.path == path) {
-        if let Some(val) = value {
+        if let Some(val) = &formatted {
             out.replace_range(entry.value_begin..entry.value_end, val);
         } else {
             out.replace_range(entry.line_begin..entry.line_end, "");
         }
-    } else if let Some(val) = value {
-        let parent = &path[..path.len() - 1];
-        let line = format!("{} = {val}{newline}", format_key_segment(path.last()?));
+    } else if let Some(val) = &formatted {
+        let line = format!("{} = {val}{newline}", format_key_segment(key));
         if let Some(table) = layout.tables.iter().find(|t| t.path == parent) {
             let ended = table.end == 0 || text[..table.end].ends_with('\n');
             let insertion = if ended {
@@ -563,10 +570,7 @@ fn patch_toml(
         }
     }
     let parsed: toml::Table = out.parse().ok()?;
-    if !holds(node_at(&parsed, path)) {
-        return None;
-    }
-    Some(out)
+    (node_at(&parsed, path).map(format_toml_value) == formatted).then_some(out)
 }
 
 fn path_of(id: &str) -> Vec<String> {
@@ -576,16 +580,7 @@ fn path_of(id: &str) -> Vec<String> {
 /// Returns `text` with the dotted `id` set to `value`, or removed when `None`; every other byte
 /// stays, comments included. Returns `None` when the file's layout cannot take the change in place.
 pub fn patch_toml_setting(text: &str, id: &str, value: Option<&SettingValue>) -> Option<String> {
-    let formatted = value.map(|v| format_toml_value(&toml_from_setting(v)));
-    patch_toml(
-        text,
-        &path_of(id),
-        formatted.as_deref(),
-        |node| match value {
-            Some(expected) => node.and_then(from_toml).as_ref() == Some(expected),
-            None => node.is_none(),
-        },
-    )
+    patch_toml_node(text, id, value.map(toml_from_setting).as_ref())
 }
 
 /// [`patch_toml_setting`] for any TOML value, such as an inline table.
@@ -595,9 +590,87 @@ pub fn patch_toml_node(text: &str, id: &str, value: Option<&toml::Value>) -> Opt
 
 /// [`patch_toml_node`] with the key given segment by segment, for keys containing dots.
 pub fn patch_toml_path(text: &str, path: &[String], value: Option<&toml::Value>) -> Option<String> {
-    let formatted = value.map(format_toml_value);
-    patch_toml(text, path, formatted.as_deref(), |node| match value {
-        Some(expected) => node.map(format_toml_value) == Some(format_toml_value(expected)),
-        None => node.is_none(),
-    })
+    patch_line(text, path, value)
+        .or_else(|| patch_inside_inline_table(text, path, value))
+        .or_else(|| patch_section(text, path, value))
+}
+
+fn patch_inside_inline_table(
+    text: &str,
+    path: &[String],
+    value: Option<&toml::Value>,
+) -> Option<String> {
+    let layout = scan_toml(text)?;
+    let entry = layout
+        .entries
+        .iter()
+        .find(|e| e.path.len() < path.len() && path.starts_with(&e.path))?;
+    let parsed: toml::Table = text.parse().ok()?;
+    let mut inline = node_at(&parsed, &entry.path)?.as_table()?.clone();
+    let inner: Vec<&str> = path[entry.path.len()..]
+        .iter()
+        .map(String::as_str)
+        .collect();
+    match value {
+        Some(value) => {
+            let (leaf, parents) = inner.split_last()?;
+            table_at_mut(&mut inline, parents).insert((*leaf).to_owned(), value.clone());
+        }
+        None => {
+            erase_toml_parts(&mut inline, &inner);
+        }
+    }
+    let inline = (!inline.is_empty()).then_some(toml::Value::Table(inline));
+    patch_line(text, &entry.path, inline.as_ref())
+}
+
+fn patch_section(text: &str, path: &[String], value: Option<&toml::Value>) -> Option<String> {
+    let parsed: toml::Table = text.parse().ok()?;
+    let current = node_at(&parsed, path)?.as_table()?;
+    let Some(value) = value else {
+        return remove_section(text, path);
+    };
+    patch_section_keys(text, path, current, value.as_table()?)
+        .or_else(|| patch_line(&remove_section(text, path)?, path, Some(value)))
+}
+
+fn patch_section_keys(
+    text: &str,
+    path: &[String],
+    current: &toml::Table,
+    wanted: &toml::Table,
+) -> Option<String> {
+    let mut out = text.to_owned();
+    let keys: BTreeSet<&String> = current.keys().chain(wanted.keys()).collect();
+    for key in keys {
+        if current.get(key) != wanted.get(key) {
+            let mut child = path.to_vec();
+            child.push(key.clone());
+            out = patch_toml_path(&out, &child, wanted.get(key))?;
+        }
+    }
+    let parsed: toml::Table = out.parse().ok()?;
+    (node_at(&parsed, path)?.as_table()? == wanted).then_some(out)
+}
+
+fn remove_section(text: &str, path: &[String]) -> Option<String> {
+    let layout = scan_toml(text)?;
+    let headers = layout
+        .tables
+        .iter()
+        .filter(|t| t.path.starts_with(path))
+        .map(|t| t.header_begin..t.header_end);
+    let lines = layout
+        .entries
+        .iter()
+        .filter(|e| e.path.starts_with(path))
+        .map(|e| e.line_begin..e.line_end);
+    let mut removed: Vec<_> = headers.chain(lines).collect();
+    removed.sort_by_key(|range| range.start);
+    let mut out = text.to_owned();
+    for range in removed.into_iter().rev() {
+        out.replace_range(range, "");
+    }
+    let parsed: toml::Table = out.parse().ok()?;
+    node_at(&parsed, path).is_none().then_some(out)
 }
