@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window};
 use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelVideo, AudioPanelVideoHandle,
-    ShownVideo, active_audio_panel, register_audio_panel,
+    AudioPanelView, ShownVideo, active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
 use hikari_document::DocumentTime;
