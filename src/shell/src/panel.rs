@@ -150,6 +150,10 @@ impl PanelHost {
         self.windows.insert(window, handle);
     }
 
+    pub fn window(&self, window: WindowId) -> Option<AnyWindowHandle> {
+        self.windows.get(&window).copied()
+    }
+
     pub fn remove_window(&mut self, window: WindowId) {
         self.windows.remove(&window);
     }
@@ -169,7 +173,7 @@ pub fn request_panel_in(window: WindowId, name: &str, action: PanelAction, cx: &
     let Some(host) = cx.try_global::<PanelHost>() else {
         return false;
     };
-    let Some(window) = host.windows.get(&window).copied().filter(|_| registered) else {
+    let Some(window) = host.window(window).filter(|_| registered) else {
         return false;
     };
     let handler = host.handler.clone();
