@@ -251,7 +251,7 @@ mod tests {
         let seen = changes.clone();
         let _marks =
             cx.update(|cx| cx.observe_global::<WindowSpelling>(move |_| seen.set(seen.get() + 1)));
-        let mut add = |window, word: &str, tier| {
+        let add = |window, word: &str, tier| {
             assert!(cx.update(|cx| add_spelling_word(window, word, tier, cx)));
             cx.run_until_parked();
         };
