@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
-use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_dock::DockWorkspace;
 use hikari_document::{
     DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
@@ -700,6 +700,7 @@ mod tests {
     use super::*;
     use crate::video_open::{cancel_video_open, open_video_then};
     use gpui::AppContext as _;
+    use hikari_ass::load_subtitle;
     use hikari_seams::{
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
