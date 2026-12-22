@@ -12,7 +12,7 @@ use super::button::{Button, ToolButton};
 use super::field::TextField;
 use super::popover::Popover;
 use super::style::{BODY_TEXT, ControlColours, rgba};
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::popup_kit::CalendarDate;
 
 const MONTH_KEYS: [&str; 12] = [
@@ -226,6 +226,7 @@ pub enum DatePickerEvent {
 pub struct DatePicker {
     i18n: Entity<I18nEntity>,
     field: Entity<InputState>,
+    written_as: &'static str,
     date: CalendarDate,
     pending: CalendarDate,
     accessible_name: SharedString,
@@ -233,7 +234,7 @@ pub struct DatePicker {
     open: bool,
     field_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     grid_focus: FocusHandle,
-    _field_sub: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<DatePickerEvent> for DatePicker {}
@@ -254,14 +255,22 @@ impl DatePicker {
         let pattern = short_date_pattern(i18n.read(cx).locale());
         let text = format_date(date, pattern);
         let field = cx.new(|cx| InputState::new(window, cx).default_value(text));
-        let sub = cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+        let subscriptions = [
+            cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_typed(window, cx);
+                }
+            }),
+            cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
                 this.commit_typed(window, cx);
-            }
-        });
+                this.refill(window, cx);
+                cx.notify();
+            }),
+        ];
         Self {
             i18n,
             field,
+            written_as: pattern,
             date,
             pending: date,
             accessible_name: SharedString::default(),
@@ -269,7 +278,7 @@ impl DatePicker {
             open: false,
             field_bounds: Rc::default(),
             grid_focus: cx.focus_handle(),
-            _field_sub: sub,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -332,8 +341,9 @@ impl DatePicker {
         self.i18n.read(cx).get(key).into_owned().into()
     }
 
-    fn refill(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = format_date(self.date, self.pattern(cx));
+    fn refill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.written_as = self.pattern(cx);
+        let text = format_date(self.date, self.written_as);
         self.field
             .update(cx, |field, cx| field.set_value(text, window, cx));
     }
@@ -347,9 +357,12 @@ impl DatePicker {
         cx.notify();
     }
 
+    fn typed(&self, cx: &App) -> Option<CalendarDate> {
+        parse_date(&self.field.read(cx).value(), self.written_as)
+    }
+
     fn commit_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = parse_date(&self.field.read(cx).value(), self.pattern(cx));
-        match typed {
+        match self.typed(cx) {
             Some(date) if date != self.date => self.take(date, window, cx),
             Some(_) => {}
             None => self.refill(window, cx),
@@ -357,7 +370,7 @@ impl DatePicker {
     }
 
     pub fn open_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(typed) = parse_date(&self.field.read(cx).value(), self.pattern(cx))
+        if let Some(typed) = self.typed(cx)
             && typed != self.date
         {
             self.take(typed, window, cx);
@@ -645,7 +658,44 @@ impl Render for DatePicker {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
+
+    #[gpui::test]
+    fn a_date_typed_in_one_language_stays_the_same_day_in_another(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::install_shell_globals(cx);
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let start = CalendarDate::new(2026, 11, 23).unwrap();
+        let language = i18n.clone();
+        let (picker, cx) =
+            cx.add_window_view(|window, cx| DatePicker::new(language, start, window, cx));
+        let sixth_of_may = CalendarDate::new(2026, 5, 6).unwrap();
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            picker.read_with(cx, |picker, cx| {
+                (picker.date(), picker.field.read(cx).value().to_string())
+            })
+        };
+
+        cx.update(|window, cx| {
+            picker.focus_handle(cx).focus(window, cx);
+            let field = picker.read(cx).field.clone();
+            field.update(cx, |field, cx| field.set_value("5/6/2026", window, cx));
+            i18n.update(cx, |i18n, cx| i18n.set_language("th-TH", cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (sixth_of_may, "6/5/2026".to_owned()));
+
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| picker.open_calendar(window, cx));
+            i18n.update(cx, |i18n, cx| i18n.set_language("en", cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (sixth_of_may, "5/6/2026".to_owned()));
+    }
 
     #[test]
     fn short_dates_roundtrip_in_every_shipped_locale_and_grids_start_on_the_first_weekday() {
