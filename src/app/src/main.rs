@@ -37,6 +37,7 @@ mod panels;
 mod project_garbage;
 mod project_key_providers;
 mod projects;
+mod quick_open;
 mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;

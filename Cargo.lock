@@ -4596,13 +4596,11 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-component",
- "hikari-ass",
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",
  "hikari-settings",
  "hikari-shell",
- "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",

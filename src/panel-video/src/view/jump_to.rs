@@ -1,9 +1,9 @@
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use hikari_grid_core::{jump_frame, parse_jump_target};
+use hikari_grid_core::{JumpTarget, jump_frame, parse_jump_target};
 use hikari_shell::{TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba, with_text_menu};
 
 use super::{TimeFieldProps, VideoPanelView};
@@ -126,23 +126,29 @@ impl VideoPanelView {
             self.set_jump_to_error(Some(message), cx);
             return;
         };
-        let frame_count = self.active_meta(cx).map_or(0, |meta| meta.frame_count);
-        let time_of = |frame| self.frame_pts_ms(frame, cx).unwrap_or(0);
-        let frame = jump_frame(
-            target,
-            frame_count,
-            self.shown_frame(cx).unwrap_or(0),
-            |ms| {
-                let after = self.first_frame_at_ms(ms, cx);
-                if after > 0 && time_of(after) > ms {
-                    after - 1
-                } else {
-                    after
-                }
-            },
-            time_of,
-        );
+        let frame = self.resolve_jump(target, cx).map_or(0, |(frame, _)| frame);
         self.leave_jump_to(window, cx);
+        self.stop_at_frame(frame, window, cx);
+    }
+
+    /// The frame `target` leads to and the time it starts at in ms; `None` without a video.
+    pub fn resolve_jump(&self, target: JumpTarget, cx: &App) -> Option<(i64, i64)> {
+        let frame_count = self.active_meta(cx)?.frame_count;
+        let time_of = |frame| self.frame_pts_ms(frame, cx).unwrap_or(0);
+        let frame_at = |ms| {
+            let after = self.first_frame_at_ms(ms, cx);
+            if after > 0 && time_of(after) > ms {
+                after - 1
+            } else {
+                after
+            }
+        };
+        let shown = self.shown_frame(cx).unwrap_or(0);
+        let frame = jump_frame(target, frame_count, shown, frame_at, time_of);
+        Some((frame, time_of(frame)))
+    }
+
+    pub fn stop_at_frame(&mut self, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.playing {
             self.toggle_play_pause(window, cx);
         }

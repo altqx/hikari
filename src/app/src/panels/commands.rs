@@ -24,7 +24,7 @@ use super::{
     set_node_effects, show_panel, update_side_bars, visual_edge,
 };
 
-pub(super) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
+pub(crate) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
 pub(super) const VIEW_LAYOUT_DISMISS_NOTICE: &str = "VIEW_LAYOUT_DISMISS_NOTICE";
 
 const TOGGLE_LOCK_LAYOUT: &str = "GLOBAL_TOGGLE_LOCK_LAYOUT";

@@ -1,0 +1,131 @@
+use std::collections::BTreeMap;
+
+use gpui::App;
+use hikari_hotkeys::shown_keys;
+use hikari_i18n::I18n;
+use hikari_panel_grid::context_menu::{GridMenuToggles, grid_row_menu};
+use hikari_panel_grid::{column_menu_items, grid_panel_menu_items};
+use hikari_shell::{
+    CommandAvailability, CommandRegistry, I18nHandle, KeymapHandle, MenuItem, default_menu_bar,
+    hotkey_label, hotkey_window_label, parse_mnemonic,
+};
+use hikari_text_services::collate;
+use hikari_workspace::quick_pick::QuickPickItem;
+
+use super::{Listing, Target, recent_commands, tr};
+
+const NOT_AVAILABLE: &str = "quick-pick-not-available-here";
+
+type MenuPaths = BTreeMap<String, String>;
+
+fn collect_paths(items: &[MenuItem], path: &[String], i18n: &I18n, out: &mut MenuPaths) {
+    for item in items {
+        let command = match item {
+            MenuItem::Command { command_id, .. } => command_id,
+            MenuItem::Literal(row) => &row.command_id,
+            MenuItem::Submenu {
+                label_ftl, items, ..
+            } => {
+                let mut inner = path.to_vec();
+                inner.push(menu_text(label_ftl, i18n));
+                collect_paths(items, &inner, i18n, out);
+                continue;
+            }
+            _ => continue,
+        };
+        out.entry(command.to_string())
+            .or_insert_with(|| path.join(" › "));
+    }
+}
+
+fn menu_text(label_ftl: &str, i18n: &I18n) -> String {
+    parse_mnemonic(&i18n.get(label_ftl)).text.into_owned()
+}
+
+fn menu_paths(i18n: &I18n) -> MenuPaths {
+    let mut out = MenuPaths::new();
+    for menu in default_menu_bar().menus {
+        collect_paths(
+            &menu.items,
+            &[menu_text(&menu.label_ftl, i18n)],
+            i18n,
+            &mut out,
+        );
+    }
+    let row_menu = grid_row_menu(i18n, 1, GridMenuToggles::default());
+    for (title, items) in [
+        ("quick-pick-grid-menu", row_menu),
+        ("quick-pick-grid-header-menu", column_menu_items()),
+        ("quick-pick-grid-options", grid_panel_menu_items()),
+    ] {
+        collect_paths(&items, &[menu_text(title, i18n)], i18n, &mut out);
+    }
+    out
+}
+
+fn command_items(cx: &App) -> Vec<QuickPickItem> {
+    let registry = cx.global::<CommandRegistry>();
+    let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
+    let keymap = cx.try_global::<KeymapHandle>().map(|h| h.0.read(cx));
+    let paths = menu_paths(i18n);
+    let mut items = Vec::new();
+    for id in registry.command_ids() {
+        let Some(descriptor) = registry.descriptor(id) else {
+            continue;
+        };
+        let Some(label) = descriptor.legacy_id.and_then(|n| hotkey_label(n, i18n)) else {
+            continue;
+        };
+        let reason = match registry.availability(id, cx) {
+            CommandAvailability::Hidden => continue,
+            CommandAvailability::Enabled if registry.has_handler(id) => None,
+            CommandAvailability::Disabled(Some(reason)) => Some(reason),
+            _ => Some(NOT_AVAILABLE),
+        };
+        let mut item = QuickPickItem::new(id, label);
+        item.description = match paths.get(id) {
+            Some(path) => path.clone(),
+            None => hotkey_window_label(descriptor.window, i18n).into_owned(),
+        };
+        item.shortcut = keymap
+            .and_then(|keymap| keymap.accel_of(id, descriptor.window))
+            .map(shown_keys)
+            .unwrap_or_default();
+        item.disabled = reason.map_or(String::new(), |reason| i18n.get(reason).into_owned());
+        items.push(item);
+    }
+    items
+}
+
+pub(super) fn commands(cx: &App) -> Listing {
+    let recent = recent_commands(cx);
+    let (mut used, mut rest): (Vec<_>, Vec<_>) = command_items(cx)
+        .into_iter()
+        .partition(|item| recent.contains(&item.id));
+    used.sort_by_key(|item| recent.iter().position(|id| *id == item.id));
+    rest.sort_by(|a, b| collate(&a.label, &b.label));
+    let rest_group = if used.is_empty() {
+        String::new()
+    } else {
+        tr("quick-pick-all-commands", cx)
+    };
+    for (rank, item) in used.iter_mut().enumerate() {
+        item.rank = i32::try_from(rank).ok();
+        item.group = Some(tr("quick-pick-recently-used", cx));
+    }
+    for item in &mut rest {
+        item.rank = Some(1000);
+        item.group = Some(rest_group.clone());
+    }
+    let items = used.into_iter().chain(rest);
+    Listing {
+        entries: items
+            .map(|item| {
+                let command = Target::Command(item.id.clone());
+                (item, command)
+            })
+            .collect(),
+        empty: tr("quick-pick-no-matching-commands", cx),
+        foot: String::new(),
+    }
+}

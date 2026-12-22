@@ -46,15 +46,13 @@ fn missing(path: &str) -> bool {
     is_missing_local_file(path, |p| Path::new(p).exists(), is_remote_drive)
 }
 
-/// Qt's `recentSubtitles()`: present files only, labelled "1 name.ass".
-fn rows(files: &RecentFiles) -> Vec<String> {
-    files
-        .entries()
-        .iter()
-        .filter(|p| !missing(p))
-        .take(ROWS)
-        .cloned()
-        .collect()
+fn present(files: &RecentFiles, limit: usize) -> Vec<String> {
+    let present = files.entries().iter().filter(|p| !missing(p));
+    present.take(limit).cloned().collect()
+}
+
+pub(crate) fn present_recent_subtitles(limit: usize, cx: &App) -> Vec<String> {
+    present(&load(cx), limit)
 }
 
 fn store(files: &RecentFiles, cx: &mut App) {
@@ -77,7 +75,7 @@ fn store(files: &RecentFiles, cx: &mut App) {
 }
 
 fn submenu_rows(cx: &App) -> Vec<MenuItem> {
-    rows(&load(cx))
+    present(&load(cx), ROWS)
         .into_iter()
         .enumerate()
         .map(|(i, path)| {
