@@ -14,7 +14,8 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, ScrollBar, Segment, SegmentedButtons, rgba,
+    Button, CheckBox, ComboBox, ControlColours, INDICATOR, LABEL_SPACING, ScrollBar, Segment,
+    SegmentedButtons, rgba,
 };
 use hikari_shell::{
     CommandRegistry, I18nEntity, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
@@ -50,6 +51,9 @@ const WIDE_FORM: f32 = 420.0;
 const LEAST_FORM: f32 = 160.0;
 const LEAST_PREVIEW: f32 = 200.0;
 const PREVIEW_WITHOUT_ROWS: f32 = 76.0;
+const BESIDE_CHECK_BOX_LABEL: f32 =
+    CHECK_BOX_PADDING + INDICATOR + LABEL_SPACING + CHECK_BOX_PADDING;
+const CHECK_BOX_PADDING: f32 = 6.0;
 
 fn first_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
     let tl = media.timeline();
@@ -383,7 +387,11 @@ impl ShiftTimesPanel {
         .wraps_labels()
     }
 
-    fn amount_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn amount_row(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (f32, impl IntoElement + use<>) {
         let units = self.choices(
             "shift-unit",
             "time-shift-unit",
@@ -392,12 +400,14 @@ impl ShiftTimesPanel {
             cx,
             |settings, index| settings.by_frames = index == 1,
         );
-        div()
+        let least_width = GAP + units.least_width(window);
+        let row = div()
             .flex()
             .items_center()
             .gap(px(GAP))
             .child(div().flex_1().min_w_0().child(self.amount.clone()))
-            .child(div().flex_shrink_0().child(units))
+            .child(div().flex_shrink_0().child(units));
+        (least_width, row)
     }
 
     fn end_times(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -438,7 +448,8 @@ impl ShiftTimesPanel {
         )
     }
 
-    fn fields(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The rows with a label, and the width below which they are cut off.
+    fn fields(&self, window: &Window, cx: &mut Context<Self>) -> (f32, impl IntoElement + use<>) {
         const LABELS: [&str; 7] = [
             "time-shift-shift-by",
             "time-shift-move",
@@ -483,7 +494,12 @@ impl ShiftTimesPanel {
                 )
                 .child(div().flex_1().min_w_0().child(field))
         };
-        let hug = |strip: SegmentedButtons| div().flex().child(strip).into_any_element();
+        let (units_width, amount) = self.amount_row(window, cx);
+        let least_field = Cell::new(units_width);
+        let hug = |strip: SegmentedButtons| {
+            least_field.set(least_field.get().max(strip.least_width(window)));
+            div().flex().child(strip).into_any_element()
+        };
         let need = |id: &'static str, reason: &str, cx: &App| {
             shift_need(
                 id,
@@ -520,7 +536,6 @@ impl ShiftTimesPanel {
                     .child(text_with(key, time_text(ms), cx))
                     .into_any_element()
             });
-        let amount = self.amount_row(cx).into_any_element();
         let frames_need = (settings.by_frames && !self.exact)
             .then(|| need("shift-frames-need", "time-shift-frames-need-a-video", cx));
         let direction = hug(self.choices(
@@ -558,20 +573,21 @@ impl ShiftTimesPanel {
                     .child(text(LABELS[4], cx)),
             )
             .child(div().flex_1().min_w_0().child(self.lines.clone()));
-        div()
+        let rows = div()
             .flex()
             .flex_col()
             .gap(px(GAP))
             .child(row(Some(LABELS[0]), shift_by, cx))
             .children(which_edge.map(|edge| row(Some(LABELS[1]), edge, cx)))
             .children(target.map(|target| row(None, target, cx)))
-            .child(row(Some(amount_label), amount, cx))
+            .child(row(Some(amount_label), amount.into_any_element(), cx))
             .children(frames_need.map(|need| row(None, need, cx)))
             .child(row(Some(LABELS[3]), direction, cx))
             .child(lines)
             .child(row(Some(LABELS[5]), times, cx))
             .child(row(Some(LABELS[6]), end_times, cx))
-            .children(end_need.map(|need| row(None, need, cx)))
+            .children(end_need.map(|need| row(None, need, cx)));
+        (label_width + GAP + least_field.get(), rows)
     }
 
     fn form(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -581,8 +597,10 @@ impl ShiftTimesPanel {
         for (arg, tag) in [("arg1", "\\move"), ("arg2", "\\t"), ("arg3", "\\fad")] {
             tags.set(arg, tag);
         }
-        let tags_label =
-            crate::with_app_i18n(cx, |rt| rt.format("time-shift-move-tag-times-too", &tags));
+        let tags_label: SharedString = crate::with_app_i18n(cx, |rt| {
+            rt.format("time-shift-move-tag-times-too", &tags).into()
+        });
+        let center_label = text("time-shift-centre-times-within-frames", cx);
         let center_need = (center_times && !self.exact).then(|| {
             shift_need(
                 "shift-center-need",
@@ -593,23 +611,29 @@ impl ShiftTimesPanel {
                 cx,
             )
         });
+        let (least_fields, fields) = self.fields(window, cx);
+        let least_width = [&tags_label, &center_label]
+            .map(|label| BESIDE_CHECK_BOX_LABEL + f32::from(text_width(window, label, false, cx)))
+            .into_iter()
+            .fold(least_fields, f32::max);
         let content = div()
+            .min_w(px(least_width + 2.0 * GAP))
             .p(px(GAP))
             .flex()
             .flex_col()
             .gap(px(GAP))
             .child(self.presets.clone())
-            .child(self.fields(window, cx))
+            .child(fields)
             .child(self.check_box(
                 "shift-tag-times",
-                tags_label.into(),
+                tags_label,
                 tag_times,
                 cx,
                 |settings, on| settings.tag_times = on,
             ))
             .child(self.check_box(
                 "shift-center-times",
-                text("time-shift-centre-times-within-frames", cx),
+                center_label,
                 center_times,
                 cx,
                 |settings, on| settings.center_times = on,
@@ -623,6 +647,7 @@ impl ShiftTimesPanel {
                 div()
                     .id("shift-form")
                     .min_h_0()
+                    .overflow_x_hidden()
                     .overflow_y_scroll()
                     .track_scroll(&self.form_scroll)
                     .child(content),
