@@ -75,6 +75,7 @@
   {
    "role": "recent-subtitles",
    "file": "recent-subtitles.svg",
+   "size32": "32/recent-subtitles.svg",
    "label": "Recently opened subtitles",
    "accent": true,
    "mirror": false,
@@ -303,6 +304,7 @@
   {
    "role": "open-video",
    "file": "open-video.svg",
+   "size32": "32/open-video.svg",
    "label": "Open video",
    "accent": true,
    "mirror": false,
@@ -1360,6 +1362,7 @@
   {
    "role": "styles",
    "file": "styles.svg",
+   "size32": "32/styles.svg",
    "label": "Style manager",
    "accent": true,
    "mirror": false,
@@ -1421,6 +1424,7 @@
   {
    "role": "font-collector",
    "file": "font-collector.svg",
+   "size32": "32/font-collector.svg",
    "label": "Font collector",
    "accent": true,
    "mirror": false,
@@ -1466,6 +1470,7 @@
   {
    "role": "automation",
    "file": "automation.svg",
+   "size32": "32/automation.svg",
    "label": "Load script",
    "accent": true,
    "mirror": false,
@@ -1506,6 +1511,7 @@
   {
    "role": "check-updates",
    "file": "check-updates.svg",
+   "size32": "32/check-updates.svg",
    "label": "Check for updates",
    "accent": true,
    "mirror": false,
@@ -1548,6 +1554,7 @@
   {
    "role": "whats-new",
    "file": "whats-new.svg",
+   "size32": "32/whats-new.svg",
    "label": "What's new",
    "accent": true,
    "mirror": false,
@@ -1560,6 +1567,7 @@
   {
    "role": "notice-warning",
    "file": "notice-warning.svg",
+   "size32": "32/notice-warning.svg",
    "label": "Warning",
    "accent": true,
    "mirror": false,
@@ -1572,6 +1580,7 @@
   {
    "role": "notice-error",
    "file": "notice-error.svg",
+   "size32": "32/notice-error.svg",
    "label": "Error",
    "accent": true,
    "mirror": false,
@@ -2649,6 +2658,7 @@
   {
    "role": "reference",
    "file": "reference.svg",
+   "size32": "32/reference.svg",
    "label": "Show subtitles preview",
    "accent": true,
    "mirror": false,
@@ -2909,6 +2919,7 @@
   {
    "role": "audio-waveform",
    "file": "audio-waveform.svg",
+   "size32": "32/audio-waveform.svg",
    "label": "Waveform mode",
    "accent": false,
    "mirror": false,
@@ -4025,6 +4036,7 @@
   {
    "role": "notice-info",
    "file": "notice-info.svg",
+   "size32": "32/notice-info.svg",
    "label": "Information",
    "accent": true,
    "mirror": false,
@@ -4051,6 +4063,7 @@
   {
    "role": "font-catalogs",
    "file": "font-catalogs.svg",
+   "size32": "32/font-catalogs.svg",
    "label": "Manage catalogs",
    "accent": true,
    "mirror": false,
@@ -4236,6 +4249,7 @@
   {
    "role": "plugins",
    "file": "plugins.svg",
+   "size32": "32/plugins.svg",
    "label": "Plugins",
    "accent": false,
    "mirror": false,
@@ -4281,6 +4295,7 @@
   {
    "role": "node-editor",
    "file": "node-editor.svg",
+   "size32": "32/node-editor.svg",
    "label": "Node effects",
    "accent": true,
    "mirror": false,
@@ -4293,6 +4308,7 @@
   {
    "role": "ai-assistant",
    "file": "ai-assistant.svg",
+   "size32": "32/ai-assistant.svg",
    "label": "Assistant",
    "accent": true,
    "mirror": false,
@@ -4568,6 +4584,7 @@
   {
    "role": "explorer",
    "file": "explorer.svg",
+   "size32": "32/explorer.svg",
    "label": "Explorer",
    "accent": true,
    "mirror": true,
@@ -4714,6 +4731,7 @@
   {
    "role": "qc-notes",
    "file": "qc-notes.svg",
+   "size32": "32/qc-notes.svg",
    "label": "QC notes",
    "accent": true,
    "mirror": false,
@@ -5847,6 +5865,7 @@
   {
    "role": "source-control",
    "file": "source-control.svg",
+   "size32": "32/source-control.svg",
    "label": "Source control",
    "accent": true,
    "mirror": false,
@@ -5959,6 +5978,7 @@
   {
    "role": "pull-request",
    "file": "pull-request.svg",
+   "size32": "32/pull-request.svg",
    "label": "Pull request",
    "accent": true,
    "mirror": false,
@@ -6398,6 +6418,7 @@
   {
    "role": "mux",
    "file": "mux.svg",
+   "size32": "32/mux.svg",
    "label": "Mux to MKV",
    "accent": true,
    "mirror": false,
@@ -6410,6 +6431,7 @@
   {
    "role": "mux-queue",
    "file": "mux-queue.svg",
+   "size32": "32/mux-queue.svg",
    "label": "Mux queue",
    "accent": true,
    "mirror": false,

@@ -1592,7 +1592,7 @@ impl GridView {
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
 
-    fn active_has_aegisub_folds(cx: &App) -> bool {
+    pub(crate) fn active_has_aegisub_folds(cx: &App) -> bool {
         Self::active_session(cx).is_some_and(|session| {
             hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
         })

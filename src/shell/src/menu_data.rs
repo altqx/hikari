@@ -60,6 +60,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-save-session-to-file",
                         ),
                         MenuItem::Separator,
+                        MenuItem::heading("main-window-at-startup"),
                         MenuItem::command("session.restore.0", "main-window-don-t-load-the-last"),
                         MenuItem::command("session.restore.1", "main-window-ask"),
                         MenuItem::command("session.restore.2", "main-window-load-the-last-session"),
