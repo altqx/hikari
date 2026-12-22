@@ -362,8 +362,12 @@ fn write_session(path: &Path, session: &SessionJson) -> bool {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, path).is_ok()
+    let link_target = path
+        .is_symlink()
+        .then(|| path.canonicalize().ok())
+        .flatten();
+    let target = link_target.as_deref().unwrap_or(path);
+    hikari_document::atomic_write(target, &bytes, None).is_ok()
 }
 
 struct SessionState {
@@ -1611,6 +1615,25 @@ mod tests {
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
         format!("{id} {}", args.join(" "))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_is_written_through_a_link_and_leaves_its_neighbours_alone() {
+        let folder = user_folder("session-link");
+        let (link, target) = (folder.join("ep.json"), folder.join("kept/ep.json"));
+        let neighbour = folder.join("ep.tmp");
+        std::fs::create_dir(folder.join("kept")).expect("folder");
+        std::fs::write(&target, "{}").expect("target");
+        std::fs::write(&neighbour, "mine").expect("neighbour");
+        std::os::unix::fs::symlink(&target, &link).expect("link");
+
+        assert!(write_session(&link, &SessionJson::default()));
+
+        assert!(link.is_symlink());
+        assert_ne!(std::fs::read(&target).expect("target"), b"{}");
+        assert_eq!(std::fs::read(&neighbour).expect("neighbour"), b"mine");
+        std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
     #[test]
