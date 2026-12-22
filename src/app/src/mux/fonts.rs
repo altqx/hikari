@@ -624,6 +624,9 @@ Dialogue: 0,0:00:00.00,0:00:02.00,A,,0,0,0,,Abc\n";
 
     #[test]
     fn each_used_font_goes_in_once_and_the_file_is_drawn_with_its_own_fonts() {
+        if !hikari_font_sys::is_vcpkg_enabled() {
+            return;
+        }
         let service: Arc<dyn FontServicePort> = Arc::new(LibassFontService::new());
         let old = Font::new("Old.ttf".to_owned(), Arc::from(*b"not used"));
         let ticks = FontTicks::new();
