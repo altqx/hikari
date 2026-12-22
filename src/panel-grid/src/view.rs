@@ -25,8 +25,8 @@ use hikari_document::{
 use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, HiddenBlockKind, LineComparison, LineFilterModel, LineTableModel,
-    MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, RowKind, SourceControlMark,
-    column, copy_columns, filter_by, label_slot, line_state, paste_columns,
+    MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, ReviewState, RowKind,
+    SourceControlMark, column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -52,6 +52,7 @@ use crate::a11y::{
     format_selection_announcement, with_bundled_i18n,
 };
 
+use crate::added_words::added_words;
 use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
 use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
@@ -79,6 +80,7 @@ use crate::settings::{
 use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
+const REVIEW_FILL_ALPHA: u8 = 56;
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CELL_PAD_X: f32 = 4.0;
@@ -2189,6 +2191,8 @@ struct PreparedRow {
     mark_colours: Vec<MarkColour>,
     spell_spans: Vec<(f32, f32)>,
     current_spell_span: Option<(f32, f32)>,
+    review: ReviewState,
+    review_spans: Vec<(f32, f32)>,
     cells: Vec<Arc<ShapedLine>>,
 }
 
@@ -2398,6 +2402,7 @@ impl Element for SubtitleGridElement {
                 let mut comparison_marks = Vec::new();
                 let mut spell_spans = Vec::new();
                 let mut current_spell_span = None;
+                let mut review_spans = Vec::new();
                 let background = row_background(&palette, proxy_row, comment, selected, on_frame);
                 let comment_ink = if !(comment || untranslated || muted_columns) {
                     palette.text
@@ -2478,6 +2483,17 @@ impl Element for SubtitleGridElement {
                         }
                         shape_one_line(&text_system, &text, cell_font, ink, cell_font_size)
                     });
+
+                    if col == GridColumn::Text {
+                        let added = view.model.review_added_words(src, added_words);
+                        review_spans.extend(added.into_iter().map(|words| {
+                            let x = |offset| {
+                                let byte = utf16_to_utf8_offset(&shaped.text, offset);
+                                f32::from(shaped.x_for_index(byte))
+                            };
+                            (x(words.start), x(words.end))
+                        }));
+                    }
 
                     if col == GridColumn::Text && comp_kind == ComparisonKind::Mismatch {
                         let marks = view.model.comparison_marks(src);
@@ -2605,6 +2621,8 @@ impl Element for SubtitleGridElement {
                     mark_colours,
                     spell_spans,
                     current_spell_span,
+                    review: view.model.review_state(src),
+                    review_spans,
                     cells,
                 });
             }
@@ -2773,6 +2791,17 @@ impl Element for SubtitleGridElement {
                                 &palette,
                                 prepaint.marks_gutter,
                             );
+                            let review_colour = match row.review {
+                                ReviewState::None => None,
+                                ReviewState::Waiting => Some(palette.accent),
+                                ReviewState::EditedSince => Some(palette.warning),
+                            };
+                            if let Some(colour) = review_colour {
+                                window.paint_quad(fill(
+                                    Bounds::new(cell_bounds.origin, size(px(3.0), px(rh))),
+                                    colour_to_hsla(colour),
+                                ));
+                            }
                             if let Some(closed) = row.group_closed {
                                 paint_group_box(window, cell_bounds, closed, row.ink);
                             }
@@ -2800,6 +2829,31 @@ impl Element for SubtitleGridElement {
                                 cell_bounds,
                                 colour_to_hsla(palette.grid_warning),
                             ));
+                        }
+
+                        if col == GridColumn::Text && !row.review_spans.is_empty() {
+                            let height = row
+                                .cells
+                                .get(vis_col)
+                                .map_or(rh, |s| f32::from(s.ascent + s.descent));
+                            let top = row_y + (rh - height) / 2.0;
+                            for &(from, to) in &row.review_spans {
+                                let to = to.min(text_room);
+                                if to <= from {
+                                    continue;
+                                }
+                                let mut paint = |y: f32, height: f32, colour: Colour| {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(px(text_x + from), px(y)),
+                                            size(px(to - from), px(height)),
+                                        ),
+                                        colour_to_hsla(colour),
+                                    ));
+                                };
+                                paint(top, height, palette.success.with_alpha(REVIEW_FILL_ALPHA));
+                                paint(top + height - 1.0, 1.0, palette.success);
+                            }
                         }
 
                         if col == GridColumn::Text && !row.spell_spans.is_empty() {

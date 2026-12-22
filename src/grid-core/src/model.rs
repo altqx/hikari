@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use hikari_ass::ass_time_text;
@@ -309,6 +310,15 @@ struct CachedSpellMarks {
     marks: Vec<(usize, usize)>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct CachedAddedWords {
+    generation: u64,
+    words: Vec<Range<usize>>,
+}
+
+/// UTF-16 ranges of the second text that the first one doesn't have.
+pub type AddedWordsFn = fn(&[u16], &[u16]) -> Vec<Range<usize>>;
+
 #[derive(Debug, Clone)]
 struct Row {
     line: SharedLine,
@@ -322,6 +332,7 @@ struct Row {
     measures: RefCell<Option<CachedMeasures>>,
     shown_text: RefCell<Option<CachedShownText>>,
     spell_marks: RefCell<Option<CachedSpellMarks>>,
+    added_words: RefCell<Option<CachedAddedWords>>,
     unplaced_runs: Cell<Option<bool>>,
 }
 
@@ -339,6 +350,7 @@ impl Row {
             measures: RefCell::new(None),
             shown_text: RefCell::new(None),
             spell_marks: RefCell::new(None),
+            added_words: RefCell::new(None),
             unplaced_runs: Cell::new(None),
         }
     }
@@ -347,6 +359,7 @@ impl Row {
         *self.measures.borrow_mut() = None;
         *self.shown_text.borrow_mut() = None;
         *self.spell_marks.borrow_mut() = None;
+        *self.added_words.borrow_mut() = None;
         self.unplaced_runs.set(None);
     }
 }
@@ -1524,12 +1537,46 @@ impl LineTableModel {
     }
 
     pub fn set_review_marks(&mut self, marks: &HashMap<LineId, ReviewMark>) {
-        for row in &mut self.rows {
+        for row in self.rows.iter_mut().chain(&mut self.draft) {
             row.review = marks.get(&row.line.id).cloned();
+            *row.added_words.borrow_mut() = None;
         }
-        if let Some(draft) = &mut self.draft {
-            draft.review = marks.get(&draft.line.id).cloned();
+    }
+
+    pub fn review_state(&self, row: usize) -> ReviewState {
+        if self.run_folded(row) {
+            return ReviewState::None;
         }
+        match self.review_mark(row) {
+            None => ReviewState::None,
+            Some(mark) if mark.edited_since => ReviewState::EditedSince,
+            Some(_) => ReviewState::Waiting,
+        }
+    }
+
+    /// UTF-16 ranges of the row's shown text that its changes waiting for review added.
+    pub fn review_added_words(&self, row: usize, added: AddedWordsFn) -> Vec<Range<usize>> {
+        let (false, Some(shown)) = (self.run_folded(row), self.shown_row(row)) else {
+            return Vec::new();
+        };
+        let Some(review) = &shown.review else {
+            return Vec::new();
+        };
+        if let Some(cached) = shown.added_words.borrow().as_ref()
+            && cached.generation == self.shown_text_gen
+        {
+            return cached.words.clone();
+        }
+        let before = review.before.as_ref().map_or_else(String::new, |line| {
+            self.shown_text_of(&Row::new(SharedLine::new(line.clone()), 0))
+        });
+        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let words = added(&units(&before), &units(&self.shown_text_of(shown)));
+        *shown.added_words.borrow_mut() = Some(CachedAddedWords {
+            generation: self.shown_text_gen,
+            words: words.clone(),
+        });
+        words
     }
 
     pub fn review_mark(&self, row: usize) -> Option<&ReviewMark> {

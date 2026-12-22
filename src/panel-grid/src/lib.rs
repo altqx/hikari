@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod a11y;
+mod added_words;
 pub mod cache;
 pub mod clipboard;
 pub mod colors;
