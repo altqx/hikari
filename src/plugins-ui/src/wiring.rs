@@ -75,6 +75,19 @@ pub trait PluginApi {
     fn answer(&self, call: &PluginCall, request: ServiceCall, cx: &mut App)
     -> Option<ServiceReply>;
 
+    /// Runs an operation of the Hikari API as `plugin`, outside of anything its code asked for.
+    fn call_as(
+        &self,
+        plugin: &str,
+        operation: &str,
+        params: Value,
+        answer: PluginAnswer,
+        cx: &mut App,
+    );
+
+    /// Gives the page of a web view panel a message; false when no page of it is loaded.
+    fn post_to_page(&self, dock: &str, data: &Value, cx: &mut App) -> bool;
+
     /// Has the app announce `event` to the plugin with [`crate::emit_plugin_event`].
     fn subscribe(&self, plugin: &str, event: &str, cx: &mut App) -> Result<(), PluginRpcError>;
 
@@ -88,6 +101,9 @@ pub trait PluginApi {
     /// The plugin's process ended.
     fn stopped(&self, plugin: &str, cx: &mut App);
 }
+
+/// Takes a plugin's answer once it is there.
+pub type PluginAnswer = Box<dyn FnOnce(&ServiceReply, &mut App)>;
 
 #[derive(Clone, Default)]
 pub struct PluginApiFallback(Option<Rc<dyn PluginApi>>);
@@ -106,10 +122,7 @@ impl PluginApiFallback {
     fn answer(cx: &mut App, call: &PluginCall, request: ServiceCall) -> Option<ServiceReply> {
         match Self::of(cx) {
             Some(api) => api.answer(call, request, cx),
-            None => Some(ServiceReply::refused(PluginRpcError::refused(
-                "unavailable",
-                "HikariSub offers no API here",
-            ))),
+            None => Some(no_api()),
         }
     }
 }
@@ -294,7 +307,7 @@ pub fn open_plugins_panel(plugin: Option<&str>, cx: &mut App) {
     (hooks.show_panel)(PANEL_PLUGINS, cx);
 }
 
-pub(crate) fn plugin_name(plugin: &str, cx: &App) -> String {
+pub fn plugin_name(plugin: &str, cx: &App) -> String {
     cx.try_global::<PluginRuntimeGlobal>()
         .and_then(|rt| rt.with_state(|st| st.plugins.get(plugin).map(|p| p.name.clone())))
         .unwrap_or_else(|| plugin.to_owned())
@@ -465,6 +478,7 @@ fn render_panel(plugin: &str, panel: &str, tree: Value, cx: &mut App) -> Service
 pub const PLUGIN_SERVICES: &[&str] = &[
     "panels.render",
     "panels.show",
+    "panels.post",
     "dialogs.show",
     "dialogs.ask",
     "dialogs.close",
@@ -506,6 +520,7 @@ fn plugin_service(
             cx,
         )),
         "panels.show" => Some(show_own_panel(call.plugin(), panel, cx)),
+        "panels.post" => Some(post_to_own_page(call.plugin(), panel, &params["data"], cx)),
         "files.pick" | "files.folder" | "files.open" | "files.entries" => {
             serve_files(call, service, &params, cx);
             None
@@ -538,6 +553,20 @@ fn show_own_panel(plugin: &str, panel: &str, cx: &mut App) -> ServiceReply {
     ServiceReply::done()
 }
 
+fn post_to_own_page(plugin: &str, panel: &str, data: &Value, cx: &mut App) -> ServiceReply {
+    let dock = dock_id(plugin, panel);
+    let known = cx
+        .try_global::<PluginRuntimeGlobal>()
+        .is_some_and(|rt| rt.with_state(|st| st.webview_panels.contains_key(&dock)));
+    if !known {
+        let message = format!("“{panel}” isn't a web view panel in hikari-plugin.json");
+        return ServiceReply::refused(PluginRpcError::invalid_params(message));
+    }
+    let api = PluginApiFallback::of(cx);
+    let delivered = api.is_some_and(|api| api.post_to_page(&dock, data, cx));
+    ServiceReply::value(&json!({ "delivered": delivered }))
+}
+
 /// Serves a call of an interface function whose service takes its `spec` as JSON.
 fn spec_service(
     call: &PluginCall,
@@ -558,6 +587,52 @@ fn spec_service(
     }
 }
 
+fn check_grant(
+    plugin: &str,
+    operation: &str,
+    params: &Value,
+    cx: &App,
+) -> Result<(), PluginRpcError> {
+    cx.try_global::<PluginRuntimeGlobal>()
+        .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?
+        .registry_bridge()
+        .check_grant(plugin, operation, params)
+}
+
+/// Runs what the page of a web view panel asks of the Hikari API. The services in [`PLUGIN_SERVICES`] are only
+/// for the plugin's code.
+pub fn call_from_page(
+    plugin: &str,
+    operation: &str,
+    params: Value,
+    answer: PluginAnswer,
+    cx: &mut App,
+) {
+    let refusal = if is_plugin_service(operation) || operation.starts_with("files.") {
+        Err(PluginRpcError::unknown_operation(operation))
+    } else {
+        check_grant(plugin, operation, &params, cx)
+    };
+    if let Err(error) = refusal {
+        return answer(&ServiceReply::refused(error), cx);
+    }
+    if operation == "status_items.set" {
+        let reply = set_status_item(plugin, &params, cx);
+        return answer(&reply, cx);
+    }
+    match PluginApiFallback::of(cx) {
+        Some(api) => api.call_as(plugin, operation, params, answer, cx),
+        None => answer(&no_api(), cx),
+    }
+}
+
+fn no_api() -> ServiceReply {
+    ServiceReply::refused(PluginRpcError::refused(
+        "unavailable",
+        "HikariSub offers no API here",
+    ))
+}
+
 fn api_call(
     call: &PluginCall,
     operation: String,
@@ -572,14 +647,9 @@ fn api_call(
     }
     let plugin = call.plugin();
     let allowed = parsed(&params_json).and_then(|params| {
-        if operation.starts_with("files.") {
-            return Ok(params);
+        if !operation.starts_with("files.") {
+            check_grant(plugin, &operation, &params, cx)?;
         }
-        let rt = cx
-            .try_global::<PluginRuntimeGlobal>()
-            .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?;
-        rt.registry_bridge()
-            .check_grant(plugin, &operation, &params)?;
         Ok(params)
     });
     let params = match allowed {
@@ -611,7 +681,13 @@ fn subscribe(plugin: &str, event: &str, cx: &mut App) -> ServiceReply {
     }
 }
 
-fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> ServiceReply {
+/// Keeps a setting for its own plugin; the manifest's rules can refuse the value.
+pub fn keep_plugin_setting(
+    plugin: &str,
+    id: &str,
+    value: Value,
+    cx: &mut App,
+) -> Result<(), PluginRpcError> {
     let known = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
         rt.with_state(|st| {
             let declared = st
@@ -621,11 +697,9 @@ fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> S
             (declared, st.user_dir.is_some())
         })
     });
-    let saved = match known {
-        Some((true, true)) => parsed(value_json).and_then(|value| {
-            set_plugin_setting(plugin, id, value, cx)
-                .map_err(|reason| PluginRpcError::refused("refused", reason))
-        }),
+    match known {
+        Some((true, true)) => set_plugin_setting(plugin, id, value, cx)
+            .map_err(|reason| PluginRpcError::refused("refused", reason)),
         Some((false, _)) => Err(PluginRpcError::refused(
             "not_found",
             format!("“{id}” isn't a setting in hikari-plugin.json"),
@@ -634,8 +708,11 @@ fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> S
             "unavailable",
             "HikariSub can’t keep settings here",
         )),
-    };
-    match saved {
+    }
+}
+
+fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> ServiceReply {
+    match parsed(value_json).and_then(|value| keep_plugin_setting(plugin, id, value, cx)) {
         Ok(()) => ServiceReply::done(),
         Err(error) => ServiceReply::refused(error),
     }

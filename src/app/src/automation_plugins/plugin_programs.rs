@@ -51,6 +51,7 @@ use hikari_shell::{
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
+use hikari_webview_panel::follow_page_plugins;
 use serde_json::{Map, Value, json};
 
 use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project_plugins};
@@ -145,6 +146,15 @@ pub struct PluginProgramsGlobal {
 }
 
 impl Global for PluginProgramsGlobal {}
+
+/// The settings of a plugin that is on, as its own code reads them.
+pub(super) fn plugin_settings(plugin: &str, cx: &App) -> Value {
+    let settings = cx.try_global::<PluginProgramsGlobal>().and_then(|global| {
+        let plugins = lock(&global.shared.plugins);
+        plugins.get(plugin).map(|entry| entry.settings.clone())
+    });
+    Value::Object(settings.unwrap_or_default())
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct ProjectCacheKey {
@@ -471,6 +481,7 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
             Some(plugin.as_str()),
             cx,
         );
+        follow_page_plugins(cx);
     }
     for plugin in &tracked.started {
         if plugin_process_state(plugin, cx) == Some(ProcessState::Stopped) {

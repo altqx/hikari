@@ -909,7 +909,6 @@ fn install_standard_globals(
     secondary_panels::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
-    let api_bridge = plugin_runtime.registry_bridge();
     if !cx.has_global::<PluginRuntimeGlobal>() {
         register_plugins_ui(plugin_runtime, cx);
     }
@@ -935,7 +934,7 @@ fn install_standard_globals(
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(
             build_webview_backend(),
-            api_bridge,
+            automation_plugins::panel_log(cx),
             webview_ledger_path(user_folder),
             cx,
         ) {
@@ -2139,9 +2138,7 @@ mod tests {
     }
 
     #[test]
-    fn webview_backend_matches_feature_gate_and_plugin_bridge_rejects_unregistered_rpc() {
-        use hikari_plugin_protocol::PluginApiBridge;
-
+    fn webview_backend_matches_feature_gate() {
         let backend = build_webview_backend();
         #[cfg(feature = "webview-panel")]
         {
@@ -2154,12 +2151,6 @@ mod tests {
             assert_eq!(backend.name(), "disabled");
         }
 
-        let runtime = PluginRuntimeGlobal::new(None);
-        let err = runtime
-            .registry_bridge()
-            .dispatch_rpc("com.example.board", "lines.count", json!({}))
-            .expect_err("plugin bridge must reject unregistered plugin RPC");
-        assert_eq!(err.kind, "unknown_operation");
         assert_eq!(
             webview_ledger_path(Some(Path::new("/tmp/hikari-user"))),
             PathBuf::from("/tmp/hikari-user/plugin-panels.json")

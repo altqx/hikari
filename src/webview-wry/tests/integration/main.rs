@@ -1,36 +1,22 @@
 mod plain;
 
-use hikari_plugin_protocol::{
-    PanelArea, PluginApiBridge, PluginRpcError, TrustTier, WebViewPanelSpec,
-};
+use hikari_plugin_protocol::{PanelArea, PluginApiBridge, TrustTier, WebViewPanelSpec};
 use hikari_webview_core::{
     DisplaySupport, LogicalRect, SessionEvent, ThemeTokens, WebViewBackend, WebViewCallbacks,
     WebViewPanelSession,
 };
 use hikari_webview_wry::WryWebViewBackend;
 use raw_window_handle::RawWindowHandle;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::io::ErrorKind;
 use std::net::{TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-struct LineCount;
+struct NoLog;
 
-impl PluginApiBridge for LineCount {
-    fn dispatch_rpc(
-        &self,
-        _plugin_id: &str,
-        method: &str,
-        _params: Value,
-    ) -> Result<Value, PluginRpcError> {
-        match method {
-            "lines.count" => Ok(json!({ "count": 2 })),
-            other => Err(PluginRpcError::unknown_operation(other)),
-        }
-    }
-}
+impl PluginApiBridge for NoLog {}
 
 /// Needs a display and the system's web view: set `HIKARI_TEST_REAL_WEBVIEW` to run it.
 /// On Linux also set `NO_AT_BRIDGE=1`: ATK's bridge crashes where it can't reach the accessibility bus.
@@ -80,7 +66,7 @@ impl<'a> Panel<'a> {
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
         let request = self
             .session
-            .request_view(bounds, self.backend, &LineCount)
+            .request_view(bounds, self.backend, &NoLog)
             .unwrap();
         let sender = self.sender.clone();
         let callbacks = WebViewCallbacks {
@@ -90,7 +76,7 @@ impl<'a> Panel<'a> {
         let created = self
             .backend
             .create_child(self.parent, request.config.clone(), callbacks);
-        self.session.take_view(request, created, &LineCount, None);
+        self.session.take_view(request, created, &NoLog, None);
         assert_eq!(self.session.load_error(), None);
     }
 
@@ -104,9 +90,12 @@ impl<'a> Panel<'a> {
             let raw = self.receiver.recv_timeout(Duration::from_millis(10));
             let event = raw.ok().and_then(|raw| {
                 eprintln!("after {:?}: {raw}", started.elapsed());
-                self.session
-                    .handle_ipc_raw(&raw, Instant::now(), &LineCount)
+                self.session.handle_ipc_raw(&raw, Instant::now(), &NoLog)
             });
+            if let Some(SessionEvent::Call { question, .. }) = &event {
+                let two_lines = json!({ "count": 2 });
+                self.session.answer(question.clone(), Ok(two_lines));
+            }
             if let Some(SessionEvent::Shortcut(pressed)) = &event {
                 self.keys.push(pressed.key.clone());
             }
@@ -137,7 +126,7 @@ fn a_view_without_limits_is_found_out(parent: RawWindowHandle) {
     let mut panel = Panel::new(parent, &backend, root.clone());
     panel.show();
     assert_eq!(panel.next_event(), SessionEvent::LimitsChecked(false));
-    panel.session.close(&LineCount, None);
+    panel.session.close(&NoLog, None);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -174,7 +163,7 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     panel.show();
     assert_eq!(panel.next_event(), SessionEvent::LimitsChecked(true));
     eprintln!("the limits check took {:?}", started.elapsed());
-    panel.session.open_checked_page(&LineCount, None);
+    panel.session.open_checked_page(&NoLog, None);
     let SessionEvent::PanelMessage(report) = panel.next_event() else {
         panic!("the limits were checked twice");
     };
@@ -185,7 +174,7 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
         panel.session.focus_parent().unwrap();
         assert_eq!(window::focused(), window::id_of(parent));
     }
-    panel.session.close(&LineCount, None);
+    panel.session.close(&NoLog, None);
     let _ = std::fs::remove_dir_all(&root);
     #[cfg(target_os = "windows")]
     assert!(data.join("EBWebView").is_dir());

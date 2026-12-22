@@ -19,10 +19,12 @@ pub use backend::{
 pub use bridge::{
     ForwardedShortcut, InitPayload, IpcEnvelope, IpcParseError, MAX_IPC_ENVELOPE_BYTES,
     ThemeTokens, VIEW_FAILED_MESSAGE, build_init_script, locale_push_script, open_page_script,
-    panel_message_push_script, parse_ipc_envelope, reply_script, theme_push_script,
+    panel_message_push_script, parse_ipc_envelope, reply_script, settings_push_script,
+    theme_push_script,
 };
 pub use controller::{
-    PanelLifecycleState, SessionEvent, SharedApiBridge, ViewRequest, WebViewPanelSession,
+    PageQuestion, PanelLifecycleState, SessionEvent, SharedApiBridge, ViewRequest,
+    WebViewPanelSession,
 };
 pub use ledger::{LoadedPanelsLedger, MAX_LEDGER_BYTES};
 pub use limits::{LIMITS_MISSING_ERROR, LimitsProof, LimitsToken};
