@@ -259,7 +259,7 @@ pub struct TemplateEditorController {
     was_available: bool,
     preview_on_video: bool,
     seen_document: Option<SessionSerial>,
-    seen_revision: u64,
+    seen_revision: Option<u64>,
     seen_draft: String,
     apply_revision: u64,
     current: Option<LineId>,
@@ -321,7 +321,7 @@ impl TemplateEditorController {
             was_available: false,
             preview_on_video: true,
             seen_document: None,
-            seen_revision: 0,
+            seen_revision: None,
             seen_draft: String::new(),
             apply_revision: 0,
             current: None,
@@ -1075,7 +1075,7 @@ impl TemplateEditorController {
         if chosen {
             self.trust.borrow_mut().trust(session);
         }
-        self.seen_revision = session.revision();
+        self.seen_revision = Some(session.revision());
         self.document_edited_count += 1;
         self.schedule_preview(session);
         true
@@ -1258,7 +1258,7 @@ impl TemplateEditorController {
         if chosen {
             self.trust.borrow_mut().trust(session);
         }
-        self.seen_revision = session.revision();
+        self.seen_revision = Some(session.revision());
         self.document_edited_count += 1;
     }
 
@@ -1608,7 +1608,7 @@ impl TemplateEditorController {
         if chosen {
             self.trust.borrow_mut().trust(session);
         }
-        self.seen_revision = session.revision();
+        self.seen_revision = Some(session.revision());
         self.current = Some(first_added);
         self.document_edited_count += 1;
         self.schedule_preview(session);
@@ -1695,9 +1695,9 @@ impl TemplateEditorController {
         {
             self.clear_preview();
         }
-        if rev != self.seen_revision || became_ready || drafted != self.seen_draft {
+        if self.seen_revision != Some(rev) || became_ready || drafted != self.seen_draft {
             self.seen_draft = drafted;
-            self.seen_revision = rev;
+            self.seen_revision = Some(rev);
             if rev != self.apply_revision {
                 self.last_apply = None;
                 self.outcome = None;
@@ -1715,6 +1715,7 @@ impl TemplateEditorController {
 
     fn start_over(&mut self, document: Option<SessionSerial>) {
         self.seen_document = document;
+        self.seen_revision = None;
         self.pending = None;
         self.commit_timer_active = false;
         self.current = None;
@@ -2580,6 +2581,27 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
         ctrl.flush_preview_timer(&session);
         assert!(!ctrl.trusted(&session));
         assert_eq!(templater.borrow().runs, 1);
+    }
+
+    #[test]
+    fn a_second_file_at_the_same_revision_is_previewed_too() {
+        let plain = SAMPLE_ASS.replace("code once,x = 1", ",");
+        let open = || {
+            DocumentSession::new(
+                SubtitleDocument::new(load_ass(plain.as_bytes()).document),
+                false,
+            )
+        };
+        let (mut first, mut second) = (open(), open());
+        let mut ctrl = shown_for(&mut first);
+        ctrl.set_templater(Some(Rc::new(RefCell::new(CountingTemplater::default()))));
+        ctrl.refresh(&mut first);
+        ctrl.flush_preview_timer(&first);
+        assert_eq!(first.revision(), second.revision());
+
+        let starts = ctrl.preview_timer_starts();
+        ctrl.refresh(&mut second);
+        assert_eq!(ctrl.preview_timer_starts(), starts + 1);
     }
 
     #[test]
