@@ -13,8 +13,6 @@ use super::{APP_ID, DEFAULT_SIZE, is_wayland, monitors, screen_rect};
 pub(super) fn install(cx: &mut App) {
     let opener = |monitor, panel: Entity<VideoPanelView>, main: &mut Window, cx: &mut App| {
         let index = monitor_for(monitor, main, cx).unwrap_or(0);
-        let monitors = monitor_count(cx);
-        panel.update(cx, |panel, cx| panel.set_monitor_count(monitors, cx));
         if let Some(shown) = panel.read(cx).fullscreen_window() {
             let _ = shown.update(cx, |_, window, cx| place(window, index, cx));
             return;
@@ -34,13 +32,13 @@ pub(super) fn install(cx: &mut App) {
 }
 
 /// The monitors qt-final's full-screen context menu offers, primary first.
-fn monitor_count(cx: &App) -> usize {
+pub(crate) fn monitor_count(cx: &App) -> usize {
     monitors(cx).len()
 }
 
 /// Qt's `VideoFullscreenController::monitorFor`: the monitor index for `monitor` (-1 the first,
 /// 0 the main window's, n that one), or `None` without monitors.
-fn monitor_for(monitor: i32, main: &Window, cx: &App) -> Option<usize> {
+pub(crate) fn monitor_for(monitor: i32, main: &Window, cx: &App) -> Option<usize> {
     let monitors = monitors(cx);
     if monitor == 0 && monitors.len() > 1 && is_wayland(cx) {
         let current = main.display(cx).map(|display| display.id());
