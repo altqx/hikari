@@ -9,6 +9,7 @@ pub mod panel;
 pub mod runtime;
 pub mod settings_page;
 pub mod status_items;
+pub mod widget_panel;
 pub mod wiring;
 
 use gpui::{App, BorrowAppContext as _};
@@ -20,8 +21,7 @@ pub use controller::{
 };
 pub use events::{PluginEvents, emit_plugin_event, fire_plugin_timers};
 pub use panel::{
-    CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginWidgetPanelRegistration, PluginWidgetPanelView,
-    PluginsPanelRegistration, PluginsPanelView,
+    CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };
 pub use runtime::{
     CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,
@@ -36,6 +36,7 @@ pub use settings_page::{
 pub use status_items::{
     PluginStatusBarItem, PluginStatusItemsSink, StatusItemsSink, StatusItemsTable,
 };
+pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, PluginsUnsandboxed,
     ShowPanel, answer_service, install_dev_folder, load_installed_plugins, register_plugins_wiring,
