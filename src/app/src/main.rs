@@ -902,7 +902,7 @@ fn install_standard_globals(
             cx,
         );
         automation_plugins::install(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
             &automation_include_dir(),
             user_folder,
             cx,
