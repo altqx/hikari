@@ -15,8 +15,8 @@ mod typeset_wiring;
 mod video_dialogs;
 mod video_source;
 mod video_wiring;
-mod windows;
 mod visual_preview_wiring;
+mod windows;
 
 use std::env;
 use std::fs::OpenOptions;
