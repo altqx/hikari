@@ -9,7 +9,7 @@ HikariSub Source: 3eea13f420b83d4ae537b096ae97086883c6618050880ea171e4a2d7dcce5a
 
 [Aegisub Project Garbage]
 Video File: ep04.mkv
-Automation Scripts: scripts/clean.lua
+Automation Scripts: ~scripts/clean.lua
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
