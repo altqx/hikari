@@ -586,6 +586,7 @@ mod tests {
     use gpui::AppContext as _;
     use hikari_ass::load_ass;
     use hikari_document::Document;
+    use hikari_panel_grid::GridPanelView;
     use hikari_plugins_ui::PluginRuntimeGlobal;
     use hikari_shell::SettingsHandle;
 
@@ -650,6 +651,25 @@ mod tests {
             assert!(
                 !session.update(|cx| panel_shown(ids::SEARCH, cx)),
                 "Find and replace closes the panel that has the keys"
+            );
+
+            assert!(run("GLOBAL_SHOW_GRID")?);
+            let (send, page) = std::sync::mpsc::channel();
+            session.update_window(window, |_, window, cx| {
+                let grid = dock(cx).and_then(|dock| {
+                    let view = dock.read(cx).catalog().get(ids::GRID)?.any_view();
+                    view.downcast::<GridPanelView>().ok()
+                });
+                grid.expect("the Grid panel").update(cx, |_, cx| {
+                    crate::lifecycle::find_guide_page(Some(window), cx, move |_, id, _| {
+                        send.send(id.to_owned()).unwrap();
+                    });
+                });
+            })?;
+            assert_eq!(
+                page.try_recv().as_deref(),
+                Ok("Grid"),
+                "Help asked for by the Grid's own key handler opens the Grid page"
             );
             Ok(())
         })

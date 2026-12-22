@@ -4,9 +4,7 @@ use std::time::Duration;
 
 use gpui::{App, AsyncApp, BorrowAppContext as _, Global, Window};
 use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig};
-use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, GuideSurface, UserGuideRouter, guide_url,
-};
+use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, GuideSurface, open_guide};
 use hikari_updates::ExitAction;
 use serde_json::{Value, json};
 
@@ -102,18 +100,33 @@ fn user_folder_url(folder: &Path) -> Option<String> {
         .map(|u| u.to_string())
 }
 
-fn open_user_guide(cx: &mut App) -> Value {
-    let active = cx.active_window();
-    let dialog = active.and_then(|handle| dialog_window::id_of(handle, cx));
-    let url = match dialog {
-        Some(id) => guide_url(GuideSurface::Window, id),
-        None => cx
-            .try_global::<UserGuideRouter>()
-            .map(UserGuideRouter::resolved_panel_url)
-            .unwrap_or_else(|| guide_url(GuideSurface::Panel, "")),
-    };
-    cx.open_url(&url);
-    json!({ "url": url })
+fn open_user_guide(window: Option<&Window>, cx: &mut App) {
+    find_guide_page(window, cx, |kind, id, cx| {
+        open_guide(kind, id, cx);
+    });
+}
+
+pub(crate) fn find_guide_page(
+    window: Option<&Window>,
+    cx: &mut App,
+    found: impl FnOnce(GuideSurface, &str, &mut App) + 'static,
+) {
+    let window = window.map(Window::window_handle);
+    cx.defer(move |cx| {
+        let active = cx.active_window();
+        if let Some(id) = active.and_then(|handle| dialog_window::id_of(handle, cx)) {
+            return found(GuideSurface::Window, id, cx);
+        }
+        let page = window.and_then(|window| {
+            window
+                .update(cx, |_, window, cx| {
+                    crate::panels::focused_guide_page(window, cx)
+                })
+                .ok()
+                .flatten()
+        });
+        found(GuideSurface::Panel, page.as_deref().unwrap_or_default(), cx);
+    });
 }
 
 fn report_issue(cx: &mut App) {
@@ -140,7 +153,10 @@ fn register_commands(cx: &mut App) {
             CreditsDialog::open(cx);
             Ok(Value::Null)
         });
-        reg.register_handler("GLOBAL_HELP", |_, _, cx| Ok(open_user_guide(cx)));
+        reg.register_handler("GLOBAL_HELP", |_, window, cx| {
+            open_user_guide(window.as_deref(), cx);
+            Ok(Value::Null)
+        });
         reg.register_handler("app.whats_new", |_, window, cx| {
             dialog_window::note_opener(window, cx);
             WhatsNewDialog::open(cx);

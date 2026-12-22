@@ -1,5 +1,6 @@
 mod api;
 mod commands;
+mod guide;
 mod hosted;
 mod ids;
 mod layout;
@@ -9,6 +10,8 @@ mod saved;
 mod side_bars;
 mod status;
 mod view_menu;
+
+pub(crate) use guide::focused_guide_page;
 
 use std::collections::HashMap;
 use std::fs;

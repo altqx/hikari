@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-pub mod guide_ui;
 pub mod history;
 pub mod log;
 pub mod popups;
@@ -9,10 +8,6 @@ pub mod project_windows;
 pub mod tab_layouts;
 pub mod windows;
 
-pub use guide_ui::{
-    DialogTitleBarHelp, UserGuideController, UserGuideMenuAction, dialog_help_button,
-    user_guide_menu_action,
-};
 pub use history::{HistoryPanelView, PANEL_HISTORY};
 pub use log::{
     AppLog, LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration,

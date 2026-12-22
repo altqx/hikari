@@ -27,8 +27,9 @@ use crate::dialog_frame::{
     replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
-use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
+use crate::guide::{GuideSurface, has_guide_page, open_guide};
 use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::key_router::is_user_guide_key;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
 use crate::menu_help::set_menu_help;
@@ -1235,9 +1236,7 @@ impl DialogHost {
                 "help",
                 word("main-window-help-6d7d018d"),
                 move |_, _, cx| {
-                    if let Some(guide) = cx.try_global::<UserGuideRouter>() {
-                        guide.open_surface(GuideSurface::Window, &guide_id);
-                    }
+                    open_guide(GuideSurface::Window, &guide_id, cx);
                 },
             );
         }
@@ -1367,6 +1366,7 @@ impl DialogHost {
         };
         let facts = dialog.facts();
         let id = dialog.id().to_owned();
+        let guide_id = dialog.guide_id().to_owned();
         let title = self.title(index, cx);
         let card = self.card(index, granted_frame(window, cx), window, cx);
         let keys = cx.entity();
@@ -1378,6 +1378,11 @@ impl DialogHost {
                 .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if is_user_guide_key(&event.keystroke, window, cx) {
+                        open_guide(GuideSurface::Window, &guide_id, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if event.keystroke.modifiers.modified() {
                         return;
                     }

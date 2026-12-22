@@ -21,7 +21,9 @@ use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
 use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
-use crate::group_header::{HEADER_FONT_SIZE, MenuRequester, TITLE_X, activates_control};
+use crate::group_header::{
+    HEADER_FONT_SIZE, HeaderState, MenuRequester, TITLE_X, activates_control,
+};
 use crate::header::{
     DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger, PanelHeaderDescriptor,
 };
@@ -162,6 +164,7 @@ pub struct FloatingWindowRecord {
     pub last_bounds: SavedWindowBounds,
     panels: Vec<String>,
     group_count: usize,
+    header: Rc<HeaderState>,
 }
 
 enum FloatingAreaInit {
@@ -262,6 +265,8 @@ fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
         }
     }
 }
+
+type OpenedArea = Rc<RefCell<Option<(Entity<DockArea>, Rc<HeaderState>)>>>;
 
 struct FloatingWindowView {
     window_id: WindowId,
@@ -593,6 +598,10 @@ impl FloatingHost {
     }
 
     /// Returns the computed chrome state for a floating (or main) window.
+    pub(crate) fn window_header(&self, window_id: WindowId) -> Option<&HeaderState> {
+        self.windows.get(&window_id).map(|record| &*record.header)
+    }
+
     pub fn window_chrome_state(&self, window_id: WindowId) -> FloatingChromeState {
         let frame = self
             .system_frame_overrides
@@ -845,7 +854,7 @@ impl FloatingHost {
         let host_for_close = host.downgrade();
         let config_overlay = config.overlay.clone();
         let labels = config.labels.clone();
-        let area_slot: Rc<RefCell<Option<Entity<DockArea>>>> = Rc::new(RefCell::new(None));
+        let area_slot = OpenedArea::default();
         let area_slot_inner = area_slot.clone();
         let load_error_slot: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let load_error_inner = load_error_slot.clone();
@@ -904,7 +913,7 @@ impl FloatingHost {
                     }
                 }
             }
-            *area_slot_inner.borrow_mut() = Some(area.clone());
+            *area_slot_inner.borrow_mut() = Some((area.clone(), a11y.header.clone()));
 
             let shell_id =
                 ElementId::Name(format!("hikari-floating-shell-{}", win_id.as_u64()).into());
@@ -966,7 +975,7 @@ impl FloatingHost {
                 .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
             let any_handle: AnyWindowHandle = handle.into();
             let win_id = any_handle.window_id();
-            let area = area_slot.borrow_mut().take().ok_or_else(|| {
+            let (area, header) = area_slot.borrow_mut().take().ok_or_else(|| {
                 DockError::WindowUnavailable("floating dock area unavailable".into())
             })?;
             if let Some(err) = load_error_slot.borrow_mut().take() {
@@ -998,6 +1007,7 @@ impl FloatingHost {
                             last_bounds: actual_bounds.clone(),
                             panels: layout_panels,
                             group_count,
+                            header,
                         },
                     );
                     for (entry, last_placement) in panels {

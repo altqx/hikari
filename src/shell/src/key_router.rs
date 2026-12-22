@@ -82,6 +82,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     ]);
 }
 
+const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
+
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
         keymap
@@ -97,6 +99,12 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
         Some(handle) => resolve_in(handle.0.read(cx).keymap()),
         None => resolve_in(&Keymap::with_defaults()),
     }
+}
+
+/// Whether `keystroke` is the user's shortcut for Help > User guide, in any window.
+pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+    let key_ctx = key_dispatch_context(&window.context_stack(), cx);
+    resolve(keystroke, key_ctx, cx).as_deref() == Some(USER_GUIDE_COMMAND)
 }
 
 /// Whether a menu of `window` is open and takes the keys.
