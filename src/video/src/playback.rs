@@ -967,7 +967,8 @@ impl VideoSession {
         }
     }
 
-    fn rerender_current_overlay(&mut self) {
+    /// Draws the shown frame's subtitles again.
+    pub fn rerender_current_overlay(&mut self) {
         if !self.subtitles_enabled {
             if let Some(ref mut p) = self.current_presented {
                 p.overlay = None;

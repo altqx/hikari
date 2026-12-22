@@ -11,8 +11,9 @@ use hikari_panel_video::{
     VideoSourceMeta,
 };
 use hikari_seams::{
-    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
-    SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata, VideoViewport,
+    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
+    SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata,
+    VideoViewport,
 };
 use hikari_tools::AegisubFrameTimes;
 use hikari_video::frame::{
@@ -20,7 +21,8 @@ use hikari_video::frame::{
     VideoDecoder, VideoDecoderFactory, VideoFrame,
 };
 use hikari_video::overlay::{
-    FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderError, RenderSnapshot, ScreenView,
+    FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderCost, RenderError, RenderSnapshot,
+    ScreenView,
 };
 use hikari_video::playback::VideoSession;
 use hikari_video::properties::MatrixInput;
@@ -45,6 +47,15 @@ struct SubtitlePoolState {
     last_overlay: Option<OverlayFrame>,
     last_drawn_bounds: Option<SubtitleDirtyRect>,
     last_config: Option<SubtitleRenderConfig>,
+    count_cost: bool,
+}
+
+/// The settings that change how the subtitles are drawn over the video.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubtitleDrawing {
+    /// Drawn at the size they have on the screen instead of the video's size.
+    pub at_screen_size: bool,
+    pub count_cost: bool,
 }
 
 impl SubtitlePoolState {
@@ -158,16 +169,16 @@ struct SeamSubtitlePort {
     storage_height: u32,
     system_fonts: bool,
     default_family: Option<String>,
+    count_cost: bool,
     generation: u64,
 }
 
 impl SeamSubtitlePort {
     fn new(mut renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
-        let last_config = pool
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_config
-            .clone();
+        let (last_config, count_cost) = {
+            let pool = pool.lock().unwrap_or_else(|e| e.into_inner());
+            (pool.last_config.clone(), pool.count_cost)
+        };
         if let Some(cfg) = &last_config {
             let _ = renderer.configure(cfg);
         }
@@ -180,6 +191,7 @@ impl SeamSubtitlePort {
             storage_height: 0,
             system_fonts: last_config.as_ref().is_none_or(|c| c.system_fonts),
             default_family: last_config.and_then(|c| c.default_family),
+            count_cost,
             generation: 0,
         }
     }
@@ -222,6 +234,7 @@ impl SeamSubtitlePort {
                 storage_height: sh,
                 system_fonts: self.system_fonts,
                 default_family: self.default_family.clone(),
+                count_cost: self.count_cost,
                 ..SubtitleRenderConfig::default()
             };
             self.renderer
@@ -244,10 +257,16 @@ impl SeamSubtitlePort {
             stride_bytes: stride,
             rgba8_premul: &mut buf,
         };
+        let started = Instant::now();
         let status = self
             .renderer
             .render_into(time_us / 1000, buf_prev_dirty, &mut surface)
             .map_err(|_| RenderError::BackendFailure)?;
+        let milliseconds = started.elapsed().as_secs_f64() * 1_000.0;
+        let uncounted = RenderCost {
+            milliseconds,
+            ..RenderCost::default()
+        };
 
         match status {
             SubtitleRenderStatus::Empty { .. } => {
@@ -270,14 +289,16 @@ impl SeamSubtitlePort {
                     bounds: None,
                     empty: true,
                     generation: self.generation,
-                    cost: Default::default(),
+                    cost: uncounted,
                 })
             }
             SubtitleRenderStatus::Unchanged => {
                 let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
                 pool.return_surface(Arc::new(buf), buf_prev_dirty);
                 if let Some(prev) = &pool.last_overlay {
-                    Ok(prev.clone())
+                    let mut same = prev.clone();
+                    same.cost.milliseconds = milliseconds;
+                    Ok(same)
                 } else {
                     Ok(OverlayFrame {
                         width,
@@ -292,13 +313,14 @@ impl SeamSubtitlePort {
                         bounds: None,
                         empty: true,
                         generation: self.generation,
-                        cost: Default::default(),
+                        cost: uncounted,
                     })
                 }
             }
             SubtitleRenderStatus::Rendered {
                 drawn_bounds,
                 upload_rect,
+                cost,
                 ..
             } => {
                 let arc = Arc::new(buf);
@@ -325,7 +347,7 @@ impl SeamSubtitlePort {
                     bounds: (!bounds_rect.is_empty()).then_some(bounds_rect),
                     empty: bounds_rect.is_empty(),
                     generation: self.generation,
-                    cost: Default::default(),
+                    cost: cost.map_or(uncounted, |cost| counted_cost(milliseconds, cost)),
                 };
                 pool.last_overlay = Some(frame.clone());
                 Ok(frame)
@@ -371,6 +393,20 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         video_height: i32,
     ) -> Result<OverlayFrame, RenderError> {
         self.render_at(time_us, width, height, video_width, video_height)
+    }
+}
+
+fn counted_cost(milliseconds: f64, counts: SubtitleRenderCost) -> RenderCost {
+    let count = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+    RenderCost {
+        milliseconds: (milliseconds - counts.count_ms).max(0.0),
+        count_milliseconds: counts.count_ms,
+        counted: true,
+        events: count(counts.events),
+        images: count(counts.images),
+        area: i64::try_from(counts.area).unwrap_or(i64::MAX),
+        blurred: count(counts.blurred),
+        vector_clips: count(counts.vector_clips),
     }
 }
 
@@ -639,6 +675,9 @@ impl PlaybackMetrics {
 
 struct LiveState {
     session: VideoSession,
+    screen: Option<ScreenView>,
+    drawing: SubtitleDrawing,
+    uses_libass: bool,
     renderer_attached: bool,
     path: Option<PathBuf>,
     path_label: String,
@@ -666,6 +705,9 @@ impl LiveState {
     fn new(now: Instant) -> Self {
         Self {
             session: VideoSession::new(now),
+            screen: None,
+            drawing: SubtitleDrawing::default(),
+            uses_libass: true,
             renderer_attached: false,
             path: None,
             path_label: String::new(),
@@ -710,7 +752,14 @@ impl LiveState {
             Arc::clone(&self.subtitle_pool),
         )));
         self.renderer_attached = true;
+        self.last_overlay_gen = 0;
         true
+    }
+
+    fn apply_screen(&mut self) {
+        let at_screen_size = self.drawing.at_screen_size && self.uses_libass;
+        self.session
+            .set_screen_view(self.screen.filter(|_| at_screen_size));
     }
 
     fn finish_seek(&mut self, now: Instant) {
@@ -959,7 +1008,7 @@ impl LiveVideoFrameSource {
     /// Switches to the renderer `name`, replaying the open script and fonts into it; unknown
     /// names fall back to `libass`.
     pub fn select_subtitle_provider(&self, name: &str) -> bool {
-        let factory = {
+        let (uses_libass, factory) = {
             let mut providers = self
                 .subtitle_providers
                 .lock()
@@ -973,20 +1022,41 @@ impl LiveVideoFrameSource {
             if providers.active == chosen {
                 return false;
             }
+            let uses_libass = chosen == LIBASS_PROVIDER;
             providers.active = chosen;
-            factory
+            (uses_libass, factory)
         };
         *self
             .subtitle_factory
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Arc::clone(&factory);
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.uses_libass = uses_libass;
         if !s.renderer_attached {
             return true;
         }
         let swapped = s.attach_renderer(&factory);
+        s.apply_screen();
         s.sync_cached_frames(false);
         swapped
+    }
+
+    pub fn set_subtitle_drawing(&self, drawing: SubtitleDrawing) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if s.drawing == drawing {
+            return;
+        }
+        let counting_changed = s.drawing.count_cost != drawing.count_cost;
+        s.drawing = drawing;
+        s.subtitle_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .count_cost = drawing.count_cost;
+        if counting_changed && s.renderer_attached {
+            s.attach_renderer(&self.active_subtitle_factory());
+        }
+        s.apply_screen();
+        s.sync_cached_frames(false);
     }
 
     pub fn decoder_factory(&self) -> Arc<dyn VideoDecoderFactory> {
@@ -1352,6 +1422,12 @@ impl VideoFrameSource for LiveVideoFrameSource {
         s.session.frame_start_us(frame).map(|us| us / 1_000)
     }
 
+    fn subtitle_cost(&self) -> Option<RenderCost> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let overlay = s.session.current_presented()?.overlay.as_ref()?;
+        Some(overlay.cost)
+    }
+
     fn snapshot(&self, mode: VideoSnapshotMode) -> Option<VideoSnapshot> {
         let (frame, overlay) = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1494,8 +1570,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
             height: h,
             visible: PixelRect::new(0, 0, w, h),
         };
-        s.session.set_screen_view(Some(next));
-        s.sync_cached_frames(false);
+        s.screen = Some(next);
+        if s.drawing.at_screen_size && s.uses_libass {
+            s.apply_screen();
+            s.sync_cached_frames(false);
+        }
     }
 }
 

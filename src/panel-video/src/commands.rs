@@ -250,7 +250,7 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
         reg.set_checked("GLOBAL_VIDEO_RENDER_COST", |cx| {
-            active_video_panel(cx).is_some_and(|v| v.read(cx).render_cost_overlay().is_visible())
+            active_video_panel(cx).is_some_and(|v| v.read(cx).render_cost_shown())
         });
 
         for (id, mode) in [

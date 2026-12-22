@@ -38,10 +38,7 @@ pub use hikari_video::properties::{
     VideoOpenPlan, VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
     apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
 };
-pub use hud::{
-    RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
-    format_video_timecode,
-};
+pub use hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
 pub use snapshot::{SnapshotPixels, VideoSnapshot, VideoSnapshotMode};
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,

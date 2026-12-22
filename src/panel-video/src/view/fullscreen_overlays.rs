@@ -6,10 +6,12 @@ use hikari_video::fullscreen::{fullscreen_progress_bar, fullscreen_progress_text
 
 use super::fullscreen_strip::{STRIP_INK, STRIP_INK_MUTED};
 use super::*;
+use crate::hud::render_cost_lines;
 
 const HINT_SHOWN_FOR: Duration = Duration::from_secs(2);
 const HINT_FADES_IN: Duration = Duration::from_millis(200);
 const PROGRESS_TEXT_EXTRA_PX: f32 = 4.0 * 96.0 / 72.0;
+const COST_TEXT_EXTRA_PX: f32 = 96.0 / 72.0;
 const WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: u32 = 0x0000_00FF;
 
@@ -22,7 +24,49 @@ pub(super) enum FullscreenHint {
     Fading,
 }
 
+/// White text with a black edge, for text over the picture.
+fn outlined_text(text: SharedString, cx: &App) -> Div {
+    let copy = |(x, y): (f32, f32), colour| {
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .whitespace_nowrap()
+            .text_color(rgba(colour))
+            .child(text.clone())
+    };
+    let edge = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
+    div()
+        .relative()
+        .ui_font(cx)
+        .children(edge.map(|at| copy(at, BLACK)))
+        .child(copy((0.0, 0.0), WHITE))
+}
+
 impl VideoPanelView {
+    pub(super) fn render_cost_overlay(&self, cx: &App) -> Div {
+        let cost = self
+            .active_source(cx)
+            .and_then(|source| source.subtitle_cost());
+        let lines = render_cost_lines(cost.as_ref(), self.i18n.read(cx).runtime());
+        let font = UiFont::current(cx);
+        let text_size = font.size + px(COST_TEXT_EXTRA_PX);
+        let line_height = font.line_height + px(COST_TEXT_EXTRA_PX);
+        div()
+            .absolute()
+            .top(px(8.0))
+            .left(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .children(lines.into_iter().map(|line| {
+                outlined_text(line.into(), cx)
+                    .text_size(text_size)
+                    .line_height(line_height)
+                    .h(line_height)
+            }))
+    }
+
     pub(super) fn show_fullscreen_hint(&mut self, cx: &mut Context<Self>) {
         self.fullscreen_hint = FullscreenHint::Shown;
         self.fullscreen_hint_task = Some(cx.spawn(async move |this, cx| {
@@ -158,18 +202,12 @@ impl VideoPanelView {
                 .border_1()
                 .border_color(rgba(colour))
         };
-        let label = |x: i32, y: i32, colour| {
-            div()
-                .absolute()
-                .left(px((bar.text_left + x) as f32))
-                .top(px((bar.text_top + y) as f32))
-                .ui_font(cx)
-                .text_size(text_size)
-                .line_height(text_height)
-                .whitespace_nowrap()
-                .text_color(rgba(colour))
-                .child(text.clone())
-        };
+        let label = outlined_text(text, cx)
+            .absolute()
+            .left(px(bar.text_left as f32))
+            .top(px(bar.text_top as f32))
+            .text_size(text_size)
+            .line_height(text_height);
         Some(
             div()
                 .absolute()
@@ -197,8 +235,7 @@ impl VideoPanelView {
                     )
                     .bg(rgba(WHITE)),
                 )
-                .children([(-1, 0), (1, 0), (0, -1), (0, 1)].map(|(x, y)| label(x, y, BLACK)))
-                .child(label(0, 0, WHITE)),
+                .child(label),
         )
     }
 }

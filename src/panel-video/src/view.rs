@@ -59,10 +59,7 @@ use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size,
 };
-use crate::hud::{
-    RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
-    format_video_timecode,
-};
+use crate::hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
 use crate::snapshot::{VideoSnapshot, VideoSnapshotMode};
 use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
@@ -415,7 +412,7 @@ pub struct VideoPanelView {
     stage_grab: bool,
     stage_hovered: bool,
     middle_drag_moved: bool,
-    render_cost: RenderCostOverlayState,
+    render_cost_shown: bool,
     jump_to: JumpToField,
     zoom_menu_open: bool,
     zoom_mode: bool,
@@ -529,8 +526,6 @@ impl VideoPanelView {
         };
         let initial_zoom_preset = ZoomPreset::from_start_percent(start_zoom_percent);
         let initial_zoom = initial_zoom_preset.zoom_factor();
-        let mut render_cost = RenderCostOverlayState::default();
-        render_cost.set_visible(initial_render_cost_visible);
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
@@ -641,7 +636,7 @@ impl VideoPanelView {
             stage_grab: false,
             stage_hovered: false,
             middle_drag_moved: false,
-            render_cost,
+            render_cost_shown: initial_render_cost_visible,
             jump_to: JumpToField::default(),
             zoom_menu_open: false,
             zoom_mode: false,
@@ -684,8 +679,7 @@ impl VideoPanelView {
         self.fullscreen_settings = FullscreenSettings::from_settings(settings);
         self.pause_on_click = settings.boolean(ids::VIDEO_PAUSE_ON_CLICK, win);
         self.show_progress_bar = settings.boolean(ids::VIDEO_PROGRESS_BAR, win);
-        self.render_cost
-            .set_visible(settings.boolean(ids::VIDEO_RENDER_COST, win));
+        self.render_cost_shown = settings.boolean(ids::VIDEO_RENDER_COST, win);
         self.volume_steps = volume_steps_from_setting(settings.integer(ids::VIDEO_VOLUME, win));
         self.volume = video_volume_gain(self.volume_steps) as f32;
         if (self.volume - prev_volume).abs() > f32::EPSILON
@@ -1105,12 +1099,13 @@ impl VideoPanelView {
         .to_string()
     }
 
-    pub fn render_cost_overlay(&self) -> &RenderCostOverlayState {
-        &self.render_cost
+    pub fn render_cost_shown(&self) -> bool {
+        self.render_cost_shown
     }
 
     pub fn toggle_render_cost(&mut self, cx: &mut Context<Self>) -> bool {
-        let visible = self.render_cost.toggle();
+        let visible = !self.render_cost_shown;
+        self.render_cost_shown = visible;
         if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
             && handle.read(cx).boolean(ids::VIDEO_RENDER_COST, WindowId(0)) != visible
         {
@@ -1120,18 +1115,6 @@ impl VideoPanelView {
         }
         cx.notify();
         visible
-    }
-
-    pub fn record_render_cost(&mut self, sample: RenderCostSample, cx: &mut Context<Self>) {
-        self.render_cost.record(sample);
-        if self.render_cost.is_visible() {
-            cx.notify();
-        }
-    }
-
-    pub fn render_cost_text(&self, cx: &App) -> String {
-        self.render_cost
-            .formatted_text(self.i18n.read(cx).runtime())
     }
 
     /// Returns the 5 transport button icons tinted with the live theme foreground colour.
@@ -1186,7 +1169,7 @@ impl VideoPanelView {
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
-            render_cost_visible: self.render_cost.is_visible(),
+            render_cost_visible: self.render_cost_shown,
             monitor_count: cx
                 .try_global::<VideoMonitors>()
                 .map_or(1, |m| (m.count)(cx)),
@@ -2995,7 +2978,8 @@ impl VideoPanelView {
         let video_frame = source.as_ref().and_then(|s| s.current_video_frame());
         let subtitle_frame = source.as_ref().and_then(|s| s.current_subtitle_overlay());
         let fs_hide_pointer = self.fullscreen_pointer_hidden();
-        let show_render_cost = self.render_cost.is_visible() && self.fullscreen_overlays_shown();
+        let show_render_cost =
+            has_video && self.render_cost_shown && self.fullscreen_overlays_shown();
 
         let stage_el = VideoStageElement::new(StagePaintInput {
             shared: Rc::clone(&self.stage),
@@ -3065,22 +3049,7 @@ impl VideoPanelView {
             stage_wrap = stage_wrap.child(chrome.stage);
         }
         if show_render_cost {
-            let hud_text = SharedString::from(self.render_cost_text(cx));
-            stage_wrap = stage_wrap.child(
-                div()
-                    .id("video-render-cost-hud")
-                    .absolute()
-                    .top(px(8.0))
-                    .left(px(8.0))
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(pal.panel)
-                    .border_1()
-                    .border_color(pal.line)
-                    .text_color(colour_to_rgba(pal.text))
-                    .child(hud_text),
-            );
+            stage_wrap = stage_wrap.child(self.render_cost_overlay(cx));
         }
         if !self.fullscreen
             && let Some(offer) = self.render_association_offer(pal, cx)
@@ -4175,7 +4144,7 @@ mod tests {
             );
 
             assert!(v.progress_bar_visible());
-            assert!(!v.render_cost_overlay().is_visible());
+            assert!(!v.render_cost_shown());
             assert_eq!(v.align_tolerance(cx), 20);
             assert_eq!(v.set_align_tolerance(140, cx), 100);
             assert_eq!(v.align_tolerance(cx), 100);
@@ -4204,7 +4173,7 @@ mod tests {
 
         view.read_with(vcx, |v, cx| {
             assert!(v.progress_bar_visible());
-            assert!(!v.render_cost_overlay().is_visible());
+            assert!(!v.render_cost_shown());
             assert_eq!(v.align_tolerance(cx), 12);
         });
     }
