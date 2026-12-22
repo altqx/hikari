@@ -37,9 +37,9 @@ use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey}
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
-    MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
-    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
-    editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
+    MaskedTimeFieldState, NumberFieldState, TagStripFoldState, alignment_icon_role,
+    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
+    pending_field_text,
 };
 use crate::remove_tags_options::{
     RememberedRemoveTagsOptions, load_remove_tags_options,
@@ -3256,28 +3256,6 @@ impl EditorPanel {
 
     pub fn editor_problem_text(&self, cx: &App) -> String {
         editor_problem_text(self.i18n.read(cx).runtime(), self.state.problem())
-    }
-
-    pub fn panel_options(&self, cx: &App) -> Vec<PanelOptionEntry> {
-        editor_panel_options(
-            self.i18n.read(cx).runtime(),
-            self.state.frames_available(),
-            self.state.show_frames(),
-        )
-    }
-
-    pub fn choose_panel_option(&mut self, option_id: &str, cx: &mut Context<Self>) -> bool {
-        match option_id {
-            "panelOptions_showTimes" => {
-                self.set_show_frames(false, cx);
-                true
-            }
-            "panelOptions_showFrames" if self.state.frames_available() => {
-                self.set_show_frames(true, cx);
-                true
-            }
-            _ => false,
-        }
     }
 
     fn sync_fields_from_state(&mut self) {

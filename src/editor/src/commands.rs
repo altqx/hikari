@@ -6,12 +6,14 @@ use hikari_editor_core::SplitTimeMode;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, EditboxSelection, EditboxSelectionSource,
-    EditedCaretSource, LineSelectionPort, MediaSessionHandle, SettingsHandle, WorkspaceHandle,
-    command_window, shell_window_of,
+    EditedCaretSource, I18nHandle, LineSelectionPort, MediaSessionHandle, MenuItem, SettingsHandle,
+    WorkspaceHandle, command_window, register_panel_menu, shell_window_of,
 };
 use serde_json::{Value, json};
 
-use crate::panel::EditorPanel;
+use crate::panel::{EDITOR_PANEL_NAME, EditorPanel};
+
+const SHOW_FRAMES_COMMAND_ID: &str = "lineEditor.showFrames";
 
 fn shown_frame_ms(cx: &App) -> Option<i64> {
     let timeline = cx.try_global::<MediaSessionHandle>()?.0.read(cx).timeline();
@@ -89,6 +91,24 @@ fn install_caret_sources(cx: &mut App) {
     });
 }
 
+fn time_form_rows(cx: &mut App) -> Vec<MenuItem> {
+    let Some(panel) = panel_in(active_window(cx), cx) else {
+        return Vec::new();
+    };
+    let state = panel.read(cx).state();
+    let (shown, available) = (state.show_frames(), state.frames_available());
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    [("editor-show-times", false), ("editor-show-frames", true)]
+        .map(|(label, frames)| {
+            MenuItem::literal(SHOW_FRAMES_COMMAND_ID, i18n.get(label).into_owned())
+                .args(json!(frames))
+                .radio(shown == frames)
+                .enabled(available)
+                .into()
+        })
+        .into()
+}
+
 /// Makes `panel` its shell window's line editor and registers the edit-box commands, which act on
 /// the line editor of the window they come from.
 pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
@@ -100,8 +120,15 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         .0
         .insert(shell, panel.downgrade());
     install_caret_sources(cx);
+    register_panel_menu(cx, EDITOR_PANEL_NAME, time_form_rows);
 
     cx.update_global::<CommandRegistry, _>(|reg, _cx| {
+        reg.register_handler(SHOW_FRAMES_COMMAND_ID, |frames, window, cx| {
+            let frames = frames.as_bool().unwrap_or_default();
+            command_panel(window.as_deref(), cx)?
+                .update(cx, |panel, cx| panel.set_show_frames(frames, cx));
+            Ok(Value::Null)
+        });
         reg.register_handler("GLOBAL_EDITOR_HIDE_TAGS", |_args, window, cx| {
             let hidden = command_panel(window.as_deref(), cx)?.update(cx, |p, cx| {
                 p.toggle_show_tags(cx);
