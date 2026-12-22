@@ -216,6 +216,14 @@ pub fn changes_repository(name: &str) -> bool {
     name.starts_with("source_control.") && !ONLY_SHOW.contains(&name)
 }
 
+/// Whether `name` is a source control command that talks to a Git server.
+pub fn reaches_git_server(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("source_control."),
+        Some("fetch" | "pull" | "pull_rebase" | "push" | "commit_and_push" | "clone")
+    )
+}
+
 pub const fn is_retired_hotkey(id: i32) -> bool {
     matches!(
         id,

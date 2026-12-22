@@ -41,13 +41,9 @@ impl Actions<'_> {
 
     pub fn pull(&self, rebase: bool, window: &Window, cx: &mut App) {
         if self.allows(|bar| bar.can_pull(), cx) {
-            Flow::start(
-                self.within(),
-                PULL,
-                window,
-                cx,
-                async move |flow, cx| pull(flow, cx, rebase).await,
-            );
+            Flow::start(self.within(), PULL, window, cx, async move |flow, cx| {
+                change_files(flow, cx, move |git, root| git.pull(root, rebase)).await
+            });
         }
     }
 
@@ -65,10 +61,6 @@ impl Actions<'_> {
             self.commit_then(Some(branch), window, cx);
         }
     }
-}
-
-async fn pull(flow: &Flow, cx: &mut AsyncWindowContext, rebase: bool) -> Result<(), Stop> {
-    change_files(flow, cx, move |git, root| git.pull(root, rebase)).await
 }
 
 /// Pushes `branch`. When the remote has other commits, it offers to pull them first, or to
@@ -104,7 +96,8 @@ pub(super) async fn push(
     let answer = ask(cx, |_, cx| questions::rejected_push(&on, can_force, cx)).await?;
     if answer != questions::FORCE {
         flow.turn_to(PULL);
-        pull(flow, cx, false).await?;
+        let from = target.clone();
+        change_files(flow, cx, move |git, root| git.pull_from(root, &from)).await?;
         flow.turn_to(PUSH);
         return flow.job(cx, send).await;
     }

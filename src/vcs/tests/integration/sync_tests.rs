@@ -130,6 +130,39 @@ fn a_rejected_push_is_forced_only_over_commits_the_branch_held_and_never_on_the_
 }
 
 #[test]
+fn a_rejected_push_pulls_from_where_it_was_going() {
+    let tmp = TempDir::new("pull-from");
+    let engine = trusted_engine();
+    let (hub, mine) = hub_and_mine(&tmp, &engine);
+    let theirs = clone_of(&hub, tmp.path.join("theirs"), &engine);
+    let theirs_adds = |branch: &str, file: &str| {
+        git(&theirs, &["switch", "-q", "-C", branch, "origin/main"]);
+        fs::write(theirs.join(file), "theirs").unwrap();
+        engine.stage_files(&theirs, &[file]).unwrap();
+        engine.commit(&theirs, file, false).unwrap();
+        git(&theirs, &["push", "-q", "origin", branch]);
+    };
+    let pull_then_push = |branch: &str, file: &str| {
+        commit_file(&engine, &mine, &format!("{branch}\n"), "Mine");
+        let target = engine.push_target(&mine, branch).unwrap().unwrap();
+        let rejected = engine.push(&mine, branch, &target).unwrap_err();
+        assert_eq!(rejected.problem, VcsProblem::PushRejected, "{branch}");
+        engine.pull_from(&mine, &target).unwrap();
+        assert!(mine.join(file).exists(), "{branch}");
+        engine.push(&mine, branch, &target).unwrap();
+    };
+
+    theirs_adds("signs", "first.txt");
+    git(&mine, &["switch", "-q", "-c", "signs", "main"]);
+    pull_then_push("signs", "first.txt");
+
+    theirs_adds("karaoke", "second.txt");
+    git(&mine, &["switch", "-q", "-c", "karaoke", "origin/main"]);
+    git(&mine, &["config", "push.default", "current"]);
+    pull_then_push("karaoke", "second.txt");
+}
+
+#[test]
 fn the_bridge_answers_only_with_its_token_and_passes_a_refusal_on() {
     let bridge = AskpassBridge::start(|prompt| {
         matches!(prompt, SignInPrompt::UserName { .. }).then(|| "alice".to_owned())

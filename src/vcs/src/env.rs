@@ -74,6 +74,7 @@ pub fn clean_untrusted_env() -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
         .filter(|(k, _)| !k.to_string_lossy().to_ascii_uppercase().starts_with("GIT_"))
         .collect();
+    use_host_libraries(&mut env);
     let overrides = [
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_TERMINAL_PROMPT", "0"),
@@ -90,6 +91,23 @@ pub fn clean_untrusted_env() -> Vec<(OsString, OsString)> {
         env.push((OsString::from(k), OsString::from(v)));
     }
     env
+}
+
+/// The AppImage's AppRun puts HikariSub's own libraries first in `LD_LIBRARY_PATH` and keeps the
+/// earlier value here. Git, SSH and their helpers are the system's and need that one.
+fn use_host_libraries(env: &mut Vec<(OsString, OsString)>) {
+    const LIBRARIES: &str = "LD_LIBRARY_PATH";
+    let Some(at) = env
+        .iter()
+        .position(|(name, _)| name == "HIKARISUB_HOST_LIBRARY_PATH")
+    else {
+        return;
+    };
+    let (_, host) = env.swap_remove(at);
+    env.retain(|(name, _)| name != LIBRARIES);
+    if !host.is_empty() {
+        env.push((LIBRARIES.into(), host));
+    }
 }
 
 /// Variables that point Git at another repository, set when HikariSub itself was started by Git.
@@ -113,6 +131,7 @@ pub fn trusted_env(extra: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
                 .any(|name| k.to_string_lossy().eq_ignore_ascii_case(name))
         })
         .collect();
+    use_host_libraries(&mut env);
     let defaults = [
         ("GIT_TERMINAL_PROMPT", "0"),
         ("GIT_EDITOR", ":"),
@@ -168,4 +187,25 @@ pub fn guarded_untrusted_args(args: &[String]) -> Vec<String> {
     }
     all.extend(args.iter().cloned());
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_image_hands_git_the_libraries_from_before_it_started() {
+        let pair = |name: &str, value: &str| (OsString::from(name), OsString::from(value));
+        let own = pair("LD_LIBRARY_PATH", "/tmp/.mount/lib:/opt/lib");
+        for (host, expected) in [
+            (Some("/opt/lib"), vec![pair("LD_LIBRARY_PATH", "/opt/lib")]),
+            (Some(""), vec![]),
+            (None, vec![own.clone()]),
+        ] {
+            let mut env = vec![own.clone()];
+            env.extend(host.map(|host| pair("HIKARISUB_HOST_LIBRARY_PATH", host)));
+            use_host_libraries(&mut env);
+            assert_eq!(env, expected);
+        }
+    }
 }

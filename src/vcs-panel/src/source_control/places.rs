@@ -107,7 +107,7 @@ impl Place {
 }
 
 /// `fs::canonicalize` gives `\\?\` paths on Windows, which Git doesn't take as a working folder.
-fn real_path(path: &Path) -> PathBuf {
+pub(super) fn real_path(path: &Path) -> PathBuf {
     let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !cfg!(windows) {
         return real;

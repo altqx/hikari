@@ -16,7 +16,7 @@ use hikari_vcs::{
 };
 
 use super::app::{SourceControlApp, UnsavedDocument};
-use super::places::{Around, Found, KnownFolder, Place, Tab};
+use super::places::{Around, Found, KnownFolder, Place, Tab, real_path};
 use super::sign_in::{PromptSender, with_prompts};
 
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
@@ -588,7 +588,8 @@ impl SourceControl {
         }
     }
 
-    /// Clones into the new folder `dest`. Setting `cancel` stops it and removes the folder.
+    /// Clones into the new folder `dest` and gives its real path. Setting `cancel` stops it and
+    /// removes the folder.
     pub(super) fn clone_repository(
         &self,
         address: String,
@@ -597,13 +598,14 @@ impl SourceControl {
         cancel: Arc<AtomicBool>,
         on_progress: impl Fn(GitProgress) + Send + Sync + 'static,
         cx: &App,
-    ) -> Task<Result<(), VcsFailure>> {
+    ) -> Task<Result<PathBuf, VcsFailure>> {
         let mut engine = self.engine.for_job(cancel, on_progress);
         engine.set_trust(TrustMode::Trusted);
         let helper = self.app.askpass_helper();
         cx.background_spawn(async move {
             with_prompts(&engine, helper, prompts, |git| {
-                git.clone_repo(&address, &dest)
+                git.clone_repo(&address, &dest)?;
+                Ok(real_path(&dest))
             })
         })
     }

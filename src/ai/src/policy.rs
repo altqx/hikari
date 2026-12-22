@@ -1,4 +1,4 @@
-use hikari_hotkeys::changes_repository;
+use hikari_hotkeys::{changes_repository, reaches_git_server};
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
@@ -384,6 +384,12 @@ where
                 reason: "It runs a plugin's command.".to_owned(),
             };
         }
+        if reaches_git_server(command) {
+            return RiskCheck {
+                risk: Risk::Network,
+                reason: "It exchanges commits with a Git server.".to_owned(),
+            };
+        }
         if changes_repository(command) {
             return RiskCheck {
                 risk: Risk::Files,
@@ -753,6 +759,9 @@ mod tests {
     fn agent_policy_commands_that_change_the_repository_ask() {
         for command in ["source_control.amend", "source_control.stash"] {
             assert_eq!(command_risk(command), Risk::Files, "{command}");
+        }
+        for command in ["source_control.commit_and_push", "source_control.clone"] {
+            assert_eq!(command_risk(command), Risk::Network, "{command}");
         }
         assert_eq!(command_risk("source_control.show_in_folder"), Risk::None);
     }

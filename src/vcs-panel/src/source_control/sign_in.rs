@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::mpsc as blocking;
@@ -6,7 +7,7 @@ use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _, select_biased};
 use gpui::{App, AsyncWindowContext, Window};
 use hikari_shell::{LogSeverity, dialog_host_for};
-use hikari_vcs::{AskpassBridge, GitEngine, SignInPrompt, VcsFailure};
+use hikari_vcs::{AskpassBridge, GitEngine, SignInPrompt, VcsFailure, VcsProblem};
 
 use super::flow::{Stop, ask, say};
 use super::questions::{self, SIGN_IN_DIALOG};
@@ -41,8 +42,9 @@ pub(super) fn with_prompts<T>(
     }
 }
 
-/// Git asks for the user name and the password apart, and the user gives both at once.
-struct GivenPassword {
+/// What the user gave for one address. Git asks for the name and the password apart, and once for
+/// each job, so it stays until the action ends or Git refuses it.
+pub(super) struct GivenPassword {
     address: String,
     user: String,
     password: String,
@@ -53,10 +55,11 @@ struct GivenPassword {
 pub(super) async fn answer_prompts<T>(
     running: impl Future<Output = Result<T, VcsFailure>>,
     mut prompts: mpsc::UnboundedReceiver<Asked>,
+    given: &RefCell<Option<GivenPassword>>,
     cx: &mut AsyncWindowContext,
 ) -> Result<T, Stop> {
     let mut running = pin!(running.fuse());
-    let mut given = None;
+    let mut was_sent = false;
     let mut is_refused = false;
     let result = loop {
         let asked = select_biased! {
@@ -66,12 +69,23 @@ pub(super) async fn answer_prompts<T>(
         if is_refused {
             continue;
         }
+        if was_sent
+            && matches!(
+                asked.prompt,
+                SignInPrompt::UserName { .. } | SignInPrompt::Password { .. }
+            )
+        {
+            given.take();
+            was_sent = false;
+        }
+        let sends = matches!(asked.prompt, SignInPrompt::Password { .. });
         let ended = {
-            let mut answering = pin!(answer(asked, &mut given, cx).fuse());
+            let mut answering = pin!(answer(asked, given, cx).fuse());
             select_biased! {
                 result = running => Some(result),
                 answered = answering => {
                     is_refused = answered.is_err();
+                    was_sent |= sends;
                     None
                 }
             }
@@ -82,6 +96,9 @@ pub(super) async fn answer_prompts<T>(
         }
     };
     result.map_err(|failure| {
+        if failure.problem == VcsProblem::SignInNeeded {
+            given.take();
+        }
         if is_refused {
             Stop::ByUser
         } else {
@@ -103,41 +120,51 @@ pub(super) fn close_dialog(id: &str, window: &Window, cx: &mut App) {
 
 async fn answer(
     asked: Asked,
-    given: &mut Option<GivenPassword>,
+    given: &RefCell<Option<GivenPassword>>,
     cx: &mut AsyncWindowContext,
 ) -> Result<(), Stop> {
+    let given_for = |address: &str| {
+        let given = given.borrow();
+        let same = given.as_ref().filter(|given| given.address == address)?;
+        Some((same.user.clone(), same.password.clone()))
+    };
+    let keep = |address: String, user: String, password: String| {
+        given.replace(Some(GivenPassword {
+            address,
+            user,
+            password,
+        }));
+    };
     let answer = match asked.prompt {
         SignInPrompt::Touch => {
             say(cx, LogSeverity::Info, "source-control-touch-key");
             return Ok(());
         }
-        SignInPrompt::UserName { address } => {
-            let mut fields = None;
-            ask(cx, |window, cx| {
-                let (spec, body) = questions::sign_in(&address, None, window, cx);
-                fields = Some(body);
-                spec
-            })
-            .await?;
-            let (user, password) = read(fields, cx)?;
-            *given = Some(GivenPassword {
-                address,
-                user: user.clone(),
-                password,
-            });
-            user
-        }
+        SignInPrompt::UserName { address } => match given_for(&address) {
+            Some((user, _)) => user,
+            None => {
+                let mut fields = None;
+                ask(cx, |window, cx| {
+                    let (spec, body) = questions::sign_in(&address, None, window, cx);
+                    fields = Some(body);
+                    spec
+                })
+                .await?;
+                let (user, password) = read(fields, cx)?;
+                keep(address, user.clone(), password);
+                user
+            }
+        },
         SignInPrompt::Password { address, user } => {
-            let same = given
-                .take()
-                .filter(|given| given.address == address && given.user == user);
-            match same {
-                Some(given) => given.password,
+            match given_for(&address).filter(|(given, _)| *given == user) {
+                Some((_, password)) => password,
                 None => {
-                    ask_secret(cx, |window, cx| {
+                    let password = ask_secret(cx, |window, cx| {
                         questions::sign_in(&address, Some(&user), window, cx)
                     })
-                    .await?
+                    .await?;
+                    keep(address, user, password.clone());
+                    password
                 }
             }
         }

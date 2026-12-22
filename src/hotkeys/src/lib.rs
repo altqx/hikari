@@ -29,7 +29,7 @@ pub use ids::{
     changes_repository, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_name, hotkey_names,
     hotkey_order, hotkey_symbol, hotkey_window_name, hotkey_window_of, is_ai_command,
     is_ai_command_id, is_plugin_command, is_retired_hotkey, main_default_hotkeys,
-    retired_hotkey_reason,
+    reaches_git_server, retired_hotkey_reason,
 };
 pub use legacy_import::{
     HOTKEY_ALIASES, HotkeyFile, HotkeyImportDisposition, HotkeyImportPlan, HotkeyImportRow,

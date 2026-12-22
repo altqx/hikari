@@ -26,12 +26,26 @@ impl GitEngine {
     /// Pulls the current branch's upstream. Without `rebase` it follows the user's Git settings,
     /// and merges when they don't say how to join diverged branches.
     pub fn pull(&self, repo: &Path, rebase: bool) -> Result<(), VcsFailure> {
+        self.pull_with(repo, rebase, &[])
+    }
+
+    /// Pulls what a push to `from` would replace, whatever the branch's upstream is.
+    pub fn pull_from(&self, repo: &Path, from: &PushTarget) -> Result<(), VcsFailure> {
+        for name in [&from.remote, &from.branch] {
+            validate_ref_syntax(name)?;
+        }
+        let branch = format!("refs/heads/{}", from.branch);
+        self.pull_with(repo, false, &["--", &from.remote, &branch])
+    }
+
+    fn pull_with(&self, repo: &Path, rebase: bool, from: &[&str]) -> Result<(), VcsFailure> {
         let mut args = svec(&["pull", "--progress", "--no-edit"]);
         if rebase {
             args.push("--rebase".to_owned());
         } else if !self.pull_strategy_is_set(repo)? {
             args.push("--no-rebase".to_owned());
         }
+        args.extend(svec(from));
         self.write_that_merges(repo, &args, TimeLimit::Network)
     }
 

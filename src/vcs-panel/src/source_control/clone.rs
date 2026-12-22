@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,7 +8,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
     App, AppContext as _, AsyncWindowContext, Context, Entity, EventEmitter, Focusable as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, CheckBox, FieldError, ProgressBar};
@@ -31,6 +32,28 @@ struct CloneFields {
     name: Entity<InputState>,
     suggested_name: String,
     trusts: bool,
+    place: ClonePlace,
+    known: Option<PlaceState>,
+    _look: Task<()>,
+}
+
+/// Where a clone would go.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct ClonePlace {
+    parent: PathBuf,
+    name: String,
+}
+
+#[derive(Clone, Copy)]
+struct PlaceState {
+    has_parent: bool,
+    is_taken: bool,
+}
+
+impl ClonePlace {
+    fn dest(&self) -> PathBuf {
+        self.parent.join(&self.name)
+    }
 }
 
 impl EventEmitter<Accepted> for CloneFields {}
@@ -56,6 +79,7 @@ impl CloneFields {
                         if *field == this.address {
                             this.suggest_name(window, cx);
                         }
+                        this.look_at_place(cx);
                         cx.notify();
                         cx.refresh_windows();
                     }
@@ -72,7 +96,40 @@ impl CloneFields {
             name,
             suggested_name: String::new(),
             trusts: false,
+            place: ClonePlace::default(),
+            known: None,
+            _look: Task::ready(()),
         }
+    }
+
+    fn look_at_place(&mut self, cx: &mut Context<Self>) {
+        let place = ClonePlace {
+            parent: PathBuf::from(self.parent.read(cx).value().trim()),
+            name: self.name.read(cx).value().trim().to_owned(),
+        };
+        if place == self.place {
+            return;
+        }
+        self.place = place.clone();
+        self.known = None;
+        if !is_folder_name(&place.name) {
+            self._look = Task::ready(());
+            return;
+        }
+        let looked = cx.background_spawn(async move {
+            PlaceState {
+                has_parent: place.parent.is_dir(),
+                is_taken: place.dest().symlink_metadata().is_ok(),
+            }
+        });
+        self._look = cx.spawn(async move |this, cx| {
+            let known = looked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.known = Some(known);
+                cx.notify();
+                cx.refresh_windows();
+            });
+        });
     }
 
     fn suggest_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -85,18 +142,12 @@ impl CloneFields {
         self.suggested_name = suggested;
     }
 
-    fn dest(&self, cx: &App) -> PathBuf {
-        let parent = PathBuf::from(self.parent.read(cx).value().trim());
-        parent.join(self.name.read(cx).value().trim())
-    }
-
-    fn problem(&self, cx: &App) -> Option<&'static str> {
-        let name = self.name.read(cx).value();
-        if name.is_empty() {
+    fn problem(&self) -> Option<&'static str> {
+        if self.place.name.is_empty() {
             None
-        } else if !is_folder_name(name.trim()) {
+        } else if !is_folder_name(&self.place.name) {
             Some("source-control-clone-name-not-allowed")
-        } else if self.dest(cx).exists() {
+        } else if self.known.is_some_and(|known| known.is_taken) {
             Some("source-control-clone-name-taken")
         } else {
             None
@@ -105,13 +156,11 @@ impl CloneFields {
 
     fn wanted(&self, cx: &App) -> Option<Wanted> {
         let address = without_credentials(self.address.read(cx).value().trim());
-        let is_complete = !address.is_empty()
-            && !self.name.read(cx).value().trim().is_empty()
-            && PathBuf::from(self.parent.read(cx).value().trim()).is_dir()
-            && self.problem(cx).is_none();
+        let is_free = |known: PlaceState| known.has_parent && !known.is_taken;
+        let is_complete = !address.is_empty() && self.known.is_some_and(is_free);
         is_complete.then(|| Wanted {
             address,
-            dest: self.dest(cx),
+            dest: self.place.dest(),
             trusts: self.trusts,
         })
     }
@@ -146,7 +195,7 @@ impl Render for CloneFields {
                 });
             });
         let problem = self
-            .problem(cx)
+            .problem()
             .map(|problem| FieldError::new("clone-problem", tr(cx, problem)));
         div()
             .flex()
@@ -269,7 +318,6 @@ async fn ask_and_clone(
     let cancel = Arc::new(AtomicBool::new(false));
     let (report, mut reports) = mpsc::unbounded();
     let (asked, prompts) = mpsc::unbounded();
-    let dest = wanted.dest.clone();
     let running = cx
         .update(|window, cx| {
             let body = cx.new(|_| Cloning { progress: None });
@@ -304,19 +352,19 @@ async fn ask_and_clone(
             )
         })
         .map_err(|_| Stop::ByUser)?;
-    let result = answer_prompts(running, prompts, cx).await;
+    let result = answer_prompts(running, prompts, &RefCell::default(), cx).await;
     let _ = cx.update(|window, cx| close_dialog(CLONING_DIALOG, window, cx));
-    match result {
+    let folder = match result {
         Err(Stop::Failed(failure)) if failure.problem == VcsProblem::Cancelled => {
             return Err(Stop::ByUser);
         }
         result => result?,
-    }
+    };
     let _ = cx.update(|window, cx| {
         if wanted.trusts {
-            app.trust_folder(&dest, cx);
+            app.trust_folder(&folder, window, cx);
         }
-        app.open_project(&dest, window, cx);
+        app.open_project(&folder, window, cx);
     });
     Ok(())
 }

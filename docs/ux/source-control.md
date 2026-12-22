@@ -207,7 +207,7 @@ A remote whose host name isn't github.com, gitlab.com, codeberg.org or a saved i
 
 Q852:
 
-- **HTTPS.** Every Git run gets `GIT_ASKPASS`, a small helper shipped with the app. Git asks the user's own credential helper first. When that has no answer, HikariSub answers for a signed-in Host instance with its Account. Otherwise it shows a dialog, "Sign in to git.example.org", with User name, Password or token, and **Sign in**. It answers that one prompt and keeps nothing. For an address without encryption, the dialog warns about it. **Cancel** refuses every further prompt of that Git run.
+- **HTTPS.** Every Git run gets `GIT_ASKPASS`, a small helper shipped with the app. Git asks the user's own credential helper first. When that has no answer, HikariSub answers for a signed-in Host instance with its Account. Otherwise it shows a dialog, "Sign in to git.example.org", with User name, Password or token, and **Sign in**. HikariSub keeps the answer only until the action that asked ends, for that address and user alone, so a push that has to pull first asks once. It forgets the answer at once when Git refuses it. For an address without encryption, the dialog warns about it. **Cancel** refuses every further prompt of that Git run.
 - **SSH.** Git uses the user's SSH agent and config. Passphrase prompts and new host key questions show in the app as dialogs, through `SSH_ASKPASS`. A host key question shows the fingerprint and **Trust this host**, which is never the default.
 - **Signing (Q854)** follows the user's Git config. The app adds no switch. Commits the Host verifies show a `verified` badge in history and in pull requests.
 

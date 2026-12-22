@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::{env, fs};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
 use hikari_document::DocumentId;
@@ -138,7 +138,14 @@ impl SourceControlApp for AppAround {
     }
 
     fn askpass_helper(&self) -> Option<PathBuf> {
-        std::env::current_exe().ok()
+        let program = env::current_exe().ok()?;
+        let start = env::var_os("APPDIR").map(|folder| PathBuf::from(folder).join("AppRun"));
+        let is_app_image = |start: &PathBuf| {
+            let folder = start.parent();
+            folder.is_some_and(|folder| program.starts_with(folder)) && start.exists()
+        };
+        // Git runs the helper with the system's libraries, and only AppRun puts HikariSub's back.
+        Some(start.filter(is_app_image).unwrap_or(program))
     }
 
     fn choose_git(&self, _: &mut Window, cx: &mut App) {

@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use futures::channel::{mpsc, oneshot};
@@ -9,7 +9,7 @@ use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
 
 use super::questions;
 use super::service::SourceControl;
-use super::sign_in::answer_prompts;
+use super::sign_in::{GivenPassword, answer_prompts};
 use super::text::tr;
 
 pub(super) enum Stop {
@@ -31,11 +31,11 @@ pub(super) struct Action {
 }
 
 /// One action in one repository: its questions, its Git jobs, and its failure.
-#[derive(Clone)]
 pub(super) struct Flow {
     pub source_control: Entity<SourceControl>,
     pub root: PathBuf,
     action: Cell<Action>,
+    given: RefCell<Option<GivenPassword>>,
 }
 
 /// The pressed button's id, or [`Stop::ByUser`] for Cancel and Escape.
@@ -102,6 +102,7 @@ impl Flow {
             source_control: source_control.clone(),
             root: current.root.clone(),
             action: Cell::new(action),
+            given: RefCell::default(),
         })
     }
 
@@ -165,7 +166,7 @@ impl Flow {
         let running = self
             .source_control
             .update(cx, |it, cx| it.run(&self.root, doing, asked, job, cx));
-        answer_prompts(running, prompts, cx).await
+        answer_prompts(running, prompts, &self.given, cx).await
     }
 
     async fn report(&self, failure: VcsFailure, cx: &mut AsyncWindowContext) {
