@@ -351,7 +351,7 @@ fn files_ffms2_cannot_open() {
 
 #[test]
 fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
-    let port = new_port();
+    let port = HelperMatroskaPort::new(env!("CARGO_BIN_EXE_hikari-media-helper-held"));
     let subs_path = fixture("subs");
     assert!(tracks(&port, &subs_path).is_ok());
     let host = port.helper_handle().expect("helper started");
@@ -367,7 +367,9 @@ fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
         Box::new(move |start, _| p_in.borrow_mut().push(start)),
         Box::new(move |res| c_in.borrow_mut().push(outcome_of(&res))),
     );
+    assert!(port.wait_until(TIMEOUT, || !progress.borrow().is_empty()));
     assert_eq!(host.outstanding(), 1);
+    assert!(calls.borrow().is_empty());
     port.cancel();
     assert_eq!(
         *calls.borrow(),
@@ -375,13 +377,12 @@ fn cancel_reaches_a_running_read_and_the_helper_goes_on() {
     );
     assert!(port.wait_until(TIMEOUT, || host.outstanding() == 0));
     assert_eq!(calls.borrow().len(), 1);
-    assert!(!progress.borrow().is_empty());
-    assert!(progress.borrow().len() <= 4);
 
     let read = subtitles(&port, &subs_path, 2, None).expect("subsequent read after cancel");
     assert_eq!(read.packets.len(), 4);
     assert_eq!(port.helper_handle().expect("same host").session(), session);
     assert_eq!(calls.borrow().len(), 1);
+    assert_eq!(progress.borrow().len(), 1);
 }
 
 #[test]

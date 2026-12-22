@@ -1,4 +1,4 @@
-use hikari_ass::load_ass;
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{DocumentSession, Selection};
 use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
 use hikari_spelling::{
@@ -334,6 +334,40 @@ fn multilingual_suggestions_follow_the_primary_then_the_neighbours() {
     assert_eq!(
         walk.current().unwrap().suggestions,
         vec!["kot", "kota", "cot"]
+    );
+}
+
+#[test]
+fn replacements_reach_the_saved_file() {
+    let mut f = Fixture::new("walk-save");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let path = f.dir.path.join("script.ass");
+    let script = |first: &str, second: &str| {
+        format!(
+            "{HEADER}\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{first}\n\
+             Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{second}\n"
+        )
+    };
+    write_file(&path, script("Hello wrold", "Hello txet").as_bytes());
+    let mut session = load_session(&String::from_utf8(read_bytes(&path)).unwrap());
+    let first = line_ids(&session)[0];
+    select_only(&mut session, first);
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    let options = WalkOptions::default();
+    assert!(walk.next(&mut f.checker, &mut session, options));
+    assert!(
+        walk.replace(&mut f.checker, &mut session, "world", options)
+            .is_ok()
+    );
+    assert!(
+        walk.replace_all(&mut f.checker, &mut session, "txet", "text", options)
+            .is_ok()
+    );
+    write_file(&path, &encode_ass(session.parts(), SaveOptions::default()));
+    assert_eq!(
+        read_bytes(&path),
+        script("Hello world", "Hello text").as_bytes()
     );
 }
 
