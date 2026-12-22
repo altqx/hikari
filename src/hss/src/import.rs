@@ -8,10 +8,10 @@ use crate::model::{
     TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
 };
 use crate::script_paths::script_paths_of;
-use crate::srv3::srv3_field;
 use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
 };
+use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
     Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord, TextEncoding,
@@ -212,15 +212,10 @@ pub fn import_ass(
                             if options.generators_as_lines {
                                 ass_block.info.push(format!("{key}: {val}"));
                             }
-                        } else if key.starts_with("Hikari QC ") {
-                            let id = next_unique_id(&mut used_ids)?;
-                            notes.push(parse_hikari_qc_note(id, &val));
-                        } else if key.starts_with("Hikari srv3 ") {
-                            if let Some((style, field)) = srv3_field(&val) {
-                                srv3_by_style.insert(style, field);
-                            } else {
-                                ass_block.info.push(format!("{key}: {val}"));
-                            }
+                        } else if let Some((style, options)) = srv3_of(&key, &val) {
+                            srv3_by_style.insert(style, options);
+                        } else if let Some(note) = qc_note_of(&key, &val) {
+                            notes.push(note.into_block(next_unique_id(&mut used_ids)?));
                         } else {
                             ass_block.info.push(format!("{key}: {val}"));
                         }
@@ -911,37 +906,6 @@ fn parse_fold_name(folddata: &str) -> Option<String> {
         Some(parts[2].to_owned())
     } else {
         None
-    }
-}
-
-fn parse_hikari_qc_note(id: HssId, value: &str) -> NoteBlock {
-    let mut parts = value.split('|');
-    let time = parts
-        .next()
-        .and_then(|t| parse_hss_time(t.trim(), false).ok());
-    let section = parts
-        .next()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let done = parts
-        .next()
-        .is_some_and(|d| matches!(d.trim(), "1" | "yes" | "true" | "done"));
-    let body_text = parts.collect::<Vec<_>>().join("|");
-    let body = if body_text.is_empty() {
-        vec![value.to_owned()]
-    } else {
-        body_text.split("\\N").map(ToOwned::to_owned).collect()
-    };
-    NoteBlock {
-        id,
-        time,
-        kind: NoteKind::Qc,
-        line: None,
-        section,
-        author: None,
-        done,
-        text_lines: body,
-        meta: BlockMeta::edited_default(),
     }
 }
 

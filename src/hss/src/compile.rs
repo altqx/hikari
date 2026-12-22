@@ -7,8 +7,8 @@ use crate::model::{
     TemplaterKind, TextDirection,
 };
 use crate::script_paths::script_paths_value;
-use crate::srv3::srv3_property;
 use crate::time::format_hss_number;
+use crate::tool_info::srv3_value;
 use crate::writer::encode_hss;
 use hikari_ass::{
     KARA_FROM_KEY, SaveOptions, ass_line_text, encode_ass, extradata_line, extradata_prefix_text,
@@ -1520,7 +1520,7 @@ fn build_script_info_records(
     }
     let srv3 = styles
         .iter()
-        .filter_map(|s| srv3_property(&s.name.replace(',', ";"), s.srv3.as_deref()?));
+        .filter_map(|s| srv3_value(&s.name.replace(',', ";"), s));
     for (i, value) in srv3.enumerate() {
         push_prop(&mut records, &format!("Hikari srv3 {}", i + 1), value);
     }

@@ -1,6 +1,6 @@
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
-use crate::info::{InfoPair, lost_info, reconcile_info};
+use crate::info::{InfoPair, reconcile_info};
 use crate::media::{LocalPath, Media, unheld_sections};
 use crate::project::{
     IncludedContent, Origin, OriginKind, Projection, effective_styles, info_pairs, line_data,
@@ -13,6 +13,7 @@ use crate::reconcile::{
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
 use crate::styles::{lost_styles, reconcile_styles};
+use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
 use hikari_document::{ImportHookFn, Loaded, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
@@ -85,7 +86,14 @@ pub struct HssBinding {
     baseline_media: Media,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
-    ids_of_new_lines: Mutex<HashMap<LineId, HssId>>,
+    new_ids: Mutex<NewIds>,
+}
+
+/// The ids given to what was added since the file was opened, so every save writes the same ones.
+#[derive(Debug, Default)]
+struct NewIds {
+    lines: HashMap<LineId, HssId>,
+    notes: HashMap<NewNote, HssId>,
 }
 
 /// The bytes to write, and the paths they leave out.
@@ -223,16 +231,17 @@ impl HssBinding {
         if let Some(included) = &included {
             diagnostics.extend(included.diagnostics.iter().cloned());
         }
+        let styles = effective_styles(&hss, included.as_ref());
         Self {
-            baseline_info: info_pairs(&hss),
-            baseline_styles: style_records(&effective_styles(&hss, included.as_ref())),
+            baseline_info: info_pairs(&hss, &styles),
+            baseline_styles: style_records(&styles),
             baseline_media,
             hss,
             included,
             origins,
             include_problem,
             diagnostics,
-            ids_of_new_lines: Mutex::default(),
+            new_ids: Mutex::default(),
         }
     }
 
@@ -263,14 +272,12 @@ impl HssBinding {
     pub fn hss_id(&self, line: LineId) -> Option<HssId> {
         match self.origins.get(&line) {
             Some(origin) => Some(origin.id.clone()),
-            None => self.new_line_ids().get(&line).cloned(),
+            None => self.new_ids().lines.get(&line).cloned(),
         }
     }
 
-    fn new_line_ids(&self) -> MutexGuard<'_, HashMap<LineId, HssId>> {
-        self.ids_of_new_lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn new_ids(&self) -> MutexGuard<'_, NewIds> {
+        self.new_ids.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn line_of(&self, id: &HssId) -> Option<LineId> {
@@ -292,10 +299,48 @@ impl HssBinding {
         }
     }
 
-    fn ids_in_use(&self, new: &HashMap<LineId, HssId>) -> HashSet<HssId> {
+    fn ids_in_use(&self, new: &NewIds) -> HashSet<HssId> {
         let read = self.hss.blocks.iter().filter_map(HssBlock::id);
         let shown = self.origins.values().map(|origin| &origin.id);
-        read.chain(shown).chain(new.values()).cloned().collect()
+        let new = new.lines.values().chain(new.notes.values());
+        read.chain(shown).chain(new).cloned().collect()
+    }
+
+    fn ids_of_new_lines(
+        &self,
+        document: &SubtitleDocument,
+    ) -> Result<HashMap<LineId, HssId>, IdError> {
+        let new: Vec<LineId> = document
+            .lines()
+            .map(|line| line.id)
+            .filter(|line| !self.origins.contains_key(line))
+            .collect();
+        let mut ids = self.new_ids();
+        let mut used = None;
+        let mut out = HashMap::with_capacity(new.len());
+        for line in new {
+            let id = match ids.lines.get(&line) {
+                Some(id) => id.clone(),
+                None => {
+                    let used = used.get_or_insert_with(|| self.ids_in_use(&ids));
+                    let id = unused_id(used)?;
+                    ids.lines.insert(line, id.clone());
+                    id
+                }
+            };
+            out.insert(line, id);
+        }
+        Ok(out)
+    }
+
+    fn id_of_new_note(&self, note: NewNote) -> Result<HssId, IdError> {
+        let mut ids = self.new_ids();
+        if let Some(id) = ids.notes.get(&note) {
+            return Ok(id.clone());
+        }
+        let id = unused_id(&mut self.ids_in_use(&ids))?;
+        ids.notes.insert(note, id.clone());
+        Ok(id)
     }
 
     fn removed_lines(&self, document: &SubtitleDocument) -> Vec<(LineId, &Origin)> {
@@ -316,8 +361,7 @@ impl HssBinding {
             return Err(HssSaveRefusal::ReadOnly(self.hss.read_only.clone()));
         }
         let mut hss = Draft::of(&self.hss);
-        let mut new_line_ids = self.new_line_ids();
-        let mut ids_in_use = None;
+        let new_line_ids = self.ids_of_new_lines(document)?;
         let mut problems = Vec::new();
         let mut order = Vec::new();
         let mut unread = UnreadLines::default();
@@ -349,15 +393,7 @@ impl HssBinding {
                 problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
             }
             let Some(origin) = origin else {
-                let id = match new_line_ids.get(&line.id) {
-                    Some(known) => known.clone(),
-                    None => {
-                        let used = ids_in_use.get_or_insert_with(|| self.ids_in_use(&new_line_ids));
-                        let id = unused_id(used)?;
-                        new_line_ids.insert(line.id, id.clone());
-                        id
-                    }
-                };
+                let id = new_line_ids[&line.id].clone();
                 unread.changed.insert(id.clone(), line.id);
                 if names_group {
                     let block = GroupBlock {
@@ -472,9 +508,9 @@ impl HssBinding {
                 |block| !matches!(&**block, HssBlock::Group(g) if removed_groups.contains(&&g.id)),
             );
         }
-        hss.add_groups(new_groups);
+        hss.insert_in_order(new_groups);
         let styles = document_styles(document);
-        reconcile_styles(
+        let renames = reconcile_styles(
             &mut hss,
             &styles,
             &self.baseline_styles,
@@ -484,9 +520,19 @@ impl HssBinding {
         );
         reconcile_data(&mut hss, &data_before, data);
         let info = document_info(document);
+        let tools = ToolInfo::of(
+            &info,
+            styles.iter().copied(),
+            &self.baseline_styles,
+            &renames,
+        );
         if info != self.baseline_info {
-            reconcile_info(&mut hss, &info);
+            reconcile_info(&mut hss, &tools.other);
+            reconcile_notes(&mut hss, tools.notes.clone(), |note| {
+                self.id_of_new_note(note)
+            })?;
         }
+        reconcile_srv3(&mut hss, &tools.srv3);
         let (media, local_paths) = Media::of(document).split_local();
         media.apply(&self.baseline_media, &mut hss.header);
         problems.extend(unheld_sections(document));
@@ -510,7 +556,13 @@ impl HssBinding {
         let read_styles: Vec<StyleRecord> = document_styles(&read).into_iter().cloned().collect();
         problems.extend(unread.lost(&read, &origins, &read_blocks));
         problems.extend(lost_styles(&styles, &read_styles));
-        problems.extend(lost_info(&info, &document_info(&read)));
+        let read_tools = ToolInfo::of(
+            &document_info(&read),
+            read_styles.iter(),
+            &[],
+            &HashMap::new(),
+        );
+        problems.extend(tools.lost(&read_tools));
         problems.extend(media.lost(&read_media));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));

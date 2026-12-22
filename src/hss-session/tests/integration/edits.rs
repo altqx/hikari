@@ -104,7 +104,7 @@ fn shown(doc: &SubtitleDocument) -> Shown {
                 Record::Property(p) => Some((text(&p.key), text(&p.value))),
                 _ => None,
             })
-            .filter(|(key, _)| key != "Active Line")
+            .filter(|(key, _)| key != "Active Line" && !key.starts_with("Hikari srv3"))
             .collect()
     };
     let lines = doc
@@ -682,4 +682,103 @@ fn a_group_change_the_file_cant_hold_refuses_the_save() {
             "{id}: {problems:?}"
         );
     }
+}
+
+const TOOLS: &str = "HikariSub Source 1
+
+[style Default]
+font: 72 Gandhi Sans
+srv3: glow+hard karaoke #FFE45C - -
+
+[style Sign]
+font: 48 Gandhi Sans
+srv3: bevel - - - -
+
+@k3m5x2qa 1 2
+> One
+
+[note k8d3m2qa] 12:40.5123
+kind: qc
+section: Timing
+author: Mika
+> Flash frame.
+> Check it.
+
+# Keep me.
+[note m2k4q7za] 13:00
+kind: qc
+done
+> Typo
+
+[note n5r2w6xa]
+line: k3m5x2qa
+> Not for QC
+";
+
+fn info(doc: &SubtitleDocument, prefix: &str) -> Vec<(String, String)> {
+    doc.parts()
+        .sections
+        .iter()
+        .filter(|s| s.kind == SectionKind::ScriptInfo)
+        .flat_map(|s| s.records.iter())
+        .filter_map(|r| match r {
+            Record::Property(p) => Some((text(&p.key), text(&p.value))),
+            _ => None,
+        })
+        .filter(|(key, _)| key.starts_with(prefix))
+        .collect()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(key, value): &(&str, &str)| ((*key).to_owned(), (*value).to_owned());
+    expected.iter().map(owned).collect()
+}
+
+#[test]
+fn qc_notes_and_srv3_options_are_the_properties_the_tools_read() {
+    let none = MemoryIncludes(HashMap::new());
+    let mut doc = open(TOOLS, &none);
+    assert_eq!(
+        info(&doc, "Hikari QC"),
+        pairs(&[
+            (
+                "Hikari QC 1",
+                "0:12:40.51,Timing,open,Flash frame.\\NCheck it."
+            ),
+            ("Hikari QC 2", "0:13:00.00,General,done,Typo"),
+        ])
+    );
+    assert_eq!(
+        info(&doc, "Hikari srv3"),
+        pairs(&[
+            ("Hikari srv3 1", "Default,glow+hard,karaoke,#FFE45C,,"),
+            ("Hikari srv3 2", "Sign,bevel,-,,,"),
+        ])
+    );
+
+    let qc_1 = b"0:12:40.51,Timing,done,Flash frame.\\NCheck it.".to_vec();
+    assert!(doc.set_script_info(b"Hikari QC 1", qc_1));
+    assert!(doc.set_script_info(b"Hikari QC 3", b"0:14:00.00,Signs,open,New".to_vec()));
+    assert!(doc.set_script_info(b"Hikari srv3 1", b"Default,soft,-,,,".to_vec()));
+    let mut fields = style_fields(&doc, 1);
+    fields[0] = b"Board".to_vec();
+    assert!(doc.edit_style(1, fields));
+
+    let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
+    let expected = TOOLS
+        .replace("srv3: glow+hard karaoke #FFE45C - -", "srv3: soft - - - -")
+        .replace("[style Sign]", "[style Board]")
+        .replace("author: Mika\n", "author: Mika\ndone\n");
+    let id = written
+        .split_once("] 14:00")
+        .and_then(|(before, _)| before.rsplit_once("[note "))
+        .map(|(_, id)| id)
+        .unwrap();
+    let added = format!("\n[note {id}] 14:00\nkind: qc\nsection: Signs\n> New\n");
+    assert_eq!(written, format!("{expected}{added}"));
+    assert_eq!(encode(&doc).unwrap().bytes, written.as_bytes());
+
+    assert!(doc.remove_script_info(b"Hikari QC 2"));
+    let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
+    assert!(!written.contains("Typo") && written.contains("Not for QC"));
 }

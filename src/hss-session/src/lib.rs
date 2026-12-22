@@ -11,6 +11,7 @@ mod reconcile;
 mod rows;
 mod save_as;
 mod styles;
+mod tool_info;
 
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit,

@@ -1,4 +1,6 @@
+use crate::info::InfoPair;
 use crate::media::{PROJECT_GARBAGE, garbage_pairs};
+use crate::tool_info::tool_pairs;
 use hikari_hss::{
     GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, KaraokeBlock, LineBlock, StyleBlock,
 };
@@ -127,7 +129,7 @@ pub(crate) fn effective_styles(
     styles
 }
 
-pub(crate) fn info_pairs(hss: &HssDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn info_pairs(hss: &HssDocument, styles: &[StyleBlock]) -> Vec<InfoPair> {
     let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = hss
         .script_info_records()
         .into_iter()
@@ -147,6 +149,7 @@ pub(crate) fn info_pairs(hss: &HssDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
             }
         }
     }
+    pairs.extend(tool_pairs(&hss.blocks, styles, &pairs));
     pairs
 }
 
@@ -316,12 +319,13 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
             })
             .collect()
     };
-    let info = properties(info_pairs(hss));
+    let shown_styles = effective_styles(hss, included);
+    let info = properties(info_pairs(hss, &shown_styles));
     let garbage = properties(garbage_pairs(&hss.header));
 
     let mut styles = vec![format_record(&STYLE_FORMAT)];
     styles.extend(
-        style_records(&effective_styles(hss, included))
+        style_records(&shown_styles)
             .into_iter()
             .map(|record| Record::Style(Box::new(record))),
     );

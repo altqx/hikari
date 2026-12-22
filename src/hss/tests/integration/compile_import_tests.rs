@@ -594,8 +594,8 @@ Hikari Line Length: 42
 Hikari Max Lines: 2
 Honya Project: ../honya
 Karaoke Templater: karaok
-Hikari QC 1: 1:15.5|Signs|1|Fix kerning
-Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000
+Hikari QC 1: 0:01:15.50,Signs,done,Fix kerning, please\\NTwice
+Hikari srv3 1: Default,glow+soft,karaoke,#FFFFFF,,#000000
 Extra Info Key: Preserve Me
 TLMode: Yes
 TLMode Style: JP
@@ -700,7 +700,7 @@ alpha=beta
     assert_eq!(styles.len(), 3);
     assert_eq!(
         styles[0].srv3.as_deref(),
-        Some("glow+soft karaoke #FFE45C - #000000")
+        Some("glow+soft karaoke #FFFFFF - #000000")
     );
     assert!(styles[1].vertical);
     assert_eq!(styles[1].font_name, "Noto Serif JP");
@@ -718,6 +718,8 @@ alpha=beta
     assert_eq!(notes[0].kind, NoteKind::Qc);
     assert_eq!(notes[0].section.as_deref(), Some("Signs"));
     assert!(notes[0].done);
+    assert_eq!(notes[0].text_lines, ["Fix kerning, please", "Twice"]);
+    assert_eq!(notes[0].time.unwrap().as_microseconds(), 75_500_000);
 
     let templates: Vec<_> = reparsed
         .document
