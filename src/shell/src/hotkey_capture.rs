@@ -108,6 +108,7 @@ pub struct HotkeyCapturePopup {
     on_clear: Option<HotkeyClearCallback>,
     custom_validator: Option<CustomCaptureValidator>,
     keys_focus: FocusHandle,
+    window_choice_focus: FocusHandle,
     dialog: Option<DialogWindowHandle>,
     i18n: Entity<I18nEntity>,
     _keys: Subscription,
@@ -146,6 +147,7 @@ impl HotkeyCapturePopup {
             on_clear: None,
             custom_validator: None,
             keys_focus: cx.focus_handle().tab_stop(true),
+            window_choice_focus: cx.focus_handle().tab_stop(false),
             dialog: None,
             i18n,
             _keys: keys,
@@ -639,6 +641,7 @@ impl HotkeyCapturePopup {
         let popup = cx.weak_entity();
         let choice = ComboBox::new("hotkey-capture-window", names, current)
             .aria_label(self.text("hotkeys-window", cx))
+            .track_focus(&self.window_choice_focus)
             .on_select(move |index, window, cx| {
                 popup
                     .update(cx, |popup, cx| {
