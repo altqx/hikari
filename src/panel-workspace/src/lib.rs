@@ -8,7 +8,7 @@ pub mod project_windows;
 pub mod tab_layouts;
 pub mod windows;
 
-pub use history::{HistoryPanelView, PANEL_HISTORY};
+pub use history::{HistoryPanelRegistration, HistoryPanelView, PANEL_HISTORY};
 pub use log::{
     AppLog, LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration,
     LogPanelView, LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG, app_log,

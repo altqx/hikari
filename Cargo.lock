@@ -3737,6 +3737,7 @@ dependencies = [
  "hikari-base64",
  "hikari-document",
  "hikari-line-measures",
+ "hikari-net-sys",
  "hikari-perf",
  "hikari-settings",
  "hikari-subtitle",
@@ -3759,6 +3760,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ai",
  "hikari-ass",
@@ -3833,6 +3835,7 @@ dependencies = [
  "hikari-mecab",
  "hikari-minisign",
  "hikari-mkv-panel",
+ "hikari-net-sys",
  "hikari-node-panel",
  "hikari-onboarding",
  "hikari-os-hooks",
@@ -3877,7 +3880,6 @@ dependencies = [
  "icu_datetime",
  "icu_locale_core",
  "image",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -4452,6 +4454,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-net-sys"
+version = "0.1.0"
+dependencies = [
+ "hikari-base64",
+ "rustls-native-certs",
+ "ureq",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "hikari-node-effects"
 version = "0.1.0"
 dependencies = [
@@ -4544,6 +4557,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -4762,14 +4776,15 @@ dependencies = [
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-minisign",
+ "hikari-net-sys",
  "hikari-plugin-protocol",
  "hikari-seams",
  "regex",
  "ring",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "ureq",
+ "url",
 ]
 
 [[package]]
@@ -5251,6 +5266,7 @@ dependencies = [
  "jiff 1.1.1",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
+ "trash",
 ]
 
 [[package]]
@@ -10180,6 +10196,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trash"
+version = "5.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1720ba5e47e99caccf9c4ffa27fff6721ef3739be724bca9f1cff22e6a4e79"
+dependencies = [
+ "jiff 1.1.1",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "urlencoding",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10369,6 +10400,12 @@ dependencies = [
  "percent-encoding",
  "serde",
 ]
+
+[[package]]
+name = "urlencoding"
+version = "2.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usvg"
