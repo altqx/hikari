@@ -18,6 +18,7 @@ pub use grammar::{
 pub use panel::{
     AddedWordsDialogState, CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel,
     SpellCheckerPanelRegistration, open_spellchecker, register_spellchecker_panel,
+    spellchecker_is_checking,
 };
 pub use settings_page::{
     GettingStartedGrammarControl, HARPER_VERSION, SPELLING_SETTINGS_PAGE_ID,
