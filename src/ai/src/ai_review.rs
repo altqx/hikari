@@ -268,6 +268,10 @@ impl AiReview {
         });
     }
 
+    pub fn turns(&self) -> &[ReviewTurn] {
+        &self.turns
+    }
+
     pub fn turn(&self, id: u64) -> Option<&ReviewTurn> {
         self.turns.iter().find(|t| t.id == id)
     }

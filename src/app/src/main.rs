@@ -7,6 +7,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod agent_host;
 mod ai_channel;
 mod ai_ports;
+mod ai_review;
 mod ai_sandbox;
 mod ai_updates;
 mod api_host;
@@ -477,6 +478,7 @@ fn install_ai_runtime(
     );
     agent_host::bind_agent_host(agent_host, agent_urls, cx);
     secondary_panels::register_agent_commands(agent_controller.clone(), cx);
+    let ai_review = ai_review::install_ai_review(features.clone(), Arc::clone(&settings), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),
@@ -484,7 +486,7 @@ fn install_ai_runtime(
             features: features.clone(),
             mcp: Some(Arc::clone(&mcp)),
             agent: Some(agent_controller.clone()),
-            inline: None,
+            inline: Some(ai_review.inline().clone()),
         },
         cx,
     );
@@ -507,7 +509,7 @@ fn install_ai_runtime(
         register_ai_commands(
             commands,
             Arc::new(move || features_on.on()),
-            Arc::new(|| false),
+            ai_review.has_last_inline(),
         );
     });
 }
@@ -1290,7 +1292,9 @@ impl Render for ShellWindow {
         .child(self.chrome.read(cx).quick_open())
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
+        .children(hikari_ai_ui::InlineAiLayer::global(cx))
         .children(shell_messages::message_layer(window, cx))
+        .children(lifecycle::ai_files_question(cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }

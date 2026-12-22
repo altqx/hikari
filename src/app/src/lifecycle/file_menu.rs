@@ -19,6 +19,7 @@ use hikari_shell::{
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
+use super::ai_files::ask_about_ai_files;
 use super::dialog_window::{
     BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
@@ -420,7 +421,7 @@ pub(crate) fn is_quit_review_open(cx: &App) -> bool {
         || hosted_view::<CloseReview>(REVIEW, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
 }
 
-fn cancel_close(cx: &mut App) {
+pub(super) fn cancel_close(cx: &mut App) {
     crate::launch_handover::quit_cancelled(cx);
     if cx.has_global::<PendingStep>() {
         cx.remove_global::<PendingStep>();
@@ -987,6 +988,9 @@ pub(super) fn review_then_load_session(cx: &mut App) {
 fn request_close(kind: CloseKind, cx: &mut App) -> Value {
     let docs = unsaved_documents(cx);
     let count = docs.len();
+    if kind == CloseKind::Quit && ask_about_ai_files(cx) {
+        return json!({ "unsaved": count });
+    }
     if count == 0 {
         finish_close(kind, cx);
     } else {
@@ -1020,6 +1024,9 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
         }
         (CloseKind::Window(shell), describe(&unsaved, cx))
     } else {
+        if ask_about_ai_files(cx) {
+            return false;
+        }
         (CloseKind::Quit, unsaved_documents(cx))
     };
     if docs.is_empty() {
