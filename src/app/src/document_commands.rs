@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,56 +43,43 @@ fn encode_save_plan(plan: &SavePlan) -> Vec<u8> {
     bytes
 }
 
+const MAX_LINKS: usize = 40;
+
+/// The file a save to `path` writes: symlinks are followed, so the link itself stays.
+fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let Ok(link) = fs::read_link(&target) else {
+            return validate_save_destination(&target).map(|()| target);
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    Err(CommandError::Execution(format!(
+        "too many symlinks at {}",
+        path.display()
+    )))
+}
+
 fn validate_save_destination(path: &Path) -> Result<(), CommandError> {
     if path.as_os_str().is_empty() {
         return Err(CommandError::Execution(
             "save destination path is empty".into(),
         ));
     }
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(CommandError::Execution(format!(
-                    "refusing to save over symlink {}",
-                    path.display()
-                )));
-            }
-            if meta.is_dir() {
-                return Err(CommandError::Execution(format!(
-                    "refusing to save over directory {}",
-                    path.display()
-                )));
-            }
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => {
-            return Err(CommandError::Execution(format!(
-                "failed to inspect {}: {err}",
-                path.display()
-            )));
-        }
+    if path.is_dir() {
+        return Err(CommandError::Execution(format!(
+            "refusing to save over directory {}",
+            path.display()
+        )));
     }
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
     {
-        let parent_meta = fs::symlink_metadata(parent).map_err(|err| {
-            CommandError::Execution(format!(
-                "failed to inspect parent directory {}: {err}",
-                parent.display()
-            ))
-        })?;
-        if parent_meta.file_type().is_symlink() {
-            return Err(CommandError::Execution(format!(
-                "refusing to save inside symlink directory {}",
-                parent.display()
-            )));
-        }
-        if !parent_meta.is_dir() {
-            return Err(CommandError::Execution(format!(
-                "save parent is not a directory: {}",
-                parent.display()
-            )));
-        }
+        return Err(CommandError::Execution(format!(
+            "save parent is not a directory: {}",
+            parent.display()
+        )));
     }
     Ok(())
 }
@@ -187,10 +173,10 @@ pub(crate) fn try_save_document(
                 "cannot save document: {err:?}"
             )))
         })?;
-    validate_save_destination(&plan.destination).map_err(SaveFailure::Refused)?;
+    let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
     let bytes = encode_save_plan(&plan);
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
-    let outcome = atomic_write(&plan.destination, &bytes, None).map_err(|err| {
+    let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
         tell_not_written(id, &plan.destination, cx);
         SaveFailure::NotWritten(CommandError::Execution(format!(
             "failed to save {}: {err:?}",
@@ -648,23 +634,28 @@ mod tests {
             assert!(mem.get("rss_bytes").is_some());
         });
 
-        let dir_err = validate_save_destination(&tmp);
-        assert!(dir_err.is_err(), "directory destination must be refused");
+        assert!(save_target_of(&tmp).is_err(), "directories are refused");
 
         #[cfg(unix)]
         {
-            let link_path = tmp.join("link.ass");
-            std::os::unix::fs::symlink(&save_path, &link_path).expect("create symlink");
-            assert!(
-                validate_save_destination(&link_path).is_err(),
-                "symlink destination must be refused"
-            );
-            let link_dir = tmp.join("link-dir");
-            std::os::unix::fs::symlink(&tmp, &link_dir).expect("create symlink dir");
-            assert!(
-                validate_save_destination(&link_dir.join("out.ass")).is_err(),
-                "symlink parent directory must be refused"
-            );
+            use std::os::unix::fs::symlink;
+            let kept = tmp.join("kept");
+            fs::create_dir_all(&kept).expect("folder");
+            symlink(&kept, tmp.join("folder-link")).expect("link");
+            symlink("kept/real.ass", tmp.join("file-link.ass")).expect("link");
+            let id = cx.update(|cx| {
+                let ws = workspace_entity(cx).expect("workspace");
+                ws.update(cx, |ws, cx| ws.create_unsaved(sample_doc("linked"), cx))
+            });
+            for (link, real) in [
+                ("file-link.ass", "kept/real.ass"),
+                ("folder-link/other.ass", "kept/other.ass"),
+            ] {
+                cx.update(|cx| save_document(id, Some(tmp.join(link)), cx))
+                    .expect("saves through the link");
+                assert!(fs::metadata(tmp.join(real)).expect("target").is_file());
+            }
+            assert!(tmp.join("file-link.ass").is_symlink());
         }
 
         let _ = fs::remove_dir_all(&tmp);
