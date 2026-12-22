@@ -11,9 +11,10 @@ use hikari_i18n::I18n;
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, MediaSessionChanged,
-    MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction, ToastButton,
-    ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, show_on_video,
+    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
+    MediaSessionChanged, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction,
+    ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, lua_trust,
+    lua_trust_given, show_on_video,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -92,6 +93,7 @@ impl NodeEffects {
         let mut controller = NodeEffectsController::new();
         controller.set_editable(true);
         controller.set_i18n(current_i18n(cx));
+        controller.set_trust(lua_trust(cx));
         let started = Instant::now();
         controller.set_compare_clock(Box::new(move || started.elapsed().as_millis() as i64));
         let subscriptions = vec![
@@ -99,6 +101,9 @@ impl NodeEffects {
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
+            cx.observe_global::<LuaTrustGlobal>(|this, cx| {
+                this.with_document(cx, NodeEffectsController::trust_changed);
+            }),
         ];
         let mut this = Self {
             controller,
@@ -337,6 +342,12 @@ impl NodeEffects {
         Some(out)
     }
 
+    /// Lets the document's Lua run, here and in the Template editor.
+    pub fn trust_document(&mut self, cx: &mut Context<Self>) {
+        self.edit(cx, NodeEffectsController::trust_document);
+        lua_trust_given(cx);
+    }
+
     /// Writes a pending graph edit to the document now.
     pub fn commit(&mut self, cx: &mut Context<Self>) {
         self.commit_task = None;
@@ -534,7 +545,7 @@ mod tests {
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
     };
-    use hikari_shell::WorkspaceEntity;
+    use hikari_shell::{WorkspaceEntity, commit_pending_edits};
     use serde_json::json;
 
     use super::*;
@@ -653,7 +664,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_save_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
+    fn a_save_close_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let effects = cx.update(|cx| {
             cx.set_global(WorkspaceHandle(workspace.clone()));
@@ -676,6 +687,17 @@ mod tests {
         assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
         assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
 
+        session.update(cx, |s, cx| {
+            let content = s.session().content_id();
+            s.mark_saved(content, cx);
+        });
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(42, doc))
+        });
+        assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+        cx.update(commit_pending_edits);
+        assert!(session.read_with(cx, |s, _| s.is_dirty()));
+
         for seed in [815, 816] {
             effects.update(cx, |e, cx| {
                 e.with_document(cx, |c, doc| c.set_seed(seed, doc));
@@ -686,6 +708,6 @@ mod tests {
         }
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
-        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 4711);
+        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 42);
     }
 }
