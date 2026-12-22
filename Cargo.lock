@@ -4197,6 +4197,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "notify",
  "serde_json",
 ]
 
