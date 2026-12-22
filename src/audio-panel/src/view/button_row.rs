@@ -769,7 +769,6 @@ impl AudioPanelView {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use gpui::AppContext as _;
     use hikari_audio_core::{DisplayAudio, ram_audio_store};
     use hikari_shell::install_shell_globals;
     use hikari_test_support::{run_headless, viewport};
@@ -859,7 +858,7 @@ mod tests {
                     ..AudioPanelShared::default()
                 };
                 let window = session
-                    .open_window(viewport(width, 200), |_, cx| {
+                    .open_window(viewport(width, 200), move |_, cx| {
                         cx.new(|cx| {
                             let mut panel = AudioPanelView::new(shared, cx);
                             panel.karaoke_mode = karaoke;

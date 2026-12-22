@@ -24,7 +24,7 @@ impl AudioPanelView {
         let (mut start, mut end) = (self.selection_start_ms, self.selection_end_ms);
         let syllables = self.karaoke.count();
         if self.karaoke_mode && syllables > 0 {
-            let current = self.karaoke.current().clamp(0, syllables - 1);
+            let current = self.karaoke.current.clamp(0, syllables - 1);
             (start, end) = self.karaoke.visible_times(current, start, end);
         }
         if self.view.x_at_ms(i64::from(end)) < 0.0 {
