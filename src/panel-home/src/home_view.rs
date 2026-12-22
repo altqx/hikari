@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -193,8 +193,7 @@ fn flat_link(id: &'static str, label: String, cx: &App) -> gpui::Stateful<gpui::
 impl HomePageView {
     pub fn new(version: impl Into<String>, cx: &mut Context<Self>) -> Self {
         let version = version.into();
-        let mut whats_new = WhatsNewContent::new();
-        whats_new.set_version(version.clone());
+        let whats_new = WhatsNewContent::for_version(&version);
         let mut subscriptions = Vec::new();
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
             subscriptions.push(cx.observe(&settings, |_, _, cx| cx.notify()));
@@ -233,7 +232,7 @@ impl HomePageView {
     }
 
     fn whats_new_shown(&self, cx: &App) -> bool {
-        !self.whats_new.items().is_empty()
+        self.whats_new.item_count() > 0
             && setting("home.whatsNewClosed", cx) != SettingValue::from(self.version.clone())
     }
 
@@ -244,14 +243,6 @@ impl HomePageView {
 
     fn plugins_shown(&self) -> bool {
         self.plugins.marketplace || self.plugins.installed > 0
-    }
-
-    fn translate(text: &str, cx: &App) -> String {
-        cx.global::<I18nHandle>()
-            .0
-            .read(cx)
-            .gettext(text)
-            .into_owned()
     }
 
     fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -576,10 +567,14 @@ impl HomePageView {
         let mut args = FluentArgs::new();
         args.set("arg1", self.version.clone());
         let heading = tr_with("home-new-in", &args, cx);
-        let picture = (!narrow)
-            .then(|| self.whats_new.picture().map(Path::to_path_buf))
-            .flatten();
-        let caption = Self::translate(&self.whats_new.caption(), cx);
+        let picture = (!narrow).then(|| self.whats_new.picture()).flatten();
+        let (caption, items) = {
+            let i18n = cx.global::<I18nHandle>().0.read(cx);
+            (
+                self.whats_new.caption(i18n.runtime()),
+                self.whats_new.items(i18n.runtime()),
+            )
+        };
         let mut card = Self::card("home-whats-new", 10.0, cx).child(self.card_heading(
             "whats-new",
             heading,
@@ -590,7 +585,7 @@ impl HomePageView {
             window,
             cx,
         ));
-        if let Some(path) = picture {
+        if let Some(picture) = picture {
             card = card.child(
                 div()
                     .relative()
@@ -599,7 +594,7 @@ impl HomePageView {
                     .h(px(108.0))
                     .rounded(px(ThemeMetrics::RADIUS))
                     .overflow_hidden()
-                    .child(img(path).size_full().object_fit(gpui::ObjectFit::Cover))
+                    .child(img(picture).size_full().object_fit(gpui::ObjectFit::Cover))
                     .child(
                         div()
                             .absolute()
@@ -614,13 +609,7 @@ impl HomePageView {
                     ),
             );
         }
-        for (index, item) in self
-            .whats_new
-            .items()
-            .into_iter()
-            .take(item_count)
-            .enumerate()
-        {
+        for (index, item) in items.into_iter().take(item_count).enumerate() {
             card = card.child(
                 div()
                     .flex()
@@ -815,7 +804,7 @@ impl HomePageView {
             let count = if narrow {
                 1
             } else {
-                self.whats_new.items().len()
+                self.whats_new.item_count()
             };
             cards.push(
                 self.render_whats_new(narrow, count, window, cx)
