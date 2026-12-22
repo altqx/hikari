@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use hikari_document::DocumentSession;
 
 use crate::audio_box::AudioBox;
-use crate::display_audio::DisplayAudio;
+use crate::display_audio::{DisplayAudio, is_cache_part_of};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -25,12 +25,6 @@ impl From<io::Error> for SaveAudioError {
     fn from(err: io::Error) -> Self {
         Self::Io(err)
     }
-}
-
-fn path_with_part_suffix(path: &Path) -> PathBuf {
-    let mut raw = OsString::from(path.as_os_str());
-    raw.push(".part");
-    PathBuf::from(raw)
 }
 
 fn normalize_for_compare(folder: &Path, path: &Path) -> PathBuf {
@@ -52,7 +46,6 @@ pub fn delete_old_audio_cache(folder: &Path, in_use: Option<&Path>, limit: i32) 
     let used = in_use
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| normalize_for_compare(folder, p));
-    let used_part = used.as_deref().map(path_with_part_suffix);
 
     let mut total_files = 0usize;
     let mut removable: Vec<(SystemTime, PathBuf)> = Vec::new();
@@ -65,7 +58,10 @@ pub fn delete_old_audio_cache(folder: &Path, in_use: Option<&Path>, limit: i32) 
         }
         total_files += 1;
         let path = entry.path();
-        if used.as_deref() == Some(path.as_path()) || used_part.as_deref() == Some(path.as_path()) {
+        if used
+            .as_deref()
+            .is_some_and(|used| used == path || is_cache_part_of(&path, used))
+        {
             continue;
         }
         let accessed = entry
@@ -337,7 +333,7 @@ Dialogue: 0,0:00:00.10,0:00:00.20,Default,,0,0,0,,line\n";
         }
 
         let active = dir.join("active.w64");
-        let active_part = dir.join("active.w64.part");
+        let active_part = dir.join("active.w64.42-0.part");
         let stale = dir.join("stale.w64");
         fs::write(&active, vec![1u8; 64]).expect("write active");
         fs::write(&active_part, vec![2u8; 64]).expect("write part");

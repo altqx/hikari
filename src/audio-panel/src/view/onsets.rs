@@ -88,7 +88,7 @@ impl AudioPanelView {
             .lock()
             .ok()
             .and_then(|guard| guard.clone());
-        let Some(audio) = audio else {
+        let Some(audio) = audio.filter(|audio| audio.finished()) else {
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));

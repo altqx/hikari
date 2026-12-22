@@ -8,7 +8,6 @@ use hikari_audio_core::{
     AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, HelperAudioClient, LogLevel,
     delete_old_audio_cache, legacy_accepted_streams,
 };
-use hikari_audio_panel::AudioLoading;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{I18nHandle, LogSeverity, SettingsHandle, log_notice};
 
@@ -28,6 +27,13 @@ pub struct AudioFolders {
 /// Audio being opened. Dropping it cancels.
 pub(crate) struct AudioOpen {
     _follow: Task<()>,
+}
+
+pub(crate) enum AudioStep {
+    Indexing { percent: i64 },
+    Reading(Arc<DisplayAudio>, f32),
+    Ready(Arc<DisplayAudio>),
+    Failed,
 }
 
 enum BoxEvent {
@@ -72,14 +78,12 @@ fn trim_cache(audio_box: &AudioBox, settings: &AudioCacheSettings) {
     }
 }
 
-/// Opens `path` in a media helper of its own. `loading` hears about the progress, `finished` gets
-/// the audio, or nothing when it can't be opened.
+/// Opens `path` in a media helper of its own. The last step is `Ready` or `Failed`.
 pub(crate) fn open_in_background(
     path: &Path,
     helper: &Path,
     settings: AudioCacheSettings,
-    loading: fn(Option<AudioLoading>, &mut App),
-    finished: impl FnOnce(Option<Arc<DisplayAudio>>, &mut App) + 'static,
+    mut on_step: impl FnMut(AudioStep, &mut App) + 'static,
     cx: &mut App,
 ) -> AudioOpen {
     let audio_box = Arc::new(new_box(helper, &settings));
@@ -96,7 +100,7 @@ pub(crate) fn open_in_background(
         .spawn(async move { opened.open(&path) })
         .detach();
     let follow = cx.spawn(async move |cx| {
-        let audio = loop {
+        let last = loop {
             let state = match heard.next().await {
                 None => return,
                 Some(BoxEvent::Log(text, level)) => {
@@ -105,22 +109,26 @@ pub(crate) fn open_in_background(
                 }
                 Some(BoxEvent::Changed) => audio_box.state(),
             };
-            let shown = match state {
-                AudioBoxState::Opening => {
+            let step = match (state, audio_box.audio()) {
+                (AudioBoxState::Opening, _) => {
                     let (done, total) = audio_box.indexing();
-                    AudioLoading::Indexing((done * 100).checked_div(total).unwrap_or(0))
+                    AudioStep::Indexing {
+                        percent: (done * 100).checked_div(total).unwrap_or(0),
+                    }
                 }
-                AudioBoxState::Loading => AudioLoading::Reading(audio_box.progress()),
-                AudioBoxState::Ready => break audio_box.audio(),
-                AudioBoxState::Closed => break None,
+                (AudioBoxState::Loading, Some(audio)) => {
+                    AudioStep::Reading(audio, audio_box.progress())
+                }
+                (AudioBoxState::Loading, None) => continue,
+                (AudioBoxState::Ready, Some(audio)) => break AudioStep::Ready(audio),
+                (AudioBoxState::Ready, None) | (AudioBoxState::Closed, _) => {
+                    break AudioStep::Failed;
+                }
             };
-            cx.update(|cx| loading(Some(shown), cx));
+            cx.update(|cx| on_step(step, cx));
         };
         trim_cache(&audio_box, &settings);
-        cx.update(|cx| {
-            loading(None, cx);
-            finished(audio, cx);
-        });
+        cx.update(|cx| on_step(last, cx));
     });
     AudioOpen { _follow: follow }
 }

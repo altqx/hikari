@@ -21,7 +21,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::audio_open::{
-    AudioOpen, AudioSources, cache_settings, open_and_wait, open_in_background,
+    AudioOpen, AudioSources, AudioStep, cache_settings, open_and_wait, open_in_background,
 };
 use crate::media_tabs::{audio_of_video, audio_settled};
 
@@ -311,32 +311,59 @@ fn start_open(path: PathBuf, cx: &mut App) {
     }
     close_audio(cx);
     let (helper, settings) = open_settings(cx);
-    let opening = open_in_background(
-        &path.clone(),
-        &helper,
-        settings,
-        show_audio_loading,
-        move |audio, cx| {
-            let Some(audio) = audio else {
-                audio_settled(cx);
-                return;
-            };
-            let window = cx.active_window().or_else(|| cx.windows().first().copied());
-            let installed = match window {
-                Some(window) => window
-                    .update(cx, |_, window, cx| {
-                        install_loaded_audio(&path, Arc::clone(&audio), Some(window), cx)
-                    })
-                    .unwrap_or_else(|_| install_loaded_audio(&path, audio, None, cx)),
-                None => install_loaded_audio(&path, audio, None, cx),
-            };
-            if let Err(err) = installed {
-                eprintln!("audio open skipped: {err}");
+    let source = path.clone();
+    let mut installed = false;
+    let on_step = move |step: AudioStep, cx: &mut App| match step {
+        AudioStep::Indexing { percent } => {
+            show_audio_loading(Some(AudioLoading::Indexing(percent)), cx);
+        }
+        AudioStep::Reading(audio, progress) => {
+            if !installed {
+                installed = true;
+                install_in_main_window(&path, &audio, cx);
             }
-        },
-        cx,
-    );
+            show_audio_loading(Some(AudioLoading::Reading(progress)), cx);
+        }
+        AudioStep::Ready(audio) => {
+            show_audio_loading(None, cx);
+            if installed {
+                audio_is_read(audio, cx);
+            } else {
+                install_in_main_window(&path, &audio, cx);
+            }
+        }
+        AudioStep::Failed => {
+            close_audio(cx);
+            audio_settled(cx);
+        }
+    };
+    let opening = open_in_background(&source, &helper, settings, on_step, cx);
     cx.global_mut::<AppAudioHandle>().opening = Some(opening);
+}
+
+fn install_in_main_window(path: &Path, audio: &Arc<DisplayAudio>, cx: &mut App) {
+    let window = cx.active_window().or_else(|| cx.windows().first().copied());
+    let in_window = window.and_then(|window| {
+        window
+            .update(cx, |_, window, cx| {
+                install_loaded_audio(path, Arc::clone(audio), Some(window), cx)
+            })
+            .ok()
+    });
+    let installed =
+        in_window.unwrap_or_else(|| install_loaded_audio(path, Arc::clone(audio), None, cx));
+    if let Err(err) = installed {
+        eprintln!("audio open skipped: {err}");
+    }
+}
+
+fn audio_is_read(audio: Arc<DisplayAudio>, cx: &mut App) {
+    if let Some(handle) = cx.try_global::<AppAudioHandle>() {
+        handle.peaks.set_audio(Some(audio));
+    }
+    if let Some(panel) = active_audio_panel(cx) {
+        panel.update(cx, |panel, cx| panel.audio_loaded(cx));
+    }
 }
 
 fn show_audio_loading(loading: Option<AudioLoading>, cx: &mut App) {
@@ -364,7 +391,11 @@ fn install_loaded_audio(
         .map(|h| (h.shared.clone(), Arc::clone(&h.peaks)))
         .ok_or_else(|| "AppAudioHandle is not installed".to_owned())?;
 
-    peaks.set_audio(Some(Arc::clone(&audio)));
+    if audio.finished() {
+        peaks.set_audio(Some(Arc::clone(&audio)));
+    } else {
+        peaks.set_loading();
+    }
     cx.global_mut::<AppAudioHandle>().path = Some(path.to_path_buf());
     if let Ok(mut slot) = shared.audio.lock() {
         *slot = Some(Arc::clone(&audio));
@@ -432,7 +463,7 @@ pub fn register_app_audio_commands(cx: &mut App) {
             if let Some(audio) = loaded_audio(cx) {
                 let meta = audio_metadata(&audio);
                 Ok(json!({
-                    "ready": true,
+                    "ready": audio.finished(),
                     "sample_rate": meta.sample_rate,
                     "channels": meta.channels,
                     "sample_count": meta.sample_count,
@@ -516,6 +547,9 @@ pub fn register_app_audio_commands(cx: &mut App) {
                 (ms.saturating_mul(rate) / 1000).min(audio.sample_count().saturating_sub(1).max(0));
             let channels = audio.channels().max(1) as usize;
             let frames_read = (audio.sample_count() - sample).clamp(0, SCRUB_READ_FRAMES);
+            if !audio.is_decoded(sample, frames_read) {
+                return Err(CommandError::Execution("the audio is still loading".into()));
+            }
             let mut buf = vec![0i16; SCRUB_READ_FRAMES as usize * channels];
             audio.read_frames(sample, SCRUB_READ_FRAMES, &mut buf);
 
