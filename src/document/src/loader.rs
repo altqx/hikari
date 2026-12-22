@@ -112,6 +112,7 @@ fn phase_from_u8(value: u8) -> LoadPhase {
     }
 }
 
+#[derive(Default)]
 struct LoadShared {
     cancel: AtomicBool,
     phase: AtomicU8,
@@ -162,6 +163,30 @@ pub fn load_ass_file_sync(
         file_bytes: bytes,
         replaces,
     })
+}
+
+/// Synchronously reads a subtitle file in the format it has, like a background load.
+pub fn load_subtitle_file_sync(
+    path: &Path,
+    replaces: Option<ReloadTarget>,
+) -> Result<StagedOpen, LoadError> {
+    let file_bytes = fs::read(path).map_err(map_read_error)?;
+    Ok(StagedOpen {
+        path: path.to_path_buf(),
+        loaded: parse_subtitle_file(&file_bytes, path)?,
+        file_bytes,
+        replaces,
+    })
+}
+
+/// Parses `bytes` as the content of the subtitle file `path`.
+pub fn parse_subtitle_file(bytes: &[u8], path: &Path) -> Result<Loaded, LoadError> {
+    parse_loaded_bytes(
+        bytes,
+        &lowercase_extension(path),
+        &BackgroundLoadOptions::default(),
+        &LoadShared::default(),
+    )
 }
 
 fn lowercase_extension(path: &Path) -> String {

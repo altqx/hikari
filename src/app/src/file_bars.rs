@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use gpui::{App, BorrowAppContext as _, Global, Window};
-use hikari_ass::load_ass;
-use hikari_document::{DocumentId, LoadError, ReloadTarget, StagedOpen, load_ass_file_sync};
+use hikari_document::{
+    DocumentId, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync, parse_subtitle_file,
+};
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
 use hikari_shell::{
@@ -39,6 +40,7 @@ struct Baseline {
 struct FileBars {
     baselines: HashMap<DocumentId, Baseline>,
     changed: BTreeSet<DocumentId>,
+    removed: BTreeSet<DocumentId>,
     encodings: HashMap<DocumentId, String>,
 }
 
@@ -90,6 +92,7 @@ fn set_baseline(id: DocumentId, path: &Path, bytes: Vec<u8>, cx: &mut App) {
     let bars = cx.global_mut::<FileBars>();
     bars.baselines.insert(id, Baseline { bytes, mtime });
     bars.changed.remove(&id);
+    bars.removed.remove(&id);
 }
 
 fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
@@ -125,6 +128,7 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             let bars = cx.global_mut::<FileBars>();
             bars.baselines.remove(id);
             bars.changed.remove(id);
+            bars.removed.remove(id);
             bars.encodings.remove(id);
         }
         WorkspaceChanged::Reference(Some(id)) => {
@@ -137,19 +141,40 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
     }
 }
 
+fn mark_unsaved(id: DocumentId, cx: &mut App) {
+    if let Some(session) = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).session_entity(id))
+    {
+        session.update(cx, |doc, cx| doc.update_session(cx, |s| s.mark_unsaved()));
+    }
+}
+
 /// Qt's `checkExternalChange`: run when the window becomes active and when a tab is shown.
 pub fn check_external_change(cx: &mut App) {
     let Some((id, path)) = active(cx) else {
         return;
     };
-    let Some(baseline) = cx.global::<FileBars>().baselines.get(&id) else {
+    if !cx.global::<FileBars>().baselines.contains_key(&id) {
         return;
-    };
+    }
+    if !path.exists() {
+        if cx.global_mut::<FileBars>().removed.insert(id) {
+            mark_unsaved(id, cx);
+        }
+        return;
+    }
     let Ok(bytes) = fs::read(&path) else {
         return;
     };
-    if bytes != baseline.bytes || mtime(&path) != baseline.mtime {
-        cx.global_mut::<FileBars>().changed.insert(id);
+    let bars = cx.global_mut::<FileBars>();
+    bars.removed.remove(&id);
+    let unchanged = bars
+        .baselines
+        .get(&id)
+        .is_some_and(|known| known.bytes == bytes && known.mtime == mtime(&path));
+    if !unchanged {
+        bars.changed.insert(id);
     }
 }
 
@@ -271,7 +296,7 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
         return Ok(Value::Null);
     };
     let staged =
-        reload_target(id, cx).and_then(|target| load_ass_file_sync(&path, Some(target)).ok());
+        reload_target(id, cx).and_then(|target| load_subtitle_file_sync(&path, Some(target)).ok());
     let Some(staged) = staged else {
         warn(
             "documents-reload-subtitles",
@@ -351,9 +376,13 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
     let Some(target) = reload_target(id, cx) else {
         return Ok(Value::Null);
     };
+    let Ok(loaded) = parse_subtitle_file(&utf8, &path) else {
+        warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
+        return Ok(Value::Null);
+    };
     let staged = StagedOpen {
         path: path.clone(),
-        loaded: load_ass(&utf8),
+        loaded,
         file_bytes: raw.clone(),
         replaces: Some(target),
     };
@@ -361,12 +390,7 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
         warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
         return Ok(Value::Null);
     }
-    if let Some(session) = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).session_entity(id))
-    {
-        session.update(cx, |doc, cx| doc.update_session(cx, |s| s.mark_unsaved()));
-    }
+    mark_unsaved(id, cx);
     set_baseline(id, &path, raw, cx);
     cx.global_mut::<FileBars>().encodings.remove(&id);
     Ok(Value::Null)
@@ -474,4 +498,69 @@ pub fn install(cx: &mut App) {
     });
     register_inline_bar_source(inline_bar_order::DISK_CHANGE, disk_change_bar, cx);
     register_inline_bar_source(inline_bar_order::ENCODING, encoding_bar, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::SubtitleFormat;
+    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
+
+    #[gpui::test]
+    fn a_reload_reads_the_file_like_an_open_and_a_deleted_file_is_unsaved(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-reload-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("song.srt");
+        let write = |text: &str| {
+            let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+            fs::write(&path, cue).expect("subtitles");
+        };
+        write("first");
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let opened = load_subtitle_file_sync(&path, None).expect("opens");
+        let id = cx.update(|cx| activate(opened, cx).expect("tab"));
+        let run = |command: &str, args: Value, cx: &mut TestAppContext| {
+            cx.update(|cx| CommandRegistry::dispatch_global(command, &args, None, cx))
+                .expect("runs");
+        };
+        let shown = |cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let session = ws.session(id, cx).expect("session");
+                let document = session.document();
+                let lines: Vec<_> = document
+                    .lines()
+                    .map(|l| (l.start.value, l.end.value, l.text.to_vec()))
+                    .collect();
+                (document.parts().format, lines, session.is_dirty())
+            })
+        };
+        let (format, before, _) = shown(cx);
+        assert_eq!((format, before.len()), (SubtitleFormat::Srt, 1));
+
+        write("second");
+        run(RELOAD, Value::Null, cx);
+        let (format, lines, dirty) = shown(cx);
+        assert_eq!((format, dirty), (SubtitleFormat::Srt, false));
+        let expected = vec![(before[0].0, before[0].1, b"second".to_vec())];
+        assert_eq!(lines, expected);
+
+        fs::remove_file(&path).expect("deletes");
+        cx.update(check_external_change);
+        assert_eq!(shown(cx), (SubtitleFormat::Srt, expected, true));
+
+        write("third");
+        run(REOPEN_ENCODING, json!({ "encoding": "windows-1252" }), cx);
+        let (format, lines, _) = shown(cx);
+        assert_eq!(format, SubtitleFormat::Srt);
+        assert_eq!(lines, [(before[0].0, before[0].1, b"third".to_vec())]);
+        let _ = fs::remove_dir_all(&folder);
+    }
 }
