@@ -71,11 +71,22 @@ pub fn resize_frame(window: &mut Window, frame: Size<Pixels>) {
     window.resize(outer.size);
 }
 
-fn saved_frame(window: &Window) -> SavedWindowBounds {
+fn saved_frame(window: &Window, cx: &App) -> SavedWindowBounds {
     SavedWindowBounds::from_gpui(match window.window_bounds() {
-        WindowBounds::Windowed(outer) => WindowBounds::Windowed(without_shadow(outer, window)),
+        WindowBounds::Windowed(outer) => {
+            let mut frame = without_shadow(outer, window);
+            if !places_windows(cx) {
+                frame.origin = outer.origin;
+            }
+            WindowBounds::Windowed(frame)
+        }
         filled => filled,
     })
+}
+
+/// Whether windows can choose their place. The compositor places them on Wayland.
+fn places_windows(cx: &App) -> bool {
+    cx.compositor_name() != "Wayland"
 }
 
 /// Grows a window opened at `frame` by the shadow it draws, which only the open window knows.
@@ -94,7 +105,7 @@ fn make_room_for_shadow(
     }
     window.resize(outer.size);
     // xdg_toplevel.set_min_size counts the frame without the shadow.
-    if cx.compositor_name() == "Wayland" {
+    if !places_windows(cx) {
         return;
     }
     let least = with_shadow(Bounds::new(frame.origin, min_frame), window);
@@ -1083,7 +1094,7 @@ impl FloatingHost {
             register_window_catalog(win_id, &catalog, cx);
             let host_close = host_for_close.clone();
             window.on_window_should_close(cx, move |window, cx| {
-                let closing_bounds = saved_frame(window);
+                let closing_bounds = saved_frame(window, cx);
                 let closing_win_id = window.window_handle().window_id();
                 let host_close = host_close.clone();
                 cx.defer(move |cx| {
@@ -1193,7 +1204,7 @@ impl FloatingHost {
             }
             cx.update(|cx| {
                 let actual_bounds = any_handle
-                    .update(cx, |_, window, _| saved_frame(window))
+                    .update(cx, |_, window, cx| saved_frame(window, cx))
                     .unwrap_or_else(|_| bounds.clone());
                 let (layout_panels, group_count) = {
                     let area_ref = area.read(cx);
@@ -1355,7 +1366,7 @@ impl FloatingHost {
         let win_id = floating.window.window_id();
         let bounds = floating
             .window
-            .update(cx, |_, window, _| saved_frame(window))
+            .update(cx, |_, window, cx| saved_frame(window, cx))
             .unwrap_or_else(|_| floating.last_bounds.clone());
         self.remembered_bounds
             .insert(floating.panel_name.clone(), bounds);
@@ -1393,7 +1404,7 @@ impl FloatingHost {
         for floating in drained_entries {
             if let Ok(bounds) = floating
                 .window
-                .update(cx, |_, window, _| saved_frame(window))
+                .update(cx, |_, window, cx| saved_frame(window, cx))
             {
                 self.remembered_bounds.insert(floating.panel_name, bounds);
             }
@@ -1419,7 +1430,7 @@ impl FloatingHost {
         self.scale_guards.remove(panel_name);
         let win = floating.window;
         let win_id = win.window_id();
-        if let Ok(bounds) = win.update(cx, |_, window, _| saved_frame(window)) {
+        if let Ok(bounds) = win.update(cx, |_, window, cx| saved_frame(window, cx)) {
             self.remembered_bounds
                 .insert(floating.panel_name.clone(), bounds);
         }
@@ -1667,7 +1678,7 @@ impl FloatingHost {
         let mut states = Vec::with_capacity(windows_snapshot.len());
         for (window, area, fallback_bounds) in windows_snapshot {
             let bounds = window
-                .update(cx, |_, window, _| saved_frame(window))
+                .update(cx, |_, window, cx| saved_frame(window, cx))
                 .unwrap_or(fallback_bounds);
             let (dock, panel_names) = {
                 let area_ref = area.read(cx);
