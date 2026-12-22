@@ -11,6 +11,7 @@ mod audio_wiring;
 mod background_open;
 mod document_commands;
 mod lifecycle;
+mod presence;
 mod projects;
 mod update_transport;
 mod video_source;
@@ -431,6 +432,7 @@ fn install_ai_runtime(
         cx,
     );
     cx.set_global(AiSettingsBridgeHandle(bridge));
+    cx.set_global(presence::PresenceAgent(agent_controller.clone()));
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
         pages.register(AiSettingsPageRegistration::new(
@@ -1409,6 +1411,9 @@ fn main() -> ExitCode {
                 cx,
             );
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
+            if interactive && health_file.is_none() {
+                presence::install(cx);
+            }
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
             }

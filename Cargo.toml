@@ -115,6 +115,7 @@ hikari-peak-pyramid = { path = "src/peak-pyramid" }
 hikari-perf = { path = "src/perf" }
 hikari-plugin-host-sys = { path = "src/plugin-host-sys" }
 hikari-plugin-protocol = { path = "src/plugin-protocol" }
+hikari-presence = { path = "src/presence" }
 hikari-seams = { path = "src/seams" }
 hikari-settings = { path = "src/settings" }
 hikari-settings-ui = { path = "src/settings-ui" }
