@@ -64,6 +64,25 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 8] = [
     PLUGINS,
 ];
 
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 16] = [
+    (GRID, 240.0, 66.0),
+    (REFERENCE, 240.0, 66.0),
+    (LOG, 240.0, 76.0),
+    (STYLES, 180.0, 120.0),
+    (EXPLORER, 180.0, 160.0),
+    (HISTORY, 220.0, 160.0),
+    (TIMING, 280.0, 160.0),
+    (POSTPROCESSOR, 280.0, 160.0),
+    (QC_NOTES, 300.0, 220.0),
+    (TEMPLATE, 360.0, 260.0),
+    (AUTOMATION, 240.0, 160.0),
+    (REVIEW, 240.0, 160.0),
+    (AGENT, 300.0, 240.0),
+    (NODE_EFFECTS, 320.0, 240.0),
+    (NODE_INSPECTOR, 240.0, 200.0),
+    (NODE_SOURCES, 260.0, 160.0),
+];
+
 pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
     REFERENCE,
     SPELLCHECKER,

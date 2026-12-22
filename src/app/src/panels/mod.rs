@@ -17,16 +17,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Axis, BorrowAppContext as _, Entity, Focusable as _,
-    Global, Pixels, SharedString, Size, Task, WeakEntity, Window, px, size,
+    Along as _, AnyWindowHandle, App, AppContext as _, Axis, BorrowAppContext as _, Bounds,
+    Context, Entity, Focusable as _, Global, Pixels, Point, SharedString, Size, Task, WeakEntity,
+    Window, px, size,
 };
 use gpui_component::dock::{PaneNode, PaneRef};
 use hikari_dock::{
     DockArea, DockEvent, DockLabels, DockLayout, DockPanelEntry, DockPlacement, DockWorkspace,
     DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig, InsertTarget,
     MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId, Placement,
-    RestoreOutcome, SavedWindowBounds, SideBarEdge, SideBarFrameState, SideBarSlot,
-    WorkspaceEnvelope, dock_panel_right_of, find_panel_placement,
+    RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, SideBarSlot,
+    WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_i18n::I18n;
 use hikari_mkv_panel::{ChaptersPanelRegistration, MuxQueuePanelRegistration};
@@ -435,6 +436,9 @@ pub(crate) fn build_dock(
             }),
             metas,
         );
+        for (name, width, height) in ids::MINIMUM_BODIES {
+            dock.set_panel_min_size(name, Some(size(px(width), px(height))), window, cx);
+        }
         for name in ids::TAB_HEADER_PANELS {
             dock.set_panel_header(
                 name,
@@ -634,6 +638,7 @@ fn open_at_first_place(
 ) {
     let catalog = dock.read(cx).catalog().clone();
     let area = dock.read(cx).dock_area().clone();
+    let least = panel_least_map(dock.read(cx), cx);
     let anchor_of = |name: &str, cx: &App| catalog.get(name).map(|e| e.panel_id(cx));
     let name = entry.name().to_owned();
     let editor = anchor_of(ids::EDITOR, cx);
@@ -644,59 +649,249 @@ fn open_at_first_place(
         .filter_map(|other| anchor_of(other, cx))
         .collect();
     area.update(cx, |area, cx| {
-        let node_of = |id, area: &DockArea| {
-            area.layout(DockPlacement::Center)
-                .and_then(|tree| tree.find_panel_node(id))
-        };
-        let editor_node = editor.and_then(|id| node_of(id, area));
-        let grid_node = grid.and_then(|id| node_of(id, area));
-        let row_node = bottom_row.iter().find_map(|id| node_of(*id, area));
-        let root_node = area
-            .layout(DockPlacement::Center)
-            .map(|tree| tree.root().id());
+        let container = placement_container_size(area, DockPlacement::Center);
         let panel_id = entry.panel_id(cx);
-        let target = if matches!(name.as_str(), ids::STYLES | ids::TEMPLATE)
-            && let Some(node) = editor_node
-        {
-            Some(InsertTarget::Tabs {
-                node,
-                ix: None,
-                activate: true,
-            })
-        } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) {
-            match (row_node, grid_node, root_node) {
-                (Some(node), _, _) => Some(InsertTarget::Tabs {
+        let Some(place) = area.layout(DockPlacement::Center).map(|tree| {
+            let node_of = |id| tree.find_panel_node(id);
+            let grid_node = grid.and_then(node_of);
+            if matches!(name.as_str(), ids::STYLES | ids::TEMPLATE)
+                && let Some(node) = editor.and_then(node_of)
+            {
+                FirstPlace::TabOf(node)
+            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) {
+                let row = bottom_row.iter().find_map(|id| node_of(*id));
+                match (row, grid_node) {
+                    (Some(node), _) => FirstPlace::TabOf(node),
+                    (None, Some(node)) if name == ids::REFERENCE => FirstPlace::After(Slot {
+                        node,
+                        axis: Axis::Vertical,
+                        wanted: REFERENCE_HEIGHT,
+                    }),
+                    _ => FirstPlace::After(Slot {
+                        node: tree.root().id(),
+                        axis: Axis::Vertical,
+                        wanted: if name == ids::SPELLCHECKER {
+                            SPELLCHECKER_HEIGHT
+                        } else {
+                            BOTTOM_DOCK_HEIGHT
+                        },
+                    }),
+                }
+            } else if let Some(column) = grid_node.and_then(|node| column_right_of(tree, node)) {
+                FirstPlace::TabOf(column)
+            } else {
+                let node = grid_node.unwrap_or_else(|| tree.root().id());
+                let room = node_size_in_tree(tree.root(), node, container)
+                    .map_or(container.width, |size| size.width);
+                let own = least
+                    .get(&panel_id)
+                    .map_or(TAB_GROUP_LEAST, |size| f32::from(size.width));
+                FirstPlace::After(Slot {
+                    node,
+                    axis: Axis::Horizontal,
+                    wanted: own.min((f32::from(room) / 3.0).round()),
+                })
+            }
+        }) else {
+            return;
+        };
+        area.add_panel_view(entry.panel_view(), DockPlacement::Center, None, window, cx);
+        match place {
+            FirstPlace::TabOf(node) => area.move_panel(
+                panel_id,
+                InsertTarget::Tabs {
                     node,
                     ix: None,
                     activate: true,
-                }),
-                (None, Some(node), _) if name == ids::REFERENCE => Some(InsertTarget::Split {
-                    node,
-                    placement: Placement::Bottom,
-                    size: Some(px(REFERENCE_HEIGHT)),
-                }),
-                (None, _, Some(node)) => Some(InsertTarget::Split {
-                    node,
-                    placement: Placement::Bottom,
-                    size: Some(px(if name == ids::SPELLCHECKER {
-                        SPELLCHECKER_HEIGHT
-                    } else {
-                        BOTTOM_DOCK_HEIGHT
-                    })),
-                }),
-                _ => None,
+                },
+                window,
+                cx,
+            ),
+            FirstPlace::After(slot) => {
+                split_after(area, panel_id, slot, &least, window, cx);
+                tab_when_too_tight(area, panel_id, &least, window, cx);
             }
-        } else {
-            None
-        };
-        match target {
-            Some(target) => {
-                area.add_panel_view(entry.panel_view(), DockPlacement::Center, None, window, cx);
-                area.move_panel(panel_id, target, window, cx);
-            }
-            None => dock_panel_right_of(area, grid, entry, None, window, cx),
         }
     });
+}
+
+struct Slot {
+    node: NodeId,
+    axis: Axis,
+    wanted: f32,
+}
+
+enum FirstPlace {
+    TabOf(NodeId),
+    After(Slot),
+}
+
+fn column_right_of(tree: &PaneTree, node: NodeId) -> Option<NodeId> {
+    let mut found = None;
+    find_deepest_split(
+        tree.root(),
+        node,
+        Axis::Horizontal,
+        Size::default(),
+        &mut found,
+    );
+    let (split, ix, _) = found?;
+    let PaneRef::Split { children, .. } = tree.find_node(split)?.kind() else {
+        return None;
+    };
+    let next = children.get(ix + 1)?;
+    (children[ix].id() == node && matches!(next.kind(), PaneRef::Tabs { .. })).then(|| next.id())
+}
+
+fn joined_slots(
+    tree: &PaneTree,
+    node: NodeId,
+    wanted_axis: Axis,
+    container: Size<Pixels>,
+) -> Option<(usize, Vec<f32>)> {
+    let root = tree.root();
+    let (split, ix, total) = if root.id() == node {
+        let PaneRef::Split { children, .. } = root.kind() else {
+            return None;
+        };
+        let total = container.along(wanted_axis);
+        (root, children.len().checked_sub(1)?, f32::from(total))
+    } else {
+        let mut found = None;
+        find_deepest_split(root, node, wanted_axis, container, &mut found);
+        let (id, ix, total) = found?;
+        (tree.find_node(id)?, ix, total)
+    };
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = split.kind()
+    else {
+        return None;
+    };
+    let joins = axis == wanted_axis && (root.id() == node || children[ix].id() == node);
+    joins.then(|| (ix, resolve_split_sizes(sizes, total)))
+}
+
+fn split_after(
+    area: &mut DockArea,
+    panel: PanelId,
+    slot: Slot,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let Slot { node, axis, wanted } = slot;
+    let container = placement_container_size(area, DockPlacement::Center);
+    let before = area
+        .layout(DockPlacement::Center)
+        .and_then(|tree| joined_slots(tree, node, axis, container));
+    area.move_panel(
+        panel,
+        InsertTarget::Split {
+            node,
+            placement: match axis {
+                Axis::Horizontal => Placement::Right,
+                Axis::Vertical => Placement::Bottom,
+            },
+            size: Some(px(wanted)),
+        },
+        window,
+        cx,
+    );
+    let Some((ix, mut slots)) = before else {
+        return;
+    };
+    let at = ix + 1;
+    slots[ix] = (slots[ix] - SPLIT_HANDLE_WIDTH).max(0.0);
+    slots.insert(at, 0.0);
+    let edit = area.layout(DockPlacement::Center).and_then(|tree| {
+        let own = tree.find_panel_node(panel)?;
+        let mut found = None;
+        find_deepest_split(tree.root(), own, axis, container, &mut found);
+        let (split, own_ix, _) = found?;
+        let PaneRef::Split { children, .. } = tree.find_node(split)?.kind() else {
+            return None;
+        };
+        if own_ix != at || children.len() != slots.len() {
+            return None;
+        }
+        let mins: Vec<f32> = children
+            .iter()
+            .map(|child| node_least(child, axis, least))
+            .collect();
+        Some((split, resize_split_slots(&slots, &mins, at, wanted)?))
+    });
+    if let Some((split, sizes)) = edit {
+        area.set_split_sizes(split, sizes.into_iter().map(px).collect(), window, cx);
+    }
+}
+
+fn tab_when_too_tight(
+    area: &mut DockArea,
+    panel: PanelId,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let container = placement_container_size(area, DockPlacement::Center);
+    let nearest = area.layout(DockPlacement::Center).and_then(|tree| {
+        let root = tree.root();
+        let fits = [Axis::Horizontal, Axis::Vertical]
+            .into_iter()
+            .all(|axis| node_least(root, axis, least) <= f32::from(container.along(axis)));
+        if fits {
+            return None;
+        }
+        let own = tree.find_panel_node(panel)?;
+        let mut places = Vec::new();
+        group_places(root, Bounds::new(Point::default(), container), &mut places);
+        let own_place = places.iter().find(|(id, _)| *id == own)?.1;
+        places.retain(|(id, _)| *id != own);
+        let rects: Vec<_> = places.iter().map(|(_, rect)| *rect).collect();
+        let first = *groups_by_nearness(own_place, &rects).first()?;
+        Some(places[first].0)
+    });
+    if let Some(node) = nearest {
+        area.move_panel(
+            panel,
+            InsertTarget::Tabs {
+                node,
+                ix: None,
+                activate: true,
+            },
+            window,
+            cx,
+        );
+    }
+}
+
+fn group_places(node: &PaneNode, bounds: Bounds<Pixels>, out: &mut Vec<(NodeId, ScreenRect)>) {
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        out.push((node.id(), ScreenRect::from_gpui(bounds)));
+        return;
+    };
+    let mut origin = bounds.origin;
+    let resolved = resolve_split_sizes(sizes, f32::from(bounds.size.along(axis)));
+    for (child, extent) in children.iter().zip(resolved) {
+        let mut child_size = bounds.size;
+        match axis {
+            Axis::Horizontal => child_size.width = px(extent),
+            Axis::Vertical => child_size.height = px(extent),
+        }
+        group_places(child, Bounds::new(origin, child_size), out);
+        let step = px(extent + SPLIT_HANDLE_WIDTH);
+        match axis {
+            Axis::Horizontal => origin.x += step,
+            Axis::Vertical => origin.y += step,
+        }
+    }
 }
 
 pub(crate) fn hide_panel(
@@ -1731,6 +1926,10 @@ mod tests {
         assert_eq!(
             resize_split_slots(&[300.0, 200.0], &[150.0, 200.0], 0, 500.0),
             None
+        );
+        assert_eq!(
+            resize_split_slots(&[468.0, 307.0, 0.0], &[397.0, 104.0, 104.0], 2, 160.0),
+            Some(vec![468.0, 147.0, 160.0])
         );
         assert_eq!(
             resolve_split_sizes(&[Some(px(200.0)), None], 501.0),
