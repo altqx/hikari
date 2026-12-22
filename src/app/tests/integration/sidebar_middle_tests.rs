@@ -103,7 +103,7 @@ fn shipped_middle_keeps_its_audio_and_editor_controls(cx: &mut TestAppContext) {
         assert_eq!(sidebars.left.open, ai_shown, "{label}: AI side bar state");
         assert!(sidebars.right.open, "{label}: tools side bar starts open");
         if hide_both {
-            sidebars.toggle(SideBarEdge::Right, width as f32);
+            sidebars.toggle(SideBarEdge::Right, true);
             assert!(!sidebars.right.open, "{label}: tools side bar hidden");
         }
 

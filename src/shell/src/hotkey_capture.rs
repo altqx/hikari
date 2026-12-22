@@ -16,7 +16,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::key_router::RECORDS_KEYS_CONTEXT;
 use crate::keymap::{
     HotkeyCapture, HotkeyWindow, capture_hotkey, capture_refusal_text, display_shortcut,
-    hotkey_label, hotkey_name, hotkey_symbol,
+    hotkey_label, hotkey_name, hotkey_symbol, pressed_keystroke,
 };
 use crate::overlays::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, open_dialog_window,
@@ -435,8 +435,9 @@ impl HotkeyCapturePopup {
         self.on_answer = None;
         self.conflict = None;
 
+        let pressed = pressed_keystroke(ks, cx);
         if let Some(validator) = self.custom_validator.as_ref()
-            && let Some(message) = validator(ks, self.selected_window, self.command_id)
+            && let Some(message) = validator(&pressed, self.selected_window, self.command_id)
         {
             self.refusal = message;
             self.keys.clear();
@@ -444,7 +445,7 @@ impl HotkeyCapturePopup {
             return true;
         }
 
-        match capture_hotkey(ks, self.selected_window, self.command_id) {
+        match capture_hotkey(&pressed, self.selected_window, self.command_id) {
             HotkeyCapture::Ignored => true,
             HotkeyCapture::Refused(refusal) => {
                 self.refusal =

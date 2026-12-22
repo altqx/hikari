@@ -3,8 +3,9 @@ use std::sync::Arc;
 use gpui::{DevicePixels, px, size};
 use gpui_component::ThemeMode;
 use hikari_theme::{
-    BuiltinTheme, IconBridge, IconColours, ThemePicks, builtin_resolved, device_icon_size,
-    device_pixel_size, to_gpui_component_colors, to_gpui_component_mode, to_semantic_tokens,
+    BuiltinTheme, IconBridge, IconColours, IconManifest, ThemePicks, builtin_resolved,
+    bundled_icon_svg, device_icon_size, device_pixel_size, to_gpui_component_colors,
+    to_gpui_component_mode, to_semantic_tokens,
 };
 
 #[test]
@@ -201,4 +202,41 @@ fn dpr_sizing_and_icon_bridge_cache_tint_and_mirror() {
         .expect("a survived eviction of b");
     assert!(Arc::ptr_eq(&a, &a_still_cached));
     assert_eq!(small.stats().hits, 2);
+}
+
+#[test]
+fn large_icons_use_their_32_px_drawing_at_any_display_scale() {
+    let manifest = IconManifest::global();
+    let large: Vec<&String> = manifest
+        .roles()
+        .iter()
+        .filter(|role| manifest.drawing(role, 24.0) != role.as_str())
+        .collect();
+    assert_eq!(large.len(), 22);
+    for role in large {
+        let svg = bundled_icon_svg(manifest.drawing(role, 24.0)).expect(role);
+        let svg = std::str::from_utf8(svg).unwrap();
+        assert!(svg.contains("viewBox=\"0 0 32 32\""), "{role}");
+        assert_eq!(manifest.drawing(role, 23.0), role);
+    }
+    assert_eq!(manifest.drawing("undo", 32.0), "undo");
+
+    let bridge = IconBridge::with_default_budget();
+    let theme = builtin_resolved(BuiltinTheme::Dark, &ThemePicks::default());
+    let render = |side: f32, scale: f32| {
+        bridge
+            .render_image(
+                "styles",
+                side,
+                side,
+                scale,
+                theme.roles.text(),
+                theme.roles.accent(),
+                false,
+            )
+            .unwrap()
+    };
+    let (small_at_200, large_at_100) = (render(16.0, 2.0), render(32.0, 1.0));
+    assert_eq!(small_at_200.size(0), large_at_100.size(0));
+    assert_ne!(small_at_200.as_bytes(0), large_at_100.as_bytes(0));
 }
