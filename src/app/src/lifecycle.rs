@@ -102,10 +102,11 @@ fn start_watchdog(record: PathBuf, version: String, cx: &mut App) -> Option<Arc<
     let tick = Duration::from_millis((config.tick_ms / 2).max(25) as u64);
     let recovered = crash_window::freeze_sink(cx);
     let watchdog = Arc::new(HangWatchdog::start(config, recovered));
-    let beating = Arc::clone(&watchdog);
+    let beating = Arc::downgrade(&watchdog);
     cx.spawn(async move |cx: &mut AsyncApp| {
-        loop {
-            beating.beat();
+        while let Some(watchdog) = beating.upgrade() {
+            watchdog.beat();
+            drop(watchdog);
             cx.background_executor().timer(tick).await;
         }
     })
@@ -246,6 +247,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         updates_ui::register_bar_commands(cx);
         star_prompt::install(cx);
         cx.on_app_quit(|cx| {
+            prepare_to_install(cx);
             let exit = updates(cx).map(|u| Exit {
                 update_restarts: u.read(cx).installer.restart_requested,
                 action: u.read(cx).install_at_exit(),
@@ -310,6 +312,12 @@ pub(crate) fn first_frame(cx: &mut App) {
         ui.read(cx).start_up(health);
     }
     crash_window::started(cx);
+}
+
+/// Installing blocks the main thread, and may start HikariSub again before this process ends.
+fn prepare_to_install(cx: &mut App) {
+    drop(cx.global_mut::<Lifecycle>().watchdog.take());
+    crate::launch_handover::give_up_running_instance(cx);
 }
 
 /// Runs the installer's hand-off after the event loop: deb/rpm relaunch or a restarted AppImage.

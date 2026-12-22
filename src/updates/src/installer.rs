@@ -189,7 +189,7 @@ impl Default for UpdateEnvironment {
             helper: "/opt/hikarisub/libexec/hikarisub-update-helper".to_owned(),
             relaunch: "/usr/bin/hikarisub".to_owned(),
             aur_helper: String::new(),
-            health_timeout_ms: 15_000,
+            health_timeout_ms: 60_000,
             windows: cfg!(windows),
             reveal: None,
             open_url: None,
@@ -519,6 +519,23 @@ fn group_alive(group: u32) -> bool {
         }
     }
     !listed
+}
+
+#[cfg(unix)]
+fn start_image(image: &Path, arguments: &[String]) -> std::io::Result<Child> {
+    let mut command = Command::new("setsid");
+    command.arg(image).args(arguments);
+    for var in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+        command.env_remove(var);
+    }
+    if let Some(home) = std::env::home_dir() {
+        command.current_dir(home);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 #[cfg(unix)]
@@ -1243,16 +1260,7 @@ impl UpdateInstaller {
         ];
         child_args.extend(arguments.iter().cloned());
 
-        let mut cmd = Command::new("setsid");
-        cmd.arg(image).args(&child_args);
-        for var in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
-            cmd.env_remove(var);
-        }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        if let Ok(mut child) = cmd.spawn() {
+        if let Ok(mut child) = start_image(image, &child_args) {
             let pid = child.id();
             let deadline = Instant::now() + Duration::from_millis(self.env.health_timeout_ms);
             while Instant::now() < deadline {
@@ -1278,12 +1286,7 @@ impl UpdateInstaller {
                 version: version.clone(),
             },
         );
-        let _ = Command::new(image)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let _ = start_image(image, arguments);
         true
     }
 
