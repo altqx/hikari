@@ -19,9 +19,9 @@ use hikari_settings::{
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsEntity,
-    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
-    SettingsTab,
+    LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
+    SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry,
+    SettingsPageState, SettingsTab,
 };
 use serde_json::json;
 
@@ -107,6 +107,7 @@ pub struct SettingsPanelView {
     pub(crate) input_subscriptions: Vec<Subscription>,
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
     pub(crate) output_devices: crate::output_devices::OutputDevices,
+    pub(crate) messages: Entity<MessageHost>,
     pub(crate) content_scroll: ScrollHandle,
     pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
@@ -140,7 +141,7 @@ impl SettingsPanelView {
             focus_setting: None,
         });
 
-        let mut subscriptions = Vec::new();
+        let mut subscriptions = vec![Self::follow_output_devices(cx)];
         subscriptions.push(
             cx.subscribe(&settings, |this, _, _event: &SettingsChanged, cx| {
                 if !this.search_query.is_empty() {
@@ -175,6 +176,7 @@ impl SettingsPanelView {
             "general".to_owned()
         };
 
+        let messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let mut expanded_pages = BTreeSet::new();
         expanded_pages.insert(initial_page.clone());
 
@@ -192,6 +194,7 @@ impl SettingsPanelView {
             input_subscriptions: Vec::new(),
             style_choices: None,
             output_devices: crate::output_devices::OutputDevices::default(),
+            messages,
             content_scroll: ScrollHandle::new(),
             project_keys: None,
             search_query: String::new(),
@@ -213,7 +216,6 @@ impl SettingsPanelView {
             }
         }
         view.sync_project_scope(cx);
-        Self::follow_output_devices(cx);
         view
     }
 
@@ -759,6 +761,7 @@ impl Render for SettingsPanelView {
             .size_full()
             .child(self.render_qt_sidebar(window, cx))
             .child(self.render_qt_content(window, cx))
+            .child(self.question_box(cx))
     }
 }
 
@@ -801,6 +804,7 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
     crate::file_notices::report_settings_files(cx);
+    crate::output_devices::watch_output_devices(cx);
 
     if cx.has_global::<AppLinkRouter>() {
         cx.update_global::<AppLinkRouter, _>(|router, _| {

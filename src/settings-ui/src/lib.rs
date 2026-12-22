@@ -10,6 +10,7 @@ pub mod panel;
 mod project_ai_keys;
 mod project_pages;
 mod qt_page;
+mod questions;
 mod renderers;
 mod section_views;
 pub mod shortcuts;

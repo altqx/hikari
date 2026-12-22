@@ -130,7 +130,7 @@ impl DialogContent for SettingsDialogView {
             Button::new("settings-reset-all", reset_all)
                 .icon("restore-default")
                 .tooltip(reset_tip)
-                .on_click(move |_, window, cx| confirm_reset_all(panel.clone(), window, cx))
+                .on_click(move |_, _, cx| panel.update(cx, SettingsPanelView::ask_reset_all))
                 .into_any_element(),
         ]
     }
@@ -154,30 +154,6 @@ impl DialogContent for SettingsDialogView {
 struct OpenSettingsDialog(WeakEntity<SettingsDialogView>);
 
 impl Global for OpenSettingsDialog {}
-
-fn confirm_reset_all(panel: Entity<SettingsPanelView>, window: &mut Window, cx: &mut App) {
-    let i18n = cx.global::<I18nHandle>().0.read(cx);
-    let title = i18n.get("options-reset-all-settings-7aabd440").into_owned();
-    let text = i18n.get("options-reset-all-settings-to-their").into_owned();
-    let detail = i18n
-        .get("options-shortcuts-and-the-appearance-stay")
-        .into_owned();
-    let reset = i18n.get("options-reset-all-b4e682e5").into_owned();
-    let cancel = i18n.get("options-cancel").into_owned();
-    let answer = window.prompt(
-        gpui::PromptLevel::Warning,
-        &format!("{title}\n\n{text}"),
-        Some(&detail),
-        &[reset.as_str(), cancel.as_str()],
-        cx,
-    );
-    cx.spawn(async move |cx| {
-        if answer.await == Ok(0) {
-            panel.update(cx, |panel, cx| panel.reset_all(cx));
-        }
-    })
-    .detach();
-}
 
 type PanelStep = Rc<dyn Fn(&mut SettingsPanelView, &mut Context<SettingsPanelView>)>;
 
