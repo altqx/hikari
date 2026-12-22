@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
-use hikari_theme::{TypeRole, UiFont};
+use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
 use crate::controls::{
@@ -196,7 +196,7 @@ pub fn open_clash_review(
         apply_focus: cx.focus_handle().tab_stop(true),
         scroll: ScrollHandle::new(),
     });
-    let (enter, accept, reject) = (view.downgrade(), view.downgrade(), view.downgrade());
+    let (enter, accept, reject) = (view.downgrade(), view.clone(), view.clone());
     let mut dialog = DialogWindowSpec::new(spec.dialog_id, spec.title);
     dialog.modality = Modality::Window;
     dialog.resizable = true;
@@ -205,14 +205,10 @@ pub fn open_clash_review(
         enter.update(cx, |view, cx| view.apply(cx)).ok();
     }));
     dialog.on_accept = Some(Rc::new(move |window, cx| {
-        if let Some(view) = accept.upgrade() {
-            answer(&view, true, window, cx);
-        }
+        answer(&accept, true, window, cx);
     }));
     dialog.on_reject = Some(Rc::new(move |window, cx| {
-        if let Some(view) = reject.upgrade() {
-            answer(&view, false, window, cx);
-        }
+        answer(&reject, false, window, cx);
     }));
     let handle = open_dialog_window(window, cx, view.clone(), dialog);
     let opened = handle.is_some();
@@ -474,7 +470,6 @@ impl Render for ClashReview {
         let rows: Vec<_> = (0..self.rows.len())
             .map(|index| self.row(index, &c, cx).into_any_element())
             .collect();
-        let title = TypeRole::new(14.0, FontWeight::SEMIBOLD);
         div()
             .flex()
             .flex_col()
@@ -486,8 +481,7 @@ impl Render for ClashReview {
             .child(
                 div()
                     .mt(px(6.0))
-                    .text_size(UiFont::current(cx).role_size(title))
-                    .font_weight(title.weight)
+                    .type_role(TypeRole::DIALOG_TITLE, cx)
                     .text_align_for(dir)
                     .child(self.text.clone()),
             )
@@ -547,5 +541,57 @@ impl Render for ClashReview {
                             }),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::DialogHost;
+    use crate::theme_bridge::ensure_theme_initialized;
+
+    #[gpui::test]
+    fn the_answer_reaches_the_caller_after_the_window_closed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ensure_theme_initialized(cx);
+            gpui_component::init(cx);
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let host_i18n = i18n.clone();
+        let (host, cx) = cx.add_window_view(|_, _| DialogHost::new(host_i18n));
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        for button in [Some("apply"), None] {
+            let (i18n, answers) = (i18n.clone(), answers.clone());
+            cx.update(|window, cx| {
+                let row = ClashRow {
+                    name: "Glow".into(),
+                    suggestion: "Glow (2)".into(),
+                    ..ClashRow::default()
+                };
+                let mut spec = ClashReviewSpec::new("clashes", "Copy", "Taken", vec![row]);
+                spec.action = ClashAction::Rename;
+                assert!(open_clash_review(
+                    spec,
+                    i18n,
+                    window,
+                    cx,
+                    move |answer, _, _| {
+                        answers.borrow_mut().push(answer);
+                    }
+                ));
+            });
+            cx.run_until_parked();
+            host.update(cx, |host, cx| host.choose(button, cx));
+            cx.run_until_parked();
+        }
+        let answers = answers.borrow();
+        let renamed = answers[0].as_ref().unwrap();
+        assert_eq!(renamed[0].action, ClashAction::Rename);
+        assert_eq!(renamed[0].new_name, "Glow (2)");
+        assert_eq!(answers[1], None);
     }
 }
