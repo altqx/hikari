@@ -292,11 +292,18 @@ impl FontFamilyBoxView {
 
     fn arrow(&self, c: &ControlColours, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let hover = rgba(c.hover);
+        let name = cx
+            .try_global::<I18nHandle>()
+            .map(|i18n| i18n.0.read(cx).get("fonts-show-fonts").into_owned())
+            .unwrap_or_default();
         let icon = IconBridge::try_global(cx).and_then(|bridge| {
             bridge.icon_element("chevron-down", px(12.0), c.muted, c.muted, false, window)
         });
         div()
             .id("font-family-box-arrow")
+            .role(accesskit::Role::Button)
+            .aria_label(name)
+            .aria_expanded(self.state.popup_open)
             .size(px(CONTROL_HEIGHT - 2.0))
             .flex()
             .items_center()
@@ -304,13 +311,20 @@ impl FontFamilyBoxView {
             .rounded(px(4.0))
             .when(self.state.popup_open, |el| el.bg(rgba(c.pressed)))
             .when(!self.disabled, |el| {
-                el.hover(move |s| s.bg(hover)).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.toggle(window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
+                el.hover(move |s| s.bg(hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.toggle(window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_a11y_action(accesskit::Action::Click, {
+                        let this = cx.entity().downgrade();
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| this.toggle(window, cx));
+                        }
+                    })
             })
             .children(icon)
     }

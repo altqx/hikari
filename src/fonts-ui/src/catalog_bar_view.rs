@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, accesskit, canvas, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -384,6 +385,10 @@ impl Render for FontCatalogBarView {
         };
         let face = field_frame(look, &c)
             .id("font-catalog-choice")
+            .role(accesskit::Role::ComboBox)
+            .aria_label(tr(cx, "fonts-font-catalogues"))
+            .aria_value(display.clone())
+            .aria_expanded(open)
             .w_full()
             .bg(rgba(c.raised))
             .pl(px(8.0))
@@ -421,17 +426,15 @@ impl Render for FontCatalogBarView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Choice, cx)));
         let choice_popup = open.then(|| self.choice_popup(cx)).flatten();
         let add_menu = (self.popup == Some(BarPopup::Add)).then(|| self.add_menu(window, cx));
-        let add = ToolButton::new(
-            "font-catalog-add",
-            "add",
-            tr(cx, "fonts-adds-fonts-to-an-existing"),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Add, cx)));
+        let add = ToolButton::new("font-catalog-add", "add", tr(cx, "fonts-add"))
+            .tip(tr(cx, "fonts-adds-fonts-to-an-existing"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Add, cx)));
         let manage = ToolButton::new(
             "font-catalog-manage",
             "font-catalogs",
-            tr(cx, "fonts-manages-font-catalogues"),
+            tr(cx, "fonts-manage"),
         )
+        .tip(tr(cx, "fonts-manages-font-catalogues"))
         .on_click(cx.listener(|this, _, _, cx| {
             let family = this.fonts.read(cx).font_name().to_owned();
             crate::catalog_window_view::open_font_catalogs(Some(family), cx);

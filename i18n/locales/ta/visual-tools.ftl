@@ -744,11 +744,6 @@ visual-tools-delete-point = புள்ளியை நீக்கு
 
 visual-tools-a-double-m-was-blocked = VSFilter பிழையால் இரட்டை “m” தடுக்கப்பட்டது
 
-visual-tools-list-of-ass-drawings-with =
-    திருத்தும் விருப்பத்துடன் ASS வரைபடங்களின் பட்டியல்.
-    பட்டியலிலிருந்து வரைபடத்தைத் தேர்ந்தெடுத்த பிறகு, வரைபடம் தொடங்க வேண்டிய இடத்தில்
-    கர்சரை வைத்து, இடது சுட்டி பொத்தானை அழுத்திப் பிடித்தபடி இழுக்கவும்.
-
 visual-tools-list-of-tags-the-visual = காட்சிக் கருவி திருத்தக்கூடிய குறிச்சொற்களின் பட்டியல்
 
 visual-tools-tag-change-options-set-inserts =
@@ -898,10 +893,6 @@ visual-tools-line-is-not-visible-on =
     வீடியோவில் வரி தெரியவில்லை
     அல்லது அதன் கால அளவு சுழியம்
 
-visual-tools-lock-outer-quad-off-the =
-    வெளி நாற்கரத்தைப் பூட்டு
-    முடக்கம்: உள் நாற்கரம் தளத்திற்குள் மறுஅளவிடப்படும். இயக்கத்தில்: வெளி நாற்கரம் மறுஅளவிடப்படும், உள் நாற்கரம் தொலைவுத் தோற்றத்தை அமைக்கும்
-
 visual-tools-middle-left = இடது-மையம்
 
 visual-tools-middle-right = வலது-மையம்
@@ -976,10 +967,6 @@ visual-tools-set-scale-by-rectangle-after =
 visual-tools-shear = சரிவு
 
 visual-tools-show-grid = கட்டத்தைக் காட்டு
-
-visual-tools-show-surrounding-plane-a-rectangle =
-    சுற்றியுள்ள தளத்தைக் காட்டு
-    உரையின் தளத்தின் ஒரு செவ்வகம்: காட்சியில் உள்ள ஒன்றுடன் அதைப் பொருத்தி, பின் உரையை அதனுள் வைக்கவும்
 
 visual-tools-top-centre = மையம்-மேல்
 

@@ -751,11 +751,6 @@ visual-tools-delete-point = Usuń punkt
 
 visual-tools-a-double-m-was-blocked = Podwójne “m” zostało zablokowane z powodu błędu w VSFilter
 
-visual-tools-list-of-ass-drawings-with =
-    Lista rysunków ASS z możliwością edycji.
-    Po wybraniu rysunku z listy ustaw kursor tam,
-    gdzie rysunek ma się zaczynać, przytrzymaj lewy przycisk myszy i przeciągnij.
-
 visual-tools-list-of-tags-the-visual = Lista tagów, które może edytować narzędzie wizualne
 
 visual-tools-tag-change-options-set-inserts =
@@ -905,10 +900,6 @@ visual-tools-line-is-not-visible-on =
     Linijka nie jest widoczna na wideo
     albo ma zerowy czas trwania
 
-visual-tools-lock-outer-quad-off-the =
-    Zablokuj zewnętrzny czworokąt
-    Wyłączone: rozmiar wewnętrznego czworokąta zmienia się w obrębie płaszczyzny. Włączone: zmienia się rozmiar zewnętrznego, a wewnętrzny wyznacza perspektywę
-
 visual-tools-middle-left = Lewo-środek
 
 visual-tools-middle-right = Prawo-środek
@@ -983,10 +974,6 @@ visual-tools-set-scale-by-rectangle-after =
 visual-tools-shear = Pochylenie
 
 visual-tools-show-grid = Pokaż siatkę
-
-visual-tools-show-surrounding-plane-a-rectangle =
-    Pokaż otaczającą płaszczyznę
-    Prostokąt płaszczyzny tekstu: dopasuj go do prostokąta w kadrze, a potem umieść w nim tekst
 
 visual-tools-top-centre = Środek-góra
 

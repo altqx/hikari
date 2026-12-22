@@ -777,11 +777,6 @@ visual-tools-delete-point = Delete point
 
 visual-tools-a-double-m-was-blocked = A double “m” was blocked because of a VSFilter bug
 
-visual-tools-list-of-ass-drawings-with =
-    List of ASS drawings with an edit option.
-    After choosing a drawing from the list, put the cursor
-    where the drawing should start, then hold the left mouse button and drag.
-
 visual-tools-list-of-tags-the-visual = List of tags the visual tool can edit
 
 visual-tools-tag-change-options-set-inserts =
@@ -931,10 +926,6 @@ visual-tools-line-is-not-visible-on =
     Line is not visible on video
     or has zero duration
 
-visual-tools-lock-outer-quad-off-the =
-    Lock outer quad
-    Off: the inner quad is resized within the plane. On: the outer quad is, and the inner one sets the perspective
-
 visual-tools-middle-left = Middle-left
 
 visual-tools-middle-right = Middle-right
@@ -1009,10 +1000,6 @@ visual-tools-set-scale-by-rectangle-after =
 visual-tools-shear = Shear
 
 visual-tools-show-grid = Show grid
-
-visual-tools-show-surrounding-plane-a-rectangle =
-    Show surrounding plane
-    A rectangle of the text’s plane: match it to one in the shot, then place the text inside it
 
 visual-tools-top-centre = Top-centre
 

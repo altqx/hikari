@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*,
-    px, size,
+    Pixels, Point, Render, SharedString, Stateful, Subscription, Window, accesskit, canvas, div,
+    prelude::*, px, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::DocumentId;
@@ -1522,7 +1522,13 @@ impl ExplorerPanelView {
                 )
             });
         let body = match editing {
-            Some(edit) => inline_field(edit, roles, cx).into_any_element(),
+            Some(edit) => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", row.name.clone());
+                let i18n = self.controller.i18n();
+                let name = i18n.format("explorer-new-name-for", &args);
+                inline_field(edit, name.into(), roles).into_any_element()
+            }
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -1645,13 +1651,20 @@ impl ExplorerPanelView {
     }
 }
 
-fn inline_field(edit: &ExplorerInlineEdit, roles: Roles, cx: &App) -> impl IntoElement + use<> {
-    let _ = cx;
+fn inline_field(
+    edit: &ExplorerInlineEdit,
+    name: SharedString,
+    roles: Roles,
+) -> impl IntoElement + use<> {
     let (before, rest) = edit
         .text
         .split_at(edit.selection.start.min(edit.text.len()));
     let (selected, after) = rest.split_at(edit.selection.len().min(rest.len()));
     div()
+        .id("explorer-name-field")
+        .role(accesskit::Role::TextInput)
+        .aria_label(name)
+        .aria_value(edit.text.clone())
         .flex_1()
         .min_w_0()
         .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
@@ -1789,7 +1802,11 @@ impl Render for ExplorerPanelView {
                     .items_center()
                     .gap(px(6.0))
                     .child(qt_icon("file-subtitles", 16.0, true, window, cx))
-                    .child(inline_field(edit, roles, cx)),
+                    .child(inline_field(
+                        edit,
+                        self.tr("explorer-new-subtitle-file-name"),
+                        roles,
+                    )),
             );
         }
         if let Some(problem) = self.controller.problem() {

@@ -717,6 +717,11 @@ impl CloseReview {
             ],
             usize::from(!choice.save),
         )
+        .aria_label(tr_args(
+            cx,
+            "documents-save-f3589bd0",
+            &[("arg1", choice.doc.title.clone())],
+        ))
         .on_activate(move |segment, _, cx| {
             if let Some(this) = weak.upgrade() {
                 this.update(cx, |this, cx| {

@@ -937,6 +937,7 @@ impl AutosavesWindow {
         );
         let w = weak.clone();
         let open_button = Button::new(("autosave-open", index), tr(cx, "session-open-copy"))
+            .aria_description(tr(cx, "session-opens-it-as-a-new"))
             .on_click(move |_, _, cx| {
                 let _ = w.update(cx, |this, cx| this.open_copy(&open, cx));
             });

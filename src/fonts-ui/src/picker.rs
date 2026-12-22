@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
+    Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -1229,6 +1229,7 @@ impl Render for FontPickerView {
         ))
         .child(body_input(&self.search));
 
+        let catalogue_name = tr_arg(cx, "fonts-font-catalogue", &chosen_label);
         let catalogue_chip =
             chip(
                 "font-picker-catalogue",
@@ -1238,10 +1239,17 @@ impl Render for FontPickerView {
                 window,
                 cx,
             )
+            .role(accesskit::Role::Button)
+            .aria_label(catalogue_name)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_popup(PickerPopup::Catalogue, window, cx)
             }));
         let characters_on = !filter.is_empty();
+        let characters_name = if characters_on {
+            tr_arg(cx, "fonts-only-fonts-that-have", &filter)
+        } else {
+            crate::collector_view::tr(cx, "fonts-characters-filter")
+        };
         let characters_chip =
             chip(
                 "font-picker-characters-chip",
@@ -1255,13 +1263,19 @@ impl Render for FontPickerView {
                 window,
                 cx,
             )
+            .role(accesskit::Role::Button)
+            .aria_label(characters_name)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_popup(PickerPopup::Characters, window, cx)
             }));
         let add_tip = tr_arg(cx, "fonts-add-to-a-catalogue-3b803e36", &family);
-        let add_button = ToolButton::new("font-picker-add", "add", add_tip).on_click(
-            cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
-        );
+        let add_name = crate::collector_view::tr(cx, "fonts-add-to-a-catalogue-87535488");
+        let add_button = ToolButton::new("font-picker-add", "add", add_name)
+            .tip(add_tip)
+            .disabled(family.is_empty())
+            .on_click(
+                cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
+            );
 
         let popup = self.popup;
         let catalogue_menu =

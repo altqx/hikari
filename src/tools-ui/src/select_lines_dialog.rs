@@ -730,6 +730,7 @@ impl Render for SelectLinesDialogView {
             ],
             if self.opts.with { 0 } else { 1 },
         )
+        .aria_label(t("select-lines-lines-with-or-without-the", cx))
         .on_activate({
             let weak = weak.clone();
             move |i, _, cx| {
@@ -812,6 +813,7 @@ impl Render for SelectLinesDialogView {
                     ],
                     match_index,
                 )
+                .aria_label(t("select-lines-match", cx))
                 .disabled(overlaps)
                 .on_activate({
                     let weak = weak.clone();

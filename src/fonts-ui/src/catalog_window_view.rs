@@ -1195,8 +1195,9 @@ impl FontCatalogWindowView {
                 ToolButton::new(
                     "font-catalog-refresh",
                     "refresh",
-                    tr(cx, "fonts-refresh-fonts-reads-the-installed"),
+                    tr(cx, "fonts-refresh-fonts"),
                 )
+                .tip(tr(cx, "fonts-refresh-fonts-reads-the-installed"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let font = this.current_font(cx);
                     let catalogs = this.state.read(cx).catalogs().clone();

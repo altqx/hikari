@@ -1,7 +1,7 @@
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, accesskit,
+    div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
@@ -257,8 +257,22 @@ impl HistoryPanelView {
         let name = SharedString::from(String::from_utf8_lossy(&step.name).into_owned());
         let touched = self.touched_label(step, cx).map(SharedString::from);
 
+        let mut spoken = match &touched {
+            Some(touched) => format!("{name}, {touched}"),
+            None => name.to_string(),
+        };
+        if current {
+            let mut args = FluentArgs::new();
+            args.set("arg1", spoken);
+            let runtime = self.i18n.read(cx).runtime();
+            spoken = runtime.format("main-window-current-d91717a9", &args);
+        }
+
         let mut row = div()
             .id(("history-step", index))
+            .role(accesskit::Role::ListItem)
+            .aria_label(spoken)
+            .aria_selected(highlighted)
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -400,6 +414,8 @@ impl Render for HistoryPanelView {
                     .child(
                         div()
                             .id("hikari-history-list")
+                            .role(accesskit::Role::List)
+                            .aria_label(Self::title(self, cx))
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)

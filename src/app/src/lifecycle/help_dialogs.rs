@@ -6,12 +6,12 @@ use gpui::{
     ImageFormat, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle,
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
-use hikari_shell::controls::{ControlColours, rgba};
+use hikari_shell::controls::{ControlColours, ToolButton, rgba};
 use hikari_shell::{DialogContent, DialogWindowSpec};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, accept, body_text, default_button, field_box, icon, link_button, open_hosted,
-    palette, scroll_list, section_label, tr, tr_args,
+    BODY_TEXT_PX, accept, body_text, default_button, field_box, link_button, open_hosted, palette,
+    scroll_list, section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -53,19 +53,16 @@ impl Render for AboutDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let version = self.version_label.clone();
-        let copy_icon = icon("edit-copy", 14.0, p.raw_text, p.raw_accent, window, cx);
-        let mut copy = div()
-            .id("aboutCopyVersion")
-            .p(px(4.0))
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.hover))
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(version.to_string()));
-            });
-        if let Some(copy_icon) = copy_icon {
-            copy = copy.child(copy_icon);
-        }
+        let copy = ToolButton::new(
+            "aboutCopyVersion",
+            "edit-copy",
+            tr(cx, "main-window-copy-version"),
+        )
+        .icon_size(14.0)
+        .side(22.0)
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(version.to_string()));
+        });
         let header = div()
             .flex()
             .gap(px(16.0))
