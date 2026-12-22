@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
 };
-use hikari_shell::{ContextMenuEvent, ContextMenuHost};
+use hikari_shell::{ContextMenuEvent, ContextMenuHost, adopt_window};
 use hikari_theme::UiFontStyled as _;
 
 use super::*;
@@ -75,6 +75,8 @@ pub fn video_fullscreen_root(
 ) -> Entity<VideoFullscreenRoot> {
     let win_handle = window.window_handle();
     let win_id = win_handle.window_id();
+    let main_window = panel.read(cx).main_window.map(|main| main.window_id());
+    adopt_window(window, main_window, cx);
     let (focus_handle, i18n, still_fullscreen, prior_window) = panel.update(cx, |p, _| {
         let active = p.is_fullscreen();
         let prior = if active {
@@ -525,7 +527,10 @@ mod tests {
 
     use gpui::{Keystroke, TestAppContext};
     use hikari_settings::Defaults;
-    use hikari_shell::{I18nHandle, SettingsEntity, install_shell_globals};
+    use hikari_shell::{
+        I18nHandle, SettingsEntity, WorkspaceEntity, install_shell_globals, register_shell_window,
+        shell_window_of,
+    };
 
     use super::*;
 
@@ -537,9 +542,12 @@ mod tests {
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(SettingsHandle(settings));
             cx.set_global(I18nHandle(i18n.clone()));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
             i18n
         });
         let (view, vcx) = cx.add_window_view(|_window, cx| VideoPanelView::new(i18n, cx));
+        let shell_window = vcx.update(|win, cx| register_shell_window(win, cx));
 
         let opened_calls: Rc<RefCell<Vec<(i32, WindowId)>>> = Rc::default();
         let calls_for_hook = Rc::clone(&opened_calls);
@@ -605,6 +613,10 @@ mod tests {
             v.fullscreen_window().expect("fullscreen window handle")
         });
         assert_ne!(fs_handle.window_id(), main_id);
+        assert_eq!(
+            vcx.update(|_, cx| shell_window_of(fs_handle.window_id(), cx)),
+            Some(shell_window)
+        );
 
         vcx.executor()
             .advance_clock(Duration::from_millis(FULLSCREEN_BAR_IDLE_MS));
