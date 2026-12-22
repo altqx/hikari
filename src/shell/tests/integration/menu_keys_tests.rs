@@ -95,7 +95,11 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
         let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        cx.defer_in(window, |root: &mut Root, window, cx| {
+            if window.focused(cx).is_none() {
+                window.focus(&root.focus, cx);
+            }
+        });
         handles = Some((bar.clone(), menu.clone(), focus.clone()));
         Root {
             bar,
