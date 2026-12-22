@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_vcs::{GitEngine, GitLimits, VcsPort, VcsProblem, find_git_executable};
-#[cfg(unix)]
-use hikari_vcs::{TrustMode, clean_untrusted_env, guarded_untrusted_args};
+use hikari_vcs::{
+    GitEngine, GitLimits, TrustMode, VcsPort, VcsProblem, clean_untrusted_env, find_git_executable,
+    guarded_untrusted_args,
+};
 
 const OLD_ASS: &str = "[Script Info]\nTitle: old\n";
 const NEW_ASS: &str = "[Script Info]\nTitle: new\n";
@@ -37,7 +38,6 @@ impl TempWorkspace {
         self.repo().join("season1").join(name)
     }
 
-    #[cfg(unix)]
     fn marker(&self) -> PathBuf {
         self.root.join("ran")
     }
@@ -115,21 +115,23 @@ impl TempWorkspace {
         fs::set_permissions(path, perms).unwrap();
     }
 
-    #[cfg(unix)]
+    /// Git for Windows runs any file that starts with `#!`.
+    #[cfg(windows)]
+    fn make_executable(_: &Path) {}
+
     fn program(&self) -> String {
         let script = self.root.join("program.sh");
         if !script.exists() {
             let body = format!(
                 "#!/bin/sh\necho \"$0 $*\" >> '{}'\n",
-                self.marker().display()
+                in_config(&self.marker())
             );
             self.write(&script, body.as_bytes());
             Self::make_executable(&script);
         }
-        s(&script)
+        in_config(&script)
     }
 
-    #[cfg(unix)]
     fn add_config(&self, text: &str) {
         let path = self.repo().join(".git/config");
         let mut config = fs::read_to_string(&path).unwrap();
@@ -137,22 +139,20 @@ impl TempWorkspace {
         fs::write(path, config).unwrap();
     }
 
-    #[cfg(unix)]
     fn add_attributes(&self, text: &str) {
         self.write(&self.repo().join(".gitattributes"), text.as_bytes());
     }
 
     /// Takes `v1`'s subtitle out of the object store, as a partial clone leaves it.
-    #[cfg(unix)]
     fn lose_old_blob(&self) -> String {
         let oid = String::from_utf8(self.git_ok(&["rev-parse", "v1:season1/a.ass"])).unwrap();
         let oid = oid.trim().to_owned();
         let (folder, file) = oid.split_at(2);
-        fs::remove_file(self.repo().join(".git/objects").join(folder).join(file)).unwrap();
+        let object = self.repo().join(".git/objects").join(folder).join(file);
+        fs::rename(object, self.root.join("lost-object")).unwrap();
         oid
     }
 
-    #[cfg(unix)]
     fn give_head_pgp_signature(&self) {
         let mut body = self.git_ok(&["cat-file", "commit", "HEAD"]);
         if !body.ends_with(b"\n") {
@@ -191,6 +191,11 @@ impl Drop for TempWorkspace {
 
 fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// Git config and shell scripts read a backslash as an escape.
+fn in_config(p: &Path) -> String {
+    s(p).replace('\\', "/")
 }
 
 #[test]
@@ -356,10 +361,8 @@ fn without_git_it_says_to_install_it() {
 }
 
 /// Sets a repository up and returns the plain Git command that runs its program.
-#[cfg(unix)]
 type Trap = fn(&TempWorkspace) -> &'static [&'static str];
 
-#[cfg(unix)]
 const TRAPS: &[(&str, Trap)] = &[
     ("clean filter", |ws| {
         ws.add_config(&format!("[filter \"x\"]\n\tclean = {}\n", ws.program()));
@@ -400,7 +403,7 @@ const TRAPS: &[(&str, Trap)] = &[
         ws.write(&source.join("m.ass"), OLD_ASS.as_bytes());
         ws.git_raw(&source, &["add", "."]);
         ws.git_raw(&source, &["commit", "-q", "-m", "Module"]);
-        let source = s(&source);
+        let source = in_config(&source);
         ws.git_ok(&[
             "-c",
             "protocol.file.allow=always",
@@ -430,7 +433,7 @@ const TRAPS: &[(&str, Trap)] = &[
         for hook in ["pre-commit", "post-index-change", "reference-transaction"] {
             fs::copy(ws.program(), hooks.join(hook)).unwrap();
         }
-        ws.add_config(&format!("[core]\n\thooksPath = {}\n", hooks.display()));
+        ws.add_config(&format!("[core]\n\thooksPath = {}\n", in_config(&hooks)));
         &["commit", "-q", "--allow-empty", "-m", "Again"]
     }),
     ("textconv", |ws| {
@@ -475,7 +478,6 @@ const TRAPS: &[(&str, Trap)] = &[
     }),
 ];
 
-#[cfg(unix)]
 #[test]
 fn an_untrusted_read_runs_no_program_the_repository_names() {
     for (name, trap) in TRAPS {
@@ -511,7 +513,6 @@ fn an_untrusted_read_runs_no_program_the_repository_names() {
 }
 
 /// `GIT_NO_LAZY_FETCH` hides this on a new Git; supported older ones don't know it.
-#[cfg(unix)]
 #[test]
 fn a_git_without_no_lazy_fetch_still_uses_no_transport() {
     let (ws, _) = TempWorkspace::setup_fixture("old-lazy");
@@ -529,7 +530,6 @@ fn a_git_without_no_lazy_fetch_still_uses_no_transport() {
     assert!(!ws.marker().exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_trusted_folder_uses_its_filters() {
     let (ws, mut engine) = TempWorkspace::setup_fixture("trusted-filter");

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
+use gpui::{Axis, Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
 use gpui_component::dock::{DockAreaState, DockPlacement, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
 
@@ -226,6 +226,53 @@ pub struct FloatingPanelState {
     pub state: serde_json::Value,
 }
 
+/// Persisted state for one floating OS window and its embedded dock layout.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FloatingWindowState {
+    pub dock: DockAreaState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<SavedWindowBounds>,
+    #[serde(default = "default_true")]
+    pub open: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panels: Vec<FloatingPanelState>,
+}
+
+impl FloatingWindowState {
+    /// Wraps a legacy single-panel [`FloatingPanelState`] as a one-panel floating window.
+    pub fn from_legacy_panel(panel: FloatingPanelState) -> Self {
+        let bounds = panel.bounds.clone();
+        let open = panel.open;
+        let leaf = PanelState {
+            panel_name: panel.panel_name.clone(),
+            children: Vec::new(),
+            info: PanelInfo::panel(panel.state.clone()),
+        };
+        let tabs = PanelState {
+            panel_name: "TabPanel".to_owned(),
+            children: vec![leaf],
+            info: PanelInfo::tabs(0),
+        };
+        let center = PanelState {
+            panel_name: "StackPanel".to_owned(),
+            children: vec![tabs],
+            info: PanelInfo::stack(Vec::new(), Axis::Horizontal),
+        };
+        Self {
+            dock: DockAreaState {
+                version: None,
+                center,
+                left_dock: None,
+                right_dock: None,
+                bottom_dock: None,
+            },
+            bounds,
+            open,
+            panels: vec![panel],
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -247,6 +294,8 @@ pub struct WorkspaceEnvelope {
     pub dock: DockAreaState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub floating: Vec<FloatingPanelState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub floating_windows: Vec<FloatingWindowState>,
 }
 
 /// Result of parsing and validating a serialized [`WorkspaceEnvelope`].
@@ -268,7 +317,20 @@ impl WorkspaceEnvelope {
             locked: false,
             dock,
             floating: Vec::new(),
+            floating_windows: Vec::new(),
         }
+    }
+
+    /// Returns all floating windows, upgrading any legacy `floating` entries into one-panel windows.
+    pub fn resolved_floating_windows(&self) -> Vec<FloatingWindowState> {
+        let mut windows = self.floating_windows.clone();
+        windows.extend(
+            self.floating
+                .iter()
+                .cloned()
+                .map(FloatingWindowState::from_legacy_panel),
+        );
+        windows
     }
 
     pub fn to_json(&self) -> Result<String, DockError> {
@@ -287,6 +349,16 @@ impl WorkspaceEnvelope {
                 fp.bounds = Some(bounds.relative_to(main_origin));
             }
         }
+        for fw in &mut copy.floating_windows {
+            if let Some(bounds) = &fw.bounds {
+                fw.bounds = Some(bounds.relative_to(main_origin));
+            }
+            for fp in &mut fw.panels {
+                if let Some(bounds) = &fp.bounds {
+                    fp.bounds = Some(bounds.relative_to(main_origin));
+                }
+            }
+        }
         copy
     }
 
@@ -297,22 +369,44 @@ impl WorkspaceEnvelope {
         available: Option<Bounds<Pixels>>,
     ) -> Self {
         let mut copy = self.clone();
+        let resolve = |bounds: &SavedWindowBounds| {
+            let resolved = bounds.resolve_from(main_origin);
+            match available {
+                Some(area) => resolved.clamp_to_bounds(area),
+                None => resolved,
+            }
+        };
         for fp in &mut copy.floating {
             if let Some(bounds) = &fp.bounds {
-                let resolved = bounds.resolve_from(main_origin);
-                fp.bounds = Some(match available {
-                    Some(area) => resolved.clamp_to_bounds(area),
-                    None => resolved,
-                });
+                fp.bounds = Some(resolve(bounds));
+            }
+        }
+        for fw in &mut copy.floating_windows {
+            if let Some(bounds) = &fw.bounds {
+                fw.bounds = Some(resolve(bounds));
+            }
+            for fp in &mut fw.panels {
+                if let Some(bounds) = &fp.bounds {
+                    fp.bounds = Some(resolve(bounds));
+                }
             }
         }
         copy
     }
 
-    /// Enforces DK4 lock-layout invariants: a layout read back locked with any open floating panel
-    /// comes back unlocked.
+    /// Upgrades legacy single-panel `floating` entries into `floating_windows` and enforces DK4
+    /// lock-layout invariants: a layout read back locked with any open floating window comes back
+    /// unlocked.
     pub fn normalize(&mut self) {
-        if self.locked && self.floating.iter().any(|fp| fp.open) {
+        if !self.floating.is_empty() {
+            let legacy = std::mem::take(&mut self.floating);
+            self.floating_windows.extend(
+                legacy
+                    .into_iter()
+                    .map(FloatingWindowState::from_legacy_panel),
+            );
+        }
+        if self.locked && self.floating_windows.iter().any(|fw| fw.open) {
             self.locked = false;
         }
     }
@@ -383,11 +477,87 @@ impl WorkspaceEnvelope {
                 ));
             }
         }
+        for fw in &self.floating_windows {
+            if let Some(bounds) = &fw.bounds
+                && !bounds.is_valid()
+            {
+                return Err("floating window has invalid bounds".to_string());
+            }
+            let mut window_seen = HashSet::new();
+            let mut window_panels = 0usize;
+            collect_and_check_panels(
+                &fw.dock.center,
+                &mut window_seen,
+                &mut window_panels,
+                max_panels,
+            )?;
+            for dock in [
+                fw.dock.left_dock.as_ref(),
+                fw.dock.right_dock.as_ref(),
+                fw.dock.bottom_dock.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let mut region_count = 0usize;
+                collect_and_check_panels(
+                    dock.panel(),
+                    &mut window_seen,
+                    &mut region_count,
+                    max_panels,
+                )?;
+                window_panels += region_count;
+            }
+            let mut meta_seen = HashSet::new();
+            for fp in &fw.panels {
+                if fp.panel_name.trim().is_empty() {
+                    return Err("floating panel entry has empty panel_name".to_string());
+                }
+                if !meta_seen.insert(fp.panel_name.clone()) {
+                    return Err(format!(
+                        "duplicate floating panel metadata '{}'",
+                        fp.panel_name
+                    ));
+                }
+                if let Some(bounds) = &fp.bounds
+                    && !bounds.is_valid()
+                {
+                    return Err(format!(
+                        "floating panel '{}' has invalid bounds",
+                        fp.panel_name
+                    ));
+                }
+            }
+            if fw.open {
+                if window_panels == 0 && fw.panels.is_empty() {
+                    return Err("floating window contains no panels".to_string());
+                }
+                let names: Vec<String> = if window_seen.is_empty() {
+                    fw.panels
+                        .iter()
+                        .filter(|fp| fp.open)
+                        .map(|fp| fp.panel_name.clone())
+                        .collect()
+                } else {
+                    window_seen.into_iter().collect()
+                };
+                for name in names {
+                    if !seen.insert(name.clone()) {
+                        return Err(format!("duplicate panel '{name}' in layout"));
+                    }
+                    if seen.len() > max_panels {
+                        return Err(format!("layout exceeds maximum of {max_panels} panels"));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
     pub fn structural_eq(&self, other: &Self) -> bool {
-        self.locked == other.locked && self.dock == other.dock && self.floating == other.floating
+        self.locked == other.locked
+            && self.dock == other.dock
+            && self.resolved_floating_windows() == other.resolved_floating_windows()
     }
 }
 
@@ -430,5 +600,190 @@ pub fn count_leaf_panels(state: &PanelState) -> usize {
         PanelInfo::Stack { .. } | PanelInfo::Tabs { .. } => {
             state.children.iter().map(count_leaf_panels).sum()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaf(name: &str) -> PanelState {
+        PanelState {
+            panel_name: name.to_owned(),
+            children: Vec::new(),
+            info: PanelInfo::panel(serde_json::Value::Null),
+        }
+    }
+
+    fn tabs(names: &[&str], active: usize) -> PanelState {
+        PanelState {
+            panel_name: "TabPanel".to_owned(),
+            children: names.iter().map(|n| leaf(n)).collect(),
+            info: PanelInfo::tabs(active),
+        }
+    }
+
+    fn main_dock() -> DockAreaState {
+        DockAreaState {
+            version: Some(ENVELOPE_SCHEMA_VERSION),
+            center: PanelState {
+                panel_name: "StackPanel".to_owned(),
+                children: vec![tabs(&["Editor", "Grid"], 0)],
+                info: PanelInfo::stack(vec![px(800.0)], Axis::Horizontal),
+            },
+            left_dock: None,
+            right_dock: None,
+            bottom_dock: None,
+        }
+    }
+
+    #[test]
+    fn floating_window_envelope_roundtrip_and_legacy_migration() {
+        let float_dock = DockAreaState {
+            version: None,
+            center: PanelState {
+                panel_name: "StackPanel".to_owned(),
+                children: vec![tabs(&["a", "b"], 1), tabs(&["c"], 0)],
+                info: PanelInfo::stack(vec![px(420.0), px(380.0)], Axis::Horizontal),
+            },
+            left_dock: None,
+            right_dock: None,
+            bottom_dock: None,
+        };
+        let float_bounds = SavedWindowBounds::Windowed {
+            x: 120.0,
+            y: 80.0,
+            width: 800.0,
+            height: 400.0,
+        };
+        let mut env = WorkspaceEnvelope::new("Editing", main_dock());
+        env.floating_windows.push(FloatingWindowState {
+            dock: float_dock.clone(),
+            bounds: Some(float_bounds.clone()),
+            open: true,
+            panels: vec![
+                FloatingPanelState {
+                    panel_name: "a".to_owned(),
+                    last_placement: DockPlacement::Right,
+                    bounds: None,
+                    open: true,
+                    state: serde_json::json!({"tab": 0}),
+                },
+                FloatingPanelState {
+                    panel_name: "b".to_owned(),
+                    last_placement: DockPlacement::Right,
+                    bounds: None,
+                    open: true,
+                    state: serde_json::Value::Null,
+                },
+                FloatingPanelState {
+                    panel_name: "c".to_owned(),
+                    last_placement: DockPlacement::Bottom,
+                    bounds: None,
+                    open: true,
+                    state: serde_json::Value::Null,
+                },
+            ],
+        });
+
+        let json = env.to_json().expect("serialize envelope");
+        let parsed_value: serde_json::Value = serde_json::from_str(&json).expect("json value");
+        assert!(parsed_value.get("floating_windows").is_some());
+        assert!(parsed_value.get("floating").is_none());
+
+        let RestoreOutcome::Restored(roundtripped) =
+            WorkspaceEnvelope::parse_and_validate(&json, DEFAULT_MAX_PANELS)
+        else {
+            panic!("expected valid envelope roundtrip");
+        };
+        assert_eq!(*roundtripped, env);
+        assert_eq!(roundtripped.floating_windows[0].dock, float_dock);
+        assert_eq!(
+            roundtripped.floating_windows[0].dock.center.children[0]
+                .info
+                .active_index(),
+            Some(1)
+        );
+        assert_eq!(
+            roundtripped.floating_windows[0].dock.center.children[1].children[0].panel_name,
+            "c"
+        );
+
+        let file_form = env.for_file(point(px(20.0), px(30.0)));
+        assert_eq!(
+            file_form.floating_windows[0].bounds,
+            Some(SavedWindowBounds::Windowed {
+                x: 100.0,
+                y: 50.0,
+                width: 800.0,
+                height: 400.0,
+            })
+        );
+        let resolved = file_form.resolve_from_file(point(px(20.0), px(30.0)), None);
+        assert_eq!(resolved.floating_windows[0].bounds, Some(float_bounds));
+
+        let legacy = serde_json::json!({
+            "version": ENVELOPE_SCHEMA_VERSION,
+            "preset": "Editing",
+            "locked": true,
+            "dock": main_dock(),
+            "floating": [
+                {
+                    "panel_name": "Styles",
+                    "last_placement": "right",
+                    "bounds": {
+                        "mode": "windowed",
+                        "x": 200.0,
+                        "y": 150.0,
+                        "width": 480.0,
+                        "height": 360.0
+                    },
+                    "open": true,
+                    "state": {"filter": "default"}
+                },
+                {
+                    "panel_name": "Search",
+                    "last_placement": "bottom",
+                    "open": true
+                }
+            ]
+        });
+        let legacy_raw = serde_json::to_string(&legacy).expect("serialize legacy");
+        let RestoreOutcome::Restored(migrated) =
+            WorkspaceEnvelope::parse_and_validate(&legacy_raw, DEFAULT_MAX_PANELS)
+        else {
+            panic!("expected legacy envelope to parse");
+        };
+        assert!(!migrated.locked);
+        assert!(migrated.floating.is_empty());
+        assert_eq!(migrated.floating_windows.len(), 2);
+        assert_eq!(
+            migrated.floating_windows[0].dock.center.children[0].children[0].panel_name,
+            "Styles"
+        );
+        assert_eq!(
+            migrated.floating_windows[0].panels[0].last_placement,
+            DockPlacement::Right
+        );
+        assert_eq!(
+            migrated.floating_windows[0].panels[0].state,
+            serde_json::json!({"filter": "default"})
+        );
+        assert_eq!(
+            migrated.floating_windows[1].dock.center.children[0].children[0].panel_name,
+            "Search"
+        );
+        assert_eq!(
+            migrated.floating_windows[1].panels[0].last_placement,
+            DockPlacement::Bottom
+        );
+
+        let re_dumped: serde_json::Value =
+            serde_json::from_str(&migrated.to_json().expect("re-serialize")).expect("value");
+        assert!(re_dumped.get("floating").is_none());
+        assert_eq!(
+            re_dumped["floating_windows"].as_array().map(Vec::len),
+            Some(2)
+        );
     }
 }

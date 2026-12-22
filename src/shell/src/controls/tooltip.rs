@@ -6,6 +6,7 @@ use gpui::{
     Anchor, AnyView, App, Bounds, Context, Div, IntoElement, Pixels, Render, SharedString,
     Stateful, Window, anchored, canvas, div, point, prelude::*, px,
 };
+use hikari_theme::ui_font::UiFontStyled as _;
 
 use super::style::{ControlColours, offset_shadow, rgba};
 
@@ -41,6 +42,7 @@ pub fn tooltip_body(text: SharedString, window: &Window, cx: &App) -> Div {
     let c = ControlColours::active(cx);
     let room = f32::from(window.viewport_size().width) - 2.0 * TOOLTIP_MARGIN;
     div()
+        .ui_font(cx)
         .max_w(px(room.max(0.0)))
         .p(px(6.0))
         .bg(rgba(c.panel))
@@ -92,7 +94,7 @@ fn with_tooltip_after(
                 |_, _, _, _| {},
             )
             .absolute()
-            .size_full(),
+            .inset_0(),
         )
         .tooltip_show_delay(delay)
         .tooltip(move |_, cx| ToolTip::view(tip.clone(), Rc::clone(&anchor), cx))
