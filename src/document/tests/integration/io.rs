@@ -347,6 +347,7 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
             draft_row: None,
             draft: None,
             frame_rate: Some((24000, 1001)),
+            files: Vec::new(),
         };
         store.write("doc-1", &content).unwrap();
     }
@@ -577,7 +578,7 @@ fn background_load_dispatches_srt_lyrics_and_custom_import_hooks() {
     let ytt_path = dir.path().join("captions.ytt");
     fs::write(&ytt_path, b"<timedtext>ok</timedtext>").unwrap();
     let hook_ok = BackgroundLoadOptions {
-        import_hook: Some(Arc::new(|bytes, ext| {
+        import_hook: Some(Arc::new(|bytes, ext, _| {
             if ext != "ytt" {
                 return None;
             }
@@ -610,7 +611,7 @@ fn background_load_dispatches_srt_lyrics_and_custom_import_hooks() {
     let (release_tx, release_rx) = mpsc::channel();
     let release_rx = Mutex::new(release_rx);
     let gated_opts = BackgroundLoadOptions {
-        import_hook: Some(Arc::new(move |_, ext| {
+        import_hook: Some(Arc::new(move |_, ext, _| {
             if ext != "ytt" {
                 return None;
             }

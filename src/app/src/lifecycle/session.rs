@@ -7,7 +7,6 @@ use std::time::Duration;
 use gpui::{
     App, BorrowAppContext as _, Bounds, Global, SharedString, WindowBounds, point, px, size,
 };
-use hikari_ass::load_subtitle;
 use hikari_audio_core::audio_box::AudioBox;
 use hikari_dock::ScreenRect;
 use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen};
@@ -798,8 +797,7 @@ fn unresolve(document: DocumentId, kind: &'static str, path: &str, tab: &TabJson
 fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
     let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
     let bytes = std::fs::read(path).ok()?;
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, extension)?;
+    let loaded = super::hss::load_file(&bytes, path)?;
     let staged = StagedOpen {
         path: path.to_path_buf(),
         loaded,

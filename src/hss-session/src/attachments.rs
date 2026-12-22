@@ -115,7 +115,12 @@ impl Attachments {
     }
 
     /// Writes the header's entries for the files `document` holds and gives the ones to add. Missing files keep theirs.
-    pub(crate) fn reconcile(&self, hss: &mut Draft, document: &SubtitleDocument) -> Vec<AddedFile> {
+    pub(crate) fn reconcile(
+        &self,
+        hss: &mut Draft,
+        document: &SubtitleDocument,
+        on_disk: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Vec<AddedFile> {
         if self.unchanged(document) {
             return Vec::new();
         }
@@ -149,10 +154,10 @@ impl Attachments {
                 continue;
             }
             let path = file.path.to_lowercase();
-            if entries
+            let named = entries
                 .iter()
-                .any(|entry| entry.path.to_lowercase() == path)
-            {
+                .any(|entry| entry.path.to_lowercase() == path);
+            if named || on_disk(&file.path).is_some_and(|held| held != bytes) {
                 file.path = with_suffix(&file.path, &file.sha256[..8]);
             }
             entries.push(file.clone());

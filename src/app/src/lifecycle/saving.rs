@@ -22,7 +22,9 @@ use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use hikari_workspace::needs_save_dialog_for_video_name;
 use serde_json::{Value, json};
 
-use super::ass_conversion::{self, format_of, own_extension, save_target};
+use super::ass_conversion::{
+    self, ending_in, format_of, native_extension, own_extension, save_target,
+};
 use super::dialog_window::{
     accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
     palette, plain_button, tr, tr_args,
@@ -331,7 +333,8 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         done(None, cx);
         return;
     };
-    let extension = own_extension(format);
+    let native = native_extension(id, cx);
+    let extension = native.unwrap_or_else(|| own_extension(format));
     let base = video_to_name_after(id, cx).or_else(|| {
         cx.try_global::<WorkspaceHandle>()
             .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from))
@@ -378,7 +381,10 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
                     m.remember_chosen(FileDialogRole::Subtitles, &path, false)
                 });
             }
-            let target = save_target(format, path.clone());
+            let target = match native {
+                Some(extension) => ending_in(path.clone(), extension),
+                None => save_target(format, path.clone()),
+            };
             confirm_replacing(
                 target != path && target.exists(),
                 target,

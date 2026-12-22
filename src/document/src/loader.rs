@@ -20,8 +20,9 @@ pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 /// Optional decoder that turns raw non-UTF-8 lyrics bytes into UTF-8 before parsing.
 pub type LyricsDecodeFn = Arc<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
 
-/// Optional format importer invoked on the worker thread for formats handled outside `hikari-ass` (for example SRV3/YTT or `.hss`).
-pub type ImportHookFn = Arc<dyn Fn(&[u8], &str) -> Option<Result<Loaded, LoadError>> + Send + Sync>;
+/// Optional format importer invoked on the worker thread with the bytes, the lowercase extension and the path, for formats handled outside `hikari-ass` (for example SRV3/YTT or `.hss`).
+pub type ImportHookFn =
+    Arc<dyn Fn(&[u8], &str, &Path) -> Option<Result<Loaded, LoadError>> + Send + Sync>;
 
 const WAKE_INTERVAL: Duration = Duration::from_millis(16);
 const WAKE_STRIDE_BYTES: u64 = 256 * 1024;
@@ -204,6 +205,7 @@ fn lowercase_extension(path: &Path) -> String {
 fn parse_loaded_bytes(
     bytes: &[u8],
     ext: &str,
+    path: &Path,
     options: &BackgroundLoadOptions,
     shared: &LoadShared,
 ) -> Result<Loaded, LoadError> {
@@ -234,7 +236,7 @@ fn parse_loaded_bytes(
             .map_err(|problem| LoadError::MalformedLyrics(Box::new(problem)));
     }
     if let Some(hook) = &options.import_hook
-        && let Some(result) = hook(bytes, ext)
+        && let Some(result) = hook(bytes, ext, path)
     {
         return result;
     }
@@ -323,7 +325,7 @@ pub fn start_background_load_with_options(
         notify(&wake);
 
         let ext = lowercase_extension(&path);
-        let parsed = parse_loaded_bytes(&bytes, &ext, &options, &shared);
+        let parsed = parse_loaded_bytes(&bytes, &ext, &path, &options, &shared);
         if shared.cancel.load(Ordering::Relaxed) {
             shared
                 .phase

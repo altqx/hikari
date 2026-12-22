@@ -534,8 +534,7 @@ fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
 /// Opens a regular subtitle file (bounded to [`MAX_SUBTITLE_BYTES`]) into `WorkspaceEntity` and pushes ASS bytes to [`LiveVideoHandle`].
 pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let bytes = read_bounded_regular_file(path, MAX_SUBTITLE_BYTES)?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, ext)
+    let loaded = crate::lifecycle::hss::load_file(&bytes, path)
         .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
     let line_count = loaded.document.lines().count();
     let encoded = renderer_script(&loaded.document, cx);

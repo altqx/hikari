@@ -1,0 +1,38 @@
+hss-not-saved = Not saved: a .hss file can't hold some of the changes. The file on disk is unchanged.
+
+hss-not-saved-read-only = Not saved: this file is read-only. The file on disk is unchanged.
+
+hss-not-saved-other-format = Not saved: a .hss document saves only as .hss. Use Export for other formats.
+
+hss-not-saved-file = Not saved: { $file } couldn't be written. The .hss file on disk is unchanged.
+
+hss-path-not-in-file = These paths can't be written in a .hss file, so other people won't get them:
+
+hss-lost-included-line = Line { $line } comes from an included file, so it can't be changed or removed here.
+
+hss-lost-karaoke-line = Line { $line } belongs to a karaoke block, which can't be changed as a Line.
+
+hss-lost-group = Line { $line } is in a group in a way a .hss file can't hold.
+
+hss-lost-line = Line { $line } wouldn't read back the same.
+
+hss-lost-included-order = Lines from included files were moved.
+
+hss-lost-included-style = The style { $name } comes from an included file, so it can't be removed here.
+
+hss-lost-style = The style { $name } wouldn't read back the same.
+
+hss-lost-style-order = The order of the styles can't be kept.
+
+hss-lost-property = The script property { $name } can't be kept.
+
+hss-lost-fonts = Attached fonts or graphics can't be kept.
+
+hss-lost-section = The section { $name } can't be kept.
+
+hss-lost-record = This text can't be kept: { $name }
+
+hss-lost-more = { $count ->
+    [one] and { $count } more
+   *[other] and { $count } more
+}

@@ -29,6 +29,7 @@ use hikari_workspace::{
 };
 use serde_json::json;
 
+use crate::lifecycle::hss::{is_hss_extension, load_hss};
 use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
@@ -354,7 +355,10 @@ pub(crate) fn load_options() -> BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
         })),
-        import_hook: Some(Arc::new(|bytes, extension| {
+        import_hook: Some(Arc::new(|bytes, extension, path| {
+            if is_hss_extension(extension) {
+                return Some(Ok(load_hss(bytes, path)));
+            }
             is_srv3_extension(extension).then(|| {
                 ass_from_srv3(bytes)
                     .map(|ass| load_ass(&ass))
@@ -764,7 +768,7 @@ mod tests {
             let svc = cx.global::<BackgroundOpenHandle>().0.clone();
             svc.update(cx, |s, _| {
                 s.set_load_options(BackgroundLoadOptions {
-                    import_hook: Some(Arc::new(move |_, ext| {
+                    import_hook: Some(Arc::new(move |_, ext, _| {
                         if ext != "ytt" {
                             return None;
                         }

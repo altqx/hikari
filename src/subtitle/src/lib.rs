@@ -31,7 +31,7 @@ pub use history::{
 pub use line::{
     GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, SharedLine, same_line,
 };
-pub use native::NativeSource;
+pub use native::{NativeCopy, NativeFormat, NativeSource};
 pub use parts::DocumentParts;
 pub use records::{
     Diagnostic, DiagnosticKind, Extradata, ExtradataEntry, FormatRecord, OpaqueRecord,
