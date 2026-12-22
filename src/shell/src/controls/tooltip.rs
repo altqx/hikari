@@ -8,8 +8,6 @@ use gpui::{
 };
 use hikari_theme::ui_font::UiFontStyled as _;
 
-use hikari_theme::{TypeRole, UiFontStyled as _};
-
 use super::style::{ControlColours, offset_shadow, rgba};
 
 pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
@@ -50,7 +48,6 @@ pub fn tooltip_body(text: SharedString, window: &Window, cx: &App) -> Div {
         .bg(rgba(c.panel))
         .border_1()
         .border_color(rgba(c.text))
-        .type_role(TypeRole::BODY, cx)
         .text_color(rgba(c.text))
         .shadow(offset_shadow(c.shadow(), 0.5))
         .child(text)
