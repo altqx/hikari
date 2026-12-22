@@ -6,7 +6,7 @@ use hikari_automation::{
     DiagnosticSeverity, LanguageField, LanguageProblem, LanguageProblemFix,
     LanguageProblemsSink as _, ProblemEdit,
 };
-use hikari_document::{DocumentId, DocumentSession, LineId, Selection};
+use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::api_hosts::{PluginApiReach, PluginApiSession};
