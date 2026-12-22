@@ -66,6 +66,48 @@ fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
     stepped.clamp(min.min(max), max.max(min))
 }
 
+fn key_step(min: f64, max: f64, step: f64) -> f64 {
+    if step > 0.0 {
+        step
+    } else {
+        (max - min) / 100.0
+    }
+}
+
+/// Makes `face` a slider for screen readers, which can change it when there is a handler.
+pub fn accessible_slider(
+    face: Stateful<Div>,
+    value: f64,
+    (min, max): (f64, f64),
+    step: f64,
+    on_change: Option<ValueHandler>,
+) -> Stateful<Div> {
+    let key_step = key_step(min, max, step);
+    let mut face = face
+        .role(accesskit::Role::Slider)
+        .aria_numeric_value(value)
+        .aria_min_numeric_value(min)
+        .aria_max_numeric_value(max)
+        .aria_numeric_value_step(key_step);
+    let Some(handler) = on_change else {
+        return face;
+    };
+    for (action, delta) in [
+        (accesskit::Action::Increment, key_step),
+        (accesskit::Action::Decrement, -key_step),
+    ] {
+        let handler = Rc::clone(&handler);
+        face = face.on_a11y_action(action, move |_, window, cx| {
+            handler(snap(value + delta, min, max, step), window, cx);
+        });
+    }
+    face.on_a11y_action(accesskit::Action::SetValue, move |data, window, cx| {
+        if let Some(number) = requested_number(data) {
+            handler(snap(number, min, max, step), window, cx);
+        }
+    })
+}
+
 /// The number a screen reader asks for with `SetValue`.
 pub(super) fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f64> {
     match data? {
@@ -166,7 +208,7 @@ impl RenderOnce for Slider {
             c.line
         };
         let (min, max, step, value) = (self.min, self.max, self.step, self.value);
-        let key_step = if step > 0.0 { step } else { span / 100.0 };
+        let key_step = key_step(min, max, step);
 
         let group: SharedString = format!("hikari-slider-{:?}", self.id).into();
         let halo = c.hover;
@@ -204,12 +246,7 @@ impl RenderOnce for Slider {
         let mut root = div()
             .id(self.id.clone())
             .group(group)
-            .role(accesskit::Role::Slider)
             .aria_label(self.label.clone())
-            .aria_numeric_value(value)
-            .aria_min_numeric_value(min)
-            .aria_max_numeric_value(max)
-            .aria_numeric_value_step(key_step)
             .relative()
             .h(px(HANDLE_PRESSED))
             .min_w(px(HANDLE_PRESSED))
@@ -254,7 +291,9 @@ impl RenderOnce for Slider {
         if let Some(focus) = &focus {
             root = root.track_focus(focus);
         }
-        let Some(handler) = self.on_change.filter(|_| enabled) else {
+        let on_change = self.on_change.filter(|_| enabled);
+        root = accessible_slider(root, value, (min, max), step, on_change.clone());
+        let Some(handler) = on_change else {
             return root;
         };
 
@@ -291,21 +330,6 @@ impl RenderOnce for Slider {
                 }
             },
         ));
-        for (action, delta) in [
-            (accesskit::Action::Increment, key_step),
-            (accesskit::Action::Decrement, -key_step),
-        ] {
-            let step_handler = Rc::clone(&handler);
-            root = root.on_a11y_action(action, move |_, window, cx| {
-                step_handler(snap(value + delta, min, max, step), window, cx);
-            });
-        }
-        let set_handler = Rc::clone(&handler);
-        root = root.on_a11y_action(accesskit::Action::SetValue, move |data, window, cx| {
-            if let Some(number) = requested_number(data) {
-                set_handler(snap(number, min, max, step), window, cx);
-            }
-        });
         let key_handler = Rc::clone(&handler);
         root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
             let next = match event.keystroke.key.as_str() {
