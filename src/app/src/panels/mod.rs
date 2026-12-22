@@ -771,9 +771,10 @@ fn split_after(
 ) -> Option<(NodeId, Vec<Pixels>)> {
     let Slot { node, axis, wanted } = slot;
     let container = placement_container_size(area, DockPlacement::Center);
-    let before = area
-        .layout(DockPlacement::Center)
-        .and_then(|tree| joined_slots(tree, node, axis, container));
+    let (joined, room) = area.layout(DockPlacement::Center).map(|tree| {
+        let room = node_size_in_tree(tree.root(), node, container);
+        (joined_slots(tree, node, axis, container), room)
+    })?;
     area.move_panel(
         panel,
         InsertTarget::Split {
@@ -787,8 +788,10 @@ fn split_after(
         window,
         cx,
     );
-    let (joined, ix, mut slots) = before?;
-    let old_sizes = slots.iter().copied().map(px).collect();
+    let (ix, mut slots) = match &joined {
+        Some((_, ix, slots)) => (*ix, slots.clone()),
+        None => (0, vec![f32::from(room?.along(axis))]),
+    };
     let at = ix + 1;
     slots[ix] = (slots[ix] - SPLIT_HANDLE_WIDTH).max(0.0);
     slots.insert(at, 0.0);
@@ -812,7 +815,7 @@ fn split_after(
     if let Some((split, sizes)) = edit {
         area.set_split_sizes(split, sizes.into_iter().map(px).collect(), window, cx);
     }
-    Some((joined, old_sizes))
+    joined.map(|(split, _, sizes)| (split, sizes.into_iter().map(px).collect()))
 }
 
 fn tab_when_too_tight(

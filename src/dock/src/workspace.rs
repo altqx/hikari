@@ -759,7 +759,7 @@ impl DockWorkspace {
     /// A panel that never floated opens over its docked place, at the size of its body.
     fn float_over_place(&mut self, panel_name: &str, window: &Window, cx: &mut Context<Self>) {
         let area = self.dock_area.read(cx);
-        let Some(docked) = docked_rect(&area.dump(cx), area.bounds(), panel_name) else {
+        let Some(docked) = docked_rect(&area.dump(cx), middle_bounds(area), panel_name) else {
             return;
         };
         let header = Size {
@@ -2302,6 +2302,19 @@ impl Render for DockWorkspace {
 
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
 pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
+
+fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+    let open = |edge| {
+        let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
+        size.unwrap_or(px(0.0))
+    };
+    let mut middle = area.bounds();
+    let left = open(DockPlacement::Left);
+    middle.origin.x += left;
+    middle.size.width -= left + open(DockPlacement::Right);
+    middle.size.height -= open(DockPlacement::Bottom);
+    middle
+}
 
 fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     f32::from(match axis {
