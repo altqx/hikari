@@ -1028,14 +1028,18 @@ impl MovePanelBody {
             .get(panel_index)
             .and_then(|(name, _)| dock(cx).map(|d| panel_size(&d, name, cx)))
             .unwrap_or((0, 0));
+        let name = |key| i18n.read(cx).get(key).into_owned();
+        let (width_name, height_name) = (name("workspace-width"), name("workspace-height"));
         let width = cx.new(|cx| {
             let mut spin = SpinBox::new(w, 0, 10_000, window, cx);
             spin.set_step(10);
+            spin.set_aria_label(width_name, cx);
             spin
         });
         let height = cx.new(|cx| {
             let mut spin = SpinBox::new(h, 0, 10_000, window, cx);
             spin.set_step(10);
+            spin.set_aria_label(height_name, cx);
             spin
         });
         Self {
