@@ -152,6 +152,7 @@ impl ControlGallery {
                     true,
                 ),
             ],
+            ..Default::default()
         };
         self.messages
             .update(cx, |host, cx| host.ask(spec, None, cx));

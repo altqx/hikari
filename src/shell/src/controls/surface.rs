@@ -242,7 +242,6 @@ impl DialogCard {
         }
     }
 
-    /// qt-final's `flush`: the body fills the card without the 24 px side and top margins.
     /// Makes a resizable window taller when its body no longer fits, as qt-final's `minimumHeight`
     /// follows `naturalHeight`.
     pub fn grows(mut self, grows: bool) -> Self {
@@ -250,6 +249,7 @@ impl DialogCard {
         self
     }
 
+    /// qt-final's `flush`: the body fills the card without the 24 px side and top margins.
     pub fn flush(mut self, flush: bool) -> Self {
         self.flush = flush;
         self
