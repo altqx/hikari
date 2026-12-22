@@ -827,7 +827,6 @@ impl AutomationPanelView {
         }
         let mut list = div()
             .id("automation-scripts")
-            .a11y_static_text(self.tr("automation-macros", cx))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .flex_1()
@@ -857,7 +856,18 @@ impl AutomationPanelView {
             };
             list = list.child(element);
         }
-        body.child(list).into_any_element()
+        body.child(
+            div()
+                .id("automation-macros")
+                .role(gpui::accesskit::Role::List)
+                .aria_label(self.tr("automation-macros", cx))
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(list),
+        )
+        .into_any_element()
     }
 
     fn run_summary(&self, run: &AutomationRun, cx: &App) -> String {
