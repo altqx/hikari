@@ -449,6 +449,13 @@ impl SourceControlPanelView {
     }
 
     fn without_repository(&self, cx: &mut Context<Self>) -> Div {
+        let clone = Button::new(
+            "clone-repository",
+            tr(cx, "source-control-clone-repository"),
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.actions().clone_repository(window, cx);
+        }));
         if self.source_control.read(cx).folder().is_none() {
             let open = Button::new("open-folder", tr(cx, "source-control-open-folder")).on_click(
                 cx.listener(|this, _, window, cx| {
@@ -458,7 +465,7 @@ impl SourceControlPanelView {
             );
             return self
                 .card(tr(cx, "source-control-no-repository"), None, cx)
-                .child(buttons(cx).child(open));
+                .child(buttons(cx).child(open).child(clone));
         }
         let can_start = self.source_control.read(cx).can_start_repository(cx);
         let start = Button::new(
@@ -474,7 +481,8 @@ impl SourceControlPanelView {
             this.actions().start_repository(window, cx);
         }));
         let title = tr(cx, "source-control-folder-has-no-repository");
-        self.card(title, None, cx).child(buttons(cx).child(start))
+        self.card(title, None, cx)
+            .child(buttons(cx).child(start).child(clone))
     }
 
     fn cannot_read_card(&self, reason: String, cx: &mut Context<Self>) -> Div {
@@ -496,15 +504,17 @@ impl SourceControlPanelView {
         };
         let c = ControlColours::active(cx);
         let head = current.head().unwrap_or_default();
+        let row = div()
+            .flex()
+            .flex_row_for(direction(cx))
+            .items_center()
+            .gap(px(ROW_GAP));
         if source_control.repositories().len() < 2 {
-            return div()
-                .flex()
-                .flex_row_for(direction(cx))
-                .items_center()
-                .gap(px(ROW_GAP))
+            return row
                 .child(one_line(current.name()).font_weight(FontWeight::SEMIBOLD))
                 .children(icon_element("branch", ICON, c.muted, false, window, cx))
                 .child(one_line(head).flex_1().text_color(rgba(c.muted)))
+                .children(self.sync_buttons(current, cx))
                 .into_any_element();
         }
         let roots: Vec<PathBuf> = source_control
@@ -521,13 +531,38 @@ impl SourceControlPanelView {
             })
             .collect();
         let at = roots.iter().position(|root| *root == current.root);
+        let sync = self.sync_buttons(current, cx);
         let picker = self.source_control.clone();
-        ComboBox::new("source-control-repository", names, at)
+        let picker = ComboBox::new("source-control-repository", names, at)
             .aria_label(tr(cx, "source-control-repository"))
             .on_select(move |index, _, cx| {
                 picker.update(cx, |it, cx| it.pick(&roots[index], cx));
-            })
+            });
+        row.child(div().flex_1().min_w_0().child(picker))
+            .children(sync)
             .into_any_element()
+    }
+
+    fn sync_buttons(&self, repo: &Repository, cx: &Context<Self>) -> [ToolButton; 2] {
+        let bar = repo.side_bar().filter(|_| !repo.is_busy);
+        let publishes = bar.is_some_and(|bar| bar.publishes_branch());
+        let push = if publishes {
+            "source-control-publish-branch"
+        } else {
+            "source-control-push"
+        };
+        [
+            ToolButton::new("pull", "pull", tr(cx, "source-control-pull"))
+                .disabled(!bar.is_some_and(|bar| bar.can_pull()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.actions().pull(false, window, cx);
+                })),
+            ToolButton::new("push", "push", tr(cx, push))
+                .disabled(!bar.is_some_and(|bar| bar.pushed_branch().is_some()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.actions().push(window, cx);
+                })),
+        ]
     }
 
     fn notice_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

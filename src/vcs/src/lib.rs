@@ -25,7 +25,7 @@ pub mod sync;
 pub mod types;
 pub mod watch;
 
-pub use address::without_credentials;
+pub use address::{clone_folder_name, is_folder_name, without_credentials};
 pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
     handle_vcs_refs, handle_vcs_show, is_valid_api_ref,

@@ -1262,6 +1262,9 @@ fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
 }
 
 fn main() -> ExitCode {
+    if let Some(answered) = hikari_vcs::run_as_askpass_helper() {
+        return answered;
+    }
     let start = Instant::now();
     let config = match Config::from_process() {
         AppMode::Version => {

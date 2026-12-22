@@ -36,6 +36,14 @@ impl SourceControlApp for TestApp {
     fn open_file(&self, _: &Path, _: &mut Window, _: &mut App) {}
     fn show_in_folder(&self, _: &Path, _: &mut App) {}
     fn open_folder(&self, _: &mut Window, _: &mut App) {}
+    fn open_project(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn projects_folder(&self, _: &App) -> PathBuf {
+        PathBuf::new()
+    }
+    fn choose_folder(&self, _: Box<dyn FnOnce(PathBuf, &mut App)>, _: &mut App) {}
+    fn askpass_helper(&self) -> Option<PathBuf> {
+        None
+    }
     fn choose_git(&self, _: &mut Window, _: &mut App) {}
 }
 

@@ -1,11 +1,14 @@
 mod actions;
 mod app;
+mod clone;
 mod flow;
 mod menus;
 mod panel;
 mod questions;
 mod rows;
 mod service;
+mod sign_in;
+mod sync;
 #[cfg(test)]
 mod tests;
 mod text;

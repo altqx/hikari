@@ -116,6 +116,23 @@ impl SourceControlApp for AppAround {
         let _ = CommandRegistry::dispatch_global(open, &Value::Null, Some(window), cx);
     }
 
+    fn open_project(&self, folder: &Path, window: &mut Window, cx: &mut App) {
+        let args = json!({ "folder": folder });
+        let _ = CommandRegistry::dispatch_global(projects::OPEN_FOLDER, &args, Some(window), cx);
+    }
+
+    fn projects_folder(&self, cx: &App) -> PathBuf {
+        projects::picker_folder(cx)
+    }
+
+    fn choose_folder(&self, chosen: Box<dyn FnOnce(PathBuf, &mut App)>, cx: &mut App) {
+        projects::choose_folder("source-control-clone-parent", cx, chosen);
+    }
+
+    fn askpass_helper(&self) -> Option<PathBuf> {
+        std::env::current_exe().ok()
+    }
+
     fn choose_git(&self, _: &mut Window, cx: &mut App) {
         let Some(dialogs) = cx.try_global::<FileDialogService>() else {
             return;

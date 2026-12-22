@@ -97,6 +97,9 @@ pub enum SideBarNotice {
     },
 }
 
+/// What `git status` calls the branch of a detached HEAD.
+const DETACHED: &str = "(detached)";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitAction {
     Commit,
@@ -204,6 +207,32 @@ impl SideBar<'_> {
     pub fn last_commit_is_on(&self) -> Option<&str> {
         let branch = &self.snapshot.status.branch;
         branch.upstream.as_deref().filter(|_| branch.ahead == 0)
+    }
+
+    /// The checked-out branch, unless HEAD is detached or has no commit to push.
+    pub fn pushed_branch(&self) -> Option<&str> {
+        let branch = &self.snapshot.status.branch;
+        let name = branch.head.as_deref().filter(|name| *name != DETACHED)?;
+        let can_push = self.can_write()
+            && branch.oid.is_some()
+            && self.snapshot.operation.is_none()
+            && !self.snapshot.remotes.is_empty();
+        can_push.then_some(name)
+    }
+
+    /// Whether a push makes the branch on the remote.
+    pub fn publishes_branch(&self) -> bool {
+        self.pushed_branch().is_some() && self.snapshot.status.branch.upstream.is_none()
+    }
+
+    pub fn can_pull(&self) -> bool {
+        self.can_write()
+            && self.snapshot.operation.is_none()
+            && self.snapshot.status.branch.upstream.is_some()
+    }
+
+    pub fn can_fetch(&self) -> bool {
+        self.can_write() && !self.snapshot.remotes.is_empty()
     }
 
     pub fn can_write(&self) -> bool {

@@ -1,5 +1,5 @@
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Window};
@@ -27,5 +27,12 @@ pub trait SourceControlApp {
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App);
     fn show_in_folder(&self, path: &Path, cx: &mut App);
     fn open_folder(&self, window: &mut Window, cx: &mut App);
+    /// Opens a project in the folder.
+    fn open_project(&self, folder: &Path, window: &mut Window, cx: &mut App);
+    /// Where a clone goes unless the user picks another folder.
+    fn projects_folder(&self, cx: &App) -> PathBuf;
+    fn choose_folder(&self, chosen: Box<dyn FnOnce(PathBuf, &mut App)>, cx: &mut App);
+    /// The program that Git and SSH start to ask for a sign-in.
+    fn askpass_helper(&self) -> Option<PathBuf>;
     fn choose_git(&self, window: &mut Window, cx: &mut App);
 }

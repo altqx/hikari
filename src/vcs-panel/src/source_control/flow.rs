@@ -1,12 +1,14 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
-use futures::channel::oneshot;
-use gpui::{App, AsyncWindowContext, Entity, SharedString, Window};
+use futures::channel::{mpsc, oneshot};
+use gpui::{App, AsyncWindowContext, Entity, Window};
 use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
 
 use super::questions;
 use super::service::SourceControl;
+use super::sign_in::answer_prompts;
 use super::text::tr;
 
 pub(super) enum Stop {
@@ -32,7 +34,60 @@ pub(super) struct Action {
 pub(super) struct Flow {
     pub source_control: Entity<SourceControl>,
     pub root: PathBuf,
-    action: Action,
+    action: Cell<Action>,
+}
+
+/// The pressed button's id, or [`Stop::ByUser`] for Cancel and Escape.
+pub(super) async fn ask(
+    cx: &mut AsyncWindowContext,
+    question: impl FnOnce(&mut Window, &mut App) -> DialogSpec,
+) -> Result<String, Stop> {
+    let (answer, answered) = oneshot::channel();
+    let shown = cx.update(|window, cx| {
+        let spec = question(window, cx).on_close(move |button, _| {
+            let _ = answer.send(button.map(str::to_owned));
+        });
+        show_dialog(window, cx, spec)
+    });
+    if !matches!(shown, Ok(true)) {
+        return Err(Stop::ByUser);
+    }
+    let button = answered.await.ok().flatten();
+    button
+        .filter(|button| button != questions::CANCEL)
+        .ok_or(Stop::ByUser)
+}
+
+pub(super) fn say(cx: &mut AsyncWindowContext, severity: LogSeverity, id: &'static str) {
+    let _ = cx.update(|_, cx| {
+        let title = tr(cx, "source-control-panel-title");
+        let text = tr(cx, id);
+        post_notice(cx, LogNoticeRequest::new(severity, title, text));
+    });
+}
+
+pub(super) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut App) {
+    let reason = match failure.problem {
+        VcsProblem::Conflict => tr(cx, "source-control-has-conflicts"),
+        VcsProblem::TimedOut => tr(cx, "source-control-took-too-long"),
+        VcsProblem::Untrusted => tr(cx, "source-control-trust-first"),
+        VcsProblem::PushRejected => tr(cx, "source-control-pull-first"),
+        VcsProblem::SignInNeeded => tr(cx, "source-control-not-signed-in"),
+        VcsProblem::HostNotTrusted => tr(cx, "source-control-server-not-trusted"),
+        _ => failure
+            .message
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_owned()
+            .into(),
+    };
+    let severity = match failure.problem {
+        VcsProblem::Conflict => LogSeverity::Warning,
+        _ => LogSeverity::Error,
+    };
+    let notice = LogNoticeRequest::new(severity, tr(cx, title), reason);
+    post_notice(cx, notice.details(&*failure.message));
 }
 
 impl Flow {
@@ -45,8 +100,13 @@ impl Flow {
         (!current.is_busy).then(|| Self {
             source_control: source_control.clone(),
             root: current.root.clone(),
-            action,
+            action: Cell::new(action),
         })
+    }
+
+    /// What the flow does from now on, for its texts.
+    pub fn turn_to(&self, action: Action) {
+        self.action.set(action);
     }
 
     /// Starts `work`, and nothing else in the repository until it ends.
@@ -98,40 +158,12 @@ impl Flow {
         cx: &mut AsyncWindowContext,
         job: impl FnOnce(&GitEngine, &Path) -> Result<T, VcsFailure> + Send + 'static,
     ) -> Result<T, Stop> {
-        let doing = self.action.doing;
+        let doing = self.action.get().doing;
+        let (asked, prompts) = mpsc::unbounded();
         let running = self
             .source_control
-            .update(cx, |it, cx| it.run(&self.root, doing, job, cx));
-        Ok(running.await?)
-    }
-
-    /// The pressed button's id, or [`Stop::ByUser`] for Cancel and Escape.
-    pub async fn ask(
-        &self,
-        cx: &mut AsyncWindowContext,
-        question: impl FnOnce(&mut Window, &mut App) -> DialogSpec,
-    ) -> Result<String, Stop> {
-        let (answer, answered) = oneshot::channel();
-        let shown = cx.update(|window, cx| {
-            let spec = question(window, cx).on_close(move |button, _| {
-                let _ = answer.send(button.map(str::to_owned));
-            });
-            show_dialog(window, cx, spec)
-        });
-        if !matches!(shown, Ok(true)) {
-            return Err(Stop::ByUser);
-        }
-        let button = answered.await.ok().flatten();
-        button
-            .filter(|button| button != questions::CANCEL)
-            .ok_or(Stop::ByUser)
-    }
-
-    pub fn say(&self, cx: &mut AsyncWindowContext, severity: LogSeverity, text: SharedString) {
-        let _ = cx.update(|_, cx| {
-            let title = tr(cx, "source-control-panel-title");
-            post_notice(cx, LogNoticeRequest::new(severity, title, text));
-        });
+            .update(cx, |it, cx| it.run(&self.root, doing, asked, job, cx));
+        answer_prompts(running, prompts, cx).await
     }
 
     async fn report(&self, failure: VcsFailure, cx: &mut AsyncWindowContext) {
@@ -139,27 +171,7 @@ impl Flow {
             self.offer_to_remove_lock(failure.problem, cx).await;
             return;
         }
-        let _ = cx.update(|_, cx| {
-            let title = tr(cx, self.action.failed);
-            let reason = match failure.problem {
-                VcsProblem::Conflict => tr(cx, "source-control-has-conflicts"),
-                VcsProblem::TimedOut => tr(cx, "source-control-took-too-long"),
-                VcsProblem::Untrusted => tr(cx, "source-control-trust-first"),
-                _ => failure
-                    .message
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .to_owned()
-                    .into(),
-            };
-            let severity = match failure.problem {
-                VcsProblem::Conflict => LogSeverity::Warning,
-                _ => LogSeverity::Error,
-            };
-            let notice = LogNoticeRequest::new(severity, title, reason);
-            post_notice(cx, notice.details(failure.message));
-        });
+        let _ = cx.update(|_, cx| show_failure(self.action.get().failed, &failure, cx));
     }
 
     async fn offer_to_remove_lock(&self, problem: VcsProblem, cx: &mut AsyncWindowContext) {
@@ -170,16 +182,12 @@ impl Flow {
             return;
         };
         let Some(lock) = lock else {
-            if problem == VcsProblem::Locked
-                && let Ok(text) = cx.update(|_, cx| tr(cx, "source-control-git-was-busy"))
-            {
-                self.say(cx, LogSeverity::Warning, text);
+            if problem == VcsProblem::Locked {
+                say(cx, LogSeverity::Warning, "source-control-git-was-busy");
             }
             return;
         };
-        let asked = self
-            .ask(cx, |_, cx| questions::remove_lock(&self.root, cx))
-            .await;
+        let asked = ask(cx, |_, cx| questions::remove_lock(&self.root, cx)).await;
         if asked.is_err() {
             return;
         }
@@ -190,8 +198,6 @@ impl Flow {
             Ok(()) => (LogSeverity::Info, "source-control-lock-removed"),
             Err(_) => (LogSeverity::Error, "source-control-lock-not-removed"),
         };
-        if let Ok(text) = cx.update(|_, cx| tr(cx, id)) {
-            self.say(cx, severity, text);
-        }
+        say(cx, severity, id);
     }
 }

@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
@@ -12,6 +14,7 @@ use hikari_vcs::{
 };
 
 use super::app::SourceControlApp;
+use super::sign_in::{PromptSender, with_prompts};
 
 const DEEPEST_REPOSITORY: usize = 6;
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
@@ -375,6 +378,7 @@ impl SourceControl {
         &mut self,
         root: &Path,
         doing: &'static str,
+        prompts: PromptSender,
         job: J,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<T, VcsFailure>> + use<T, J>
@@ -383,9 +387,10 @@ impl SourceControl {
         J: FnOnce(&GitEngine, &Path) -> Result<T, VcsFailure> + Send + 'static,
     {
         let (answer, answered) = oneshot::channel();
+        let helper = self.app.askpass_helper();
         if let Some(repo) = self.repository_mut(root) {
             let id = repo.session.run(move |git, root| {
-                let result = job(git, root);
+                let result = with_prompts(git, helper, prompts, |git| job(git, root));
                 let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
                 let _ = answer.send(result);
                 outcome
@@ -421,6 +426,26 @@ impl SourceControl {
             repo.is_busy = is_busy;
             cx.notify();
         }
+    }
+
+    /// Clones into the new folder `dest`. Setting `cancel` stops it and removes the folder.
+    pub(super) fn clone_repository(
+        &self,
+        address: String,
+        dest: PathBuf,
+        prompts: PromptSender,
+        cancel: Arc<AtomicBool>,
+        on_progress: impl Fn(GitProgress) + Send + Sync + 'static,
+        cx: &App,
+    ) -> Task<Result<(), VcsFailure>> {
+        let mut engine = self.engine.for_job(cancel, on_progress);
+        engine.set_trust(TrustMode::Trusted);
+        let helper = self.app.askpass_helper();
+        cx.background_spawn(async move {
+            with_prompts(&engine, helper, prompts, |git| {
+                git.clone_repo(&address, &dest)
+            })
+        })
     }
 
     pub fn trust_folder(&mut self, root: &Path, cx: &mut Context<Self>) {

@@ -257,24 +257,38 @@ pub(super) fn show_commit_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let can_amend = can_amend(source_control, cx);
-    let mut menu = Menu::new(can_amend, cx);
-    menu.change("source-control-amend", "commit-amend", |it, window, cx| {
-        it.amend(window, cx);
-    });
+    let Some(repo) = source_control.read(cx).current() else {
+        return;
+    };
+    let Some(bar) = repo.side_bar().filter(|_| !repo.is_busy) else {
+        return;
+    };
+    let can_commit = bar.commit_button(&repo.message).blocked.is_none();
+    let mut menu = Menu::new(true, cx);
+    menu.row(
+        "source-control-commit-and-push",
+        "commit-push",
+        can_commit && bar.pushed_branch().is_some(),
+        |it, window, cx| it.commit_and_push(window, cx),
+    );
+    menu.row(
+        "source-control-amend",
+        "commit-amend",
+        bar.can_amend(&repo.message),
+        |it, window, cx| it.amend(window, cx),
+    );
     let spec = menu.spec(source_control.clone(), below.bottom_left());
     show_context_menu(window, cx, spec.below(below));
 }
 
-fn can_amend(source_control: &Entity<SourceControl>, cx: &App) -> bool {
-    source_control.read(cx).current().is_some_and(|repo| {
-        let bar = repo.side_bar();
-        !repo.is_busy && bar.is_some_and(|bar| bar.can_amend(&repo.message))
-    })
-}
-
 type Run = fn(&Actions<'_>, &mut Window, &mut App);
 
+const FETCH: &str = "source_control.fetch";
+const PULL: &str = "source_control.pull";
+const PULL_REBASE: &str = "source_control.pull_rebase";
+const PUSH: &str = "source_control.push";
+const COMMIT_AND_PUSH: &str = "source_control.commit_and_push";
+const CLONE: &str = "source_control.clone";
 const AMEND: &str = "source_control.amend";
 const UNDO_COMMIT: &str = "source_control.undo_last_commit";
 const STASH: &str = "source_control.stash";
@@ -285,7 +299,15 @@ const DISCARD_ALL: &str = "source_control.discard_all";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
 
-const COMMANDS: [(&str, Run); 9] = [
+const COMMANDS: [(&str, Run); 15] = [
+    (FETCH, |it, window, cx| it.fetch(window, cx)),
+    (PULL, |it, window, cx| it.pull(false, window, cx)),
+    (PULL_REBASE, |it, window, cx| it.pull(true, window, cx)),
+    (PUSH, |it, window, cx| it.push(window, cx)),
+    (COMMIT_AND_PUSH, |it, window, cx| {
+        it.commit_and_push(window, cx);
+    }),
+    (CLONE, |it, window, cx| it.clone_repository(window, cx)),
     (AMEND, |it, window, cx| it.amend(window, cx)),
     (UNDO_COMMIT, |it, window, cx| {
         it.undo_last_commit(window, cx)
@@ -354,6 +376,7 @@ fn panel_rows(cx: &App) -> Vec<MenuItem> {
                 .enabled(is_enabled),
         )
     };
+    let can_commit = bar.is_some_and(|bar| bar.commit_button(&repo.message).blocked.is_none());
     let has_stash = bar.is_some_and(|bar| bar.latest_stash().is_some());
     let stash_rows = vec![
         row(
@@ -383,6 +406,25 @@ fn panel_rows(cx: &App) -> Vec<MenuItem> {
     ];
     vec![
         row(
+            FETCH,
+            "source-control-fetch",
+            "fetch",
+            bar.is_some_and(|bar| bar.can_fetch()),
+        ),
+        row(
+            PULL_REBASE,
+            "source-control-pull-rebase",
+            "pull",
+            bar.is_some_and(|bar| bar.can_pull()),
+        ),
+        row(
+            COMMIT_AND_PUSH,
+            "source-control-commit-and-push",
+            "commit-push",
+            can_commit && bar.is_some_and(|bar| bar.pushed_branch().is_some()),
+        ),
+        MenuItem::Separator,
+        row(
             AMEND,
             "source-control-amend",
             "commit-amend",
@@ -410,6 +452,12 @@ fn panel_rows(cx: &App) -> Vec<MenuItem> {
             can_change(repo) && !repo.groups.changes.is_empty(),
         ),
         MenuItem::Separator,
+        row(
+            CLONE,
+            "source-control-clone-repository",
+            "clone-repository",
+            true,
+        ),
         row(
             SHOW_IN_FOLDER,
             "source-control-show-in-folder",

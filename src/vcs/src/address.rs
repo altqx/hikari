@@ -29,9 +29,61 @@ pub fn without_credentials(text: &str) -> String {
     clean
 }
 
+/// The name `git clone` gives the folder for `address`, or an empty one when it has none.
+pub fn clone_folder_name(address: &str) -> String {
+    let address = address.trim().trim_end_matches(['/', '\\']);
+    let address = address.strip_suffix("/.git").unwrap_or(address);
+    let is_only_host = address
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.contains('/'));
+    if is_only_host {
+        return String::new();
+    }
+    let name = address.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    if is_folder_name(name) {
+        name.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Whether `name` names one new folder on every system.
+pub fn is_folder_name(name: &str) -> bool {
+    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
+    let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
+    let is_device = DEVICES.iter().any(|device| {
+        let number = stem.strip_prefix(device);
+        number.is_some_and(|number| match *device {
+            "com" | "lpt" => number.len() == 1 && number.as_bytes()[0].is_ascii_digit(),
+            _ => number.is_empty(),
+        })
+    });
+    !name.is_empty()
+        && !is_device
+        && !name.ends_with(['.', ' '])
+        && !name.starts_with(' ')
+        && !name.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clone_gets_the_repository_name_and_never_leaves_its_parent_folder() {
+        for (address, name) in [
+            ("https://git.example.org/group/signs.git/", "signs"),
+            ("git@example.org:signs.git", "signs"),
+            ("/srv/repositories/signs/.git", "signs"),
+            (r"C:\work\signs", "signs"),
+            ("https://git.example.org", ""),
+            ("https://git.example.org/group/..", ""),
+            ("https://git.example.org/group/nul.git", ""),
+        ] {
+            assert_eq!(clone_folder_name(address), name, "{address}");
+        }
+    }
 
     #[test]
     fn credentials_leave_every_address_and_the_rest_stays() {
