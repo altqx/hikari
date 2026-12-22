@@ -23,7 +23,7 @@ use hikari_panel_explorer::{
 };
 use hikari_panel_home::{
     GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, SAMPLE_FRAME_HEIGHT,
-    SAMPLE_FRAME_WIDTH, open_getting_started,
+    SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
@@ -112,6 +112,14 @@ fn register_chrome_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_GETTING_STARTED", |_, window, cx| {
             let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
             show_getting_started(false, window, cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler("GLOBAL_IMPORT_LEGACY_SETTINGS", |args, window, cx| {
+            let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
+            let folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+            let renderers = crate::sample_frame::SampleRenderers::discover().names();
+            let roll_back = args["rollBack"] == true;
+            open_settings_import(folder.root(), &renderers, roll_back, window, cx);
             Ok(Value::Null)
         });
     });
