@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-use gpui::{App, CursorStyle, KeyDownEvent, KeyUpEvent, Modifiers, Window};
+use gpui::{App, CursorStyle, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Window};
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
     Keymap, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
-    VisualTool as ShellVisualTool,
+    VideoPointerKind, VisualTool as ShellVisualTool,
 };
 use hikari_visual_tools::Family;
 
@@ -20,6 +20,7 @@ pub struct VisualToolAdapter {
     id: &'static str,
     last_cursor: Arc<RwLock<CursorStyle>>,
     last_hide_cursor: Arc<AtomicBool>,
+    middle_held: bool,
 }
 
 impl VisualToolAdapter {
@@ -29,6 +30,7 @@ impl VisualToolAdapter {
             id: family_tool_id(family),
             last_cursor: Arc::new(RwLock::new(CursorStyle::Arrow)),
             last_hide_cursor: Arc::new(AtomicBool::new(false)),
+            middle_held: false,
         }
     }
 
@@ -91,11 +93,35 @@ impl VideoOverlay for VisualToolAdapter {
             if ctrl.active_family() != self.family {
                 ctrl.select_family(self.family, ctrl_cx);
             }
+            if event.button == Some(MouseButton::Middle) && !ctrl.takes_middle_button() {
+                match event.kind {
+                    VideoPointerKind::Down | VideoPointerKind::DoubleClick => {
+                        self.middle_held = true;
+                        return (
+                            VideoOverlayOutcome::Ignored,
+                            ctrl.cursor(),
+                            ctrl.hide_cursor(),
+                        );
+                    }
+                    VideoPointerKind::Up if std::mem::take(&mut self.middle_held) => {
+                        let press = VideoPointerEvent {
+                            kind: VideoPointerKind::Down,
+                            ..*event
+                        };
+                        ctrl.handle_pointer(&press, viewport, ctrl_cx);
+                    }
+                    _ => {}
+                }
+            }
             let outcome = ctrl.handle_pointer(event, viewport, ctrl_cx);
             (outcome, ctrl.cursor(), ctrl.hide_cursor())
         });
         self.sync_cursor(cursor, hide);
-        outcome
+        if self.family == Family::Crosshair {
+            outcome.unclaimed()
+        } else {
+            outcome
+        }
     }
 
     fn paint(&mut self, viewport: &VideoViewport, window: &mut Window, cx: &mut App) {

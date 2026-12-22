@@ -12,15 +12,18 @@ layer = "L3"
 
 [dependencies]
 gpui = { workspace = true }
+hikari-a11y = { workspace = true }
 hikari-audio-core = { workspace = true }
 hikari-audio-output = { workspace = true }
 hikari-dock = { workspace = true }
+hikari-i18n = { workspace = true }
 hikari-document = { workspace = true }
 hikari-seams = { workspace = true }
 hikari-settings = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
 image = { workspace = true }
+serde_json = { workspace = true }
 smallvec = { workspace = true }
 
 [dev-dependencies]

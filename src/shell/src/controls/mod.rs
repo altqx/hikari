@@ -10,6 +10,7 @@ mod range;
 mod style;
 mod surface;
 mod tier_save;
+mod tier_transfer;
 mod toggle;
 mod tooltip;
 
@@ -22,7 +23,8 @@ pub use date_picker::{
 };
 pub use field::{
     ComboBox, ComboPopupList, DismissHandler, EditableComboBox, FieldAlign, FieldInput, FieldLook,
-    SelectHandler, SpinBox, SpinBoxEvent, TextField, field_frame, int_input, spin_box_height,
+    SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
+    padded_text_area, spin_box_height,
 };
 pub(crate) use focus::push_button_focused;
 pub use focus::{
@@ -44,6 +46,7 @@ pub use surface::{
     frame, list_surface, popover_surface, row_focus_frame,
 };
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
+pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn list_svg_roles(dir: &Path) -> Vec<(String, String)> {
+fn list_svg_roles(dir: &Path, prefix: &str) -> Vec<(String, String)> {
     let mut icons = Vec::new();
     let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
     for entry in entries {
@@ -22,10 +22,9 @@ fn list_svg_roles(dir: &Path) -> Vec<(String, String)> {
                 .and_then(|s| s.to_str())
                 .expect("UTF-8 .svg stem")
                 .to_string();
-            icons.push((role, file));
+            icons.push((format!("{prefix}{role}"), format!("{prefix}{file}")));
         }
     }
-    icons.sort_by(|a, b| a.0.cmp(&b.0));
     icons
 }
 
@@ -35,7 +34,9 @@ fn main() {
     println!("cargo:rerun-if-changed=../../assets/icons");
     println!("cargo:rerun-if-changed=../../assets/icons/manifest.json");
 
-    let icons = list_svg_roles(&icons_dir);
+    let mut icons = list_svg_roles(&icons_dir, "");
+    icons.extend(list_svg_roles(&icons_dir.join("32"), "32/"));
+    icons.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::with_capacity(icons.len() * 96 + 256);
     out.push_str(
         "pub(crate) const BUNDLED_ICON_MANIFEST: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../assets/icons/manifest.json\"));\n\n",

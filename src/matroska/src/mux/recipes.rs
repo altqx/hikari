@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::mux::{
     ChapterSourceChoice, MuxAttachmentPlan, MuxError, MuxPlan, MuxProblem, MuxSource, MuxTrackPlan,
-    TrackFlags, TrackType, font_mime_type,
+    TrackFlags, TrackType, is_same_file,
 };
 
 /// One track matching rule inside a [`MuxPreset`] (`[[mux.rule]]` in `project.toml`).
@@ -287,10 +287,7 @@ pub fn build_mkvmerge_options(plan: &MuxPlan) -> Result<Vec<String>, MuxError> {
                 args.push(path_str(chap));
             }
         }
-        ChapterSourceChoice::Video => {}
-        ChapterSourceChoice::None => {
-            args.push("--no-chapters".to_owned());
-        }
+        ChapterSourceChoice::Video | ChapterSourceChoice::None => {}
     }
 
     let mut file_order: Vec<PathBuf> = Vec::new();
@@ -301,7 +298,7 @@ pub fn build_mkvmerge_options(plan: &MuxPlan) -> Result<Vec<String>, MuxError> {
                 "A .hss can't go in the MKV. Add its compiled ASS instead.",
             ));
         }
-        if paths_equal(&track.source_file, &plan.output_path) {
+        if is_same_file(&track.source_file, &plan.output_path) {
             return Err(MuxError::new(
                 MuxProblem::OutputReplacesInput,
                 "The output would replace an input.",
@@ -326,10 +323,11 @@ pub fn build_mkvmerge_options(plan: &MuxPlan) -> Result<Vec<String>, MuxError> {
         push_track_filter(&mut args, "--video-tracks", "--no-video", &kept_video);
         push_track_filter(&mut args, "--audio-tracks", "--no-audio", &kept_audio);
         push_track_filter(&mut args, "--subtitle-tracks", "--no-subtitles", &kept_subs);
-        if file_idx == 0 && !plan.keep_source_attachments {
+        if !plan.keep_source_attachments {
             args.push("--no-attachments".to_owned());
         }
-        if file_idx == 0 && plan.chapters_choice == ChapterSourceChoice::Hss {
+        let is_the_video = file_idx == 0;
+        if !(is_the_video && plan.chapters_choice == ChapterSourceChoice::Video) {
             args.push("--no-chapters".to_owned());
         }
 
@@ -426,21 +424,16 @@ pub fn build_mkvmerge_options(plan: &MuxPlan) -> Result<Vec<String>, MuxError> {
                 "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS.",
             ));
         }
-        if paths_equal(&att.path, &plan.output_path) {
+        if is_same_file(&att.path, &plan.output_path) {
             return Err(MuxError::new(
                 MuxProblem::OutputReplacesInput,
                 "The output would replace an input.",
             ));
         }
-        let mime = if att.is_font {
-            font_mime_type(&att.name, plan.legacy_font_types).to_owned()
-        } else {
-            att.mime_type.clone()
-        };
         args.push("--attachment-name".to_owned());
         args.push(att.name.clone());
         args.push("--attachment-mime-type".to_owned());
-        args.push(mime);
+        args.push(att.written_mime_type(plan.legacy_font_types).to_owned());
         if let Some(desc) = &att.description
             && !desc.is_empty()
         {
@@ -895,16 +888,6 @@ fn is_hss_path(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("hss"))
-}
-
-fn paths_equal(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
 }
 
 fn path_str(p: &Path) -> String {

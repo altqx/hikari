@@ -419,6 +419,7 @@ impl MediaTimeline {
         self.current_frame
     }
 
+    /// Counts the changes; a new current frame alone is not one.
     pub const fn generation(&self) -> u64 {
         self.generation
     }
@@ -567,11 +568,7 @@ impl MediaTimeline {
     }
 
     pub fn set_current_frame(&mut self, frame: Option<i64>) {
-        if self.current_frame == frame {
-            return;
-        }
         self.current_frame = frame;
-        self.bump();
     }
 
     pub fn clear_video(&mut self) {

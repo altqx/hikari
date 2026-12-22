@@ -10,10 +10,12 @@ pub mod fit;
 pub mod hud;
 pub mod source;
 pub mod stage;
+pub mod transport;
 pub mod view;
 
 pub use commands::{
     ActiveVideoPanelHandle, active_video_panel, register_video_commands, set_active_video_panel,
+    video_loaded,
 };
 pub use context_menu::{
     CapturedRgbaSnapshot, MemorySnapshotClipboard, RecentMenuFile, VideoContextMenuInputs,
@@ -26,7 +28,7 @@ pub use dummy_video_dialog::{
     VideoDetailsModel, build_dummy_frame_source, format_ass_rgb, parse_duration_ms,
 };
 pub use fit::{
-    CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, DockVideoResizeSink, ResizeContext, VideoResizeSink,
+    CHROME_HEIGHT, CHROME_WIDTH, DockVideoResizeSink, ResizeContext, VideoResizeSink,
     VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size, install_video_resize_sink,
 };
@@ -50,7 +52,11 @@ pub use source::{
 };
 pub use stage::StagePaintStats;
 pub use view::{
-    AspectChoice, FullscreenSettings, PANEL_VIDEO, PlaybackPlayerBackend, VideoPanelRegistration,
-    VideoPanelView, ZoomPreset, register_video_panel, resolve_playback_player,
-    resolve_subtitle_provider, video_open_policy_from_settings,
+    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, FullscreenLeave,
+    FullscreenSettings, InstalledSubtitleProviders, PANEL_VIDEO, PlaybackPlayerBackend,
+    ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler, VideoFullscreenOpener,
+    VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoPanelRegistration, VideoPanelView,
+    ZoomPreset, install_video_fullscreen_leave_handler, install_video_fullscreen_opener,
+    register_video_panel, resolve_playback_player, resolve_subtitle_provider,
+    video_fullscreen_root, video_open_policy_from_settings,
 };

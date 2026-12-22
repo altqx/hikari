@@ -65,7 +65,7 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         if VideoFullscreenControl::state(cx).is_some_and(|s| s.has_video) {
             CommandAvailability::Enabled
         } else {
-            CommandAvailability::Disabled(None)
+            CommandAvailability::Disabled(Some("main-window-open-a-video-first"))
         }
     });
 }

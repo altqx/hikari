@@ -1,24 +1,39 @@
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
-use hikari_document::{DocumentId, SessionDiff, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, Selection, SharedLine, SubtitleDocument};
+use hikari_editor::EDITOR_PANEL_NAME;
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_panel_video::{
-    PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle, VideoSourceMeta,
-    install_video_frame_source,
+    FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
+    VideoFrameSourceHandle, VideoSourceMeta, active_video_panel, install_video_frame_source,
+    install_video_fullscreen_leave_handler,
 };
 use hikari_seams::SubtitleRendererFactory;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest,
-    MediaSessionHandle, SharedSessionHandle, WorkspaceHandle,
+    ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
+    DocumentSessionEntity, ForwardedLaunchQueue, ForwardedRequest, MediaSessionHandle,
+    SettingsChanged, SettingsHandle, WorkspaceHandle,
+};
+use hikari_subtitle::{
+    AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
 };
 use hikari_video::frame::VideoDecoderFactory;
+use hikari_video::overlay::FontLease;
+use hikari_video::properties::session_video_matrix;
+use hikari_video::selection::{ordered_providers, resolve_provider};
 use hikari_video::sources::is_video_extension;
+use hikari_video::timing::line_at_video_time;
+use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
@@ -32,6 +47,8 @@ impl Global for LiveVideoHandle {}
 
 /// Owns shell subscriptions syncing active subtitle document edits into [`LiveVideoFrameSource`].
 pub struct VideoSubtitleSyncGuard {
+    dedupe: Arc<Mutex<SyncDedupe>>,
+    shown_edits: Option<Subscription>,
     #[allow(dead_code)]
     subscriptions: Vec<Subscription>,
 }
@@ -42,6 +59,57 @@ impl Global for VideoSubtitleSyncGuard {}
 struct SyncDedupe {
     last_doc: Option<DocumentId>,
     last_revision: u64,
+    fonts: Option<FontsKey>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FontsKey {
+    document: Option<DocumentId>,
+    attached: AttachedFontsKey,
+    external: Vec<(String, usize)>,
+}
+
+// MUST KILL: leaves out the project folder's fonts until W29's projects land
+fn sync_fonts(
+    dedupe: &Mutex<SyncDedupe>,
+    source: &LiveVideoFrameSource,
+    document: Option<(DocumentId, &SubtitleDocument)>,
+    cx: &App,
+) {
+    let external = cx
+        .try_global::<FontCatalogsHandle>()
+        .map(|catalogs| catalogs.0.read(cx).external_font_leases())
+        .unwrap_or_default();
+    let key = FontsKey {
+        document: document.map(|(id, _)| id),
+        attached: document
+            .map(|(_, document)| attached_fonts_key(document.parts()))
+            .unwrap_or_default(),
+        external: external
+            .iter()
+            .map(|font| (font.name.clone(), font.bytes.as_ptr() as usize))
+            .collect(),
+    };
+    let mut dedupe = dedupe.lock().unwrap_or_else(|e| e.into_inner());
+    if dedupe.fonts.as_ref() == Some(&key) {
+        return;
+    }
+    let attached = document
+        .map(|(_, document)| attached_fonts(document.parts()))
+        .unwrap_or_default();
+    let fonts = attached
+        .into_iter()
+        .map(|font| FontLease {
+            family: String::from_utf8_lossy(&font.name).into_owned(),
+            bytes: Arc::new(font.bytes),
+        })
+        .chain(external.iter().map(|font| FontLease {
+            family: font.name.clone(),
+            bytes: Arc::new(font.bytes.to_vec()),
+        }))
+        .collect();
+    source.set_fonts(fonts);
+    dedupe.fonts = Some(key);
 }
 
 fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -74,6 +142,36 @@ fn is_subtitle_extension(ext: &str) -> bool {
     )
 }
 
+fn setting(id: &str, cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_some_and(|settings| settings.0.read(cx).boolean(id, WindowId(0)))
+}
+
+/// The script the video shows: translation pairs as their lines, without the original when it is hidden.
+pub(crate) fn renderer_script<L: LineFields + Clone>(
+    document: &DocumentParts<L>,
+    cx: &App,
+) -> Vec<u8> {
+    let options = SaveOptions {
+        hide_original_on_video: setting(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
+        renderer: true,
+    };
+    encode_ass(document, options)
+}
+
+/// As [`renderer_script`], with the line being typed as it is now.
+pub(crate) fn session_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
+    let draft = session
+        .draft_record()
+        .filter(|_| !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx));
+    let Some(draft) = draft else {
+        return renderer_script(session.parts(), cx);
+    };
+    let mut document = SubtitleDocument::new(session.parts().clone());
+    let _ = document.replace_line(SharedLine::from(draft));
+    renderer_script(document.parts(), cx)
+}
+
 fn sync_active_subtitles(
     dedupe: &Arc<Mutex<SyncDedupe>>,
     source: &Arc<LiveVideoFrameSource>,
@@ -92,6 +190,8 @@ fn sync_active_subtitles(
             d.last_revision = 0;
             let _ = source.set_subtitles(Vec::new());
         }
+        drop(d);
+        sync_fonts(dedupe, source, None, cx);
         return;
     };
     let Some(session) = ws.active_session(cx) else {
@@ -106,8 +206,46 @@ fn sync_active_subtitles(
         d.last_doc = Some(doc_id);
         d.last_revision = rev;
     }
-    let encoded = encode_ass(session.document().parts(), SaveOptions::default());
-    let _ = source.set_subtitles(encoded);
+    source.set_document_matrix(&session_video_matrix(session));
+    sync_fonts(dedupe, source, Some((doc_id, session.document())), cx);
+    let _ = source.set_subtitles(session_script(session, cx));
+}
+
+fn sync_edits(dedupe: &Arc<Mutex<SyncDedupe>>, source: &Arc<LiveVideoFrameSource>, cx: &mut App) {
+    if source.metadata().is_none() {
+        return;
+    }
+    sync_active_subtitles(dedupe, source, true, cx);
+    if let Some(panel) = active_video_panel(cx) {
+        panel.update(cx, |_, cx| cx.notify());
+    }
+}
+
+/// Gives a video that has just opened the edits made while there was none.
+fn sync_opened_video(source: &Arc<LiveVideoFrameSource>, cx: &mut App) {
+    let dedupe = cx
+        .try_global::<VideoSubtitleSyncGuard>()
+        .map(|guard| Arc::clone(&guard.dedupe));
+    if let Some(dedupe) = dedupe {
+        sync_edits(&dedupe, source, cx);
+    }
+}
+
+fn follow_edits(
+    session: Option<Entity<DocumentSessionEntity>>,
+    dedupe: &Arc<Mutex<SyncDedupe>>,
+    source: &Arc<LiveVideoFrameSource>,
+    cx: &mut App,
+) -> Option<Subscription> {
+    let session = session?;
+    let (dedupe, source) = (Arc::clone(dedupe), Arc::clone(source));
+    Some(
+        cx.subscribe(&session, move |_, event: &DocumentSessionChanged, cx| {
+            if event.diff.document || event.diff.draft {
+                sync_edits(&dedupe, &source, cx);
+            }
+        }),
+    )
 }
 
 /// Installs [`LiveVideoHandle`], [`VideoFrameSourceHandle`], and owned subtitle sync subscriptions.
@@ -133,44 +271,193 @@ pub fn install_video_wiring(
 
     let dedupe = Arc::new(Mutex::new(SyncDedupe::default()));
     let mut subscriptions = Vec::new();
+    let mut shown_edits = None;
 
     if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         let dedupe_ws = Arc::clone(&dedupe);
         let source_ws = Arc::clone(&source);
+        let shown = ws_entity.read(cx).active_session_entity();
+        shown_edits = follow_edits(shown, &dedupe, &source, cx);
         subscriptions.push(cx.subscribe(
             &ws_entity,
-            move |_ws, _ev: &ActiveDocumentChanged, cx| {
+            move |_ws, event: &ActiveDocumentChanged, cx| {
+                let edits = follow_edits(event.session.clone(), &dedupe_ws, &source_ws, cx);
+                cx.global_mut::<VideoSubtitleSyncGuard>().shown_edits = edits;
                 sync_active_subtitles(&dedupe_ws, &source_ws, false, cx);
             },
         ));
     }
 
-    if let Some(shared_entity) = cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()) {
-        let dedupe_shared = Arc::clone(&dedupe);
-        let source_shared = Arc::clone(&source);
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        let (dedupe, source) = (Arc::clone(&dedupe), Arc::clone(&source));
         subscriptions.push(
-            cx.subscribe(&shared_entity, move |_shared, diff: &SessionDiff, cx| {
-                if diff.document {
-                    sync_active_subtitles(&dedupe_shared, &source_shared, false, cx);
+            cx.subscribe(&settings, move |_, event: &SettingsChanged, cx| {
+                let shown_by = [
+                    ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO,
+                    ids::VIDEO_DISABLE_LIVE_EDITING,
+                ];
+                if event.full_reload || shown_by.iter().any(|id| event.changed_ids.contains(id)) {
+                    sync_edits(&dedupe, &source, cx);
                 }
             }),
         );
     }
 
+    let fonts_changed: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let (dedupe_fonts, source_fonts) = (Arc::clone(&dedupe), Arc::clone(&source));
+    subscriptions.push(cx.observe_global::<FontCatalogsHandle>(move |cx| {
+        let catalogs = cx.global::<FontCatalogsHandle>().0.clone();
+        let (dedupe, source) = (Arc::clone(&dedupe_fonts), Arc::clone(&source_fonts));
+        let subscription = cx.subscribe(&catalogs, move |_, event: &FontCatalogsEvent, cx| {
+            if matches!(event, FontCatalogsEvent::FontsChanged(_)) {
+                sync_active_subtitles(&dedupe, &source, true, cx);
+            }
+        });
+        *fonts_changed.borrow_mut() = Some(subscription);
+    }));
+
     sync_active_subtitles(&dedupe, &source, false, cx);
-    cx.set_global(VideoSubtitleSyncGuard { subscriptions });
+    cx.set_global(VideoSubtitleSyncGuard {
+        dedupe,
+        shown_edits,
+        subscriptions,
+    });
 }
 
-pub(crate) fn ensure_video_panel_visible(
-    dock: &Entity<DockWorkspace>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+/// Holds the settings subscription that follows `video.subtitleProvider`.
+pub struct SubtitleProviderGuard {
+    #[allow(dead_code)]
+    subscription: Option<Subscription>,
+}
+
+impl Global for SubtitleProviderGuard {}
+
+/// Looks for VSFilterMod off the UI thread, offers it beside `libass`, and follows the
+/// `video.subtitleProvider` setting from then on.
+pub fn install_subtitle_providers(cx: &mut App) {
+    if cx.has_global::<SubtitleProviderGuard>() {
+        return;
+    }
+    cx.set_global(InstalledSubtitleProviders::default());
+    let subscription = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .map(|settings| {
+            cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+                if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
+                    apply_subtitle_provider_setting(cx);
+                }
+            })
+        });
+    cx.set_global(SubtitleProviderGuard { subscription });
+    cx.spawn(async move |cx| {
+        let found = cx
+            .background_executor()
+            .spawn(async { VsFilterModRendererFactory::discover() })
+            .await;
+        cx.update(|cx| match found {
+            Some(Ok(factory)) => {
+                if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+                    live.add_subtitle_provider(VSFILTERMOD_PROVIDER, Arc::new(factory));
+                }
+                cx.global_mut::<InstalledSubtitleProviders>()
+                    .0
+                    .push(VSFILTERMOD_PROVIDER.to_owned());
+                apply_subtitle_provider_setting(cx);
+            }
+            Some(Err(err)) => eprintln!("VSFilterMod renderer not loaded: {err}"),
+            None => {}
+        });
+    })
+    .detach();
+}
+
+fn apply_subtitle_provider_setting(cx: &mut App) {
+    let requested = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.read(cx).text(ids::VIDEO_SUBTITLE_PROVIDER, WindowId(0)))
+        .unwrap_or_default();
+    let installed = cx
+        .try_global::<InstalledSubtitleProviders>()
+        .map(|p| p.0.clone())
+        .unwrap_or_default();
+    let names: Vec<&str> = installed.iter().map(String::as_str).collect();
+    let available = ordered_providers(&names);
+    let chosen = resolve_provider(&requested, &available).to_owned();
+    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+        live.select_subtitle_provider(&chosen);
+    }
+}
+
+pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     if dock.read(cx).is_panel_shown(PANEL_VIDEO, cx) {
         return;
     }
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(PANEL_VIDEO, window, cx);
+    });
+}
+
+/// Selects the line at the shown frame after leaving full screen, and shows the editor when asked to.
+pub fn bind_fullscreen_leave(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let dock = dock.downgrade();
+    install_video_fullscreen_leave_handler(
+        Rc::new(move |leave, panel, window, cx| {
+            let time = panel.read(cx).time_and_length_ms(cx);
+            match leave {
+                FullscreenLeave::DoubleClick => {
+                    let wanted = cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+                        settings
+                            .0
+                            .read(cx)
+                            .boolean(ids::GRID_SET_VISIBLE_LINE_AFTER_FULL_SCREEN, WindowId(0))
+                    });
+                    if wanted {
+                        select_line_at(time, true, cx);
+                    }
+                }
+                FullscreenLeave::OpenEditor => {
+                    select_line_at(time, false, cx);
+                    let _ = dock.update(cx, |dock, cx| {
+                        let _ = dock.show_panel(EDITOR_PANEL_NAME, window, cx);
+                    });
+                }
+            }
+        }),
+        cx,
+    );
+}
+
+fn select_line_at(time_and_length_ms: Option<(i64, i64)>, commit_draft: bool, cx: &mut App) {
+    let Some((time_ms, length_ms)) = time_and_length_ms else {
+        return;
+    };
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let workspace = workspace.read(cx);
+    let untitled = workspace
+        .active_document()
+        .and_then(|id| workspace.destination(id))
+        .is_none_or(|path| path.as_os_str().is_empty());
+    let Some(session) = workspace.active_session_entity().filter(|_| !untitled) else {
+        return;
+    };
+    let to_i32 = |ms: i64| i32::try_from(ms).unwrap_or(i32::MAX);
+    session.update(cx, |session, cx| {
+        if commit_draft {
+            session.commit_draft(cx);
+        }
+        // MUST KILL: ignores the grid's filter, so a filtered-out line can be selected
+        let shown = |_| true;
+        if let Some(line) = line_at_video_time(
+            session.document(),
+            shown,
+            to_i32(time_ms),
+            to_i32(length_ms),
+        ) {
+            session.set_selection(Selection::single(line), cx);
+        }
     });
 }
 
@@ -199,7 +486,7 @@ pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
         .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
     let doc = SubtitleDocument::new(loaded.document);
     let line_count = doc.lines().count();
-    let encoded = encode_ass(doc.parts(), SaveOptions::default());
+    let encoded = renderer_script(doc.parts(), cx);
 
     if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         ws_entity.update(cx, |ws, cx| {
@@ -224,12 +511,28 @@ pub fn open_video_file(
         .try_global::<LiveVideoHandle>()
         .map(|h| Arc::clone(&h.0))
         .ok_or_else(|| "LiveVideoHandle is not installed".to_owned())?;
+    crate::media_commands::close_timecodes(cx);
     live.open_path(path, Instant::now())
         .map_err(|e| format!("failed to open video {}: {e}", path.display()))?;
     sync_media_timeline(&live, cx);
+    sync_opened_video(&live, cx);
     if let (Some(dock), Some(window)) = (dock, window) {
         ensure_video_panel_visible(dock, window, cx);
     }
+    if let Some(view) = active_video_panel(cx) {
+        let keyframes = live
+            .timeline_snapshot()
+            .map(|(_, _, _, keyframes)| keyframes.into_iter().map(i64::from).collect())
+            .unwrap_or_default();
+        view.update(cx, |view, cx| {
+            view.set_playing(false, None, cx);
+            view.set_keyframes(keyframes, cx);
+            view.seek_to_frame(0, cx);
+        });
+    }
+    crate::media_commands::forget_keyframes_file(cx);
+    crate::media_commands::remember_recent(ids::RECENT_VIDEO, &path.to_string_lossy(), cx);
+    crate::audio_wiring::open_audio_file_in_background(path.to_path_buf(), cx);
     live.metadata()
         .ok_or_else(|| format!("opened video {} has no metadata", path.display()))
 }
@@ -388,6 +691,7 @@ mod tests {
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
     };
     use hikari_video::frame::{VideoDecodeError, VideoDecoder};
+    use hikari_video::sources::DummyVideoDecoder;
 
     use super::*;
 
@@ -496,7 +800,7 @@ mod tests {
                     s.bind_workspace(&ws, cx);
                     s
                 });
-                cx.set_global(SharedSessionHandle(shared));
+                cx.set_global(hikari_shell::SharedSessionHandle(shared));
                 let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
                 cx.set_global(MediaSessionHandle(media));
 
@@ -531,6 +835,53 @@ mod tests {
             "expected serialized ASS bytes pushed to subtitle renderer"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn the_video_shows_a_line_as_it_is_typed_and_after_undo(cx: &mut gpui::TestAppContext) {
+        let scripts: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let shown = || {
+            let scripts = scripts.lock().unwrap_or_else(|e| e.into_inner());
+            String::from_utf8(scripts.last().expect("script").clone()).expect("UTF-8")
+        };
+        let line = "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello";
+        let document = load_subtitle(format!("[Events]\n{line}\n").as_bytes(), "ass");
+        let session = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            install_video_wiring(
+                cx,
+                Arc::new(UnusedDecoderFactory),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::clone(&scripts),
+                    created: Arc::default(),
+                }),
+            );
+            let video = DummyVideoDecoder::from_spec("?dummy:25.000000:50:320:240:47:163:254:");
+            let live = Arc::clone(&cx.global::<LiveVideoHandle>().0);
+            live.open_decoder(Box::new(video.expect("video")), "video", Instant::now())
+                .expect("open");
+            let document = SubtitleDocument::new(document.expect("subtitles").document);
+            workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
+            workspace.read(cx).active_session_entity().expect("session")
+        });
+        cx.run_until_parked();
+        assert!(shown().contains("Hello"));
+
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("line").id;
+            session.edit_draft_text(line, b"Typed".to_vec(), cx)
+        });
+        cx.run_until_parked();
+        assert!(shown().contains("Typed") && !shown().contains("Hello"));
+
+        session.update(cx, |session, cx| {
+            session.commit_draft(cx);
+            session.undo(cx);
+        });
+        cx.run_until_parked();
+        assert!(shown().contains("Hello") && !shown().contains("Typed"));
     }
 
     #[test]
