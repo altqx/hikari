@@ -5,12 +5,13 @@ use gpui::{
     Window, accesskit, canvas, div, prelude::*, px,
 };
 
-use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, visual_focus};
+use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
 use super::style::{
-    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_ring, over,
+    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_outline, over,
     paint_check_mark, rgba, transparent, with_opacity,
 };
 use super::tooltip::with_tooltip;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type IndexHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -47,6 +48,7 @@ pub struct CheckBox {
     label: SharedString,
     state: CheckState,
     shape: Shape,
+    wrap: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -62,6 +64,7 @@ impl CheckBox {
             label: label.into(),
             state: CheckState::Unchecked,
             shape: Shape::Check,
+            wrap: false,
             disabled: false,
             tooltip: None,
             focus: None,
@@ -101,6 +104,12 @@ impl CheckBox {
         self
     }
 
+    /// Breaks a label wider than the check box over several lines instead of eliding it.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
     /// Called with the new checked state; a radio button only ever reports `true`.
     pub fn on_toggle(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
@@ -135,7 +144,7 @@ impl RenderOnce for CheckBox {
         };
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let space = space_held(&self.id, window, cx);
         let space_down = enabled && *space.read(cx);
         let indicator_radius = if radio { INDICATOR / 2.0 } else { 3.0 };
@@ -164,7 +173,7 @@ impl RenderOnce for CheckBox {
                 .group_active(group.clone(), move |s| s.bg(rgba(down)));
         }
         if ring {
-            indicator = indicator.shadow(focus_ring(&c));
+            indicator = indicator.child(focus_outline(indicator_radius, 1.0, &c));
         }
         let ink_rgba = rgba(ink);
         indicator = match (self.shape, self.state) {
@@ -204,7 +213,7 @@ impl RenderOnce for CheckBox {
             .aria_label(self.label.clone())
             .aria_toggled(toggled)
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .min_h(px(CONTROL_HEIGHT))
             .px(px(6.0))
@@ -212,14 +221,16 @@ impl RenderOnce for CheckBox {
             .text_color(rgba(label_colour))
             .child(indicator);
         if !self.label.is_empty() {
-            row = row.child(
-                div()
-                    .min_w_0()
+            let label = div().min_w_0();
+            row = row.child(if self.wrap {
+                label.child(self.label)
+            } else {
+                label
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(self.label),
-            );
+                    .child(self.label)
+            });
         }
         if let Some(focus) = &focus {
             row = row.track_focus(focus);
@@ -284,6 +295,7 @@ pub struct SegmentedButtons {
     id: ElementId,
     segments: Vec<Segment>,
     current: usize,
+    label: SharedString,
     disabled: bool,
     on_activate: Option<IndexHandler>,
 }
@@ -294,9 +306,15 @@ impl SegmentedButtons {
             id: id.into(),
             segments,
             current,
+            label: SharedString::default(),
             disabled: false,
             on_activate: None,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -324,6 +342,7 @@ impl RenderOnce for SegmentedButtons {
         let mut strip = div()
             .id(self.id.clone())
             .role(accesskit::Role::RadioGroup)
+            .aria_label(self.label.clone())
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
@@ -337,7 +356,7 @@ impl RenderOnce for SegmentedButtons {
             let checked = index == self.current;
             let cell_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&cell_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
             let base = if checked { Some(c.select) } else { None };
             let mut cell = div()
                 .id(cell_id)
@@ -387,7 +406,8 @@ impl RenderOnce for SegmentedButtons {
                     .active(move |s| s.bg(rgba(down)));
             }
             if ring {
-                cell = cell.shadow(focus_ring(&c));
+                let rule_width = if index > 0 { 1.0 } else { 0.0 };
+                cell = cell.child(focus_outline(0.0, 0.0, &c).left(px(-1.0 - rule_width)));
             }
             if let Some(role) = &segment.icon
                 && let Some(icon) =
@@ -473,6 +493,7 @@ pub struct TabBar {
     id: ElementId,
     tabs: Vec<Tab>,
     current: usize,
+    label: SharedString,
     on_select: Option<IndexHandler>,
 }
 
@@ -484,8 +505,14 @@ impl TabBar {
             id: id.into(),
             tabs,
             current,
+            label: SharedString::default(),
             on_select: None,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -500,6 +527,7 @@ impl RenderOnce for TabBar {
         let mut bar = div()
             .id(self.id.clone())
             .role(accesskit::Role::TabList)
+            .aria_label(self.label.clone())
             .relative()
             .flex()
             .flex_row()
@@ -518,7 +546,7 @@ impl RenderOnce for TabBar {
             let enabled = tab.enabled;
             let tab_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&tab_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
             let ink = if !enabled {
                 c.disabled
             } else if checked {

@@ -4,6 +4,10 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod app_log;
+pub mod clash_review;
+pub mod colour_picker_content;
+mod colour_picker_parts;
+pub mod colour_popover;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -38,6 +42,7 @@ pub mod preferences;
 pub mod projects;
 pub mod seams_adapters;
 pub mod settings_page;
+pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
@@ -48,12 +53,18 @@ pub mod window_frame;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
     set_app_log_sink,
 };
+pub use clash_review::{
+    ClashAcceptText, ClashAction, ClashNameTaken, ClashReviewCallback, ClashReviewSpec, ClashRow,
+    ClashRowResult, open_clash_review,
+};
+pub use colour_picker_content::ColourPickerContent;
+pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
@@ -84,6 +95,7 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
     DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
     UiFontStyled, open_hikari_window, points_to_px,
@@ -95,6 +107,7 @@ pub use hotkey_capture::{
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
+    program_direction,
 };
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
@@ -102,7 +115,8 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context, route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context,
+    route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -165,15 +179,13 @@ pub use popup_dropdown::{
     PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
 };
 pub use popup_kit::{
-    CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
-    InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
-    ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
-    MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
-    MessageBoxView, MessageChoice, MessageChoiceRole, MessageHost, MessageHostCallback,
-    NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode, StackedToast, ToastLogRecord,
-    ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu,
-    is_leap_year,
+    CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ContextMenuFieldKind, InlineBarEvent,
+    InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow, ListChooserSpec,
+    MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS,
+    MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec, MessageBoxView,
+    MessageChoice, MessageChoiceRole, MessageHost, MessageHostCallback, NoticeSeverity,
+    PopoverEvent, PopoverHost, PopoverMode, StackedToast, ToastLogRecord, ToastStackEvent,
+    ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu, is_leap_year,
 };
 pub use popup_window::{
     PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
@@ -195,6 +207,10 @@ pub use seams_adapters::{
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab,
+};
+pub use shell_windows::{
+    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
+    shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,

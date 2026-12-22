@@ -174,7 +174,7 @@ impl RenderOnce for Popover {
                 .aria_label(self.title.clone())
                 .track_focus(&focus)
                 .when(!measuring, |panel| panel.occlude())
-                .p(px(self.padding))
+                .p(px(self.padding - 1.0))
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let ks = &event.keystroke;
                     if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {

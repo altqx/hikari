@@ -6,14 +6,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext as _};
+use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_ass, encode_subtitle, with_generator_comment};
 use hikari_document::{
-    ACTIVE_LINE_KEY, Command, Document, LAYOUT_KEY, LineId, PermitId, SaveCompletion, SaveOptions,
-    SavePlan, SharedLine, SubtitleFormat, atomic_write,
+    ACTIVE_LINE_KEY, Command, Document, DocumentId, LAYOUT_KEY, LineId, PermitId, SaveCompletion,
+    SaveOptions, SavePlan, SharedLine, SubtitleFormat, atomic_write,
 };
 use hikari_panel_video::VideoFrameSource as _;
-use hikari_shell::{CommandError, CommandRegistry, WorkspaceHandle};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity, WorkspaceHandle,
+    command_window, post_notice,
+};
 use serde_json::{Value, json};
 
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file};
@@ -112,22 +115,92 @@ fn workspace_entity(cx: &App) -> Result<gpui::Entity<hikari_shell::WorkspaceEnti
         .ok_or_else(|| CommandError::Execution("WorkspaceHandle is not installed".into()))
 }
 
-fn save_active_document(cx: &mut App) -> Result<Value, CommandError> {
+/// The document a save from `window` writes. A window outside every shell window has none, and the
+/// user is told that nothing was saved.
+pub(crate) fn document_to_save(
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<DocumentId, CommandError> {
     let ws = workspace_entity(cx)?;
-    let active_id = ws
-        .read(cx)
-        .active_document()
-        .ok_or_else(|| CommandError::Execution("no active document to save".into()))?;
+    let Some(window) = command_window(window, cx) else {
+        let notice = save_failed_notice("", cx);
+        post_notice(cx, notice);
+        return Err(CommandError::Execution(
+            "the save came from no shell window".into(),
+        ));
+    };
+    ws.read(cx)
+        .active_in(window)
+        .ok_or_else(|| CommandError::Execution("no active document to save".into()))
+}
+
+fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
+    const TEXT: &str = "editor-save-failed-the-file-on";
+    let text = cx.try_global::<I18nHandle>().map_or_else(
+        || TEXT.to_owned(),
+        |i18n| i18n.0.read(cx).get(TEXT).into_owned(),
+    );
+    LogNoticeRequest::new(LogSeverity::Error, title, text)
+}
+
+fn tell_not_written(document: DocumentId, destination: &Path, cx: &mut App) {
+    let title = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut notice = save_failed_notice(&title, cx).details(destination.display().to_string());
+    notice.window = workspace_entity(cx)
+        .ok()
+        .and_then(|ws| ws.read(cx).window_of(document));
+    post_notice(cx, notice);
+}
+
+pub(crate) enum SaveFailure {
+    Refused(CommandError),
+    /// The write failed, and the user has been told.
+    NotWritten(CommandError),
+}
+
+impl From<SaveFailure> for CommandError {
+    fn from(failure: SaveFailure) -> Self {
+        match failure {
+            SaveFailure::Refused(err) | SaveFailure::NotWritten(err) => err,
+        }
+    }
+}
+
+pub(crate) fn save_document(
+    id: DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    try_save_document(id, save_as, cx).map_err(CommandError::from)
+}
+
+/// Writes `id` to its destination, or to `save_as`, and marks the document saved.
+pub(crate) fn try_save_document(
+    id: DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<Value, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    crate::lifecycle::before_save(id, cx);
     let plan = ws
-        .update(cx, |w, cx| w.prepare_save(active_id, None, None, cx))
-        .map_err(|err| CommandError::Execution(format!("cannot save document: {err:?}")))?;
-    validate_save_destination(&plan.destination)?;
+        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
+        .map_err(|err| {
+            SaveFailure::Refused(CommandError::Execution(format!(
+                "cannot save document: {err:?}"
+            )))
+        })?;
+    validate_save_destination(&plan.destination).map_err(SaveFailure::Refused)?;
     let bytes = encode_save_plan(&plan);
+    let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&plan.destination, &bytes, None).map_err(|err| {
-        CommandError::Execution(format!(
+        tell_not_written(id, &plan.destination, cx);
+        SaveFailure::NotWritten(CommandError::Execution(format!(
             "failed to save {}: {err:?}",
             plan.destination.display()
-        ))
+        )))
     })?;
     let byte_count = bytes.len();
     let dest_display = plan.destination.display().to_string();
@@ -145,7 +218,9 @@ fn save_active_document(cx: &mut App) -> Result<Value, CommandError> {
         layout: plan.layout,
         error: None,
     };
+    let saved_to = completion.destination.clone();
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,
@@ -176,17 +251,26 @@ fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
 }
 
 fn close_active_tab(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
-    let ws = workspace_entity(cx)?;
-    let active = ws
+    let active = workspace_entity(cx)?
         .read(cx)
         .active_document()
         .ok_or_else(|| CommandError::Execution("no active tab to close".into()))?;
+    close_tab(active, args.get("close_video").and_then(Value::as_bool), cx)
+}
+
+pub(crate) fn close_document(id: DocumentId, cx: &mut App) -> Result<Value, CommandError> {
+    close_tab(id, None, cx)
+}
+
+fn close_tab(
+    active: DocumentId,
+    close_video: Option<bool>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let ws = workspace_entity(cx)?;
     let closed = ws.update(cx, |w, cx| w.close(active, cx));
     let remaining = ws.read(cx).open_documents().len();
-    let close_video = args
-        .get("close_video")
-        .and_then(Value::as_bool)
-        .unwrap_or(remaining == 0);
+    let close_video = close_video.unwrap_or(remaining == 0);
     if close_video && let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
     {
         live.close(Instant::now());
@@ -398,8 +482,8 @@ pub fn register_document_commands(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler("GLOBAL_SAVE_SUBS", |_args, _window, cx| {
-            save_active_document(cx)
+        reg.register_handler("GLOBAL_SAVE_SUBS", |_args, window, cx| {
+            crate::lifecycle::save_active(window.as_deref(), cx)
         });
         reg.register_handler("GLOBAL_NEXT_TAB", |_args, _window, cx| switch_tab(1, cx));
         reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, _window, cx| {
@@ -435,7 +519,11 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
-    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{
+        I18nEntity, WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     fn sample_doc(text: &str) -> SubtitleDocument {
         let ass = format!(
@@ -553,6 +641,63 @@ mod tests {
             );
         }
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn save_writes_the_document_of_the_window_it_came_from(cx: &mut TestAppContext) {
+        let tmp = std::env::temp_dir().join(format!("hikari-save-window-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        let paths = ["alpha", "beta"].map(|name| tmp.join(format!("{name}.ass")));
+
+        let windows = [0, 1].map(|_| cx.add_window(|_, _| gpui::Empty));
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register_document_commands(cx);
+        });
+        let documents = [0, 1].map(|n| {
+            let shell = windows[n]
+                .update(cx, |_, window, cx| register_shell_window(window, cx))
+                .expect("window");
+            ws.update(cx, |w, cx| {
+                let id = w.create_unsaved_in(shell, sample_doc(["alpha", "beta"][n]), cx);
+                w.set_destination(id, Some(paths[n].clone()), cx);
+                w.activate_window(shell, cx);
+                id
+            })
+        });
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.active_document()),
+            Some(documents[1])
+        );
+
+        windows[0]
+            .update(cx, |_, window, cx| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
+            })
+            .expect("window")
+            .expect("save");
+
+        let alpha = fs::read_to_string(&paths[0]).expect("alpha is saved");
+        assert!(alpha.contains("alpha") && !alpha.contains("beta"));
+        assert!(!paths[1].exists(), "beta belongs to the other window");
+
+        let notices = Rc::new(Cell::new(0));
+        let posted = notices.clone();
+        cx.update(|cx| set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1)));
+        let refused = cx
+            .add_window(|_, _| gpui::Empty)
+            .update(cx, |_, window, cx| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
+            })
+            .expect("window");
+        assert!(refused.is_err() && !paths[1].exists());
+        assert_eq!(notices.get(), 1, "the user is told nothing was saved");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

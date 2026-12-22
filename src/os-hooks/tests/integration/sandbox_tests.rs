@@ -5,11 +5,13 @@ use hikari_os_hooks::ShortBusSocket;
 #[cfg(windows)]
 use hikari_os_hooks::sandbox::{has_allow_ace_for_sid, set_protected_dacl};
 use hikari_os_hooks::{
-    Launcher, Network, OwnProfile, Profile, is_for_user_alone, keep_for_user_alone,
+    ChildSetup, Launcher, Network, OwnProfile, Profile, is_for_user_alone, keep_for_user_alone,
     lua_node_profile, profile_name, system_coverage,
 };
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -219,6 +221,98 @@ fn no_network_reaches_no_server() {
         assert!(line_denied(&lines, "unix"), "{report}");
         assert!(line_denied(&lines, "uring"), "{report}");
     }
+}
+
+fn note_skipped(test: &str, why: &str) {
+    let line = format!("SKIPPED {test}: this machine can't enforce the sandbox: {why}\n");
+    eprint!("{line}");
+    if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        let _ = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(summary)
+            .and_then(|mut file| file.write_all(line.as_bytes()));
+    }
+}
+
+#[test]
+fn a_piped_child_is_confined_and_gets_only_its_own_environment_and_folder() {
+    let fx = SandboxFixture::new("piped");
+    let coverage = system_coverage(Network::None);
+    if !coverage.complete() {
+        return note_skipped("a_piped_child", &coverage.missing);
+    }
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind loopback tcp");
+    let port = server.local_addr().expect("tcp addr").port().to_string();
+    let secret = fx.path("outside/secret.txt").to_string_lossy().into_owned();
+    let made = fx.path("allowed/made.txt").to_string_lossy().into_owned();
+    let args: Vec<OsString> = [
+        "sandbox-probe",
+        "stdin",
+        "cwd",
+        "env",
+        "HIKARI_GIVEN",
+        "env",
+        "CARGO_MANIFEST_DIR",
+        "read",
+        &secret,
+        "write",
+        &made,
+        "tcp",
+        "127.0.0.1",
+        &port,
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    let mut environment = BTreeMap::from([("HIKARI_GIVEN".to_owned(), "yes".to_owned())]);
+    for needed_by_windows in ["SystemRoot", "LOCALAPPDATA"] {
+        if let Ok(value) = std::env::var(needed_by_windows) {
+            environment.insert(needed_by_windows.to_owned(), value);
+        }
+    }
+    let setup = ChildSetup {
+        environment,
+        working_directory: Some(fx.path("allowed")),
+    };
+    assert!(std::env::var("CARGO_MANIFEST_DIR").is_ok());
+
+    let mut child = Launcher::new(Some(fx.profile(Network::None)))
+        .start_piped(&SandboxFixture::probe_exe(), &args, &setup)
+        .expect("start piped probe");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(b"over the pipe\n").expect("write stdin");
+    drop(stdin);
+    let mut text = String::new();
+    let mut stdout = child.stdout.take().expect("stdout");
+    stdout.read_to_string(&mut text).expect("read stdout");
+    let code = child.wait_timeout(Duration::from_secs(20)).expect("wait");
+    child.kill_tree();
+
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let report = format!("{text}\nexit {code:?}");
+    assert_eq!(code, Some(0), "{report}");
+    assert!(
+        lines.contains(&"stdin over the pipe".to_owned()),
+        "{report}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("cwd ") && l.ends_with("allowed")),
+        "{report}"
+    );
+    assert!(
+        lines.contains(&"env HIKARI_GIVEN=Some(\"yes\")".to_owned()),
+        "{report}"
+    );
+    assert!(
+        lines.contains(&"env CARGO_MANIFEST_DIR=None".to_owned()),
+        "{report}"
+    );
+    assert!(line_denied(&lines, &format!("read {secret}")), "{report}");
+    assert!(line_ok(&lines, &format!("write {made}")), "{report}");
+    assert!(line_denied(&lines, "tcp"), "{report}");
 }
 
 #[cfg(target_os = "linux")]

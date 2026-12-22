@@ -131,7 +131,7 @@ fn base_ports(dir: &Path, counts: Arc<Counts>, with_provider: bool) -> AiFeature
         })),
         sidecar_host: Some(Arc::new(move |install| {
             c3.sidecar_hosts.fetch_add(1, Ordering::SeqCst);
-            spawn_fake_host(&d3, install)
+            Some(spawn_fake_host(&d3, install))
         })),
         local_sidecar: Some(local_fake_sidecar()),
         working_dir: Some(dir.to_path_buf()),

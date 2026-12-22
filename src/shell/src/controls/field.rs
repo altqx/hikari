@@ -10,9 +10,9 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
 
-use super::focus::{control_focus, tab_focused, tab_key_focused, visual_focus};
+use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, label_height,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
 
@@ -61,7 +61,7 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
         });
     }
     if look.keyboard_focus {
-        frame = frame.shadow(focus_ring(colours));
+        frame = frame.child(focus_outline(RADIUS, 1.0, colours));
     }
     frame
 }
@@ -405,7 +405,7 @@ impl RenderOnce for ComboBox {
                 }
             });
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let open = enabled && popup.read(cx).open;
         let current_text = self
             .display_text
@@ -965,6 +965,7 @@ pub struct SpinBox {
     step: i64,
     decimals: u32,
     disabled: bool,
+    aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
     _input_sub: Subscription,
 }
@@ -986,7 +987,11 @@ impl SpinBox {
         cx: &mut Context<Self>,
     ) -> Self {
         let value = value.clamp(min, max);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value_text(value, 0)));
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(value_text(value, 0), window, cx);
+            input
+        });
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit_text(window, cx);
@@ -1000,6 +1005,7 @@ impl SpinBox {
             step: 1,
             decimals: 0,
             disabled: false,
+            aria_label: None,
             hovered: None,
             _input_sub: sub,
         }
@@ -1025,6 +1031,11 @@ impl SpinBox {
 
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
+        cx.notify();
+    }
+
+    pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.aria_label = Some(label.into());
         cx.notify();
     }
 
@@ -1140,7 +1151,11 @@ impl Render for SpinBox {
             .min_w(px(60.0))
             .pl(px(8.0))
             .pr(px(20.0))
-            .child(input)
+            .child(input);
+        if let Some(label) = self.aria_label.clone() {
+            frame = frame.aria_label(label);
+        }
+        frame = frame
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let steps = match event.keystroke.key.as_str() {
                     "up" => 1,

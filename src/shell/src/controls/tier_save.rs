@@ -12,11 +12,11 @@ use hikari_theme::IconBridge;
 
 use super::button::{Button, ToolButton, icon_element};
 use super::focus::{
-    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+    control_focus, is_space_click, note_push_button, space_activates, space_held, tab_focused,
 };
 use super::style::{
     CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS, RADIUS,
-    button_height, darker, focus_ring, offset_shadow, over, paint_check_mark, rgba, transparent,
+    button_height, darker, focus_outline, offset_shadow, over, paint_check_mark, rgba, transparent,
 };
 use super::tooltip::with_tooltip;
 use crate::adapters::I18nEntity;
@@ -258,7 +258,7 @@ impl RenderOnce for TierSaveArrow {
         let arrow_focus = enabled.then(|| control_focus(&arrow_id, None, true, window, cx));
         let arrow_ring = arrow_focus
             .as_ref()
-            .is_some_and(|f| visual_focus(f, window, cx));
+            .is_some_and(|f| tab_focused(f, window, cx));
         let space = space_held(&arrow_id, window, cx);
         let space_down = enabled && *space.read(cx);
 
@@ -342,7 +342,8 @@ impl RenderOnce for TierSaveArrow {
 
         if let Some(focus) = &arrow_focus {
             if arrow_ring {
-                arrow = arrow.shadow(focus_ring(&c));
+                let radius = if self.primary { 0.0 } else { RADIUS };
+                arrow = arrow.child(focus_outline(radius, 0.0, &c));
             }
             note_push_button(focus, window, cx);
             arrow = arrow.track_focus(focus);

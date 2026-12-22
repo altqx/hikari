@@ -6,7 +6,7 @@ use hikari_ai::mcp_clients::*;
 use hikari_ai::providers::{AiError, ErrorKind, KeyError, KeyStore};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -96,6 +96,21 @@ fn mcp_clients_plugin_server_that_cant_start_says_why() {
         .err()
         .expect("must fail");
     assert!(err.contains("missing runtime permission"));
+
+    clients.set_plugin_start(Arc::new(|_, _| {
+        Ok(PluginServerLaunch {
+            program: PathBuf::from(fake_bin()),
+            arguments: Vec::new(),
+            environment: BTreeMap::new(),
+            working_directory: None,
+            sandboxed: true,
+        })
+    }));
+    let err = clients
+        .start_stdio(&pid, Box::new(|_| {}))
+        .err()
+        .expect("a sandboxed server must not run unconfined");
+    assert!(err.contains("needs a sandbox"), "{err}");
 }
 
 #[test]

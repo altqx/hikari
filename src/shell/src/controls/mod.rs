@@ -29,7 +29,6 @@ pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
     control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
-    visual_focus,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use popover::{Popover, PopoverHandler};
@@ -38,8 +37,8 @@ pub use range::{
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, button_height, darker, focus_ring, label_height, over, paint_check_mark, paint_chevron,
-    popover_shadow, qt_uniform_cells, rgba, with_opacity,
+    RADIUS, button_height, darker, focus_outline, label_height, over, paint_check_mark,
+    paint_chevron, popover_shadow, qt_uniform_cells, rgba, with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,

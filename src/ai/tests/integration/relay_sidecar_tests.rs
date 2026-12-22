@@ -86,7 +86,6 @@ fn relay_sidecar_lists_models_through_relay_with_key() {
         program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
         arguments: vec!["--mode".to_owned(), "relay-models".to_owned()],
         working_directory: Some(dir.clone()),
-        sandbox: true,
         ..SidecarOptions::default()
     };
     let host = AiSidecarHost::new(opts, None, ApiCaller::new("ai", "AI", false));

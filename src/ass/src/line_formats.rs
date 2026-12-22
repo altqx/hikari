@@ -336,7 +336,7 @@ pub fn apply_frame_rate(document: &mut Document<SharedLine>, rate: FrameRate) {
             field.value = DocumentTime::from_microseconds(us);
         }
     };
-    document.update_lines(|line| {
+    document.restore_lines(|line| {
         if line.start_frame.is_none() && line.end_frame.is_none() {
             return None;
         }
