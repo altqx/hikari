@@ -125,6 +125,7 @@ hikari-test-support = { path = "src/test-support" }
 hikari-text-services = { path = "src/text-services" }
 hikari-theme = { path = "src/theme" }
 hikari-thread-store = { path = "src/thread-store" }
+hikari-tool-process = { path = "src/tool-process" }
 hikari-vcpkg-build = { path = "src/vcpkg-build" }
 hikari-video-panel-fit = { path = "src/video-panel-fit" }
 hikari-vsfiltermod-sys = { path = "src/vsfiltermod-sys" }

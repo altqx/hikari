@@ -1,11 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use hikari_vcs::{
-    AskpassBridge, FileStatusKind, GitEngine, GitLimits, MIN_GIT_VERSION, TrustMode, VcsPort,
-    VcsProblem, askpass_client_exchange, discover_repositories, find_git_executable,
+    AskpassBridge, FileStatusKind, GitEngine, GitLimits, MIN_GIT_VERSION, PushOptions,
+    RepoOperation, TrustMode, VcsPort, VcsProblem, askpass_client_exchange, find_git_executable,
     parse_git_version, parse_porcelain_v2_z,
 };
 
@@ -167,7 +168,15 @@ fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
     assert!(engine.stashes(&repo).unwrap().is_empty());
 
     let err = engine
-        .push(&repo, "origin", "main", true, Some("main"), None)
+        .push(
+            &repo,
+            "origin",
+            "main",
+            PushOptions {
+                force_unless_default: Some("main"),
+                ..PushOptions::default()
+            },
+        )
         .unwrap_err();
     assert_eq!(err.problem, VcsProblem::Failed);
 }
@@ -200,7 +209,7 @@ fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
         VcsProblem::Untrusted
     );
     assert_eq!(
-        untrusted.fetch(&repo, None, None).unwrap_err().problem,
+        untrusted.fetch(&repo, None).unwrap_err().problem,
         VcsProblem::Untrusted
     );
 }
@@ -242,7 +251,7 @@ fn nested_repository_discovery_finds_repos_and_submodules() {
     .unwrap();
     fs::create_dir_all(tmp.path.join("a/b/c/d/e/f/too_deep/.git")).unwrap();
 
-    let found = discover_repositories(&tmp.path, 6);
+    let found = GitEngine::new().find_repositories(&tmp.path, 6);
     assert_eq!(found.len(), 3);
     assert!(!found[0].is_submodule);
     assert!(
@@ -284,7 +293,137 @@ fn stalled_network_operation_stops_at_stall_timeout() {
         engine.set_git(Some(fake));
     }
     assert_eq!(
-        engine.fetch(&tmp.path, None, None).unwrap_err().problem,
+        engine.fetch(&tmp.path, None).unwrap_err().problem,
         VcsProblem::TimedOut
     );
+}
+
+#[test]
+fn repositories_in_ignored_folders_are_skipped() {
+    let tmp = TempDir::new("ignored");
+    let mut engine = GitEngine::new();
+    engine.set_trust(TrustMode::Trusted);
+    engine.init(&tmp.path, "main").unwrap();
+    fs::write(tmp.path.join(".gitignore"), "cache/\n").unwrap();
+    for folder in ["season 1/shared", "season 1/cache/copy"] {
+        let folder = tmp.path.join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        engine.init(&folder, "main").unwrap();
+    }
+    let found: Vec<_> = engine
+        .find_repositories(&tmp.path, 6)
+        .into_iter()
+        .map(|r| r.root)
+        .collect();
+    assert_eq!(found, [tmp.path.clone(), tmp.path.join("season 1/shared")]);
+}
+
+fn commit_file(engine: &GitEngine, repo: &Path, text: &str, message: &str) {
+    fs::write(repo.join("ep01.ass"), text).unwrap();
+    engine.stage_files(repo, &["ep01.ass"]).unwrap();
+    engine.commit(repo, message, false).unwrap();
+}
+
+#[test]
+fn push_clone_and_pull_report_progress_and_conflicts_can_be_aborted() {
+    let tmp = TempDir::new("remote");
+    let (hub, mine, theirs) = (
+        tmp.path.join("hub.git"),
+        tmp.path.join("mine"),
+        tmp.path.join("theirs"),
+    );
+    for folder in [&hub, &mine] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let git = find_git_executable(None, None).unwrap();
+    let made = Command::new(&git)
+        .args(["init", "-q", "--bare", "-b", "main"])
+        .current_dir(&hub)
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let mut engine = GitEngine::new();
+    engine.set_trust(TrustMode::Trusted);
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&phases);
+    let engine = engine.for_job(Arc::new(AtomicBool::new(false)), move |p| {
+        seen.lock().unwrap().push((p.phase, p.percent));
+    });
+
+    engine.init(&mine, "main").unwrap();
+    configure_repo_identity(&mine);
+    commit_file(&engine, &mine, "base\n", "Base");
+    let url = hub.to_string_lossy();
+    engine.add_remote(&mine, "origin", &url).unwrap();
+    let publish = PushOptions {
+        set_upstream: true,
+        ..PushOptions::default()
+    };
+    engine.push(&mine, "origin", "main", publish).unwrap();
+    assert!(
+        phases
+            .lock()
+            .unwrap()
+            .contains(&("Writing objects".to_owned(), 100))
+    );
+
+    engine.clone_repo(&url, &theirs).unwrap();
+    configure_repo_identity(&theirs);
+    commit_file(&engine, &theirs, "theirs\n", "Theirs");
+    engine
+        .push(&theirs, "origin", "main", PushOptions::default())
+        .unwrap();
+    commit_file(&engine, &mine, "mine\n", "Mine");
+
+    for (rebase, operation) in [(false, RepoOperation::Merge), (true, RepoOperation::Rebase)] {
+        let stopped = engine.pull(&mine, None, rebase).unwrap_err();
+        assert_eq!(stopped.problem, VcsProblem::Conflict);
+        assert_eq!(engine.open_operation(&mine).unwrap(), Some(operation));
+        engine.abort_operation(&mine).unwrap();
+        assert_eq!(engine.open_operation(&mine).unwrap(), None);
+        assert_eq!(fs::read(mine.join("ep01.ass")).unwrap(), b"mine\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("cancel");
+    let repo = tmp.path.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let mut engine = GitEngine::new();
+    engine.set_trust(TrustMode::Trusted);
+    engine.init(&repo, "main").unwrap();
+    configure_repo_identity(&repo);
+    fs::write(repo.join("ep01.ass"), "text\n").unwrap();
+    engine.stage_files(&repo, &["ep01.ass"]).unwrap();
+
+    let running = tmp.path.join("running");
+    let hook = repo.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(
+        &hook,
+        format!("#!/bin/sh\necho > '{}'\nsleep 300\n", running.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let when_running = Arc::clone(&cancel);
+    let watcher = std::thread::spawn(move || {
+        while !running.exists() {
+            std::thread::yield_now();
+        }
+        when_running.store(true, Ordering::SeqCst);
+    });
+    let stopped = engine
+        .for_job(cancel, |_| {})
+        .commit(&repo, "Never", false)
+        .unwrap_err();
+    watcher.join().unwrap();
+    assert_eq!(stopped.problem, VcsProblem::Cancelled);
+    assert!(!repo.join(".git/index.lock").exists());
 }

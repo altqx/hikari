@@ -1,32 +1,50 @@
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+use crate::askpass::AskpassBridge;
 use crate::env::{
-    MIN_GIT_VERSION, clean_untrusted_env, find_git_executable, guarded_untrusted_args,
-    parse_git_version, trusted_env,
+    MIN_GIT_VERSION, clean_untrusted_env, filters_off_env, find_git_executable,
+    guarded_untrusted_args, parse_git_version, trusted_env,
 };
 use crate::error::{VcsFailure, VcsProblem};
 use crate::history::FileCommitRecord;
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
+use crate::progress::GitProgress;
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
 use crate::types::{
-    GitLimits, GitVersion, IndexStages, RemoteInfo, RepoLocation, RepoStatus, StashEntry,
-    TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
+    GitLimits, GitVersion, IndexStages, PushOptions, RemoteInfo, RepoLocation, RepoOperation,
+    RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 
 const MOST_REFS: usize = 500;
+/// `git config --get…` and `git check-ignore` exit with 1 when nothing matches.
+const NO_CONFIG_MATCH: i32 = 1;
 
-/// Git CLI engine implementing read-only [`VcsPort`] (always untrusted) and full trusted local Git ops.
-#[derive(Debug, Clone)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimeLimit {
+    Read,
+    Write,
+    Network,
+}
+
+type ProgressHandler = Arc<dyn Fn(GitProgress) + Send + Sync>;
+
+/// Git CLI engine: [`VcsPort`] and every read in an untrusted folder run locked down, and a
+/// trusted folder's reads and writes run with the user's whole Git setup (ADR 0035).
+#[derive(Clone)]
 pub struct GitEngine {
     program: Option<PathBuf>,
     bundled: Option<PathBuf>,
     limits: GitLimits,
     trust: TrustMode,
-    askpass_program: Option<PathBuf>,
-    askpass_env: Vec<(String, String)>,
+    askpass: Vec<(String, String)>,
+    prompts_open: Option<Arc<AtomicUsize>>,
+    cancel: Option<Arc<AtomicBool>>,
+    on_progress: Option<ProgressHandler>,
     home_override: Option<PathBuf>,
 }
 
@@ -43,8 +61,10 @@ impl GitEngine {
             bundled: None,
             limits: GitLimits::default(),
             trust: TrustMode::Untrusted,
-            askpass_program: None,
-            askpass_env: Vec::new(),
+            askpass: Vec::new(),
+            prompts_open: None,
+            cancel: None,
+            on_progress: None,
             home_override: None,
         }
     }
@@ -69,9 +89,45 @@ impl GitEngine {
         self.trust = trust;
     }
 
-    pub fn set_askpass(&mut self, program: Option<PathBuf>, env: Vec<(String, String)>) {
-        self.askpass_program = program;
-        self.askpass_env = env;
+    /// Sends Git's and SSH's prompts to `bridge` through the helper `program`.
+    pub fn set_askpass(&mut self, program: &Path, bridge: &AskpassBridge) {
+        let program = program.to_string_lossy().into_owned();
+        self.askpass = bridge.env_vars();
+        self.askpass.extend([
+            ("GIT_ASKPASS".to_owned(), program.clone()),
+            ("SSH_ASKPASS".to_owned(), program),
+            ("SSH_ASKPASS_REQUIRE".to_owned(), "force".to_owned()),
+        ]);
+        self.prompts_open = Some(bridge.prompts_open());
+    }
+
+    /// An engine for one job: setting `cancel` ends Git and everything it started.
+    pub fn for_job(
+        &self,
+        cancel: Arc<AtomicBool>,
+        on_progress: impl Fn(GitProgress) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            cancel: Some(cancel),
+            on_progress: Some(Arc::new(on_progress)),
+            ..self.clone()
+        }
+    }
+
+    /// Uses the configured Git, else a new enough one on `PATH`, else the bundled one.
+    pub fn choose_git(&mut self) -> Result<GitVersion, VcsFailure> {
+        let first = self.check_version();
+        if first.is_ok() || self.program.is_some() {
+            return first;
+        }
+        let Some(bundled) = self.bundled.clone().filter(|p| p.is_file()) else {
+            return first;
+        };
+        let mut with_bundled = self.clone();
+        with_bundled.program = Some(bundled);
+        let version = with_bundled.check_version()?;
+        *self = with_bundled;
+        Ok(version)
     }
 
     fn resolve_program(&self) -> Result<PathBuf, VcsFailure> {
@@ -83,6 +139,20 @@ impl GitEngine {
         })
     }
 
+    fn use_home_override(&self, env: &mut Vec<(OsString, OsString)>) {
+        let Some(home) = &self.home_override else {
+            return;
+        };
+        for (name, value) in [
+            ("HOME", home.clone()),
+            ("USERPROFILE", home.clone()),
+            ("XDG_CONFIG_HOME", home.join(".config")),
+        ] {
+            env.retain(|(k, _)| !k.to_string_lossy().eq_ignore_ascii_case(name));
+            env.push((name.into(), value.into()));
+        }
+    }
+
     fn run_untrusted(
         &self,
         cwd: &Path,
@@ -90,50 +160,68 @@ impl GitEngine {
         stdout_cap: usize,
         stdin: &[u8],
     ) -> Result<GitCommandOutput, VcsFailure> {
+        self.run_untrusted_with(cwd, args, stdout_cap, stdin, &[])
+    }
+
+    fn run_untrusted_with(
+        &self,
+        cwd: &Path,
+        args: &[String],
+        stdout_cap: usize,
+        stdin: &[u8],
+        extra_env: &[(OsString, OsString)],
+    ) -> Result<GitCommandOutput, VcsFailure> {
         let program = self.resolve_program()?;
-        let guarded = guarded_untrusted_args(args);
         let mut env = clean_untrusted_env();
-        if let Some(home) = &self.home_override {
-            let xdg = home.join(".config");
-            env.retain(|(k, _)| {
-                let up = k.to_string_lossy().to_ascii_uppercase();
-                up != "HOME" && up != "XDG_CONFIG_HOME" && up != "USERPROFILE"
-            });
-            env.push((
-                std::ffi::OsString::from("HOME"),
-                home.as_os_str().to_owned(),
-            ));
-            env.push((
-                std::ffi::OsString::from("USERPROFILE"),
-                home.as_os_str().to_owned(),
-            ));
-            env.push((
-                std::ffi::OsString::from("XDG_CONFIG_HOME"),
-                xdg.as_os_str().to_owned(),
-            ));
-        }
+        self.use_home_override(&mut env);
+        env.extend_from_slice(extra_env);
         Ok(run_git_command(RunOptions {
             program: &program,
             cwd,
-            args: &guarded,
+            args: &guarded_untrusted_args(args),
             env: &env,
             stdin,
             stdout_cap,
             stderr_cap: self.limits.error_bytes,
             timeout_ms: self.limits.timeout_ms,
             stall_timeout_ms: None,
-            cancel: None,
+            prompts_open: None,
+            cancel: self.cancel.as_deref(),
+            on_progress: None,
         }))
+    }
+
+    /// Runs a read that compares working-tree files, which Git passes through `filter.*` programs.
+    fn run_untrusted_on_files(
+        &self,
+        repo: &Path,
+        args: &[String],
+        stdout_cap: usize,
+    ) -> Result<GitCommandOutput, VcsFailure> {
+        let filters = self.run_untrusted(
+            repo,
+            &svec(&["config", "-z", "--name-only", "--get-regexp", "^filter\\."]),
+            self.limits.list_bytes,
+            b"",
+        )?;
+        if filters.exit_code != NO_CONFIG_MATCH {
+            check_output(&filters, repo)?;
+        }
+        let filters_off = filters_off_env(&filters.stdout).ok_or_else(|| {
+            VcsFailure::new(
+                VcsProblem::Untrusted,
+                "This repository's Git settings can't be read safely. Trust the folder to read them.",
+            )
+        })?;
+        self.run_untrusted_with(repo, args, stdout_cap, b"", &filters_off)
     }
 
     fn run_trusted(
         &self,
         cwd: &Path,
         args: &[String],
-        stdout_cap: usize,
         stdin: &[u8],
-        stall_timeout_ms: Option<u64>,
-        cancel: Option<Arc<AtomicBool>>,
+        time: TimeLimit,
     ) -> Result<GitCommandOutput, VcsFailure> {
         if self.trust != TrustMode::Trusted {
             return Err(VcsFailure::new(
@@ -142,18 +230,16 @@ impl GitEngine {
             ));
         }
         let program = self.resolve_program()?;
-        let mut extra_owned: Vec<(String, String)> = self.askpass_env.clone();
-        if let Some(askpass) = &self.askpass_program {
-            let path_str = askpass.to_string_lossy().into_owned();
-            extra_owned.push(("GIT_ASKPASS".to_owned(), path_str.clone()));
-            extra_owned.push(("SSH_ASKPASS".to_owned(), path_str));
-            extra_owned.push(("SSH_ASKPASS_REQUIRE".to_owned(), "force".to_owned()));
-        }
-        let extra_refs: Vec<(&str, &str)> = extra_owned
+        let mut extra: Vec<(&str, &str)> = self
+            .askpass
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        let env = trusted_env(&extra_refs);
+        if time == TimeLimit::Read {
+            extra.push(("GIT_OPTIONAL_LOCKS", "0"));
+        }
+        let mut env = trusted_env(&extra);
+        self.use_home_override(&mut env);
         let mut full_args = Vec::with_capacity(args.len() + 1);
         full_args.push("--no-pager".to_owned());
         full_args.extend(args.iter().cloned());
@@ -163,12 +249,42 @@ impl GitEngine {
             args: &full_args,
             env: &env,
             stdin,
-            stdout_cap,
+            stdout_cap: self.limits.list_bytes,
             stderr_cap: self.limits.error_bytes,
-            timeout_ms: self.limits.timeout_ms,
-            stall_timeout_ms,
-            cancel,
+            timeout_ms: match time {
+                TimeLimit::Read => self.limits.timeout_ms,
+                TimeLimit::Write | TimeLimit::Network => self.limits.write_timeout_ms,
+            },
+            stall_timeout_ms: (time == TimeLimit::Network).then_some(self.limits.network_stall_ms),
+            prompts_open: self.prompts_open.as_deref(),
+            cancel: self.cancel.as_deref(),
+            on_progress: self
+                .on_progress
+                .as_deref()
+                .map(|f| f as &(dyn Fn(GitProgress) + Send + Sync)),
         }))
+    }
+
+    fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
+        check_output(&self.run_trusted(repo, args, b"", TimeLimit::Write)?, repo)
+    }
+
+    /// Runs a command that can stop on conflicting files and says so when it does.
+    fn write_that_merges(
+        &self,
+        repo: &Path,
+        args: &[String],
+        time: TimeLimit,
+    ) -> Result<(), VcsFailure> {
+        let out = self.run_trusted(repo, args, b"", time)?;
+        let result = check_output(&out, repo);
+        if out.exit_code > 0 && self.has_conflicts(repo)? {
+            return Err(VcsFailure::new(
+                VcsProblem::Conflict,
+                "Some files have conflicts.",
+            ));
+        }
+        result
     }
 
     /// Checks that the resolved `git` executable starts and meets [`MIN_GIT_VERSION`] (`2.34.0`).
@@ -187,7 +303,9 @@ impl GitEngine {
             stderr_cap: 4096,
             timeout_ms: self.limits.timeout_ms,
             stall_timeout_ms: None,
+            prompts_open: None,
             cancel: None,
+            on_progress: None,
         });
         check_output(&out, &cwd)?;
         let text = String::from_utf8_lossy(&out.stdout);
@@ -209,6 +327,8 @@ impl GitEngine {
     }
 
     /// Reads repository working-tree and branch status via `status --porcelain=v2 --branch -z`.
+    ///
+    /// A submodule shows only when it points at another commit; its files are its own repository's.
     pub fn status(&self, repo: &Path) -> Result<RepoStatus, VcsFailure> {
         let args = svec(&[
             "status",
@@ -216,8 +336,13 @@ impl GitEngine {
             "--branch",
             "-z",
             "--untracked-files=all",
+            "--ignore-submodules=dirty",
         ]);
-        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        let out = if self.trust == TrustMode::Trusted {
+            self.run_trusted(repo, &args, b"", TimeLimit::Read)?
+        } else {
+            self.run_untrusted_on_files(repo, &args, self.limits.list_bytes)?
+        };
         check_output(&out, repo)?;
         Ok(parse_porcelain_v2_z(&out.stdout))
     }
@@ -307,7 +432,7 @@ impl GitEngine {
         if !out.started || out.timed_out || out.too_large {
             check_output(&out, repo)?;
         }
-        if out.exit_code == 1 {
+        if out.exit_code == NO_CONFIG_MATCH {
             return Ok(None);
         }
         check_output(&out, repo)?;
@@ -316,15 +441,7 @@ impl GitEngine {
 
     /// Writes a local `.git/config` value (requires `TrustMode::Trusted`).
     pub fn config_set_local(&self, repo: &Path, key: &str, value: &str) -> Result<(), VcsFailure> {
-        let out = self.run_trusted(
-            repo,
-            &svec(&["config", "--local", key, value]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, repo)
+        self.write(repo, &svec(&["config", "--local", key, value]))
     }
 
     /// Reads index stages 1 (base), 2 (ours), and 3 (theirs) for a conflicted path.
@@ -407,15 +524,7 @@ impl GitEngine {
     /// Initializes a new repository in `dir` with `default_branch` (requires `TrustMode::Trusted`).
     pub fn init(&self, dir: &Path, default_branch: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(default_branch)?;
-        let out = self.run_trusted(
-            dir,
-            &svec(&["init", "-q", "-b", default_branch]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, dir)
+        self.write(dir, &svec(&["init", "-q", "-b", default_branch]))
     }
 
     /// Stages working-tree files via `git add -- <paths>`.
@@ -425,8 +534,7 @@ impl GitEngine {
         }
         let mut args = svec(&["add", "--"]);
         args.extend(paths.iter().map(|p| (*p).to_owned()));
-        let out = self.run_trusted(repo, &args, self.limits.list_bytes, b"", None, None)?;
-        check_output(&out, repo)
+        self.write(repo, &args)
     }
 
     /// Stages arbitrary blob bytes into the index using `hash-object -w --stdin` + `update-index --cacheinfo`.
@@ -440,23 +548,16 @@ impl GitEngine {
         let hashed = self.run_trusted(
             repo,
             &svec(&["hash-object", "-w", "--stdin"]),
-            self.limits.list_bytes,
             bytes,
-            None,
-            None,
+            TimeLimit::Write,
         )?;
         check_output(&hashed, repo)?;
         let oid = String::from_utf8_lossy(&hashed.stdout).trim().to_owned();
         let cacheinfo = format!("{mode},{oid},{rel_path}");
-        let updated = self.run_trusted(
+        self.write(
             repo,
             &svec(&["update-index", "--add", "--cacheinfo", &cacheinfo]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
         )?;
-        check_output(&updated, repo)?;
         Ok(oid)
     }
 
@@ -467,15 +568,13 @@ impl GitEngine {
         }
         let mut args = svec(&["reset", "-q", "HEAD", "--"]);
         args.extend(paths.iter().map(|p| (*p).to_owned()));
-        let out = self.run_trusted(repo, &args, self.limits.list_bytes, b"", None, None)?;
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Write)?;
         if out.exit_code != 0
             && String::from_utf8_lossy(&out.stderr).contains("ambiguous argument 'HEAD'")
         {
             let mut rm_args = svec(&["rm", "--cached", "-q", "--"]);
             rm_args.extend(paths.iter().map(|p| (*p).to_owned()));
-            let rm_out =
-                self.run_trusted(repo, &rm_args, self.limits.list_bytes, b"", None, None)?;
-            return check_output(&rm_out, repo);
+            return self.write(repo, &rm_args);
         }
         check_output(&out, repo)
     }
@@ -487,8 +586,7 @@ impl GitEngine {
         }
         let mut args = svec(&["checkout", "--"]);
         args.extend(paths.iter().map(|p| (*p).to_owned()));
-        let out = self.run_trusted(repo, &args, self.limits.list_bytes, b"", None, None)?;
-        check_output(&out, repo)
+        self.write(repo, &args)
     }
 
     /// Creates a commit (or amends HEAD when `amend == true`) and returns the new commit OID.
@@ -499,14 +597,7 @@ impl GitEngine {
         }
         args.push("-F".to_owned());
         args.push("-".to_owned());
-        let out = self.run_trusted(
-            repo,
-            &args,
-            self.limits.list_bytes,
-            message.as_bytes(),
-            None,
-            None,
-        )?;
+        let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
         check_output(&out, repo)?;
         let rev = self.run_untrusted(
             repo,
@@ -520,15 +611,7 @@ impl GitEngine {
 
     /// Soft-resets `HEAD` to `HEAD~1`, leaving the last commit's changes staged.
     pub fn undo_last_commit(&self, repo: &Path) -> Result<(), VcsFailure> {
-        let out = self.run_trusted(
-            repo,
-            &svec(&["reset", "--soft", "HEAD~1"]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, repo)
+        self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
     }
 
     /// Creates a local branch at `start_point` (or `HEAD`).
@@ -544,37 +627,20 @@ impl GitEngine {
             validate_ref_syntax(sp)?;
             args.push(sp.to_owned());
         }
-        let out = self.run_trusted(repo, &args, self.limits.list_bytes, b"", None, None)?;
-        check_output(&out, repo)
+        self.write(repo, &args)
     }
 
     /// Switches `HEAD` to an existing branch.
     pub fn switch_branch(&self, repo: &Path, name: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
-        let out = self.run_trusted(
-            repo,
-            &svec(&["switch", "-q", name]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, repo)
+        self.write(repo, &svec(&["switch", "-q", name]))
     }
 
     /// Deletes a local branch.
     pub fn delete_branch(&self, repo: &Path, name: &str, force: bool) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         let flag = if force { "-D" } else { "-d" };
-        let out = self.run_trusted(
-            repo,
-            &svec(&["branch", flag, "--", name]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, repo)
+        self.write(repo, &svec(&["branch", flag, "--", name]))
     }
 
     /// Pushes working-tree (or staged-only) changes onto the stash stack.
@@ -592,143 +658,240 @@ impl GitEngine {
             args.push("-m".to_owned());
             args.push(msg.to_owned());
         }
-        let out = self.run_trusted(repo, &args, self.limits.list_bytes, b"", None, None)?;
-        check_output(&out, repo)
+        self.write(repo, &args)
     }
 
     /// Applies (or pops) `stash@{index}`.
     pub fn stash_apply(&self, repo: &Path, index: usize, pop: bool) -> Result<(), VcsFailure> {
         let sub = if pop { "pop" } else { "apply" };
         let target = format!("stash@{{{index}}}");
-        let out = self.run_trusted(
-            repo,
-            &svec(&["stash", sub, &target]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, repo)
+        self.write_that_merges(repo, &svec(&["stash", sub, &target]), TimeLimit::Write)
     }
 
     /// Drops `stash@{index}`.
     pub fn stash_drop(&self, repo: &Path, index: usize) -> Result<(), VcsFailure> {
         let target = format!("stash@{{{index}}}");
-        let out = self.run_trusted(
-            repo,
-            &svec(&["stash", "drop", &target]),
-            self.limits.list_bytes,
-            b"",
-            None,
-            None,
-        )?;
-        check_output(&out, repo)
+        self.write(repo, &svec(&["stash", "drop", &target]))
     }
 
-    /// Fetches from `remote` (or default) under `network_stall_ms` timeout.
-    pub fn fetch(
-        &self,
-        repo: &Path,
-        remote: Option<&str>,
-        cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<(), VcsFailure> {
+    /// Renames a local branch.
+    pub fn rename_branch(&self, repo: &Path, from: &str, to: &str) -> Result<(), VcsFailure> {
+        validate_ref_syntax(from)?;
+        validate_ref_syntax(to)?;
+        self.write(repo, &svec(&["branch", "-m", "--", from, to]))
+    }
+
+    /// Merges `branch` into the current one. [`VcsProblem::Conflict`] leaves the merge open.
+    pub fn merge(&self, repo: &Path, branch: &str) -> Result<(), VcsFailure> {
+        validate_ref_syntax(branch)?;
+        self.write_that_merges(
+            repo,
+            &svec(&["merge", "--no-edit", branch]),
+            TimeLimit::Write,
+        )
+    }
+
+    /// The merge or rebase that waits for its conflicts, if there is one.
+    pub fn open_operation(&self, repo: &Path) -> Result<Option<RepoOperation>, VcsFailure> {
+        let out = self.run_untrusted(
+            repo,
+            &svec(&[
+                "rev-parse",
+                "--git-path",
+                "MERGE_HEAD",
+                "--git-path",
+                "rebase-merge",
+                "--git-path",
+                "rebase-apply",
+            ]),
+            self.limits.list_bytes,
+            b"",
+        )?;
+        check_output(&out, repo)?;
+        let kinds = [
+            RepoOperation::Merge,
+            RepoOperation::Rebase,
+            RepoOperation::Rebase,
+        ];
+        Ok(split_lines(&out.stdout)
+            .into_iter()
+            .zip(kinds)
+            .find(|(path, _)| repo.join(&*String::from_utf8_lossy(path)).exists())
+            .map(|(_, kind)| kind))
+    }
+
+    /// Ends the open merge or rebase and restores the files from before it.
+    pub fn abort_operation(&self, repo: &Path) -> Result<(), VcsFailure> {
+        match self.open_operation(repo)? {
+            Some(RepoOperation::Merge) => self.write(repo, &svec(&["merge", "--abort"])),
+            Some(RepoOperation::Rebase) => self.write(repo, &svec(&["rebase", "--abort"])),
+            None => Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "No merge or rebase is open.",
+            )),
+        }
+    }
+
+    fn has_conflicts(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let out = self.run_untrusted(
+            repo,
+            &svec(&["ls-files", "--unmerged", "-z"]),
+            self.limits.list_bytes,
+            b"",
+        )?;
+        Ok(out.too_large || !out.stdout.is_empty())
+    }
+
+    /// Adds a remote.
+    pub fn add_remote(&self, repo: &Path, name: &str, url: &str) -> Result<(), VcsFailure> {
+        validate_ref_syntax(name)?;
+        self.write(repo, &svec(&["remote", "add", "--", name, url]))
+    }
+
+    /// Fetches from `remote` (or the default one).
+    pub fn fetch(&self, repo: &Path, remote: Option<&str>) -> Result<(), VcsFailure> {
         let mut args = svec(&["fetch", "--progress"]);
         if let Some(r) = remote {
             validate_ref_syntax(r)?;
             args.push(r.to_owned());
         }
-        let out = self.run_trusted(
-            repo,
-            &args,
-            self.limits.list_bytes,
-            b"",
-            Some(self.limits.network_stall_ms),
-            cancel,
-        )?;
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Network)?;
         check_output(&out, repo)
     }
 
-    /// Pulls from `remote` under `network_stall_ms` timeout.
-    pub fn pull(
-        &self,
-        repo: &Path,
-        remote: Option<&str>,
-        rebase: bool,
-        cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<(), VcsFailure> {
-        let mut args = svec(&["pull", "--progress"]);
+    /// Pulls from `remote` (or the default one). Without `rebase` it follows the user's Git
+    /// settings, and merges when they don't say how to join diverged branches.
+    pub fn pull(&self, repo: &Path, remote: Option<&str>, rebase: bool) -> Result<(), VcsFailure> {
+        let mut args = svec(&["pull", "--progress", "--no-edit"]);
         if rebase {
             args.push("--rebase".to_owned());
+        } else if !self.pull_strategy_is_set(repo)? {
+            args.push("--no-rebase".to_owned());
         }
         if let Some(r) = remote {
             validate_ref_syntax(r)?;
             args.push(r.to_owned());
         }
-        let out = self.run_trusted(
-            repo,
-            &args,
-            self.limits.list_bytes,
-            b"",
-            Some(self.limits.network_stall_ms),
-            cancel,
-        )?;
-        check_output(&out, repo)
+        self.write_that_merges(repo, &args, TimeLimit::Network)
     }
 
-    /// Pushes `branch` to `remote`; refuses force-with-lease onto `default_branch` per Q843.
+    fn pull_strategy_is_set(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&[
+            "config",
+            "--name-only",
+            "--get-regexp",
+            r"^(pull\.(rebase|ff)|branch\..*\.rebase)$",
+        ]);
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
+        if out.exit_code == NO_CONFIG_MATCH {
+            return Ok(false);
+        }
+        check_output(&out, repo)?;
+        Ok(true)
+    }
+
+    /// Pushes the local `branch` to the branch of the same name on `remote`.
     pub fn push(
         &self,
         repo: &Path,
         remote: &str,
         branch: &str,
-        force_with_lease: bool,
-        default_branch: Option<&str>,
-        cancel: Option<Arc<AtomicBool>>,
+        options: PushOptions<'_>,
     ) -> Result<(), VcsFailure> {
         validate_ref_syntax(remote)?;
         validate_ref_syntax(branch)?;
-        if force_with_lease && default_branch == Some(branch) {
-            return Err(VcsFailure::new(
-                VcsProblem::Failed,
-                format!("Force pushing to the default branch \"{branch}\" is refused."),
-            ));
-        }
         let mut args = svec(&["push", "--progress"]);
-        if force_with_lease {
+        if let Some(default_branch) = options.force_unless_default {
+            if default_branch == branch {
+                return Err(VcsFailure::new(
+                    VcsProblem::Failed,
+                    format!("Force pushing to the default branch \"{branch}\" is refused."),
+                ));
+            }
             args.push("--force-with-lease".to_owned());
         }
+        if options.set_upstream {
+            args.push("--set-upstream".to_owned());
+        }
         args.push(remote.to_owned());
-        args.push(branch.to_owned());
-        let out = self.run_trusted(
-            repo,
-            &args,
-            self.limits.list_bytes,
-            b"",
-            Some(self.limits.network_stall_ms),
-            cancel,
-        )?;
+        args.push(format!("refs/heads/{branch}:refs/heads/{branch}"));
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Network)?;
         check_output(&out, repo)
     }
 
-    /// Clones `url` into `dest` under `network_stall_ms` timeout.
-    pub fn clone_repo(
-        &self,
-        url: &str,
-        dest: &Path,
-        cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<(), VcsFailure> {
+    /// Clones `url` into `dest`.
+    pub fn clone_repo(&self, url: &str, dest: &Path) -> Result<(), VcsFailure> {
         let parent = dest.parent().unwrap_or_else(|| Path::new("."));
         let dest_str = dest.to_string_lossy().into_owned();
         let args = svec(&["clone", "--progress", "--", url, &dest_str]);
-        let out = self.run_trusted(
-            parent,
-            &args,
-            self.limits.list_bytes,
-            b"",
-            Some(self.limits.network_stall_ms),
-            cancel,
-        )?;
+        let out = self.run_trusted(parent, &args, b"", TimeLimit::Network)?;
         check_output(&out, parent)
+    }
+
+    /// Finds the repositories under `root`, nested ones and submodules too, up to `max_depth`
+    /// folders deep. It skips the folders each repository ignores.
+    pub fn find_repositories(&self, root: &Path, max_depth: usize) -> Vec<RepoLocation> {
+        let mut found = Vec::new();
+        let mut level: Vec<(PathBuf, Option<PathBuf>)> = vec![(root.to_path_buf(), None)];
+        for depth in 0..=max_depth {
+            let mut next: BTreeMap<Option<PathBuf>, Vec<PathBuf>> = BTreeMap::new();
+            for (folder, mut repository) in level {
+                if let Ok(meta) = fs::symlink_metadata(folder.join(".git")) {
+                    found.push(RepoLocation {
+                        root: folder.clone(),
+                        is_submodule: meta.is_file(),
+                    });
+                    repository = Some(folder.clone());
+                }
+                if depth < max_depth {
+                    next.entry(repository)
+                        .or_default()
+                        .extend(subfolders(&folder));
+                }
+            }
+            level = next
+                .into_iter()
+                .flat_map(|(repository, folders)| {
+                    let ignored = repository
+                        .as_deref()
+                        .map(|repo| self.ignored_folders(repo, &folders))
+                        .unwrap_or_default();
+                    folders
+                        .into_iter()
+                        .filter(move |folder| !ignored.contains(folder))
+                        .map(move |folder| (folder, repository.clone()))
+                })
+                .collect();
+        }
+        found.sort_by(|a, b| a.root.cmp(&b.root));
+        found
+    }
+
+    fn ignored_folders(&self, repo: &Path, folders: &[PathBuf]) -> HashSet<PathBuf> {
+        let mut names = Vec::new();
+        for folder in folders {
+            if let Some(name) = folder.strip_prefix(repo).ok().and_then(Path::to_str) {
+                names.extend_from_slice(name.replace('\\', "/").as_bytes());
+                names.push(0);
+            }
+        }
+        if names.is_empty() {
+            return HashSet::new();
+        }
+        self.run_untrusted(
+            repo,
+            &svec(&["check-ignore", "-z", "--stdin"]),
+            self.limits.list_bytes.max(names.len()),
+            &names,
+        )
+        .map(|out| {
+            out.stdout
+                .split(|&b| b == 0)
+                .filter(|name| !name.is_empty())
+                .map(|name| repo.join(&*String::from_utf8_lossy(name)))
+                .collect()
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -929,43 +1092,15 @@ impl VcsPort for GitEngine {
     }
 }
 
-/// Discovers Git repositories (including nested ones and submodules) up to `max_depth` folders deep.
-pub fn discover_repositories(root: &Path, max_depth: usize) -> Vec<RepoLocation> {
-    let mut found = Vec::new();
-    walk_repos(root, 0, max_depth, &mut found);
-    found.sort_by(|a, b| a.root.cmp(&b.root));
-    found
-}
-
-fn walk_repos(dir: &Path, depth: usize, max_depth: usize, found: &mut Vec<RepoLocation>) {
-    let dot_git = dir.join(".git");
-    if let Ok(meta) = fs::symlink_metadata(&dot_git) {
-        found.push(RepoLocation {
-            root: dir.to_path_buf(),
-            is_submodule: meta.is_file(),
-        });
-    }
-    if depth >= max_depth {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut subdirs: Vec<PathBuf> = entries
+fn subfolders(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
         .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            if name == ".git" {
-                return None;
-            }
-            let ft = entry.file_type().ok()?;
-            ft.is_dir().then(|| entry.path())
-        })
-        .collect();
-    subdirs.sort();
-    for sub in subdirs {
-        walk_repos(&sub, depth + 1, max_depth, found);
-    }
+        .filter(|entry| entry.file_name() != ".git")
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect()
 }
 
 fn svec(items: &[&str]) -> Vec<String> {
