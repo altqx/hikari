@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::collections::{HashMap, VecDeque};
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Formatter};
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
@@ -40,12 +40,24 @@ impl SandboxCoverage {
 }
 
 /// A process to start, with exactly this environment.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ProcessStart {
     pub program: PathBuf,
     pub arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
     pub working_directory: Option<PathBuf>,
+}
+
+/// Names the variables without their values, which can be secrets.
+impl Debug for ProcessStart {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProcessStart")
+            .field("program", &self.program)
+            .field("arguments", &self.arguments)
+            .field("environment", &self.environment.keys())
+            .field("working_directory", &self.working_directory)
+            .finish()
+    }
 }
 
 pub trait ProcessHandle: Send {

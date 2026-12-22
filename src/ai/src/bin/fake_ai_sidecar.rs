@@ -251,6 +251,30 @@ fn scripted_reply(replies_path: &str, prompt: &str) -> Option<Value> {
     val.get(prompt).cloned()
 }
 
+/// Reports its arguments and three variables, then echoes each line; a message whose params hold
+/// `emit` prints that instead.
+fn run_as_agent(args: &[String]) {
+    let variable = |name: &str| env::var(name).unwrap_or_default();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    send(
+        &mut out,
+        &json!({ "started": {
+            "args": args,
+            "entry": variable("CLAUDE_CODE_ENTRYPOINT"),
+            "secret": variable("HIKARI_TEST_SECRET"),
+            "mcpToken": variable("HIKARI_MCP_TOKEN"),
+            "inherited": variable("CARGO_MANIFEST_DIR"),
+        } }),
+    );
+    for line in io::stdin().lines() {
+        let Ok(message) = line.and_then(|line| Ok(serde_json::from_str::<Value>(&line)?)) else {
+            break;
+        };
+        send(&mut out, message["params"].get("emit").unwrap_or(&message));
+    }
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().collect();
     let self_exe = raw_args.first().cloned().unwrap_or_default();
@@ -260,6 +284,13 @@ fn main() {
         && let Ok(contents) = fs::read_to_string(&args[0])
     {
         args = contents.split_whitespace().map(str::to_owned).collect();
+    }
+
+    if let Some(("agent", rest)) = args
+        .split_first()
+        .map(|(first, rest)| (first.as_str(), rest))
+    {
+        return run_as_agent(rest);
     }
 
     let mut mode = "ok".to_owned();

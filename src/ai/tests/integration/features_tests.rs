@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use hikari_ai::broker::acp_agent;
+use hikari_ai::broker::custom_acp_agent;
 use hikari_ai::cli::find_agent_cli;
 use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiFeatures, AiMcp, AiSettingsStore};
 use hikari_ai::mcp_server::{McpBridgeClient, read_mcp_endpoint};
@@ -219,13 +219,13 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
         "my-acp" => Some(PathBuf::from("/usr/local/bin/my-acp")),
         _ => None,
     }));
-    ports.acp_spec = Some(Arc::new(|agent, _lease| {
-        Some(acp_agent(
+    let folder = dir.join("agent");
+    ports.acp_spec = Some(Arc::new(move |agent, _lease| {
+        Some(custom_acp_agent(
             &agent.program,
-            PathBuf::from("/tmp/acp-state"),
-            PathBuf::from("/tmp/acp-work"),
+            Vec::new(),
+            &folder,
             "hikarisub",
-            false,
         ))
     }));
     let ai = AiFeatures::new(settings, ports);

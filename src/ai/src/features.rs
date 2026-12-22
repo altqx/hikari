@@ -1332,9 +1332,7 @@ impl AiFeatures {
                 host.shutdown();
                 return None;
             };
-            let broker = Arc::new(AgentBroker::with_launcher(
-                self.state.ports.sandbox_launcher.clone(),
-            ));
+            let broker = Arc::new(AgentBroker::new(self.state.ports.sandbox_launcher.clone()));
             live.agents = Some(Arc::clone(&broker));
             live.host_version = install.version.clone();
             live.host_ready = false;
@@ -1712,15 +1710,14 @@ impl AiFeatures {
     pub fn replace_host(&self) {
         let old = {
             let mut inner = self.state.inner.lock().expect("features");
-            inner.live.as_mut().and_then(|l| {
+            inner.live.as_mut().map(|l| {
                 l.host_ready = false;
                 l.host_version.clear();
-                l.agents = None;
-                l.host.take()
+                (l.host.take(), l.agents.take())
             })
         };
-        if let Some(h) = old {
-            h.shutdown();
+        if let Some((Some(host), _agents)) = old {
+            host.shutdown();
         }
     }
 
