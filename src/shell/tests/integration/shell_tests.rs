@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Point, Size, px};
+use gpui::{AppContext as _, Keystroke, Point, Size, px};
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId};
 use hikari_shell::{
@@ -91,6 +91,11 @@ fn accel_parsing_formatting_and_text_field_rules() {
     let num1 = parse_accel("Num 1").unwrap();
     assert!(text_field_owns_key(&num1, false));
     assert!(!text_field_owns_key(&num1, true));
+    let typed_num1 = Keystroke {
+        key_char: Some("1".to_owned()),
+        ..num1
+    };
+    assert!(!text_field_owns_key(&typed_num1, true));
     let ctrl_o = parse_accel("Ctrl-O").unwrap();
     assert!(!text_field_owns_key(&ctrl_o, false));
 
@@ -173,6 +178,77 @@ fn keymap_defaults_overrides_and_scope_resolution() {
     assert_eq!(legacy.len(), 1);
     assert_eq!(legacy[0].alias, "clean.lua:0");
     assert_eq!(legacy[0].keys, "Ctrl+Shift+K");
+}
+
+#[test]
+fn number_pad_keys_run_their_shortcuts_but_type_into_text_fields() {
+    let mut keymap = Keymap::with_defaults();
+    keymap.set_binding(HotkeyWindow::Global, "GLOBAL_ABOUT", "Alt-7");
+    keymap.set_binding(HotkeyWindow::Global, "GLOBAL_HELP", "Num *");
+    keymap.set_binding(HotkeyWindow::Editor, "EDITBOX_COMMIT", "Num /");
+    keymap.set_binding(HotkeyWindow::Editor, "EDITBOX_SPLIT_LINE", "Num 5");
+
+    for (scope, pressed, in_text_field, allow_digits, command) in [
+        (
+            HotkeyWindow::Grid,
+            "ctrl-numpad+",
+            true,
+            false,
+            Some("GLOBAL_VIDEO_ZOOM_IN"),
+        ),
+        (
+            HotkeyWindow::Video,
+            "numpad.",
+            false,
+            false,
+            Some("VIDEO_VOLUME_PLUS"),
+        ),
+        (
+            HotkeyWindow::Video,
+            ".",
+            false,
+            false,
+            Some("VIDEO_NEXT_FILE"),
+        ),
+        (
+            HotkeyWindow::Grid,
+            "alt-numpad7",
+            false,
+            false,
+            Some("GLOBAL_ABOUT"),
+        ),
+        (
+            HotkeyWindow::Global,
+            "numpad*",
+            false,
+            false,
+            Some("GLOBAL_HELP"),
+        ),
+        (HotkeyWindow::Global, "numpad*", true, false, None),
+        (HotkeyWindow::Editor, "numpad*", true, false, None),
+        (
+            HotkeyWindow::Editor,
+            "numpad/",
+            true,
+            false,
+            Some("EDITBOX_COMMIT"),
+        ),
+        (HotkeyWindow::Editor, "numpad5", true, false, None),
+        (
+            HotkeyWindow::Editor,
+            "numpad5",
+            true,
+            true,
+            Some("EDITBOX_SPLIT_LINE"),
+        ),
+    ] {
+        let keystroke = Keystroke::parse(pressed).unwrap();
+        assert_eq!(
+            keymap.resolve_keystroke(scope, &keystroke, in_text_field, allow_digits),
+            command,
+            "{pressed} in {scope:?}, text field {in_text_field}"
+        );
+    }
 }
 
 #[test]
