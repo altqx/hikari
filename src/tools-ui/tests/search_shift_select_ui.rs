@@ -817,3 +817,50 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
     cx.simulate_keystrokes("enter");
     assert_eq!(texts(&mut cx), [b""], "one empty line stays");
 }
+
+#[gpui::test]
+fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
+    let dir = temp_dir("select-lines-reference");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let (reference, edited) = cx.update(|cx| {
+        let (reference, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "reference.ass", K_EPISODE, cx);
+        let (edited, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        assert!(
+            env.workspace
+                .update(cx, |ws, cx| ws.set_tab_reference(reference, cx))
+        );
+        CommandRegistry::dispatch_global(SELECT_LINES_COMMAND_ID, &Value::Null, None, cx)
+            .expect("open Select lines");
+        (reference, edited)
+    });
+    cx.run_until_parked();
+    let window = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SelectLinesDialogView>())
+        .expect("the Select lines window");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_input("one");
+    let run = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, cx| {
+                view.set_action(SelectAction::Delete, cx);
+                view.run_in_all_tabs(cx);
+            })
+            .expect("select in all tabs");
+        cx.update(|_, cx| {
+            [reference, edited].map(|id| {
+                let session = env.workspace.read(cx).session_entity(id).unwrap();
+                let session = session.read(cx);
+                (session.document().lines().count(), session.is_dirty())
+            })
+        })
+    };
+    assert_eq!(run(&mut cx), [(2, false), (1, true)]);
+
+    cx.update(|_, cx| {
+        env.workspace.update(cx, |ws, cx| ws.close_reference(cx));
+    });
+    assert_eq!(run(&mut cx), [(1, true), (1, true)]);
+}

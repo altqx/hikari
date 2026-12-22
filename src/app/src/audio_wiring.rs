@@ -10,12 +10,14 @@ use gpui::{
 };
 use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
-    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, ShownVideo, register_audio_panel,
+    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelVideo, AudioPanelVideoHandle,
+    ShownVideo, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
+use hikari_document::DocumentTime;
 use hikari_ffms2::IndexFileOf;
 use hikari_panel_video::VideoPanelView;
-use hikari_seams::{AudioMetadata, AudioPeaksPort};
+use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
     PanelRegistrationStore, active_shell_window, panel_window, shell_window_of,
@@ -87,6 +89,7 @@ pub fn install_audio_wiring(
         });
     }
     cx.set_global(AudioServices { peaks, index_file });
+    cx.set_global(AudioPanelVideoHandle(Rc::new(ActiveVideo)));
     add_window_audio(shared, cx);
 }
 
@@ -117,6 +120,57 @@ fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
         && let Some(services) = cx.try_global::<AudioServices>()
     {
         services.peaks.set_audio(audio);
+    }
+}
+
+/// The active window's Video panel, as the Audio panel moves and pauses it.
+struct ActiveVideo;
+
+impl ActiveVideo {
+    fn show_frame(cx: &mut App, frame: impl FnOnce(&MediaTimeline, i64) -> Option<i64>) {
+        let Some(video) = window_video_panel(cx) else {
+            return;
+        };
+        let target = window_session(cx).and_then(|media| {
+            let timeline = media.read(cx).timeline();
+            let last = timeline.frame_timeline()?.frame_count()? - 1;
+            Some(frame(timeline, last)?.min(last).max(0))
+        });
+        if let Some(target) = target
+            && video.read(cx).current_frame() != target
+        {
+            video.update(cx, |video, cx| video.seek_to_frame(target, cx));
+        }
+    }
+}
+
+impl AudioPanelVideo for ActiveVideo {
+    fn show_ms(&self, ms: i32, cx: &mut App) {
+        Self::show_frame(cx, |timeline, last| {
+            let at = DocumentTime::from_microseconds(i64::from(ms.max(0)) * 1000);
+            let frame = timeline.frame_timeline()?.frame_at_or_after(at);
+            Some(frame.map_or(last, |frame| frame.value()))
+        });
+    }
+
+    fn follow_ms(&self, ms: i32, cx: &mut App) {
+        if !self.is_playing(cx) {
+            Self::show_frame(cx, |timeline, _| timeline.frame_at_ms(i64::from(ms)));
+        }
+    }
+
+    fn is_playing(&self, cx: &App) -> bool {
+        window_video_panel(cx).is_some_and(|video| video.read(cx).is_playing())
+    }
+
+    fn pause(&self, cx: &mut App) {
+        if let Some(video) = window_video_panel(cx) {
+            video.update(cx, |video, cx| {
+                if video.is_playing() {
+                    video.toggle_play_pause_opt(None, cx);
+                }
+            });
+        }
     }
 }
 

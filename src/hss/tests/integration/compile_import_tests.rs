@@ -529,7 +529,7 @@ fn ass_uu_codec_and_embedded_fonts_graphics_roundtrip() {
         &compiled.ass_bytes,
         &ImportOptions {
             source_filename: Some("Show S01E07 1080p.ass"),
-            seed: None,
+            ..ImportOptions::default()
         },
     )
     .unwrap();
@@ -594,9 +594,11 @@ Hikari Line Length: 42
 Hikari Max Lines: 2
 Honya Project: ../honya
 Karaoke Templater: karaok
-Hikari QC 1: 1:15.5|Signs|1|Fix kerning
-Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000
+Hikari QC 1: 0:01:15.50,Signs,done,Fix kerning, please\\NTwice
+Hikari srv3 1: Default,glow+soft,karaoke,#FFFFFF,,#000000
 Extra Info Key: Preserve Me
+TLMode: Yes
+TLMode Style: JP
 Last Style Storage: Default
 Active Line: 3
 Export Encoding: Unicode (UTF-8)
@@ -631,9 +633,11 @@ Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,template syl noblank loop 2 customtok
 Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,graph Sparkles,{\"nodes\":[]}
 Comment: 0,0:00:01.00,0:00:01.00,Default,[tree_description],0,0,0,,Cold open
 Dialogue: 0,0:00:02.00,0:00:04.00,Default,[tree_opened]Hana,0,0,0,,{=1=2=3}Tracked line
-Comment: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,Original Japanese
+Comment: 0,0:00:05.00,0:00:07.00,JP,,0,0,0,,Original Japanese
 Dialogue: 0,0:00:05.00,0:00:07.00,Default,[bookmark]Hana,0,0,0,,Translated English
 Comment: 0,0:00:08.00,0:00:09.00,Default,,0,0,0,,Ordinary comment
+Comment: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Earlier wording
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Later wording
 Dialogue: 0,0:00:10.00,0:00:13.00,OP,,0,0,0,karaoke,{\\kf40\\-lead}hi{\\kf60}ka{\\kf50}#|ri{\\kf150}no
 Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,{=4=5}Folded line
 
@@ -653,12 +657,16 @@ alpha=beta
         &ImportOptions {
             source_filename: Some("Show - 04 [1080p].ass"),
             seed: Some(HssId::parse("a2b3c4d5").unwrap()),
+            ..ImportOptions::default()
         },
     )
     .unwrap();
 
     assert!(imported.diagnostics.iter().any(
         |d| matches!(&d.kind, HssDiagnosticKind::DuplicateStyle { name } if name == "Default")
+    ));
+    assert!(imported.diagnostics.iter().any(
+        |d| matches!(&d.kind, HssDiagnosticKind::ScriptFoundByImport { path } if path == "scripts/b.lua")
     ));
 
     let h = &imported.document.header;
@@ -695,7 +703,7 @@ alpha=beta
     assert_eq!(styles.len(), 3);
     assert_eq!(
         styles[0].srv3.as_deref(),
-        Some("glow+soft karaoke #FFE45C - #000000")
+        Some("glow+soft karaoke #FFFFFF - #000000")
     );
     assert!(styles[1].vertical);
     assert_eq!(styles[1].font_name, "Noto Serif JP");
@@ -713,6 +721,8 @@ alpha=beta
     assert_eq!(notes[0].kind, NoteKind::Qc);
     assert_eq!(notes[0].section.as_deref(), Some("Signs"));
     assert!(notes[0].done);
+    assert_eq!(notes[0].text_lines, ["Fix kerning, please", "Twice"]);
+    assert_eq!(notes[0].time.unwrap().microseconds(), 75_500_000);
 
     let templates: Vec<_> = reparsed
         .document
@@ -774,6 +784,12 @@ alpha=beta
         lines
             .iter()
             .any(|l| l.text == "Ordinary comment" && l.comment)
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text == "Earlier wording" && l.comment),
+        "a comment above a Line with the same times is no original outside TLMode"
     );
     assert!(
         lines

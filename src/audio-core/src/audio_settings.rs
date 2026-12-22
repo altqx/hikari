@@ -1,6 +1,6 @@
 use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
-use crate::karaoke_split::KaraokeSplitRules;
+use crate::karaoke_split::{Hyphenation, KaraokeSplitRules};
 use crate::karaoke_tap::KaraokeTapMode;
 use crate::pcm::playback_volume_from_slider;
 use crate::scene::AudioDisplayOptions;
@@ -321,7 +321,7 @@ impl AudioLiveSettings {
             every_n: self.merge_every_n_with_syllable,
             double_consonant_apart: self.karaoke_double_consonant_apart,
             thai_clusters: self.karaoke_thai_clusters,
-            hyphenation: None,
+            hyphenation: Some(Hyphenation::english()),
         }
     }
 }

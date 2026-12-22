@@ -112,7 +112,7 @@ const SAVE_FAILED: &str = "editor-save-failed-the-file-on";
 const CHANGED_ON_DISK: &str = "editor-the-file-changed-on-disk";
 const USED_BY_ANOTHER_TAB: &str = "editor-another-open-document-uses-that";
 
-fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
+pub(crate) fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
     not_saved_notice(title, SAVE_FAILED, cx)
 }
 

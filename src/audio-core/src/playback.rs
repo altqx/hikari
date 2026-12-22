@@ -124,6 +124,8 @@ pub enum Redraw {
     Image,
 }
 
+pub const STOP_AFTER_END_SAMPLES: i64 = 8192;
+
 pub struct AudioPlayback<P: AudioPlayerPort> {
     player: P,
     to_end: bool,
@@ -135,7 +137,6 @@ pub struct AudioPlayback<P: AudioPlayerPort> {
 }
 
 impl<P: AudioPlayerPort> AudioPlayback<P> {
-    pub const STOP_AFTER_END: i64 = 8192;
     pub const EDGE: i32 = 50;
 
     pub fn new(player: P) -> Self {
@@ -251,7 +252,7 @@ impl<P: AudioPlayerPort> AudioPlayback<P> {
             return Redraw::Cursor;
         }
         self.paint = false;
-        if position > self.player.end_position() + Self::STOP_AFTER_END {
+        if position > self.player.end_position() + STOP_AFTER_END_SAMPLES {
             self.player.stop();
             self.timer = false;
         }

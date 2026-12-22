@@ -43,6 +43,10 @@ fn open_timecodes_times(cx: &App) -> Option<AegisubFrameTimes> {
     shown_media(cx)?.frame_times.clone()
 }
 
+pub(crate) fn active_frame_times(cx: &App) -> Option<AegisubFrameTimes> {
+    open_timecodes_times(cx).or_else(|| live_video(cx).and_then(|live| live.frame_times()))
+}
+
 fn timecodes_filters() -> Vec<FileFilter> {
     vec![
         FileFilter::new("video-timecodes-file-txt", ["txt"]),
@@ -260,8 +264,7 @@ pub(super) fn open_timecodes_command(
 }
 
 fn save_timecodes_to(path: &Path, cx: &mut App) -> bool {
-    let times =
-        open_timecodes_times(cx).or_else(|| live_video(cx).and_then(|live| live.frame_times()));
+    let times = active_frame_times(cx);
     let Some(times) = times else {
         post_error_notice(
             translate(SAVE_TITLE_FTL, cx),
