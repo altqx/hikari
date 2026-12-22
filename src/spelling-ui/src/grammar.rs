@@ -508,6 +508,9 @@ impl GrammarServiceEntity {
     }
 
     pub fn set_project_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.project_root == root {
+            return;
+        }
         self.project_root = root;
         self.bump_generation(cx);
     }

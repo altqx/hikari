@@ -12,15 +12,15 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::ids;
+use hikari_settings::{Tier, WindowId, ids, remember_save_tier, remembered_save_tier};
 use hikari_shell::controls::{
-    Button, ComboPopupList, ControlColours, FieldLook, TextField, field_frame, over, paint_chevron,
-    rgba,
+    Button, ComboPopupList, ControlColours, FieldLook, TextField, TierSaveArrow, field_frame, over,
+    paint_chevron, rgba,
 };
 use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SharedSessionHandle, panel_padding_px, set_current_misspell,
+    SettingsChanged, SettingsHandle, SharedSessionHandle, panel_padding_px, set_current_misspell,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;
@@ -35,6 +35,8 @@ pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
 const BODY_TEXT_PX: f32 = 13.33;
+
+const DICTIONARY_TIER_LIST: &str = "dictionary";
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -118,12 +120,21 @@ impl SpellCheckerPanel {
         grammar: Entity<GrammarServiceEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subs = vec![
+        let mut subs = vec![
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
             cx.subscribe(&spelling, |_, _, _: &SpellingUiEvent, cx| cx.notify()),
             cx.subscribe(&grammar, |_, _, _: &GrammarUiEvent, cx| cx.notify()),
             cx.on_release(|_, cx| set_current_misspell(None, cx)),
         ];
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&settings, |_, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::WORKSPACE_SAVE_TIERS) {
+                        cx.notify();
+                    }
+                }),
+            );
+        }
         Self {
             i18n,
             spelling,
@@ -266,6 +277,25 @@ impl SpellCheckerPanel {
         self.checking = true;
         self.focus_replacement = true;
         self.run(WalkOp::Start, cx);
+    }
+
+    /// Where "Add to dictionary" saves; `None` without a project, which leaves only the user's.
+    fn dictionary_tier(&self, cx: &App) -> Option<Tier> {
+        self.spelling.read(cx).project_root()?;
+        let rows = cx
+            .global::<SettingsHandle>()
+            .0
+            .read(cx)
+            .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        Some(remembered_save_tier(&rows, DICTIONARY_TIER_LIST).unwrap_or(Tier::Project))
+    }
+
+    fn add_word(&mut self, cx: &mut Context<Self>) {
+        let tier = match self.dictionary_tier(cx) {
+            Some(Tier::Project) => WordTier::Project,
+            Some(Tier::Mine) | None => WordTier::Mine,
+        };
+        self.run(WalkOp::AddWord(tier), cx);
     }
 
     fn run(&mut self, op: WalkOp<'_>, cx: &mut Context<Self>) {
@@ -599,8 +629,20 @@ impl SpellCheckerPanel {
             i18n.get("spelling-replace-all").into_owned(),
             i18n.get("spelling-ignore").into_owned(),
             i18n.get("spelling-ignore-all").into_owned(),
-            i18n.get("spelling-add-to-dictionary-756732e4").into_owned(),
         ];
+        let to_project = i18n
+            .get("spelling-add-to-project-dictionary-7eb3d606")
+            .into_owned();
+        let to_mine = i18n
+            .get("spelling-add-to-my-dictionary-8484da3e")
+            .into_owned();
+        let where_to_add = i18n.get("spelling-where-to-add").into_owned();
+        let tier = self.dictionary_tier(cx);
+        let add = match tier {
+            None => i18n.get("spelling-add-to-dictionary-756732e4").into_owned(),
+            Some(Tier::Project) => to_project.clone(),
+            Some(Tier::Mine) => to_mine.clone(),
+        };
         let (before, after) = self.context.clone();
         let word_column = div()
             .flex()
@@ -725,7 +767,7 @@ impl SpellCheckerPanel {
             .border_color(rgba(c.line))
             .bg(rgba(c.field))
             .child(list);
-        let [replace, replace_all, ignore, ignore_all, add] = labels;
+        let [replace, replace_all, ignore, ignore_all] = labels;
         let action = |button: Button| div().flex_1().child(button);
         let actions = div()
             .flex()
@@ -770,11 +812,20 @@ impl SpellCheckerPanel {
                     )),
             )
             .child(
-                Button::new("spell-add-word", add)
-                    .icon("dictionary-add")
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.run(WalkOp::AddWord(WordTier::Mine), cx)),
-                    ),
+                div()
+                    .flex()
+                    .flex_row_for(self.i18n.read(cx).direction())
+                    .gap(px(1.0))
+                    .child(action(
+                        Button::new("spell-add-word", add)
+                            .icon("dictionary-add")
+                            .on_click(cx.listener(|this, _, _, cx| this.add_word(cx))),
+                    ))
+                    .children(tier.map(|tier| {
+                        TierSaveArrow::new("spell-add-word-arrow", &self.i18n, tier)
+                            .texts(to_project, to_mine, where_to_add)
+                            .on_tier_change(|tier, _, cx| remember_dictionary_tier(tier, cx))
+                    })),
             );
         div()
             .size_full()
@@ -787,6 +838,15 @@ impl SpellCheckerPanel {
             .child(actions)
             .into_any_element()
     }
+}
+
+fn remember_dictionary_tier(tier: Tier, cx: &mut App) {
+    let settings = cx.global::<SettingsHandle>().0.clone();
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, DICTIONARY_TIER_LIST, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
 }
 
 fn open_setting(setting: &str, cx: &mut App) {
