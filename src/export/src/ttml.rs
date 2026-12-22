@@ -16,6 +16,16 @@ enum Band {
 }
 
 const REGION_IDS: [&[u8]; 3] = [b"top", b"middle", b"bottom"];
+const VERTICAL_REGION_IDS: [&[u8]; 3] = [b"top_vertical", b"middle_vertical", b"bottom_vertical"];
+
+fn region_id(band: Band, vertical: bool) -> &'static [u8] {
+    let ids = if vertical {
+        VERTICAL_REGION_IDS
+    } else {
+        REGION_IDS
+    };
+    ids[band as usize]
+}
 const DISPLAY_ALIGN: [&[u8]; 3] = [b"before", b"center", b"after"];
 const TEXT_ALIGN: [&[u8]; 3] = [b"left", b"center", b"right"];
 
@@ -247,7 +257,7 @@ fn placement(f: &Flat<'_>, margins: Margins, res: PlayRes, netflix: bool) -> Pla
     }
 }
 
-fn region(band: Band, m: Margins, res: PlayRes, netflix: bool) -> Vec<u8> {
+fn region(band: Band, vertical: bool, m: Margins, res: PlayRes, netflix: bool) -> Vec<u8> {
     let (origin, extent) = if netflix {
         let origin = if band == Band::Top {
             b"10% 10%".to_vec()
@@ -269,10 +279,13 @@ fn region(band: Band, m: Margins, res: PlayRes, netflix: bool) -> Vec<u8> {
         (origin, extent)
     };
     let mut out = b"      <region".to_vec();
-    push_attribute(&mut out, b"xml:id", REGION_IDS[band as usize]);
+    push_attribute(&mut out, b"xml:id", region_id(band, vertical));
     push_attribute(&mut out, b"tts:origin", &origin);
     push_attribute(&mut out, b"tts:extent", &extent);
     push_attribute(&mut out, b"tts:displayAlign", DISPLAY_ALIGN[band as usize]);
+    if vertical {
+        push_attribute(&mut out, b"tts:writingMode", b"tbrl");
+    }
     out.extend_from_slice(b"/>\n");
     out
 }
@@ -380,7 +393,11 @@ struct Ids {
 impl Ids {
     fn new() -> Self {
         Self {
-            taken: REGION_IDS.iter().map(|r| r.to_vec()).collect(),
+            taken: REGION_IDS
+                .iter()
+                .chain(&VERTICAL_REGION_IDS)
+                .map(|r| r.to_vec())
+                .collect(),
         }
     }
 
@@ -436,7 +453,7 @@ pub fn write_ttml(
     let mut style_ids: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let mut box_ids: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let mut styling = Vec::new();
-    let mut bands = [false; 3];
+    let mut bands = [[false; 2]; 3];
     let mut body = Vec::new();
 
     for cue in cues {
@@ -473,12 +490,13 @@ pub fn write_ttml(
         if place.approximated {
             *losses.entry(cue.line.id.0).or_default() |= ExportLoss::Position.bit();
         }
-        bands[place.band as usize] = true;
+        let layout = o.layout_of(cue);
+        bands[place.band as usize][usize::from(layout.vertical)] = true;
 
         body.extend_from_slice(b"      <p");
         push_attribute(&mut body, b"begin", &time_of(cue.start_us, frames));
         push_attribute(&mut body, b"end", &time_of(cue.end_us, frames));
-        push_attribute(&mut body, b"region", REGION_IDS[place.band as usize]);
+        push_attribute(&mut body, b"region", region_id(place.band, layout.vertical));
         if let Some(key) = style_key
             && let Some(id) = style_ids.get(&key)
             && !id.is_empty()
@@ -486,6 +504,10 @@ pub fn write_ttml(
             push_attribute(&mut body, b"style", id);
         }
         push_attribute(&mut body, b"tts:textAlign", TEXT_ALIGN[place.horizontal]);
+        if let Some(right_to_left) = layout.right_to_left {
+            let direction: &[u8] = if right_to_left { b"rtl" } else { b"ltr" };
+            push_attribute(&mut body, b"tts:direction", direction);
+        }
         body.push(b'>');
 
         let box_id = style_key.and_then(|key| box_ids.get(&key));
@@ -542,7 +564,7 @@ pub fn write_ttml(
     }
     out.extend_from_slice(b">\n");
 
-    let any_band = bands.iter().any(|&b| b);
+    let any_band = bands.iter().flatten().any(|&b| b);
     if !styling.is_empty() || any_band {
         out.extend_from_slice(b"  <head>\n");
         if !styling.is_empty() {
@@ -553,8 +575,10 @@ pub fn write_ttml(
         if any_band {
             out.extend_from_slice(b"    <layout>\n");
             for band in [Band::Top, Band::Middle, Band::Bottom] {
-                if bands[band as usize] {
-                    out.extend_from_slice(&region(band, margins, res, netflix));
+                for vertical in [false, true] {
+                    if bands[band as usize][usize::from(vertical)] {
+                        out.extend_from_slice(&region(band, vertical, margins, res, netflix));
+                    }
                 }
             }
             out.extend_from_slice(b"    </layout>\n");

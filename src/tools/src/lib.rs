@@ -2,6 +2,7 @@
 
 pub mod aegisub_frame_times;
 pub mod align_to_video;
+pub mod case_fold;
 pub mod center_times;
 pub mod conversion;
 pub mod export_steps;

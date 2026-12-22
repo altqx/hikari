@@ -22,6 +22,7 @@ hikari-helper-framing.workspace = true
 hikari-helper-host.workspace = true
 hikari-helper-messages.workspace = true
 hikari-lua-protocol.workspace = true
+hikari-node-effects = { path = "../node-effects" }
 hikari-package-info.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
