@@ -15,6 +15,7 @@ pub enum VcsProblem {
     TooLarge,
     NotText,
     Conflict,
+    SignInNeeded,
     Failed,
 }
 
