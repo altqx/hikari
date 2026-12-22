@@ -5,13 +5,13 @@ use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Global, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Focusable as _, Global,
+    Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, WeakEntity, Window, WindowControlArea, canvas, div, img,
     prelude::FluentBuilder as _, px,
 };
-use hikari_dock::DockWorkspace;
+use hikari_dock::{CenterOverlay, DockWorkspace};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
     QuickOpenController, QuickOpenOutcome, QuickOpenPopupView, QuickOpenShortcut,
@@ -278,7 +278,6 @@ pub struct WindowChrome {
     dialogs: Entity<DialogHost>,
     tabs: Entity<DocumentTabBar>,
     quick_open: Entity<QuickOpenPopupView>,
-    home: Option<AnyView>,
     home_view: Entity<HomePageView>,
     strip: Entity<BannerStrip>,
     home_shown: Option<bool>,
@@ -333,10 +332,14 @@ impl WindowChrome {
             cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(&ws, |this, _, _: &WorkspaceChanged, cx| {
-                this.sync_home(cx);
-                cx.notify();
-            }));
+            subscriptions.push(cx.subscribe_in(
+                &ws,
+                window,
+                |this, _, _: &WorkspaceChanged, window, cx| {
+                    this.sync_home(window, cx);
+                    cx.notify();
+                },
+            ));
         }
         subscriptions.push(cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
@@ -351,7 +354,6 @@ impl WindowChrome {
             dialogs,
             tabs,
             quick_open,
-            home: Some(home.clone().into()),
             home_view: home,
             strip,
             home_shown: None,
@@ -483,15 +485,18 @@ impl WindowChrome {
         }
     }
 
-    fn sync_home(&mut self, cx: &mut Context<Self>) {
+    fn sync_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = !DocumentTabBar::shown(cx);
         if self.home_shown == Some(shown) {
             return;
         }
         self.home_shown = Some(shown);
-        let overlay = shown.then(|| self.home.clone()).flatten();
+        let overlay = shown.then(|| CenterOverlay {
+            view: self.home_view.clone().into(),
+            focus: self.home_view.focus_handle(cx),
+        });
         self.dock
-            .update(cx, |dock, cx| dock.set_center_overlay(overlay, cx));
+            .update(cx, |dock, cx| dock.set_center_overlay(overlay, window, cx));
     }
 
     fn open_layout_menu(&mut self, cx: &mut Context<Self>) {
@@ -801,7 +806,7 @@ pub fn window_edges(window: &Window, cx: &App) -> Option<impl IntoElement> {
 
 impl Render for WindowChrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_home(cx);
+        self.sync_home(window, cx);
         banners::refresh_startup_offer(window, cx);
         let card = banners::home_continue(cx);
         self.home_view

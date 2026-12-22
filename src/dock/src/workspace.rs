@@ -89,10 +89,17 @@ pub struct DockWorkspace {
     sidebar_resize: Option<(SideBarEdge, f32)>,
     painted_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
-    center_overlay: Option<AnyView>,
+    center_overlay: Option<CenterOverlay>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
+
+/// A view that covers the docked panels between the side bars.
+#[derive(Clone)]
+pub struct CenterOverlay {
+    pub view: AnyView,
+    pub focus: FocusHandle,
+}
 
 impl DockWorkspace {
     #[allow(clippy::too_many_arguments)]
@@ -262,9 +269,23 @@ impl DockWorkspace {
         }
     }
 
-    /// Covers the docked panels between the side bars with `overlay` (the Home page), or uncovers them.
-    pub fn set_center_overlay(&mut self, overlay: Option<AnyView>, cx: &mut Context<Self>) {
-        self.center_overlay = overlay;
+    /// Covers the docked panels with `overlay` or uncovers them. Keyboard focus inside an overlay
+    /// that goes away moves to a panel.
+    pub fn set_center_overlay(
+        &mut self,
+        overlay: Option<CenterOverlay>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removed = std::mem::replace(&mut self.center_overlay, overlay);
+        if self.center_overlay.is_none()
+            && removed.is_some_and(|old| old.focus.contains_focused(window, cx))
+        {
+            window.blur(cx);
+            if window.is_window_active() {
+                self.focus_a_panel_if_none(window, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -1976,7 +1997,7 @@ impl Render for DockWorkspace {
                     .children(
                         self.center_overlay
                             .clone()
-                            .map(|overlay| div().absolute().inset_0().child(overlay)),
+                            .map(|overlay| div().absolute().inset_0().child(overlay.view)),
                     ),
             )
             .child(right_sb)
@@ -2527,6 +2548,33 @@ mod tests {
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(true, window, cx)));
         vcx.run_until_parked();
         assert!(field_focused(vcx, "Editor"));
+
+        let overlay = vcx.update(|_, cx| {
+            cx.new(|cx| FieldPanel {
+                name: "overlay",
+                focus: cx.focus_handle(),
+                field: cx.focus_handle(),
+            })
+        });
+        let cover = |vcx: &mut gpui::VisualTestContext, on: bool| {
+            vcx.update(|window, cx| {
+                let overlay = on.then(|| CenterOverlay {
+                    view: overlay.clone().into(),
+                    focus: overlay.read(cx).focus.clone(),
+                });
+                ws.update(cx, |ws, cx| ws.set_center_overlay(overlay, window, cx));
+            });
+            vcx.run_until_parked();
+        };
+        cover(vcx, true);
+        cover(vcx, false);
+        assert!(field_focused(vcx, "Editor"));
+        cover(vcx, true);
+        let overlay_field = overlay.read_with(vcx, |overlay, _| overlay.field.clone());
+        vcx.update(|window, cx| window.focus(&overlay_field, cx));
+        vcx.run_until_parked();
+        cover(vcx, false);
+        assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
     }
 
     #[test]
