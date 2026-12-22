@@ -2993,11 +2993,11 @@ impl VideoPanelView {
             stage_wrap = stage_wrap.child(
                 canvas(
                     |_, _, _| {},
-                    move |_, _, window, _| {
+                    move |stage, _, window, _| {
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                             if phase == DispatchPhase::Bubble {
                                 let _ = view.update(cx, |v, cx| {
-                                    if !v.stage_hovered {
+                                    if !v.stage_hovered || !stage.contains(&ev.position) {
                                         v.handle_mouse_move(ev, window, cx);
                                     }
                                 });
@@ -3006,7 +3006,7 @@ impl VideoPanelView {
                     },
                 )
                 .absolute()
-                .size_0(),
+                .inset_0(),
             );
         }
 
