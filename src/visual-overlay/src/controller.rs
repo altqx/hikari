@@ -639,12 +639,13 @@ impl VisualToolsController {
 
     /// Synchronizes controller state with active session format, selection, and video time.
     pub fn sync_session(&mut self, cx: &mut Context<Self>) {
-        if !self.rail_enabled(cx) && self.family != Family::Crosshair {
-            if self.switch_tool(Family::Crosshair, cx) {
-                self.host.pointer_shape = PointerShape::Arrow;
-                self.host.dirty_overlay = true;
-                self.cached_overlay = Overlay::default();
-            }
+        if !self.rail_enabled(cx)
+            && self.family != Family::Crosshair
+            && self.switch_tool(Family::Crosshair, cx)
+        {
+            self.host.pointer_shape = PointerShape::Arrow;
+            self.host.dirty_overlay = true;
+            self.cached_overlay = Overlay::default();
         }
 
         let active_line = editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
@@ -1933,7 +1934,9 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     [shapes[0].clone(), shapes[2].clone()]
                 );
             });
-        });
+            Ok(())
+        })
+        .expect("headless test");
     }
 
     #[test]
@@ -1968,6 +1971,8 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     assert_eq!(tools.shape_choice(cx), 1);
                 });
             });
-        });
+            Ok(())
+        })
+        .expect("headless test");
     }
 }

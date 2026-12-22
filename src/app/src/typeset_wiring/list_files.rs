@@ -9,7 +9,7 @@ use hikari_settings::FileProblem;
 use hikari_shell::{
     I18nHandle, LogNoticeRequest, LogSeverity, SettingsHandle, log_line, post_notice,
 };
-use hikari_visual_overlay::VisualToolsHandle;
+use hikari_visual_overlay::visual_tools;
 use hikari_workspace::list_files::{
     ConvertFn, ListFile, ListFormat, ListReport, SHAPES_FORMAT, TAGS_FORMAT, read_legacy_shapes,
     read_legacy_tags, shapes_to_toml, tags_to_toml,
@@ -115,15 +115,13 @@ fn list_file(
 }
 
 pub(super) fn install(cx: &mut App) {
-    let Some(tools) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
     let Some(folder) = cx.try_global::<SettingsHandle>().and_then(|h| {
         let settings = h.0.read(cx);
         Some(settings.file_store()?.files().folder().to_path_buf())
     }) else {
         return;
     };
+    let tools = visual_tools(cx);
     let (sender, mut events) = unbounded();
     let shapes = list_file(
         &folder,
@@ -156,4 +154,48 @@ pub(super) fn install(cx: &mut App) {
         async {}
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AppContext as _;
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nEntity, SettingsEntity, install_shell_globals};
+
+    use super::*;
+
+    #[test]
+    fn old_shapes_convert_and_load_before_the_visual_tools_are_registered() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let folder =
+                    std::env::temp_dir().join(format!("hikari-list-files-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&folder);
+                std::fs::create_dir_all(&folder).expect("create folder");
+                let old = folder.join("ShapesSettings.txt");
+                std::fs::write(&old, "Shape: star; m 0 0 l 5 0 5 5; 1; 0\n").expect("old file");
+                install_shell_globals(cx);
+                let i18n = cx.new(|_| I18nEntity::bundled());
+                cx.set_global(I18nHandle(i18n));
+                let settings =
+                    cx.new(|_| SettingsEntity::open_folder(&folder, Defaults::default()));
+                cx.set_global(SettingsHandle(settings));
+
+                install(cx);
+
+                let tools = visual_tools(cx);
+                let names: Vec<_> = tools
+                    .read(cx)
+                    .shape_presets()
+                    .iter()
+                    .map(|shape| shape.name.clone())
+                    .collect();
+                assert_eq!(names, ["star"]);
+                assert!(folder.join("shapes.toml").exists() && !old.exists());
+                let _ = std::fs::remove_dir_all(&folder);
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
 }

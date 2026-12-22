@@ -56,24 +56,31 @@ pub use views::{
     option_tooltip_text, translate, translate_count, warning_text,
 };
 
-use gpui::{App, AppContext as _, BorrowAppContext as _};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity};
 use hikari_shell::{SettingsHandle, VideoOverlayRegistry};
 use hikari_visual_tools::{Family, rail_order};
+
+/// The app's visual tools, created on first use.
+pub fn visual_tools(cx: &mut App) -> Entity<VisualToolsController> {
+    if let Some(handle) = cx.try_global::<VisualToolsHandle>() {
+        return handle.0.clone();
+    }
+    let controller = cx.new(|cx| {
+        let mut ctrl = VisualToolsController::new();
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            ctrl.attach_settings(settings, cx);
+        }
+        ctrl
+    });
+    cx.set_global(VisualToolsHandle(controller.clone()));
+    controller
+}
 
 /// Installs [`VisualToolsHandle`], registers all 14 visual tools in [`VideoOverlayRegistry`],
 /// binds all `VIDEO_TOOL_*`, `VIDEO_VECTOR_CLIP_*`, and `VIDEO_COPY_COORDS` commands, and
 /// installs the [`hikari_shell::VideoToolChromeFactory`] the Video panel mounts.
 pub fn register(cx: &mut App) {
-    if !cx.has_global::<VisualToolsHandle>() {
-        let controller = cx.new(|cx| {
-            let mut ctrl = VisualToolsController::new();
-            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-                ctrl.attach_settings(settings, cx);
-            }
-            ctrl
-        });
-        cx.set_global(VisualToolsHandle(controller));
-    }
+    visual_tools(cx);
     if cx.has_global::<VideoOverlayRegistry>() {
         cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
             for &family in rail_order() {

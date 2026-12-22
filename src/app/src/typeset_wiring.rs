@@ -81,7 +81,7 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
 }
 
 pub(crate) fn install(cx: &mut App) {
-    cx.defer(list_files::install);
+    list_files::install(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
