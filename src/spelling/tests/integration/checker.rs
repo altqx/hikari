@@ -267,25 +267,60 @@ fn a_project_word_list_is_made_on_the_first_add() {
 }
 
 #[cfg(unix)]
+fn link_folder(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn link_folder(target: &Path, link: &Path) {
+    let junction = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .unwrap();
+    assert!(junction.status.success(), "{junction:?}");
+}
+
+/// `false` where Windows allows file links only to administrators.
+fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(target, link);
+    linked.is_ok()
+}
+
+fn remove_link(link: &Path) {
+    fs::remove_file(link)
+        .or_else(|_| fs::remove_dir(link))
+        .unwrap();
+}
+
 #[test]
-fn a_projects_words_never_reach_a_file_outside_it() {
-    use std::os::unix::fs::symlink;
+fn a_projects_words_stay_in_the_project() {
     let dir = TempDir::new("project-links");
-    let (project, outside) = (dir.path.join("show"), dir.path.join("outside"));
-    let list = project.join(".hikari/dictionary.txt");
-    let theirs = outside.join("dictionary.txt");
-    write_file(&theirs, b"secret\n");
+    let (project, elsewhere) = (dir.path.join("show"), dir.path.join("elsewhere"));
+    let folder = project.join(".hikari");
+    let list = folder.join("dictionary.txt");
+    let theirs = elsewhere.join("dictionary.txt");
+    write_file(&theirs, b"theirs\n");
     fs::create_dir(&project).unwrap();
 
-    symlink(&outside, project.join(".hikari")).unwrap();
+    link_folder(&elsewhere, &folder);
+    assert_eq!(read_bytes(&list), b"theirs\n");
     assert!(!append_to_project_words(&list, "Hikaru"));
-    fs::remove_file(project.join(".hikari")).unwrap();
-    fs::create_dir(project.join(".hikari")).unwrap();
-    symlink(&theirs, &list).unwrap();
-    assert!(!append_to_project_words(&list, "Hikaru"));
-    assert_eq!(read_bytes(&theirs), b"secret\n");
+    remove_link(&folder);
 
-    fs::remove_file(&list).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let linked = link_file(&theirs, &list);
+    assert!(linked || cfg!(windows));
+    if linked {
+        assert!(!append_to_project_words(&list, "Hikaru"));
+        remove_link(&list);
+    }
+    assert_eq!(read_bytes(&theirs), b"theirs\n");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
+
     assert!(append_to_project_words(&list, "Hikaru"));
     assert_eq!(read_bytes(&list), b"Hikaru\n");
 }
