@@ -28,6 +28,7 @@ mod projects;
 mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
+mod tab_media;
 mod tab_menu;
 mod update_transport;
 mod video_source;
@@ -686,7 +687,7 @@ fn install_standard_globals(
     if !cx.has_global::<I18nHandle>() {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let i18n = cx.new(|cx| {
-            let mut entity = I18nEntity::bundled();
+            let mut entity = I18nEntity::bundled_from_env();
             entity.bind_settings(&settings, WindowId(0), cx);
             entity
         });

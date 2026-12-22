@@ -4867,6 +4867,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
@@ -4876,6 +4877,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "hikari-ass",
  "hikari-document",
+ "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
  "unicode-segmentation",
