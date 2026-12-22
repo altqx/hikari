@@ -9,8 +9,9 @@ use std::{env, fs, io, path};
 use hikari_tool_process::{ToolEnd, ToolLimits, ToolStream, run_tool};
 
 use crate::mux::chapters::{ChapterSet, parse_chapters_xml};
+use crate::mux::error::not_writable;
 use crate::mux::identify::parse_mkvmerge_identify_json;
-use crate::mux::{MkvToolNixTools, MuxError, MuxProblem, MuxSource};
+use crate::mux::{MkvToolNixTools, MuxError, MuxSource};
 
 const MOST_ANSWER_BYTES: usize = 64 << 20;
 const LONGEST_ANSWER: Duration = Duration::from_secs(120);
@@ -109,36 +110,32 @@ fn run(
     limits: ToolLimits<'_>,
     mut on_output: impl FnMut(ToolStream, &[u8]),
 ) -> Result<i32, MuxError> {
-    let name = program.file_stem().unwrap_or_default().to_string_lossy();
+    let tool = || tool_name(program);
     let mut command = Command::new(program);
     command.args(args);
     let end = run_tool(command, Vec::new(), limits, |stream, bytes| {
         on_output(stream, bytes);
         ControlFlow::Continue(())
     })
-    .map_err(|e| {
-        MuxError::new(
-            MuxProblem::MissingTool,
-            format!("Could not launch {name}: {e}"),
-        )
+    .map_err(|e| MuxError::ToolNotStarted {
+        tool: tool(),
+        reason: e.to_string(),
     })?;
     match end {
         ToolEnd::Exited(status) => Ok(status.code().unwrap_or(FAILED)),
-        ToolEnd::Cancelled => Err(cancelled()),
-        ToolEnd::TimedOut | ToolEnd::Stopped => Err(MuxError::new(
-            MuxProblem::ProcessFailed,
-            format!("{name} didn't answer in time."),
-        )),
+        ToolEnd::Cancelled => Err(MuxError::Cancelled),
+        ToolEnd::TimedOut | ToolEnd::Stopped => Err(MuxError::ToolTimedOut { tool: tool() }),
     }
+}
+
+pub(super) fn tool_name(program: &Path) -> String {
+    let name = program.file_stem().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 /// MKVToolNix exits with 0 when done, 1 when done with warnings, and 2 when it failed.
 pub(super) const DONE_WITH_WARNINGS: i32 = 1;
 const FAILED: i32 = 2;
-
-pub(super) fn cancelled() -> MuxError {
-    MuxError::new(MuxProblem::Cancelled, "Mux operation was cancelled.")
-}
 
 /// Reads tracks, attachments and the title of any file mkvmerge can take (`mkvmerge -J`).
 pub fn read_source(
@@ -154,10 +151,9 @@ pub fn read_source(
     let source = parse_mkvmerge_identify_json(&answer.stdout);
     match source {
         Ok(source) if source.supported => Ok(source),
-        _ => Err(MuxError::new(
-            MuxProblem::InvalidInput,
-            format!("MKVToolNix can't read {}.", path.display()),
-        )),
+        _ => Err(MuxError::UnsupportedSource {
+            file: path.to_path_buf(),
+        }),
     }
 }
 
@@ -167,18 +163,28 @@ pub fn read_chapters(
     matroska: &Path,
     cancel: Option<&AtomicBool>,
 ) -> Result<ChapterSet, MuxError> {
-    let args = [path_argument(matroska), "chapters".to_owned()];
-    let answer = ask(&tools.mkvextract, &args, cancel)?;
-    if answer.exit_code > DONE_WITH_WARNINGS {
-        return Err(MuxError::new(
-            MuxProblem::ProcessFailed,
-            format!("mkvextract failed: {}", answer.text()),
-        ));
-    }
-    if answer.stdout.trim_ascii().is_empty() {
+    let answer = extract(tools, matroska, "chapters", cancel)?;
+    if answer.trim_ascii().is_empty() {
         return Ok(ChapterSet::default());
     }
-    parse_chapters_xml(&answer.stdout)
+    parse_chapters_xml(&answer)
+}
+
+pub(super) fn extract(
+    tools: &MkvToolNixTools,
+    matroska: &Path,
+    what: &str,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<u8>, MuxError> {
+    let args = [path_argument(matroska), what.to_owned()];
+    let answer = ask(&tools.mkvextract, &args, cancel)?;
+    if answer.exit_code > DONE_WITH_WARNINGS {
+        return Err(MuxError::ToolFailed {
+            tool: tool_name(&tools.mkvextract),
+            said: answer.text(),
+        });
+    }
+    Ok(answer.stdout)
 }
 
 /// MKVToolNix takes an argument that starts with `@` as an options file, so paths go in whole.
@@ -194,32 +200,33 @@ pub fn is_same_file(a: &Path, b: &Path) -> bool {
     a == b || same_file::is_same_file(a, b).unwrap_or(false)
 }
 
-/// An mkvmerge options file that goes away with this value.
-pub(super) struct OptionsFile {
+/// A file for MKVToolNix that goes away with this value.
+pub(super) struct TempFile {
     pub path: path::PathBuf,
 }
 
-impl OptionsFile {
-    pub(super) fn write(options: &[String]) -> io::Result<Self> {
+impl TempFile {
+    pub(super) fn write(ending: &str, content: &[u8]) -> Result<Self, MuxError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         loop {
             let number = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!("hikarisub-mux-{}-{number}.json", std::process::id());
+            let name = format!("hikarisub-mux-{}-{number}.{ending}", std::process::id());
             let path = env::temp_dir().join(name);
             match fs::File::create_new(&path) {
                 Ok(mut file) => {
                     let created = Self { path };
-                    file.write_all(&serde_json::to_vec_pretty(options)?)?;
+                    file.write_all(content)
+                        .map_err(not_writable(&created.path))?;
                     return Ok(created);
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
+                Err(e) => return Err(not_writable(&path)(e)),
             }
         }
     }
 }
 
-impl Drop for OptionsFile {
+impl Drop for TempFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
