@@ -117,7 +117,6 @@ impl PerspectiveTrackingWindow {
 impl Render for PerspectiveTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let t = |id: &'static str| translate(cx, id);
         let status = self.state.status();
         let (kind, status) = if self.load_error.is_empty() {
             (status.kind, status.text.clone())
@@ -141,7 +140,7 @@ impl Render for PerspectiveTrackingWindow {
                             .flex_1()
                             .text_size(px(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(t("tracking-power-pin-data")),
+                            .child(translate(cx, "tracking-power-pin-data")),
                     )
                     .child(
                         icon_push_button(
@@ -151,7 +150,7 @@ impl Render for PerspectiveTrackingWindow {
                             window,
                             cx,
                         )
-                        .tooltip(crate::widgets::tip_builder(t("tracking-paste")))
+                        .tooltip(crate::widgets::tip_builder(translate(cx, "tracking-paste")))
                         .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
                     )
                     .child(
@@ -162,7 +161,10 @@ impl Render for PerspectiveTrackingWindow {
                             window,
                             cx,
                         )
-                        .tooltip(crate::widgets::tip_builder(t("tracking-open-file")))
+                        .tooltip(crate::widgets::tip_builder(translate(
+                            cx,
+                            "tracking-open-file",
+                        )))
                         .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
                     ),
             )
@@ -183,9 +185,9 @@ impl Render for PerspectiveTrackingWindow {
 
         let frames = self.state.frame_count.max(1);
         let origin_names = [
-            t("tracking-centre").to_string(),
+            translate(cx, "tracking-centre").to_string(),
             format1(cx, "tracking-no", &[("arg1", "\\fax".to_owned())]),
-            t("tracking-keep").to_string(),
+            translate(cx, "tracking-keep").to_string(),
         ];
         let origin_ix = self.state.org_mode as usize;
         let origin_cell = self.origin_cell.clone();
@@ -211,14 +213,14 @@ impl Render for PerspectiveTrackingWindow {
                                     .h(px(24.0))
                                     .flex()
                                     .items_center()
-                                    .child(t("tracking-relative-to-frame")),
+                                    .child(translate(cx, "tracking-relative-to-frame")),
                             )
                             .child(
                                 div()
                                     .h(px(24.0))
                                     .flex()
                                     .items_center()
-                                    .child(t("tracking-origin")),
+                                    .child(translate(cx, "tracking-origin")),
                             ),
                     )
                     .child(
@@ -293,7 +295,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 check_box(
                     "perspective-tracking-fit-flat",
-                    t("tracking-fit-flat-lines-to-the"),
+                    translate(cx, "tracking-fit-flat-lines-to-the"),
                     self.state.fit_flat,
                     &p,
                 )
@@ -305,7 +307,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 check_box(
                     "perspective-tracking-clips",
-                    t("tracking-move-clips-with-the-plane"),
+                    translate(cx, "tracking-move-clips-with-the-plane"),
                     self.state.move_clips,
                     &p,
                 )
@@ -317,7 +319,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 check_box(
                     "perspective-tracking-borders",
-                    t("tracking-scale-outline-and-shadow"),
+                    translate(cx, "tracking-scale-outline-and-shadow"),
                     self.state.scale_borders,
                     &p,
                 )
@@ -330,7 +332,7 @@ impl Render for PerspectiveTrackingWindow {
                 div()
                     .text_size(px(12.0))
                     .text_color(p.muted)
-                    .child(t("tracking-the-plane-is-saved-with")),
+                    .child(translate(cx, "tracking-the-plane-is-saved-with")),
             );
 
         let mut body = div()
