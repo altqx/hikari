@@ -4800,6 +4800,7 @@ dependencies = [
 name = "hikari-settings-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "hikari-dock",

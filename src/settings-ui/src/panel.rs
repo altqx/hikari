@@ -14,9 +14,9 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
-    SettingLink, SettingValue, WindowId, apply_notice_ftl, catalogue_description, catalogue_label,
-    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_setting, ids,
-    options_page_of_id, parse_setting_link, search_catalogue,
+    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_page_of,
+    catalogue_projectable, catalogue_section_of, find_setting, ids, options_page_of_id,
+    parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
@@ -79,8 +79,6 @@ pub struct VisibleSettingRow {
     pub value: SettingValue,
     pub is_modified: bool,
     pub projectable: bool,
-    pub next_open_notice: bool,
-    pub apply_notice_ftl: Option<&'static str>,
 }
 
 /// The script text a row's label names.
@@ -116,6 +114,7 @@ pub struct SettingsPanelView {
     pub(crate) inputs: HashMap<String, crate::qt_page::RowInput>,
     pub(crate) input_subscriptions: Vec<Subscription>,
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
+    pub(crate) output_devices: crate::output_devices::OutputDevices,
     pub(crate) content_scroll: ScrollHandle,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
@@ -199,6 +198,7 @@ impl SettingsPanelView {
             inputs: HashMap::new(),
             input_subscriptions: Vec::new(),
             style_choices: None,
+            output_devices: crate::output_devices::OutputDevices::default(),
             content_scroll: ScrollHandle::new(),
             search_query: String::new(),
             search_result: None,
@@ -219,6 +219,7 @@ impl SettingsPanelView {
             }
         }
         view.sync_project_scope(cx);
+        Self::follow_output_devices(cx);
         view
     }
 
@@ -586,7 +587,6 @@ impl SettingsPanelView {
             {
                 continue;
             }
-            let notice = apply_notice_ftl(row.setting);
             rows.push(VisibleSettingRow {
                 id: row.setting.to_owned(),
                 section: row.section.to_owned(),
@@ -610,8 +610,6 @@ impl SettingsPanelView {
                 value: settings.value(row.setting, WindowId::YOURS),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
-                next_open_notice: notice.is_some(),
-                apply_notice_ftl: notice,
             });
         }
 

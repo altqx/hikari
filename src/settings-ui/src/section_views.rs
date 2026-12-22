@@ -5,7 +5,11 @@ use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::sidebar::parent_page_of;
 
 /// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
-const OWN_SECTIONS: &[&str] = &["general.trustedFolders", "automation.keptAnswersAndPresets"];
+const OWN_SECTIONS: &[&str] = &[
+    "general.trustedFolders",
+    "automation.keptAnswersAndPresets",
+    "updates.installing",
+];
 
 impl SettingsPanelView {
     /// The section's own controls under its title, or `None` for one row per setting.
