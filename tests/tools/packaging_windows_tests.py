@@ -22,6 +22,7 @@ import posthog_symbols  # noqa: E402
 
 sys.path.insert(0, str(TREE / "packaging"))
 import language_data  # noqa: E402
+import notices  # noqa: E402
 
 
 def load_module(name: str, rel_path: str):
@@ -43,6 +44,14 @@ def fake_language_data(platform: str, root: Path, vcpkg: Path) -> Path:
         src.parent.mkdir(parents=True, exist_ok=True)
         src.write_text(src.name, encoding="utf-8")
     return root / "language"
+
+
+def fake_rust_notices(root: Path) -> Path:
+    folder = root / "rust-notices"
+    folder.mkdir()
+    for name in (notices.THIRD_PARTY, notices.STANDARD_LIBRARY):
+        (folder / name).write_text(name, encoding="utf-8")
+    return folder
 
 
 def synthetic_pe(guid: bytes, age: int, pdb: bytes) -> bytes:
@@ -128,6 +137,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 bin_dir=bin_dir,
                 out_dir=payload_dir,
                 language_data_dir=fake_language_data("windows-x86_64", root, vcpkg),
+                rust_notices_dir=fake_rust_notices(root),
                 symbols_out=symbols_dir,
                 vcpkg_prefix=vcpkg,
                 crt_dir=root / "redist",
@@ -135,6 +145,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 vsfiltermod=vsfm,
             )
 
+            CHECK_HELPERS.check_notices(payload_dir)
             self.assertIn("HikariSub.exe", files)
             self.assertIn("hikari-media-helper.exe", files)
             self.assertIn("hikari-plugin-host.exe", files)

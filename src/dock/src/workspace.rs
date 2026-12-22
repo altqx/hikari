@@ -88,6 +88,7 @@ pub struct DockWorkspace {
     panel_metas: HashMap<String, DockPanelMeta>,
     sidebar_resize: Option<(SideBarEdge, f32)>,
     painted_size: Rc<Cell<Size<Pixels>>>,
+    middle_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
     center_overlay: Option<CenterOverlay>,
 }
@@ -204,6 +205,7 @@ impl DockWorkspace {
             panel_metas: HashMap::new(),
             sidebar_resize: None,
             painted_size: Rc::new(Cell::new(Size::default())),
+            middle_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
             center_overlay: None,
         }
@@ -888,10 +890,25 @@ impl DockWorkspace {
             return Task::ready(Err(DockError::LayoutLocked));
         }
         if ws.read(cx).floating_host.read(cx).is_floating(panel_name) {
-            return Task::ready(Self::dock_back_panel(ws, panel_name, window, cx).map(|()| false));
+            let docked = Self::dock_back_panel(ws, panel_name, window, cx);
+            if docked.is_ok() {
+                let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+                window.on_next_frame(move |window, cx| {
+                    let _ = ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx));
+                });
+            }
+            return Task::ready(docked.map(|()| false));
         }
         let tear = Self::tear_out_panel(ws, panel_name, window, cx);
-        cx.spawn(async move |_| tear.await.map(|_| true))
+        let main_window = window.window_handle();
+        let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+        cx.spawn(async move |cx| {
+            tear.await?;
+            let _ = main_window.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx))
+            });
+            Ok(true)
+        })
     }
 
     pub fn handle_header_double_click(
@@ -1217,6 +1234,18 @@ impl DockWorkspace {
         })
     }
 
+    /// Like [`Self::focused_panel`], but focus in a group's header counts as its shown panel.
+    pub fn focused_panel_or_header(&self, window: &Window, cx: &App) -> Option<String> {
+        self.focused_panel(window, cx).or_else(|| {
+            let id = window.window_handle().window_id();
+            if id == self.main_window_id {
+                return self.a11y.header.focused_panel(window, cx);
+            }
+            let floating = self.floating_host.read(cx);
+            floating.window_header(id)?.focused_panel(window, cx)
+        })
+    }
+
     fn panel_window_focus(
         &self,
         name: &str,
@@ -1382,7 +1411,7 @@ impl DockWorkspace {
         let least = self.panel_least_sizes(cx);
         let mut fits = Vec::new();
         if let Some(tree) = self.dock_area.read(cx).layout(DockPlacement::Center) {
-            collect_fits(tree.root(), &least, &mut fits);
+            collect_fits(tree.root(), &least, self.middle_size.get(), &mut fits);
         }
         if fits.is_empty() {
             return;
@@ -1392,6 +1421,26 @@ impl DockWorkspace {
                 area.set_split_sizes(node, sizes, window, cx);
             }
         });
+    }
+
+    fn middle_measurer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let measured = self.middle_size.clone();
+        let workspace = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, cx| {
+                if measured.replace(bounds.size) == bounds.size {
+                    return;
+                }
+                window.defer(cx, move |window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.fit_middle_to_minimums(window, cx);
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
 
     /// The least window size that holds the middle's least layout, each open side bar at its
@@ -1996,6 +2045,7 @@ impl Render for DockWorkspace {
                     .min_w_0()
                     .h_full()
                     .child(self.dock_area.clone())
+                    .child(self.middle_measurer(cx))
                     .children(
                         self.center_overlay
                             .clone()
@@ -2053,6 +2103,7 @@ fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixel
 fn collect_fits(
     node: &PaneNode,
     least: &HashMap<PanelId, Size<Pixels>>,
+    room: Size<Pixels>,
     fits: &mut Vec<(NodeId, Vec<Pixels>)>,
 ) {
     let PaneRef::Split {
@@ -2064,18 +2115,41 @@ fn collect_fits(
         return;
     };
     let stored: Option<Vec<f32>> = sizes.iter().map(|size| size.map(f32::from)).collect();
-    if let Some(stored) = stored {
+    let mut shown = stored.map(|stored| scaled_to(&stored, along(room, axis)));
+    if let Some(sizes) = &mut shown {
         let mins: Vec<f32> = children
             .iter()
             .map(|child| layout_least(child, axis, least))
             .collect();
-        if let Some(fitted) = fit_sizes(&stored, &mins) {
-            fits.push((node.id(), fitted.into_iter().map(px).collect()));
+        if let Some(fitted) = fit_sizes(sizes, &mins) {
+            fits.push((node.id(), fitted.iter().copied().map(px).collect()));
+            *sizes = fitted;
         }
     }
-    for child in children {
-        collect_fits(child, least, fits);
+    for (ix, child) in children.iter().enumerate() {
+        let slot = px(shown.as_ref().map_or(0.0, |sizes| sizes[ix]));
+        let room = match axis {
+            Axis::Horizontal => Size {
+                width: slot,
+                ..room
+            },
+            Axis::Vertical => Size {
+                height: slot,
+                ..room
+            },
+        };
+        collect_fits(child, least, room, fits);
     }
+}
+
+fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
+    let total: f32 = sizes.iter().sum();
+    let scale = if room > 0.0 && total > 0.0 {
+        room / total
+    } else {
+        1.0
+    };
+    sizes.iter().map(|size| size * scale).collect()
 }
 
 fn fit_sizes(sizes: &[f32], mins: &[f32]) -> Option<Vec<f32>> {
@@ -2266,6 +2340,7 @@ mod tests {
         name: &'static str,
         focus: FocusHandle,
         field: FocusHandle,
+        header_field: Option<FocusHandle>,
     }
 
     impl EventEmitter<PanelEvent> for FieldPanel {}
@@ -2286,6 +2361,15 @@ mod tests {
         fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             self.name
         }
+
+        fn title_suffix(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> Option<impl IntoElement> {
+            let field = self.header_field.as_ref()?;
+            Some(div().size(px(20.0)).track_focus(field))
+        }
     }
 
     impl Render for FieldPanel {
@@ -2299,6 +2383,8 @@ mod tests {
 
     #[gpui::test]
     fn header_and_side_bar_keys_match_qt(cx: &mut TestAppContext) {
+        let header_field = cx.update(|cx| cx.focus_handle());
+        let editor_field = header_field.clone();
         let (ws, vcx) = cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
             let catalog = PanelCatalog::new();
@@ -2307,6 +2393,7 @@ mod tests {
                     name,
                     focus: cx.focus_handle(),
                     field: cx.focus_handle(),
+                    header_field: (name == "Editor").then(|| header_field.clone()),
                 });
                 catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
             }
@@ -2364,6 +2451,16 @@ mod tests {
         assert!(!header_stops.contains(&Some("video".to_owned())));
         assert!(!strip_stops.contains(&Some("Search".to_owned())));
 
+        while in_header(vcx) != tab("Editor") {
+            vcx.update(|window, cx| window.focus_next(cx));
+            vcx.run_until_parked();
+        }
+        let under_focus = vcx.update(|window, cx| ws.read(cx).focused_panel_or_header(window, cx));
+        assert_eq!(under_focus.as_deref(), Some("Editor"));
+        vcx.update(|window, cx| window.focus(&editor_field, cx));
+        vcx.run_until_parked();
+        let under_focus = vcx.update(|window, cx| ws.read(cx).focused_panel_or_header(window, cx));
+        assert_eq!(under_focus.as_deref(), Some("Editor"));
         while in_header(vcx) != tab("Editor") {
             vcx.update(|window, cx| window.focus_next(cx));
             vcx.run_until_parked();
@@ -2499,6 +2596,7 @@ mod tests {
                     name,
                     focus: cx.focus_handle(),
                     field: cx.focus_handle(),
+                    header_field: None,
                 });
                 fields.insert(name, panel.read(cx).field.clone());
                 if name == "grid" {
@@ -2572,6 +2670,7 @@ mod tests {
                 name: "overlay",
                 focus: cx.focus_handle(),
                 field: cx.focus_handle(),
+                header_field: None,
             })
         });
         let cover = |vcx: &mut gpui::VisualTestContext, on: bool| {
@@ -2593,6 +2692,78 @@ mod tests {
         vcx.run_until_parked();
         cover(vcx, false);
         assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
+    }
+
+    #[gpui::test]
+    fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["video", "Editor"] {
+                let panel = cx.new(|cx| FieldPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    field: cx.focus_handle(),
+                    header_field: None,
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        let group = |name| {
+                            let view = panels.get(name).unwrap().panel_view();
+                            crate::DockLayout::tabs().panel_view(view, cx)
+                        };
+                        let split = crate::DockLayout::h_split()
+                            .child(group("video"), Some(px(560.0)))
+                            .child(group("Editor"), Some(px(400.0)));
+                        a.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        let widths = |width: f32, vcx: &mut gpui::VisualTestContext| {
+            vcx.simulate_resize(gpui::size(px(width), px(800.0)));
+            vcx.run_until_parked();
+            ws.read_with(vcx, |ws, cx| {
+                let tree = ws.dock_area.read(cx).layout(DockPlacement::Center);
+                let PaneRef::Split { sizes, .. } = tree.unwrap().root().kind() else {
+                    panic!("a split");
+                };
+                sizes
+                    .iter()
+                    .map(|size| size.map(|size| f32::from(size).round()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        widths(960.0, vcx);
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let least = |width| Some(gpui::size(px(width), px(100.0)));
+                ws.set_panel_min_size("video", least(462.0), window, cx);
+                ws.set_panel_min_size("Editor", least(402.0), window, cx);
+            });
+        });
+        let editor = ws.read_with(vcx, |ws, _| ws.panel_least_size("Editor").unwrap().width);
+        let editor = f32::from(editor);
+        for width in [960.0, 900.0, 885.0] {
+            assert_eq!(
+                widths(width, vcx),
+                [Some(width - editor), Some(editor)],
+                "{width}"
+            );
+        }
     }
 
     #[test]

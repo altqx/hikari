@@ -22,6 +22,7 @@ import yaml
 TREE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TREE / "packaging"))
 import language_data  # noqa: E402
+import notices  # noqa: E402
 
 
 def load_module(name: str, rel_path: str):
@@ -45,6 +46,14 @@ def fake_language_data(platform: str, root: Path, vcpkg: Path) -> Path:
         src.parent.mkdir(parents=True, exist_ok=True)
         src.write_text(src.name, encoding="utf-8")
     return root / "language"
+
+
+def fake_rust_notices(root: Path) -> Path:
+    folder = root / "rust-notices"
+    folder.mkdir()
+    for name in (notices.THIRD_PARTY, notices.STANDARD_LIBRARY):
+        (folder / name).write_text(name, encoding="utf-8")
+    return folder
 
 
 class LinuxPackagingTests(unittest.TestCase):
@@ -86,7 +95,7 @@ class LinuxPackagingTests(unittest.TestCase):
             native_mod.parent.mkdir(parents=True)
             native_mod.write_bytes(b"\x7fELFmod")
             vcpkg = root / "vcpkg"
-            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "dav1d", "luajit", "pcre2", "clipper2", "curl", "libass"):
+            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "dav1d", "luajit", "pcre2", "clipper2", "curl", "libass", "libva", "ffnvcodec"):
                 c = vcpkg / "share" / pkg / "copyright"
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
@@ -98,9 +107,10 @@ class LinuxPackagingTests(unittest.TestCase):
             (vsfm / "vsfiltermod.so").write_bytes(b"\x7fELFvsfm")
             (vsfm / "LICENSE").write_text("GPL\n", encoding="utf-8")
             language = fake_language_data("linux-x86_64", root, vcpkg)
+            rust_notices = fake_rust_notices(root)
             out = root / "tree"
             bundled = STAGE_PAYLOAD.stage_payload(
-                bin_dir, out, language, vcpkg_prefix=vcpkg, webview_addon=addon, vsfiltermod=vsfm
+                bin_dir, out, language, rust_notices, vcpkg_prefix=vcpkg, webview_addon=addon, vsfiltermod=vsfm
             )
             self.assertIn("hikarisub", bundled)
             self.assertIn("hikari-media-helper", bundled)
@@ -125,6 +135,14 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "automation-native/BM/BadMutex/libBadMutex.so").stat().st_mode & stat.S_IXUSR)
             self.assertIn("10 dictionary files", CHECK_HELPERS.check_bundled_automation(out))
+            CHECK_HELPERS.check_notices(out)
+            for name in ("ill-clipper2/LICENSE", "rust/THIRD-PARTY.txt"):
+                notice = out / "licenses" / name
+                kept = notice.read_bytes()
+                notice.unlink()
+                with self.assertRaisesRegex(RuntimeError, notice.name):
+                    CHECK_HELPERS.check_notices(out)
+                notice.write_bytes(kept)
             self.assertEqual(
                 (out / "bundled-files.txt").read_text(encoding="utf-8").splitlines(),
                 bundled,
@@ -147,12 +165,37 @@ class LinuxPackagingTests(unittest.TestCase):
                 language / "harper-ls",
                 vcpkg / "share/hikari-unidic-lite/dicdir/sys.dic",
                 vcpkg / "share/ffmpeg/copyright",
+                rust_notices / "THIRD-PARTY.txt",
             ):
                 kept = lost.read_bytes()
                 lost.unlink()
                 with self.assertRaisesRegex(RuntimeError, lost.name):
-                    STAGE_PAYLOAD.stage_payload(bin_dir, root / "missing", language, vcpkg_prefix=vcpkg)
+                    STAGE_PAYLOAD.stage_payload(bin_dir, root / "missing", language, rust_notices, vcpkg_prefix=vcpkg)
                 lost.write_bytes(kept)
+
+    def test_rust_notices_follow_shipped_programs_and_need_a_text(self) -> None:
+        tree = "0app v1.0.0 (/src/app)\n1shared v2.0.0\n2deep v3.0.0\n\n0bench v1.0.0 (/b)\n1only-bench v1.0.0\n1shared v2.0.0 (*)\n"
+        self.assertEqual(
+            notices.reachable(tree, ("app",)), {("app", "1.0.0"), ("shared", "2.0.0"), ("deep", "3.0.0")}
+        )
+        with self.assertRaisesRegex(RuntimeError, "renamed"):
+            notices.reachable(tree, ("app", "renamed"))
+
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "crate"
+            folder.mkdir()
+            crate = {
+                "name": "no-text",
+                "version": "1.0.0",
+                "license": "MIT",
+                "license_file": None,
+                "repository": "https://example.invalid/no-text",
+                "manifest_path": str(folder / "Cargo.toml"),
+            }
+            with self.assertRaisesRegex(RuntimeError, "no-text"):
+                notices.notices([crate], [crate], Path(td))
+            (folder / "LICENSE-MIT").write_text("The text\n", encoding="utf-8")
+            self.assertIn("The text", notices.notices([crate], [crate], Path(td)))
 
     def test_flatpak_manifest_is_valid_and_declares_gpui_permissions(self) -> None:
         manifest_path = TREE / "packaging/linux/flatpak/io.github.altqx.HikariSub.yaml"
@@ -253,8 +296,13 @@ class LinuxPackagingTests(unittest.TestCase):
             mod.parent.mkdir(parents=True)
             mod.write_bytes(b"\x7fELFmod")
 
+            for name in CHECK_HELPERS.NOTICES:
+                notice = root / "licenses" / name
+                notice.parent.mkdir(parents=True, exist_ok=True)
+                notice.write_text(name, encoding="utf-8")
+
             results = CHECK_HELPERS.check_helpers(root, helpers=("media", "plugin", "lua"), timeout=5.0)
-            self.assertEqual(len(results), 4)
+            self.assertEqual(len(results), 5)
             self.assertIn("hikari-media-helper: HELLO v1 / WELCOME OK", results[0])
             self.assertIn("hikari-plugin-host: --serve shutdown handshake OK", results[1])
             self.assertIn("hikari-lua-helper: HELLO v1 / WELCOME OK", results[2])

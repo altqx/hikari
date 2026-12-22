@@ -4,6 +4,7 @@ pub mod api;
 pub mod askpass;
 pub mod ass_diff;
 pub mod ass_merge;
+mod ass_rows;
 pub mod drivers;
 pub mod engine;
 pub mod env;
@@ -44,7 +45,7 @@ pub use env::{
 };
 pub use error::{VcsFailure, VcsProblem};
 pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
-pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_history};
+pub use history::{FileCommit, HistoryEnd, LineChange, LineHistory, LineHistoryEntry};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};

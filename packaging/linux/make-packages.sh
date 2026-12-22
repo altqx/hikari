@@ -66,11 +66,13 @@ cp -a "$payload/." "$tree/"
 for bin in hikarisub hikari-media-helper hikari-plugin-host hikari-lua-helper harper-ls; do
     [ -x "$tree/$bin" ] || { echo "error: the staged payload lacks executable $bin" >&2; exit 1; }
 done
-for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/libass/LICENSE licenses/dejavu/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so \
+for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/libass/LICENSE licenses/libva/LICENSE licenses/ffnvcodec/LICENSE licenses/dejavu/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so \
     Dictionary/unidic-lite/sys.dic Dictionary/unidic-lite/matrix.bin Dictionary/unidic-lite/char.bin \
     Dictionary/unidic-lite/unk.dic Dictionary/unidic-lite/dicrc Dictionary/unidic-lite/mecabrc \
     Dictionary/unidic-lite/BSD licenses/mecab/LICENSE licenses/unidic/LICENSE licenses/harper/LICENSE \
-    licenses/harper/THIRD-PARTY.txt; do
+    licenses/harper/THIRD-PARTY.txt licenses/rust/THIRD-PARTY.txt licenses/rust/COPYRIGHT-library.html \
+    licenses/ill-clipper2/LICENSE licenses/dependency-control/LICENSE licenses/subinspector/LICENSE \
+    licenses/luabins/LICENSE licenses/lpeg/LICENSE; do
     [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
 done
 for name in en_US pl th_TH ko_KR ta_IN; do

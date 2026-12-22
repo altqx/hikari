@@ -26,9 +26,9 @@ use crate::host::{
     VideoFrameRequest,
 };
 use crate::karaoke_ops::{
-    op_karaoke_align, op_karaoke_apply_template, op_karaoke_check, op_karaoke_furigana,
-    op_karaoke_kanji, op_karaoke_onsets, op_karaoke_snap, op_karaoke_split, op_karaoke_syllables,
-    op_karaoke_template_preview, op_karaoke_time,
+    check_macro_may_run, op_karaoke_align, op_karaoke_apply_template, op_karaoke_check,
+    op_karaoke_furigana, op_karaoke_kanji, op_karaoke_onsets, op_karaoke_snap, op_karaoke_split,
+    op_karaoke_syllables, op_karaoke_template_preview, op_karaoke_time,
 };
 use crate::media_ops::{
     op_audio_info, op_audio_peaks, op_video_colours, op_video_frame, op_video_frame_at_time,
@@ -3574,6 +3574,7 @@ fn op_automation_run_macro(host: &mut ApiHost<'_>, caller: &Caller, params: &Val
         show_answered: params.get("show").and_then(Value::as_str) == Some("prefilled"),
         answers,
     };
+    check_macro_may_run(host, &req.file)?;
     let Some(automation) = host.automation.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Automation is not available.");
     };

@@ -9,7 +9,9 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
-use hikari_document::{DocumentId, DocumentSession, Selection, SharedLine, SubtitleDocument};
+use hikari_document::{
+    DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
+};
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_panel_grid::grid_action_lines;
@@ -22,8 +24,8 @@ use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, ForwardedLaunchQueue, ForwardedRequest, MediaSessionChanged,
-    MediaSessionHandle, SettingsChanged, SettingsHandle, WorkspaceHandle,
+    DocumentSessionEntity, MediaSessionChanged, MediaSessionHandle, SettingsChanged,
+    SettingsHandle, WorkspaceHandle,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -32,14 +34,11 @@ use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
 use hikari_video::selection::{ordered_providers, resolve_provider};
-use hikari_video::sources::is_video_extension;
 use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
-use crate::media_tabs::{
-    media_path, open_video_in_new_tab, pair_launch_video, video_asked, video_shown,
-};
+use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
 use crate::windows::video_fullscreen;
@@ -139,13 +138,6 @@ fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, String>
         ));
     }
     Ok(bytes)
-}
-
-fn is_subtitle_extension(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "ass" | "ssa" | "srt" | "txt" | "vtt" | "sub" | "sbv" | "lrc" | "ttxt"
-    )
 }
 
 fn setting(id: &str, cx: &App) -> bool {
@@ -545,15 +537,19 @@ pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
     let loaded = load_subtitle(&bytes, ext)
         .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
-    let doc = SubtitleDocument::new(loaded.document);
-    let line_count = doc.lines().count();
-    let encoded = renderer_script(doc.parts(), cx);
+    let line_count = loaded.document.lines().count();
+    let encoded = renderer_script(&loaded.document, cx);
 
     if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws_entity.update(cx, |ws, cx| {
-            let id = ws.create_unsaved(doc, cx);
-            ws.set_destination(id, Some(path.to_path_buf()), cx);
-        });
+        let staged = StagedOpen {
+            path: path.to_path_buf(),
+            loaded,
+            file_bytes: bytes,
+            replaces: None,
+        };
+        ws_entity
+            .update(cx, |ws, cx| ws.activate_staged(staged, cx))
+            .map_err(|err| format!("cannot open {}: {err:?}", path.display()))?;
     }
     if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
         let _ = live.set_subtitles(encoded);
@@ -607,78 +603,6 @@ pub(crate) fn show_opened_video(
     let meta = live.metadata().ok_or(VideoDecodeError::NotOpen)?;
     video_shown(meta.frame_count, cx);
     Ok(meta)
-}
-
-/// Drains pending CLI / forwarded launch files and opens subtitle and video paths cleanly.
-pub fn drain_launch_files(cx: &mut App) {
-    if !cx.has_global::<ForwardedLaunchQueue>() {
-        return;
-    }
-    let drained = cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-        if queue.is_empty() {
-            None
-        } else {
-            Some(queue.drain())
-        }
-    });
-    let Some(drained) = drained else {
-        return;
-    };
-
-    if drained.link.is_some() || drained.pick_folder {
-        let mut restore = ForwardedRequest::default();
-        if let Some(link) = drained.link {
-            restore.files.push(link);
-        }
-        restore.pick_folder = drained.pick_folder;
-        restore.window = drained.window_request;
-        if let Some(token) = drained.activation_token {
-            restore.activation_token = token;
-        }
-        cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-            queue.take_request(restore);
-        });
-    }
-
-    let mut videos = Vec::new();
-    let mut subtitles = Vec::new();
-    for raw in drained.files {
-        let path = PathBuf::from(&raw);
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if is_video_extension(ext) {
-            videos.push(path);
-        } else if is_subtitle_extension(ext) {
-            subtitles.push(path);
-        }
-    }
-
-    let paired = subtitles.len().min(videos.len());
-    let alone = videos.split_off(paired);
-    for (subtitle, video) in subtitles.iter().zip(videos) {
-        pair_launch_video(subtitle.clone(), video, cx);
-    }
-    let opens_in_current_tab = subtitles.is_empty();
-    if !crate::background_open::try_open_launch_subtitles(&subtitles, cx) {
-        for sub_path in subtitles {
-            if let Err(err) = open_subtitle_file(&sub_path, cx) {
-                eprintln!("launch subtitle open skipped: {err}");
-            }
-        }
-    }
-    for (index, video) in alone.into_iter().enumerate() {
-        if index == 0 && opens_in_current_tab {
-            let full_screen = setting(ids::VIDEO_FULL_SCREEN_ON_START, cx);
-            let then = move |_, cx: &mut App| {
-                if full_screen {
-                    let _ =
-                        CommandRegistry::dispatch_global("VIDEO_FULL_SCREEN", &json!({}), None, cx);
-                }
-            };
-            crate::video_open::open_video_then(video, VideoAudio::Own, then, cx);
-        } else {
-            open_video_in_new_tab(video, cx);
-        }
-    }
 }
 
 /// Registers L4 video commands (`VIDEO_OPEN`, `VIDEO_PLAYBACK_STATS`) in `CommandRegistry`.
@@ -1045,15 +969,10 @@ mod tests {
         );
 
         let [third, fourth] = cx.update(|cx| {
-            [("/v/3.ass", "/v/3.mkv"), ("/v/4.ass", "/v/4.mkv")].map(|(subtitles, video)| {
-                pair_launch_video(PathBuf::from(subtitles), PathBuf::from(video), cx);
-                let loaded = load_subtitle(b"[Events]\n", "ass").expect("script");
-                workspace.update(cx, |workspace, cx| {
-                    let document = SubtitleDocument::new(loaded.document);
-                    let tab = workspace.create_unsaved(document, cx);
-                    workspace.set_destination(tab, Some(PathBuf::from(subtitles)), cx);
-                    tab
-                })
+            ["/v/3.mkv", "/v/4.mkv"].map(|video| {
+                let tab = workspace.update(cx, |workspace, cx| workspace.create_new(cx));
+                crate::media_tabs::give_tab_video(tab, PathBuf::from(video), cx);
+                tab
             })
         });
         cx.run_until_parked();
