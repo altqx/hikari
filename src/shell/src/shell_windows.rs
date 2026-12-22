@@ -8,6 +8,7 @@ use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
 use crate::seams_adapters::{MediaSessionEntity, MediaSessionHandle, WorkspaceHandle};
+use crate::status_bar::forget_status_bar;
 
 #[derive(Default)]
 struct ShellWindows {
@@ -69,12 +70,7 @@ pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle>
 /// from no window. A window that belongs to no shell window gives `None`, never the active one.
 pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId> {
     let Some(window) = window else {
-        return Some(
-            cx.try_global::<WorkspaceHandle>()
-                .map_or(WindowId(0), |workspace| {
-                    workspace.0.read(cx).active_window()
-                }),
-        );
+        return Some(active_shell_window(cx));
     };
     let id = window.window_handle().window_id();
     let shell = shell_window_of(id, cx);
@@ -82,6 +78,14 @@ pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId>
         eprintln!("a command came from {id:?}, which belongs to no shell window");
     }
     shell
+}
+
+/// The shell window that was used last.
+pub fn active_shell_window(cx: &App) -> WindowId {
+    cx.try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |workspace| {
+            workspace.0.read(cx).active_window()
+        })
 }
 
 /// Whether `window` is still open, for work that finishes after its window may have closed.
@@ -173,6 +177,7 @@ fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     };
     windows.open.remove(&shell);
     windows.shared_sessions.remove(&shell);
+    forget_status_bar(shell, cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
         let active = workspace.read(cx).active_window();
         if !is_shell_window_open(active, cx) {

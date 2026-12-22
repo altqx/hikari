@@ -5,15 +5,22 @@ use gpui::{App, BorrowAppContext as _, Entity, Subscription};
 use hikari_document::SubtitleFormat;
 use hikari_panel_video::{ActiveVideoPanelHandle, VideoPanelView};
 use hikari_seams::Timecodes;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow, MediaSessionChanged,
-    MediaSessionHandle, STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionHandle,
-    SourceGeometry, StatusBarHandle, StatusBarInputs, WorkspaceHandle, source_aspect,
-    toggle_status_bar_item_visibility,
+    MediaSessionHandle, STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionEntity,
+    SourceGeometry, StatusBarInputs, WindowDocumentChanged, WorkspaceHandle, shared_session,
+    source_aspect, status_bar_in, toggle_status_bar_item_visibility,
 };
 use hikari_visual_tools::script_resolution;
 
-fn status_inputs(video_panel: Option<&Entity<VideoPanelView>>, cx: &App) -> StatusBarInputs {
+use super::keep_while_open;
+
+fn status_inputs(
+    session: Option<&Entity<SharedSessionEntity>>,
+    video_panel: Option<&Entity<VideoPanelView>>,
+    cx: &App,
+) -> StatusBarInputs {
     let mut input = StatusBarInputs::default();
     if let Some(media) = cx.try_global::<MediaSessionHandle>() {
         let timeline = media.0.read(cx).timeline();
@@ -45,9 +52,7 @@ fn status_inputs(video_panel: Option<&Entity<VideoPanelView>>, cx: &App) -> Stat
                 .unwrap_or_default();
         }
     }
-    if let Some(shared) = cx.try_global::<SharedSessionHandle>()
-        && let Some(session) = shared.0.read(cx).active_session()
-    {
+    if let Some(session) = session.and_then(|shared| shared.read(cx).active_session()) {
         let session = session.read(cx);
         input.document = true;
         input.document_key = session.session() as *const _ as usize;
@@ -73,6 +78,8 @@ fn legacy_fps(timecodes: &Timecodes) -> f32 {
 }
 
 struct Feed {
+    window: WindowId,
+    session: Option<Entity<SharedSessionEntity>>,
     last: Option<StatusBarInputs>,
     video_panel: Option<Entity<VideoPanelView>>,
     video_sub: Option<Subscription>,
@@ -80,10 +87,13 @@ struct Feed {
 }
 
 fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
-    let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+    let Some(status_bar) = status_bar_in(feed.borrow().window, cx) else {
         return;
     };
-    let input = status_inputs(feed.borrow().video_panel.as_ref(), cx);
+    let input = {
+        let feed = feed.borrow();
+        status_inputs(feed.session.as_ref(), feed.video_panel.as_ref(), cx)
+    };
     if feed.borrow().last.as_ref() == Some(&input) {
         return;
     }
@@ -93,32 +103,33 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     });
 }
 
-fn show_save_status(cx: &mut App) {
-    let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+fn show_save_status(window: WindowId, cx: &mut App) {
+    let Some(status_bar) = status_bar_in(window, cx) else {
         return;
     };
     let status = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
         let workspace = workspace.0.read(cx);
-        workspace.save_status_ftl(workspace.active_document()?, cx)
+        workspace.save_status_ftl(workspace.active_in(window)?, cx)
     });
     status_bar.update(cx, |bar, cx| bar.set_save_status(status, cx));
 }
 
 fn follow_document(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
+    let window = feed.borrow().window;
     let session = cx
         .try_global::<WorkspaceHandle>()
-        .and_then(|workspace| workspace.0.read(cx).active_session_entity());
+        .and_then(|workspace| workspace.0.read(cx).active_session_in(window));
     feed.borrow_mut().document_sub = session.map(|session| {
-        cx.subscribe(&session, |_, event: &DocumentSessionChanged, cx| {
+        cx.subscribe(&session, move |_, event: &DocumentSessionChanged, cx| {
             if event.diff.document || event.diff.draft {
-                show_save_status(cx);
+                show_save_status(window, cx);
             }
         })
     });
-    show_save_status(cx);
+    show_save_status(window, cx);
 }
 
-fn register_toggle_item(cx: &mut App) {
+pub(super) fn register_toggle_item(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
@@ -158,57 +169,63 @@ fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     state.video_sub = sub;
 }
 
-pub(crate) fn install(cx: &mut App) {
+/// Keeps the status bar of `window` in step with its document and video.
+pub(super) fn follow(window: WindowId, cx: &mut App) {
+    let subs = subscriptions(window, cx);
+    keep_while_open(window, subs, cx);
+}
+
+fn subscriptions(window: WindowId, cx: &mut App) -> Vec<Subscription> {
+    let session = shared_session(window, cx);
     let feed = Rc::new(RefCell::new(Feed {
+        window,
+        session: session.clone(),
         last: None,
         video_panel: None,
         video_sub: None,
         document_sub: None,
     }));
+    let mut subs = Vec::new();
     if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
         let feed = feed.clone();
-        cx.subscribe(&media, move |_, event: &MediaSessionChanged, cx| {
-            if event.timeline_changed {
-                follow_video_panel(&feed, cx);
-                refresh(&feed, cx);
-            }
-        })
-        .detach();
+        subs.push(
+            cx.subscribe(&media, move |_, event: &MediaSessionChanged, cx| {
+                if event.timeline_changed {
+                    follow_video_panel(&feed, cx);
+                    refresh(&feed, cx);
+                }
+            }),
+        );
     }
-    if let Some(shared) = cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()) {
+    if let Some(session) = session {
         let feed = feed.clone();
-        cx.subscribe(&shared, move |_, diff, cx| {
+        subs.push(cx.subscribe(&session, move |_, diff, cx| {
             if diff.document || diff.load {
                 refresh(&feed, cx);
             }
-        })
-        .detach();
+        }));
     }
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        cx.observe(&workspace, |_, cx| show_save_status(cx))
-            .detach();
+        subs.push(cx.observe(&workspace, move |_, cx| show_save_status(window, cx)));
         let feed = feed.clone();
-        cx.subscribe(
-            &workspace,
-            move |_, _: &hikari_shell::ActiveDocumentChanged, cx| {
+        subs.push(
+            cx.subscribe(&workspace, move |_, _: &WindowDocumentChanged, cx| {
                 refresh(&feed, cx);
                 follow_document(&feed, cx);
-            },
-        )
-        .detach();
+            }),
+        );
     }
     {
         let feed = feed.clone();
-        cx.observe_global::<ActiveVideoPanelHandle>(move |cx| {
+        subs.push(cx.observe_global::<ActiveVideoPanelHandle>(move |cx| {
             follow_video_panel(&feed, cx);
             refresh(&feed, cx);
-        })
-        .detach();
+        }));
     }
     follow_video_panel(&feed, cx);
     refresh(&feed, cx);
     follow_document(&feed, cx);
-    register_toggle_item(cx);
+    subs
 }
 
 #[cfg(test)]
@@ -218,6 +235,7 @@ mod tests {
     use hikari_document::{DocumentId, SubtitleDocument};
     use hikari_shell::{
         I18nEntity, I18nHandle, StatusBarHost, WorkspaceEntity, install_shell_globals,
+        install_status_bar,
     };
 
     use super::*;
@@ -230,16 +248,15 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("hikari-save-text-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("a folder");
-        let (workspace, bar) = cx.update(|cx| {
+        let (workspace, bar, _subscriptions) = cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n.clone()));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             let bar = cx.new(|_| StatusBarHost::new(i18n));
-            cx.set_global(StatusBarHandle(bar.clone()));
-            install(cx);
-            (workspace, bar)
+            install_status_bar(WindowId(0), bar.clone(), cx);
+            (workspace, bar, subscriptions(WindowId(0), cx))
         });
         let text = |cx: &TestAppContext| {
             bar.read_with(cx, |bar, _| {

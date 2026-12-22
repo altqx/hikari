@@ -1,6 +1,7 @@
 use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_node_panel::NodeEffects;
+use hikari_settings::WindowId;
 use hikari_settings::ids::AI_OFF;
 use hikari_shell::menu_ids::{
     EDIT_SET_UP_AGENT, FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS,
@@ -12,16 +13,17 @@ use hikari_shell::menu_ids::{
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window, request_panel,
+    PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window, active_shell_window,
+    command_window, request_panel_in,
 };
 use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
 use serde_json::{Value, json};
 
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
-    dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
-    registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows, set_locked,
-    set_node_effects, show_panel, update_side_bars, visual_edge,
+    dock, edge_slot, has_backup, hide_panel, ids, in_node_effects, in_shell_window, is_locked,
+    panels, registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows,
+    set_locked, set_node_effects, show_panel, update_side_bars, visual_edge,
 };
 
 pub(super) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
@@ -70,15 +72,21 @@ impl PanelCommand {
         self
     }
 
-    fn run(self, args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    fn run(
+        self,
+        args: &Value,
+        window: Option<&Window>,
+        cx: &mut App,
+    ) -> Result<Value, CommandError> {
+        let shell = target(window, cx)?;
         let opened = match self.opens {
-            Opens::Show => request_panel(self.panel, PanelAction::Show, cx),
-            Opens::Toggle => request_panel(self.panel, PanelAction::Toggle, cx),
+            Opens::Show => request_panel_in(shell, self.panel, PanelAction::Show, cx),
+            Opens::Toggle => request_panel_in(shell, self.panel, PanelAction::Toggle, cx),
             Opens::Find { .. } if !is_empty_command_args(args) => {
                 return run_find_replace_command(args, cx);
             }
             Opens::Find { replace } => {
-                in_main_window(cx, move |dock, window, cx| {
+                in_shell_window(shell, cx, move |dock, window, cx| {
                     open_find(dock, replace, window, cx);
                 });
                 registered(self.panel, cx)
@@ -139,6 +147,23 @@ fn file_open(cx: &App) -> bool {
         .is_some_and(|workspace| workspace.0.read(cx).active_document().is_some())
 }
 
+/// The shell window a command acts on. Commands from a window with no dock are refused.
+fn target(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .filter(|shell| dock(*shell, cx).is_some())
+        .ok_or_else(|| CommandError::Execution("no window with panels".to_owned()))
+}
+
+fn run_in(
+    window: Option<&Window>,
+    cx: &mut App,
+    f: impl FnOnce(&Entity<DockWorkspace>, &mut Window, &mut App) + 'static,
+) -> Result<Value, CommandError> {
+    let shell = target(window, cx)?;
+    in_shell_window(shell, cx, f);
+    ok()
+}
+
 fn open_find(dock: &Entity<DockWorkspace>, replace: bool, window: &mut Window, cx: &mut App) {
     let find_view = |cx: &App| {
         let entry = dock.read(cx).catalog().get(ids::SEARCH)?;
@@ -187,7 +212,7 @@ fn panel_has_focus(
 }
 
 fn locked_reason(cx: &App) -> CommandAvailability {
-    if is_locked(cx) {
+    if is_locked(active_shell_window(cx), cx) {
         CommandAvailability::Disabled(Some("workspace-layout-is-locked"))
     } else {
         CommandAvailability::Enabled
@@ -222,21 +247,46 @@ fn ok() -> Result<Value, hikari_shell::CommandError> {
 }
 
 fn panel_shown(name: &str, cx: &App) -> bool {
-    dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(name, cx))
+    active_dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(name, cx))
 }
 
-fn menu_target(cx: &App) -> Option<String> {
-    cx.try_global::<super::Panels>()?.menu_target.clone()
+fn active_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
+    dock(active_shell_window(cx), cx)
+}
+
+fn menu_target(shell: WindowId, cx: &App) -> Option<String> {
+    panels(shell, cx)?.menu_target.clone()
+}
+
+fn active_menu_target(cx: &App) -> Option<(String, Entity<DockWorkspace>)> {
+    let shell = active_shell_window(cx);
+    menu_target(shell, cx).zip(dock(shell, cx))
 }
 
 fn on_menu_target(
+    window: Option<&Window>,
     cx: &mut App,
-    f: impl FnOnce(&gpui::Entity<DockWorkspace>, &str, &mut gpui::Window, &mut App) + 'static,
-) {
-    let Some(target) = menu_target(cx) else {
-        return;
-    };
-    in_main_window(cx, move |dock, window, cx| f(dock, &target, window, cx));
+    f: impl FnOnce(&Entity<DockWorkspace>, &str, &mut Window, &mut App) + 'static,
+) -> Result<Value, CommandError> {
+    let shell = target(window, cx)?;
+    if let Some(name) = menu_target(shell, cx) {
+        in_shell_window(shell, cx, move |dock, window, cx| {
+            f(dock, &name, window, cx)
+        });
+    }
+    ok()
+}
+
+fn request_menu_target(
+    window: Option<&Window>,
+    action: PanelAction,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let shell = target(window, cx)?;
+    if let Some(name) = menu_target(shell, cx) {
+        request_panel_in(shell, &name, action, cx);
+    }
+    ok()
 }
 
 pub(super) fn register(cx: &mut App) {
@@ -246,45 +296,50 @@ pub(super) fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         for (id, preset) in LAYOUT_PRESET_COMMANDS {
             ensure(reg, id);
-            reg.register_handler(id, move |_, _, cx| {
-                in_main_window(cx, move |_, window, cx| apply_preset(preset, window, cx));
-                ok()
+            reg.register_handler(id, move |_, window, cx| {
+                run_in(window.as_deref(), cx, move |_, window, cx| {
+                    apply_preset(preset, window, cx);
+                })
             });
             reg.set_availability(id, locked_reason);
             reg.set_checked(id, move |cx| {
-                current_saved_layout(cx).is_none() && current_preset(cx).as_deref() == Some(preset)
+                let window = active_shell_window(cx);
+                current_saved_layout(window, cx).is_none()
+                    && current_preset(window, cx).as_deref() == Some(preset)
             });
         }
 
         ensure(reg, VIEW_LAYOUT_APPLY_SAVED);
-        reg.register_handler(VIEW_LAYOUT_APPLY_SAVED, |args, _, cx| {
-            if let Some(name) = args.get("name").and_then(Value::as_str) {
-                let name = name.to_owned();
-                in_main_window(cx, move |_, window, cx| {
-                    apply_saved_layout(&name, window, cx);
-                });
-            }
-            ok()
+        reg.register_handler(VIEW_LAYOUT_APPLY_SAVED, |args, window, cx| {
+            let Some(name) = args.get("name").and_then(Value::as_str) else {
+                return ok();
+            };
+            let name = name.to_owned();
+            run_in(window.as_deref(), cx, move |_, window, cx| {
+                apply_saved_layout(&name, window, cx);
+            })
         });
         reg.set_availability(VIEW_LAYOUT_APPLY_SAVED, locked_reason);
 
         ensure(reg, VIEW_LAYOUT_DISMISS_NOTICE);
-        reg.register_handler(VIEW_LAYOUT_DISMISS_NOTICE, |_, _, cx| {
-            dismiss_layout_notice(cx);
+        reg.register_handler(VIEW_LAYOUT_DISMISS_NOTICE, |_, window, cx| {
+            dismiss_layout_notice(target(window.as_deref(), cx)?, cx);
             ok()
         });
 
         ensure(reg, VIEW_LAYOUT_RESET);
-        reg.register_handler(VIEW_LAYOUT_RESET, |_, _, cx| {
-            in_main_window(cx, |_, window, cx| reset_layout(window, cx));
-            ok()
+        reg.register_handler(VIEW_LAYOUT_RESET, |_, window, cx| {
+            run_in(window.as_deref(), cx, |_, window, cx| {
+                reset_layout(window, cx)
+            })
         });
         reg.set_availability(VIEW_LAYOUT_RESET, locked_reason);
 
         ensure(reg, VIEW_LAYOUT_RESTORE_PREVIOUS);
-        reg.register_handler(VIEW_LAYOUT_RESTORE_PREVIOUS, |_, _, cx| {
-            in_main_window(cx, |_, window, cx| restore_backup(window, cx));
-            ok()
+        reg.register_handler(VIEW_LAYOUT_RESTORE_PREVIOUS, |_, window, cx| {
+            run_in(window.as_deref(), cx, |_, window, cx| {
+                restore_backup(window, cx)
+            })
         });
         reg.set_availability(VIEW_LAYOUT_RESTORE_PREVIOUS, |cx| {
             if !has_backup(cx) {
@@ -295,22 +350,20 @@ pub(super) fn register(cx: &mut App) {
         });
 
         ensure(reg, VIEW_LAYOUT_SAVE_AS);
-        reg.register_handler(VIEW_LAYOUT_SAVE_AS, |_, _, cx| {
-            in_main_window(cx, |_, window, cx| {
+        reg.register_handler(VIEW_LAYOUT_SAVE_AS, |_, window, cx| {
+            run_in(window.as_deref(), cx, |_, window, cx| {
                 super::layout_dialogs::open_save_layout(window, cx);
-            });
-            ok()
+            })
         });
 
         ensure(reg, VIEW_LAYOUT_MANAGE);
-        reg.register_handler(VIEW_LAYOUT_MANAGE, |_, _, cx| {
-            in_main_window(cx, |_, window, cx| {
+        reg.register_handler(VIEW_LAYOUT_MANAGE, |_, window, cx| {
+            run_in(window.as_deref(), cx, |_, window, cx| {
                 super::layout_dialogs::open_manage_layouts(window, cx);
-            });
-            ok()
+            })
         });
         reg.set_availability(VIEW_LAYOUT_MANAGE, |cx| {
-            if saved_layout_rows(cx).0.is_empty() {
+            if saved_layout_rows(active_shell_window(cx), cx).0.is_empty() {
                 CommandAvailability::Disabled(None)
             } else {
                 CommandAvailability::Enabled
@@ -318,16 +371,19 @@ pub(super) fn register(cx: &mut App) {
         });
 
         ensure(reg, TOGGLE_LOCK_LAYOUT);
-        reg.register_handler(TOGGLE_LOCK_LAYOUT, |_, _, cx| {
-            let locked = is_locked(cx);
-            in_main_window(cx, move |_, window, cx| set_locked(!locked, window, cx));
-            ok()
+        reg.register_handler(TOGGLE_LOCK_LAYOUT, |_, window, cx| {
+            run_in(window.as_deref(), cx, |dock, window, cx| {
+                let locked = dock.read(cx).is_locked(cx);
+                set_locked(!locked, window, cx);
+            })
         });
-        reg.set_checked(TOGGLE_LOCK_LAYOUT, is_locked);
+        reg.set_checked(TOGGLE_LOCK_LAYOUT, |cx| {
+            is_locked(active_shell_window(cx), cx)
+        });
         reg.set_availability(TOGGLE_LOCK_LAYOUT, |cx| {
-            let floating =
-                dock(cx).is_some_and(|d| d.read(cx).floating_host().read(cx).floating_count() > 0);
-            if floating && !is_locked(cx) {
+            let floating = active_dock(cx)
+                .is_some_and(|d| d.read(cx).floating_host().read(cx).floating_count() > 0);
+            if floating && !is_locked(active_shell_window(cx), cx) {
                 CommandAvailability::Disabled(Some("workspace-dock-floating-panels-to-lock"))
             } else {
                 CommandAvailability::Enabled
@@ -336,32 +392,37 @@ pub(super) fn register(cx: &mut App) {
 
         for (id, left) in [(TOGGLE_LEFT_SIDE_BAR, true), (TOGGLE_RIGHT_SIDE_BAR, false)] {
             ensure(reg, id);
-            reg.register_handler(id, move |_, _, cx| {
-                update_side_bars(cx, move |state, both_fit| {
-                    let edge = visual_edge(state, left);
-                    state.toggle(edge, both_fit);
-                });
+            reg.register_handler(id, move |_, window, cx| {
+                update_side_bars(
+                    target(window.as_deref(), cx)?,
+                    cx,
+                    move |state, both_fit| {
+                        let edge = visual_edge(state, left);
+                        state.toggle(edge, both_fit);
+                    },
+                );
                 ok()
             });
             reg.set_checked(id, move |cx| {
-                dock(cx).is_some_and(|d| edge_slot(d.read(cx).sidebars(), left).open)
+                active_dock(cx).is_some_and(|d| edge_slot(d.read(cx).sidebars(), left).open)
             });
         }
         ensure(reg, SWAP_SIDE_BARS);
-        reg.register_handler(SWAP_SIDE_BARS, |_, _, cx| {
-            update_side_bars(cx, |state, _| state.swap());
+        reg.register_handler(SWAP_SIDE_BARS, |_, window, cx| {
+            update_side_bars(target(window.as_deref(), cx)?, cx, |state, _| state.swap());
             ok()
         });
         ensure(reg, VIEW_RESET_SIDE_BARS);
-        reg.register_handler(VIEW_RESET_SIDE_BARS, |_, _, cx| {
-            reset_side_bars(cx);
+        reg.register_handler(VIEW_RESET_SIDE_BARS, |_, window, cx| {
+            reset_side_bars(target(window.as_deref(), cx)?, cx);
             ok()
         });
         reg.set_availability(VIEW_RESET_SIDE_BARS, locked_reason);
 
         ensure(reg, EDIT_SET_UP_AGENT);
-        reg.register_handler(EDIT_SET_UP_AGENT, |_, _, cx| {
-            request_panel(ids::AGENT, PanelAction::Show, cx);
+        reg.register_handler(EDIT_SET_UP_AGENT, |_, window, cx| {
+            let shell = target(window.as_deref(), cx)?;
+            request_panel_in(shell, ids::AGENT, PanelAction::Show, cx);
             ok()
         });
         reg.set_availability(EDIT_SET_UP_AGENT, |cx| {
@@ -376,14 +437,17 @@ pub(super) fn register(cx: &mut App) {
 
         for id in NODE_EFFECTS_COMMANDS {
             ensure(reg, id);
-            reg.register_handler(id, |_, _, cx| {
-                let on = !in_node_effects(cx);
-                in_main_window(cx, move |_, window, cx| set_node_effects(on, window, cx));
+            reg.register_handler(id, |_, window, cx| {
+                let shell = target(window.as_deref(), cx)?;
+                let on = !in_node_effects(shell, cx);
+                in_shell_window(shell, cx, move |_, window, cx| {
+                    set_node_effects(on, window, cx);
+                });
                 ok()
             });
-            reg.set_checked(id, in_node_effects);
+            reg.set_checked(id, |cx| in_node_effects(active_shell_window(cx), cx));
             reg.set_availability(id, |cx| {
-                if in_node_effects(cx) {
+                if in_node_effects(active_shell_window(cx), cx) {
                     CommandAvailability::Enabled
                 } else if !NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).can_enter()) {
                     CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
@@ -398,7 +462,9 @@ pub(super) fn register(cx: &mut App) {
             if command.lane_handler_wins && reg.has_handler(command.id) {
                 continue;
             }
-            reg.register_handler(command.id, move |args, _, cx| command.run(args, cx));
+            reg.register_handler(command.id, move |args, window, cx| {
+                command.run(args, window.as_deref(), cx)
+            });
             if command.opens == Opens::Toggle {
                 reg.set_checked(command.id, move |cx| panel_shown(command.panel, cx));
             }
@@ -408,8 +474,8 @@ pub(super) fn register(cx: &mut App) {
         for panel in super::view_menu::panels() {
             let show = panel_show_command(panel);
             ensure(reg, &show);
-            reg.register_handler(&show, move |_, _, cx| {
-                request_panel(panel, PanelAction::Show, cx);
+            reg.register_handler(&show, move |_, window, cx| {
+                request_panel_in(target(window.as_deref(), cx)?, panel, PanelAction::Show, cx);
                 ok()
             });
             reg.set_availability(&show, move |cx| {
@@ -424,8 +490,13 @@ pub(super) fn register(cx: &mut App) {
 
             let float = panel_float_command(panel);
             ensure(reg, &float);
-            reg.register_handler(&float, move |_, _, cx| {
-                request_panel(panel, PanelAction::Float, cx);
+            reg.register_handler(&float, move |_, window, cx| {
+                request_panel_in(
+                    target(window.as_deref(), cx)?,
+                    panel,
+                    PanelAction::Float,
+                    cx,
+                );
                 ok()
             });
             reg.set_availability(&float, move |cx| {
@@ -438,8 +509,13 @@ pub(super) fn register(cx: &mut App) {
 
             let close = panel_close_command(panel);
             ensure(reg, &close);
-            reg.register_handler(&close, move |_, _, cx| {
-                request_panel(panel, PanelAction::Close, cx);
+            reg.register_handler(&close, move |_, window, cx| {
+                request_panel_in(
+                    target(window.as_deref(), cx)?,
+                    panel,
+                    PanelAction::Close,
+                    cx,
+                );
                 ok()
             });
             reg.set_availability(&close, move |cx| {
@@ -457,14 +533,14 @@ pub(super) fn register(cx: &mut App) {
 
 fn register_panel_menu(reg: &mut CommandRegistry) {
     ensure(reg, PANEL_MENU_MOVE);
-    reg.register_handler(PANEL_MENU_MOVE, |_, _, cx| {
-        if is_locked(cx) {
-            return ok();
+    reg.register_handler(PANEL_MENU_MOVE, |_, window, cx| {
+        let shell = target(window.as_deref(), cx)?;
+        if !is_locked(shell, cx) {
+            let panel = menu_target(shell, cx);
+            in_shell_window(shell, cx, move |_, window, cx| {
+                super::layout_dialogs::open_move_panel(panel, window, cx);
+            });
         }
-        let target = menu_target(cx);
-        in_main_window(cx, move |_, window, cx| {
-            super::layout_dialogs::open_move_panel(target, window, cx);
-        });
         ok()
     });
     reg.set_availability(PANEL_MENU_MOVE, locked_reason);
@@ -474,8 +550,8 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         (PANEL_MENU_TO_RIGHT_SIDE_BAR, false),
     ] {
         ensure(reg, id);
-        reg.register_handler(id, move |_, _, cx| {
-            on_menu_target(cx, move |dock, name, window, cx| {
+        reg.register_handler(id, move |_, window, cx| {
+            on_menu_target(window.as_deref(), cx, move |dock, name, window, cx| {
                 if dock.read(cx).floating_host().read(cx).is_floating(name) {
                     let _ = DockWorkspace::dock_back_panel(dock, name, window, cx);
                 }
@@ -484,22 +560,20 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
                     let _ = dock.move_panel_to_sidebar(name, edge, window, cx);
                     cx.emit(hikari_dock::DockWorkspaceEvent::SideBarsChanged);
                 });
-            });
-            ok()
+            })
         });
         reg.set_availability(id, locked_reason);
     }
 
     ensure(reg, PANEL_MENU_OUT_OF_SIDE_BAR);
-    reg.register_handler(PANEL_MENU_OUT_OF_SIDE_BAR, |_, _, cx| {
-        on_menu_target(cx, |dock, name, window, cx| {
+    reg.register_handler(PANEL_MENU_OUT_OF_SIDE_BAR, |_, window, cx| {
+        on_menu_target(window.as_deref(), cx, |dock, name, window, cx| {
             dock.update(cx, |dock, cx| {
                 dock.sidebars_mut().remove_panel(name);
                 cx.emit(hikari_dock::DockWorkspaceEvent::SideBarsChanged);
             });
             super::show_panel(dock, name, window, cx);
-        });
-        ok()
+        })
     });
     reg.set_availability(PANEL_MENU_OUT_OF_SIDE_BAR, locked_reason);
 
@@ -508,8 +582,8 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         (PANEL_MENU_SIDE_BAR_RIGHT, 1),
     ] {
         ensure(reg, id);
-        reg.register_handler(id, move |_, _, cx| {
-            on_menu_target(cx, move |dock, name, _, cx| {
+        reg.register_handler(id, move |_, window, cx| {
+            on_menu_target(window.as_deref(), cx, move |dock, name, _, cx| {
                 dock.update(cx, |dock, cx| {
                     let rtl = dock.sidebars().rtl;
                     let step = if rtl { -step } else { step };
@@ -517,11 +591,10 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
                     cx.emit(hikari_dock::DockWorkspaceEvent::SideBarsChanged);
                     cx.notify();
                 });
-            });
-            ok()
+            })
         });
         reg.set_availability(id, move |cx| {
-            let movable = menu_target(cx).zip(dock(cx)).is_some_and(|(name, dock)| {
+            let movable = active_menu_target(cx).is_some_and(|(name, dock)| {
                 dock.read(cx)
                     .sidebars()
                     .panel_move_capabilities(&name)
@@ -537,17 +610,16 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
 
     for (id, step) in [(PANEL_MENU_TAB_LEFT, -1isize), (PANEL_MENU_TAB_RIGHT, 1)] {
         ensure(reg, id);
-        reg.register_handler(id, move |_, _, cx| {
-            on_menu_target(cx, move |dock, name, window, cx| {
+        reg.register_handler(id, move |_, window, cx| {
+            on_menu_target(window.as_deref(), cx, move |dock, name, window, cx| {
                 dock.update(cx, |dock, cx| {
                     let step = if dock.is_rtl() { -step } else { step };
                     let _ = dock.move_tab(name, step, window, cx);
                 });
-            });
-            ok()
+            })
         });
         reg.set_availability(id, move |cx| {
-            let movable = menu_target(cx).zip(dock(cx)).is_some_and(|(name, dock)| {
+            let movable = active_menu_target(cx).is_some_and(|(name, dock)| {
                 dock.read(cx)
                     .tab_position(&name, cx)
                     .is_some_and(|(ix, count)| {
@@ -564,11 +636,8 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
     }
 
     ensure(reg, PANEL_MENU_FLOAT);
-    reg.register_handler(PANEL_MENU_FLOAT, |_, _, cx| {
-        if let Some(name) = menu_target(cx) {
-            request_panel(&name, PanelAction::Float, cx);
-        }
-        ok()
+    reg.register_handler(PANEL_MENU_FLOAT, |_, window, cx| {
+        request_menu_target(window.as_deref(), PanelAction::Float, cx)
     });
     reg.set_availability(PANEL_MENU_FLOAT, locked_reason);
 
@@ -577,37 +646,28 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         (FLOATING_WINDOW_CLOSE, FloatingWindowMenuAction::Close),
     ] {
         ensure(reg, id);
-        reg.register_handler(id, move |_, _, cx| {
-            if let Some(name) = menu_target(cx) {
-                in_main_window(cx, move |dock, window, cx| {
-                    let closes_reference = action == FloatingWindowMenuAction::Close
-                        && dock
-                            .read(cx)
-                            .floating_host()
-                            .read(cx)
-                            .floating_group_panels(&name)
-                            .iter()
-                            .any(|panel| panel == ids::REFERENCE);
-                    if closes_reference {
-                        crate::reference_wiring::close_reference(cx);
-                    }
-                    let _ =
-                        DockWorkspace::invoke_floating_window_menu(dock, &name, action, window, cx);
-                });
-            }
-            ok()
+        reg.register_handler(id, move |_, window, cx| {
+            on_menu_target(window.as_deref(), cx, move |dock, name, window, cx| {
+                let host = dock.read(cx).floating_host().read(cx);
+                let closes_reference = action == FloatingWindowMenuAction::Close
+                    && host
+                        .floating_group_panels(name)
+                        .iter()
+                        .any(|panel| panel == ids::REFERENCE);
+                if closes_reference {
+                    crate::reference_wiring::close_reference(cx);
+                }
+                let _ = DockWorkspace::invoke_floating_window_menu(dock, name, action, window, cx);
+            })
         });
     }
 
     ensure(reg, PANEL_MENU_CLOSE);
-    reg.register_handler(PANEL_MENU_CLOSE, |_, _, cx| {
-        if let Some(name) = menu_target(cx) {
-            request_panel(&name, PanelAction::Close, cx);
-        }
-        ok()
+    reg.register_handler(PANEL_MENU_CLOSE, |_, window, cx| {
+        request_menu_target(window.as_deref(), PanelAction::Close, cx)
     });
     reg.set_availability(PANEL_MENU_CLOSE, |cx| {
-        let closable = menu_target(cx).zip(dock(cx)).is_some_and(|(name, dock)| {
+        let closable = active_menu_target(cx).is_some_and(|(name, dock)| {
             dock.read(cx).panel_meta(&name).is_some_and(|m| m.closable)
         });
         if closable {
@@ -639,14 +699,14 @@ mod tests {
 
             for command in PANEL_COMMANDS {
                 session.update_window(window, |_, window, cx| {
-                    let dock = dock(cx).expect("the window has a dock");
+                    let dock = dock(WindowId(0), cx).expect("the window has a dock");
                     hide_panel(&dock, command.panel, window, cx);
                     window.blur(cx);
                 })?;
                 session.draw_window(window)?;
                 let ran = run(command.id)?;
                 let (known, shown, focused) = session.update_window(window, |_, window, cx| {
-                    let dock = dock(cx).expect("the window has a dock");
+                    let dock = dock(WindowId(0), cx).expect("the window has a dock");
                     (
                         registered(command.panel, cx),
                         panel_shown(command.panel, cx),
@@ -686,7 +746,7 @@ mod tests {
             assert!(run("GLOBAL_SHOW_GRID")?);
             let (send, page) = std::sync::mpsc::channel();
             session.update_window(window, |_, window, cx| {
-                let grid = dock(cx).and_then(|dock| {
+                let grid = dock(WindowId(0), cx).and_then(|dock| {
                     let view = dock.read(cx).catalog().get(ids::GRID)?.any_view();
                     view.downcast::<GridPanelView>().ok()
                 });
@@ -703,12 +763,14 @@ mod tests {
             );
 
             let float = session.update_window(window, |_, window, cx| {
-                let dock = dock(cx).expect("the window has a dock");
+                let dock = dock(WindowId(0), cx).expect("the window has a dock");
                 DockWorkspace::toggle_floating(&dock, ids::AUDIO, window, cx)
             })?;
             assert!(float.await.expect("Audio floats"));
             session.update(|cx| {
-                let dock = dock(cx).expect("the window has a dock").read(cx);
+                let dock = dock(WindowId(0), cx)
+                    .expect("the window has a dock")
+                    .read(cx);
                 let floated = dock.floating_host().read(cx).floating_window(ids::AUDIO);
                 floated.expect("a window").update(cx, |_, window, cx| {
                     window.dispatch_keystroke(Keystroke::parse("ctrl-h").unwrap(), cx);

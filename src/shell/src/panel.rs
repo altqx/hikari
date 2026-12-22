@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,14 +7,17 @@ use gpui::{
     AnyWindowHandle, App, Entity, EventEmitter, Global, Pixels, SharedString, Size, Window, px,
     size,
 };
+use hikari_dock::window_catalog;
 pub use hikari_dock::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelId, PanelRegistry, PanelView,
     register_catalog_panels, register_panel,
 };
 use hikari_i18n::I18n;
+use hikari_settings::WindowId;
 
-use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::adapters::I18nEntity;
 use crate::menu_bar::MenuItem;
+use crate::shell_windows::active_shell_window;
 
 /// Static, Fluent-keyed descriptor for an L3 panel registered with `hikari-shell` and `hikari-dock`.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +115,7 @@ pub trait PanelRegistration: Send + Sync + 'static {
     }
 }
 
-/// What [`request_panel`] asks the window's dock to do with a registered panel.
+/// What [`request_panel`] asks a window's dock to do with a registered panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PanelAction {
     Show,
@@ -123,10 +126,10 @@ pub enum PanelAction {
 
 pub type PanelActionHandler = Arc<dyn Fn(&str, PanelAction, &mut Window, &mut App)>;
 
-/// The main window's dock, installed by the app, that [`request_panel`] routes to.
+/// The shell windows with a dock, installed by the app, that [`request_panel`] routes to.
 #[derive(Clone)]
 pub struct PanelHost {
-    window: AnyWindowHandle,
+    windows: BTreeMap<WindowId, AnyWindowHandle>,
     handler: PanelActionHandler,
 }
 
@@ -134,38 +137,45 @@ impl Global for PanelHost {}
 
 impl PanelHost {
     pub fn install(
-        window: AnyWindowHandle,
         handler: impl Fn(&str, PanelAction, &mut Window, &mut App) + 'static,
         cx: &mut App,
     ) {
         cx.set_global(Self {
-            window,
+            windows: BTreeMap::new(),
             handler: Arc::new(handler),
         });
     }
 
-    pub fn window(&self) -> AnyWindowHandle {
-        self.window
+    pub fn add_window(&mut self, window: WindowId, handle: AnyWindowHandle) {
+        self.windows.insert(window, handle);
+    }
+
+    pub fn remove_window(&mut self, window: WindowId) {
+        self.windows.remove(&window);
     }
 }
 
-/// Builds `name` on first use and applies `action` in the main window on the next effect cycle.
-/// Returns `false` when no dock is installed or `name` is not a registered panel.
+/// [`request_panel_in`] the active shell window.
 pub fn request_panel(name: &str, action: PanelAction, cx: &mut App) -> bool {
+    request_panel_in(active_shell_window(cx), name, action, cx)
+}
+
+/// Builds `name` on first use and applies `action` in the dock of `window` on the next effect
+/// cycle. Returns `false` when `window` has no dock or `name` is not a registered panel.
+pub fn request_panel_in(window: WindowId, name: &str, action: PanelAction, cx: &mut App) -> bool {
     let registered = cx
         .try_global::<PanelRegistrationStore>()
         .is_some_and(|store| store.get(name).is_some());
-    let Some(host) = cx.try_global::<PanelHost>().cloned() else {
+    let Some(host) = cx.try_global::<PanelHost>() else {
         return false;
     };
-    if !registered {
+    let Some(window) = host.windows.get(&window).copied().filter(|_| registered) else {
         return false;
-    }
+    };
+    let handler = host.handler.clone();
     let name = name.to_owned();
     cx.defer(move |cx| {
-        let _ = host.window.update(cx, |_, window, cx| {
-            (host.handler)(&name, action, window, cx);
-        });
+        let _ = window.update(cx, |_, window, cx| handler(&name, action, window, cx));
     });
     true
 }
@@ -415,45 +425,36 @@ impl PanelRegistrationStore {
         Some(entry)
     }
 
-    /// Binds every registered factory into `hikari-dock`'s global [`PanelRegistry`] backed by `catalog`.
-    pub fn bind_to_dock_registry(
-        &self,
-        catalog: &PanelCatalog,
-        i18n: Entity<I18nEntity>,
-        cx: &mut App,
-    ) {
+    /// Lets a dock layout build its panels by name, each in the catalog of the window it is for.
+    pub fn bind_to_dock_registry(&self, i18n: &Entity<I18nEntity>, cx: &mut App) {
         for name in &self.order {
             let Some(factory) = self.entries.get(name).map(Arc::clone) else {
                 continue;
             };
-            let catalog = catalog.clone();
             let i18n = i18n.clone();
             let key = name.clone();
             register_panel(cx, name, move |_ctx, window, cx| {
-                if let Some(existing) = catalog.get(&key) {
+                let catalog = window_catalog(window.window_handle().window_id(), cx);
+                if let Some(existing) = catalog.as_ref().and_then(|catalog| catalog.get(&key)) {
                     return existing.panel_view();
                 }
                 let entry = factory.build_entry(&i18n, window, cx);
                 let view = entry.panel_view();
-                catalog.insert(entry);
+                if let Some(catalog) = catalog {
+                    catalog.insert(entry);
+                }
                 view
             });
         }
-        let titles: Vec<(String, Cow<'static, str>)> = self
-            .list()
-            .into_iter()
-            .map(|desc| (desc.name.into_owned(), desc.title_ftl))
-            .collect();
-        let catalog = catalog.clone();
-        cx.subscribe(&i18n, move |i18n, _: &LocaleChanged, cx| {
-            let runtime = i18n.read(cx).runtime();
-            for (name, title_ftl) in &titles {
-                catalog.set_title(
-                    name,
-                    SharedString::from(runtime.get(title_ftl).into_owned()),
-                );
-            }
-        })
-        .detach();
+    }
+
+    /// Gives the panels of `catalog` their titles in the current language.
+    pub fn translate_titles(&self, catalog: &PanelCatalog, i18n: &I18n) {
+        for desc in self.list() {
+            catalog.set_title(
+                &desc.name,
+                SharedString::from(i18n.get(&desc.title_ftl).into_owned()),
+            );
+        }
     }
 }

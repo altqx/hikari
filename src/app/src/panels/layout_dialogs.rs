@@ -12,8 +12,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{
-    ClashAction as TierClash, ClashChoice, SettingValue, Tier, WindowId as SettingsWindowId,
-    ids as setting_ids, remember_save_tier, remembered_save_tier,
+    ClashAction as TierClash, ClashChoice, SettingValue, Tier, WindowId, ids as setting_ids,
+    remember_save_tier, remembered_save_tier,
 };
 use hikari_shell::controls::{
     BODY_TEXT, Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField, TierChip,
@@ -28,10 +28,10 @@ use hikari_theme::{HikariTheme, IconBridge};
 
 use super::saved::{SavedLayoutRow, same_name};
 use super::{
-    Panels, current_saved_layout, delete_saved_layout, dock, ids, in_main_window, is_locked,
+    current_saved_layout, delete_saved_layout, dock, i18n, ids, in_shell_window, is_locked,
     move_panel_to_placement, panel_entries, panel_size, rename_saved_layout, resize_panel_to,
     save_layout_as, saved_layout_clash, saved_layout_in, saved_layout_problem, saved_layout_rows,
-    transfer_saved_layout,
+    shell_of, transfer_saved_layout,
 };
 
 const LABEL_WIDTH: f32 = 56.0;
@@ -110,7 +110,7 @@ fn save_tier_rows(cx: &App) -> Vec<String> {
             handle
                 .0
                 .read(cx)
-                .list(setting_ids::WORKSPACE_SAVE_TIERS, SettingsWindowId(0))
+                .list(setting_ids::WORKSPACE_SAVE_TIERS, WindowId(0))
         })
         .unwrap_or_default()
 }
@@ -160,10 +160,10 @@ fn label_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
 }
 
 pub(crate) fn open_save_layout(window: &mut Window, cx: &mut App) {
-    let Some(i18n) = cx.try_global::<Panels>().map(|p| p.i18n.clone()) else {
+    let Some((shell, i18n)) = shell_of(window, cx).zip(i18n(cx)) else {
         return;
     };
-    let current = current_saved_layout(cx).unwrap_or_default();
+    let current = current_saved_layout(shell, cx).unwrap_or_default();
     let accept_min_width = {
         let i18n_read = i18n.read(cx);
         let save_w = label_width(
@@ -178,7 +178,7 @@ pub(crate) fn open_save_layout(window: &mut Window, cx: &mut App) {
         );
         (save_w.max(replace_w) + BUTTON_HORIZONTAL_CHROME).max(BUTTON_DEFAULT_MIN_WIDTH)
     };
-    let body = cx.new(|cx| SaveLayoutBody::new(i18n.clone(), &current, window, cx));
+    let body = cx.new(|cx| SaveLayoutBody::new(shell, i18n.clone(), &current, window, cx));
     let focus = body.read(cx).focus_handle(cx);
     let win_id = window.window_handle().window_id();
     cx.subscribe(&body, move |_, _: &SaveLayoutEvent, cx| {
@@ -241,6 +241,7 @@ enum SaveLayoutEvent {
 }
 
 struct SaveLayoutBody {
+    shell: WindowId,
     i18n: Entity<I18nEntity>,
     name: TextField,
     tier: Tier,
@@ -252,6 +253,7 @@ impl EventEmitter<SaveLayoutEvent> for SaveLayoutBody {}
 
 impl SaveLayoutBody {
     fn new(
+        shell: WindowId,
         i18n: Entity<I18nEntity>,
         current: &str,
         window: &mut Window,
@@ -274,6 +276,7 @@ impl SaveLayoutBody {
         .detach();
         name.select_all(window, cx);
         Self {
+            shell,
             i18n,
             name,
             tier: remembered_tier(cx),
@@ -287,11 +290,11 @@ impl SaveLayoutBody {
     }
 
     fn problem(&self, cx: &App) -> Option<String> {
-        saved_layout_problem(&self.name.text(cx), "", cx)
+        saved_layout_problem(self.shell, &self.name.text(cx), "", cx)
     }
 
     fn existing(&self, cx: &App) -> Option<String> {
-        saved_layout_in(self.tier, &self.name.text(cx), cx)
+        saved_layout_in(self.shell, self.tier, &self.name.text(cx), cx)
     }
 
     fn accept_label_ftl(&self, cx: &App) -> &'static str {
@@ -312,7 +315,7 @@ impl SaveLayoutBody {
 
     fn accept(&self, cx: &mut App) -> bool {
         let name = self.name.text(cx);
-        save_layout_as(&name, self.tier, cx)
+        save_layout_as(self.shell, &name, self.tier, cx)
     }
 
     fn note(&self, cx: &App) -> Option<(String, bool)> {
@@ -343,7 +346,7 @@ impl Render for SaveLayoutBody {
             Tier::Mine => label("workspace-yours"),
         };
         let where_to_save = label("workspace-where-to-save");
-        let has_project = saved_layout_rows(cx).1;
+        let has_project = saved_layout_rows(self.shell, cx).1;
         let roles = HikariTheme::try_global(cx).map(|t| &t.resolved.roles);
         let text = roles.map(|r| r.text());
         let danger = roles.map(|r| r.danger());
@@ -473,13 +476,13 @@ impl Render for SaveLayoutBody {
 }
 
 pub(crate) fn open_manage_layouts(window: &mut Window, cx: &mut App) {
-    if saved_layout_rows(cx).0.is_empty() {
-        return;
-    }
-    let Some(i18n) = cx.try_global::<Panels>().map(|p| p.i18n.clone()) else {
+    let Some((shell, i18n)) = shell_of(window, cx).zip(i18n(cx)) else {
         return;
     };
-    let body = cx.new(|cx| ManageLayoutsBody::new(i18n, cx));
+    if saved_layout_rows(shell, cx).0.is_empty() {
+        return;
+    }
+    let body = cx.new(|cx| ManageLayoutsBody::new(shell, i18n, cx));
     let focus = body.read(cx).list_focus.clone();
     let spec = DialogSpec::new(MANAGE_DIALOG_ID, "workspace-manage-layouts")
         .body(body)
@@ -494,6 +497,7 @@ pub(crate) fn open_manage_layouts(window: &mut Window, cx: &mut App) {
 }
 
 struct ManageLayoutsBody {
+    shell: WindowId,
     i18n: Entity<I18nEntity>,
     list_focus: FocusHandle,
     scroll: ScrollHandle,
@@ -515,9 +519,9 @@ fn record_bounds(drawn: &DrawnBounds) -> impl IntoElement {
 }
 
 impl ManageLayoutsBody {
-    fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
-        let rows = saved_layout_rows(cx).0;
-        let current = current_saved_layout(cx);
+    fn new(shell: WindowId, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
+        let rows = saved_layout_rows(shell, cx).0;
+        let current = current_saved_layout(shell, cx);
         let current_index = if rows.is_empty() {
             None
         } else {
@@ -528,6 +532,7 @@ impl ManageLayoutsBody {
             Some(found.unwrap_or(0))
         };
         Self {
+            shell,
             i18n,
             list_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
@@ -541,7 +546,7 @@ impl ManageLayoutsBody {
     }
 
     fn selected_row(&self, cx: &App) -> Option<SavedLayoutRow> {
-        let rows = saved_layout_rows(cx).0;
+        let rows = saved_layout_rows(self.shell, cx).0;
         let index = self.current_index?;
         rows.get(index).cloned()
     }
@@ -552,11 +557,11 @@ impl ManageLayoutsBody {
         }
         let current = self.selected_row(cx)?;
         let field = self.rename_field.as_ref()?;
-        saved_layout_problem(&field.text(cx), &current.name, cx)
+        saved_layout_problem(self.shell, &field.text(cx), &current.name, cx)
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        let len = saved_layout_rows(cx).0.len();
+        let len = saved_layout_rows(self.shell, cx).0.len();
         if len == 0 {
             self.current_index = None;
         } else {
@@ -627,8 +632,8 @@ impl ManageLayoutsBody {
         let from = current.name;
         let tier = current.tier;
         self.end_rename(window, cx);
-        if new_name != from && rename_saved_layout(tier, &from, &new_name, cx) {
-            let rows = saved_layout_rows(cx).0;
+        if new_name != from && rename_saved_layout(self.shell, tier, &from, &new_name, cx) {
+            let rows = saved_layout_rows(self.shell, cx).0;
             self.current_index = rows
                 .iter()
                 .position(|row| row.tier == tier && row.name == new_name)
@@ -648,7 +653,7 @@ impl ManageLayoutsBody {
         let Some(row) = self.selected_row(cx).filter(|_| !self.renaming) else {
             return;
         };
-        if !saved_layout_rows(cx).1 {
+        if !saved_layout_rows(self.shell, cx).1 {
             return;
         }
         let entity = cx.entity().downgrade();
@@ -674,7 +679,7 @@ impl ManageLayoutsBody {
     ) {
         let moves = choice == TierTransfer::Move;
         let (tier, name) = (row.tier, row.name.clone());
-        let Some(suggestion) = saved_layout_clash(tier, &name, cx) else {
+        let Some(suggestion) = saved_layout_clash(self.shell, tier, &name, cx) else {
             self.send(tier, &name, moves, &ClashChoice::default(), cx);
             return;
         };
@@ -698,8 +703,9 @@ impl ManageLayoutsBody {
         let mut spec = ClashReviewSpec::new(CLASHES_DIALOG_ID, title, text, vec![clash]);
         spec.allow_commas = true;
         spec.accept_text = Some(Rc::new(move |_| accept.clone()));
+        let shell = self.shell;
         spec.name_taken = Some(Rc::new(move |wanted, _, cx| {
-            let rows = saved_layout_rows(cx).0;
+            let rows = saved_layout_rows(shell, cx).0;
             rows.iter()
                 .any(|row| row.tier != tier && same_name(&row.name, wanted))
         }));
@@ -734,8 +740,8 @@ impl ManageLayoutsBody {
         choice: &ClashChoice,
         cx: &mut Context<Self>,
     ) {
-        if let Some(landed) = transfer_saved_layout(tier, name, moves, choice, cx) {
-            let rows = saved_layout_rows(cx).0;
+        if let Some(landed) = transfer_saved_layout(self.shell, tier, name, moves, choice, cx) {
+            let rows = saved_layout_rows(self.shell, cx).0;
             if let Some(index) = rows
                 .iter()
                 .position(|row| row.tier != tier && row.name == landed)
@@ -796,17 +802,17 @@ impl ManageLayoutsBody {
         dialog_win: gpui::WindowId,
         cx: &mut Context<Self>,
     ) {
-        let rows = saved_layout_rows(cx).0;
+        let rows = saved_layout_rows(self.shell, cx).0;
         let Some(at) = rows
             .iter()
             .position(|row| row.tier == tier && row.name == name)
         else {
             return;
         };
-        if !delete_saved_layout(tier, name, cx) {
+        if !delete_saved_layout(self.shell, tier, name, cx) {
             return;
         }
-        let remaining = saved_layout_rows(cx).0;
+        let remaining = saved_layout_rows(self.shell, cx).0;
         if remaining.is_empty() {
             self.current_index = None;
             if let Some(host) = dialog_host_for(dialog_win, cx)
@@ -826,7 +832,7 @@ impl ManageLayoutsBody {
 
 impl Render for ManageLayoutsBody {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (rows, has_project) = saved_layout_rows(cx);
+        let (rows, has_project) = saved_layout_rows(self.shell, cx);
         let c = ControlColours::active(cx);
         let i18n = self.i18n.read(cx);
         let list_label = SharedString::from(i18n.get("workspace-saved-layouts").into_owned());
@@ -861,7 +867,7 @@ impl Render for ManageLayoutsBody {
                 if this.renaming || event.keystroke.modifiers.modified() {
                     return;
                 }
-                let len = saved_layout_rows(cx).0.len();
+                let len = saved_layout_rows(this.shell, cx).0.len();
                 if len == 0 {
                     return;
                 }
@@ -1071,13 +1077,13 @@ impl Render for ManageLayoutsBody {
 }
 
 pub(crate) fn open_move_panel(initial_panel: Option<String>, window: &mut Window, cx: &mut App) {
-    if is_locked(cx) {
-        return;
-    }
-    let Some(i18n) = cx.try_global::<Panels>().map(|p| p.i18n.clone()) else {
+    let Some((shell, i18n)) = shell_of(window, cx).zip(i18n(cx)) else {
         return;
     };
-    let body = cx.new(|cx| MovePanelBody::new(i18n, initial_panel.as_deref(), window, cx));
+    if is_locked(shell, cx) {
+        return;
+    }
+    let body = cx.new(|cx| MovePanelBody::new(shell, i18n, initial_panel.as_deref(), window, cx));
     let focus = body.read(cx).panel_focus.clone();
     let spec = DialogSpec::new(MOVE_DIALOG_ID, "workspace-move-panel-84554fd4")
         .body(body)
@@ -1092,6 +1098,7 @@ pub(crate) fn open_move_panel(initial_panel: Option<String>, window: &mut Window
 }
 
 struct MovePanelBody {
+    shell: WindowId,
     i18n: Entity<I18nEntity>,
     panels: Vec<(String, SharedString)>,
     panel_index: usize,
@@ -1104,12 +1111,13 @@ struct MovePanelBody {
 
 impl MovePanelBody {
     fn new(
+        shell: WindowId,
         i18n: Entity<I18nEntity>,
         initial_panel: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let panels = panel_entries(cx);
+        let panels = panel_entries(shell, cx);
         let panel_index = initial_panel
             .and_then(|name| panels.iter().position(|(id, _)| id == name))
             .unwrap_or(0);
@@ -1119,7 +1127,7 @@ impl MovePanelBody {
             .unwrap_or(0);
         let (w, h) = panels
             .get(panel_index)
-            .and_then(|(name, _)| dock(cx).map(|d| panel_size(&d, name, cx)))
+            .and_then(|(name, _)| dock(shell, cx).map(|d| panel_size(&d, name, cx)))
             .unwrap_or((0, 0));
         let name = |key| i18n.read(cx).get(key).into_owned();
         let (width_name, height_name) = (name("workspace-width"), name("workspace-height"));
@@ -1136,6 +1144,7 @@ impl MovePanelBody {
             spin
         });
         Self {
+            shell,
             i18n,
             panels,
             panel_index,
@@ -1160,7 +1169,7 @@ impl MovePanelBody {
     fn refresh_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (w, h) = self
             .selected_panel()
-            .and_then(|name| dock(cx).map(|d| panel_size(&d, name, cx)))
+            .and_then(|name| dock(self.shell, cx).map(|d| panel_size(&d, name, cx)))
             .unwrap_or((0, 0));
         self.width
             .update(cx, |spin, cx| spin.set_value(w, window, cx));
@@ -1177,7 +1186,7 @@ impl MovePanelBody {
         let target = self.selected_target().map(str::to_owned);
         let dialog_win = window.window_handle();
         let body = cx.entity().downgrade();
-        in_main_window(cx, move |dock, main_win, cx| {
+        in_shell_window(self.shell, cx, move |dock, main_win, cx| {
             move_panel_to_placement(dock, &panel, kind, target.as_deref(), main_win, cx);
             cx.defer(move |cx| {
                 let _ = dialog_win.update(cx, |_, win, cx| {
@@ -1197,7 +1206,7 @@ impl MovePanelBody {
         let height = self.height.read(cx).value();
         let dialog_win = window.window_handle();
         let body = cx.entity().downgrade();
-        in_main_window(cx, move |dock, main_win, cx| {
+        in_shell_window(self.shell, cx, move |dock, main_win, cx| {
             resize_panel_to(dock, &panel, width, height, main_win, cx);
             cx.defer(move |cx| {
                 let _ = dialog_win.update(cx, |_, win, cx| {
@@ -1217,7 +1226,7 @@ impl Render for MovePanelBody {
             self.panels.iter().map(|(_, title)| title.clone()).collect();
         let kinds: Vec<SharedString> = PLACEMENT_KIND_KEYS.iter().map(|k| label(k)).collect();
         let needs_target = self.kind_index < 5;
-        let locked = is_locked(cx);
+        let locked = is_locked(self.shell, cx);
         let entity = cx.entity();
 
         let panel_select = entity.clone();

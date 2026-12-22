@@ -3,14 +3,15 @@
 use std::collections::HashMap;
 
 use gpui::{App, AppContext as _, Subscription, TestAppContext};
-use hikari_settings::{Defaults, SettingValue, ids};
+use hikari_settings::{Defaults, SettingValue, WindowId, ids};
 use hikari_settings_ui::{SettingsPanelView, SystemColorScheme, install_settings_live_sync};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogControl, DialogHost, DialogMemoryStore,
     DialogRequest, DialogResult, DialogSpec, DialogValue, HotkeyWindow, I18nEntity, I18nHandle,
     KeyDispatchContext, Keymap, SettingsEntity, SettingsHandle, ShellPreferences, StatusAlignment,
-    StatusBarHandle, StatusBarHost, ToastHandle, ToastHost, ToastLevel, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals, parse_accel, toggle_status_bar_item_visibility,
+    StatusBarHost, ToastHandle, ToastHost, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    install_shell_globals, install_status_bar, parse_accel, status_bar_in,
+    toggle_status_bar_item_visibility,
 };
 use hikari_theme::{IconBridge, PluginIconTheme};
 use serde_json::Value;
@@ -27,7 +28,7 @@ fn setup_live_env(cx: &mut App) -> Subscription {
     cx.set_global(I18nHandle(i18n));
     cx.set_global(WorkspaceHandle(workspace));
     cx.set_global(ToastHandle(toasts));
-    cx.set_global(StatusBarHandle(status_bar));
+    install_status_bar(WindowId(0), status_bar, cx);
     install_settings_live_sync(cx)
 }
 
@@ -332,7 +333,7 @@ fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppC
     let _sub = cx.update(setup_live_env);
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
     let i18n = cx.read(|cx| cx.global::<I18nHandle>().0.clone());
-    let status_bar = cx.read(|cx| cx.global::<StatusBarHandle>().0.clone());
+    let status_bar = cx.read(|cx| status_bar_in(WindowId(0), cx).unwrap());
 
     status_bar.update(cx, |host, cx| {
         host.set_segment("cps", "15 CPS", None, StatusAlignment::Right, cx);
@@ -378,8 +379,7 @@ fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppC
         view.select_page("audio", cx);
     });
     assert_eq!(
-        settings.read_with(cx, |s, _| s
-            .text(ids::WORKSPACE_SETTINGS_PAGE, hikari_settings::WindowId(0))),
+        settings.read_with(cx, |s, _| s.text(ids::WORKSPACE_SETTINGS_PAGE, WindowId(0))),
         "audio"
     );
 

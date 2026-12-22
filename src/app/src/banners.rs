@@ -10,6 +10,7 @@ use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
 use hikari_panel_tabs::DocumentTabBar;
+use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
     InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, inline_bar,
@@ -51,6 +52,9 @@ fn is_query(id: &str) -> bool {
 impl Global for StartupOffer {}
 
 pub fn install(cx: &mut App) {
+    if cx.has_global::<StartupOffer>() {
+        return;
+    }
     let stale = Arc::new(AtomicBool::new(true));
     let flag = Arc::clone(&stale);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
@@ -221,7 +225,7 @@ fn autosave_count(offer: &Value) -> u64 {
     offer["autosave_count"].as_u64().unwrap_or(0)
 }
 
-fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
+fn startup_bar(_: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(offer) = offer(cx) else {
         return Vec::new();
     };

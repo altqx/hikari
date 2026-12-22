@@ -226,7 +226,7 @@ pub use panel::{
     PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
     PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
     apply_layout, layout_statuses, panel_menu_rows, panel_statuses, register_catalog_panels,
-    register_panel, register_panel_menu, request_panel, show_panel,
+    register_panel, register_panel_menu, request_panel, request_panel_in, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -235,6 +235,7 @@ pub use panel_chrome::{
 pub use pending_edits::commit_pending_edits;
 pub use pointer_focus::{
     PanelScope, focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
+    watch_pointer,
 };
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
@@ -271,7 +272,7 @@ pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
+    TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
 };
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
@@ -280,9 +281,9 @@ pub use settings_page::{
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_handle, shell_window_of,
+    active_shell_window, adopt_window, command_window, is_shell_window_open, media_session_in,
+    next_shell_window, note_window_panel, other_shell_windows, panel_in, register_shell_window,
+    shared_session, shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -290,7 +291,8 @@ pub use status_bar::{
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
     StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
     StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
-    format_selection_status, set_status_text, show_status_message, source_aspect,
+    format_selection_status, hide_status_items, install_status_bar, set_status_text,
+    set_status_text_in, show_status_message, source_aspect, status_bar_in,
     toggle_status_bar_item_visibility,
 };
 pub use text_menu::{

@@ -85,10 +85,14 @@ pub fn follows_pointer(cx: &App) -> bool {
     }) && !cx.try_global::<TapTimingOn>().is_some_and(|tap| tap.0)
 }
 
-/// Moves the keys to the panel the pointer enters, in every window of `dock`.
-pub fn install_pointer_focus(dock: &Entity<DockWorkspace>, scope_of: PanelScope, cx: &mut App) {
+/// Sends keys to the shortcuts of the panel under the pointer first; [`watch_pointer`] adds a dock.
+pub fn install_pointer_focus(scope_of: PanelScope, cx: &mut App) {
     install_menu_key_interceptor(cx);
     cx.set_global(PanelScopes(scope_of));
+}
+
+/// Moves the keys to the panel the pointer enters, in every window of `dock`.
+pub fn watch_pointer(dock: &Entity<DockWorkspace>, cx: &mut App) {
     cx.subscribe(dock, |dock, event: &DockWorkspaceEvent, cx| match event {
         DockWorkspaceEvent::PanelHovered {
             panel_name,

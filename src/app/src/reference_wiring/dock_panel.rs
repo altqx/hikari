@@ -181,9 +181,12 @@ pub(super) fn publish_title(cx: &mut App) {
         return;
     };
     let title = dock_title(&file, i18n.read(cx));
-    if let Some(dock) = crate::panels::dock(cx) {
-        dock.update(cx, |dock, cx| {
-            dock.set_panel_title(PANEL_REFERENCE, title, cx)
-        });
+    for window in crate::panels::windows(cx) {
+        if let Some(dock) = crate::panels::dock(window, cx) {
+            let title = title.clone();
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_title(PANEL_REFERENCE, title, cx)
+            });
+        }
     }
 }

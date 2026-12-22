@@ -34,7 +34,7 @@ use hikari_shell::{
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
     WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    keep_shell_keys_reachable, text_tooltip, type_role_size,
+    keep_shell_keys_reachable, shell_window_of, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -533,11 +533,11 @@ impl WindowChrome {
             .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
     }
 
-    fn layout_label(cx: &App) -> (SharedString, bool) {
+    fn layout_label(shell: WindowId, cx: &App) -> (SharedString, bool) {
         let reg = cx.global::<CommandRegistry>();
         let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = current_saved_layout(cx).unwrap_or_else(|| {
-            let preset = current_preset(cx).unwrap_or_default();
+        let label = current_saved_layout(shell, cx).unwrap_or_else(|| {
+            let preset = current_preset(shell, cx).unwrap_or_default();
             let ftl = LAYOUT_PRESETS
                 .iter()
                 .find(|(name, _, _)| *name == preset)
@@ -555,7 +555,8 @@ impl WindowChrome {
     ) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let (label, locked) = Self::layout_label(cx);
+        let shell = shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
+        let (label, locked) = Self::layout_label(shell, cx);
         let open = self
             .context_menu
             .read(cx)

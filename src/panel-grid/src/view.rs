@@ -37,9 +37,10 @@ use hikari_shell::{
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
+    WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
+    document_settings_window, shell_window_of, show_context_menu, shown_lines_changed,
+    status_bar_in, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
@@ -3153,6 +3154,7 @@ pub struct GridPanelView {
     delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     comparison: Option<Arc<[LineComparison]>>,
+    shell_window: WindowId,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -3213,6 +3215,7 @@ impl GridPanelView {
             delayed_frame_marks: None,
             filter_input: None,
             comparison: None,
+            shell_window: WindowId(0),
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -3515,7 +3518,7 @@ impl GridPanelView {
     }
 
     fn publish_selection_counts(&self, cx: &mut Context<Self>) {
-        let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        let Some(status_bar) = status_bar_in(self.shell_window, cx) else {
             return;
         };
         let (selected, hidden) = {
@@ -3924,11 +3927,15 @@ impl PanelRegistration for GridPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let mut meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let entity = cx.new(|cx| GridPanelView::new(i18n, cx));
+        let shell_window = shell_window_of(window.window_handle().window_id(), cx);
+        let entity = cx.new(|cx| GridPanelView {
+            shell_window: shell_window.unwrap_or(WindowId(0)),
+            ..GridPanelView::new(i18n, cx)
+        });
         meta.min_size = entity.read(cx).grid().read(cx).min_body_size();
         DockPanelEntry::new(meta, entity)
     }

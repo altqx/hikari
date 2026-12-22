@@ -21,9 +21,9 @@ use hikari_shell::{
     EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
     InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle,
     ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, SourceGeometry, StatusAlignment, StatusBarHandle, StatusBarHost,
-    StatusBarInputs, WorkspaceEntity, WorkspaceHandle, active_theme, install_shell_globals,
-    status_bar::source_aspect,
+    SharedSessionHandle, SourceGeometry, StatusAlignment, StatusBarHost, StatusBarInputs,
+    WorkspaceEntity, WorkspaceHandle, active_theme, install_shell_globals, install_status_bar,
+    status_bar::source_aspect, status_bar_in,
 };
 
 const HISTORY_ASS: &str = "\
@@ -136,7 +136,7 @@ fn install_workflow_globals(cx: &mut App) {
     let overlay = cx.new(|_| InlineOverlayHost::new());
     cx.set_global(InlineOverlayHandle(overlay));
     let status_bar = cx.new(|_| StatusBarHost::new(i18n));
-    cx.set_global(StatusBarHandle(status_bar));
+    install_status_bar(WindowId(0), status_bar, cx);
 }
 
 struct MountedWorkflow<'a> {
@@ -178,7 +178,7 @@ fn mount_workflow_window<'a>(cx: &'a mut TestAppContext, path: &Path) -> Mounted
     let (root, vcx) = cx.add_window_view(|window, cx| {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let status_bar = cx.global::<StatusBarHandle>().0.clone();
+        let status_bar = status_bar_in(WindowId(0), cx).unwrap();
         let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
         let editor = cx.new(|cx| EditorPanel::new(i18n.clone(), window, cx));
         let history = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));

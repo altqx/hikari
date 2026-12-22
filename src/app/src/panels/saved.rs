@@ -618,6 +618,20 @@ impl SavedLayouts {
         }
     }
 
+    /// Takes over what another window wrote to the files.
+    pub(crate) fn read_again(&mut self, i18n: &I18n) {
+        let mut notices = Vec::new();
+        if let Some(path) = &self.mine_path {
+            self.mine = TierFile::read(path, i18n, &mut notices);
+        }
+        if let Some((path, file)) = &mut self.project {
+            *file = TierFile::read(path, i18n, &mut notices);
+        }
+        for notice in notices {
+            self.notice(notice);
+        }
+    }
+
     fn notice(&mut self, notice: LayoutNotice) {
         if !self.notices.contains(&notice) {
             self.notices.push(notice);

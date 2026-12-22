@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Render,
+    App, Context, Entity, EventEmitter, FontWeight, Global, MouseButton, MouseDownEvent, Render,
     SharedString, Subscription, Task, Window, accesskit, div, prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
@@ -19,7 +19,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
-use crate::seams_adapters::StatusBarHandle;
+use crate::shell_windows::active_shell_window;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -481,10 +481,53 @@ pub struct PluginStatusItem {
 /// Command the status bar's right-click menu runs with `{"key": …}` to hide or show a plugin item.
 pub const STATUS_BAR_TOGGLE_ITEM: &str = "STATUS_BAR_TOGGLE_ITEM";
 
-/// Shows `text` in the main window's status message field until another message replaces it;
-/// empty text clears it. Returns `false` before the status bar exists.
+#[derive(Default)]
+struct StatusBars {
+    bars: BTreeMap<SettingsWindowId, Entity<StatusBarHost>>,
+    hidden_items: BTreeSet<String>,
+}
+
+impl Global for StatusBars {}
+
+/// Makes `bar` the status bar of the shell window `window`.
+pub fn install_status_bar(window: SettingsWindowId, bar: Entity<StatusBarHost>, cx: &mut App) {
+    let bars = cx.default_global::<StatusBars>();
+    bars.bars.insert(window, bar.clone());
+    let hidden = bars.hidden_items.clone();
+    bar.update(cx, |bar, cx| bar.set_hidden_items(hidden, cx));
+}
+
+pub fn status_bar_in(window: SettingsWindowId, cx: &App) -> Option<Entity<StatusBarHost>> {
+    cx.try_global::<StatusBars>()?.bars.get(&window).cloned()
+}
+
+pub(crate) fn forget_status_bar(window: SettingsWindowId, cx: &mut App) {
+    cx.default_global::<StatusBars>().bars.remove(&window);
+}
+
+/// Hides the fields `hidden` in the status bar of every window, also in those opened later.
+pub fn hide_status_items(hidden: BTreeSet<String>, cx: &mut App) {
+    let bars = cx.default_global::<StatusBars>();
+    bars.hidden_items.clone_from(&hidden);
+    let bars: Vec<_> = bars.bars.values().cloned().collect();
+    for bar in bars {
+        bar.update(cx, |bar, cx| bar.set_hidden_items(hidden.clone(), cx));
+    }
+}
+
+/// Shows `text` in the active window's status message field until another message replaces it;
+/// empty text clears it. Returns `false` when that window has no status bar.
 pub fn set_status_text(text: impl Into<SharedString>, cx: &mut App) -> bool {
-    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+    set_status_text_in(active_shell_window(cx), text, cx)
+}
+
+/// [`set_status_text`] in `window`.
+pub fn set_status_text_in(
+    window: SettingsWindowId,
+    text: impl Into<SharedString>,
+    cx: &mut App,
+) -> bool {
+    let Some(bar) = status_bar_in(window, cx) else {
         return false;
     };
     let text = text.into();
@@ -492,14 +535,14 @@ pub fn set_status_text(text: impl Into<SharedString>, cx: &mut App) -> bool {
     true
 }
 
-/// Shows `text` in the main window's status message field for `duration`, unless a later
-/// message replaces it first. Returns `false` before the status bar exists.
+/// Shows `text` in the active window's status message field for `duration`, unless a later
+/// message replaces it first. Returns `false` when that window has no status bar.
 pub fn show_status_message(
     text: impl Into<SharedString>,
     duration: Duration,
     cx: &mut App,
 ) -> bool {
-    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+    let Some(bar) = status_bar_in(active_shell_window(cx), cx) else {
         return false;
     };
     let text = text.into();

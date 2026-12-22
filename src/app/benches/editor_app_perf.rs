@@ -120,7 +120,7 @@ fn bench_app_editor_keystroke_50k() -> BenchmarkResult {
             let i18n = cx.global::<I18nHandle>().0.clone();
             let catalog = PanelCatalog::new();
             cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
-                store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
+                store.bind_to_dock_registry(&i18n, cx);
             });
             let grid_entry = cx
                 .global::<PanelRegistrationStore>()

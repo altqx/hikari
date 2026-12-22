@@ -9,9 +9,10 @@ use hikari_dock::{
 use hikari_document::DocumentId;
 use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
-    NoticeSeverity, WorkspaceHandle,
+    NoticeSeverity, WorkspaceHandle, active_shell_window,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
@@ -21,7 +22,7 @@ use hikari_tools_ui::{
 };
 use serde_json::json;
 
-use crate::panels::{close_panel, in_main_window, show_panel};
+use crate::panels::{close_panel, in_shell_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
@@ -85,7 +86,7 @@ impl OriginalSync {
         let on = translation_mode_on(cx);
         if on != self.on {
             self.on = on;
-            arrangement_swapped(cx);
+            arrangement_swapped(active_shell_window(cx), cx);
         }
     }
 }
@@ -132,8 +133,15 @@ fn add_original_above_editor(
     });
 }
 
-fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
-    let on = translation_mode_on(cx);
+fn translation_mode_on_in(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_session_in(window))
+        .is_some_and(|session| {
+            hikari_tools::translation_mode::translation_mode_on(session.read(cx).document())
+        })
+}
+
+fn place_original(dock: &Entity<DockWorkspace>, on: bool, window: &mut Window, cx: &mut App) {
     let shown = dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
     if on && !shown {
         let Ok(original) = dock.update(cx, |dock, cx| {
@@ -158,8 +166,11 @@ fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut Ap
 }
 
 /// Puts the Original panel back, or takes it away, after another arrangement replaced the panels.
-pub(crate) fn arrangement_swapped(cx: &mut App) {
-    in_main_window(cx, place_original);
+pub(crate) fn arrangement_swapped(shell: WindowId, cx: &mut App) {
+    let on = translation_mode_on_in(shell, cx);
+    in_shell_window(shell, cx, move |dock, window, cx| {
+        place_original(dock, on, window, cx)
+    });
 }
 
 /// While `dock` shows its Original panel, its Line editor's original field sits in that panel.
@@ -260,7 +271,7 @@ pub fn register_assistant_commands(cx: &mut App) {
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, _window, cx| {
-            in_main_window(cx, |dock, window, cx| {
+            in_shell_window(active_shell_window(cx), cx, |dock, window, cx| {
                 show_panel(dock, TIMING_POSTPROCESSOR_PANEL_NAME, window, cx);
                 open_timing_assistant(window, cx);
             });

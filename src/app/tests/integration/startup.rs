@@ -14,8 +14,8 @@ use hikari_shell::{
     CommandRegistry, EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle,
     InlineOverlayHandle, InlineOverlayHost, Keymap, MediaSessionEntity, MediaSessionHandle,
     MenuBarHost, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
-    SettingsHandle, SharedSessionEntity, SharedSessionHandle, StatusBarHandle, StatusBarHost,
-    WorkspaceEntity, WorkspaceHandle, default_menu_bar, install_shell_globals,
+    SettingsHandle, SharedSessionEntity, SharedSessionHandle, StatusBarHost, WorkspaceEntity,
+    WorkspaceHandle, default_menu_bar, install_shell_globals, install_status_bar, status_bar_in,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks};
 
@@ -71,7 +71,7 @@ fn install_startup_globals(cx: &mut App) {
     let overlay = cx.new(|_| InlineOverlayHost::new());
     cx.set_global(InlineOverlayHandle(overlay));
     let status_bar = cx.new(|_| StatusBarHost::new(i18n));
-    cx.set_global(StatusBarHandle(status_bar));
+    install_status_bar(WindowId(0), status_bar, cx);
 }
 
 #[gpui::test]
@@ -101,7 +101,7 @@ fn hikari_app_startup(cx: &mut TestAppContext) {
 
     let (root, vcx) = cx.add_window_view(|window, cx| {
         let i18n = cx.global::<I18nHandle>().0.clone();
-        let status_bar = cx.global::<StatusBarHandle>().0.clone();
+        let status_bar = status_bar_in(WindowId(0), cx).unwrap();
         let menu_bar =
             cx.new(|_| MenuBarHost::new(default_menu_bar(), i18n.clone(), Keymap::with_defaults()));
         let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));

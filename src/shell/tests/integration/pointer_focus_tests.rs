@@ -14,7 +14,7 @@ use hikari_settings::{SettingValue, ids};
 use hikari_shell::{
     CommandRegistry, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, HotkeyWindow, SettingsEntity,
     SettingsHandle, TEXT_INPUT_KEY_CONTEXT, controls::focus_as_tab, install_pointer_focus,
-    install_shell_globals, note_used_text_field,
+    install_shell_globals, note_used_text_field, watch_pointer,
 };
 
 fn scope_of(panel: &str) -> Option<HotkeyWindow> {
@@ -112,7 +112,8 @@ fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTe
     vcx.simulate_resize(size(px(1200.0), px(800.0)));
     vcx.update(|window, cx| {
         window.activate_window();
-        install_pointer_focus(&dock, scope_of, cx);
+        install_pointer_focus(scope_of, cx);
+        watch_pointer(&dock, cx);
     });
     vcx.run_until_parked();
     (dock, vcx)

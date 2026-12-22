@@ -2,14 +2,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Entity, Global, Pixels, Point, Task, Window, point, px};
+use gpui::{App, Entity, Pixels, Point, Task, Window, point, px};
 use hikari_dock::{DEFAULT_MAX_PANELS, DockWorkspace, RestoreOutcome, WorkspaceEnvelope};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::write_file_atomically;
+use hikari_settings::{WindowId, write_file_atomically};
 use hikari_shell::{
-    LogSeverity, ProjectsHandle, SettingsHandle, WindowDocumentChanged, WorkspaceChanged,
-    WorkspaceHandle, document_settings_window, log_line,
+    LogSeverity, SettingsHandle, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
+    document_settings_window, log_line,
 };
 use hikari_tools::translation_mode::translation_mode_on;
 use hikari_workspace::{layout_in_file_enabled_for_window, saved_file_layout_for_window};
@@ -20,96 +20,89 @@ use super::saved::{
     Arrangement, LayoutNotice, MAX_LAYOUT_BYTES, QT_LAYOUT_SCHEMA, parse_arrangement, with_arg,
 };
 use super::{
-    LAYOUT_FILE, Panels, add_panel_notice, arrangement_name, in_main_window, in_node_effects,
-    install_arrangement, schedule_save, shown_envelope,
+    LAYOUT_FILE, ShellPanels, add_panel_notice, arrangement_name, folder, i18n, in_node_effects,
+    in_shell_window, install_arrangement, panels, panels_mut, schedule_save, shown_envelope,
+    windows,
 };
 
 const UNUSABLE_SUFFIX: &str = ".tab.unrestored";
 
-/// Each document tab's panel arrangement, except the shown tab's, which is the live one.
+/// Each document tab's panel arrangement, except the shown tabs', which are the live ones.
 #[derive(Default)]
-struct TabLayouts {
-    showing: Option<DocumentId>,
+pub(super) struct TabStore {
     stored: HashMap<DocumentId, Value>,
     not_kept: HashMap<DocumentId, Value>,
+}
+
+/// The tab one window shows and the arrangement on its way into that window.
+#[derive(Default)]
+pub(super) struct WindowTabs {
+    showing: Option<DocumentId>,
     installing: Option<Value>,
     waiting: Option<Value>,
     main_origin: Point<Pixels>,
 }
 
-impl Global for TabLayouts {}
+fn store(cx: &mut App) -> &mut TabStore {
+    &mut cx.global_mut::<ShellPanels>().tabs
+}
 
-impl TabLayouts {
-    fn knows(&self, id: DocumentId) -> bool {
-        self.showing == Some(id) || self.stored.contains_key(&id)
-    }
+fn window_tabs(window: WindowId, cx: &mut App) -> Option<&mut WindowTabs> {
+    panels_mut(window, cx).map(|panels| &mut panels.tabs)
+}
 
-    fn is_current(&self, open: &[DocumentId], shown: Option<DocumentId>) -> bool {
-        open.iter().all(|&id| self.knows(id))
-            && self.stored.keys().all(|id| open.contains(id))
-            && (shown.is_none() || shown == self.showing)
-    }
+fn window_showing(document: DocumentId, cx: &App) -> Option<WindowId> {
+    let shell = cx.try_global::<ShellPanels>()?;
+    let mut windows = shell.windows.iter();
+    windows
+        .find(|(_, panels)| panels.tabs.showing == Some(document))
+        .map(|(window, _)| *window)
+}
 
-    /// Takes over the open tabs and the one now shown, and returns the arrangement to show for it.
-    fn follow(
-        &mut self,
-        open: &[DocumentId],
-        shown: Option<DocumentId>,
-        live: &Value,
-        translates: impl Fn(DocumentId) -> bool,
-    ) -> Option<Value> {
-        self.stored.retain(|id, _| open.contains(id));
-        self.not_kept.retain(|id, _| open.contains(id));
-        for &id in open {
-            if !self.knows(id) {
-                let start = if translates(id) {
-                    preset_only(PRESET_TRANSLATION)
-                } else {
-                    live.clone()
-                };
-                self.stored.insert(id, start);
-            }
-        }
-        let shown = shown.filter(|&id| self.showing != Some(id))?;
-        if let Some(left) = self.showing.replace(shown)
-            && open.contains(&left)
-        {
-            self.stored.insert(left, live.clone());
-        }
-        self.stored.remove(&shown)
-    }
+fn knows(document: DocumentId, cx: &App) -> bool {
+    cx.global::<ShellPanels>()
+        .tabs
+        .stored
+        .contains_key(&document)
+        || window_showing(document, cx).is_some()
 }
 
 fn preset_only(preset: &str) -> Value {
     json!({ "schema": QT_LAYOUT_SCHEMA, "preset": preset })
 }
 
-/// Starts to keep a layout per tab. `restoring` is the arrangement the window is still loading.
-pub(super) fn install(
+/// Starts to keep a layout per tab in `window`. `restoring` is the arrangement it is still loading.
+pub(super) fn open(
+    shell: WindowId,
     dock: &Entity<DockWorkspace>,
     restoring: Option<(Value, Task<()>)>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let (installing, restored) = restoring.unzip();
-    cx.set_global(TabLayouts {
-        installing,
-        main_origin: window.bounds().origin,
-        ..TabLayouts::default()
-    });
+    if let Some(tabs) = window_tabs(shell, cx) {
+        tabs.installing = installing;
+        tabs.main_origin = window.bounds().origin;
+    }
     dock.update(cx, |_, cx| {
-        cx.observe_window_bounds(window, |_, window, cx| {
-            cx.global_mut::<TabLayouts>().main_origin = window.bounds().origin;
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            if let Some(tabs) = window_tabs(shell, cx) {
+                tabs.main_origin = window.bounds().origin;
+            }
         })
         .detach();
     });
     if let Some(restored) = restored {
         cx.spawn(async move |cx| {
             restored.await;
-            cx.update(installed);
+            cx.update(|cx| installed(shell, cx));
         })
         .detach();
     }
+    cx.defer(follow);
+}
+
+pub(super) fn follow_workspace(cx: &mut App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -117,139 +110,211 @@ pub(super) fn install(
         .detach();
     cx.subscribe(&workspace, |_, _: &WindowDocumentChanged, cx| follow(cx))
         .detach();
-    cx.defer(follow);
+    cx.observe(&workspace, |_, cx| follow(cx)).detach();
 }
 
 fn follow(cx: &mut App) {
-    let (open, shown) = {
-        let shell = cx.global::<Panels>().window.window_id();
-        let window = cx
-            .try_global::<ProjectsHandle>()
-            .map_or(hikari_settings::WindowId(0), |projects| {
-                projects.0.read(cx).settings_window(shell)
-            });
-        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
-        (
-            workspace.documents_in(window).collect::<Vec<_>>(),
-            workspace.active_in(window),
-        )
-    };
-    let tabs = cx.global::<TabLayouts>();
-    if tabs.is_current(&open, shown) {
+    if !cx.has_global::<WorkspaceHandle>() {
         return;
     }
-    let new: Vec<DocumentId> = open.iter().copied().filter(|&id| !tabs.knows(id)).collect();
-    let translating: Vec<DocumentId> = {
+    leave_tabs(cx);
+    let mut new = Vec::new();
+    for window in windows(cx) {
+        new.extend(add_new_tabs(window, cx));
+        show_current_tab(window, cx);
+    }
+    for document in new {
+        take_from_file(document, cx);
+    }
+}
+
+/// Puts the live arrangement of each tab that is no longer shown in the store.
+fn leave_tabs(cx: &mut App) {
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    for window in windows(cx) {
+        let Some(document) = panels(window, cx).and_then(|panels| panels.tabs.showing) else {
+            continue;
+        };
+        let (owner, shown) = {
+            let workspace = workspace.read(cx);
+            (workspace.window_of(document), workspace.active_in(window))
+        };
+        let moved = owner.is_some_and(|owner| owner != window);
+        if shown == Some(document) || (shown.is_none() && !moved) {
+            continue;
+        }
+        let Some(live) = live_arrangement(window, cx) else {
+            continue;
+        };
+        if owner.is_some() {
+            store(cx).stored.insert(document, live);
+        }
+        if let Some(tabs) = window_tabs(window, cx) {
+            tabs.showing = None;
+            tabs.waiting = tabs.waiting.take().filter(|_| !moved);
+        }
+    }
+    let workspace = workspace.read(cx);
+    let closed: Vec<DocumentId> = {
+        let tabs = &cx.global::<ShellPanels>().tabs;
+        let kept = tabs.stored.keys().chain(tabs.not_kept.keys());
+        kept.copied()
+            .filter(|&id| workspace.window_of(id).is_none())
+            .collect()
+    };
+    for document in closed {
+        store(cx).stored.remove(&document);
+        store(cx).not_kept.remove(&document);
+    }
+}
+
+fn add_new_tabs(window: WindowId, cx: &mut App) -> Vec<DocumentId> {
+    let new: Vec<(DocumentId, bool)> = {
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
-        new.iter()
-            .copied()
-            .filter(|&id| {
-                workspace
-                    .session(id, cx)
-                    .is_some_and(|session| translation_mode_on(session.document()))
+        let open = workspace.documents_in(window);
+        open.filter(|&id| !knows(id, cx))
+            .map(|id| {
+                let session = workspace.session(id, cx);
+                (
+                    id,
+                    session.is_some_and(|s| translation_mode_on(s.document())),
+                )
             })
             .collect()
     };
-    let Some(live) = live_arrangement(cx) else {
+    if new.is_empty() {
+        return Vec::new();
+    }
+    let Some(live) = live_arrangement(window, cx) else {
+        return Vec::new();
+    };
+    for &(id, translates) in &new {
+        let start = if translates {
+            preset_only(PRESET_TRANSLATION)
+        } else {
+            live.clone()
+        };
+        store(cx).stored.insert(id, start);
+    }
+    new.into_iter().map(|(id, _)| id).collect()
+}
+
+fn show_current_tab(window: WindowId, cx: &mut App) {
+    let shown = cx.global::<WorkspaceHandle>().0.read(cx).active_in(window);
+    let showing = panels(window, cx).and_then(|panels| panels.tabs.showing);
+    let Some(shown) = shown.filter(|&id| showing != Some(id)) else {
         return;
     };
-    let next = cx
-        .global_mut::<TabLayouts>()
-        .follow(&open, shown, &live, |id| translating.contains(&id));
-    if let Some(next) = next
-        && (next != live || in_node_effects(cx))
-    {
-        show(next, cx);
+    let Some(next) = store(cx).stored.remove(&shown) else {
+        return;
+    };
+    let live = live_arrangement(window, cx);
+    if let Some(tabs) = window_tabs(window, cx) {
+        tabs.showing = Some(shown);
     }
-    for id in new {
-        take_from_file(id, cx);
+    if live.as_ref() != Some(&next) || in_node_effects(window, cx) {
+        show(window, next, cx);
     }
 }
 
-fn live_arrangement(cx: &mut App) -> Option<Value> {
-    let tabs = cx.global::<TabLayouts>();
+fn live_arrangement(window: WindowId, cx: &mut App) -> Option<Value> {
+    let tabs = &panels(window, cx)?.tabs;
     if let Some(value) = tabs.waiting.as_ref().or(tabs.installing.as_ref()) {
         return Some(value.clone());
     }
-    serde_json::to_value(shown_envelope(cx)?).ok()
+    serde_json::to_value(shown_envelope(window, cx)?).ok()
 }
 
-fn show(value: Value, cx: &mut App) {
-    let tabs = cx.global_mut::<TabLayouts>();
+fn show(window: WindowId, value: Value, cx: &mut App) {
+    let Some(tabs) = window_tabs(window, cx) else {
+        return;
+    };
     tabs.waiting = Some(value);
     if tabs.installing.is_none() {
-        in_main_window(cx, install_waiting);
+        install_waiting(window, cx);
     }
 }
 
-fn install_waiting(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
-    let tabs = cx.global_mut::<TabLayouts>();
-    let Some(document) = tabs.showing.filter(|_| tabs.installing.is_none()) else {
-        return;
-    };
-    let Some(value) = tabs.waiting.take() else {
-        return;
-    };
-    let arrangement = match usable(&value) {
-        Ok(arrangement) => arrangement,
-        Err(problem) => {
-            refuse(document, &value, problem, None, cx);
+fn install_waiting(shell: WindowId, cx: &mut App) {
+    in_shell_window(shell, cx, move |dock, window, cx| {
+        let Some(tabs) = window_tabs(shell, cx) else {
             return;
-        }
-    };
-    tabs_installing(Some(value.clone()), cx);
-    let panels = cx.global_mut::<Panels>();
-    panels.saved_layout =
-        arrangement_name(&value).and_then(|name| panels.saved.named(&name).map(str::to_owned));
-    let focused = dock.read(cx).focused_panel(window, cx);
-    let restored = install_arrangement(arrangement, window, cx);
-    if focused.is_some_and(|panel| !dock.read(cx).is_panel_shown(&panel, cx)) {
-        dock.update(cx, |dock, cx| dock.focus_main_panel(window, cx));
-    }
-    cx.spawn(async move |cx| {
-        let restored = restored.await;
-        cx.update(|cx| {
-            if !restored {
-                let problem = "workspace-the-docking-engine-could-not";
-                refuse(document, &value, problem, None, cx);
+        };
+        let Some(document) = tabs.showing.filter(|_| tabs.installing.is_none()) else {
+            return;
+        };
+        let Some(value) = tabs.waiting.take() else {
+            return;
+        };
+        let arrangement = match usable(&value) {
+            Ok(arrangement) => arrangement,
+            Err(problem) => {
+                refuse(shell, document, &value, problem, None, cx);
+                return;
             }
-            installed(cx);
-            schedule_save(cx);
-        });
-    })
-    .detach();
+        };
+        tabs_installing(shell, Some(value.clone()), cx);
+        if let Some(panels) = panels_mut(shell, cx) {
+            panels.saved_layout = arrangement_name(&value);
+            panels.keep_known_layout();
+        }
+        let focused = dock.read(cx).focused_panel(window, cx);
+        let restored = install_arrangement(arrangement, window, cx);
+        if focused.is_some_and(|panel| !dock.read(cx).is_panel_shown(&panel, cx)) {
+            dock.update(cx, |dock, cx| dock.focus_main_panel(window, cx));
+        }
+        cx.spawn(async move |cx| {
+            let restored = restored.await;
+            cx.update(|cx| {
+                if !restored {
+                    let problem = "workspace-the-docking-engine-could-not";
+                    refuse(shell, document, &value, problem, None, cx);
+                }
+                installed(shell, cx);
+                schedule_save(shell, cx);
+            });
+        })
+        .detach();
+    });
 }
 
-fn tabs_installing(value: Option<Value>, cx: &mut App) {
-    cx.global_mut::<TabLayouts>().installing = value;
-}
-
-fn installed(cx: &mut App) {
-    tabs_installing(None, cx);
-    if cx.global::<TabLayouts>().waiting.is_some() {
-        in_main_window(cx, install_waiting);
+fn tabs_installing(window: WindowId, value: Option<Value>, cx: &mut App) {
+    if let Some(tabs) = window_tabs(window, cx) {
+        tabs.installing = value;
     }
+}
+
+fn installed(window: WindowId, cx: &mut App) {
+    tabs_installing(window, None, cx);
+    install_waiting(window, cx);
 }
 
 fn give(document: DocumentId, value: Value, cx: &mut App) {
-    let tabs = cx.global_mut::<TabLayouts>();
-    if tabs.showing == Some(document) {
-        show(value, cx);
-    } else {
-        tabs.stored.insert(document, value);
+    match window_showing(document, cx) {
+        Some(window) => show(window, value, cx),
+        None => {
+            store(cx).stored.insert(document, value);
+        }
     }
+}
+
+fn window_of(document: DocumentId, cx: &App) -> Option<WindowId> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .window_of(document)
 }
 
 /// The panel arrangement of `document`'s tab, for the session and for tabs that change window.
 pub(crate) fn tab_layout(document: DocumentId, cx: &mut App) -> Option<Value> {
-    let tabs = cx.try_global::<TabLayouts>()?;
+    let tabs = &cx.try_global::<ShellPanels>()?.tabs;
     if let Some(value) = tabs.not_kept.get(&document) {
         return Some(value.clone());
     }
-    if tabs.showing == Some(document) {
-        return live_arrangement(cx);
+    match window_showing(document, cx) {
+        Some(window) => live_arrangement(window, cx),
+        None => tabs.stored.get(&document).cloned(),
     }
-    tabs.stored.get(&document).cloned()
 }
 
 /// Gives `document`'s tab the arrangement `value`, as [`tab_layout`] or qt-final wrote it. One
@@ -260,13 +325,13 @@ pub(crate) fn set_tab_layout(
     title: Option<&str>,
     cx: &mut App,
 ) {
-    if !cx.has_global::<TabLayouts>() {
+    let Some(window) = window_of(document, cx).filter(|_| cx.has_global::<ShellPanels>()) else {
         return;
-    }
-    cx.global_mut::<TabLayouts>().not_kept.remove(&document);
+    };
+    store(cx).not_kept.remove(&document);
     match usable(value) {
         Ok(_) => give(document, value.clone(), cx),
-        Err(problem) => refuse(document, value, problem, title, cx),
+        Err(problem) => refuse(window, document, value, problem, title, cx),
     }
 }
 
@@ -282,6 +347,7 @@ fn usable(value: &Value) -> Result<Arrangement, &'static str> {
 }
 
 fn refuse(
+    window: WindowId,
     document: DocumentId,
     value: &Value,
     problem: &'static str,
@@ -290,12 +356,11 @@ fn refuse(
 ) {
     let kept = keep(value.to_string().as_bytes(), cx);
     if kept.is_none() {
-        cx.global_mut::<TabLayouts>()
-            .not_kept
-            .insert(document, value.clone());
+        store(cx).not_kept.insert(document, value.clone());
     }
     let title = title.map(str::to_owned);
     add_panel_notice(
+        window,
         LayoutNotice::TabNotRestored {
             title,
             problem,
@@ -307,7 +372,7 @@ fn refuse(
 }
 
 fn keep(unusable: &[u8], cx: &App) -> Option<PathBuf> {
-    keep_in(cx.global::<Panels>().folder.as_deref()?, unusable)
+    keep_in(&folder(cx)?, unusable)
 }
 
 fn keep_in(folder: &Path, unusable: &[u8]) -> Option<PathBuf> {
@@ -335,8 +400,12 @@ pub(crate) fn layout_for_file(document: DocumentId, cx: &mut App) -> Option<Vec<
     if !layout_in_file_enabled_for_window(settings.hub(), window) {
         return None;
     }
-    let origin = cx.try_global::<TabLayouts>()?.main_origin;
+    let origin = main_origin(document, cx)?;
     tab_layout(document, cx).map(|value| to_file(&value, origin))
+}
+
+fn main_origin(document: DocumentId, cx: &App) -> Option<Point<Pixels>> {
+    Some(panels(window_of(document, cx)?, cx)?.tabs.main_origin)
 }
 
 fn take_from_file(document: DocumentId, cx: &mut App) {
@@ -348,8 +417,9 @@ fn take_from_file(document: DocumentId, cx: &mut App) {
     }) else {
         return;
     };
-    let origin = cx.global::<TabLayouts>().main_origin;
-    let i18n = cx.global::<Panels>().i18n.clone();
+    let Some((origin, i18n)) = main_origin(document, cx).zip(i18n(cx)) else {
+        return;
+    };
     match from_file(&text, origin, i18n.read(cx).runtime()) {
         Ok(value) => set_tab_layout(document, &value, None, cx),
         Err(problem) => {
