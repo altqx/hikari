@@ -16,6 +16,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::load_subtitle;
+use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
     AutosaveRequest, AutosaveResult, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore,
     SubtitleDocument, start_background_autosave,
@@ -29,8 +30,9 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
     SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
+    show_status_message,
 };
-use hikari_subtitle::LineFields as _;
+use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
 use hikari_theme::UiFont;
 use hikari_workspace::list_legacy_autosaves;
@@ -45,6 +47,7 @@ use super::local_time::{local, short_date, short_time};
 const DIALOG: &str = "autosaves";
 const PRUNE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const TICK: Duration = Duration::from_secs(1);
+const STATUS_TIME: Duration = Duration::from_secs(5);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Qt's `m_recovery` / `m_earlierSaves` pair plus the per-document autosave timers.
@@ -182,18 +185,6 @@ fn key(session: &str, id: DocumentId) -> String {
     format!("{session}-{}", id.0)
 }
 
-fn document_title(id: DocumentId, cx: &App) -> String {
-    cx.try_global::<WorkspaceHandle>()
-        .and_then(|h| {
-            let ws = h.0.read(cx);
-            match ws.destination(id) {
-                Some(path) => Some(path.file_name()?.to_string_lossy().into_owned()),
-                None => ws.title(id).map(str::to_owned),
-            }
-        })
-        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
-}
-
 /// Qt's `scheduleAutosave`: a dirty document is written once `autosave.intervalSeconds` after
 /// its first unsaved change, then again after the next change.
 fn tick(cx: &mut App) {
@@ -239,7 +230,7 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let title = document_title(id, cx);
+    let title = super::saving::tab_title(id, cx);
     let state = cx.global::<Autosave>();
     if !state.store.enabled() {
         return;
@@ -252,7 +243,7 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
         .destination(id)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let Some(request) = AutosaveRequest::capture(
+    let Some(mut request) = AutosaveRequest::capture(
         session,
         key(&state.session, id),
         title,
@@ -262,6 +253,8 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     ) else {
         return;
     };
+    let destination = workspace.destination(id).unwrap_or(Path::new(""));
+    request.project_garbage = workspace.project_garbage_to_save(id, destination, cx);
     let version = request.version;
     let (pool, store) = (Arc::clone(&state.pool), Arc::clone(&state.store));
     let state = cx.global_mut::<Autosave>();
@@ -269,6 +262,7 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     let write = start_background_autosave(&pool, store, request, None);
     state.writing.insert(id, write);
     state.written.insert(id, version);
+    show_status_message(tr(cx, "session-autosave"), STATUS_TIME, cx);
 }
 
 /// The file as it was before a save replaced it, when `autosave.savedCopies` keeps any.
@@ -381,7 +375,12 @@ fn open_recovered(content: &RecoveryContent, title: String, cx: &mut App) -> boo
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    let document = SubtitleDocument::new(loaded.document);
+    let mut document = SubtitleDocument::new(loaded.document);
+    if let Some((numerator, denominator)) = content.frame_rate
+        && let Ok(rate) = FrameRate::make(numerator, denominator, Provenance::Exact)
+    {
+        document.set_frame_rate(Some(rate));
+    }
     let draft = content.draft_row.and_then(|row| {
         let line = document.lines().nth(row)?.id();
         Some((line, content.draft.clone()?))
@@ -391,13 +390,14 @@ fn open_recovered(content: &RecoveryContent, title: String, cx: &mut App) -> boo
         ws.set_title(id, title, cx);
         id
     });
-    if let Some((line, change)) = draft
-        && let Some(entity) = ws.read(cx).session_entity(id)
-    {
+    if let Some(entity) = ws.read(cx).session_entity(id) {
         entity.update(cx, |entity, cx| {
             entity.update_session(cx, |session| {
-                session.navigate_to(line);
-                session.edit_draft(line, &change);
+                select_saved_active_line(session);
+                if let Some((line, change)) = draft {
+                    session.navigate_to(line);
+                    session.edit_draft(line, &change);
+                }
             })
         });
     }
@@ -1187,7 +1187,7 @@ impl DialogContent for AutosavesWindow {
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             .children(self.delete_older_popover(cx));
         vec![older.into_any_element()]

@@ -10,7 +10,7 @@ use crate::state::{
 use hikari_ass::{Loaded, load_ass};
 use hikari_subtitle::{
     Document, DocumentParts, DocumentTime, History, Jump, Line, LineId, LinesTouched,
-    STEP_CAPACITY, SharedLine,
+    STEP_CAPACITY, SharedLine, same_line,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -186,6 +186,16 @@ impl DocumentSession {
         session
     }
 
+    /// A read-only session holding this document, revision and selection, without the history.
+    pub fn read_only_copy(&self) -> Self {
+        let mut copy = Self::new(self.document().clone(), self.protected);
+        copy.revision = self.revision;
+        copy.version = self.version;
+        copy.read_only = true;
+        copy.set_selection(self.selection().clone());
+        copy
+    }
+
     pub fn with_history_budget(mut self, bytes: usize) -> Self {
         self.history = self.history.with_budget(bytes);
         self
@@ -302,6 +312,19 @@ impl DocumentSession {
                 generation,
             });
         }
+        true
+    }
+
+    /// Selects `selection`, writing the pending edit of the line that is left. False, with nothing
+    /// changed, when that edit is invalid and stays pending.
+    pub fn move_selection(&mut self, selection: Selection) -> bool {
+        if let Some(line) = selection.active
+            && self.selection().active != Some(line)
+            && !self.navigate_to(line)
+        {
+            return false;
+        }
+        self.set_selection(selection);
         true
     }
 
@@ -613,7 +636,47 @@ impl DocumentSession {
         true
     }
 
+    /// Runs `command` and marks every line it adds or edits as changed.
     pub fn run<F>(&mut self, command: Command<F>) -> Result<(), CommandRefusal>
+    where
+        F: FnOnce(&mut SubtitleDocument) -> bool,
+    {
+        self.run_command(command, true)
+    }
+
+    /// Runs `command`; its lines have the change versions the command gives them.
+    pub fn run_keeping_marks<F>(&mut self, command: Command<F>) -> Result<(), CommandRefusal>
+    where
+        F: FnOnce(&mut SubtitleDocument) -> bool,
+    {
+        self.run_command(command, false)
+    }
+
+    fn mark_changed_lines(&mut self, working: &mut SubtitleDocument) {
+        let before = self.document();
+        let unmarked: Vec<SharedLine> = working
+            .touched()
+            .iter()
+            .filter_map(|&id| {
+                let now = working.line(id)?;
+                let missing = before.line(id).is_none_or(|old| {
+                    old.change_version == now.change_version && !same_line(old, now)
+                });
+                missing.then(|| now.clone())
+            })
+            .collect();
+        if unmarked.is_empty() {
+            return;
+        }
+        let version = self.take_change_version();
+        for mut line in unmarked {
+            line.make_mut().change_version = version;
+            line.refresh_meta();
+            working.restore_line(line);
+        }
+    }
+
+    fn run_command<F>(&mut self, command: Command<F>, mark: bool) -> Result<(), CommandRefusal>
     where
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
@@ -652,6 +715,9 @@ impl DocumentSession {
                 self.group_break_count += 1;
                 return Err(CommandRefusal::GroupBreak);
             }
+        }
+        if mark {
+            self.mark_changed_lines(&mut working);
         }
         let was_dirty = self.is_dirty();
         self.push_state(working, command.name, None, was_dirty);

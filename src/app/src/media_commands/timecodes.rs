@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global, SharedString, Window};
+use gpui::{App, SharedString, Window};
 use hikari_audio_panel::active_audio_panel;
-use hikari_document::atomic_write;
+use hikari_document::{DocumentId, atomic_write};
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{VideoFrameSource, active_video_panel};
 use hikari_seams::Timecodes as SeamsTimecodes;
@@ -24,34 +24,27 @@ use super::{
     current_video_path, first_recent, folder_of, live_video, pick_file_from, pick_save_file,
     post_error_notice, post_notice, settings_list, translate, translate_args,
 };
-use crate::project_garbage::{MediaFile, media_dropped};
+use crate::media_tabs::{document_for_media, media_path, shown_media, update_shown_media};
+use crate::tab_media::{MediaFile, TabMedia, tab_media, update_tab_media};
 
 const OPEN_TITLE_FTL: &str = "video-open-timecodes-file";
 const SAVE_TITLE_FTL: &str = "video-save-timecodes-file";
 
-#[derive(Default)]
-struct TimecodesFile {
-    path: Option<PathBuf>,
-    times: Option<AegisubFrameTimes>,
-}
-
-impl Global for TimecodesFile {}
-
-pub(super) fn init_timecodes_global(cx: &mut App) {
-    cx.set_global(TimecodesFile::default());
-}
-
-pub fn timecodes_file(cx: &App) -> Option<PathBuf> {
-    cx.try_global::<TimecodesFile>()?.path.clone()
+fn timecodes_file(cx: &App) -> Option<PathBuf> {
+    let file = &shown_media(cx)?.timecodes;
+    (!file.is_empty()).then(|| PathBuf::from(file))
 }
 
 pub(super) fn has_timecodes_file(cx: &App) -> bool {
-    cx.try_global::<TimecodesFile>()
-        .is_some_and(|file| file.path.is_some())
+    timecodes_file(cx).is_some()
 }
 
 fn open_timecodes_times(cx: &App) -> Option<AegisubFrameTimes> {
-    cx.try_global::<TimecodesFile>()?.times.clone()
+    shown_media(cx)?.frame_times.clone()
+}
+
+pub(crate) fn active_frame_times(cx: &App) -> Option<AegisubFrameTimes> {
+    open_timecodes_times(cx).or_else(|| live_video(cx).and_then(|live| live.frame_times()))
 }
 
 fn timecodes_filters() -> Vec<FileFilter> {
@@ -147,10 +140,8 @@ fn refresh_media_views(cx: &mut App) {
     }
 }
 
-fn warn_short_timecodes(times: &AegisubFrameTimes, list_frames: bool, cx: &mut App) {
-    if !list_frames {
-        return;
-    }
+/// Tells once when the shown video goes on after its timecodes file ends.
+pub(crate) fn warn_short_timecodes(cx: &mut App) {
     let Some(frame_count) = live_video(cx)
         .and_then(|live| live.metadata())
         .map(|meta| meta.frame_count)
@@ -158,10 +149,13 @@ fn warn_short_timecodes(times: &AegisubFrameTimes, list_frames: bool, cx: &mut A
     else {
         return;
     };
-    let held = times.held_frames();
-    if held >= frame_count {
+    let held = update_shown_media(cx, |media| {
+        let times = media.frame_times.as_ref()?;
+        std::mem::take(&mut media.timecodes_list_frames).then(|| times.held_frames())
+    });
+    let Some(held) = held.flatten().filter(|&held| held < frame_count) else {
         return;
-    }
+    };
     let mut args = FluentArgs::new();
     args.set("arg1", held);
     args.set("arg2", frame_count);
@@ -173,36 +167,72 @@ fn warn_short_timecodes(times: &AegisubFrameTimes, list_frames: bool, cx: &mut A
     );
 }
 
-fn open_timecodes_path(path: &Path, cx: &mut App) -> bool {
-    let path_str = path.to_string_lossy();
-    let parsed = match read_timecodes(path, cx) {
+fn hold_timecodes(media: &mut TabMedia, file: String, timecodes: &Timecodes) {
+    media.timecodes = file;
+    media.frame_times = Some(AegisubFrameTimes::from_timecodes(timecodes));
+    media.timecodes_list_frames = timecodes.format != TimecodesFormat::V1;
+    media.mark_dropped(MediaFile::Timecodes, false);
+}
+
+/// Reads the timecodes file `document`'s record names, unless its frame times are already there.
+pub(crate) fn read_tab_timecodes(document: DocumentId, cx: &mut App) {
+    let file = tab_media(document, cx)
+        .filter(|media| media.frame_times.is_none() && !media.timecodes.is_empty())
+        .map(|media| media.timecodes.clone());
+    let Some(file) = file else {
+        return;
+    };
+    match read_timecodes(Path::new(&file), cx) {
+        Ok(timecodes) => update_tab_media(document, cx, |media| {
+            hold_timecodes(media, file, &timecodes);
+        }),
+        Err(problem) => {
+            update_tab_media(document, cx, |media| media.timecodes.clear());
+            post_error_notice(translate(OPEN_TITLE_FTL, cx), problem, cx);
+        }
+    }
+}
+
+/// Times the shown video by its document's timecodes file, or by its own frame times without one.
+pub(crate) fn show_tab_frame_times(cx: &mut App) {
+    let Some(live) = live_video(cx) else {
+        return;
+    };
+    let Some(meta) = live.metadata() else {
+        return;
+    };
+    let replaced = open_timecodes_times(cx).map(|times| seams_timecodes(&times, meta.frame_count));
+    live.set_replaced_timecodes(replaced.clone());
+    let shown = replaced.or_else(|| live.timeline_snapshot().map(|(_, _, own, _)| own));
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        && let Some(shown) = shown
+    {
+        media.update(cx, |media, cx| {
+            media.update_timeline(|timeline| timeline.set_timecodes(shown), cx);
+        });
+    }
+}
+
+pub(crate) fn open_timecodes_path(path: &Path, cx: &mut App) -> bool {
+    let path = media_path(path.to_path_buf());
+    let file = path.to_string_lossy().into_owned();
+    let parsed = match read_timecodes(&path, cx) {
         Ok(parsed) => parsed,
         Err(problem) => {
-            forget_recent(ids::RECENT_TIMECODES, &path_str, cx);
+            forget_recent(ids::RECENT_TIMECODES, &file, cx);
             post_error_notice(translate(OPEN_TITLE_FTL, cx), problem, cx);
             return false;
         }
     };
-    let times = AegisubFrameTimes::from_timecodes(&parsed);
-    let list_frames = parsed.format != TimecodesFormat::V1;
-    let stored_path = PathBuf::from(native_separators(&path_str));
-    cx.set_global(TimecodesFile {
-        path: Some(stored_path),
-        times: Some(times.clone()),
+    let Some(document) = document_for_media(cx) else {
+        return false;
+    };
+    remember_recent(ids::RECENT_TIMECODES, &file, cx);
+    update_tab_media(document, cx, |media| {
+        hold_timecodes(media, native_separators(&file), &parsed);
     });
-    remember_recent(ids::RECENT_TIMECODES, &path_str, cx);
-    if let Some(live) = live_video(cx)
-        && let Some(meta) = live.metadata()
-    {
-        let tc = seams_timecodes(&times, meta.frame_count);
-        live.set_replaced_timecodes(Some(tc.clone()));
-        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-            media.update(cx, |media, cx| {
-                media.update_timeline(|timeline| timeline.set_timecodes(tc), cx);
-            });
-        }
-    }
-    warn_short_timecodes(&times, list_frames, cx);
+    show_tab_frame_times(cx);
+    warn_short_timecodes(cx);
     refresh_media_views(cx);
     true
 }
@@ -234,8 +264,7 @@ pub(super) fn open_timecodes_command(
 }
 
 fn save_timecodes_to(path: &Path, cx: &mut App) -> bool {
-    let times =
-        open_timecodes_times(cx).or_else(|| live_video(cx).and_then(|live| live.frame_times()));
+    let times = active_frame_times(cx);
     let Some(times) = times else {
         post_error_notice(
             translate(SAVE_TITLE_FTL, cx),
@@ -299,18 +328,12 @@ pub(crate) fn close_timecodes(cx: &mut App) {
     if !has_timecodes_file(cx) {
         return;
     }
-    media_dropped(MediaFile::Timecodes, cx);
-    cx.set_global(TimecodesFile::default());
-    if let Some(live) = live_video(cx) {
-        live.set_replaced_timecodes(None);
-        if let Some((_, _, own_timecodes, _)) = live.timeline_snapshot()
-            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
-        {
-            media.update(cx, |media, cx| {
-                media.update_timeline(|timeline| timeline.set_timecodes(own_timecodes), cx);
-            });
-        }
-    }
+    update_shown_media(cx, |media| {
+        media.timecodes.clear();
+        media.frame_times = None;
+        media.mark_dropped(MediaFile::Timecodes, true);
+    });
+    show_tab_frame_times(cx);
     refresh_media_views(cx);
 }
 

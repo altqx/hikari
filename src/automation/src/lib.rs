@@ -21,6 +21,7 @@ pub mod karaoke_templates;
 pub mod language_servers;
 pub mod lsp_connection;
 pub mod lua_node_helper;
+pub mod lua_trust;
 pub mod macro_runner;
 pub mod macro_transaction;
 pub mod manager;
@@ -62,6 +63,7 @@ pub use frequency_peaks::{
     legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
 };
 pub use generated_runs::{GeneratedRun, generated_runs, is_foldable_generated_line, is_graph_name};
+pub use hikari_node_effects::InsertOrigin;
 pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
 };
@@ -83,10 +85,13 @@ pub use language_servers::{
 };
 pub use lsp_connection::{
     GONE as LSP_GONE, LspAnswer, LspCallbacks, LspConnection, LspFailure, LspHandler, LspLimits,
-    LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
+    METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
 pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
-pub use macro_runner::{AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector};
+pub use lua_trust::{LuaTrust, SharedLuaTrust, template_holds_lua};
+pub use macro_runner::{
+    AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector, measure_service_handler,
+};
 pub use macro_transaction::{
     MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
     macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,

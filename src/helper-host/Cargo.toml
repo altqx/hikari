@@ -18,6 +18,7 @@ path = "src/test_helper.rs"
 hikari-helper-endpoint.workspace = true
 hikari-helper-framing.workspace = true
 hikari-helper-messages.workspace = true
+hikari-tool-process.workspace = true
 
 [lints]
 workspace = true

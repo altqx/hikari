@@ -2,6 +2,7 @@ use hikari_settings::{
     Defaults, Hub, SettingDefinition, SettingValue, SettingsStorage, WindowId, find_setting,
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
+use hikari_workspace::project_keys::KeyName;
 use hikari_workspace::toml_file::{patch_toml_path, patch_toml_setting};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -144,23 +145,25 @@ fn a_key_written_with_dots_is_patched_in_place() {
 }
 
 #[test]
-fn an_inline_table_cant_be_patched_in_place() {
-    let text = "version = 1\neditor = { spellchecker = true }\n";
-    assert!(
-        patch_toml_setting(
-            text,
-            "editor.spellchecker",
-            Some(&SettingValue::Bool(false))
-        )
-        .is_none()
-    );
-    assert!(
-        patch_toml_setting(
-            text,
-            "editor.dictionaryLanguage",
-            Some(&SettingValue::Text(String::from("x")))
-        )
-        .is_none()
+fn an_inline_table_is_patched_in_place_and_stays_inline() {
+    let text = "version = 1\n# ours\neditor = { spellchecker = true, unknown = 1 } # kept\n";
+    let changed = patch_toml_setting(
+        text,
+        "editor.spellchecker",
+        Some(&SettingValue::Bool(false)),
+    )
+    .expect("changed inside the inline table");
+    assert_eq!(changed, text.replacen("true", "false", 1));
+
+    let added = patch_toml_setting(
+        text,
+        "editor.dictionaryLanguage",
+        Some(&SettingValue::Text(String::from("x"))),
+    )
+    .expect("added to the inline table");
+    assert_eq!(
+        added,
+        text.replacen("{ ", "{ dictionaryLanguage = \"x\", ", 1)
     );
 }
 
@@ -202,6 +205,121 @@ fn a_plugin_id_with_dots_is_one_quoted_key() {
         &added[text.len()..],
         "\n[plugins.\"com.example.qc\"]\nstrict = true\n"
     );
+}
+
+#[test]
+fn ai_key_names_change_without_touching_the_rest_of_project_toml() {
+    let root = TempProject::new("ai_key_names");
+    let before = "version = 1\n\
+        # Ask Kim before changing keys.\n\
+        \n\
+        [ai.keys.openai] # paid by the team\n\
+        # rotated in May\n\
+        env = \"TEAM_OPENAI\" # CI sets it\n\
+        \n\
+        [ai.keys.leaked]\n\
+        key = \"sk-leaked-value\"\n\
+        \n\
+        # A provider this version doesn't know.\n\
+        [ai.keys.mystery]\n\
+        entry = 'mystery'\n\
+        \n\
+        [ai.keys]\n\
+        anthropic = { env = \"TEAM_ANTHROPIC\" } # inline\n\
+        gemini.env = \"TEAM_GEMINI\"\n\
+        \n\
+        [future]\n\
+        table = { b = 0x10, a = [ 1, 2 ] }\n";
+    let file = root.write(".hikari/project.toml", before);
+    let name = |env: &str, entry: &str| KeyName {
+        env: env.to_owned(),
+        entry: entry.to_owned(),
+    };
+    let mut project = ProjectFile::open(root.path());
+
+    assert!(project.set_ai_key_name("openai", &name("OUR_OPENAI", "openai")));
+    assert!(project.set_ai_key_name("leaked", &name("", "leaked")));
+    assert!(project.set_ai_key_name("anthropic", &name("", "anthropic")));
+    assert!(project.set_ai_key_name("gemini", &name("TEAM_GEMINI", "gemini")));
+    let renamed = before
+        .replacen(
+            "env = \"TEAM_OPENAI\" # CI sets it\n",
+            "env = \"OUR_OPENAI\" # CI sets it\nentry = \"openai\"\n",
+            1,
+        )
+        .replacen("key = \"sk-leaked-value\"", "entry = \"leaked\"", 1)
+        .replacen(
+            "{ env = \"TEAM_ANTHROPIC\" }",
+            "{ entry = \"anthropic\" }",
+            1,
+        )
+        .replacen(
+            "gemini.env = \"TEAM_GEMINI\"",
+            "gemini = { entry = \"gemini\", env = \"TEAM_GEMINI\" }",
+            1,
+        );
+    assert_eq!(read_all(&file), renamed);
+
+    assert!(project.set_ai_key_name("openai", &name("", "")));
+    let removed = renamed
+        .replacen("[ai.keys.openai] # paid by the team\n", "", 1)
+        .replacen(
+            "env = \"OUR_OPENAI\" # CI sets it\nentry = \"openai\"\n",
+            "",
+            1,
+        );
+    assert_eq!(read_all(&file), removed);
+    assert!(!project.ai_key_names().by_provider.contains_key("openai"));
+}
+
+#[test]
+fn a_full_rewrite_keeps_every_unknown_key() {
+    let root = TempProject::new("full_rewrite");
+    let before = "version = 1\n\
+        ai.keys.openai.env = \"TEAM_OPENAI\"\n\
+        \"odd key\" = 1979-05-27T07:32:00Z\n\
+        mixed = [ 1.5, { a = 1 }, [] ]\n\
+        \n\
+        [empty]\n\
+        \n\
+        [[steps]]\n\
+        name = \"one\"\n\
+        \n\
+        [steps.nested]\n\
+        deep = [ { b = \"q\\\"\" } ]\n\
+        \n\
+        [[steps]]\n\
+        \n\
+        [[outer.inner]]\n\
+        x = 0x1\n";
+    let file = root.write(".hikari/project.toml", before);
+    let value: toml::Value =
+        toml::Table::from_iter([(String::from("env"), "TEAM_GEMINI".into())]).into();
+    let mut expected: toml::Table = before.parse().unwrap();
+    let keys = expected["ai"]["keys"].as_table_mut().unwrap();
+    keys.insert(String::from("gemini"), value.clone());
+
+    let path = ["ai", "keys", "gemini"].map(String::from);
+    assert!(patch_toml_path(before, &path, Some(&value)).is_none());
+    let name = KeyName {
+        env: String::from("TEAM_GEMINI"),
+        entry: String::new(),
+    };
+    assert!(ProjectFile::open(root.path()).set_ai_key_name("gemini", &name));
+    assert_eq!(read_all(&file).parse::<toml::Table>().unwrap(), expected);
+}
+
+#[test]
+fn a_value_where_a_table_belongs_is_never_overwritten() {
+    let root = TempProject::new("value_in_the_way");
+    let before = "version = 1\nai = \"from another tool\"\n";
+    let file = root.write(".hikari/project.toml", before);
+    let name = KeyName {
+        env: String::from("TEAM_GEMINI"),
+        entry: String::new(),
+    };
+    assert!(!ProjectFile::open(root.path()).set_ai_key_name("gemini", &name));
+    assert_eq!(read_all(&file), before);
 }
 
 #[test]

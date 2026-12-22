@@ -21,6 +21,12 @@ pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
 #[derive(Clone, Debug)]
 pub(crate) struct GridA11yStrings {
     pub(crate) table_name: SharedString,
+    pub(crate) changed: SharedString,
+    pub(crate) changed_saved: SharedString,
+    pub(crate) unconfirmed: SharedString,
+    pub(crate) bookmarked: SharedString,
+    pub(crate) uncommitted: SharedString,
+    pub(crate) runs_not_placed: SharedString,
     pub(crate) folded: SharedString,
     pub(crate) unfolded: SharedString,
     pub(crate) generation: u64,
@@ -28,10 +34,17 @@ pub(crate) struct GridA11yStrings {
 
 impl GridA11yStrings {
     pub(crate) fn from_i18n(i18n: &I18n, generation: u64) -> Self {
+        let text = |key: &str| SharedString::from(i18n.get(key).into_owned());
         Self {
-            table_name: SharedString::from(i18n.get("grid-subtitle-lines").into_owned()),
-            folded: SharedString::from(i18n.get("grid-folded").into_owned()),
-            unfolded: SharedString::from(i18n.get("grid-unfolded").into_owned()),
+            table_name: text("grid-subtitle-lines"),
+            changed: text("grid-changed"),
+            changed_saved: text("grid-changed-saved"),
+            unconfirmed: text("grid-unconfirmed"),
+            bookmarked: text("grid-bookmarked"),
+            uncommitted: text("grid-uncommitted"),
+            runs_not_placed: text("grid-runs-not-placed"),
+            folded: text("grid-folded"),
+            unfolded: text("grid-unfolded"),
             generation,
         }
     }
@@ -71,24 +84,12 @@ pub(crate) fn column_from_a11y_key(key: A11yColumnKey) -> Option<GridColumn> {
 /// Read-only [`VirtualTableSource`] adapter borrowing [`GridView`] for one active-a11y frame.
 pub struct GridTableSource<'a> {
     view: &'a GridView,
-    table_name: &'a str,
-    folded_label: &'a str,
-    unfolded_label: &'a str,
+    strings: &'a GridA11yStrings,
 }
 
 impl<'a> GridTableSource<'a> {
-    pub(crate) fn new(
-        view: &'a GridView,
-        table_name: &'a str,
-        folded_label: &'a str,
-        unfolded_label: &'a str,
-    ) -> Self {
-        Self {
-            view,
-            table_name,
-            folded_label,
-            unfolded_label,
-        }
+    pub(crate) fn new(view: &'a GridView, strings: &'a GridA11yStrings) -> Self {
+        Self { view, strings }
     }
 
     fn window_rect(&self, rect: Bounds<Pixels>) -> Option<[f64; 4]> {
@@ -109,7 +110,7 @@ impl<'a> GridTableSource<'a> {
 
 impl VirtualTableSource for GridTableSource<'_> {
     fn table_name(&self) -> String {
-        self.table_name.to_owned()
+        self.strings.table_name.to_string()
     }
 
     fn row_count(&self) -> usize {
@@ -148,11 +149,7 @@ impl VirtualTableSource for GridTableSource<'_> {
     }
 
     fn row_state_text(&self, visible_row: usize) -> String {
-        self.view.row_state_text_with_fold_labels(
-            visible_row,
-            self.folded_label,
-            self.unfolded_label,
-        )
+        self.view.row_state_text(visible_row, self.strings)
     }
 
     fn fold_state(&self, visible_row: usize, visible_col: usize) -> FoldState {

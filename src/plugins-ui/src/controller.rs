@@ -72,6 +72,7 @@ pub struct PluginDetailsViewModel {
     pub rollback_version: Option<String>,
     pub revoked_reason: Option<String>,
     pub last_error: Option<String>,
+    pub runs_code: bool,
 }
 
 /// Pure UI controller for the dockable right-side-bar Plugins extensions view (#1657).
@@ -228,6 +229,7 @@ impl PluginsPanelController {
                     rollback_version: None,
                     revoked_reason: None,
                     last_error: None,
+                    runs_code: false,
                 })
             }
             SelectedPluginTarget::Marketplace(id) => {
@@ -264,6 +266,7 @@ impl PluginsPanelController {
                     rollback_version: None,
                     revoked_reason: listing.revoked.as_ref().map(|r| r.reason.clone()),
                     last_error: None,
+                    runs_code: false,
                 })
             }
         }
@@ -302,5 +305,6 @@ fn details_from_snapshot(p: &ManagedPluginSnapshot) -> PluginDetailsViewModel {
         rollback_version: p.rollback_version.clone(),
         revoked_reason: p.revoked_reason.clone(),
         last_error: p.last_error.clone(),
+        runs_code: !p.manifest.wasm.is_empty(),
     }
 }

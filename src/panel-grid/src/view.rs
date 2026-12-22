@@ -26,7 +26,7 @@ use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, LineComparison, LineFilterModel, LineTableModel, MarkColour,
     MinimapExternalMarks, OriginalColumns, PasteConversion, RowKind, SourceControlMark, column,
-    copy_columns, filter_by, label_slot, paste_columns, theme_label_colours,
+    copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -36,13 +36,13 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WindowSpelling, WorkspaceHandle, active_theme,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    show_context_menu, window_spell_checker,
+    document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
-use hikari_theme::{Colour, UiFont};
+use hikari_theme::{Colour, ResolvedTheme, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
@@ -58,11 +58,11 @@ use crate::colors::{
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
-use crate::context_menu::{
-    self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_row_menu,
-};
+use crate::context_menu::{self, GridMenuToggles, grid_group_menu, grid_row_menu};
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width};
+use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
+use crate::run_marks::unplaced_runs_rule;
 use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
     format_split_every, touches_filter_setting,
@@ -73,6 +73,7 @@ pub const PANEL_GRID: &str = "grid";
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
+const KEYBOARD_MENU_INSET: f32 = 12.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
@@ -154,7 +155,7 @@ pub struct GridView {
     pub minimap: MinimapState,
     pub cache: ShapeCache,
     has_document: bool,
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     current_column: usize,
     current_column_kind: GridColumn,
     resizing: Option<ColumnResizeDrag>,
@@ -167,6 +168,7 @@ pub struct GridView {
     last_prepaint_ms: f64,
     last_paint_ms: f64,
     frame_gen: u64,
+    shaped_look: Option<ShapedLook>,
     theme_gen: u64,
     i18n: Option<Entity<I18nEntity>>,
     _i18n_sub: Option<Subscription>,
@@ -176,11 +178,11 @@ pub struct GridView {
     header_cache: Vec<Arc<ShapedLine>>,
     header_cache_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
     fitted_widths_key: Option<HeaderFitKey>,
-    unplaced_runs: HashMap<LineId, bool>,
     own_menus: bool,
     muted_number_and_times: bool,
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
+    pub(crate) group_description: Option<GroupDescriptionEdit>,
     announcements: Option<Entity<AnnouncementHost>>,
     prefs: GridPreferences,
     original_columns: OriginalColumns,
@@ -234,7 +236,8 @@ impl GridView {
             last_prepaint_ms: 0.0,
             last_paint_ms: 0.0,
             frame_gen: 1,
-            theme_gen: 1,
+            shaped_look: None,
+            theme_gen: 0,
             i18n: None,
             _i18n_sub: None,
             header_texts,
@@ -243,11 +246,11 @@ impl GridView {
             header_cache: Vec::new(),
             header_cache_key: (0, None, Vec::new()),
             fitted_widths_key: None,
-            unplaced_runs: HashMap::new(),
             own_menus: true,
             muted_number_and_times: false,
             a11y_state,
             a11y_strings: None,
+            group_description: None,
             announcements: None,
             prefs: GridPreferences::default(),
             original_columns: OriginalColumns::new(),
@@ -819,6 +822,10 @@ impl GridView {
         self.last_painted_rows
     }
 
+    pub fn shaped_cell_count(&self) -> u64 {
+        self.cache.misses
+    }
+
     pub fn paint_count(&self) -> u64 {
         self.paint_count
     }
@@ -915,6 +922,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -1003,12 +1011,7 @@ impl GridView {
             .a11y_strings
             .as_ref()
             .expect("ensure_a11y_strings called before a11y_source_from_cached");
-        GridTableSource::new(
-            self,
-            strings.table_name.as_ref(),
-            strings.folded.as_ref(),
-            strings.unfolded.as_ref(),
-        )
+        GridTableSource::new(self, strings)
     }
 
     pub fn cell_text(&self, proxy_row: usize, vis_col: usize) -> String {
@@ -1021,26 +1024,24 @@ impl GridView {
         self.model.display_text(src, col)
     }
 
-    /// Accessibility/state description for a row matching `LineGridTest::showsQcNotesOnTheNumber`
-    /// and `showsPluginRowMarksInTheNumberGutter`.
-    pub fn row_state_text(&self, proxy_row: usize) -> String {
-        let (folded, unfolded) = match self.a11y_strings.as_ref() {
-            Some(s) => (s.folded.as_ref(), s.unfolded.as_ref()),
-            None => ("", ""),
-        };
-        self.row_state_text_with_fold_labels(proxy_row, folded, unfolded)
-    }
-
-    pub(crate) fn row_state_text_with_fold_labels(
-        &self,
-        proxy_row: usize,
-        folded_label: &str,
-        unfolded_label: &str,
-    ) -> String {
+    pub(crate) fn row_state_text(&self, proxy_row: usize, words: &GridA11yStrings) -> String {
         let Some(src) = self.filter.source_row(proxy_row) else {
             return String::new();
         };
         let mut parts = Vec::new();
+        let state = self.model.line_state_at(src);
+        let changed = match state & (line_state::CHANGED | line_state::SAVED) {
+            line_state::CHANGED => Some(&words.changed),
+            line_state::SAVED => Some(&words.changed_saved),
+            _ => None,
+        };
+        parts.extend(changed.map(|word| word.to_string()));
+        if state & line_state::UNCONFIRMED != 0 {
+            parts.push(words.unconfirmed.to_string());
+        }
+        if state & line_state::BOOKMARKED != 0 {
+            parts.push(words.bookmarked.to_string());
+        }
         let qc = self.model.qc_notes_at(src);
         if !qc.is_empty() {
             parts.push(format!("{} QC note(s)", qc.len()));
@@ -1048,14 +1049,16 @@ impl GridView {
         for mark in self.model.row_marks_at(src) {
             parts.push(format!("marked by {}", mark.note));
         }
+        if self.model.is_draft_row(src) && !self.model.run_folded(src) {
+            parts.push(words.uncommitted.to_string());
+        }
+        if self.model.has_unplaced_runs(src) {
+            parts.push(words.runs_not_placed.to_string());
+        }
         match self.model.fold_state(src) {
-            GridFoldState::Folded if !folded_label.is_empty() => {
-                parts.push(folded_label.to_owned());
-            }
-            GridFoldState::Unfolded if !unfolded_label.is_empty() => {
-                parts.push(unfolded_label.to_owned());
-            }
-            _ => {}
+            GridFoldState::Folded => parts.push(words.folded.to_string()),
+            GridFoldState::Unfolded => parts.push(words.unfolded.to_string()),
+            GridFoldState::NotRunFirst => {}
         }
         parts.join(", ")
     }
@@ -1093,7 +1096,6 @@ impl GridView {
         self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
         self.cache.clear();
-        self.unplaced_runs.clear();
         self.hover_tooltip.clear();
         self.hover_tooltip_cell = None;
         self.a11y_state.update(cx, |state, _| {
@@ -1142,13 +1144,10 @@ impl GridView {
         }
     }
 
-    pub fn set_unplaced_runs(&mut self, runs: HashMap<LineId, bool>, cx: &mut Context<Self>) {
-        self.unplaced_runs = runs;
+    /// Marks translated lines whose original formatting is not all placed yet.
+    pub fn set_run_marks(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.model.set_run_marks(on.then_some(unplaced_runs_rule));
         cx.notify();
-    }
-
-    pub fn has_unplaced_runs(&self, line: LineId) -> bool {
-        self.unplaced_runs.get(&line).copied().unwrap_or(false)
     }
 
     /// Marks the spellchecker's current word in the grid, or clears the mark when `None`.
@@ -1180,6 +1179,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -1562,7 +1562,7 @@ impl GridView {
         cx.stop_propagation();
     }
 
-    fn with_menu_i18n<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
+    pub(crate) fn with_menu_i18n<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
         match &self.i18n {
             Some(entity) => f(entity.read(cx).runtime()),
             None => with_bundled_i18n(f),
@@ -1606,7 +1606,7 @@ impl GridView {
         show_context_menu(window, cx, spec);
     }
 
-    fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    pub(crate) fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         cx.try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
@@ -1633,10 +1633,7 @@ impl GridView {
     ) {
         let selected = self.selected_count();
         let has_folds = Self::active_has_aegisub_folds(cx);
-        let can_rename = cx.has_global::<GroupDescriptionEditor>();
-        let items = self.with_menu_i18n(cx, |i18n| {
-            grid_group_menu(i18n, selected, has_folds, can_rename)
-        });
+        let items = self.with_menu_i18n(cx, |i18n| grid_group_menu(i18n, selected, has_folds));
         let weak = cx.entity().downgrade();
         let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, _, window, cx| {
             weak.update(cx, |grid, cx| {
@@ -1676,9 +1673,7 @@ impl GridView {
                 ));
             }
             context_menu::GROUP_RENAME => {
-                if let Some(editor) = cx.try_global::<GroupDescriptionEditor>().cloned() {
-                    (editor.0)(description, anchor, window, cx);
-                }
+                self.edit_group_description(description, anchor, window, cx);
             }
             _ => return false,
         }
@@ -1699,12 +1694,9 @@ impl GridView {
     /// Where a menu opened from the keyboard goes: under the current cell, in window coordinates.
     pub fn keyboard_menu_anchor(&self) -> Point<Pixels> {
         let row = self.current_row().unwrap_or(0);
-        let col = self
-            .current_column()
-            .min(self.column_count().saturating_sub(1));
-        let cell = self.cell_rect(row, col);
+        let cell = self.cell_rect(row, 0);
         point(
-            self.origin.x + cell.origin.x,
+            self.origin.x + px(KEYBOARD_MENU_INSET),
             self.origin.y + cell.origin.y + cell.size.height,
         )
     }
@@ -1833,16 +1825,8 @@ impl GridView {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        if self.own_menus
-            && (ks.key == "menu"
-                || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control))
-        {
-            self.show_row_menu_from_keyboard(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         if (ks.modifiers.control || ks.modifiers.platform)
             && !ks.modifiers.alt
             && ks.key.eq_ignore_ascii_case("a")
@@ -1980,6 +1964,16 @@ impl Focusable for GridView {
 
 impl Render for GridView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let popover = self.group_description_popover(window, cx);
+        div()
+            .size_full()
+            .child(self.render_rows(window, cx))
+            .children(popover)
+    }
+}
+
+impl GridView {
+    fn render_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if !self.has_document || self.row_count() == 0 {
             let (title_id, detail_id) = if !self.has_document {
                 (
@@ -2026,6 +2020,11 @@ impl Render for GridView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
+            .when(self.own_menus, |grid| {
+                grid.on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                    this.show_row_menu_from_keyboard(window, cx);
+                }))
+            })
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
             });
@@ -2172,6 +2171,16 @@ impl Element for SubtitleGridElement {
                 let runtime = entity.read(cx).runtime();
                 view.refresh_headers_from_i18n(runtime, i18n_gen);
             }
+            let look = ShapedLook {
+                theme,
+                font: ui_font.clone(),
+                muted_font: muted_font.clone(),
+                size_bits: font_size_px.to_bits(),
+            };
+            if view.shaped_look.as_ref() != Some(&look) {
+                view.shaped_look = Some(look);
+                view.theme_gen += 1;
+            }
             let fit_key = HeaderFitKey {
                 headers: view.header_i18n_state,
                 font: ui_font.clone(),
@@ -2225,8 +2234,7 @@ impl Element for SubtitleGridElement {
             let committed_content_gen = view.model.minimap_generation();
             let draft_gen = view.model.draft_generation();
             let theme_gen = view.theme_gen;
-            let label_colours = view.model.label_colours();
-            let comp_colours = view.model.comparison_colours();
+            let comp_colours = palette.comparison;
 
             let mut prepared_rows = Vec::with_capacity(visible_count);
             for proxy_row in first..(first + visible_count) {
@@ -2242,9 +2250,9 @@ impl Element for SubtitleGridElement {
                 let active = view.model.is_active(src);
                 let on_frame = view.model.is_on_frame(src);
                 let is_draft = view.model.is_draft_row(src);
-                let unplaced_runs = view.has_unplaced_runs(line_id);
+                let unplaced_runs = view.model.has_unplaced_runs(src);
                 let slot = label_slot(view.model.line_state_at(src));
-                let label_bg = label_colours[slot as usize];
+                let label_bg = palette.labels[slot as usize];
                 let comp_kind = view.model.comparison_kind(src);
                 let comparison_bg = comparison_background(
                     comp_kind,
@@ -2987,6 +2995,15 @@ fn paint_number_cell(
     }
 }
 
+/// What shaped cells hold besides their text; a change shapes them all again.
+#[derive(PartialEq)]
+struct ShapedLook {
+    theme: ResolvedTheme,
+    font: Font,
+    muted_font: Font,
+    size_bits: u32,
+}
+
 #[derive(PartialEq)]
 struct HeaderFitKey {
     headers: Option<(u64, bool)>,
@@ -3184,12 +3201,6 @@ impl GridPanelView {
         }
         subs.push(cx.observe_global::<WindowSpelling>(|this, cx| bind_spelling(&this.grid, cx)));
 
-        let theme = active_theme(cx);
-        let label_cols = theme_label_colours(theme.theme_type.is_dark());
-        grid.update(cx, |g, _| {
-            g.model.set_label_colours(label_cols);
-        });
-
         let mut panel = Self {
             grid: grid.clone(),
             title,
@@ -3216,12 +3227,7 @@ impl GridPanelView {
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
-            if let Some(session) = this.active_session.clone() {
-                let sel = this.grid.read(cx).model.selection().clone();
-                session.update(cx, |s, cx| {
-                    s.set_selection(sel, cx);
-                });
-            }
+            this.publish_selection(cx);
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridFilterChanged, cx| {
@@ -3229,13 +3235,8 @@ impl GridPanelView {
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
-            if let Some(session) = this.active_session.clone() {
-                let sel = this.grid.read(cx).model.selection().clone();
-                session.update(cx, |s, cx| {
-                    s.set_selection(sel, cx);
-                });
-            }
-            if event.double_click
+            if this.publish_selection(cx)
+                && event.double_click
                 && let Some(focus) = cx.try_global::<EditorFocusHandle>().map(|h| h.0.clone())
             {
                 let field = if event.in_end_column {
@@ -3292,6 +3293,21 @@ impl GridPanelView {
                     }),
                 );
             }
+        }
+
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&settings, |this, _, ev: &SettingsChanged, cx| {
+                    if ev.full_reload
+                        || ev
+                            .changed_ids
+                            .contains(&ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL)
+                    {
+                        this.sync_run_marks(cx);
+                    }
+                }),
+            );
+            panel.sync_run_marks(cx);
         }
 
         if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
@@ -3354,6 +3370,7 @@ impl GridPanelView {
                     )
                 };
                 self.shown_document = document;
+                self.sync_run_marks(cx);
                 let shown = doc.clone();
                 let comparison = self.comparison_table(cx);
                 self.comparison = comparison.clone();
@@ -3480,6 +3497,19 @@ impl GridPanelView {
         }
     }
 
+    fn sync_run_marks(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let window = self.shown_document.map_or(WindowId(0), |document| {
+            document_settings_window(document, cx)
+        });
+        let on = settings
+            .read(cx)
+            .boolean(ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL, window);
+        self.grid.update(cx, |g, cx| g.set_run_marks(on, cx));
+    }
+
     fn publish_selection_counts(&self, cx: &mut Context<Self>) {
         let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
             return;
@@ -3574,14 +3604,17 @@ impl GridPanelView {
                         ext.problems.insert(id, level);
                     }
                 }
-                if let Some(first) = p.marks_for_line(id).first() {
-                    let sc = match &first.kind {
+                let source_control = p.marks_for_line(id).iter().find_map(|mark| {
+                    Some(match &mark.kind {
                         RowMarkKind::Added => SourceControlMark::Added,
                         RowMarkKind::Changed => SourceControlMark::Changed,
                         RowMarkKind::Removed => SourceControlMark::Removed,
                         RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
-                    };
-                    ext.source_control.insert(id, sc);
+                        RowMarkKind::Noted { .. } => return None,
+                    })
+                });
+                if let Some(mark) = source_control {
+                    ext.source_control.insert(id, mark);
                 }
             }
             (marks, ext)
@@ -3636,6 +3669,20 @@ impl GridPanelView {
             }
             _ => {}
         }
+    }
+
+    fn publish_selection(&self, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.active_session.clone() else {
+            return false;
+        };
+        let wanted = self.grid.read(cx).model.selection().clone();
+        let moved = session.update(cx, |session, cx| session.set_selection(wanted, cx));
+        if !moved {
+            let kept = session.read(cx).selection().clone();
+            self.grid
+                .update(cx, |grid, cx| grid.set_selection(kept, None, cx));
+        }
+        moved
     }
 
     fn leave_filter(&mut self, to_first_line: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -3721,6 +3768,9 @@ impl GridPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.read(cx).editing_group_description() {
+            return;
+        }
         let ks = &event.keystroke;
         let m = ks.modifiers;
         if m.control && !m.shift && !m.alt && !m.platform {

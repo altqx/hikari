@@ -957,13 +957,34 @@ pub fn legacy_field_time(format: SubtitleFormat, ms: i32) -> i32 {
     field_precision_time(format, i64::from(ms)) as i32
 }
 
-pub fn committed_audio_time(document: &SubtitleDocument, ms: i32) -> i32 {
-    if document.parts().format == SubtitleFormat::MicroDvd
-        && let Some(frame) = micro_dvd_field_time(i64::from(ms), document.parts().frame_rate)
-    {
-        return frame.ms as i32;
+/// What a time becomes once a document's own time format has stored it.
+#[derive(Debug, Clone, Copy)]
+pub struct AudioFieldTime {
+    format: SubtitleFormat,
+    frame_rate: Option<FrameRate>,
+}
+
+impl AudioFieldTime {
+    pub fn of(document: &SubtitleDocument) -> Self {
+        let parts = document.parts();
+        Self {
+            format: parts.format,
+            frame_rate: parts.frame_rate,
+        }
     }
-    legacy_field_time(document.parts().format, ms)
+
+    pub fn at(&self, ms: i32) -> i32 {
+        if self.format == SubtitleFormat::MicroDvd
+            && let Some(frame) = micro_dvd_field_time(i64::from(ms), self.frame_rate)
+        {
+            return frame.ms as i32;
+        }
+        legacy_field_time(self.format, ms)
+    }
+}
+
+pub fn committed_audio_time(document: &SubtitleDocument, ms: i32) -> i32 {
+    AudioFieldTime::of(document).at(ms)
 }
 
 pub type KeepSyllablesFn<'a> = &'a dyn Fn(&[u8], i32, i32, i32) -> Option<Vec<u8>>;
@@ -1136,6 +1157,7 @@ pub fn commit_audio_times(
         None
     };
 
+    let version = session.next_change_version();
     let move_adjacent = |d: &mut SubtitleDocument| {
         let Some(adj_id) = adjacent else {
             return;
@@ -1156,6 +1178,7 @@ pub fn commit_audio_times(
             }
         }
         l.edited = true;
+        l.change_version = version;
         d.replace_line(SharedLine::new(l));
     };
 
@@ -1352,6 +1375,7 @@ pub fn commit_audio_times(
                         }
                     }
                     l.edited = true;
+                    l.change_version = version;
                     d.replace_line(SharedLine::new(l));
                 }
             }
@@ -1372,6 +1396,7 @@ pub fn commit_audio_times(
                 );
                 copy.text.clear();
                 copy.translation.clear();
+                copy.change_version = version;
                 if d.parts().format == SubtitleFormat::MicroDvd {
                     copy.start_frame = copy.end_frame;
                     copy.end_frame = None;
@@ -1480,6 +1505,7 @@ mod tests {
             extradata: Vec::new(),
             next_line_id: (entries.len() + 1) as u64,
             frame_rate: Some(rate),
+            native: None,
         })
     }
 
