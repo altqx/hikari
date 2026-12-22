@@ -354,7 +354,7 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
     assert_eq!(bundles[0].generations, vec![2, 3]);
     assert!(store.read("doc-1", 1).is_none());
 
-    let corrupt_path = dir.path().join("doc-1/3.sub");
+    let corrupt_path = dir.path().join("doc-1/3/content");
     let mut bytes = fs::read(&corrupt_path).unwrap();
     bytes[0] ^= 0xff;
     fs::write(&corrupt_path, bytes).unwrap();

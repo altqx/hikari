@@ -4,6 +4,9 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod app_log;
+pub mod colour_picker_content;
+mod colour_picker_parts;
+pub mod colour_popover;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -38,6 +41,7 @@ pub mod preferences;
 pub mod projects;
 pub mod seams_adapters;
 pub mod settings_page;
+pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
@@ -48,12 +52,14 @@ pub mod window_frame;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
     set_app_log_sink,
 };
+pub use colour_picker_content::ColourPickerContent;
+pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
@@ -84,6 +90,7 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
     DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
     UiFontStyled, open_hikari_window, points_to_px,
@@ -195,6 +202,10 @@ pub use seams_adapters::{
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab,
+};
+pub use shell_windows::{
+    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
+    shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+use crate::recording_launcher::RecordingLauncher;
 use hikari_ai::broker::*;
+use hikari_ai::sandbox::{SandboxLauncher, SandboxProfile};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,6 +13,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn fake_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar"))
+}
+
+fn confining_broker(launcher: &Arc<RecordingLauncher>) -> AgentBroker {
+    AgentBroker::with_launcher(Some(Arc::clone(launcher) as Arc<dyn SandboxLauncher>))
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -63,12 +69,14 @@ fn broker_picks_program_and_filters_sidecar_env() {
     assert_eq!(env.get("HOST_FIXED"), Some(&json!("yes")));
     assert_eq!(env.get("CLAUDE_CODE_ENTRYPOINT"), Some(&json!("sdk")));
     assert!(!env.contains_key("EVIL_INJECT"));
+    assert!(env.keys().any(|name| name.eq_ignore_ascii_case("PATH")));
+    assert!(!env.contains_key("CARGO_MANIFEST_DIR"));
     broker.kill_all();
 }
 
 #[test]
 fn broker_refused_arguments_start_nothing() {
-    let broker = AgentBroker::new();
+    let broker = confining_broker(&Arc::new(RecordingLauncher::new(true, true, "")));
     let dir = temp_dir("refused");
     broker.register("claude", claude_agent(fake_bin(), &dir));
     let res = broker.start(
@@ -184,7 +192,7 @@ fn broker_runs_before_hook_and_after_hook_on_end() {
 #[test]
 fn broker_stdio_only_acp_agent_reaches_channel_through_bridge_ending_with_it() {
     let dir = temp_dir("acp-stdio-bridge");
-    let broker = AgentBroker::new();
+    let broker = confining_broker(&Arc::new(RecordingLauncher::new(true, true, "")));
     let bridge_closed = Arc::new(AtomicBool::new(false));
     let bc = Arc::clone(&bridge_closed);
     let mut spec = acp_agent(fake_bin(), &dir, &dir, "/bin/hikari-bridge", true);
@@ -222,20 +230,97 @@ fn broker_stdio_only_acp_agent_reaches_channel_through_bridge_ending_with_it() {
 }
 
 #[test]
-fn broker_missing_low_rights_helper_refused_with_why() {
-    let broker = AgentBroker::new();
-    broker.register(
-        "sb",
-        AgentSpec {
-            program: fake_bin(),
-            sandbox: Some(SandboxProfile {
-                read: Vec::new(),
-                read_write: Vec::new(),
-                helper: Some(PathBuf::from("/nonexistent/hikari-low-rights-helper")),
-            }),
-            ..AgentSpec::default()
+fn broker_never_starts_a_sandboxed_agent_unconfined() {
+    let dir = temp_dir("confine");
+    let profile = SandboxProfile {
+        name: "test".to_owned(),
+        read_write: vec![dir.clone()],
+        ..SandboxProfile::default()
+    };
+    let low_rights = SandboxProfile {
+        low_rights_helper: Some(dir.join("hikarisub-confine.exe")),
+        ..profile.clone()
+    };
+    struct Case {
+        label: &'static str,
+        launcher: Option<RecordingLauncher>,
+        sandbox: Option<SandboxProfile>,
+        confined: bool,
+        refused: Option<&'static str>,
+    }
+    let whole = || Some(RecordingLauncher::new(true, true, ""));
+    let partial = || Some(RecordingLauncher::new(true, false, "no seccomp"));
+    let cases = [
+        Case {
+            label: "no launcher",
+            launcher: None,
+            sandbox: Some(profile.clone()),
+            confined: false,
+            refused: Some("this app has none"),
         },
-    );
-    let err = broker.start("sb", &[], &BTreeMap::new(), "s1").unwrap_err();
-    assert!(err.contains("missing"));
+        Case {
+            label: "whole sandbox",
+            launcher: whole(),
+            sandbox: Some(profile.clone()),
+            confined: true,
+            refused: None,
+        },
+        Case {
+            label: "partial sandbox is only a warning",
+            launcher: partial(),
+            sandbox: Some(profile.clone()),
+            confined: false,
+            refused: None,
+        },
+        Case {
+            label: "partial sandbox for a confined agent",
+            launcher: partial(),
+            sandbox: Some(profile),
+            confined: true,
+            refused: Some("no seccomp"),
+        },
+        Case {
+            label: "low rights that couldn't be set up",
+            launcher: partial(),
+            sandbox: Some(low_rights),
+            confined: false,
+            refused: Some("no seccomp"),
+        },
+        Case {
+            label: "confined without a profile",
+            launcher: whole(),
+            sandbox: None,
+            confined: true,
+            refused: Some("no profile"),
+        },
+    ];
+    for case in cases {
+        let launcher = case.launcher.map(Arc::new);
+        let broker = AgentBroker::with_launcher(
+            launcher
+                .clone()
+                .map(|launcher| launcher as Arc<dyn SandboxLauncher>),
+        );
+        broker.register(
+            "agent",
+            AgentSpec {
+                program: fake_bin(),
+                sandbox: case.sandbox.clone(),
+                confined: case.confined,
+                ..AgentSpec::default()
+            },
+        );
+        let started = broker.start("agent", &[], &BTreeMap::new(), "s1");
+        let confined = launcher.map_or(0, |l| l.started.lock().unwrap().len());
+        match (case.refused, started) {
+            (Some(why), Err(error)) => {
+                assert!(error.contains(why), "{}: {error}", case.label);
+                assert_eq!(confined, 0, "{}", case.label);
+            }
+            (None, Ok(_)) => assert_eq!(confined, 1, "{}", case.label),
+            (_, started) => panic!("{}: {started:?}", case.label),
+        }
+        broker.kill_all();
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
