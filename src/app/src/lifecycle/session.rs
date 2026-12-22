@@ -502,7 +502,11 @@ fn forget_arrangement(tab: &mut TabJson) {
 /// The media `document` is saved with: its own, or the file the restored session named and that is
 /// still missing.
 fn save_media(document: DocumentId, tab: &mut TabJson, unresolved: &[Unresolved], cx: &App) {
-    let media = tab_media(document, cx).cloned().unwrap_or_default();
+    // MUST KILL: opening a file doesn't record its media yet, so a tab without a record keeps the
+    // media its file was last saved with.
+    let Some(media) = tab_media(document, cx).cloned() else {
+        return;
+    };
     let or_missing = |own: &str, kind: &str| {
         let missing = unresolved
             .iter()
