@@ -164,12 +164,14 @@ pub struct CrashGuard {
 }
 
 impl CrashGuard {
-    /// Connects to an already-running `minidumper` monitor and attaches `crash-handler`.
+    /// Attaches `crash-handler` and connects to an already-running `minidumper` monitor. A process has one handler:
+    /// while another guard lives this fails without reaching the monitor, which ends once its last client leaves.
     pub fn attach_to_server(socket_path: &Path) -> Result<Self, CrashError> {
-        let client = Client::with_name(SocketName::Path(socket_path))?;
-        let slot = ClientSlot::new(OnceLock::from(client));
+        let slot = ClientSlot::default();
+        let handler = attach_handler(&slot)?;
+        let _ = slot.set(Client::with_name(SocketName::Path(socket_path))?);
         Ok(Self {
-            handler: Some(attach_handler(&slot)?),
+            handler: Some(handler),
             client: slot,
             monitor: None,
         })
