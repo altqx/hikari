@@ -78,6 +78,7 @@ mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
 mod readouts;
+mod slider_values;
 mod zoom;
 
 use fullscreen_overlays::FullscreenHint;
@@ -938,8 +939,7 @@ impl VideoPanelView {
         let Some(steps) = steps else {
             return false;
         };
-        self.volume_steps = steps;
-        self.set_volume(video_volume_gain(steps) as f32, cx);
+        self.set_volume_steps(steps, cx);
         set_integer(ids::VIDEO_VOLUME, i64::from(steps), cx);
         true
     }
@@ -1923,6 +1923,11 @@ impl VideoPanelView {
         self.apply_volume(cx);
     }
 
+    fn set_volume_steps(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.volume_steps = steps;
+        self.set_volume(video_volume_gain(steps) as f32, cx);
+    }
+
     pub fn is_muted(&self) -> bool {
         self.muted
     }
@@ -2782,7 +2787,6 @@ impl VideoPanelView {
         } else {
             0.0
         };
-        let seek_label = self.t("video-seek-bar", cx);
         let mut seek = slider(
             "video-seek-bar",
             seek_ratio,
@@ -2794,12 +2798,8 @@ impl VideoPanelView {
         )
         .w_full()
         .h(px(SEEK_SLIDER_HEIGHT))
-        .flex_shrink_0()
-        .role(gpui::accesskit::Role::Slider)
-        .aria_label(seek_label)
-        .aria_numeric_value(frame as f64)
-        .aria_min_numeric_value(0.0)
-        .aria_max_numeric_value((frame_count - 1).max(0) as f64);
+        .flex_shrink_0();
+        seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video && self.show_progress_bar {
             let ring = tab_focused(&self.seek_focus, window, cx)
                 .then(|| focus_outline(0.0, 0.0, &ControlColours::active(cx)));
@@ -3188,7 +3188,6 @@ impl VideoPanelView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let label = self.t("video-volume", cx);
         let ratio = if self.muted {
             0.0
         } else {
@@ -3204,9 +3203,8 @@ impl VideoPanelView {
             pal,
         )
         .w(px(width))
-        .h(px(24.0))
-        .role(gpui::accesskit::Role::Slider)
-        .aria_label(label);
+        .h(px(24.0));
+        track = self.volume_value(track, has_video, cx);
         if has_video {
             track = track.on_mouse_down(
                 MouseButton::Left,
@@ -3240,8 +3238,7 @@ impl VideoPanelView {
             }
             Some(SliderDrag::Volume) => {
                 if let Some(ratio) = self.volume_bounds.ratio_at(x) {
-                    self.volume_steps = volume_steps_at_ratio(ratio);
-                    self.set_volume(video_volume_gain(self.volume_steps) as f32, cx);
+                    self.set_volume_steps(volume_steps_at_ratio(ratio), cx);
                 }
             }
             None => return,

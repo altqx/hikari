@@ -172,6 +172,14 @@ pub enum QuickPickItemKind {
     Separator,
 }
 
+/// A small icon button at the end of the current row.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct QuickPickButton {
+    pub id: String,
+    pub icon: String,
+    pub tooltip: String,
+}
+
 /// Input item or group separator fed into [`QuickPickModel`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QuickPickItem {
@@ -189,6 +197,9 @@ pub struct QuickPickItem {
     pub always_show: bool,
     pub rank: Option<i32>,
     pub tooltip: String,
+    /// Shows a check mark in place of the icon, as a checkable menu entry does.
+    pub checked: Option<bool>,
+    pub buttons: Vec<QuickPickButton>,
 }
 
 impl QuickPickItem {
