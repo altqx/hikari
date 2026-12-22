@@ -73,6 +73,7 @@ impl PluginManagerController {
                     plugins: root.join("plugins"),
                     data: root.join("plugin-data"),
                     cache: root.join("cache").join("plugins"),
+                    compiled: root.join("cache").join("plugin-code"),
                     registry: root.join("plugins.json"),
                 },
                 api_version,

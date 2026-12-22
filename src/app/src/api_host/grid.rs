@@ -3,7 +3,7 @@ use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_seams::{ProblemMarker, RowMark, RowMarkKind};
 use hikari_shell::{ProblemsEntity, ProblemsHandle, WorkspaceHandle};
-use hikari_tools_ui::{problem_markers, shared_problems};
+use hikari_tools_ui::{external_sources, problem_markers, shared_problems};
 
 use super::{AppApi, active_document, with_i18n};
 
@@ -64,7 +64,12 @@ fn problems_of(id: DocumentId, cx: &mut App) -> Option<(Vec<ProblemMarker>, u64)
         .read(cx)
         .session_entity(id)?;
     let session = session.read(cx).session();
-    let markers = problem_markers(store.read(cx).problems(), id, session.document());
+    let markers = problem_markers(
+        store.read(cx).problems(),
+        id,
+        session.document(),
+        &external_sources(cx),
+    );
     Some((markers, session.revision()))
 }
 

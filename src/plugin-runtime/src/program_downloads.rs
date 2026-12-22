@@ -10,7 +10,10 @@ use hikari_minisign::sha256_hex;
 use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
 use crate::archive::{UnpackLimits, unpack_tar_gz};
-use crate::net::{BodyEncoding, HttpRequest, HttpTransport, TIMEOUT_MS};
+use crate::net::{
+    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, TIMEOUT_MS,
+    resolve_redirect_url,
+};
 use crate::package::this_platform;
 
 const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -149,6 +152,32 @@ impl PluginProgramDownloads {
         Ok(())
     }
 
+    fn download(&self, mut req: HttpRequest, prog_id: &str) -> Result<HttpResponse, String> {
+        for _ in 0..=MAX_REDIRECTS {
+            let resp = self
+                .transport
+                .send(&req)
+                .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+            let location = resp
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+                .map(|(_, v)| v.as_str());
+            match (resp.status, location) {
+                (301 | 302 | 303 | 307 | 308, Some(location)) => {
+                    let next = resolve_redirect_url(&req.url, location)
+                        .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+                    if !next.starts_with("https://") {
+                        return Err(format!("{prog_id}: download redirected off HTTPS"));
+                    }
+                    req.url = next;
+                }
+                _ => return Ok(resp),
+            }
+        }
+        Err(format!("{prog_id}: too many redirects"))
+    }
+
     fn fetch_one(
         &self,
         _plugin_id: &str,
@@ -174,10 +203,7 @@ impl PluginProgramDownloads {
             max_response_bytes: expected_size,
             timeout_ms: TIMEOUT_MS,
         };
-        let resp = self
-            .transport
-            .send(&req)
-            .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+        let resp = self.download(req, prog_id)?;
         if resp.status != 200 {
             return Err(format!("{prog_id}: HTTP status {}", resp.status));
         }
@@ -558,4 +584,112 @@ fn unpack_zip_safe(
         io::Write::write_all(&mut f, &out_bytes).map_err(|e| format!("write zip file: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use hikari_plugin_protocol::manifest::{Confinement, Program};
+
+    use super::*;
+    use crate::net::{HttpResponse, NetError};
+
+    const BODY: &[u8] = b"#!/bin/sh\necho hi\n";
+
+    struct Redirecting {
+        hops: Mutex<Vec<HttpResponse>>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl HttpTransport for Redirecting {
+        fn send(&self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+            self.seen.lock().unwrap().push(request.url.clone());
+            Ok(self.hops.lock().unwrap().remove(0))
+        }
+    }
+
+    fn hop(status: u16, location: Option<&str>, body: &[u8]) -> HttpResponse {
+        HttpResponse {
+            status,
+            url: String::new(),
+            headers: location
+                .map(|l| BTreeMap::from([("location".to_owned(), l.to_owned())]))
+                .unwrap_or_default(),
+            body: body.to_vec(),
+        }
+    }
+
+    fn manifest() -> Manifest {
+        let run = ProgramRun {
+            download: Some(ProgramDownload {
+                url: "https://github.com/o/r/releases/download/v1/tool".to_owned(),
+                sha256: sha256_hex(BODY),
+                size: BODY.len() as i64,
+                archive: String::new(),
+                entry: "tool".to_owned(),
+            }),
+            ..ProgramRun::default()
+        };
+        Manifest {
+            id: "com.example.tool".to_owned(),
+            programs: vec![Program {
+                id: "tool".to_owned(),
+                title: "Tool".to_owned(),
+                platforms: BTreeMap::from([(this_platform().to_owned(), run)]),
+                network: false,
+                api: false,
+                confinement: Confinement::Container,
+            }],
+            ..Manifest::default()
+        }
+    }
+
+    fn fetch(hops: Vec<HttpResponse>, root: &Path) -> (Result<(), String>, Vec<String>) {
+        let transport = Arc::new(Redirecting {
+            hops: Mutex::new(hops),
+            seen: Mutex::new(Vec::new()),
+        });
+        let mut downloads = PluginProgramDownloads::new(root.to_path_buf(), transport.clone());
+        let result = downloads.fetch("com.example.tool", &manifest(), true);
+        let seen = transport.seen.lock().unwrap().clone();
+        (result, seen)
+    }
+
+    #[test]
+    fn release_downloads_follow_https_redirects_and_refuse_leaving_https() {
+        let root = std::env::temp_dir().join(format!("hk-dl-redirect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let (result, seen) = fetch(
+            vec![
+                hop(302, Some("https://objects.example.com/tool?sig=1"), b""),
+                hop(200, None, BODY),
+            ],
+            &root,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen[1], "https://objects.example.com/tool?sig=1");
+        let kept = PluginProgramDownloads::new(
+            root.clone(),
+            Arc::new(Redirecting {
+                hops: Mutex::new(Vec::new()),
+                seen: Mutex::new(Vec::new()),
+            }),
+        );
+        let run = &manifest().programs[0].platforms[this_platform()];
+        assert_eq!(
+            fs::read(kept.file("com.example.tool", run).unwrap()).unwrap(),
+            BODY
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let (result, seen) = fetch(
+            vec![hop(302, Some("http://objects.example.com/tool"), b"")],
+            &root,
+        );
+        assert!(result.unwrap_err().contains("off HTTPS"));
+        assert_eq!(seen.len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

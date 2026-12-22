@@ -112,6 +112,14 @@ pub enum ServiceCall {
     Subscribe {
         event: String,
     },
+    TimerSchedule {
+        id: u64,
+        ms: u32,
+        repeating: bool,
+    },
+    TimerCancel {
+        id: u64,
+    },
     PanelRender {
         panel_id: String,
         tree_json: String,
