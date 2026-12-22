@@ -181,7 +181,7 @@ fn finish_opened(cx: &mut App) {
     let waiting = cx
         .try_global::<ForwardedLaunchQueue>()
         .is_some_and(|queue| !queue.is_empty());
-    if waiting || crate::background_open::is_loading(cx) {
+    if waiting || crate::background_open::is_loading(cx) || crate::windows::is_quitting(cx) {
         return;
     }
     if let Some(handover) = cx.try_global::<Handover>() {

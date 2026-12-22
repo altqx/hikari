@@ -393,6 +393,10 @@ pub(crate) fn begin_quit(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
 }
 
+pub(crate) fn is_quitting(cx: &mut App) -> bool {
+    with_windows(cx, |windows| windows.quitting) == Some(true)
+}
+
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
     let shell = |id: WindowId, cx: &App| {
         cx.try_global::<ShellWindows>()
@@ -622,7 +626,7 @@ fn names_only_files(request: &ForwardedRequest) -> bool {
 /// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
 /// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
-    let quitting = with_windows(cx, |windows| windows.quitting) == Some(true);
+    let quitting = is_quitting(cx);
     let mut into_new = false;
     let mut into_active = false;
     for request in requests {
