@@ -23,7 +23,7 @@ use hikari_tools::{
 };
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 
-use crate::dialog_kit::{DialogHandle, push_button, spin_box};
+use crate::dialog_kit::{DialogHandle, Number, NumberBoxes, push_button};
 use crate::host::editable_session_entity;
 use crate::video_analysis::AnalysisDecoders;
 use crate::views::translate;
@@ -143,6 +143,7 @@ fn colour_text(c: KeyColour) -> String {
 }
 
 pub struct AlignToVideoWindow {
+    numbers: NumberBoxes<Self>,
     shell: WindowId,
     focus: FocusHandle,
     align_focus: FocusHandle,
@@ -270,6 +271,9 @@ impl AlignToVideoWindow {
     fn align(&mut self, cx: &mut Context<Self>) {
         if !self.ready() || self.searching() {
             return;
+        }
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
         }
         if !has_video(self.shell, cx) {
             self.stop(Problem::NoVideo, cx);
@@ -415,24 +419,10 @@ impl AlignToVideoWindow {
         }
         cx.stop_propagation();
     }
-
-    fn stepper(
-        cx: &Context<Self>,
-        apply: fn(&mut Self, i32, &mut Context<Self>),
-    ) -> impl Fn(i32, &mut Window, &mut App) + Clone + 'static {
-        let this = cx.entity().downgrade();
-        move |dir, _, cx| {
-            let _ = this.update(cx, |w, cx| {
-                if w.ready() && !w.searching() {
-                    apply(w, dir, cx);
-                }
-            });
-        }
-    }
 }
 
 impl Render for AlignToVideoWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let ready = self.ready();
         let picking = ready && !self.searching();
@@ -536,23 +526,27 @@ impl Render for AlignToVideoWindow {
             .flex_col()
             .gap(px(8.0))
             .when(!picking, |d| d.opacity(0.45))
-            .child(field_row("X".into()).child(spin_box(
-                "align-to-video-x",
-                self.point.x,
-                &p,
-                Self::stepper(cx, |w, dir, cx| {
-                    let (x, y) = (w.point.x + dir, w.point.y);
-                    w.pick(x, y, cx);
-                }),
+            .child(field_row("X".into()).child(self.numbers.show(
+                Number {
+                    id: "align-to-video-x",
+                    label: "video-point-x",
+                    value: self.point.x,
+                    enabled: picking,
+                },
+                |this, x, cx| this.pick(x, this.point.y, cx),
+                window,
+                cx,
             )))
-            .child(field_row("Y".into()).child(spin_box(
-                "align-to-video-y",
-                self.point.y,
-                &p,
-                Self::stepper(cx, |w, dir, cx| {
-                    let (x, y) = (w.point.x, w.point.y + dir);
-                    w.pick(x, y, cx);
-                }),
+            .child(field_row("Y".into()).child(self.numbers.show(
+                Number {
+                    id: "align-to-video-y",
+                    label: "video-point-y",
+                    value: self.point.y,
+                    enabled: picking,
+                },
+                |this, y, cx| this.pick(this.point.x, y, cx),
+                window,
+                cx,
             )))
             .child(
                 field_row(translate(cx, "video-colour-afb30090")).child(
@@ -572,15 +566,19 @@ impl Render for AlignToVideoWindow {
                     div()
                         .id("align-to-video-tolerance")
                         .tooltip(tip_builder(translate(cx, "video-how-far-a-colour-may")))
-                        .child(spin_box(
-                            "align-to-video-tolerance-spin",
-                            tolerance(cx),
-                            &p,
-                            Self::stepper(cx, |_, dir, cx| {
-                                let next = tolerance(cx) + dir;
-                                set_tolerance(next, cx);
+                        .child(self.numbers.show(
+                            Number {
+                                id: "align-to-video-tolerance-spin",
+                                label: "video-tolerance",
+                                value: tolerance(cx),
+                                enabled: picking,
+                            },
+                            |_, value, cx| {
+                                set_tolerance(value, cx);
                                 cx.notify();
-                            }),
+                            },
+                            window,
+                            cx,
                         )),
                 ),
             );
@@ -686,6 +684,7 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
     });
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| AlignToVideoWindow {
+        numbers: NumberBoxes::default(),
         shell,
         focus: cx.focus_handle(),
         align_focus: cx.focus_handle().tab_stop(true),

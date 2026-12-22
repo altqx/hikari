@@ -12,6 +12,7 @@ use hikari_shell::dialog_window_handle;
 use hikari_video::analysis::{FramePoint, KeyColour};
 
 use super::{Mode, Problem, VideoAnalysis, key_rgba, problem_text};
+use crate::dialog_kit::sync_spin;
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture};
@@ -364,21 +365,6 @@ impl SharedParts {
                 .into_any_element(),
         ]
     }
-}
-
-pub(super) fn sync_spin(
-    spin: &Entity<SpinBox>,
-    value: i64,
-    enabled: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    spin.update(cx, |spin, cx| {
-        spin.set_disabled(!enabled, cx);
-        if spin.value() != value {
-            spin.set_value_quiet(value, window, cx);
-        }
-    });
 }
 
 pub(super) fn swatch(colour: Option<KeyColour>, p: &Palette) -> Div {

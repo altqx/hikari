@@ -11,8 +11,9 @@ use hikari_shell::{AppDialog, DialogContent, dialog_body, show_dialog_window};
 use hikari_video::analysis::FadeOptions;
 
 use super::fade_chart::FadeChart;
-use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, row, swatch, sync_spin};
+use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, row, swatch};
 use super::{Mode, VideoAnalysis, open, problem_text, raise_open};
+use crate::dialog_kit::sync_spin;
 use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;

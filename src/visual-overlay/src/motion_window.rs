@@ -23,7 +23,7 @@ use serde_json::json;
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{
-    DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
+    DialogHandle, Number, NumberBoxes, check_box, combo_box, icon_push_button, push_button,
 };
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
@@ -453,6 +453,7 @@ struct MotionStatus {
 
 /// qt-final `MotionDataWindow`: applies After Effects keyframe data to the selected lines.
 pub struct MotionDataWindow {
+    numbers: NumberBoxes<Self>,
     focus: FocusHandle,
     apply_focus: FocusHandle,
     handle: DialogHandle,
@@ -739,6 +740,9 @@ impl MotionDataWindow {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
+        }
         if !self.status(cx).main.can_apply {
             return;
         }
@@ -795,15 +799,19 @@ impl MotionDataWindow {
         self.accept(cx);
     }
 
-    fn step(&mut self, which: u8, dir: i32, cx: &mut Context<Self>) {
-        match which {
-            0 => self.relative_frame = (self.relative_frame + dir).clamp(1, self.at.frames.max(1)),
-            1 => self.o.blur_percent = (self.o.blur_percent + dir).clamp(0, 200),
-            _ => {
-                let short = self.short_by(&self.status(cx));
-                self.data_start = (self.data_start + dir).clamp(1, short + 1);
-            }
-        }
+    fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
+        self.relative_frame = frame.clamp(1, self.at.frames.max(1));
+        cx.notify();
+    }
+
+    fn set_blur_percent(&mut self, percent: i32, cx: &mut Context<Self>) {
+        self.o.blur_percent = percent.clamp(0, 200);
+        cx.notify();
+    }
+
+    fn set_data_start(&mut self, frame: i32, cx: &mut Context<Self>) {
+        let short = self.short_by(&self.status(cx));
+        self.data_start = frame.clamp(1, short + 1);
         cx.notify();
     }
 
@@ -815,17 +823,6 @@ impl MotionDataWindow {
             set_field(self, index, text, cx);
             cx.stop_propagation();
         }
-    }
-}
-
-fn stepper<T: 'static>(
-    which: u8,
-    cx: &mut Context<T>,
-    step: fn(&mut T, u8, i32, &mut Context<T>),
-) -> impl Fn(i32, &mut Window, &mut App) + Clone + 'static {
-    let this = cx.entity().downgrade();
-    move |dir, _, cx| {
-        let _ = this.update(cx, |w, cx| step(w, which, dir, cx));
     }
 }
 
@@ -875,11 +872,16 @@ impl Render for MotionDataWindow {
             .child(
                 row(10.0)
                     .child(translate(cx, "tracking-relative-to-frame"))
-                    .child(spin_box(
-                        "motion-data-frame",
-                        self.relative_frame,
-                        &p,
-                        stepper(0, cx, Self::step),
+                    .child(self.numbers.show(
+                        Number {
+                            id: "motion-data-frame",
+                            label: "tracking-relative-to-frame",
+                            value: self.relative_frame,
+                            enabled: true,
+                        },
+                        Self::set_relative_frame,
+                        window,
+                        cx,
                     ))
                     .child(div().text_size(px(12.0)).text_color(p.muted).child(
                         SharedString::from(tr(
@@ -1008,19 +1010,17 @@ impl Render for MotionDataWindow {
                         cx,
                         |w| w.o.blur = !w.o.blur,
                     ));
-                let spin = spin_box(
-                    "motion-data-blur-percent",
-                    self.o.blur_percent,
-                    &p,
-                    stepper(1, cx, Self::step),
-                )
-                .w(px(84.0));
+                let percent = Number {
+                    id: "motion-data-blur-percent",
+                    label: "tracking-blur-factor-percent",
+                    value: self.o.blur_percent,
+                    enabled: scale && self.o.blur,
+                };
+                let percent = self
+                    .numbers
+                    .show(percent, Self::set_blur_percent, window, cx);
                 blur_row = blur_row
-                    .child(if scale && self.o.blur {
-                        spin
-                    } else {
-                        spin.opacity(0.45)
-                    })
+                    .child(percent.w(px(84.0)))
                     .child(div().text_color(p.muted).child("%"));
                 blur_row
             })
@@ -1119,11 +1119,16 @@ impl Render for MotionDataWindow {
                 row(6.0)
                     .pl(px(24.0))
                     .child(translate(cx, "tracking-data-starts-at-frame"))
-                    .child(spin_box(
-                        "motion-data-start",
-                        self.data_start,
-                        &p,
-                        stepper(2, cx, Self::step),
+                    .child(self.numbers.show(
+                        Number {
+                            id: "motion-data-start",
+                            label: "tracking-data-starts-at-frame",
+                            value: self.data_start,
+                            enabled: true,
+                        },
+                        Self::set_data_start,
+                        window,
+                        cx,
                     )),
             );
         }
@@ -1215,6 +1220,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
                 })
             });
         MotionDataWindow {
+            numbers: NumberBoxes::default(),
             focus: cx.focus_handle(),
             apply_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
@@ -1258,6 +1264,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
 
 /// qt-final `ExtendTrackingWindow`: extrapolates frame-by-frame tracked lines.
 pub struct ExtendTrackingWindow {
+    numbers: NumberBoxes<Self>,
     focus: FocusHandle,
     extend_focus: FocusHandle,
     handle: DialogHandle,
@@ -1354,6 +1361,9 @@ impl ExtendTrackingWindow {
     }
 
     fn extend(&mut self, cx: &mut Context<Self>) {
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
+        }
         if !self.status(cx).can_apply {
             return;
         }
@@ -1385,8 +1395,8 @@ impl ExtendTrackingWindow {
         self.accept(cx);
     }
 
-    fn step(&mut self, _which: u8, dir: i32, cx: &mut Context<Self>) {
-        self.frames = (self.frames + dir).clamp(1, 999);
+    fn set_frames(&mut self, frames: i32, cx: &mut Context<Self>) {
+        self.frames = frames.clamp(1, 999);
         self.failure.clear();
         cx.notify();
     }
@@ -1426,11 +1436,16 @@ impl Render for ExtendTrackingWindow {
             .child(
                 row(10.0).child(translate(cx, "tracking-add")).child(
                     row(6.0)
-                        .child(spin_box(
-                            "extend-tracking-frames",
-                            self.frames,
-                            &p,
-                            stepper(0, cx, Self::step),
+                        .child(self.numbers.show(
+                            Number {
+                                id: "extend-tracking-frames",
+                                label: "tracking-frames-to-add",
+                                value: self.frames,
+                                enabled: true,
+                            },
+                            Self::set_frames,
+                            window,
+                            cx,
                         ))
                         .child(translate(cx, "tracking-frames-00d2b19d"))
                         .child(
@@ -1441,6 +1456,8 @@ impl Render for ExtendTrackingWindow {
                                 self.menu_at.is_some(),
                                 &p,
                             )
+                            .role(gpui::accesskit::Role::ComboBox)
+                            .aria_label(translate(cx, "tracking-where-to-add-them"))
                             .relative()
                             .child(bounds_probe(self.combo_cell.clone(), None))
                             .on_click(cx.listener(
@@ -1572,6 +1589,7 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
                 })
             });
         ExtendTrackingWindow {
+            numbers: NumberBoxes::default(),
             focus: cx.focus_handle(),
             extend_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),

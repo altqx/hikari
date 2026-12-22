@@ -9,7 +9,7 @@ use hikari_shell::{DialogContent, DialogWindowSpec, I18nHandle, Modality, open_d
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
-    DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
+    DialogHandle, Number, NumberBoxes, check_box, combo_box, icon_push_button, push_button,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
 use crate::host::commit_typed_text;
@@ -31,6 +31,7 @@ fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> Strin
 
 /// qt-final `PerspectiveTrackingWindow`: pastes or opens Power-Pin data and applies it to the selected lines.
 pub struct PerspectiveTrackingWindow {
+    numbers: NumberBoxes<Self>,
     focus: FocusHandle,
     apply_focus: FocusHandle,
     handle: DialogHandle,
@@ -83,7 +84,16 @@ impl PerspectiveTrackingWindow {
         }
     }
 
+    fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
+        self.state.relative_frame = frame.clamp(1, self.state.frame_count.max(1));
+        self.state.revalidate(cx);
+        cx.notify();
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
+        }
         if self.state.apply(cx) {
             self.accept(cx);
         }
@@ -225,19 +235,19 @@ impl Render for PerspectiveTrackingWindow {
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(
-                                        spin_box("perspective-tracking-frame", relative, &p, {
-                                            let this = cx.entity().downgrade();
-                                            move |dir, _, cx| {
-                                                let _ = this.update(cx, |w, cx| {
-                                                    w.state.relative_frame =
-                                                        (w.state.relative_frame + dir)
-                                                            .clamp(1, w.state.frame_count.max(1));
-                                                    w.state.revalidate(cx);
-                                                    cx.notify();
-                                                });
-                                            }
-                                        })
-                                        .w(px(120.0)),
+                                        self.numbers
+                                            .show(
+                                                Number {
+                                                    id: "perspective-tracking-frame",
+                                                    label: "tracking-relative-to-frame",
+                                                    value: relative,
+                                                    enabled: true,
+                                                },
+                                                Self::set_relative_frame,
+                                                window,
+                                                cx,
+                                            )
+                                            .w(px(120.0)),
                                     )
                                     .child(
                                         div()
@@ -266,6 +276,8 @@ impl Render for PerspectiveTrackingWindow {
                                     self.origin_at.is_some(),
                                     &p,
                                 )
+                                .role(gpui::accesskit::Role::ComboBox)
+                                .aria_label(translate(cx, "tracking-origin"))
                                 .relative()
                                 .child(bounds_probe(self.origin_cell.clone(), None))
                                 .on_click(cx.listener(
@@ -434,6 +446,7 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
     }
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| PerspectiveTrackingWindow {
+        numbers: NumberBoxes::default(),
         focus: cx.focus_handle(),
         apply_focus: cx.focus_handle().tab_stop(true),
         handle: handle.clone(),

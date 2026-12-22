@@ -1,11 +1,17 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, ElementId, Entity, SharedString, Stateful, Subscription, Window, div,
+    prelude::*, px,
+};
 use hikari_a11y::ControlA11yExt;
 use hikari_shell::DialogWindowHandle;
+use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use hikari_theme::ThemeMetrics;
 
+use crate::views::translate;
 use crate::widgets::Palette;
 
 pub(crate) type DialogHandle = Rc<RefCell<Option<DialogWindowHandle>>>;
@@ -131,52 +137,86 @@ pub(crate) fn combo_box(
         .child(crate::widgets::chevron(p.text))
 }
 
-pub(crate) fn spin_box(
-    id: &'static str,
-    value: i32,
-    p: &Palette,
-    on_step: impl Fn(i32, &mut Window, &mut App) + 'static + Clone,
-) -> Div {
-    let text = p.text;
-    let step = |dir: i32, ix: usize| {
-        let on_step = on_step.clone();
-        div()
-            .id((id, ix))
-            .w_full()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(crate::widgets::chevron_pointing(text, dir > 0))
-            .on_click(move |_, window, cx| on_step(dir, window, cx))
-    };
-    div()
-        .h(px(24.0))
-        .w(px(96.0))
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .rounded(px(ThemeMetrics::RADIUS))
-        .border_1()
-        .border_color(p.control)
-        .bg(p.field)
-        .child(
-            div()
-                .flex_1()
-                .px(px(8.0))
-                .flex()
-                .justify_center()
-                .child(SharedString::from(value.to_string())),
-        )
-        .child(
-            div()
-                .w(px(16.0))
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(step(1, 1))
-                .child(step(-1, 0)),
-        )
+type NumberChanged<V> = fn(&mut V, i32, &mut Context<V>);
+
+struct NumberBox<V> {
+    spin: Entity<SpinBox>,
+    changed: NumberChanged<V>,
+    _changes: Subscription,
+}
+
+/// The editable number boxes of the window `V`. The window limits what is typed in `changed`.
+pub(crate) struct NumberBoxes<V>(HashMap<&'static str, NumberBox<V>>);
+
+impl<V> Default for NumberBoxes<V> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+pub(crate) struct Number {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) value: i32,
+    pub(crate) enabled: bool,
+}
+
+impl<V: 'static> NumberBoxes<V> {
+    pub(crate) fn show(
+        &mut self,
+        number: Number,
+        changed: NumberChanged<V>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let value = i64::from(number.value);
+        let shown = self.0.entry(number.id).or_insert_with(|| {
+            let label = translate(cx, number.label);
+            let spin = cx.new(|cx| {
+                let mut spin = SpinBox::new(value, 0, i64::from(i32::MAX), window, cx);
+                spin.set_aria_label(label, cx);
+                spin
+            });
+            let changes = cx.subscribe(&spin, move |this, _, event: &SpinBoxEvent, cx| {
+                let SpinBoxEvent::Changed(value) = event;
+                if let Ok(value) = i32::try_from(*value) {
+                    changed(this, value, cx);
+                }
+            });
+            NumberBox {
+                spin,
+                changed,
+                _changes: changes,
+            }
+        });
+        sync_spin(&shown.spin, value, number.enabled, window, cx);
+        div().w(px(96.0)).flex_none().child(shown.spin.clone())
+    }
+
+    /// The numbers typed but not confirmed yet, for a window that is about to use them.
+    pub(crate) fn typed(&self, cx: &App) -> Vec<(NumberChanged<V>, i32)> {
+        let typed = |number: &NumberBox<V>| {
+            let spin = number.spin.read(cx);
+            let value = spin
+                .typed_value(cx)
+                .filter(|&typed| typed != spin.value())?;
+            Some((number.changed, i32::try_from(value).ok()?))
+        };
+        self.0.values().filter_map(typed).collect()
+    }
+}
+
+pub(crate) fn sync_spin(
+    spin: &Entity<SpinBox>,
+    value: i64,
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    spin.update(cx, |spin, cx| {
+        spin.set_disabled(!enabled, cx);
+        if spin.value() != value {
+            spin.set_value_quiet(value, window, cx);
+        }
+    });
 }
