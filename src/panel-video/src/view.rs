@@ -73,10 +73,12 @@ use crate::transport::{
     VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
 };
 
+mod fullscreen_overlays;
 mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
 
+use fullscreen_overlays::FullscreenHint;
 use jump_to::JumpToField;
 
 pub use fullscreen_window::{
@@ -354,6 +356,8 @@ pub struct VideoPanelView {
     main_window: Option<AnyWindowHandle>,
     fullscreen_window: Option<AnyWindowHandle>,
     fullscreen_idle_task: Option<Task<()>>,
+    fullscreen_hint: FullscreenHint,
+    fullscreen_hint_task: Option<Task<()>>,
     fullscreen_last_pointer: Option<Point<Pixels>>,
     i18n: Entity<I18nEntity>,
     stage: Rc<RefCell<StageShared>>,
@@ -578,6 +582,8 @@ impl VideoPanelView {
             main_window: None,
             fullscreen_window: None,
             fullscreen_idle_task: None,
+            fullscreen_hint: FullscreenHint::Hidden,
+            fullscreen_hint_task: None,
             fullscreen_last_pointer: None,
             i18n,
             stage: Rc::new(RefCell::new(StageShared::default())),
@@ -1677,6 +1683,9 @@ impl VideoPanelView {
         {
             self.main_window = Some(win.window_handle());
         }
+        if !self.fullscreen {
+            self.show_fullscreen_hint(cx);
+        }
         if !self.fullscreen
             && let Some(settings) = cx.try_global::<SettingsHandle>()
         {
@@ -1836,6 +1845,7 @@ impl VideoPanelView {
         }
         self.fullscreen = false;
         self.fullscreen_monitor = None;
+        self.hide_fullscreen_hint();
         self.fullscreen_idle_task = None;
         self.fullscreen_bar_awake = false;
         self.fullscreen_last_pointer = None;
@@ -2239,13 +2249,18 @@ impl VideoPanelView {
         ready
     }
 
+    fn video_name(&self, cx: &App) -> String {
+        let label = self.active_meta(cx).map(|meta| meta.path_label);
+        let name = label.as_deref().map(Path::new).and_then(Path::file_name);
+        name.unwrap_or_default().to_string_lossy().into_owned()
+    }
+
     fn report_undecodable_frame(&mut self, frame: i64, cx: &mut Context<Self>) {
         let video = self.active_meta(cx).map(|meta| meta.path_label);
         if self.undecodable_video == video {
             return;
         }
-        let name = video.as_deref().map(Path::new).and_then(Path::file_name);
-        let name = name.unwrap_or_default().to_string_lossy();
+        let name = self.video_name(cx);
         let text = self.t2("video-can-t-decode-frame-of", &frame.to_string(), &name, cx);
         let title = self.t("video-play-video", cx);
         self.undecodable_video = video;

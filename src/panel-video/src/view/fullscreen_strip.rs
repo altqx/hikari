@@ -8,8 +8,8 @@ use hikari_video::fullscreen::{
 use super::*;
 use crate::context_menu::escape_key_text;
 
-const STRIP_INK: Colour = Colour(0xFFEE_F0F2);
-const STRIP_INK_MUTED: Colour = Colour(0x9EEE_F0F2);
+pub(super) const STRIP_INK: Colour = Colour(0xFFEE_F0F2);
+pub(super) const STRIP_INK_MUTED: Colour = Colour(0x9EEE_F0F2);
 const STRIP_HOVER: u32 = 0xFFFF_FF1F;
 const STRIP_MIN_HEIGHT: f32 = 112.0;
 const STRIP_MARGIN_X: f32 = 16.0;

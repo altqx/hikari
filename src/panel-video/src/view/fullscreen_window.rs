@@ -460,7 +460,11 @@ impl VideoPanelView {
         let frame_count = meta.as_ref().map_or(0, |m| m.frame_count.max(0));
         let has_video = meta.is_some();
 
-        let mut stage_wrap = self.render_stage_wrap(&pal, has_video, cx);
+        let mut stage_wrap = self
+            .render_stage_wrap(&pal, has_video, cx)
+            .children(self.render_undecodable_frame(window, cx))
+            .children(self.render_fullscreen_progress(window, cx));
+        let hint = self.render_fullscreen_hint(cx);
         root = root.child(self.slider_drag_tracker(cx));
 
         let fs_bar_shown = self.fullscreen_bar_shown();
@@ -472,14 +476,14 @@ impl VideoPanelView {
                 if fs_bar_over {
                     stage_wrap = stage_wrap
                         .child(div().absolute().bottom_0().left_0().right_0().child(strip));
-                    root.child(stage_wrap)
+                    root.child(stage_wrap.children(hint))
                 } else {
-                    root.child(stage_wrap).child(strip)
+                    root.child(stage_wrap.children(hint)).child(strip)
                 }
             }
             FullscreenMode::Typesetting => {
                 let Some(chrome) = self.tool_chrome(cx).map(|chrome| chrome.typesetting) else {
-                    return root.child(stage_wrap);
+                    return root.child(stage_wrap.children(hint));
                 };
                 let split = || div().flex_shrink_0().bg(pal.line);
                 let picture = div()
@@ -488,7 +492,7 @@ impl VideoPanelView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(stage_wrap.min_h_0())
+                    .child(stage_wrap.children(hint).min_h_0())
                     .child(split().h(px(1.0)).w_full())
                     .child(chrome.line_box);
                 let body = div()
@@ -509,7 +513,7 @@ impl VideoPanelView {
                     .child(split().h(px(1.0)).w_full())
                     .child(chrome.status)
             }
-            FullscreenMode::Simple => root.child(stage_wrap),
+            FullscreenMode::Simple => root.child(stage_wrap.children(hint)),
         }
     }
 }
