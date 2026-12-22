@@ -681,3 +681,41 @@ pub fn default_menu_bar() -> MenuBarModel {
         ),
     ])
 }
+
+/// The layout presets in menu order: Qt preset name, command id, label.
+pub const LAYOUT_PRESETS: [(&str, &str, &str); 5] = [
+    ("Editing", "VIEW_LAYOUT_EDITING", "workspace-editing"),
+    ("Timing", "VIEW_LAYOUT_TIMING", "workspace-timing"),
+    (
+        "Translation",
+        "VIEW_LAYOUT_TRANSLATION",
+        "workspace-translation",
+    ),
+    (
+        "Typesetting",
+        "VIEW_LAYOUT_TYPESETTING",
+        "workspace-typesetting",
+    ),
+    ("Karaoke", "VIEW_LAYOUT_KARAOKE", "audio-karaoke"),
+];
+
+/// Qt's `LayoutMenu` for the title-bar layout switcher.
+pub fn layout_menu_items() -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = LAYOUT_PRESETS
+        .iter()
+        .map(|(_, command, label)| MenuItem::command(*command, *label))
+        .collect();
+    items.extend([
+        MenuItem::Separator,
+        MenuItem::command("VIEW_LAYOUT_SAVE_AS", "workspace-save-layout-as-6ca35613"),
+        MenuItem::command("VIEW_LAYOUT_RESET", "workspace-reset-this-layout"),
+        MenuItem::command(
+            "VIEW_LAYOUT_RESTORE_PREVIOUS",
+            "workspace-restore-the-previous-layout",
+        ),
+        MenuItem::command("VIEW_LAYOUT_MANAGE", "workspace-manage-layouts"),
+        MenuItem::Separator,
+        MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
+    ]);
+    items
+}
