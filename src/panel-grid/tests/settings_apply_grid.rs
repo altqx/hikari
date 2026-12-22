@@ -10,15 +10,15 @@ use hikari_grid_core::{
 };
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    DEFAULT_ROW_HEIGHT, GridPanelView, GridView, SplitEveryPreference, format_column_widths,
-    format_split_every, grid_font_size_px, grid_row_height_for_font_size, grid_scroll_position,
-    parse_column_tag_names, parse_column_widths, parse_split_every,
+    DEFAULT_ROW_HEIGHT, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference,
+    format_column_widths, format_split_every, grid_font_size_px, grid_row_height_for_font_size,
+    grid_scroll_position, parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity,
-    WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    CommandRegistry, I18nEntity, LiteralMenuItem, MediaSessionEntity, MediaSessionHandle, MenuItem,
+    SettingsEntity, WorkspaceEntity, WorkspaceHandle, install_shell_globals, panel_menu_rows,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
@@ -1022,4 +1022,37 @@ fn each_window_has_its_own_grid_and_commands_act_in_the_active_one(cx: &mut Test
     cx.run_until_parked();
     remove_first_line(cx);
     assert_eq!(rows(&first_grid, cx), all - 1);
+}
+
+#[gpui::test]
+fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext) {
+    fn style_row(items: &[MenuItem], name: &str) -> Option<LiteralMenuItem> {
+        items.iter().find_map(|item| match item {
+            MenuItem::Literal(row) if row.label == name => Some((**row).clone()),
+            MenuItem::Submenu { items, .. } => style_row(items, name),
+            _ => None,
+        })
+    }
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| {
+            let styled = "[Script Info]\nScriptType: v4.00+\n\n\
+                 [V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Sign,Arial,20\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,a\n";
+            w.create_unsaved(load_doc(styled), cx);
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let _panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        for held in [true, false] {
+            let row = style_row(&panel_menu_rows(PANEL_GRID, cx), "Sign").expect("style row");
+            assert_eq!(row.checked, Some(!held));
+            CommandRegistry::dispatch_global(&row.command_id, &row.args, None, cx)
+                .expect("the row's command");
+            let row = style_row(&panel_menu_rows(PANEL_GRID, cx), "Sign").expect("style row");
+            assert_eq!(row.checked, Some(held));
+        }
+    });
 }

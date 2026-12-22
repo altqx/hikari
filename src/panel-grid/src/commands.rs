@@ -19,14 +19,14 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, I18nHandle,
     LogSeverity, MediaSessionHandle, MenuItem, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceHandle, log_notice,
+    WorkspaceHandle, log_notice, register_panel_menu,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
 use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
-use crate::view::{GridView, has_aegisub_folds};
+use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
 
@@ -47,7 +47,16 @@ const COLUMN_TOGGLES: [(&str, u32, &str, bool); 11] = [
 const TOGGLE_FILTER_STYLE: &str = "grid.toggle_filter_style";
 
 /// Rows the Grid adds to the top of its panel ⋯ menu, in qt-final order (Main.qml `hostedMenus`, `panelOwnItems`).
-pub fn grid_panel_menu_items() -> Vec<MenuItem> {
+fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
+    let styles = filter_style_choices(cx)
+        .into_iter()
+        .map(|(name, on)| {
+            MenuItem::literal(TOGGLE_FILTER_STYLE, name.replace('&', "&&"))
+                .args(json!({ "style": name }))
+                .toggle(on)
+                .into()
+        })
+        .collect();
     let filtering = vec![
         MenuItem::command("GRID_FILTER", "grid-filter"),
         MenuItem::command("GRID_FILTER_BY_NOTHING", "grid-turn-off-filtering"),
@@ -57,11 +66,9 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
             "grid-filter-hides-selected-lines",
         ),
         MenuItem::command("GRID_FILTER_BY_DIALOGUES", "grid-hide-comments"),
-        MenuItem::submenu(
-            "grid.filter_styles",
-            "grid-hide-lines-with-styles",
-            Vec::new(),
-        ),
+        MenuItem::submenu("grid.filter_styles", "grid-hide-lines-with-styles", styles)
+            .submenu_icon("styles")
+            .submenu_enabled(active_is_ass(cx)),
         MenuItem::command("GRID_FILTER_BY_DOUBTFUL", "grid-show-unconfirmed"),
         MenuItem::command("GRID_FILTER_BY_UNTRANSLATED", "grid-show-untranslated"),
         MenuItem::Separator,
@@ -76,8 +83,9 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
         ),
     ];
     vec![
-        MenuItem::submenu("grid.filtering", "grid-filtering", filtering),
-        MenuItem::submenu("grid.columns", "grid-columns", column_menu_items()),
+        MenuItem::submenu("grid.filtering", "grid-filtering", filtering).submenu_icon("filter"),
+        MenuItem::submenu("grid.columns", "grid-columns", column_menu_items())
+            .submenu_icon("columns"),
         MenuItem::command(
             "GRID_FILTER_IGNORE_IN_ACTIONS",
             "grid-ignore-filtering-in-some-actions",
@@ -100,9 +108,7 @@ pub fn column_menu_items() -> Vec<MenuItem> {
     columns
 }
 
-/// Style names of the active script with whether "Hide lines with styles" holds each; rows run
-/// `grid.toggle_filter_style` with `{"style": name}`.
-pub fn grid_filter_style_choices(cx: &App) -> Vec<(String, bool)> {
+fn filter_style_choices(cx: &App) -> Vec<(String, bool)> {
     let Some(session) = active_session(cx) else {
         return Vec::new();
     };
@@ -177,6 +183,11 @@ pub fn update_grid_original_columns(
 fn active_is_ass(cx: &App) -> bool {
     active_session(cx)
         .is_some_and(|s| s.read(cx).session().document().parts().format == SubtitleFormat::Ass)
+}
+
+fn active_has_end_times(cx: &App) -> bool {
+    active_session(cx)
+        .is_none_or(|s| s.read(cx).session().document().parts().format != SubtitleFormat::TmPlayer)
 }
 
 fn enabled_if(on: bool) -> CommandAvailability {
@@ -578,6 +589,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
     let grids = &mut cx.default_global::<WindowGrids>().0;
     grids.retain(|_, grid| grid.upgrade().is_some());
     grids.insert(window, grid);
+    register_panel_menu(cx, PANEL_GRID, grid_panel_menu_items);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         use Need::{Selection, Session, Video};
         register(
@@ -804,6 +816,15 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             })?;
             Ok(json!({ "checked": on }))
         });
+        reg.set_checked("GRID_FILTER_INVERT", |cx| {
+            active_grid(cx).is_some_and(|g| g.read(cx).filter_inverted())
+        });
+        reg.set_checked("GRID_FILTER_DO_NOT_RESET", |cx| {
+            active_grid(cx).is_some_and(|g| g.read(cx).add_to_filter())
+        });
+        reg.set_checked("GRID_FILTER_AFTER_SUBS_LOAD", |cx| {
+            active_grid(cx).is_some_and(|g| g.read(cx).filter_after_load())
+        });
         for (id, bit) in FILTER_TOGGLES {
             reg.register_handler(id, move |_args, _window, cx| {
                 let on = update_active_grid(cx, |g, cx| {
@@ -825,7 +846,12 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             reg.set_checked(id, move |cx| {
                 active_grid(cx).is_some_and(|g| g.read(cx).hidden_columns() & bit == 0)
             });
-            reg.set_availability(id, move |cx| enabled_if(!ass_only || active_is_ass(cx)));
+            reg.set_availability(id, move |cx| {
+                enabled_if(
+                    (!ass_only || active_is_ass(cx))
+                        && (id != "GRID_HIDE_END" || active_has_end_times(cx)),
+                )
+            });
         }
         for id in ["GRID_FILTER_BY_DIALOGUES", "GRID_FILTER_AFTER_SUBS_LOAD"] {
             reg.set_availability(id, |cx| enabled_if(active_is_ass(cx)));

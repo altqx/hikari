@@ -1651,6 +1651,24 @@ pub(crate) fn capture_shortcut(
     }
 }
 
+/// Turns the clicked [`LiteralMenuItem::toggle`](crate::LiteralMenuItem::toggle) row on or off.
+pub(crate) fn flip_toggle(items: &mut [MenuItem], clicked: &MenuItem) -> bool {
+    items.iter_mut().any(|item| {
+        if item == clicked {
+            if let MenuItem::Literal(lit) = item
+                && lit.toggles
+            {
+                lit.checked = lit.checked.map(|on| !on);
+            }
+            return true;
+        }
+        match item {
+            MenuItem::Submenu { items, .. } => flip_toggle(items, clicked),
+            _ => false,
+        }
+    })
+}
+
 pub(crate) fn command_id_of(item: &MenuItem) -> Option<&str> {
     match item {
         MenuItem::Command { command_id, .. } => Some(command_id),

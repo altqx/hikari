@@ -36,7 +36,7 @@ use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
-    capture_shortcut, command_id_of, literal_args, render_menu_popups, row_action,
+    capture_shortcut, command_id_of, flip_toggle, literal_args, render_menu_popups, row_action,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -3002,6 +3002,9 @@ impl ContextMenuHost {
             }
             RowAction::Run { keep_open: true } => {
                 self.run(command_id, literal_args(&item), false, window, cx);
+                if let Some(active) = self.active.as_mut() {
+                    flip_toggle(&mut active.items, &item);
+                }
                 cx.notify();
             }
             _ => self.trigger(command_id, literal_args(&item), window, cx),

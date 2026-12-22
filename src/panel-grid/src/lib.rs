@@ -27,10 +27,7 @@ pub use colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,
     comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
-pub use commands::{
-    grid_action_lines, grid_filter_style_choices, grid_panel_menu_items, register_grid_commands,
-    update_grid_original_columns,
-};
+pub use commands::{grid_action_lines, register_grid_commands, update_grid_original_columns};
 pub use comparison_source::{GridComparisonTables, grid_comparison, set_grid_comparison};
 pub use folds::GridToggleRequested;
 pub use geometry::{
