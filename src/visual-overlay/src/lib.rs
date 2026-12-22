@@ -20,6 +20,7 @@ pub mod paint;
 mod preset_lists;
 mod rail;
 mod shapes_window;
+mod tracking_file;
 mod tracking_window;
 mod typeset_commands;
 pub mod views;

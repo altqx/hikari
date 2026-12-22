@@ -742,7 +742,7 @@ impl Gesture {
 
     /// Builds the time-filtered base document for previewing this gesture without mutating or
     /// cloning hidden lines.
-    pub fn preview_base(
+    fn preview_base(
         &self,
         document: &SubtitleDocument,
         time_ms: i64,
@@ -804,13 +804,6 @@ impl Gesture {
             next_line_id: parts.next_line_id,
             frame_rate: parts.frame_rate,
         })
-    }
-
-    /// Applies staged edits on top of a document returned by [`Self::preview_base`].
-    pub fn preview_from_base(&self, base: &SubtitleDocument) -> SubtitleDocument {
-        let mut out = base.clone();
-        self.apply_to(&mut out);
-        out
     }
 
     pub fn preview(

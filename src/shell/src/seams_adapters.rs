@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{Context, Entity, EventEmitter, Global};
-use hikari_document::LineId;
+use hikari_document::{DocumentId, LineId};
 use hikari_seams::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, EditorField, EditorFocusChannel,
     EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, PlaybackRangeUs,
     ProblemCounts, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity,
     RowMark, RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes,
-    VideoMetadata, VideoPreviewOverride,
+    VideoMetadata,
 };
 use hikari_task_pool::TaskPool;
 
@@ -20,6 +20,7 @@ use crate::inline_overlay::InlineOverlayHost;
 use crate::occlusion::OverlayOcclusion;
 use crate::overlays::ToastHost;
 use crate::status_bar::StatusBarHost;
+use crate::video_preview::{PreviewSource, VideoChange, VideoPreviews};
 
 /// Event emitted by [`MediaSessionEntity`] when clock, timeline, preview, or memory fonts change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub struct MediaSessionChanged {
 pub struct MediaSessionEntity {
     clock: PlaybackClock,
     timeline: MediaTimeline,
-    preview_override: VideoPreviewOverride,
+    previews: VideoPreviews,
     font_environment: FontEnvironment,
 }
 
@@ -56,7 +57,7 @@ impl MediaSessionEntity {
         Self {
             clock: PlaybackClock::default(),
             timeline: MediaTimeline::new(),
-            preview_override: VideoPreviewOverride::default(),
+            previews: VideoPreviews::default(),
             font_environment: FontEnvironment::default(),
         }
     }
@@ -69,8 +70,8 @@ impl MediaSessionEntity {
         &self.timeline
     }
 
-    pub fn preview_override(&self) -> &VideoPreviewOverride {
-        &self.preview_override
+    pub(crate) fn video_previews(&self) -> &VideoPreviews {
+        &self.previews
     }
 
     pub fn font_environment(&self) -> &FontEnvironment {
@@ -287,15 +288,15 @@ impl MediaSessionEntity {
         self.update_timeline(|timeline| timeline.set_keyframes(keyframes), cx)
     }
 
-    pub fn set_preview_override(
+    pub(crate) fn set_video_change(
         &mut self,
-        preview: VideoPreviewOverride,
+        source: PreviewSource,
+        change: Option<(DocumentId, VideoChange)>,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if self.preview_override == preview {
-            return false;
+    ) {
+        if !self.previews.set(source, change) {
+            return;
         }
-        self.preview_override = preview;
         cx.emit(MediaSessionChanged {
             clock_changed: false,
             timeline_changed: false,
@@ -306,7 +307,6 @@ impl MediaSessionEntity {
             timeline_generation: self.timeline.generation(),
         });
         cx.notify();
-        true
     }
 
     pub fn set_font_environment(&mut self, env: FontEnvironment, cx: &mut Context<Self>) -> bool {

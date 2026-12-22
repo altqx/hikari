@@ -1,21 +1,18 @@
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Global, IntoElement,
     KeyDownEvent, Render, Rgba, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
     px, rgb,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec,
-    I18nHandle, MediaSessionHandle, Modality, WorkspaceHandle, open_dialog_window,
+    I18nHandle, Modality, PreviewSource, WorkspaceHandle, hide_from_video, open_dialog_window,
+    show_on_video,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
 use hikari_tools::interpolate::{
     self, Options, Plan, Problem, Run, Skip, apply_plan, selected_run,
@@ -25,14 +22,12 @@ use serde_json::json;
 
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
 use crate::grid_lines::ShownLines;
-use crate::host::editable_session_entity;
+use crate::host::{editable_session_entity, line_texts};
 use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder};
 
 const COMMAND: &str = "GLOBAL_INTERPOLATE_LINES";
-
-static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(1 << 48);
 
 struct OpenInterpolate {
     handle: DialogWindowHandle,
@@ -749,34 +744,14 @@ impl DialogContent for InterpolateLinesWindow {
 }
 
 fn set_preview(texts: Option<Vec<(LineId, String)>>, cx: &mut App) {
-    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let preview = match (texts, editable_session_entity(cx)) {
-        (Some(texts), Some(entity)) => {
-            let mut doc = entity.read(cx).document().clone();
-            for (id, text) in texts {
-                if let Some(existing) = doc.line(id) {
-                    let mut updated: Line = (**existing).clone();
-                    updated.text = text.into_bytes();
-                    let _ = doc.replace_line(Arc::new(updated).into());
-                }
-            }
-            let bytes = encode_ass(
-                doc.parts(),
-                SaveOptions {
-                    renderer: true,
-                    hide_original_on_video: false,
-                },
-            );
-            let revision = PREVIEW_REVISION.fetch_add(1, Ordering::Relaxed);
-            VideoPreviewOverride::active(Arc::from(bytes), revision)
+    match (texts, editable_session_entity(cx)) {
+        (Some(texts), Some(session)) => {
+            let texts = texts.into_iter().map(|(id, text)| (id, text.into_bytes()));
+            let change = line_texts(texts.collect());
+            show_on_video(PreviewSource::Interpolate, &session, change, cx);
         }
-        _ => VideoPreviewOverride::inactive(),
-    };
-    media.update(cx, |m, mcx| {
-        m.set_preview_override(preview, mcx);
-    });
+        _ => hide_from_video(PreviewSource::Interpolate, cx),
+    }
 }
 
 fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
