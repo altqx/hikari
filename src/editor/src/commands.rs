@@ -212,10 +212,10 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         }
 
         register_panel_action(reg, &panel, "GLOBAL_NEXT_LINE", |p, _, cx| {
-            json!(p.next_line(1, cx))
+            json!(p.next_line(true, cx))
         });
         register_panel_action(reg, &panel, "GLOBAL_PREVIOUS_LINE", |p, _, cx| {
-            json!(p.next_line(-1, cx))
+            json!(p.next_line(false, cx))
         });
         register_panel_action(reg, &panel, "GLOBAL_INSERT_HARD_SPACE", |p, w, cx| {
             json!(p.insert_hard_space(w, cx))

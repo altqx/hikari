@@ -661,6 +661,7 @@ name = "hikari-document"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-file-port",
  "hikari-subtitle",
  "hikari-task-pool",
 ]
@@ -672,6 +673,13 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-subtitle",
+]
+
+[[package]]
+name = "hikari-file-port"
+version = "0.1.0"
+dependencies = [
+ "hikari-task-pool",
 ]
 
 [[package]]

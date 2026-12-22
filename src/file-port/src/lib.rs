@@ -14,8 +14,8 @@ pub use reveal::{
 use hikari_task_pool::TaskPool;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -43,6 +43,8 @@ pub struct DestinationKey(pub PathBuf);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WriteOutcome {
     Written,
+    /// Written, but the disk could not confirm that it is stored.
+    DurabilityUncertain,
     Cancelled,
     Failed,
 }
@@ -126,25 +128,68 @@ fn temp_path_for(target: &Path, permit: PermitId) -> PathBuf {
     target.with_file_name(name)
 }
 
-fn default_publish(temp: &Path, target: &Path) -> Result<(), PublishError> {
-    match fs::rename(temp, target) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            #[cfg(windows)]
-            if matches!(
-                err.raw_os_error(),
-                Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
-            ) && !target.is_dir()
-            {
-                return Err(PublishError::Retryable);
-            }
-            let _ = err;
-            Err(PublishError::Fatal)
+/// The temporary file takes what of an existing `target` a replacement would lose.
+fn create_temp(temp: &Path, target: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    if let Ok(meta) = fs::metadata(target) {
+        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+        const KEPT: u32 = 0x2 | 0x20 | 0x2000; // hidden, archive, not content indexed
+        options.attributes(meta.file_attributes() & KEPT);
+    }
+    let file = options.open(temp)?;
+    #[cfg(unix)]
+    if let Ok(meta) = fs::metadata(target)
+        && meta.is_file()
+    {
+        let _ = file.set_permissions(meta.permissions());
+    }
+    Ok(file)
+}
+
+fn replace(
+    temp: &Path,
+    target: &Path,
+    options: &WriteOptions,
+) -> Result<(), (PublishError, io::Error)> {
+    if let Some(publish) = &options.publish {
+        return publish(temp, target).map_err(|kind| (kind, io::Error::other("publish refused")));
+    }
+    fs::rename(temp, target).map_err(|error| {
+        #[cfg(windows)]
+        if matches!(
+            error.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
+        ) && !target.is_dir()
+        {
+            return (PublishError::Retryable, error);
         }
+        (PublishError::Fatal, error)
+    })
+}
+
+/// Whether the disk confirmed that a replaced file is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Durability {
+    Confirmed,
+    Uncertain,
+}
+
+/// Why [`write_file`] left the destination as it was.
+#[derive(Debug)]
+pub enum WriteError {
+    Cancelled,
+    Io(io::Error),
+}
+
+impl From<io::Error> for WriteError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
     }
 }
 
-/// Writes `bytes` to a sibling temp file, fsyncs, preserves permissions, and atomically replaces `path`.
+/// As [`write_file`], with only the outcome.
 pub fn write_atomic(
     permit: PermitId,
     path: &Path,
@@ -152,90 +197,90 @@ pub fn write_atomic(
     cancel: &AtomicBool,
     options: &WriteOptions,
 ) -> WriteOutcome {
+    match write_file(permit, path, bytes, cancel, options) {
+        Ok(Durability::Confirmed) => WriteOutcome::Written,
+        Ok(Durability::Uncertain) => WriteOutcome::DurabilityUncertain,
+        Err(WriteError::Cancelled) => WriteOutcome::Cancelled,
+        Err(WriteError::Io(_)) => WriteOutcome::Failed,
+    }
+}
+
+/// Writes `bytes` to a sibling temp file, fsyncs, preserves permissions, and atomically replaces `path`. A destination
+/// another program holds is waited for as long as [`WriteOptions::replace_patience`].
+pub fn write_file(
+    permit: PermitId,
+    path: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+    options: &WriteOptions,
+) -> Result<Durability, WriteError> {
     let target = platform_path(path);
     let temp = temp_path_for(&target, permit);
+    let file = create_temp(&temp, &target)?;
+    let written = fill_and_replace(permit, file, &temp, &target, bytes, cancel, options);
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
+}
 
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&temp) {
-        Ok(file) => file,
-        Err(_) => return WriteOutcome::Failed,
-    };
-
-    let cleanup = |temp: &Path, outcome: WriteOutcome| {
-        let _ = fs::remove_file(temp);
-        outcome
-    };
-
-    let chunk_size = options.chunk_size.max(1);
-    for chunk in bytes.chunks(chunk_size) {
+fn fill_and_replace(
+    permit: PermitId,
+    mut file: File,
+    temp: &Path,
+    target: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+    options: &WriteOptions,
+) -> Result<Durability, WriteError> {
+    let go_on = || {
         if cancel.load(Ordering::Acquire) {
-            drop(file);
-            return cleanup(&temp, WriteOutcome::Cancelled);
+            return Err(WriteError::Cancelled);
         }
-        if file.write_all(chunk).is_err() {
-            drop(file);
-            return cleanup(&temp, WriteOutcome::Failed);
-        }
+        Ok(())
+    };
+    for chunk in bytes.chunks(options.chunk_size.max(1)) {
+        go_on()?;
+        file.write_all(chunk)?;
     }
-
-    if file.sync_all().is_err() {
-        drop(file);
-        return cleanup(&temp, WriteOutcome::Failed);
-    }
-
-    #[cfg(unix)]
-    if let Ok(meta) = fs::metadata(&target)
-        && meta.is_file()
-    {
-        let _ = fs::set_permissions(&temp, meta.permissions());
-    }
-
+    file.sync_all()?;
     if let Some(hook) = &options.before_publish {
         hook(permit);
     }
-
-    if cancel.load(Ordering::Acquire) {
-        drop(file);
-        return cleanup(&temp, WriteOutcome::Cancelled);
-    }
-
+    go_on()?;
     drop(file);
 
     if options.reject_readonly_destination
-        && let Ok(meta) = fs::metadata(&target)
+        && let Ok(meta) = fs::metadata(target)
         && meta.permissions().readonly()
     {
-        return cleanup(&temp, WriteOutcome::Failed);
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
     }
 
     let deadline = Instant::now() + options.replace_patience;
-    loop {
-        let result = match &options.publish {
-            Some(publish) => publish(&temp, &target),
-            None => default_publish(&temp, &target),
-        };
-        match result {
-            Ok(()) => break,
-            Err(PublishError::Fatal) => return cleanup(&temp, WriteOutcome::Failed),
-            Err(PublishError::Retryable) => {
-                if cancel.load(Ordering::Acquire) {
-                    return cleanup(&temp, WriteOutcome::Cancelled);
-                }
-                if Instant::now() >= deadline {
-                    return cleanup(&temp, WriteOutcome::Failed);
-                }
-                thread::sleep(Duration::from_millis(25));
-            }
+    while let Err((kind, error)) = replace(temp, target, options) {
+        go_on()?;
+        if kind == PublishError::Fatal || Instant::now() >= deadline {
+            return Err(error.into());
         }
+        thread::sleep(Duration::from_millis(25));
     }
 
-    #[cfg(unix)]
-    if let Some(parent) = target.parent()
-        && let Ok(dir) = fs::File::open(parent)
-    {
-        let _ = dir.sync_all();
-    }
+    Ok(sync_folder_of(target))
+}
 
-    WriteOutcome::Written
+#[cfg(unix)]
+fn sync_folder_of(target: &Path) -> Durability {
+    let folder = target.parent().filter(|p| !p.as_os_str().is_empty());
+    match File::open(folder.unwrap_or(Path::new("."))).and_then(|dir| dir.sync_all()) {
+        Ok(()) => Durability::Confirmed,
+        Err(_) => Durability::Uncertain,
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_folder_of(_: &Path) -> Durability {
+    Durability::Confirmed
 }
 
 #[derive(Default)]
@@ -332,5 +377,51 @@ impl FileWritePort for FilePort {
 impl Drop for FilePort {
     fn drop(&mut self) {
         self.wait_idle();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn a_held_destination_is_waited_for_and_a_failed_replacement_leaves_it_alone() {
+        let dir = std::env::temp_dir().join(format!("hikari-file-port-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ep.ass");
+        fs::write(&path, b"old").unwrap();
+        let write = |permit, tries_held: usize, patience| {
+            let tries = AtomicUsize::new(0);
+            let options = WriteOptions {
+                replace_patience: patience,
+                publish: Some(Arc::new(move |temp, target| {
+                    if tries.fetch_add(1, Ordering::Relaxed) < tries_held {
+                        return Err(PublishError::Retryable);
+                    }
+                    fs::rename(temp, target).map_err(|_| PublishError::Fatal)
+                })),
+                ..WriteOptions::default()
+            };
+            write_file(
+                PermitId(permit),
+                &path,
+                b"new",
+                &AtomicBool::new(false),
+                &options,
+            )
+        };
+        assert!(matches!(
+            write(1, usize::MAX, Duration::ZERO),
+            Err(WriteError::Io(_))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+
+        let written = write(2, 2, Duration::from_secs(60)).unwrap();
+        assert_eq!(written, Durability::Confirmed);
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
