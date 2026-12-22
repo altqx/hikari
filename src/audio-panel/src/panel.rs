@@ -566,9 +566,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
                 let mut runs = |key: &'static str, cx: &mut App| {
                     let key = Keystroke::parse(key).expect("key");
-                    entity.update(cx, |panel, cx| {
-                        panel.handle_keystroke(HotkeyWindow::Audio, &key, Some(&mut *window), cx)
-                    })
+                    entity.update(cx, |panel, cx| panel.handle_keystroke(&key, window, cx))
                 };
                 assert_eq!((runs("c", cx), runs("f9", cx)), (true, false));
 
@@ -789,82 +787,25 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Shown too
     fn settings_changes_apply_live_across_audio_panel_behaviors() {
         use gpui::Keystroke;
         use hikari_audio_core::{
-            KaraokeTapMode, PlayMode, SpectrumCurve, TimingKeysEverywhere,
+            KaraokeTapMode, PlayMode, SpectrumCurve,
+            TimingKeysEverywhere::{self, Always, InTimingLayout, Never},
             playback_volume_from_slider,
         };
         use hikari_seams::Timecodes;
         use hikari_settings::{Defaults, SettingValue, ids};
-        use hikari_shell::{HotkeyWindow, KeymapEntity, SettingsEntity, SettingsHandle};
+        use hikari_shell::{SettingsEntity, SettingsHandle};
 
-        let keymap = KeymapEntity::with_defaults();
-        let play_key = Keystroke::parse("s").expect("valid keystroke");
-        let arrow = Keystroke::parse("left").expect("valid keystroke");
-        assert_eq!(
-            crate::resolve_audio_action_with_policy(
-                &keymap,
-                HotkeyWindow::Video,
-                &play_key,
-                TimingKeysEverywhere::Never,
-                true,
-                false,
-            ),
-            None
-        );
-        assert!(
-            crate::resolve_audio_action_with_policy(
-                &keymap,
-                HotkeyWindow::Video,
-                &play_key,
-                TimingKeysEverywhere::InTimingLayout,
-                true,
-                false,
-            )
-            .is_some()
-        );
-        assert_eq!(
-            crate::resolve_audio_action_with_policy(
-                &keymap,
-                HotkeyWindow::Video,
-                &play_key,
-                TimingKeysEverywhere::InTimingLayout,
-                false,
-                false,
-            ),
-            None
-        );
-        assert!(
-            crate::resolve_audio_action_with_policy(
-                &keymap,
-                HotkeyWindow::Video,
-                &play_key,
-                TimingKeysEverywhere::Always,
-                false,
-                false,
-            )
-            .is_some()
-        );
-        assert_eq!(
-            crate::resolve_audio_action_with_policy(
-                &keymap,
-                HotkeyWindow::Video,
-                &arrow,
-                TimingKeysEverywhere::Always,
-                true,
-                false,
-            ),
-            None
-        );
-        assert_eq!(
-            crate::resolve_audio_action_with_policy(
-                &keymap,
-                HotkeyWindow::Editor,
-                &play_key,
-                TimingKeysEverywhere::Always,
-                true,
-                true,
-            ),
-            None
-        );
+        let passes = |key: &'static str, typing, policy, timing_layout| {
+            let key = Keystroke::parse(key).expect("valid keystroke");
+            crate::view::other_panels_pass(&key, typing, policy, timing_layout)
+        };
+        assert!(!passes("s", false, Never, true));
+        assert!(passes("s", false, InTimingLayout, true));
+        assert!(!passes("s", false, InTimingLayout, false));
+        assert!(passes("s", false, Always, false));
+        assert!(!passes("s", true, Always, false));
+        assert!(passes("ctrl-s", true, Always, false));
+        assert!(!passes("ctrl-left", true, Always, false));
 
         run_headless(|session| async move {
             let script = "\
@@ -1109,7 +1050,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
     #[test]
     fn audio_timing_workflow_commits_appends_navigates_and_undo_redos() {
         use gpui::Keystroke;
-        use hikari_shell::HotkeyWindow;
 
         run_headless(|session| async move {
             let script = "\
@@ -1173,34 +1113,14 @@ Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Three
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
                 entity.update(cx, |panel, cx| {
                     for _ in 0..3 {
-                        assert!(panel.handle_keystroke(
-                            HotkeyWindow::Audio,
-                            &key_c,
-                            Some(window),
-                            cx
-                        ));
-                        assert!(panel.handle_keystroke(
-                            HotkeyWindow::Audio,
-                            &key_v,
-                            Some(window),
-                            cx
-                        ));
-                        assert!(panel.handle_keystroke(
-                            HotkeyWindow::Audio,
-                            &key_enter,
-                            Some(window),
-                            cx
-                        ));
+                        assert!(panel.handle_keystroke(&key_c, window, cx));
+                        assert!(panel.handle_keystroke(&key_v, window, cx));
+                        assert!(panel.handle_keystroke(&key_enter, window, cx));
                     }
-                    assert!(panel.handle_keystroke(HotkeyWindow::Audio, &key_z, Some(window), cx));
-                    assert!(panel.handle_keystroke(HotkeyWindow::Audio, &key_z, Some(window), cx));
-                    assert!(panel.handle_keystroke(
-                        HotkeyWindow::Audio,
-                        &key_right,
-                        Some(window),
-                        cx
-                    ));
-                    assert!(panel.handle_keystroke(HotkeyWindow::Audio, &key_b, Some(window), cx));
+                    assert!(panel.handle_keystroke(&key_z, window, cx));
+                    assert!(panel.handle_keystroke(&key_z, window, cx));
+                    assert!(panel.handle_keystroke(&key_right, window, cx));
+                    assert!(panel.handle_keystroke(&key_b, window, cx));
                     assert_eq!(panel.selection_start_ms(), 4800);
                     assert_eq!(panel.selection_end_ms(), 6300);
                     assert!(!panel.is_modified());

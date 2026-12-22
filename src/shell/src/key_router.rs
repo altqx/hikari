@@ -9,6 +9,7 @@ use crate::controls::mark_focused_as_tab;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 use crate::pointer_focus::note_used_text_field;
+use crate::timing_keys::run_timing_key;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -177,6 +178,12 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
 }
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if !records_keys(window)
+        && key_dispatch_context(&window.context_stack(), cx).scope == HotkeyWindow::Editor
+        && run_timing_key(HotkeyWindow::Editor, event, window, cx)
+    {
+        return true;
+    }
     let Some(id) = shortcut_command(event, window, cx) else {
         return false;
     };
