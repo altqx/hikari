@@ -3882,7 +3882,6 @@ dependencies = [
  "icu_datetime",
  "icu_locale_core",
  "image",
- "raw-window-handle",
  "serde",
  "serde_json",
  "sha1_smol",
