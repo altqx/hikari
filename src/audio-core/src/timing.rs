@@ -1480,6 +1480,7 @@ mod tests {
             extradata: Vec::new(),
             next_line_id: (entries.len() + 1) as u64,
             frame_rate: Some(rate),
+            native: None,
         })
     }
 
