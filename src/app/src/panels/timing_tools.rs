@@ -6,16 +6,16 @@ use super::{ids, show_panel};
 /// qt-final's `timingLayout`: the Timing postprocessor shown, with History beside it.
 pub(super) fn show_timing_tools(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     let focused = window.focused(cx);
-    show_panel(dock, ids::POSTPROCESSOR, window, cx);
-    if !dock.read(cx).is_locked(cx) && !has_place(dock, ids::HISTORY, cx) {
-        add_history(dock, window, cx);
+    if !is_floating(dock, ids::POSTPROCESSOR, cx) {
+        show_panel(dock, ids::POSTPROCESSOR, window, cx);
     }
+    add_history(dock, window, cx);
     if let Some(focused) = focused {
         window.focus(&focused, cx);
     }
 }
 
-fn has_place(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
+pub(super) fn has_place(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
     let dock = dock.read(cx);
     let docked = || {
         let entry = dock.catalog().get(name)?;
@@ -26,7 +26,15 @@ fn has_place(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
         || docked().is_some()
 }
 
-fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+fn is_floating(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
+    dock.read(cx).floating_host().read(cx).is_floating(name)
+}
+
+/// qt-final's `addHistory`: History beside the Timing postprocessor, unless it has a place already.
+pub(super) fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    if dock.read(cx).is_locked(cx) || has_place(dock, ids::HISTORY, cx) {
+        return;
+    }
     let Ok(history) = dock.update(cx, |dock, cx| dock.ensure_entry(ids::HISTORY, window, cx))
     else {
         return;
@@ -37,6 +45,14 @@ fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) 
         let after = panels.iter().position(|name| name == ids::POSTPROCESSOR);
         panels.insert(after.map_or(0, |index| index + 1), ids::HISTORY.to_owned());
         dock.update(cx, |dock, cx| dock.set_sidebars(side_bars, cx));
+        return;
+    }
+    if is_floating(dock, ids::POSTPROCESSOR, cx) {
+        let host = dock.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            let _ = host.pair_floating_panels(ids::POSTPROCESSOR, ids::HISTORY, window, cx);
+            host.select_panel(ids::POSTPROCESSOR, cx);
+        });
         return;
     }
     let Some(postprocessor) = dock.read(cx).catalog().get(ids::POSTPROCESSOR) else {

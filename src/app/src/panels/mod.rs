@@ -569,11 +569,10 @@ pub(crate) fn show_panel(
     let Ok(entry) = dock.update(cx, |dock, cx| dock.ensure_entry(name, window, cx)) else {
         return;
     };
-    let in_side_bar = dock.read(cx).sidebars().contains_panel(name).is_some();
-    let area = dock.read(cx).dock_area().clone();
-    let placed = find_panel_placement(area.read(cx), entry.panel_id(cx)).is_some()
-        || dock.read(cx).floating_host().read(cx).is_floating(name);
-    if !in_side_bar && !placed {
+    if name == ids::HISTORY {
+        timing_tools::add_history(dock, window, cx);
+    }
+    if !timing_tools::has_place(dock, name, cx) {
         open_at_first_place(dock, &entry, window, cx);
     }
     dock.update(cx, |dock, cx| {

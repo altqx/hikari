@@ -708,9 +708,9 @@ impl TimingAssistantView {
     }
 }
 
-/// A button's action, except on Enter: the panel's own Enter already accepts the line.
 type Action = fn(&mut TimingAssistantView, &mut Window, &mut Context<TimingAssistantView>);
 
+/// A button's action, except on Enter: the panel's own Enter already accepts the line.
 fn on_press(
     cx: &Context<TimingAssistantView>,
     action: Action,

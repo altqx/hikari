@@ -1,15 +1,18 @@
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    KeyDownEvent, Render, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Window, div,
-    prelude::*,
+    App, AppContext as _, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter,
+    Focusable as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Subscription,
+    Window, canvas, div, prelude::*,
 };
 use gpui_component::input::{Backspace, Copy, Cut, Delete, InputEvent, InputState, Paste};
 use hikari_editor_core::{
-    TIME_FIELD_DIGITS, TimeCtrlForm, TimeFieldEdit, TimeFieldForm, TimeFieldMouse, TimeFieldState,
-    backspace_time_field, paste_into_time_field, to_utf8, to_utf16, type_into_time_field,
-    wheel_time_field,
+    TIME_FIELD_DIGITS, TimeCtrlForm, TimeFieldDrag, TimeFieldEdit, TimeFieldForm, TimeFieldMouse,
+    TimeFieldState, backspace_time_field, begin_time_field_drag, drag_time_field,
+    paste_into_time_field, to_utf8, to_utf16, type_into_time_field, wheel_time_field,
 };
 use hikari_shell::controls::TextField;
+
+const DRAG_DISTANCE: f64 = 10.0;
 
 /// The user changed the field to a text its form holds, or finished with it.
 pub struct TimeFieldChanged;
@@ -19,7 +22,14 @@ pub struct TimeField {
     input: Entity<InputState>,
     frames: bool,
     label: SharedString,
+    right_press: Option<RightPress>,
     _input: Subscription,
+}
+
+struct RightPress {
+    at: Point<Pixels>,
+    drag: TimeFieldDrag,
+    moved: bool,
 }
 
 impl EventEmitter<TimeFieldChanged> for TimeField {}
@@ -30,6 +40,10 @@ fn form(frames: bool) -> TimeFieldForm {
     } else {
         TimeFieldForm::Ass
     }
+}
+
+fn whole_pixels(at: Point<Pixels>) -> (i32, i32) {
+    (f32::from(at.x) as i32, f32::from(at.y) as i32)
 }
 
 fn holds(frames: bool, text: &str) -> bool {
@@ -53,11 +67,12 @@ impl TimeField {
             input,
             frames: false,
             label: SharedString::default(),
+            right_press: None,
             _input: changes,
         }
     }
 
-    pub fn text(&self, cx: &gpui::App) -> SharedString {
+    pub fn text(&self, cx: &App) -> SharedString {
         self.input.read(cx).value()
     }
 
@@ -78,7 +93,7 @@ impl TimeField {
         });
     }
 
-    fn state(&self, cx: &gpui::App) -> TimeFieldState {
+    fn state(&self, cx: &App) -> TimeFieldState {
         let input = self.input.read(cx);
         let selected = input.selected_range();
         TimeFieldState::from_str(&input.value(), selected.start, selected.end)
@@ -150,35 +165,120 @@ impl TimeField {
         }
     }
 
-    fn on_wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let notches = match event.delta {
             ScrollDelta::Lines(lines) => lines.y,
             ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
         } as i32;
-        let input = self.input.read(cx);
-        let (column, _) = input.index_for_mouse_position(event.position);
-        let mouse = TimeFieldMouse {
-            form: TimeCtrlForm::Ass,
-            frames: self.frames,
-        };
-        if let Some(text) = wheel_time_field(mouse, &to_utf16(&input.value()), column, notches) {
-            let mut state = self.state(cx);
-            state.selection_start = state.selection_start.min(text.len());
-            state.selection_end = state.selection_end.min(text.len());
-            state.text = text;
-            let edit = TimeFieldEdit {
-                state,
-                changed: true,
-                bell: false,
-            };
-            self.take(edit, window, cx);
+        let column = self.character_under(event.position, cx);
+        let text = to_utf16(&self.text(cx));
+        if let Some(text) = wheel_time_field(self.mouse(), &text, column, notches) {
+            self.step_to(text, window, cx);
         }
         cx.stop_propagation();
+    }
+
+    fn mouse(&self) -> TimeFieldMouse {
+        TimeFieldMouse {
+            form: TimeCtrlForm::Ass,
+            frames: self.frames,
+        }
+    }
+
+    fn character_under(&self, at: Point<Pixels>, cx: &App) -> usize {
+        let input = self.input.read(cx);
+        let (nearest_gap, _) = input.index_for_mouse_position(at);
+        let gap_is_right_of_mouse = input
+            .range_to_bounds(&(nearest_gap..nearest_gap))
+            .is_some_and(|gap| gap.origin.x > at.x);
+        nearest_gap.saturating_sub(usize::from(gap_is_right_of_mouse))
+    }
+
+    fn step_to(&mut self, text: Vec<u16>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut state = self.state(cx);
+        state.selection_start = state.selection_start.min(text.len());
+        state.selection_end = state.selection_end.min(text.len());
+        state.text = text;
+        let edit = TimeFieldEdit {
+            state,
+            changed: true,
+            bell: false,
+        };
+        self.take(edit, window, cx);
+    }
+
+    fn on_right_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let column = self.character_under(event.position, cx);
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_selected_range(column..column, cx);
+        });
+        let (x, y) = whole_pixels(event.position);
+        let text = to_utf16(&self.text(cx));
+        self.right_press = Some(RightPress {
+            at: event.position,
+            drag: begin_time_field_drag(self.mouse(), &text, column, x, y),
+            moved: false,
+        });
+        cx.stop_propagation();
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let still_held = event.pressed_button == Some(MouseButton::Right);
+        let Some(mut press) = self.right_press.take().filter(|_| still_held) else {
+            return;
+        };
+        let (x, y) = whole_pixels(event.position);
+        let next = drag_time_field(self.mouse(), &mut press.drag, x, y);
+        press.moved |= next.is_some() || (event.position - press.at).magnitude() >= DRAG_DISTANCE;
+        self.right_press = Some(press);
+        if let Some(text) = next {
+            self.step_to(text, window, cx);
+        }
+    }
+
+    fn keep_menu_closed_after_drag(
+        &mut self,
+        event: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button == MouseButton::Right
+            && self.right_press.take().is_some_and(|press| press.moved)
+        {
+            cx.stop_propagation();
+        }
+    }
+
+    fn mouse_moves_anywhere_in_window(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let field = cx.entity();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        field.update(cx, |field, cx| field.on_mouse_move(event, window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 }
 
 impl gpui::Focusable for TimeField {
-    fn focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+    fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
         self.input.focus_handle(cx)
     }
 }
@@ -198,7 +298,10 @@ impl Render for TimeField {
             .capture_action(cx.listener(|this, _: &Cut, window, cx| {
                 this.copy_whole_time(window, cx);
             }))
-            .on_scroll_wheel(cx.listener(Self::on_wheel))
+            .on_scroll(cx.listener(Self::on_wheel))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_press))
+            .capture_any_mouse_up(cx.listener(Self::keep_menu_closed_after_drag))
+            .child(self.mouse_moves_anywhere_in_window(cx))
             .child(TextField::new("time-field-text", &self.input).aria_label(self.label.clone()))
     }
 }

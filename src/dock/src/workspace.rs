@@ -1037,6 +1037,12 @@ impl DockWorkspace {
             cx.notify();
             return Ok(());
         }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_panel(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
         let panel_id = entry.panel_id(cx);
         if find_panel_placement(self.dock_area.read(cx), panel_id).is_some() {
             self.dock_area
@@ -2466,6 +2472,22 @@ mod tests {
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_names()),
             ["Log"]
         );
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.show_panel("Log", window, cx).expect("show Log");
+            });
+        });
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, cx| {
+            assert_eq!(ws.floating_host().read(cx).floating_names(), ["Log"]);
+            let log = ws.catalog().get("Log").expect("built Log").panel_id(cx);
+            assert_eq!(
+                find_panel_placement(ws.dock_area().read(cx), log),
+                None,
+                "a floating panel must not also be docked"
+            );
+        });
     }
 
     #[gpui::test]
