@@ -26,10 +26,10 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
             let log = app_log(cx);
             log.lock()
                 .set_mask(Arc::new(|text| text.replace("s3cret", "•••")));
-            log_notice(cx, LogSeverity::Info, "Save", "third");
             post_notice(
                 cx,
-                LogNoticeRequest::new(LogSeverity::Info, "Key", "is s3cret").details("KEY=s3cret"),
+                LogNoticeRequest::new(LogSeverity::Info, "Save", "third s3cret")
+                    .details("KEY=s3cret"),
             );
 
             let other_reader = app_log(cx);
@@ -70,13 +70,7 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                     (
                         LogSeverity::Info,
                         "Save".into(),
-                        "third".into(),
-                        String::new()
-                    ),
-                    (
-                        LogSeverity::Info,
-                        "Key".into(),
-                        "is •••".into(),
+                        "third •••".into(),
                         "KEY=•••".into()
                     ),
                 ]
@@ -91,8 +85,7 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                 vec![
                     ("first".into(), 0),
                     ("second".into(), 2),
-                    ("third".into(), 0),
-                    ("is •••".into(), 0)
+                    ("third •••".into(), 0)
                 ]
             );
             drop(store);
@@ -107,7 +100,7 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                 vec![
                     (ToastLevel::Warning, "Fonts: first".into(), false),
                     (ToastLevel::Error, "Open: second".into(), false),
-                    (ToastLevel::Info, "Save: third".into(), true),
+                    (ToastLevel::Info, "Save: third s3cret".into(), true),
                 ]
             );
         });
