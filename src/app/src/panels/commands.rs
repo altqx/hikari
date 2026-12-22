@@ -406,53 +406,49 @@ pub(super) fn register(cx: &mut App) {
         }
 
         for panel in super::view_menu::panels() {
-            let show = panel_show_command(panel);
-            ensure(reg, &show);
-            reg.register_handler(&show, move |_, _, cx| {
-                request_panel(panel, PanelAction::Show, cx);
-                ok()
-            });
-            reg.set_availability(&show, move |cx| {
-                if panel == ids::ORIGINAL && !in_translation_mode(cx) {
-                    CommandAvailability::Disabled(Some("main-window-only-in-translation-mode"))
-                } else if !registered(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else {
-                    locked_reason(cx)
-                }
-            });
-
-            let float = panel_float_command(panel);
-            ensure(reg, &float);
-            reg.register_handler(&float, move |_, _, cx| {
-                request_panel(panel, PanelAction::Float, cx);
-                ok()
-            });
-            reg.set_availability(&float, move |cx| {
-                if !panel_shown(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else {
-                    locked_reason(cx)
-                }
-            });
-
-            let close = panel_close_command(panel);
-            ensure(reg, &close);
-            reg.register_handler(&close, move |_, _, cx| {
-                request_panel(panel, PanelAction::Close, cx);
-                ok()
-            });
-            reg.set_availability(&close, move |cx| {
-                if !panel_shown(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else {
-                    locked_reason(cx)
-                }
-            });
+            register_panel_commands(reg, panel);
         }
 
         register_panel_menu(reg);
     });
+}
+
+type PanelAvailability = fn(&str, &App) -> CommandAvailability;
+
+fn openable(panel: &str, cx: &App) -> CommandAvailability {
+    if panel == ids::ORIGINAL && !in_translation_mode(cx) {
+        CommandAvailability::Disabled(Some("main-window-only-in-translation-mode"))
+    } else if registered(panel, cx) {
+        locked_reason(cx)
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+fn movable(panel: &str, cx: &App) -> CommandAvailability {
+    if panel_shown(panel, cx) {
+        locked_reason(cx)
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+pub(super) fn register_panel_commands(reg: &mut CommandRegistry, panel: &str) {
+    let commands: [(String, PanelAction, PanelAvailability); 3] = [
+        (panel_show_command(panel), PanelAction::Show, openable),
+        (panel_float_command(panel), PanelAction::Float, movable),
+        (panel_close_command(panel), PanelAction::Close, movable),
+    ];
+    for (id, action, available) in commands {
+        ensure(reg, &id);
+        let name = panel.to_owned();
+        reg.register_handler(&id, move |_, _, cx| {
+            request_panel(&name, action, cx);
+            ok()
+        });
+        let name = panel.to_owned();
+        reg.set_availability(&id, move |cx| available(&name, cx));
+    }
 }
 
 fn register_panel_menu(reg: &mut CommandRegistry) {

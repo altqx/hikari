@@ -35,7 +35,10 @@ pub use manifest_text::{package_read_text, refusal_text};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };
-pub use panels::{COMMAND_PANEL_MENU, DroppedFileGrants, GrantDroppedFile, plugin_panel_menu};
+pub use panels::{
+    COMMAND_PANEL_MENU, DroppedFileGrants, GrantDroppedFile, PluginPanel, plugin_panel_menu,
+    plugin_panels,
+};
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
     end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,

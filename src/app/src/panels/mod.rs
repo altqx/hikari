@@ -6,6 +6,7 @@ mod layout;
 mod layout_dialogs;
 mod menu;
 mod notices;
+mod plugin_panels;
 mod saved;
 mod side_bars;
 mod status;
@@ -456,6 +457,7 @@ pub(crate) fn build_dock(
     PanelHost::install(window.window_handle(), run_panel_action, cx);
     commands::register(cx);
     view_menu::register(cx);
+    plugin_panels::register(cx);
     notices::register_layout_bar(cx);
     side_bars::follow_setting(cx);
     if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
@@ -648,12 +650,34 @@ pub(crate) fn show_panel(
     });
 }
 
+fn is_plugin_panel(name: &str) -> bool {
+    name.starts_with("plugin:")
+}
+
+/// The side bar a plugin's panel first opens in; one that belongs at the bottom opens in no side bar.
+fn plugin_side_bar(entry: &DockPanelEntry, bars: &SideBarFrameState) -> Option<SideBarEdge> {
+    if !is_plugin_panel(entry.name()) {
+        return None;
+    }
+    match entry.meta().preferred_placement {
+        DockPlacement::Left => Some(visual_edge(bars, true)),
+        DockPlacement::Right => Some(visual_edge(bars, false)),
+        _ => None,
+    }
+}
+
 fn open_at_first_place(
     dock: &Entity<DockWorkspace>,
     entry: &DockPanelEntry,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let Some(edge) = plugin_side_bar(entry, dock.read(cx).sidebars()) {
+        dock.update(cx, |dock, cx| {
+            let _ = dock.move_panel_to_sidebar(entry.name(), edge, window, cx);
+        });
+        return;
+    }
     let catalog = dock.read(cx).catalog().clone();
     let area = dock.read(cx).dock_area().clone();
     let least = panel_least_map(dock.read(cx), cx);
@@ -676,7 +700,7 @@ fn open_at_first_place(
                 && let Some(node) = editor.and_then(node_of)
             {
                 FirstPlace::TabOf(node)
-            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) {
+            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) || is_plugin_panel(&name) {
                 let row = bottom_row.iter().find_map(|id| node_of(*id));
                 match (row, grid_node) {
                     (Some(node), _) => FirstPlace::TabOf(node),

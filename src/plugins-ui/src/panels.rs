@@ -29,6 +29,41 @@ pub(crate) fn dock_id(plugin: &str, panel: &str) -> String {
     format!("plugin:{plugin}/{panel}")
 }
 
+/// A panel of a plugin that is on, for View › Panels and the command palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginPanel {
+    /// The panel's name in the dock, for `hikari_shell::request_panel`.
+    pub dock_id: String,
+    pub title: String,
+    pub plugin_name: String,
+}
+
+/// The panels of the plugins that are on, by plugin name.
+pub fn plugin_panels(cx: &App) -> Vec<PluginPanel> {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() else {
+        return Vec::new();
+    };
+    let mut panels = rt.with_state(|st| {
+        let widgets = st.widget_panels.values();
+        let widgets = widgets.map(|p| (&p.plugin_id, &p.dock_id, &p.title));
+        let webviews = st.webview_panels.values();
+        let webviews = webviews.map(|p| (&p.plugin_id, &p.dock_id, &p.title));
+        widgets
+            .chain(webviews)
+            .filter_map(|(plugin, dock_id, title)| {
+                let plugin = st.plugins.get(plugin).filter(|p| p.enabled)?;
+                Some(PluginPanel {
+                    dock_id: dock_id.clone(),
+                    title: title.clone(),
+                    plugin_name: plugin.name.clone(),
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    panels.sort_by_cached_key(|p| (p.plugin_name.to_lowercase(), p.title.to_lowercase()));
+    panels
+}
+
 pub(crate) fn panel_status(plugin: &str, panel: &str, cx: &App) -> PanelStatus {
     let known = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
         rt.with_state(|st| {
