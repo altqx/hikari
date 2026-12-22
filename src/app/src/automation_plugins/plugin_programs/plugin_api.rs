@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::sync::Arc;
 use std::thread;
 
@@ -15,17 +14,17 @@ use hikari_automation::{
 use hikari_document::DocumentId;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{PLUGIN_EVENTS, ServiceCall, ServiceReply};
-use hikari_plugin_runtime::api_hosts::{file_in_place, plugin_caller};
+use hikari_plugin_runtime::api_hosts::plugin_caller;
 use hikari_plugin_runtime::net::PluginHttpRelay;
 use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::{PluginApi, PluginCall, PluginMarks, answer_plugin};
 use hikari_shell::WorkspaceHandle;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{PluginEntry, PluginNews, Shared, lock, plugins_may_connect};
 use crate::api_host::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
-    marks_of_caller, subscribe_caller, with_api_host,
+    marks_of_caller, subscribe_caller,
 };
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
@@ -47,7 +46,7 @@ fn answer_of(result: ApiResult) -> ServiceReply {
     }
 }
 
-fn caller_id(plugin: &str) -> String {
+pub(super) fn caller_id(plugin: &str) -> String {
     format!("plugin:{plugin}")
 }
 
@@ -186,9 +185,6 @@ impl AppPluginApi {
         let reply = match (entry, serde_json::from_str::<Value>(params_json)) {
             (None, _) => refusal("unavailable", "Plugin is not running."),
             (_, Err(_)) => refusal("invalid_params", "params aren't JSON"),
-            (Some(entry), Ok(params)) if operation == "files.open" => {
-                open_file(&entry, &params, cx)
-            }
             (Some(entry), Ok(params)) => {
                 match self.call_api(call.plugin(), &entry, operation, params, cx) {
                     PluginAnswer::Now(result) => answer_of(result),
@@ -241,23 +237,6 @@ impl AppPluginApi {
 fn active_document(cx: &App) -> Option<u64> {
     let workspace = cx.try_global::<WorkspaceHandle>()?;
     workspace.0.read(cx).active_document().map(|id| id.0)
-}
-
-fn open_file(entry: &PluginEntry, params: &Value, cx: &mut App) -> ServiceReply {
-    let granted = |place: &str| {
-        let (_, folder, writable) = entry.folders.iter().find(|(id, ..)| id == place)?;
-        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
-        Some((folder, *writable))
-    };
-    match file_in_place(&entry.data_dir, granted, params) {
-        Ok((path, writable)) => {
-            let caller = caller_id(&entry.manifest.id);
-            let path = path.to_string_lossy();
-            let handle = with_api_host(cx, |api, _| api.grant_file(&caller, &path, writable));
-            answer(&json!({ "file": handle }))
-        }
-        Err(message) => refusal("not_granted", message),
-    }
 }
 
 /// Answers `call` with what `work` returns, which may block and so runs on its own thread.

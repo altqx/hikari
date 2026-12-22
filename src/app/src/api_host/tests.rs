@@ -11,6 +11,7 @@ use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_runtime::api_hosts::plugin_caller;
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::programs::PluginPrograms;
+use hikari_plugins_ui::PLUGIN_SERVICES;
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
@@ -559,6 +560,26 @@ fn no_caller_can_hand_a_command_a_file(cx: &mut TestAppContext) {
         run(cx, json!({ "command": "GLOBAL_EXPORT_SUBS_AS" })).unwrap();
         cx.run_until_parked();
         assert_eq!(std::mem::take(&mut *given.lock().unwrap()), [Value::Null]);
+    }
+}
+
+#[gpui::test]
+fn ai_and_mcp_callers_reach_no_plugin_service(cx: &mut TestAppContext) {
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let callers = ["ai", "mcp:client"].map(|id| Caller {
+        id: id.to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    });
+    for (caller, service) in callers
+        .iter()
+        .flat_map(|caller| PLUGIN_SERVICES.iter().map(move |service| (caller, service)))
+    {
+        let answer = cx.update(|cx| {
+            with_api_host(cx, |api, host| api.call(host, caller, service, &json!({})))
+        });
+        let error = answer.expect_err(service);
+        assert_eq!(error.code, errors::UNKNOWN_OPERATION, "{service}");
     }
 }
 

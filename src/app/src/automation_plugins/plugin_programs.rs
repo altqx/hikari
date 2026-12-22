@@ -1,4 +1,5 @@
 mod plugin_api;
+mod plugin_files;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,9 +38,9 @@ use hikari_plugin_runtime::programs::{
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginFilesGuard, PluginRuntimeGlobal, emit_plugin_event,
-    emit_program_event, plugin_process_state, plugin_secrets, report_program_refusal,
-    set_start_settings, start_plugin,
+    PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginRuntimeGlobal,
+    emit_plugin_event, emit_program_event, plugin_process_state, plugin_secrets,
+    report_program_refusal, set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -81,7 +82,6 @@ struct PluginEntry {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     settings: Map<String, Value>,
-    folders: Vec<(String, PathBuf, bool)>,
 }
 
 #[derive(Default)]
@@ -280,6 +280,9 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     };
     cx.default_global::<PluginApiFallback>()
         .set(Rc::new(plugin_api));
+    cx.set_global(PluginFileAccessHandle(Rc::new(
+        plugin_files::AppPluginFiles(global.shared.clone()),
+    )));
     if !cx.has_global::<ExternalProblemsHandle>() {
         let external = cx.new(|_| ExternalProblems::default());
         cx.set_global(ExternalProblemsHandle(external));
@@ -618,11 +621,6 @@ fn sync_plugins(
                         data_dir: p.data_dir.clone(),
                         cache_dir: installer.cache_folder(&p.id),
                         settings: effective_by_id.get(&p.id).cloned().unwrap_or_default(),
-                        folders: p
-                            .remembered_folders
-                            .iter()
-                            .map(|f| (f.handle.clone(), f.path.clone(), f.writable))
-                            .collect(),
                     },
                 )
             })

@@ -45,8 +45,6 @@ pub trait PluginFileAccess: 'static {
     fn project_folder(&self, cx: &App) -> Option<PathBuf>;
     /// Ends every handle the plugin holds.
     fn revoke(&self, plugin: &str, cx: &mut App);
-    /// The plugin stopped, so its handles end and an undo step it left open closes.
-    fn ended(&self, plugin: &str, cx: &mut App);
 }
 
 #[derive(Clone)]
@@ -746,7 +744,7 @@ pub fn forget_plugin_folder(plugin: &str, folder: &str, cx: &mut App) -> Result<
     forgotten
 }
 
-/// Ends a stopped plugin's questions, handles, and the folders it had for this run.
+/// Ends a stopped plugin's questions and the folders it had for this run.
 pub(crate) fn forget_files(plugin: &str, cx: &mut App) {
     let files = cx.default_global::<PluginFiles>();
     files.asks.retain(|ask| ask.plugin != plugin);
@@ -756,9 +754,6 @@ pub(crate) fn forget_files(plugin: &str, cx: &mut App) {
     if let Some(id) = gone {
         files.shown = None;
         withdraw_question(id, cx);
-    }
-    if let Ok(access) = access(cx) {
-        access.ended(plugin, cx);
     }
     show_next(cx);
 }

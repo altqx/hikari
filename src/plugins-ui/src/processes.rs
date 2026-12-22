@@ -904,10 +904,6 @@ mod tests {
         fn revoke(&self, _: &str, _: &mut App) {
             self.0.borrow_mut().clear();
         }
-
-        fn ended(&self, plugin: &str, cx: &mut App) {
-            self.revoke(plugin, cx);
-        }
     }
 
     fn ask_for_fonts(hosts: &FakeHosts, cx: &mut gpui::VisualTestContext) {
