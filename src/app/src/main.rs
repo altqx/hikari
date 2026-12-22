@@ -28,6 +28,7 @@ mod motion_wiring;
 mod node_mode;
 mod panels;
 mod project_garbage;
+mod project_key_providers;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
@@ -476,6 +477,7 @@ fn install_ai_runtime(
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(AgentPanelRegistration::new(agent_controller));
     });
+    project_key_providers::install(&features, cx);
     let features_on = features;
     cx.update_global::<CommandRegistry, _>(|commands, _| {
         register_ai_commands(
