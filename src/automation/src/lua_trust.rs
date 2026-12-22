@@ -1,0 +1,191 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
+use hikari_node_effects::{
+    NodeGraph, flatten_graph, graph_name_of, is_lua_node, node_field, parse_graph,
+};
+use hikari_subtitle::{Line, Record, SectionKind};
+
+use crate::macro_transaction::macro_line_of;
+use crate::template_preview::{TemplateKind, is_karaoke_line, template_kind_of};
+
+pub type SharedLuaTrust = Rc<RefCell<LuaTrust>>;
+
+/// Which open documents may run the Lua in their templates and graphs. Trust covers the code the
+/// document held when it was given; other code asks again.
+#[derive(Default)]
+pub struct LuaTrust {
+    approved: BTreeMap<SessionSerial, Vec<TrustState>>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct TrustState {
+    templates: String,
+    fields: BTreeSet<String>,
+    head: String,
+    graph_lua: BTreeSet<String>,
+}
+
+impl TrustState {
+    fn covers(&self, now: &Self) -> bool {
+        self.templates == now.templates
+            && self.head == now.head
+            && now.fields.is_subset(&self.fields)
+            && now.graph_lua.is_subset(&self.graph_lua)
+    }
+}
+
+impl LuaTrust {
+    pub fn trusts(&self, session: &DocumentSession) -> bool {
+        self.covers(session.serial(), &state_of(session, true))
+    }
+
+    /// Like [`Self::trusts`], for a run that reads the document without the line being edited.
+    pub fn trusts_without_draft(&self, session: &DocumentSession) -> bool {
+        self.covers(session.serial(), &state_of(session, false))
+    }
+
+    /// Like [`Self::trusts`], for the document with `graph` added to it.
+    pub fn trusts_with_graph(&self, session: &DocumentSession, graph: &NodeGraph) -> bool {
+        let mut now = state_of(session, true);
+        add_lua_of(graph, &mut now.graph_lua);
+        flatten_graph(graph).is_ok() && self.covers(session.serial(), &now)
+    }
+
+    pub fn trust(&mut self, session: &DocumentSession) {
+        let now = state_of(session, true);
+        if !self.covers(session.serial(), &now) {
+            self.approved.entry(session.serial()).or_default().push(now);
+        }
+    }
+
+    fn covers(&self, document: SessionSerial, now: &TrustState) -> bool {
+        self.approved
+            .get(&document)
+            .is_some_and(|states| states.iter().any(|state| state.covers(now)))
+    }
+}
+
+fn form_of(line: &Line) -> String {
+    let m = macro_line_of(line);
+    format!("{}:{}{}\n{}", m.style.len(), m.style, m.effect, m.text)
+}
+
+fn field_of(line: &Line, whole: bool) -> String {
+    let m = macro_line_of(line);
+    let mut field = format!("{}:{}{}", m.style.len(), m.style, m.actor);
+    if field.contains('!') {
+        field.push('\n');
+        field.push_str(&m.raw);
+        field.push('\x1f');
+        field.push_str(&m.text);
+        field.push('\x1f');
+        field.push_str(&m.translation);
+    } else if whole {
+        field.push('\n');
+        field.push_str(&m.effect);
+        field.push('\x1f');
+        field.push_str(&m.text);
+        field.push('\x1f');
+        field.push_str(&m.translation);
+    }
+    field
+}
+
+fn head_of(doc: &SubtitleDocument) -> String {
+    let mut out = String::new();
+    let push_bytes = |out: &mut String, bytes: &[u8]| {
+        out.push_str(&bytes.len().to_string());
+        out.push(':');
+        out.push_str(&String::from_utf8_lossy(bytes));
+    };
+    for section in &doc.parts().sections {
+        for record in section.records.iter() {
+            if section.kind == SectionKind::ScriptInfo {
+                if let Record::Property(prop) = record {
+                    out.push('I');
+                    push_bytes(&mut out, &prop.key);
+                    push_bytes(&mut out, &prop.value);
+                }
+            } else if section.kind == SectionKind::Styles
+                && let Record::Style(style) = record
+            {
+                out.push('S');
+                push_bytes(&mut out, &style.name);
+                for field in &style.fields {
+                    push_bytes(&mut out, field);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn add_graph_lua(line: &Line, out: &mut BTreeSet<String>) {
+    let Ok(text) = std::str::from_utf8(&line.text) else {
+        return;
+    };
+    if let Ok(graph) = parse_graph(text) {
+        add_lua_of(&graph, out);
+    }
+}
+
+fn add_lua_of(graph: &NodeGraph, out: &mut BTreeSet<String>) {
+    let Ok(flat) = flatten_graph(graph) else {
+        return;
+    };
+    for node in flat.nodes.iter().filter(|n| is_lua_node(n)) {
+        let code = ["code", "inputs", "outputs", "path_expression"].map(|f| node_field(node, f));
+        out.insert(format!("{}{code:?}", node.node_type));
+    }
+}
+
+fn for_each_run_line(session: &DocumentSession, with_draft: bool, mut f: impl FnMut(&Line)) {
+    let draft = if with_draft {
+        session.draft_record()
+    } else {
+        None
+    };
+    for line in session.document().lines() {
+        if let Some(ref d) = draft
+            && d.id == line.id
+        {
+            f(d);
+        } else {
+            f(line);
+        }
+    }
+}
+
+fn state_of(session: &DocumentSession, with_draft: bool) -> TrustState {
+    let mut out = TrustState::default();
+    let mut whole = false;
+    for_each_run_line(session, with_draft, |line| {
+        if let Some(kind) = template_kind_of(line) {
+            let form = form_of(line);
+            out.templates
+                .push_str(&format!("{}:{}:{form}", line.id.0, form.len()));
+            whole = whole || kind == TemplateKind::Code || macro_line_of(line).text.contains('!');
+        }
+        if !whole && is_karaoke_line(line) {
+            let m = macro_line_of(line);
+            whole = m.style.contains('!') || m.actor.contains('!');
+        }
+        if graph_name_of(line).is_some() {
+            add_graph_lua(line, &mut out.graph_lua);
+        }
+    });
+    if !out.templates.is_empty() {
+        for_each_run_line(session, with_draft, |line| {
+            if is_karaoke_line(line) {
+                out.fields.insert(field_of(line, whole));
+            }
+        });
+    }
+    if whole {
+        out.head = head_of(session.document());
+    }
+    out
+}
