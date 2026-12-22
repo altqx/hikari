@@ -8,7 +8,9 @@ use futures::channel::mpsc::{self, UnboundedSender};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString, Task,
 };
-use hikari_document::{LoadCompletion, LoadError, WakeFn};
+use hikari_ass::load_ass;
+use hikari_document::{BackgroundLoadOptions, LoadCompletion, LoadError, WakeFn};
+use hikari_export::{ass_from_srv3, is_srv3_extension};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_panel_tabs::{CancelOpenCallback, OpenToastSync};
 use hikari_shell::{
@@ -17,6 +19,7 @@ use hikari_shell::{
     WorkspaceHandle, subtitles_filters,
 };
 use hikari_task_pool::TaskPool;
+use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
 use hikari_workspace::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, PROGRESS_TOAST_DELAY, SessionBatchId,
 };
@@ -58,8 +61,10 @@ impl BackgroundOpenService {
                 }
             }
         });
+        let mut coordinator = BackgroundOpenCoordinator::new();
+        coordinator.set_load_options(load_options());
         Self {
-            coordinator: BackgroundOpenCoordinator::new(),
+            coordinator,
             toast_sync: OpenToastSync::new(),
             i18n: I18n::bundled(),
             async_launch: false,
@@ -263,6 +268,22 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
+fn load_options() -> BackgroundLoadOptions {
+    BackgroundLoadOptions {
+        lyrics_decoder: Some(Arc::new(|bytes| {
+            lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
+        })),
+        import_hook: Some(Arc::new(|bytes, extension| {
+            is_srv3_extension(extension).then(|| {
+                ass_from_srv3(bytes)
+                    .map(|ass| load_ass(&ass))
+                    .map_err(|problem| LoadError::ImportFailed(problem.into()))
+            })
+        })),
+        ..BackgroundLoadOptions::default()
+    }
+}
+
 fn format_load_error_message(i18n: &I18n, path: &std::path::Path, error: &LoadError) -> String {
     match error {
         LoadError::TooLarge { max_bytes } => {
@@ -278,6 +299,10 @@ fn format_load_error_message(i18n: &I18n, path: &std::path::Path, error: &LoadEr
                 .unwrap_or_else(|| path.to_string_lossy().into_owned());
             let mut args = FluentArgs::new();
             args.set("arg1", name);
+            if let LoadError::ImportFailed(problem) = error {
+                args.set("arg2", format!("{}.", problem.trim_end_matches('.')));
+                return i18n.format("documents-could-not-import-as-youtube", &args);
+            }
             i18n.format("documents-could-not-open-nothing-was", &args)
         }
     }
@@ -575,5 +600,74 @@ mod tests {
         service.update(cx, |s, cx| s.cancel_all(cx));
         assert_eq!(service.read_with(cx, |s, _| s.active_count()), 0);
         toasts.read_with(cx, |h, _| assert!(h.is_empty()));
+    }
+
+    #[gpui::test]
+    fn timed_text_and_encoded_lyrics_open_unsaved_and_a_broken_file_says_why(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = TempDir::new("imports");
+        let files: [(&str, &[u8]); 3] = [
+            (
+                "clip.ytt",
+                br#"<timedtext format="3"><body><p t="1000" d="2000">Hello</p></body></timedtext>"#,
+            ),
+            (
+                "song.lrc",
+                b"[00:01.00]\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd\x90\xa2\x8a\x45\n",
+            ),
+            ("bad.srv3", b"<timedtext><body><p>x</s></body></timedtext>"),
+        ];
+        let paths = files.map(|(name, bytes)| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        });
+        let pool = Arc::new(TaskPool::new(2));
+        let (workspace, toasts, service) = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            cx.set_global(TaskPoolGlobal(Arc::clone(&pool)));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n.clone()));
+            let toasts = cx.new(|_| ToastHost::new(i18n));
+            cx.set_global(ToastHandle(toasts.clone()));
+            install_background_open(cx);
+            (ws, toasts, cx.global::<BackgroundOpenHandle>().0.clone())
+        });
+
+        for (path, text) in paths.iter().zip(["Hello", "こんにちは世界"]) {
+            service.update(cx, |s, cx| {
+                s.open_file(path.clone(), OpenEntryPoint::FileOpen, cx)
+            });
+            pool.wait_idle();
+            service.update(cx, |s, cx| s.poll(cx));
+            workspace.read_with(cx, |ws, cx| {
+                let id = ws.active_document().expect("opened");
+                let session = ws.session(id, cx).expect("session");
+                let line = session.document().lines().next().expect("line");
+                assert!(String::from_utf8_lossy(&line.text).contains(text));
+                assert!(ws.destination(id).is_none() && session.is_dirty());
+            });
+        }
+
+        service.update(cx, |s, cx| {
+            s.open_file(paths[2].clone(), OpenEntryPoint::FileOpen, cx)
+        });
+        pool.wait_idle();
+        service.update(cx, |s, cx| s.poll(cx));
+        toasts.read_with(cx, |h, _| {
+            let shown: Vec<_> = (0..8)
+                .filter_map(|id| h.toast(id))
+                .map(|toast| toast.message.to_string())
+                .collect();
+            assert!(
+                shown
+                    .iter()
+                    .any(|m| m.contains("Could not import bad.srv3 as YouTube timed text.")),
+                "{shown:?}"
+            );
+        });
     }
 }
