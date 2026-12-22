@@ -204,7 +204,7 @@ fn selecting_another_line_writes_the_edit_left_behind_or_is_refused(cx: &mut Tes
             assert!(session.edit_draft(lines[0], &change, cx));
         });
         let answer = cx.update(|cx| {
-            let params = json!({ "document": document.0, "active": lines[1].0 });
+            let params = json!({ "document": document.0, "selected": [lines[1].0] });
             with_api_host(cx, |api, host| {
                 api.call(host, &caller, "selection.set", &params)
             })
