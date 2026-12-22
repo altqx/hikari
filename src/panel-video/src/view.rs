@@ -24,11 +24,12 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::ProgressBar;
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
-    LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, SettingsChanged, SettingsHandle, ShellPreferences,
-    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, open_shortcut_gesture,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    SettingsChanged, SettingsHandle, ShellPreferences, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle,
+    active_theme, colour_to_rgba, open_shortcut_gesture, program_direction,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -392,7 +393,7 @@ impl Focusable for VideoPanelView {
     }
 }
 
-fn top_bar(id: &'static str, pal: &TransportPalette) -> Stateful<Div> {
+fn top_bar(id: &'static str, dir: LayoutDirection, pal: &TransportPalette) -> Stateful<Div> {
     div()
         .id(id)
         .absolute()
@@ -404,7 +405,7 @@ fn top_bar(id: &'static str, pal: &TransportPalette) -> Stateful<Div> {
         .border_1()
         .border_color(pal.line)
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1257,7 +1258,7 @@ impl VideoPanelView {
         let indexing = self.indexing.as_ref()?;
         let title = self.t("video-indexing-video", cx);
         Some(
-            top_bar("video-indexing", pal)
+            top_bar("video-indexing", program_direction(cx), pal)
                 .child(title.clone())
                 .child(
                     div().flex_1().child(
@@ -1317,7 +1318,7 @@ impl VideoPanelView {
         let report_only = prompt.associated_label.is_empty() && prompt.directory_label.is_empty();
         let mut actions = div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .flex_wrap()
             .items_center()
             .gap(px(6.0));
@@ -1327,6 +1328,7 @@ impl VideoPanelView {
                 div()
                     .id("video-association-apply-to-all")
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(6.0))
                     .child(
@@ -1384,7 +1386,7 @@ impl VideoPanelView {
             ));
         }
         Some(
-            top_bar("video-association-offer", pal)
+            top_bar("video-association-offer", program_direction(cx), pal)
                 .flex_wrap()
                 .child(
                     div()
@@ -2690,6 +2692,7 @@ impl Render for VideoPanelView {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -2812,6 +2815,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let dir = program_direction(cx);
         let frame = self.current_frame;
         let seek_ratio = if frame_count > 1 {
             (frame as f32 / (frame_count - 1) as f32).clamp(0.0, 1.0)
@@ -2825,6 +2829,7 @@ impl VideoPanelView {
             has_video,
             self.slider_drag == Some(SliderDrag::Seek),
             &self.seek_bounds,
+            dir,
             pal,
         )
         .w_full()
@@ -2861,7 +2866,7 @@ impl VideoPanelView {
             .on_children_prepainted(self.min_body_reporter(cx))
             .id("video-transport")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(CONTROLS_SPACING))
             .w_full()
@@ -2948,7 +2953,8 @@ impl VideoPanelView {
                 .whitespace_nowrap()
                 .text_color(pal.muted)
                 .font_family("monospace")
-                .child(div().pl(px(8.0)).pr(px(4.0)).child(readout)),
+                .text_align_for(dir)
+                .child(margin_before(div(), 4.0, dir).px(px(4.0)).child(readout)),
         );
         transport = transport.children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone()));
         if has_video {
@@ -3103,13 +3109,13 @@ impl VideoPanelView {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
         let ink = if keyframe { pal.warning } else { props.ink };
         let (hover, control) = (pal.hover, pal.control);
-        let mut field = div()
+        let dir = program_direction(cx);
+        let mut field = margin_before(div(), 4.0, dir)
             .id(props.row_id)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .ml(px(4.0))
             .flex_shrink_0();
         if let Some(input) = self.render_jump_to(pal, props, cx) {
             field = field.child(input);
@@ -3274,7 +3280,7 @@ impl VideoPanelView {
         let track = self.volume_track(pal, has_video, VOLUME_SLIDER_WIDTH, cx);
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(2.0))
             .flex_shrink_0()
@@ -3308,6 +3314,7 @@ impl VideoPanelView {
             has_video,
             self.slider_drag == Some(SliderDrag::Volume),
             &self.volume_bounds,
+            program_direction(cx),
             pal,
         )
         .w(px(width))
@@ -3467,14 +3474,24 @@ const OFFER_MIN_TEXT_WIDTH: f32 = 16.0 * 13.0;
 const VISUAL_TOOL_BAR_LINE_HEIGHT: f32 = 32.0;
 const VIDEO_STAGE_MIN_HEIGHT: f32 = 72.0;
 
+fn margin_before(element: Div, width: f32, dir: LayoutDirection) -> Div {
+    if dir.is_rtl() {
+        element.mr(px(width))
+    } else {
+        element.ml(px(width))
+    }
+}
+
 fn transport_min_width(children: &[Bounds<Pixels>]) -> f32 {
-    let (Some(first), Some(last)) = (children.first(), children.last()) else {
+    let left = children.iter().map(|b| b.left()).reduce(Pixels::min);
+    let right = children.iter().map(|b| b.right()).reduce(Pixels::max);
+    let (Some(left), Some(right)) = (left, right) else {
         return 0.0;
     };
     let readout = children
         .get(TRANSPORT_READOUT_INDEX)
         .map_or(0.0, |b| f32::from(b.size.width));
-    f32::from(last.right() - first.left()) - readout
+    f32::from(right - left) - readout
 }
 
 fn video_min_body_height() -> f32 {

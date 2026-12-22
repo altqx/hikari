@@ -4,7 +4,10 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_grid_core::{jump_frame, parse_jump_target};
-use hikari_shell::{TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba};
+use hikari_shell::{
+    LocaleDirectionExt as _, TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba,
+    program_direction,
+};
 
 use super::{TimeFieldProps, VideoPanelView};
 use crate::transport::{TransportPalette, icon};
@@ -205,7 +208,7 @@ impl VideoPanelView {
             div()
                 .id("video-jump-error")
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(4.0))
                 .w_full()

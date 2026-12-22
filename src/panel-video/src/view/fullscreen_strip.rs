@@ -76,6 +76,7 @@ impl VideoPanelView {
         frame_count: i64,
         cx: &mut Context<Self>,
     ) -> Div {
+        let dir = program_direction(cx);
         let meta = self.active_meta(cx);
         let length_ms = meta
             .as_ref()
@@ -96,6 +97,7 @@ impl VideoPanelView {
                 let width = f32::from(bounds.size.width).round() as i32;
                 let top = bounds.origin.y + (bounds.size.height - px(KEYFRAME_TICK_HEIGHT)) / 2.0;
                 for x in fullscreen_keyframe_ticks(&ticks_source, tick_frames, width) {
+                    let x = if dir.is_rtl() { width - 1 - x } else { x };
                     window.paint_quad(fill(
                         Bounds::new(
                             point(bounds.origin.x + px(x as f32), top),
@@ -115,6 +117,7 @@ impl VideoPanelView {
             has_video,
             self.slider_drag == Some(SliderDrag::Seek),
             &self.seek_bounds,
+            dir,
             pal,
         )
         .flex_1()
@@ -141,7 +144,7 @@ impl VideoPanelView {
         };
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(10.0))
             .w_full()
@@ -164,9 +167,10 @@ impl VideoPanelView {
         } else {
             ("media-play", self.t("video-play", cx))
         };
+        let dir = program_direction(cx);
         let centred = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(2.0))
             .flex_shrink_0()
@@ -215,26 +219,23 @@ impl VideoPanelView {
                 window,
                 cx,
             ))
-            .child(div().ml(px(10.0)).child(self.render_time_field(
-                pal,
-                TimeFieldProps {
-                    ink: STRIP_INK,
-                    row_id: "video-fullscreen-time-row",
-                    field_id: "video-fullscreen-time-field",
-                    time_id: "video-fullscreen-time",
-                    editable_here: self.fullscreen,
-                },
-                has_video,
-                window,
-                cx,
-            )));
+            .child(
+                margin_before(div(), 10.0, dir).child(self.render_time_field(
+                    pal,
+                    TimeFieldProps {
+                        ink: STRIP_INK,
+                        row_id: "video-fullscreen-time-row",
+                        field_id: "video-fullscreen-time-field",
+                        time_id: "video-fullscreen-time",
+                        editable_here: self.fullscreen,
+                    },
+                    has_video,
+                    window,
+                    cx,
+                )),
+            );
 
-        let mut trailing = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .gap(px(2.0));
+        let mut trailing = div().flex().flex_row_for(dir).items_center().gap(px(2.0));
         if has_video {
             trailing = trailing.child(self.render_zoom_readout(pal, STRIP_INK, cx));
         }
@@ -254,26 +255,24 @@ impl VideoPanelView {
 
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .w_full()
             .h(px(STRIP_ROW_HEIGHT))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pr(px(16.0))
-                    .child(self.render_strip_line(cx)),
+                div().flex_1().min_w_0().child(
+                    margin_before(div(), 16.0, dir.flipped()).child(self.render_strip_line(cx)),
+                ),
             )
             .child(centred)
-            .child(div().flex_1().flex().justify_end().child(trailing))
+            .child(div().flex_1().flex().justify_end_for(dir).child(trailing))
     }
 
     fn render_strip_line(&self, cx: &App) -> Div {
         let muted = colour_to_rgba(STRIP_INK_MUTED);
         let row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .min_w_0()
@@ -449,7 +448,7 @@ fn strip_button(
     let ink = colour_to_rgba(STRIP_INK);
     let mut content = div()
         .flex()
-        .flex_row()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(6.0))
         .children(icon(
