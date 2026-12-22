@@ -5,6 +5,7 @@ mod diagnostics;
 mod id;
 mod import;
 mod includes;
+mod merge;
 mod model;
 mod parser;
 mod time;
@@ -24,6 +25,10 @@ pub use import::{
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
     MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, resolve_includes,
+};
+pub use merge::{
+    BlockKey, HssChangeKind, HssConflict, HssDiff, HssDiffRow, HssFieldChange, HssMerge,
+    HssMergeRefusal, HssResolutionError, Resolution, diff_hss, merge_hss, stage_row,
 };
 pub use model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_ENGINE, CURRENT_VERSION, ChapterBlock,
