@@ -1,15 +1,13 @@
-use std::fs::{self, File};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window};
-use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
+use hikari_audio_core::{AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks};
 use hikari_audio_panel::{
-    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelVideo, AudioPanelVideoHandle,
-    ShownVideo, active_audio_panel, register_audio_panel,
+    AUDIO_PANEL_ID, AudioLoading, AudioMinBodySink, AudioPanelShared, AudioPanelVideo,
+    AudioPanelVideoHandle, ShownVideo, active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
 use hikari_document::DocumentTime;
@@ -22,10 +20,11 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+use crate::audio_open::{
+    AudioOpen, AudioSources, cache_settings, open_and_wait, open_in_background,
+};
 use crate::media_tabs::{audio_of_video, audio_settled};
 
-const MAX_WAV_BYTES: u64 = 256 << 20;
-const DECODE_CHUNK_FRAMES: usize = 16_384;
 const SCRUB_READ_FRAMES: i64 = 512;
 const MAX_PEAK_BUCKETS: usize = 65_536;
 
@@ -34,8 +33,8 @@ pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub peaks: Arc<SharedAudioPeaks>,
     pub path: Option<PathBuf>,
-    index_file: Option<IndexFileOf>,
-    open_request: u64,
+    sources: AudioSources,
+    opening: Option<AudioOpen>,
     dock: Option<WeakEntity<DockWorkspace>>,
 }
 
@@ -50,11 +49,7 @@ pub fn index_files_in(cache: &Path) -> IndexFileOf {
 }
 
 /// Registers [`AUDIO_PANEL_ID`] in `PanelRegistrationStore` and installs [`AppAudioHandle`].
-pub fn install_audio_wiring(
-    cx: &mut App,
-    peaks: Arc<SharedAudioPeaks>,
-    index_file: Option<IndexFileOf>,
-) {
+pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>, sources: AudioSources) {
     let shared = AudioPanelShared::default();
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
@@ -66,8 +61,8 @@ pub fn install_audio_wiring(
         shared,
         peaks,
         path: None,
-        index_file,
-        open_request: 0,
+        sources,
+        opening: None,
         dock: None,
     });
 }
@@ -195,7 +190,10 @@ pub fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
 
 /// Drops an audio open that is still decoding.
 pub(crate) fn cancel_audio_open(cx: &mut App) {
-    begin_open(cx);
+    if cx.has_global::<AppAudioHandle>() {
+        cx.global_mut::<AppAudioHandle>().opening = None;
+        show_audio_loading(None, cx);
+    }
 }
 
 /// Unloads the open audio from the peaks port, media timeline and Audio panel.
@@ -206,9 +204,8 @@ pub fn close_audio(cx: &mut App) {
     else {
         return;
     };
-    let handle = cx.global_mut::<AppAudioHandle>();
-    handle.path = None;
-    handle.open_request += 1;
+    cancel_audio_open(cx);
+    cx.global_mut::<AppAudioHandle>().path = None;
     peaks.set_audio(None);
     if let Ok(mut slot) = shared.audio.lock() {
         *slot = None;
@@ -260,225 +257,6 @@ fn ensure_audio_panel_visible(window: Option<&mut Window>, cx: &mut App) {
     });
 }
 
-fn regular_file_metadata(path: &Path) -> Result<fs::Metadata, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("not a regular file: {}", path.display()));
-    }
-    Ok(meta)
-}
-
-fn decode_wav_pcm16(path: &Path) -> Result<Arc<DisplayAudio>, String> {
-    let meta = regular_file_metadata(path)?;
-    if meta.len() > MAX_WAV_BYTES {
-        return Err(format!(
-            "WAV file {} exceeds {} byte safety limit",
-            path.display(),
-            MAX_WAV_BYTES
-        ));
-    }
-    let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_WAV_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if bytes.len() as u64 > MAX_WAV_BYTES {
-        return Err(format!(
-            "WAV file {} exceeds {} byte safety limit",
-            path.display(),
-            MAX_WAV_BYTES
-        ));
-    }
-    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err(format!("invalid RIFF/WAVE header in {}", path.display()));
-    }
-
-    let mut fmt_channels: Option<u16> = None;
-    let mut fmt_sample_rate: Option<u32> = None;
-    let mut fmt_bits: Option<u16> = None;
-    let mut data_slice: Option<&[u8]> = None;
-
-    let mut offset: usize = 12;
-    while let Some(header) = bytes.get(offset..offset.saturating_add(8)) {
-        let chunk_id = &header[0..4];
-        let chunk_size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-        let payload_start = offset
-            .checked_add(8)
-            .ok_or_else(|| "WAV chunk offset overflow".to_owned())?;
-        let payload_end = payload_start
-            .checked_add(chunk_size)
-            .ok_or_else(|| "WAV chunk size overflow".to_owned())?;
-        let payload = bytes
-            .get(payload_start..payload_end)
-            .ok_or_else(|| "truncated WAV chunk payload".to_owned())?;
-
-        if chunk_id == b"fmt " {
-            if payload.len() < 16 {
-                return Err("WAV fmt chunk too short".to_owned());
-            }
-            let audio_format = u16::from_le_bytes([payload[0], payload[1]]);
-            if audio_format != 1 {
-                return Err(format!(
-                    "unsupported WAV audio format {audio_format} (expected PCM 1)"
-                ));
-            }
-            fmt_channels = Some(u16::from_le_bytes([payload[2], payload[3]]));
-            fmt_sample_rate = Some(u32::from_le_bytes([
-                payload[4], payload[5], payload[6], payload[7],
-            ]));
-            fmt_bits = Some(u16::from_le_bytes([payload[14], payload[15]]));
-        } else if chunk_id == b"data" {
-            data_slice = Some(payload);
-        }
-
-        let padded = chunk_size
-            .checked_add(chunk_size & 1)
-            .ok_or_else(|| "WAV chunk padding overflow".to_owned())?;
-        offset = payload_start
-            .checked_add(padded)
-            .ok_or_else(|| "WAV cursor overflow".to_owned())?;
-    }
-
-    let channels = fmt_channels.ok_or_else(|| "WAV missing fmt chunk".to_owned())?;
-    if !(1..=8).contains(&channels) {
-        return Err(format!("unsupported WAV channel count {channels}"));
-    }
-    let sample_rate_u32 = fmt_sample_rate.ok_or_else(|| "WAV missing sample rate".to_owned())?;
-    let sample_rate = i32::try_from(sample_rate_u32)
-        .ok()
-        .filter(|&r| r > 0)
-        .ok_or_else(|| format!("invalid WAV sample rate {sample_rate_u32}"))?;
-    let bits = fmt_bits.ok_or_else(|| "WAV missing bit depth".to_owned())?;
-    if bits != 16 {
-        return Err(format!("unsupported WAV bit depth {bits} (expected 16)"));
-    }
-    let data = data_slice.ok_or_else(|| "WAV missing data chunk".to_owned())?;
-
-    let frame_bytes = usize::from(channels)
-        .checked_mul(2)
-        .ok_or_else(|| "WAV frame size overflow".to_owned())?;
-    if frame_bytes == 0 || !data.len().is_multiple_of(frame_bytes) {
-        return Err("WAV data size is not frame-aligned".to_owned());
-    }
-    let frame_count = (data.len() / frame_bytes) as i64;
-    if frame_count <= 0 {
-        return Err("WAV file contains zero audio frames".to_owned());
-    }
-
-    let ch = i32::from(channels);
-    let display = Arc::new(DisplayAudio::new(
-        sample_rate,
-        frame_count,
-        Some(ram_audio_store(ch)),
-    ));
-    let mut pcm = Vec::with_capacity(DECODE_CHUNK_FRAMES * usize::from(channels));
-    for chunk in data.chunks(DECODE_CHUNK_FRAMES * frame_bytes) {
-        pcm.clear();
-        for pair in chunk.as_chunks::<2>().0 {
-            pcm.push(i16::from_le_bytes(*pair));
-        }
-        let frames = (chunk.len() / frame_bytes) as i64;
-        if !display.append_frames(&pcm, frames, ch) {
-            return Err("failed appending decoded WAV frames".to_owned());
-        }
-    }
-    display.finish();
-    Ok(display)
-}
-
-#[cfg(feature = "vcpkg")]
-fn decode_ffms2_audio(
-    path: &Path,
-    index_file: Option<&IndexFileOf>,
-) -> Result<Arc<DisplayAudio>, String> {
-    use hikari_ffms2::index_file::{first_audio_track, read_or_index};
-    use hikari_ffms2::media::{AudioSource, Delay, Indexer, init};
-
-    regular_file_metadata(path)?;
-    let path_str = path
-        .to_str()
-        .ok_or_else(|| format!("non-UTF-8 audio path: {}", path.display()))?;
-    let path_bytes = path_str.as_bytes();
-    init();
-
-    let indexer = Indexer::open(path_bytes).map_err(|e| {
-        format!(
-            "FFMS2 indexer open failed: {}",
-            String::from_utf8_lossy(&e.0)
-        )
-    })?;
-    let track = first_audio_track(&indexer)
-        .ok_or_else(|| format!("no audio track in {}", path.display()))?;
-    let file = index_file.map(|name| name(path, track));
-    let index = read_or_index(
-        path,
-        indexer,
-        Some(track),
-        file.as_deref(),
-        true,
-        &mut |_, _| true,
-    )
-    .map_err(|e| format!("FFMS2 indexing failed: {}", String::from_utf8_lossy(&e.0)))?;
-    let mut source = AudioSource::open(path_bytes, track, &index, Delay::FirstVideoTrack)
-        .map_err(|e| format!("FFMS2 audio open failed: {}", String::from_utf8_lossy(&e.0)))?;
-    source.output_display().map_err(|e| {
-        format!(
-            "FFMS2 output_display failed: {}",
-            String::from_utf8_lossy(&e.0)
-        )
-    })?;
-    let props = source.properties();
-    if props.sample_rate <= 0 || props.sample_count <= 0 {
-        return Err(format!(
-            "invalid FFMS2 audio properties in {}",
-            path.display()
-        ));
-    }
-    let out_channels: i32 = if props.channels > 1 { 2 } else { 1 };
-    let frame_bytes = source.frame_bytes();
-    if frame_bytes == 0 {
-        return Err("FFMS2 reported zero audio frame bytes".to_owned());
-    }
-
-    let display = Arc::new(DisplayAudio::new(
-        props.sample_rate,
-        props.sample_count,
-        Some(ram_audio_store(out_channels)),
-    ));
-    let mut raw = vec![0u8; DECODE_CHUNK_FRAMES * frame_bytes];
-    let mut pcm = Vec::with_capacity(DECODE_CHUNK_FRAMES * out_channels as usize);
-    let mut cursor: i64 = 0;
-    while cursor < props.sample_count {
-        let count = (props.sample_count - cursor).min(DECODE_CHUNK_FRAMES as i64);
-        let byte_len = count as usize * frame_bytes;
-        source
-            .read(&mut raw[..byte_len], cursor, count)
-            .map_err(|e| format!("FFMS2 audio read failed: {}", String::from_utf8_lossy(&e.0)))?;
-        pcm.clear();
-        for pair in raw[..byte_len].as_chunks::<2>().0 {
-            pcm.push(i16::from_le_bytes(*pair));
-        }
-        if !display.append_frames(&pcm, count, out_channels) {
-            return Err("failed appending FFMS2 audio frames".to_owned());
-        }
-        cursor += count;
-    }
-    display.finish();
-    Ok(display)
-}
-
-#[cfg(not(feature = "vcpkg"))]
-fn decode_ffms2_audio(
-    path: &Path,
-    _index_file: Option<&IndexFileOf>,
-) -> Result<Arc<DisplayAudio>, String> {
-    regular_file_metadata(path)?;
-    Err(format!(
-        "container audio decoding for {} requires the hikari-ffms2/vcpkg feature; use a 16-bit PCM .wav file",
-        path.display()
-    ))
-}
-
 fn audio_metadata(audio: &DisplayAudio) -> AudioMetadata {
     let duration_ms = if audio.sample_rate() > 0 {
         audio.sample_count().saturating_mul(1000) / i64::from(audio.sample_rate())
@@ -495,78 +273,53 @@ fn audio_metadata(audio: &DisplayAudio) -> AudioMetadata {
     }
 }
 
-fn decode_audio(
-    path: &Path,
-    index_file: Option<&IndexFileOf>,
-) -> Result<Arc<DisplayAudio>, String> {
-    if let Some(dummy) = AudioBox::dummy_audio(&path.to_string_lossy()) {
-        return Ok(Arc::new(dummy));
-    }
-    let is_wav = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
-    if is_wav {
-        decode_wav_pcm16(path)
-    } else {
-        decode_ffms2_audio(path, index_file)
-    }
-}
-
-/// Decodes `path` into [`DisplayAudio`], updates `SharedAudioPeaks` + `MediaSessionEntity`, and mounts/updates `AudioPanelView`.
+/// Reads all of `path`, then shows it in the Audio panel.
 pub fn open_audio_file(
     path: &Path,
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<AudioMetadata, String> {
-    let index_file = begin_open(cx).1;
-    let audio = decode_audio(path, index_file.as_ref())?;
+    cancel_audio_open(cx);
+    let (helper, settings) = open_settings(cx);
+    let audio = open_and_wait(path, &helper, &settings)?;
     install_loaded_audio(path, audio, window, cx)
 }
 
-/// Makes every earlier open that is still decoding stale.
-fn begin_open(cx: &mut App) -> (u64, Option<IndexFileOf>) {
-    if !cx.has_global::<AppAudioHandle>() {
-        return (0, None);
-    }
-    let handle = cx.global_mut::<AppAudioHandle>();
-    handle.open_request += 1;
-    (handle.open_request, handle.index_file.clone())
+fn open_settings(cx: &App) -> (PathBuf, AudioCacheSettings) {
+    let sources = cx
+        .try_global::<AppAudioHandle>()
+        .map(|handle| handle.sources.clone())
+        .unwrap_or_default();
+    let settings = cache_settings(sources.folders.as_ref(), cx);
+    (sources.helper, settings)
 }
 
-/// Decodes `path` on the background executor, then installs it in the main window's Audio panel,
-/// unless other audio was opened or the audio was closed meanwhile.
+/// Closes the open audio and opens `path` in the main window's Audio panel, unless other audio is
+/// opened or closed meanwhile.
 pub fn open_audio_file_in_background(path: PathBuf, cx: &mut App) {
-    decode_in_background(path, |_| {}, cx);
+    start_open(path, cx);
 }
 
-/// Opens the audio of a video, or closes the audio when the video has none.
+/// Opens the audio of a video. A video without audio leaves none open.
 pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
-    let audio = audio_of_video(&video.to_string_lossy());
-    decode_in_background(PathBuf::from(audio), close_audio, cx);
+    start_open(PathBuf::from(audio_of_video(&video.to_string_lossy())), cx);
 }
 
-fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
-    let (request, index_file) = begin_open(cx);
-    cx.spawn(async move |cx| {
-        let decode_path = path.clone();
-        let decoded = cx
-            .background_executor()
-            .spawn(async move { decode_audio(&decode_path, index_file.as_ref()) })
-            .await;
-        cx.update(|cx| {
-            let current = cx.try_global::<AppAudioHandle>().map(|h| h.open_request);
-            if current != Some(request) {
+fn start_open(path: PathBuf, cx: &mut App) {
+    if !cx.has_global::<AppAudioHandle>() {
+        return;
+    }
+    close_audio(cx);
+    let (helper, settings) = open_settings(cx);
+    let opening = open_in_background(
+        &path.clone(),
+        &helper,
+        settings,
+        show_audio_loading,
+        move |audio, cx| {
+            let Some(audio) = audio else {
+                audio_settled(cx);
                 return;
-            }
-            let audio = match decoded {
-                Ok(audio) => audio,
-                Err(err) => {
-                    eprintln!("audio open skipped: {err}");
-                    on_failure(cx);
-                    audio_settled(cx);
-                    return;
-                }
             };
             let window = cx.active_window().or_else(|| cx.windows().first().copied());
             let installed = match window {
@@ -580,9 +333,22 @@ fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
             if let Err(err) = installed {
                 eprintln!("audio open skipped: {err}");
             }
-        });
-    })
-    .detach();
+        },
+        cx,
+    );
+    cx.global_mut::<AppAudioHandle>().opening = Some(opening);
+}
+
+fn show_audio_loading(loading: Option<AudioLoading>, cx: &mut App) {
+    let Some(shared) = cx.try_global::<AppAudioHandle>().map(|h| h.shared.clone()) else {
+        return;
+    };
+    if let Ok(mut slot) = shared.loading.lock() {
+        *slot = loading;
+    }
+    if let Some(panel) = active_audio_panel(cx) {
+        panel.update(cx, |_, cx| cx.notify());
+    }
 }
 
 fn install_loaded_audio(
@@ -806,56 +572,29 @@ pub fn register_app_audio_commands(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use hikari_audio_core::wav_bytes_16bit_mono;
     use hikari_shell::install_shell_globals;
 
     use super::*;
 
-    fn write_temp_wav(name: &str, sample_rate: i32, frames: usize) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-audio-wiring-{}-{}",
-            std::process::id(),
-            name
-        ));
-        let _ = fs::create_dir_all(&dir);
-        let path = dir.join("tone.wav");
-        let samples: Vec<i16> = (0..frames)
-            .map(|i| ((i as f64 * 0.08).sin() * 18_000.0) as i16)
-            .collect();
-        let bytes = wav_bytes_16bit_mono(sample_rate, &samples).expect("valid wav");
-        fs::write(&path, bytes).expect("write wav");
-        path
-    }
-
     #[gpui::test]
-    fn audio_commands_open_a_linked_wav_query_peaks_and_scrub(cx: &mut gpui::TestAppContext) {
-        let wav_path = write_temp_wav("commands", 48_000, 48_000);
-        #[cfg(unix)]
-        let wav_path = {
-            let path = wav_path.with_file_name("link.wav");
-            let _ = fs::remove_file(&path);
-            std::os::unix::fs::symlink(&wav_path, &path).expect("create symlink");
-            path
-        };
-
+    fn audio_commands_open_query_peaks_and_scrub(cx: &mut gpui::TestAppContext) {
+        let one_second = AudioBox::dummy_name(44_100);
         cx.update(|cx| {
             install_shell_globals(cx);
             let peaks = Arc::new(SharedAudioPeaks::new());
-            install_audio_wiring(cx, peaks, None);
+            install_audio_wiring(cx, peaks, AudioSources::default());
             register_app_audio_commands(cx);
 
             let opened = CommandRegistry::dispatch_global(
                 "audio.open",
-                &json!({ "path": wav_path.to_string_lossy() }),
+                &json!({ "path": one_second }),
                 None,
                 cx,
             )
             .expect("audio.open");
-            assert_eq!(opened["sample_rate"], 48_000);
+            assert_eq!(opened["sample_rate"], 44_100);
             assert_eq!(opened["channels"], 1);
-            assert_eq!(opened["sample_count"], 48_000);
+            assert_eq!(opened["sample_count"], 44_100);
             assert_eq!(opened["duration_ms"], 1000);
 
             let info = CommandRegistry::dispatch_global("audio.info", &json!({}), None, cx)
@@ -875,7 +614,7 @@ mod tests {
             let scrub =
                 CommandRegistry::dispatch_global("audio.scrub", &json!({ "ms": 250 }), None, cx)
                     .expect("audio.scrub");
-            assert_eq!(scrub["sample"], 12_000);
+            assert_eq!(scrub["sample"], 11_025);
             assert_eq!(scrub["frames_read"], SCRUB_READ_FRAMES);
 
             let played = CommandRegistry::dispatch_global("audio.play_line", &json!({}), None, cx)
@@ -885,7 +624,5 @@ mod tests {
                 .expect("audio.stop");
             assert_eq!(stopped["playing"], false);
         });
-
-        let _ = fs::remove_dir_all(wav_path.parent().expect("temp dir"));
     }
 }

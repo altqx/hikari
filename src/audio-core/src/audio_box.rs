@@ -998,28 +998,23 @@ fn handle_opened(
 }
 
 fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
-    let (audio, defer) = {
-        let s = inner.lock().unwrap_or_else(|e| e.into_inner());
-        (s.audio.clone(), s.defer.clone())
-    };
-    let Some(audio) = audio else {
-        return;
-    };
-    if !audio.scan_stored(AudioBox::BLOCK_FRAMES) {
-        mark_ready(inner);
-        return;
-    }
-    let inner_cb = Arc::clone(inner);
-    let alive_cb = alive.clone();
-    let step: DeferStepFn = Box::new(move || {
-        if is_current(&inner_cb, &alive_cb, request) {
-            scan_next(&inner_cb, &alive_cb, request);
+    while is_current(inner, alive, request) {
+        let (audio, defer) = {
+            let s = inner.lock().unwrap_or_else(|e| e.into_inner());
+            (s.audio.clone(), s.defer.clone())
+        };
+        let Some(audio) = audio else {
+            return;
+        };
+        if !audio.scan_stored(AudioBox::BLOCK_FRAMES) {
+            mark_ready(inner);
+            return;
         }
-    });
-    if let Some(defer) = defer {
-        defer(step);
-    } else {
-        step();
+        if let Some(defer) = defer {
+            let (inner, alive) = (Arc::clone(inner), alive.clone());
+            defer(Box::new(move || scan_next(&inner, &alive, request)));
+            return;
+        }
     }
 }
 

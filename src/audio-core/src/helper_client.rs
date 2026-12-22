@@ -202,7 +202,10 @@ impl HelperAudioClient {
             let _ = h.child.kill();
             let _ = h.child.wait();
         }
-        if let Some(handle) = reader {
+        // MUST KILL: the reader thread can be the last owner of the client
+        if let Some(handle) = reader
+            && handle.thread().id() != thread::current().id()
+        {
             let _ = handle.join();
         }
         for p in pending {
@@ -699,20 +702,24 @@ fn reader_loop(
         }
     }
 
-    let pending: Vec<PendingKind> = {
+    let (ended, pending): (_, Vec<PendingKind>) = {
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         if s.helper.as_ref().is_some_and(|h| h.session == session) {
             s.lost = true;
-            s.helper = None;
+            let ended = s.helper.take();
             s.read_generation += 1;
             s.read_supersede_error = SourceError::HelperLost;
             s.display_generation += 1;
             s.display_supersede_error = SourceError::HelperLost;
-            s.pending.drain().map(|(_, v)| v.kind).collect()
+            (ended, s.pending.drain().map(|(_, v)| v.kind).collect())
         } else {
-            Vec::new()
+            (None, Vec::new())
         }
     };
+    if let Some(mut helper) = ended {
+        let _ = helper.child.kill();
+        let _ = helper.child.wait();
+    }
     for p in pending {
         p.fail_with(SourceError::HelperLost);
     }

@@ -9,6 +9,7 @@ mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
 mod assistant_wiring;
+mod audio_open;
 mod audio_player;
 mod audio_wiring;
 mod background_open;
@@ -138,8 +139,8 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
-fn lua_helper_path() -> PathBuf {
-    let name = format!("hikari-lua-helper{}", env::consts::EXE_SUFFIX);
+fn helper_path(program: &str) -> PathBuf {
+    let name = format!("{program}{}", env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -608,7 +609,7 @@ fn build_service_registry_with_audio(
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
         .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
         ))))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
         .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));
@@ -740,9 +741,13 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    let index_file = user_folder.map(|_| {
-        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
-        audio_wiring::index_files_in(folders.cache())
+    let folders = user_folder.map(|_| UserFolder::locate(&UserFolderEnv::current(false, None)));
+    let index_file = folders
+        .as_ref()
+        .map(|folders| audio_wiring::index_files_in(folders.cache()));
+    let audio_folders = folders.map(|folders| audio_open::AudioFolders {
+        cache: folders.audio_cache(),
+        indices: folders.indices(),
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
@@ -752,7 +757,11 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
-    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
+    let audio_sources = audio_open::AudioSources {
+        helper: helper_path("hikari-media-helper"),
+        folders: audio_folders,
+    };
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), audio_sources);
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);
@@ -859,7 +868,7 @@ fn install_standard_globals(
     assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
             automation_include_dir(),
             default_karaoke_templater(),
             cx,

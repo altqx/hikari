@@ -15,10 +15,11 @@ use hikari_audio_core::{
     AudioLineSpan, AudioLiveSettings, AudioMarks, AudioTiming, AudioTimingOptions,
     AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
     KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, STOP_AFTER_END_SAMPLES, SpectrumCurve,
-    TimingKeysEverywhere, WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene,
-    commit_audio_times, follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
-    legacy_inactive_lines, legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range,
-    legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
+    TimingKeysEverywhere, WaveformColumns, audio_cursor, audio_progress_scene,
+    audio_scale_from_slider, audio_scene, commit_audio_times, follow_cursor, karaoke_overlay,
+    karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_karaoke_zoom,
+    legacy_key_from_position, legacy_play_range, legacy_play_request, legacy_waveform,
+    line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff};
@@ -117,8 +118,18 @@ pub fn resolve_audio_action_with_policy(
         .flatten()
 }
 
+/// Audio that is still being opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AudioLoading {
+    /// How much of the file is indexed, in percent.
+    Indexing(i64),
+    /// How much of the sound is read, from 0 to 1.
+    Reading(f32),
+}
+
 #[derive(Clone)]
 pub struct AudioPanelShared {
+    pub loading: Arc<Mutex<Option<AudioLoading>>>,
     pub clock: Arc<Mutex<PlaybackClock>>,
     pub timeline: Arc<Mutex<MediaTimeline>>,
     pub session: Option<Arc<Mutex<DocumentSession>>>,
@@ -136,6 +147,7 @@ pub struct ShownVideo {
 impl Default for AudioPanelShared {
     fn default() -> Self {
         Self {
+            loading: Arc::default(),
             clock: Arc::new(Mutex::new(PlaybackClock::default())),
             timeline: Arc::new(Mutex::new(MediaTimeline::default())),
             session: None,
@@ -1976,8 +1988,16 @@ impl Render for AudioPanelView {
 
         let panel_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let has_audio = audio.is_some();
-        let no_audio_text = (!has_audio).then(|| {
-            SharedString::from(self.i18n.read(cx).get("audio-no-audio-open").into_owned())
+        let loading = self.shared.loading.lock().map_or(None, |loading| *loading);
+        if let Some(AudioLoading::Reading(progress)) = loading {
+            shapes = audio_progress_scene(&self.view, progress, &options);
+        }
+        let reading = matches!(loading, Some(AudioLoading::Reading(_)));
+        let no_audio_text = (!has_audio && !reading).then(|| match loading {
+            Some(AudioLoading::Indexing(percent)) => {
+                self.tr2("audio-indexing-video", &percent.to_string(), "", cx)
+            }
+            _ => self.tr("audio-no-audio-open", cx),
         });
         let mut body = div()
             .id("audio-display")
