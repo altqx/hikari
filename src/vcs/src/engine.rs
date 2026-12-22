@@ -25,7 +25,7 @@ const MOST_REFS: usize = 500;
 const NO_CONFIG_MATCH: i32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TimeLimit {
+pub(crate) enum TimeLimit {
     Read,
     Write,
     Network,
@@ -83,6 +83,18 @@ impl GitEngine {
 
     pub fn set_limits(&mut self, limits: GitLimits) {
         self.limits = limits;
+    }
+
+    pub(crate) fn list_bytes(&self) -> usize {
+        self.limits.list_bytes
+    }
+
+    pub(crate) fn file_bytes(&self) -> usize {
+        self.limits.file_bytes
+    }
+
+    pub fn trust(&self) -> TrustMode {
+        self.trust
     }
 
     pub fn set_trust(&mut self, trust: TrustMode) {
@@ -153,7 +165,7 @@ impl GitEngine {
         }
     }
 
-    fn run_untrusted(
+    pub(crate) fn run_untrusted(
         &self,
         cwd: &Path,
         args: &[String],
@@ -192,7 +204,7 @@ impl GitEngine {
     }
 
     /// Runs a read that compares working-tree files, which Git passes through `filter.*` programs.
-    fn run_untrusted_on_files(
+    pub(crate) fn run_untrusted_on_files(
         &self,
         repo: &Path,
         args: &[String],
@@ -216,19 +228,35 @@ impl GitEngine {
         self.run_untrusted_with(repo, args, stdout_cap, b"", &filters_off)
     }
 
-    fn run_trusted(
+    pub(crate) fn require_trust(&self) -> Result<(), VcsFailure> {
+        if self.trust == TrustMode::Trusted {
+            return Ok(());
+        }
+        Err(VcsFailure::new(
+            VcsProblem::Untrusted,
+            "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
+        ))
+    }
+
+    pub(crate) fn run_trusted(
         &self,
         cwd: &Path,
         args: &[String],
         stdin: &[u8],
         time: TimeLimit,
     ) -> Result<GitCommandOutput, VcsFailure> {
-        if self.trust != TrustMode::Trusted {
-            return Err(VcsFailure::new(
-                VcsProblem::Untrusted,
-                "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
-            ));
-        }
+        self.run_trusted_up_to(cwd, args, stdin, time, self.limits.list_bytes)
+    }
+
+    pub(crate) fn run_trusted_up_to(
+        &self,
+        cwd: &Path,
+        args: &[String],
+        stdin: &[u8],
+        time: TimeLimit,
+        stdout_cap: usize,
+    ) -> Result<GitCommandOutput, VcsFailure> {
+        self.require_trust()?;
         let program = self.resolve_program()?;
         let mut extra: Vec<(&str, &str)> = self
             .askpass
@@ -249,7 +277,7 @@ impl GitEngine {
             args: &full_args,
             env: &env,
             stdin,
-            stdout_cap: self.limits.list_bytes,
+            stdout_cap,
             stderr_cap: self.limits.error_bytes,
             timeout_ms: match time {
                 TimeLimit::Read => self.limits.timeout_ms,
@@ -265,7 +293,7 @@ impl GitEngine {
         }))
     }
 
-    fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
+    pub(crate) fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
         check_output(&self.run_trusted(repo, args, b"", TimeLimit::Write)?, repo)
     }
 
@@ -1116,7 +1144,7 @@ fn subfolders(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn svec(items: &[&str]) -> Vec<String> {
+pub(crate) fn svec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
@@ -1130,7 +1158,7 @@ fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
     ]
 }
 
-fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
+pub(crate) fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     if wanted.is_empty()
         || wanted.starts_with('-')
         || wanted.contains(':')
@@ -1145,7 +1173,7 @@ fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     Ok(())
 }
 
-fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
+pub(crate) fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
     if !o.started {
         return Err(VcsFailure::new(
             VcsProblem::NoGit,

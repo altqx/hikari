@@ -2955,7 +2955,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3271,7 +3271,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3385,7 +3385,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3421,7 +3421,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3760,6 +3760,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ai",
  "hikari-ass",
@@ -4557,6 +4558,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -4675,8 +4677,10 @@ name = "hikari-panel-video"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-dock",
+ "hikari-grid-core",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
@@ -5086,11 +5090,15 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-file-port",
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "similar",
+ "ureq",
 ]
 
 [[package]]
@@ -5265,6 +5273,7 @@ dependencies = [
  "jiff 1.1.1",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
+ "trash",
 ]
 
 [[package]]
@@ -10194,6 +10203,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trash"
+version = "5.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1720ba5e47e99caccf9c4ffa27fff6721ef3739be724bca9f1cff22e6a4e79"
+dependencies = [
+ "jiff 1.1.1",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "urlencoding",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10383,6 +10407,12 @@ dependencies = [
  "percent-encoding",
  "serde",
 ]
+
+[[package]]
+name = "urlencoding"
+version = "2.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usvg"

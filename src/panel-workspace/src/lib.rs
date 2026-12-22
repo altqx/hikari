@@ -13,7 +13,7 @@ pub use guide_ui::{
     DialogTitleBarHelp, UserGuideController, UserGuideMenuAction, dialog_help_button,
     user_guide_menu_action,
 };
-pub use history::{HistoryPanelView, PANEL_HISTORY};
+pub use history::{HistoryPanelRegistration, HistoryPanelView, PANEL_HISTORY};
 pub use log::{
     AppLog, LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration,
     LogPanelView, LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG, app_log,
