@@ -22,6 +22,7 @@ mod media_commands;
 mod panels;
 mod project_garbage;
 mod projects;
+mod reference_wiring;
 mod sample_frame;
 mod tab_menu;
 mod translation_question;
@@ -723,6 +724,7 @@ fn install_standard_globals(
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
+    reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
@@ -852,7 +854,7 @@ fn install_standard_globals(
             }
             if let Some(cats) = cx.try_global::<FontCatalogsHandle>() {
                 let entity = cats.0.clone();
-                let _ = entity.update(cx, |c, _| c.save_if_dirty());
+                entity.update(cx, |c, _| c.finish_saving());
             }
             async {}
         })

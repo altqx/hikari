@@ -24,17 +24,16 @@ use gpui::{
 };
 use gpui_component::dock::{PaneNode, PaneRef};
 use hikari_dock::{
-    DockArea, DockEvent, DockLabels, DockLayout, DockPanelEntry, DockPlacement, DockWorkspace,
-    DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig, InsertTarget,
-    MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId, Placement,
-    RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, SideBarSlot,
-    WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
+    DockArea, DockError, DockEvent, DockLabels, DockLayout, DockPanelEntry, DockPlacement,
+    DockWorkspace, DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig,
+    InsertTarget, MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId,
+    Placement, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState,
+    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_i18n::I18n;
 use hikari_node_panel::NodeEffects;
 use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
 use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
-use hikari_panel_tabs::{ReferenceComparisonController, ReferencePanelView};
 use hikari_panel_workspace::HistoryPanelView;
 use hikari_settings::{MemoryStorage, Settings, Tier};
 use hikari_shell::{
@@ -149,22 +148,7 @@ fn register_hosted_panels(cx: &mut App) {
             )
             .minimum(220.0, 160.0),
         );
-        store.register(
-            HostedRegistration::new(
-                ids::REFERENCE,
-                "reference-reference-3926c12a",
-                Some("reference"),
-                |i18n, _, cx| {
-                    let locale = i18n.read(cx).runtime().language().to_owned();
-                    let mut runtime = I18n::bundled();
-                    runtime.set_language(&locale);
-                    let controller = ReferenceComparisonController::new(runtime);
-                    let view = cx.new(|cx| ReferencePanelView::new(controller, cx));
-                    (view.clone().into(), view.read(cx).focus_handle(cx))
-                },
-            )
-            .middle_only(DockPlacement::Bottom),
-        );
+        store.register(crate::reference_wiring::ReferenceRegistration);
     });
 }
 
@@ -476,6 +460,7 @@ pub(crate) fn build_dock(
                 if let Ok(RestoreOutcome::Rejected { .. }) = restore.await {
                     cx.update(startup_restore_rejected);
                 }
+                cx.update(crate::reference_wiring::follow_layout);
             })
             .detach();
         }
@@ -493,7 +478,16 @@ pub(crate) fn build_dock(
     status::install(cx);
     subscribe(&dock, context_menu, cx);
     api::install(&dock, cx);
+    crate::reference_wiring::follow_layout(cx);
     dock
+}
+
+fn follow_restored_layout(restore: Task<Result<RestoreOutcome, DockError>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let _ = restore.await;
+        cx.update(crate::reference_wiring::follow_layout);
+    })
+    .detach();
 }
 
 fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost>, cx: &mut App) {
@@ -607,7 +601,12 @@ fn run_panel_action(name: &str, action: PanelAction, window: &mut Window, cx: &m
             }
             DockWorkspace::toggle_floating(&dock, name, window, cx).detach();
         }
-        PanelAction::Close => close_panel(&dock, name, window, cx),
+        PanelAction::Close => {
+            if name == ids::REFERENCE {
+                crate::reference_wiring::close_reference(cx);
+            }
+            close_panel(&dock, name, window, cx);
+        }
     }
 }
 
@@ -1057,13 +1056,16 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
         dock.update(cx, |dock, cx| dock.set_sidebars(restored, cx));
     }
     match arrangement {
-        Arrangement::Envelope(raw) => dock.update(cx, |dock, cx| {
-            dock.restore_layout_json(&raw, false, None, window, cx)
-                .detach();
-        }),
+        Arrangement::Envelope(raw) => {
+            let restore = dock.update(cx, |dock, cx| {
+                dock.restore_layout_json(&raw, false, None, window, cx)
+            });
+            follow_restored_layout(restore, cx);
+        }
         Arrangement::Qt { tree, floats, .. } => {
             install_qt_tree(&dock, &tree, window, cx);
             install_qt_floats(&dock, &tree, &floats, window, cx);
+            crate::reference_wiring::follow_layout(cx);
         }
     }
     arrangement_swapped(cx);
@@ -1086,6 +1088,7 @@ fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
     let panels = cx.global_mut::<Panels>();
     panels.preset = preset.to_owned();
     panels.saved_layout = None;
+    crate::reference_wiring::follow_layout(cx);
     schedule_save(cx);
     arrangement_swapped(cx);
 }
@@ -1121,11 +1124,11 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = sidebars.left.open;
         restored.right.open = sidebars.right.open;
-        dock.update(cx, |dock, cx| {
+        let restore = dock.update(cx, |dock, cx| {
             dock.set_sidebars(restored, cx);
             dock.restore_layout_json(&before, true, None, window, cx)
-                .detach();
         });
+        follow_restored_layout(restore, cx);
     }
     schedule_save(cx);
 }

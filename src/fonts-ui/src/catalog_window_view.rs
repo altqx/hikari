@@ -1,33 +1,43 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    PromptLevel, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    px, uniform_list,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, PromptLevel, Render, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_fonts::{LoadAction, LoadChoice, PickerResolution};
+use hikari_fonts::{LoadAction, LoadChoice, PickerResolution, RenameClash};
+use hikari_settings::{
+    ClashAction as TierClashAction, ClashChoice, Tier, WindowId, ids, remember_save_tier,
+    remembered_save_tier,
+};
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, ToastHandle, ToastLevel,
+    AppDialog, ClashAction, ClashReviewSpec, ClashRow, ClashRowResult, DialogContent,
+    DialogWindowSpec, I18nHandle, LocaleChanged, LogNoticeRequest, LogSeverity, SettingsHandle,
     controls::{
-        Button, CheckBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba,
+        Button, CheckBox, ControlColours, FieldLook, TierSaveButton, TierTransfer, ToolButton,
+        field_frame, icon_element, rgba, tier_transfer_menu,
     },
-    dialog_body, dialog_window_handle, show_dialog_window,
+    dialog_body, dialog_window_handle, open_clash_review, post_notice, show_context_menu,
+    show_dialog_window,
 };
 
 use crate::catalog_window::FontCatalogWindowState;
-use crate::catalogs::FontCatalogsEvent;
-use crate::collector_view::{BODY_TEXT_PX, text_tooltip, tr};
+use crate::catalogs::{CatalogLoadCounts, CatalogLoadPreview, FontCatalogsEvent};
+use crate::collector_view::{BODY_TEXT_PX, text_tooltip, tr, tr_args, tr_count};
+use crate::tiered_catalogs::{CatalogKey, CatalogRow, same_name};
 use crate::widgets::{
     NOTE_TEXT_PX, below, body_input, font_sample_preview, popup_frame, resolution_note, segmented,
     small_label, tr_arg,
 };
 
 pub const FONT_CATALOGS_DIALOG_ID: &str = "fontCatalogs";
+const CLASHES_DIALOG_ID: &str = "fontCatalogClashes";
+const SAVE_TIER_LIST: &str = "fontCatalogs";
 const NATURAL_WIDTH: f32 = 816.0;
 
 const ROW_HEIGHT: f32 = 28.0;
@@ -55,13 +65,16 @@ pub struct FontCatalogWindowView {
     search: Entity<InputState>,
     name: Entity<InputState>,
     focus: FocusHandle,
+    catalogues_focus: FocusHandle,
     close_focus: FocusHandle,
+    chosen_row_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tier_button_bounds: Rc<Cell<Bounds<Pixels>>>,
     fonts: Vec<String>,
     show: ShowFonts,
     selected: BTreeSet<String>,
     current: Option<usize>,
     popover: Option<NamePopover>,
-    renaming: String,
+    renaming: Option<CatalogKey>,
     resolve_request: u64,
     resolution: Option<PickerResolution>,
     list_scroll: UniformListScrollHandle,
@@ -132,13 +145,16 @@ impl FontCatalogWindowView {
             search,
             name,
             focus: cx.focus_handle(),
+            catalogues_focus: cx.focus_handle().tab_stop(true),
+            chosen_row_bounds: Rc::default(),
+            tier_button_bounds: Rc::default(),
             close_focus: cx.focus_handle().tab_stop(true),
             fonts,
             show: ShowFonts::All,
             selected: BTreeSet::new(),
             current: None,
             popover: None,
-            renaming: String::new(),
+            renaming: None,
             resolve_request: 0,
             resolution: None,
             list_scroll: UniformListScrollHandle::new(),
@@ -149,25 +165,26 @@ impl FontCatalogWindowView {
         view
     }
 
-    fn chosen(&self, cx: &App) -> String {
-        self.state
-            .read(cx)
-            .selected_catalog()
-            .unwrap_or_default()
-            .to_owned()
+    fn chosen(&self, cx: &App) -> Option<CatalogKey> {
+        self.state.read(cx).chosen().cloned()
+    }
+
+    fn chosen_name(&self, cx: &App) -> String {
+        self.chosen(cx).map(|key| key.name).unwrap_or_default()
+    }
+
+    /// The chosen catalogue unless the project's copy hides it, which leaves it only to copy or move.
+    fn editable(&self, cx: &App) -> Option<CatalogKey> {
+        let (_, row) = self.state.read(cx).chosen_row(cx)?;
+        (!row.hidden).then_some(row.key)
     }
 
     fn members(&self, cx: &App) -> BTreeSet<String> {
-        let chosen = self.chosen(cx);
-        if chosen.is_empty() {
+        let Some(chosen) = self.chosen(cx) else {
             return BTreeSet::new();
-        }
-        let st = self.state.read(cx);
-        st.catalogs()
-            .read(cx)
-            .fonts_in_catalog(&chosen)
-            .into_iter()
-            .collect()
+        };
+        let catalogs = self.state.read(cx).catalogs().read(cx);
+        catalogs.fonts_of(&chosen).into_iter().collect()
     }
 
     fn shown(&self, cx: &App) -> Vec<String> {
@@ -257,19 +274,10 @@ impl FontCatalogWindowView {
     }
 
     fn set_membership(&mut self, names: Vec<String>, add: bool, cx: &mut Context<Self>) {
-        let chosen = self.chosen(cx);
-        if chosen.is_empty() || names.is_empty() {
-            return;
+        if let Some(chosen) = self.editable(cx) {
+            self.state
+                .update(cx, |st, cx| st.set_fonts(&chosen, &names, add, cx));
         }
-        self.state.update(cx, |st, cx| {
-            for name in &names {
-                if add {
-                    st.add_font(&chosen, name, cx);
-                } else {
-                    st.remove_font(&chosen, name, cx);
-                }
-            }
-        });
     }
 
     fn toggle_selected(&mut self, cx: &mut Context<Self>) {
@@ -301,13 +309,32 @@ impl FontCatalogWindowView {
         self.select(Some(row), cx);
     }
 
-    fn choose(&mut self, name: String, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |st, cx| st.select_catalog(Some(name), cx));
+    fn choose(&mut self, key: CatalogKey, cx: &mut Context<Self>) {
+        self.change_chosen(cx, |st, cx| st.choose(key, cx));
+    }
+
+    fn step_catalogue(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.change_chosen(cx, |st, cx| st.step(by, cx));
+    }
+
+    fn change_chosen(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut FontCatalogWindowState, &mut Context<FontCatalogWindowState>),
+    ) {
+        let font = self.current_font(cx);
+        self.state.update(cx, change);
         if self.show == ShowFonts::InChosen {
-            let font = self.current_font(cx);
             self.select_font(font.as_deref(), cx);
         }
+    }
+
+    /// The catalogue in use that already has the name typed in the popover.
+    fn existing_name(&self, name: &str, cx: &App) -> Option<String> {
+        let catalogs = self.state.read(cx).catalogs().read(cx);
+        let existing = catalogs.catalogs().find_no_case(name)?.name.clone();
+        let own = self.renaming.as_ref().map(|key| key.name.as_str());
+        (own != Some(existing.as_str())).then_some(existing)
     }
 
     fn name_problem(&self, cx: &App) -> String {
@@ -320,18 +347,8 @@ impl FontCatalogWindowView {
                 String::new()
             };
         }
-        let existing = self
-            .state
-            .read(cx)
-            .catalogs()
-            .read(cx)
-            .catalog_names()
-            .into_iter()
-            .find(|n| n.eq_ignore_ascii_case(&text));
-        match existing {
-            Some(existing) if !renaming && existing != self.renaming => {
-                tr_arg(cx, "fonts-already-exists", &existing)
-            }
+        match self.existing_name(&text, cx) {
+            Some(existing) if !renaming => tr_arg(cx, "fonts-already-exists", &existing),
             _ => String::new(),
         }
     }
@@ -347,12 +364,15 @@ impl FontCatalogWindowView {
             cx.notify();
             return;
         }
-        self.renaming = if popover == NamePopover::Rename {
-            self.chosen(cx)
-        } else {
-            String::new()
+        self.renaming = match popover {
+            NamePopover::Rename => self.editable(cx),
+            NamePopover::New => None,
         };
-        let text = self.renaming.clone();
+        let text = self
+            .renaming
+            .as_ref()
+            .map(|key| key.name.clone())
+            .unwrap_or_default();
         self.popover = Some(popover);
         self.name.update(cx, |s, cx| s.set_value(text, window, cx));
         cx.notify();
@@ -370,6 +390,22 @@ impl FontCatalogWindowView {
         }
     }
 
+    /// The tier "New catalogue" saves in: the one saved in last while a project is open.
+    fn save_tier(&self, cx: &App) -> Tier {
+        if !self.state.read(cx).catalogs().read(cx).has_project() {
+            return Tier::Mine;
+        }
+        cx.try_global::<SettingsHandle>()
+            .and_then(|settings| {
+                let rows = settings
+                    .0
+                    .read(cx)
+                    .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+                remembered_save_tier(&rows, SAVE_TIER_LIST)
+            })
+            .unwrap_or(Tier::Project)
+    }
+
     fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popover) = self.popover else {
             return;
@@ -381,35 +417,31 @@ impl FontCatalogWindowView {
         self.popover = None;
         match popover {
             NamePopover::New => {
-                self.state.update(cx, |st, cx| st.create_catalog(&name, cx));
+                let tier = self.save_tier(cx);
+                self.state
+                    .update(cx, |st, cx| st.create_catalog(&name, tier, cx));
             }
-            NamePopover::Rename if name != self.renaming => self.rename(name, window, cx),
-            NamePopover::Rename => {}
+            NamePopover::Rename => self.rename(name, window, cx),
         }
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
     fn rename(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let old = self.renaming.clone();
-        let existing = self
-            .state
-            .read(cx)
-            .catalogs()
-            .read(cx)
-            .catalog_names()
-            .into_iter()
-            .find(|n| n.eq_ignore_ascii_case(&name) && *n != old);
-        let Some(existing) = existing else {
-            self.state
-                .update(cx, |st, cx| st.rename_catalog(&old, &name, cx));
+        let Some(old) = self.renaming.clone().filter(|key| key.name != name) else {
+            return;
+        };
+        let Some(existing) = self.existing_name(&name, cx) else {
+            self.state.update(cx, |st, cx| {
+                st.rename_catalog(&old, &name, RenameClash::Cancel, cx)
+            });
             return;
         };
         let text = tr_arg(cx, "fonts-a-catalogue-named-already-exists", &existing);
-        let detail = crate::collector_view::tr_args(
+        let detail = tr_args(
             cx,
             "fonts-merge-adds-the-fonts-of",
-            &[("arg1", old.clone()), ("arg2", existing.clone())],
+            &[("arg1", old.name.clone()), ("arg2", existing.clone())],
         );
         let answers = [
             tr(cx, "fonts-replace"),
@@ -421,30 +453,102 @@ impl FontCatalogWindowView {
         let state = self.state.clone();
         cx.spawn(async move |_, cx| {
             let clash = match reply.await {
-                Ok(0) => hikari_fonts::RenameClash::Replace,
-                Ok(1) => hikari_fonts::RenameClash::Merge,
+                Ok(0) => RenameClash::Replace,
+                Ok(1) => RenameClash::Merge,
                 _ => return,
             };
-            let _ = state.update(cx, |st, cx| {
-                st.rename_catalog_with_clash(&old, &existing, clash, cx)
-            });
+            state.update(cx, |st, cx| st.rename_catalog(&old, &existing, clash, cx));
         })
         .detach();
     }
 
-    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.chosen(cx);
-        if name.is_empty() {
+    fn open_tier_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, row)) = self.state.read(cx).chosen_row(cx) else {
             return;
-        }
-        let empty = self
-            .state
-            .read(cx)
-            .catalogs()
-            .read(cx)
-            .fonts_in_catalog(&name)
-            .is_empty();
-        let text = tr_arg(cx, "fonts-delete-the-catalogue", &name);
+        };
+        let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let view = cx.entity().downgrade();
+        let tier = row.key.tier();
+        let menu = tier_transfer_menu(tier, true, at, &i18n, cx, move |transfer, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.transfer(row.key.clone(), transfer, window, cx);
+            });
+        });
+        show_context_menu(window, cx, menu);
+    }
+
+    fn transfer(
+        &mut self,
+        key: CatalogKey,
+        transfer: TierTransfer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clash = self.state.read(cx).catalogs().read(cx).catalog_clash(&key);
+        let Some(clash) = clash else {
+            self.state.update(cx, |st, cx| {
+                st.transfer_catalog(&key, &ClashChoice::default(), transfer, cx)
+            });
+            return;
+        };
+        let (title, accept) = match transfer {
+            TierTransfer::Copy => ("fonts-copy-font-catalogue", "fonts-copy"),
+            TierTransfer::Move => ("fonts-move-font-catalogue", "fonts-move"),
+        };
+        let text = match key.tier() {
+            Tier::Mine => "fonts-the-project-already-has-a",
+            Tier::Project => "fonts-you-already-have-a-catalogue",
+        };
+        let mut spec = ClashReviewSpec::new(
+            CLASHES_DIALOG_ID,
+            tr(cx, title),
+            tr_arg(cx, text, &clash.name),
+            vec![ClashRow {
+                name: clash.name.into(),
+                suggestion: clash.suggestion.into(),
+                ..ClashRow::default()
+            }],
+        );
+        let accept = SharedString::from(tr(cx, accept));
+        spec.accept_text = Some(Rc::new(move |_| accept.clone()));
+        spec.name_heading = Some(tr(cx, "fonts-catalogue").into());
+        spec.allow_commas = true;
+        let catalogs = self.state.read(cx).catalogs().clone();
+        let from = key.tier();
+        spec.name_taken = Some(Rc::new(move |name, _, cx| {
+            catalogs
+                .read(cx)
+                .catalog_rows()
+                .iter()
+                .any(|row| row.key.tier() != from && same_name(&row.key.name, name))
+        }));
+        let state = self.state.clone();
+        review(spec, window, cx, move |results, _, cx| {
+            let Some(result) = results.into_iter().next() else {
+                return;
+            };
+            let choice = ClashChoice {
+                action: match result.action {
+                    ClashAction::Replace => TierClashAction::Replace,
+                    ClashAction::Rename => TierClashAction::Rename,
+                    ClashAction::Skip | ClashAction::Merge => TierClashAction::Skip,
+                },
+                new_name: result.new_name,
+            };
+            state.update(cx, |st, cx| {
+                st.transfer_catalog(&key, &choice, transfer, cx)
+            });
+        });
+    }
+
+    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.editable(cx) else {
+            return;
+        };
+        let empty = self.members(cx).is_empty();
+        let text = tr_arg(cx, "fonts-delete-the-catalogue", &key.name);
         let detail = tr(
             cx,
             if empty {
@@ -459,13 +563,13 @@ impl FontCatalogWindowView {
         let state = self.state.clone();
         cx.spawn(async move |_, cx| {
             if let Ok(0) = reply.await {
-                let _ = state.update(cx, |st, cx| st.delete_catalog(&name, cx));
+                state.update(cx, |st, cx| st.delete_catalog(&key, cx));
             }
         })
         .detach();
     }
 
-    fn load_file(&mut self, cx: &mut Context<Self>) {
+    fn load_file(&mut self, window: &Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -473,15 +577,16 @@ impl FontCatalogWindowView {
             prompt: None,
             ..Default::default()
         });
-        let state = self.state.clone();
-        cx.spawn(async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            cx.update(|cx| load_catalogue_file(&state, &path, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                load_catalogue_file(&this.state, &path, window, cx);
+            });
         })
         .detach();
     }
@@ -497,6 +602,18 @@ impl FontCatalogWindowView {
                 }
             }
             "enter" if self.popover.is_some() => cx.stop_propagation(),
+            "up" | "down" if self.catalogues_focus.is_focused(window) => {
+                let by = if event.keystroke.key == "up" { -1 } else { 1 };
+                self.step_catalogue(by, cx);
+            }
+            key @ ("menu" | "f10")
+                if self.catalogues_focus.is_focused(window)
+                    && (key == "menu" || event.keystroke.modifiers.shift)
+                    && self.state.read(cx).catalogs().read(cx).has_project() =>
+            {
+                let at = self.chosen_row_bounds.get().bottom_left();
+                self.open_tier_menu(at, window, cx);
+            }
             "up" | "down" | "space" if !self.focus.is_focused(window) => {}
             "up" => self.step(-1, cx),
             "down" => self.step(1, cx),
@@ -509,59 +626,203 @@ impl FontCatalogWindowView {
 fn load_catalogue_file(
     state: &Entity<FontCatalogWindowState>,
     path: &std::path::Path,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(preview) = state.update(cx, |st, cx| st.begin_load_file(path, cx)) else {
-        post_toast(
-            ToastLevel::Warning,
+    let catalogs = state.read(cx).catalogs().clone();
+    let Some(preview) = catalogs.read(cx).preview_load_file(path) else {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let notice = LogNoticeRequest::new(
+            LogSeverity::Warning,
+            tr(cx, "fonts-load-font-catalogues"),
             tr(cx, "fonts-the-file-holds-no-font"),
-            cx,
         );
+        post_notice(cx, notice.details(file));
         return;
     };
-    let choices: HashMap<String, LoadChoice> = preview
-        .parsed
-        .iter()
-        .filter(|c| !preview.identical_catalogs.contains(&c.name))
-        .map(|c| {
-            (
-                c.name.clone(),
-                LoadChoice {
-                    action: LoadAction::Merge,
-                    new_name: String::new(),
-                },
-            )
-        })
-        .collect();
-    let loaded = state.update(cx, |st, cx| st.apply_pending_load(&choices, cx));
-    if loaded > 0 {
-        let text = crate::collector_view::tr_count(cx, "fonts-loaded-font-catalogues", loaded);
-        post_toast(ToastLevel::Info, text, cx);
+    let apply = move |preview: &CatalogLoadPreview, results: Vec<ClashRowResult>, cx: &mut App| {
+        let choices: HashMap<String, LoadChoice> = results
+            .into_iter()
+            .map(|result| {
+                let action = match result.action {
+                    ClashAction::Merge => LoadAction::Merge,
+                    ClashAction::Replace => LoadAction::Replace,
+                    ClashAction::Rename => LoadAction::Rename,
+                    ClashAction::Skip => LoadAction::Skip,
+                };
+                let new_name = result.new_name;
+                (result.name.to_string(), LoadChoice { action, new_name })
+            })
+            .collect();
+        let counts = catalogs.update(cx, |cats, cx| {
+            cats.apply_load_preview(preview, &choices, cx)
+        });
+        post_loaded(counts, &preview.file_name, cx);
+    };
+    if preview.clashes.is_empty() {
+        apply(&preview, Vec::new(), cx);
+        return;
     }
+    let spec = load_review(state, &preview, cx);
+    review(spec, window, cx, move |results, _, cx| {
+        apply(&preview, results, cx);
+    });
 }
 
-fn post_toast(level: ToastLevel, text: String, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push(level, text, Some(Duration::from_secs(5)), cx);
-        });
+fn load_review(
+    state: &Entity<FontCatalogWindowState>,
+    preview: &CatalogLoadPreview,
+    cx: &App,
+) -> ClashReviewSpec {
+    let mut taken = state.read(cx).catalogs().read(cx).catalog_names();
+    taken.extend(preview.parsed.iter().map(|c| c.name.clone()));
+    let is_taken = move |name: &str| taken.iter().any(|t| same_name(t, name));
+    let rows = preview.clashes.iter().map(|clash| {
+        let here = ("arg1", clash.local_count.to_string());
+        let difference = if clash.new_in_file_count > 0 {
+            let new = ("arg2", clash.new_in_file_count.to_string());
+            tr_args(cx, "fonts-here-new", &[here, new])
+        } else {
+            let there = ("arg2", clash.file_count.to_string());
+            tr_args(cx, "fonts-here-in-the-file", &[here, there])
+        };
+        let suggestion = (2usize..)
+            .map(|n| {
+                let parts = [("arg1", clash.name.clone()), ("arg2", n.to_string())];
+                tr_args(cx, "fonts-text", &parts)
+            })
+            .find(|name| !is_taken(name));
+        ClashRow {
+            name: clash.name.clone().into(),
+            occurrence: 0,
+            difference: difference.into(),
+            suggestion: suggestion.unwrap_or_default().into(),
+        }
+    });
+    let rows: Vec<ClashRow> = rows.collect();
+    let total = preview.parsed.len();
+    let text = tr_args(
+        cx,
+        "fonts-of-catalogues-in-already-exist",
+        &[
+            ("arg1", rows.len().to_string()),
+            ("arg2", total.to_string()),
+            ("arg3", preview.file_name.clone()),
+        ],
+    );
+    let added = total - rows.len() - preview.identical;
+    let details = [
+        (added > 0).then(|| tr(cx, "fonts-the-file-s-new-catalogues")),
+        (preview.identical > 0).then(|| tr(cx, "fonts-those-with-the-same-fonts")),
+    ];
+    let title = tr(cx, "fonts-load-font-catalogues");
+    let mut spec = ClashReviewSpec::new(CLASHES_DIALOG_ID, title, text, rows);
+    spec.detail = details
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into();
+    spec.added = added;
+    spec.action = ClashAction::Merge;
+    spec.can_merge = true;
+    spec.allow_commas = true;
+    spec.name_heading = Some(tr(cx, "fonts-catalogue").into());
+    spec.difference_heading = Some(tr(cx, "fonts-fonts-fd226a15").into());
+    spec.name_taken = Some(Rc::new(move |name, others, _| {
+        is_taken(name) || others.iter().any(|other| same_name(other, name))
+    }));
+    let accept: Vec<SharedString> = (0..=total)
+        .map(|count| match count {
+            1 => tr(cx, "fonts-load-1-catalogue").into(),
+            _ => tr_count(cx, "fonts-load-catalogues", count).into(),
+        })
+        .collect();
+    spec.accept_text = Some(Rc::new(move |count| {
+        accept.get(count).cloned().unwrap_or_default()
+    }));
+    spec
+}
+
+fn post_loaded(counts: CatalogLoadCounts, file: &str, cx: &mut App) {
+    let total = counts.total();
+    if total == 0 {
+        return;
     }
+    let parts: Vec<String> = [
+        ("fonts-new", counts.added),
+        ("fonts-merged", counts.merged),
+        ("fonts-replaced", counts.replaced),
+        ("fonts-renamed", counts.renamed),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(id, count)| tr_count(cx, id, count))
+    .collect();
+    let text = if total == 1 {
+        tr(cx, "fonts-loaded-1-font-catalogue")
+    } else {
+        tr_count(cx, "fonts-loaded-font-catalogues", total)
+    };
+    let from = [("arg1", file.to_owned()), ("arg2", parts.join(", "))];
+    let title = tr(cx, "fonts-load-font-catalogues");
+    let notice = LogNoticeRequest::new(LogSeverity::Info, title, text).details(tr_args(
+        cx,
+        "fonts-from-528d9dbc",
+        &from,
+    ));
+    post_notice(cx, notice);
+}
+
+/// Asks about each clash; `done` gets the answers unless the user cancelled.
+fn review(
+    spec: ClashReviewSpec,
+    window: &mut Window,
+    cx: &mut App,
+    done: impl FnOnce(Vec<ClashRowResult>, &mut Window, &mut App) + 'static,
+) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    open_clash_review(spec, i18n, window, cx, move |results, window, cx| {
+        if let Some(results) = results {
+            done(results, window, cx);
+        }
+    });
+}
+
+fn remember_tier(tier: Tier, cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, SAVE_TIER_LIST, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
+}
+
+/// `child`, with where it is drawn kept in `bounds` for a menu to open at.
+fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: impl IntoElement) -> Div {
+    let bounds = bounds.clone();
+    div()
+        .child(child)
+        .on_children_prepainted(move |children, _, _| {
+            if let Some(first) = children.first() {
+                bounds.set(*first);
+            }
+        })
 }
 
 impl FontCatalogWindowView {
     fn render_catalogues(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let chosen = self.chosen(cx);
-        let has_chosen = !chosen.is_empty();
+        let editable = self.editable(cx).is_some();
+        let hidden = chosen.is_some() && !editable;
         let catalogs = self.state.read(cx).catalogs().read(cx);
-        let rows: Vec<(String, usize)> = catalogs
-            .catalog_names()
-            .into_iter()
-            .map(|n| {
-                let size = catalogs.fonts_in_catalog(&n).len();
-                (n, size)
-            })
-            .collect();
+        let has_project = catalogs.has_project();
+        let rows = catalogs.catalog_rows();
         let tool = |id: &'static str, icon: &'static str, tip: &str, enabled: bool, cx: &App| {
             ToolButton::new(id, icon, tr(cx, tip)).disabled(!enabled)
         };
@@ -597,7 +858,7 @@ impl FontCatalogWindowView {
                     "font-catalog-rename",
                     "edit",
                     "fonts-rename-7b95d5f7",
-                    has_chosen,
+                    editable,
                     cx,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -611,11 +872,27 @@ impl FontCatalogWindowView {
                     "font-catalog-delete",
                     "delete",
                     "fonts-delete",
-                    has_chosen,
+                    editable,
                     cx,
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.ask_delete(window, cx))),
             )
+            .children(has_project.then(|| {
+                measured(
+                    &self.tier_button_bounds,
+                    tool(
+                        "font-catalog-tiers",
+                        "panel-menu",
+                        "fonts-more-options",
+                        chosen.is_some(),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let at = this.tier_button_bounds.get().bottom_left();
+                        this.open_tier_menu(at, window, cx);
+                    })),
+                )
+            }))
             .child(div().mx(px(4.0)).w(px(1.0)).h(px(18.0)).bg(rgba(c.line)))
             .child(
                 tool(
@@ -625,23 +902,28 @@ impl FontCatalogWindowView {
                     true,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.load_file(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.load_file(window, cx))),
             )
             .child(
                 tool(
                     "font-catalog-from-subtitles",
                     "fonts-from-subtitles",
                     "fonts-add-fonts-from-subtitles-970d76e0",
-                    true,
+                    !hidden,
                     cx,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    let chosen = this.chosen(cx);
+                    let chosen = this.chosen_name(cx);
                     let view = cx.entity().downgrade();
                     crate::from_subtitles_view::open_fonts_from_subtitles_then(
                         chosen,
                         Some(Rc::new(move |name: String, cx: &mut App| {
-                            let _ = view.update(cx, |this, cx| this.choose(name, cx));
+                            let _ = view.update(cx, |this, cx| {
+                                let catalogs = this.state.read(cx).catalogs().read(cx);
+                                if let Some(key) = catalogs.catalog_key(&name) {
+                                    this.choose(key, cx);
+                                }
+                            });
                         })),
                         cx,
                     );
@@ -649,6 +931,7 @@ impl FontCatalogWindowView {
             );
         let mut list = div()
             .id("font-catalog-catalogues")
+            .track_focus(&self.catalogues_focus)
             .flex_1()
             .min_h(px(120.0))
             .flex()
@@ -666,51 +949,32 @@ impl FontCatalogWindowView {
                     .child(tr(cx, "fonts-no-catalogues-yet")),
             );
         }
-        for (index, (name, size)) in rows.into_iter().enumerate() {
-            let on = name == chosen;
-            let picked = name.clone();
-            list = list.child(
-                div()
-                    .id(("font-catalog-catalogue", index))
-                    .relative()
-                    .h(px(ROW_HEIGHT))
+        let mut group = None;
+        for (index, row) in rows.into_iter().enumerate() {
+            let tier = row.key.tier();
+            if has_project && group.replace(tier) != Some(tier) {
+                let heading = match tier {
+                    Tier::Project => "fonts-this-project",
+                    Tier::Mine => "fonts-yours",
+                };
+                list = list.child(
+                    div()
+                        .flex_shrink_0()
+                        .pl(px(8.0))
+                        .pt(px(6.0))
+                        .pb(px(2.0))
+                        .child(small_label(tr(cx, heading), rgba(c.muted))),
+                );
+            }
+            let on = chosen.as_ref() == Some(&row.key);
+            let element = self.render_catalogue_row(index, row, on, has_project, &c, cx);
+            list = list.child(if on {
+                measured(&self.chosen_row_bounds, element)
                     .flex_shrink_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(8.0))
-                    .when(on, |el| {
-                        el.bg(rgba(c.select)).child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .w(px(3.0))
-                                .h_full()
-                                .bg(rgba(c.accent)),
-                        )
-                    })
-                    .when(!on, |el| el.hover(move |s| s.bg(rgba(c.raised))))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&this.focus, cx);
-                        this.choose(picked.clone(), cx);
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(NOTE_TEXT_PX))
-                            .text_color(rgba(c.muted))
-                            .child(size.to_string()),
-                    ),
-            );
+                    .into_any_element()
+            } else {
+                element
+            });
         }
         div()
             .w(px(200.0))
@@ -721,6 +985,86 @@ impl FontCatalogWindowView {
             .child(small_label(tr(cx, "fonts-catalogues"), rgba(c.muted)))
             .child(toolbar)
             .child(list)
+            .when(hidden, |el| {
+                el.child(
+                    div()
+                        .text_color(rgba(c.muted))
+                        .child(tr(cx, "fonts-hidden-by-the-project-s-122192d4")),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_catalogue_row(
+        &self,
+        index: usize,
+        row: CatalogRow,
+        on: bool,
+        has_project: bool,
+        c: &ControlColours,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let raised = c.raised;
+        let name = if row.hidden {
+            tr_arg(cx, "fonts-hidden-by-the-project-s-bf5db5f2", &row.key.name)
+        } else {
+            row.key.name.clone()
+        };
+        let (left, right) = (row.key.clone(), row.key.clone());
+        div()
+            .id(("font-catalog-catalogue", index))
+            .role(accesskit::Role::ListItem)
+            .aria_label(name)
+            .relative()
+            .h(px(ROW_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .when(on, |el| {
+                el.bg(rgba(c.select)).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .w(px(3.0))
+                        .h_full()
+                        .bg(rgba(c.accent)),
+                )
+            })
+            .when(!on, |el| el.hover(move |s| s.bg(rgba(raised))))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.catalogues_focus, cx);
+                this.choose(left.clone(), cx);
+            }))
+            .when(has_project, |el| {
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&this.catalogues_focus, cx);
+                        this.choose(right.clone(), cx);
+                        this.open_tier_menu(event.position, window, cx);
+                    }),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .when(row.hidden, |el| el.text_color(rgba(c.muted)))
+                    .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .child(row.key.name),
+            )
+            .child(
+                div()
+                    .text_size(px(NOTE_TEXT_PX))
+                    .text_color(rgba(c.muted))
+                    .child(row.fonts.to_string()),
+            )
             .into_any_element()
     }
 
@@ -734,26 +1078,51 @@ impl FontCatalogWindowView {
         let danger = rgba(c.danger);
         let problem = self.name_problem(cx);
         let text = self.name.read(cx).value().trim().to_owned();
+        let renaming = self.renaming.as_ref().map_or("", |key| key.name.as_str());
         let (title, accept) = match popover {
             NamePopover::New => (
                 tr(cx, "fonts-new-catalogue-484b1163"),
                 tr(cx, "fonts-create"),
             ),
             NamePopover::Rename => (
-                tr_arg(cx, "fonts-rename-2a673de3", &self.renaming),
+                tr_arg(cx, "fonts-rename-2a673de3", renaming),
                 tr(cx, "fonts-rename-7b95d5f7"),
             ),
         };
         let enabled = problem.is_empty() && (popover == NamePopover::Rename || !text.is_empty());
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        let accept = match (popover, i18n) {
+            (NamePopover::New, Some(i18n)) => {
+                let catalogs = self.state.read(cx).catalogs().read(cx);
+                let (tier, has_project) = (self.save_tier(cx), catalogs.has_project());
+                TierSaveButton::new("font-catalog-new-save", &i18n, accept, tier, has_project)
+                    .disabled(!enabled)
+                    .on_save({
+                        let view = cx.entity().downgrade();
+                        move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| this.commit_name(window, cx));
+                        }
+                    })
+                    .on_tier_change({
+                        let view = cx.entity().downgrade();
+                        move |tier, _, cx| {
+                            remember_tier(tier, cx);
+                            let _ = view.update(cx, |_, cx| cx.notify());
+                        }
+                    })
+                    .into_any_element()
+            }
+            _ => Button::new("font-catalog-name-accept", accept)
+                .primary()
+                .disabled(!enabled)
+                .on_click(cx.listener(|this, _, window, cx| this.commit_name(window, cx)))
+                .into_any_element(),
+        };
         popup_frame("font-catalog-name-popover", cx)
             .w(px(264.0))
             .p(px(12.0))
             .gap(px(8.0))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.popover = None;
-                cx.notify();
-            }))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(
                 field_frame(
@@ -776,14 +1145,7 @@ impl FontCatalogWindowView {
                     .flex_row()
                     .justify_end()
                     .gap(px(8.0))
-                    .child(
-                        Button::new("font-catalog-name-accept", accept)
-                            .primary()
-                            .disabled(!enabled)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.commit_name(window, cx)),
-                            ),
-                    )
+                    .child(accept)
                     .child(
                         Button::new("font-catalog-name-cancel", tr(cx, "fonts-cancel")).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -799,7 +1161,8 @@ impl FontCatalogWindowView {
 
     fn render_fonts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
-        let chosen = self.chosen(cx);
+        let chosen = self.chosen_name(cx);
+        let can_toggle = self.editable(cx).is_some();
         let shown = Rc::new(self.shown(cx));
         let members = Rc::new(self.members(cx));
         let selected = Rc::new(self.selected.clone());
@@ -913,7 +1276,6 @@ impl FontCatalogWindowView {
                     .child(tr(cx, "fonts-sample")),
             );
         let count = shown.len();
-        let can_toggle = !chosen.is_empty();
         let rows = uniform_list(
             "font-catalog-list",
             count,
@@ -1094,6 +1456,11 @@ impl Render for FontCatalogWindowView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key_down(event, window, cx)
             }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if this.popover.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .h(px(541.0))
@@ -1178,7 +1545,7 @@ fn open_window(font: Option<String>, then_new: bool, cx: &mut App) {
     else {
         return;
     };
-    state.update(cx, |st, cx| st.open_for(font.unwrap_or_default(), None, cx));
+    state.update(cx, |st, cx| st.open_for(font.unwrap_or_default(), cx));
     if let Some(handle) = dialog_window_handle(FONT_CATALOGS_DIALOG_ID, cx) {
         handle.raise(cx);
         return;
