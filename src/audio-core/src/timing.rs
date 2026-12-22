@@ -1157,6 +1157,7 @@ pub fn commit_audio_times(
         None
     };
 
+    let version = session.next_change_version();
     let move_adjacent = |d: &mut SubtitleDocument| {
         let Some(adj_id) = adjacent else {
             return;
@@ -1177,6 +1178,7 @@ pub fn commit_audio_times(
             }
         }
         l.edited = true;
+        l.change_version = version;
         d.replace_line(SharedLine::new(l));
     };
 
@@ -1373,6 +1375,7 @@ pub fn commit_audio_times(
                         }
                     }
                     l.edited = true;
+                    l.change_version = version;
                     d.replace_line(SharedLine::new(l));
                 }
             }
@@ -1393,6 +1396,7 @@ pub fn commit_audio_times(
                 );
                 copy.text.clear();
                 copy.translation.clear();
+                copy.change_version = version;
                 if d.parts().format == SubtitleFormat::MicroDvd {
                     copy.start_frame = copy.end_frame;
                     copy.end_frame = None;
