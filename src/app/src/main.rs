@@ -14,6 +14,7 @@ mod background_open;
 mod banners;
 mod chapters_wiring;
 mod chrome;
+mod comparison;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
@@ -1379,6 +1380,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
