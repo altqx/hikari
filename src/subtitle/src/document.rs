@@ -645,11 +645,14 @@ impl<L: LinePayload> Document<L> {
         id
     }
 
-    fn insert_all_at(&mut self, s: usize, r: usize, lines: &[L], offset: usize) {
-        for (i, line) in lines.iter().enumerate() {
-            self.place_new_line(s, r + i, line, offset);
-        }
+    fn insert_all_at(&mut self, s: usize, r: usize, lines: &[L], offset: usize) -> Vec<LineId> {
+        let ids = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| self.place_new_line(s, r + i, line, offset))
+            .collect();
         self.moved();
+        ids
     }
 
     fn place_new_line(&mut self, s: usize, r: usize, line: &L, offset: usize) -> LineId {
@@ -701,16 +704,13 @@ impl<L: LinePayload> Document<L> {
         Some(self.insert_at(s, r, line, offset))
     }
 
-    /// Like [`Self::append_line`] for each of `lines` in order, but looks the end up once. False without an Events
+    /// Like [`Self::append_line`] for each of `lines` in order, but looks the end up once. `None` without an Events
     /// section.
-    pub fn append_lines(&mut self, lines: &[L]) -> bool {
-        let Some(s) = self.last_events() else {
-            return false;
-        };
+    pub fn append_lines(&mut self, lines: &[L]) -> Option<Vec<LineId>> {
+        let s = self.last_events()?;
         let section = &self.parts.sections[s];
         let (offset, r) = (end_of_section(section), section.records.len());
-        self.insert_all_at(s, r, lines, offset);
-        true
+        Some(self.insert_all_at(s, r, lines, offset))
     }
 
     pub fn remove_line(&mut self, id: LineId) -> bool {
