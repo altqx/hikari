@@ -68,7 +68,7 @@ mod tests {
         AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, KaraokeMousePort,
         ram_audio_store,
     };
-    use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
+    use hikari_document::{ChangeState, DocumentSession, LineId, Selection, SubtitleDocument};
     use hikari_shell::{
         I18nEntity, PanelCatalog, PanelRegistrationStore, ShownLines, install_shell_globals,
     };
@@ -755,12 +755,19 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Shown too
                     assert_eq!(active(), Some(ids[2]));
                     assert!(panel.dispatch_audio_action("AUDIO_PREVIOUS", cx));
                     assert_eq!(active(), Some(ids[0]));
+                    panel.set_selection_ms(1_000, 1_800, cx);
                     assert!(panel.commit_timing(true, cx));
                     assert_eq!(active(), Some(ids[2]));
                 });
             })?;
             let doc = doc.lock().unwrap();
-            assert_eq!(doc.document().lines().count(), 3);
+            let changes: Vec<_> = doc
+                .document()
+                .lines()
+                .map(|l| doc.change_state(l))
+                .collect();
+            let unchanged = ChangeState::Unchanged;
+            assert_eq!(changes, [ChangeState::Modified, unchanged, unchanged]);
             Ok(())
         })
         .expect("headless grid filter");
