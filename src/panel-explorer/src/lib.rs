@@ -8,7 +8,7 @@ pub use explorer::{
     ExplorerKey, ExplorerMenuItem, ExplorerOpenOutcome, ExplorerPanelController,
     ExplorerPanelHandle, ExplorerPanelRegistration, ExplorerPanelView, ExplorerTabRecord,
     ExplorerTrashPrompt, ExplorerVideoState, explorer_panel_descriptor, parse_keyframes_v1,
-    to_native_path,
+    register_explorer_menu, to_native_path,
 };
 pub use quick_open::{
     QuickOpenCommand, QuickOpenController, QuickOpenKey, QuickOpenMode, QuickOpenOutcome,

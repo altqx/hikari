@@ -9,18 +9,21 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, anchored,
     deferred, div, prelude::*, px, size,
 };
-use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent,
+};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
-use hikari_shell::controls::ToolButton;
+use hikari_shell::controls::{CONTROL_HEIGHT, ToolButton};
 use hikari_shell::qt_controls::{
     button as qt_button, icon as qt_icon, primary_button, window_modal,
 };
 use hikari_shell::{
-    CommandRegistry, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, I18nEntity, I18nHandle,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
+    PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba, register_panel_menu, window_project,
 };
 use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -34,6 +37,11 @@ pub const EXPLORER_PANEL_NAME: &str = "Explorer";
 pub const EXPLORER_TOGGLE_COMMAND: &str = "GLOBAL_SHOW_EXPLORER";
 pub const EXPLORER_MIN_WIDTH_PX: f32 = 180.0;
 pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
+
+const MAIN_WINDOW: SettingsWindowId = SettingsWindowId(0);
+const PANEL_ACTION_COMMAND: &str = "explorer.panel_action";
+const TOOLBAR_GAP: f32 = 2.0;
+const TOOLBAR_WIDTH: f32 = 4.0 * CONTROL_HEIGHT + 3.0 * TOOLBAR_GAP;
 
 /// Returns the static Fluent-keyed dock descriptor for the workspace Explorer panel.
 pub fn explorer_panel_descriptor() -> PanelDescriptor {
@@ -1197,6 +1205,7 @@ pub struct ExplorerPanelView {
     row_menu: Option<RowMenu>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
+    _project_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for ExplorerPanelView {}
@@ -1225,12 +1234,26 @@ impl ExplorerPanelView {
                         }
                     })
                 });
+        let _project_sub = cx
+            .try_global::<ProjectsHandle>()
+            .map(|h| h.0.clone())
+            .map(|projects| {
+                cx.subscribe(&projects, |this, _, event: &ProjectChanged, cx| {
+                    if event.window == MAIN_WINDOW {
+                        this.follow_project(cx);
+                    }
+                })
+            });
+        if let Some(project) = window_project(MAIN_WINDOW, cx) {
+            controller.open_project(&project.root);
+        }
         Self {
             controller,
             focus_handle: cx.focus_handle(),
             row_menu: None,
             _i18n_sub,
             _settings_sub,
+            _project_sub,
         }
     }
 
@@ -1246,11 +1269,19 @@ impl ExplorerPanelView {
         !self.controller.model().folder().as_os_str().is_empty()
     }
 
-    /// Opens `folder` as the project shown in the Explorer.
-    pub fn open_project(&mut self, folder: &Path, cx: &mut Context<Self>) -> bool {
-        let opened = self.controller.open_project(folder);
+    fn follow_project(&mut self, cx: &mut Context<Self>) {
+        let root = window_project(MAIN_WINDOW, cx).map(|project| project.root);
+        if root.as_deref().unwrap_or(Path::new("")) == self.controller.model().folder() {
+            return;
+        }
+        match root {
+            Some(root) => {
+                self.controller.open_project(&root);
+            }
+            None => self.controller.close_project(),
+        }
+        self.row_menu = None;
         cx.notify();
-        opened
     }
 
     fn tr(&self, id: &str) -> SharedString {
@@ -1403,6 +1434,13 @@ impl ExplorerPanelView {
         }
     }
 
+    fn run_panel_action(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel_action(action, cx);
+        if self.controller.inline_edit().is_some() {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let model = self.controller.model();
         let buttons = [
@@ -1434,16 +1472,13 @@ impl ExplorerPanelView {
         div()
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(TOOLBAR_GAP))
             .children(buttons.map(|(action, icon, label, checked)| {
                 ToolButton::new(action, icon, self.tr(label))
                     .checked(checked)
                     .no_focus()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.panel_action(action, cx);
-                        if this.controller.inline_edit().is_some() {
-                            window.focus(&this.focus_handle, cx);
-                        }
+                        this.run_panel_action(action, window, cx);
                     }))
             }))
     }
@@ -1799,7 +1834,10 @@ impl Panel for ExplorerPanelView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        self.has_project().then(|| self.render_toolbar(cx))
+        let fits = cx
+            .try_global::<DockToolbarRoom>()
+            .is_none_or(|room| room.0 >= TOOLBAR_WIDTH);
+        (fits && self.has_project()).then(|| self.render_toolbar(cx))
     }
 }
 
@@ -1951,6 +1989,45 @@ fn icon_text_button(
 pub struct ExplorerPanelHandle(pub Entity<ExplorerPanelView>);
 
 impl Global for ExplorerPanelHandle {}
+
+/// Puts the Explorer's own actions at the top of its panel menu.
+pub fn register_explorer_menu(cx: &mut App) {
+    cx.global_mut::<CommandRegistry>().register(CommandDescriptor::custom(
+        PANEL_ACTION_COMMAND,
+        HotkeyWindow::Global,
+    ));
+    cx.global_mut::<CommandRegistry>().register_handler(
+        PANEL_ACTION_COMMAND,
+        |action, window, cx| {
+            let (Some(action), Some(window)) = (action.as_str(), window) else {
+                return Err(CommandError::InvalidArgs("an Explorer action".into()));
+            };
+            if let Some(explorer) = cx.try_global::<ExplorerPanelHandle>().map(|h| h.0.clone()) {
+                explorer.update(cx, |view, cx| view.run_panel_action(action, window, cx));
+            }
+            Ok(serde_json::Value::Null)
+        },
+    );
+    register_panel_menu(cx, EXPLORER_PANEL_NAME, |cx| {
+        let Some(explorer) = cx.try_global::<ExplorerPanelHandle>() else {
+            return Vec::new();
+        };
+        let items = explorer.0.read(cx).controller.panel_menu_items();
+        items.into_iter().map(panel_menu_row).collect()
+    });
+}
+
+fn panel_menu_row(item: ExplorerMenuItem) -> MenuItem {
+    let row = MenuItem::literal(PANEL_ACTION_COMMAND, item.label)
+        .args(json!(item.id))
+        .enabled(item.enabled);
+    match item.id.as_str() {
+        _ if item.checkable => row.checked(item.checked),
+        "panelOptions_explorerNewFile" => row.icon("new-subtitle-file"),
+        _ => row.icon("refresh"),
+    }
+    .into()
+}
 
 /// [`PanelRegistration`] for the Explorer (Qt minimum body 180×160, opens in the end side bar).
 pub struct ExplorerPanelRegistration;
