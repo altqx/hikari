@@ -1009,8 +1009,9 @@ impl DocumentSessionEntity {
         cx.notify();
     }
 
+    /// See [`DocumentSession::move_selection`].
     pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, |s| s.set_selection(selection))
+        self.mutate(cx, |s| s.move_selection(selection))
     }
 
     pub fn navigate_to(&mut self, line: LineId, cx: &mut Context<Self>) -> bool {
