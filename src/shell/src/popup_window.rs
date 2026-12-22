@@ -37,6 +37,10 @@ impl PopupHolds {
             .iter()
             .any(|(held, _)| held.is_none_or(|held| held == popup))
     }
+
+    fn dialog_is_up(cx: &mut App) -> bool {
+        Self::current(cx).iter().any(|(held, _)| held.is_none())
+    }
 }
 
 fn hold(popup: Option<WindowId>, cx: &mut App) -> PopupHold {
@@ -46,6 +50,7 @@ fn hold(popup: Option<WindowId>, cx: &mut App) -> PopupHold {
 }
 
 /// Holds every popup window open while a system dialog of ours, such as a file dialog, is up.
+/// Afterwards the popup under it takes the focus back, unless another app has it.
 pub fn hold_popups_open(cx: &mut App) -> PopupHold {
     hold(None, cx)
 }
@@ -88,18 +93,30 @@ fn close_unless_held<V: 'static>(
     let popup = window.window_handle().window_id();
     cx.spawn_in(window, async move |view, cx| {
         let mut held = false;
+        let mut under_dialog = false;
         let mut delay = FOCUS_SETTLES;
         loop {
             cx.background_executor().timer(delay).await;
             let was_held = held;
-            let Ok(now_held) = cx.update(|_, cx| PopupHolds::contain(popup, cx)) else {
+            let Ok(our_active_window) = cx.update(|_, cx| {
+                held = PopupHolds::contain(popup, cx);
+                if held {
+                    under_dialog = PopupHolds::dialog_is_up(cx);
+                }
+                cx.active_window()
+            }) else {
                 return;
             };
-            if !now_held && !was_held {
-                break;
+            if !held {
+                if under_dialog && our_active_window.is_some() {
+                    let _ = cx.update(|window, _| window.activate_window());
+                    return;
+                }
+                if !was_held {
+                    break;
+                }
             }
-            held = now_held;
-            delay = FOCUS_RETURNS;
+            delay = if held { FOCUS_SETTLES } else { FOCUS_RETURNS };
         }
         let _ = view.update_in(cx, |view, window, cx| close(view, window, cx));
     })
@@ -540,5 +557,15 @@ mod tests {
         drop(dialog);
         wait(LONG, cx);
         assert!(!is_open(popup, cx), "the focus stayed in another app");
+
+        let popup = open_popup(host, cx).await;
+        focus(popup, cx);
+        let dialog = cx.update(hold_popups_open);
+        switch_to_another_app(popup, cx);
+        wait(LONG, cx);
+        focus(host, cx);
+        drop(dialog);
+        wait(LONG, cx);
+        assert_eq!(cx.update(|cx| cx.active_window()), Some(popup));
     }
 }
