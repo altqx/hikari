@@ -67,18 +67,7 @@ struct Screenshot {
 }
 
 fn private_folder(folder: &Path) -> bool {
-    if std::fs::create_dir_all(folder).is_err() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    std::fs::create_dir_all(folder).is_ok() && hikari_os_hooks::keep_for_user_alone(folder)
 }
 
 pub(super) fn text_area_state(
