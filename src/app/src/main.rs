@@ -19,6 +19,7 @@ mod layout_modes;
 mod lifecycle;
 mod media_association;
 mod media_commands;
+mod node_mode;
 mod panels;
 mod project_garbage;
 mod projects;
@@ -667,6 +668,7 @@ fn install_standard_globals(
     });
     register_video_panel(cx);
     register_video_commands(cx);
+    node_mode::install_node_effects(cx, user_folder);
     let credentials = Arc::clone(services.credential_store());
     let subtitle_factory = Arc::clone(services.subtitle_renderer());
 
@@ -1073,6 +1075,7 @@ struct ShellWindow {
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
     _workspace_sub: Option<Subscription>,
+    node_mode: node_mode::NodeModeHost,
 }
 
 fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedString {
@@ -1141,6 +1144,7 @@ impl ShellWindow {
             hikari_panel_grid::grid_action_lines,
         ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
@@ -1192,6 +1196,7 @@ impl ShellWindow {
             announcements,
             _i18n_sub,
             _workspace_sub,
+            node_mode,
         }
     }
 }
@@ -1209,6 +1214,7 @@ impl Render for ShellWindow {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(self.chrome.clone())
+            .children(self.node_mode.mode_bar(cx))
             .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
             .child(self.inline_overlay.clone())

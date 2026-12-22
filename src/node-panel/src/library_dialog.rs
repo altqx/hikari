@@ -235,7 +235,14 @@ impl NodeLibraryDialog {
             self.refresh_library(cx);
             self.select(to, &row.name, cx);
         } else {
-            self.refusal = if to == "project" {
+            let taken = self
+                .effects
+                .read(cx)
+                .controller()
+                .library_holds(to, &row.name);
+            self.refusal = if !taken {
+                tr_args(cx, "node-effects-couldn-t-move", &[&row.name])
+            } else if to == "project" {
                 tr_args(
                     cx,
                     "node-effects-this-project-already-has-rename",
