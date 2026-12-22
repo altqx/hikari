@@ -13,7 +13,10 @@ use hikari_document::{
     SavePlan, SharedLine, SubtitleFormat, atomic_write,
 };
 use hikari_panel_video::VideoFrameSource as _;
-use hikari_shell::{CommandError, CommandRegistry, WorkspaceHandle, command_window};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, LogSeverity, WorkspaceHandle, command_window,
+    log_notice,
+};
 use serde_json::{Value, json};
 
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file};
@@ -114,8 +117,21 @@ fn workspace_entity(cx: &App) -> Result<gpui::Entity<hikari_shell::WorkspaceEnti
 
 fn save_active_document(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
-    let active_id = command_window(window, cx)
-        .and_then(|window| ws.read(cx).active_in(window))
+    let Some(window) = command_window(window, cx) else {
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            let text = i18n
+                .read(cx)
+                .get("editor-save-failed-the-file-on")
+                .into_owned();
+            log_notice(cx, LogSeverity::Error, "", text);
+        }
+        return Err(CommandError::Execution(
+            "the save came from no shell window".into(),
+        ));
+    };
+    let active_id = ws
+        .read(cx)
+        .active_in(window)
         .ok_or_else(|| CommandError::Execution("no active document to save".into()))?;
     let plan = ws
         .update(cx, |w, cx| w.prepare_save(active_id, None, None, cx))
@@ -434,7 +450,11 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
-    use hikari_shell::{WorkspaceEntity, install_shell_globals, register_shell_window};
+    use hikari_shell::{
+        WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     fn sample_doc(text: &str) -> SubtitleDocument {
         let ass = format!(
@@ -595,6 +615,18 @@ mod tests {
         let alpha = fs::read_to_string(&paths[0]).expect("alpha is saved");
         assert!(alpha.contains("alpha") && !alpha.contains("beta"));
         assert!(!paths[1].exists(), "beta belongs to the other window");
+
+        let notices = Rc::new(Cell::new(0));
+        let posted = notices.clone();
+        cx.update(|cx| set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1)));
+        let refused = cx
+            .add_window(|_, _| gpui::Empty)
+            .update(cx, |_, window, cx| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
+            })
+            .expect("window");
+        assert!(refused.is_err() && !paths[1].exists());
+        assert_eq!(notices.get(), 1, "the user is told nothing was saved");
         let _ = fs::remove_dir_all(&tmp);
     }
 }
