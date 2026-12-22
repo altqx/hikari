@@ -535,10 +535,104 @@ pub fn register_node_effects_command(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use gpui::TestAppContext;
+    use hikari_ass::load_ass;
+    use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
+    use hikari_seams::{
+        LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
+    };
     use hikari_shell::WorkspaceEntity;
+    use serde_json::json;
 
     use super::*;
+
+    #[derive(Default)]
+    struct CountedLua(AtomicUsize);
+
+    impl CountedLua {
+        fn runs(&self) -> usize {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+
+    impl LuaNodeExecutor for CountedLua {
+        fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(call
+                .rows
+                .iter()
+                .map(|_| vec![NodeValue::Number(1.0)])
+                .collect())
+        }
+    }
+
+    #[gpui::test]
+    fn lua_that_another_caller_puts_in_a_trusted_graph_asks_again(cx: &mut TestAppContext) {
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        );
+        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+        let lua = Arc::new(CountedLua::default());
+        let effects = cx.new(NodeEffects::new);
+        effects.update(cx, |e, cx| {
+            let port = Arc::clone(&lua);
+            let c = e.controller_mut(cx);
+            c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
+            c.set_lua_factory(Some(Box::new(move || port.clone())));
+            e.bind_session(Some(session.clone()), cx);
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+        });
+        let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
+        let mut graph = entry.graph.expect("readable");
+        graph.nodes.push(GraphNode::new("lua", "lua.code"));
+        let end = |node: &str, port: &str| GraphEnd {
+            node: node.to_owned(),
+            port: port.to_owned(),
+        };
+        graph.wires.push(GraphWire {
+            from: end("lua", "n"),
+            to: end("emit", "layer"),
+            via: Vec::new(),
+        });
+        let mut put_code = |code: &str, cx: &mut TestAppContext| {
+            graph.nodes.last_mut().expect("added").fields =
+                json!({ "code": code, "outputs": [{ "name": "n", "type": "Number" }] });
+            session.update(cx, |s, cx| {
+                s.update_session(cx, |s| edit_graph(s, entry.line, &graph).expect("edits"));
+            });
+        };
+        let trusted = |cx: &mut TestAppContext| {
+            effects.read_with(cx, |e, _| {
+                assert!(e.controller().has_lua());
+                e.controller().trusted()
+            })
+        };
+
+        put_code("n = 1", cx);
+        assert!(!trusted(cx));
+        assert_eq!(lua.runs(), 0);
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.trust_document(doc));
+        });
+        assert!(trusted(cx));
+        let approved_runs = lua.runs();
+        assert!(approved_runs > 0);
+
+        put_code("n = 2", cx);
+        assert!(!trusted(cx));
+        assert_eq!(lua.runs(), approved_runs);
+
+        assert!(session.update(cx, |s, cx| s.undo(cx)));
+        assert!(trusted(cx));
+        let approved_runs = lua.runs();
+        assert!(session.update(cx, |s, cx| s.redo(cx)));
+        assert!(!trusted(cx));
+        assert_eq!(lua.runs(), approved_runs);
+    }
 
     #[gpui::test]
     fn closing_the_last_document_keeps_the_mode_on_and_forgets_its_graph(cx: &mut TestAppContext) {
