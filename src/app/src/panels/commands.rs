@@ -6,8 +6,8 @@ use hikari_shell::menu_ids::{
     PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
     PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
-    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_PANEL_IDS,
-    VIEW_RESET_SIDE_BARS, panel_close_command, panel_float_command, panel_show_command,
+    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_RESET_SIDE_BARS,
+    panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
@@ -370,7 +370,7 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(command.id, move |cx| command.availability(cx));
         }
 
-        for panel in VIEW_PANEL_IDS {
+        for panel in super::view_menu::panels() {
             let show = panel_show_command(panel);
             ensure(reg, &show);
             reg.register_handler(&show, move |_, _, cx| {

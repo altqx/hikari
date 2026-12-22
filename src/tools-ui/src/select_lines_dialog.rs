@@ -15,7 +15,7 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
     SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, document_settings_window,
+    active_theme, colour_to_rgba, document_settings_window, shown_lines,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::case_fold::unicode_fold;
@@ -27,7 +27,6 @@ use hikari_tools::select_lines::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{POPUP_RADIUS, icon};
-use crate::translation_matching::shown_lines;
 use crate::with_app_i18n;
 
 pub const SELECT_LINES_COMMAND_ID: &str = "GLOBAL_OPEN_SELECT_LINES";
