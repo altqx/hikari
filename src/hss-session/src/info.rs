@@ -1,8 +1,8 @@
 use crate::binding::UnsupportedEdit;
+use crate::draft::Draft;
 use crate::reconcile::text;
 use hikari_hss::{
-    AssBlock, BlockMeta, Collisions, HssBlock, HssDocument, HssHeader, is_view_state_key,
-    parse_hss_number,
+    AssBlock, BlockMeta, Collisions, HssBlock, HssHeader, is_view_state_key, parse_hss_number,
 };
 use std::collections::BTreeMap;
 
@@ -87,7 +87,7 @@ fn apply_info(header: &mut HssHeader, key: &str, value: &str) -> bool {
     true
 }
 
-pub(crate) fn reconcile_info(hss: &mut HssDocument, document: &[InfoPair]) {
+pub(crate) fn reconcile_info(hss: &mut Draft, document: &[InfoPair]) {
     let defaults = HssHeader::with_defaults();
     let mut header = HssHeader {
         title: None,
@@ -141,20 +141,30 @@ pub(crate) fn reconcile_info(hss: &mut HssDocument, document: &[InfoPair]) {
         hss.header = header;
     }
 
-    match hss.blocks.iter_mut().find_map(|b| match b {
-        HssBlock::Ass(ass) => Some(ass),
-        _ => None,
-    }) {
-        Some(ass) if ass.info != info => {
+    let held = hss
+        .blocks
+        .iter()
+        .enumerate()
+        .find_map(|(at, b)| match &**b {
+            HssBlock::Ass(ass) => Some((at, ass)),
+            _ => None,
+        });
+    match held {
+        Some((at, ass)) if ass.info != info => {
+            let mut ass = ass.clone();
             ass.info = info;
             ass.meta.edited = true;
+            hss.blocks[at] = HssBlock::Ass(ass).into();
         }
         Some(_) => {}
-        None if !info.is_empty() => hss.blocks.push(HssBlock::Ass(AssBlock {
-            info,
-            meta: BlockMeta::edited_default(),
-            ..AssBlock::default()
-        })),
+        None if !info.is_empty() => hss.blocks.push(
+            HssBlock::Ass(AssBlock {
+                info,
+                meta: BlockMeta::edited_default(),
+                ..AssBlock::default()
+            })
+            .into(),
+        ),
         None => {}
     }
 }
