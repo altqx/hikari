@@ -40,10 +40,10 @@ use serde_json::json;
 use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey};
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
-    AlignmentPopoverState, DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
-    InspectorSlot, MaskedTimeFieldState, NumberFieldState, alignment_icon_role, alignment_tooltip,
-    editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
-    pending_field_text,
+    AlignmentPopoverState, DraggedField, EditorFocusField, INSPECTOR_CHROME_X,
+    INSPECTOR_CONTROL_HEIGHT, InspectorLayout, InspectorSlot, MaskedTimeFieldState,
+    NumberFieldState, alignment_icon_role, alignment_tooltip, editor_problem_text,
+    editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
 };
 use crate::grammar::ShownGrammar;
 use crate::problem_marks::ProblemMark;
@@ -171,6 +171,7 @@ pub struct EditorPanel {
     layout_dir: hikari_shell::LayoutDirection,
     reported_minimum: Option<Size<Pixels>>,
     slot_minimums: Vec<(InspectorSlot, f32)>,
+    text_field_height: f32,
     panel_width: f32,
     panel_height: f32,
     last_focus_seq: u64,
@@ -333,6 +334,7 @@ impl EditorPanel {
             layout_dir: hikari_shell::LayoutDirection::Ltr,
             reported_minimum: None,
             slot_minimums: Vec::new(),
+            text_field_height: INSPECTOR_CONTROL_HEIGHT,
             panel_width: 900.0,
             panel_height: 220.0,
             last_focus_seq: 0,
@@ -3346,7 +3348,8 @@ impl EditorPanel {
     }
 
     pub fn inspector_layout(&self) -> InspectorLayout {
-        InspectorLayout::compute_with((self.panel_width - INSPECTOR_CHROME_X).max(0.0), |slot| {
+        let width = (self.panel_width - INSPECTOR_CHROME_X).max(0.0);
+        InspectorLayout::compute_with(width, self.text_field_height, |slot| {
             self.slot_minimums
                 .iter()
                 .find(|(measured, _)| *measured == slot)
@@ -4357,6 +4360,7 @@ impl Render for EditorPanel {
             caption("editor-translated-text", cx)
         };
         self.slot_minimums = self.measure_slots(window, cx);
+        self.text_field_height = view::text_field_height(cx);
         let minimum = self.body_minimum(window, cx);
         if self.reported_minimum != Some(minimum)
             && report_body_minimum(self.settings_window, minimum, cx)
