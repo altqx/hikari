@@ -2955,7 +2955,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3271,7 +3271,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3385,7 +3385,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3421,7 +3421,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4237,6 +4237,7 @@ dependencies = [
  "hikari-ass",
  "hikari-subtitle",
  "memchr",
+ "serde_json",
  "sha2 0.11.3",
 ]
 
@@ -4676,8 +4677,10 @@ name = "hikari-panel-video"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-dock",
+ "hikari-grid-core",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
@@ -5087,11 +5090,15 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-file-port",
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "similar",
+ "ureq",
 ]
 
 [[package]]

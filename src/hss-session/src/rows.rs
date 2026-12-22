@@ -1,5 +1,5 @@
 use crate::binding::HssBinding;
-use crate::project::{KaraokePart, Origin};
+use crate::project::{KaraokePart, Origin, OriginKind};
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
@@ -211,26 +211,28 @@ impl HssBinding {
 
     fn origin_row(&self, line: &Line, origin: Option<&Origin>, depth: usize) -> RowFacts {
         let lock = origin.and_then(Self::lock_of);
-        match origin {
-            Some(Origin::Karaoke(_)) => {
+        match origin.map(|origin| &origin.kind) {
+            Some(OriginKind::Karaoke { .. }) => {
                 RowFacts::line(line.id, HssRowKind::KaraokeBlock, lock, depth)
             }
-            Some(Origin::KaraokePart(_, part)) => {
+            Some(OriginKind::KaraokePart(part)) => {
                 RowFacts::line(line.id, HssRowKind::KaraokePart(*part), lock, depth)
             }
-            Some(Origin::Included { file, .. }) => RowFacts {
+            Some(OriginKind::Included { file }) => RowFacts {
                 include: Some(file.clone()),
                 ..RowFacts::line(line.id, HssRowKind::IncludedLine, lock, depth)
             },
-            Some(Origin::Own(_)) | None if line.comment => {
+            Some(OriginKind::Own { .. }) | None if line.comment => {
                 RowFacts::line(line.id, HssRowKind::CommentLine, None, depth)
             }
-            Some(Origin::Own(_)) | None => RowFacts::line(line.id, HssRowKind::Line, None, depth),
+            Some(OriginKind::Own { .. }) | None => {
+                RowFacts::line(line.id, HssRowKind::Line, None, depth)
+            }
         }
     }
 
     fn group_of(&self, origin: Option<&Origin>) -> Option<&HssId> {
-        let id = origin?.id();
+        let id = &origin?.id;
         self.hss.blocks.iter().find_map(|b| match b {
             HssBlock::Line(l) if &l.id == id => l.group.as_ref(),
             HssBlock::Karaoke(k) if &k.id == id => k.group.as_ref(),
@@ -302,12 +304,15 @@ impl HssBinding {
             let line: &Line = line;
             let origin = self.origins.get(&line.id);
             if let Some((source, id, depth)) = pending
-                && origin.map(Origin::id) != Some(id)
+                && origin.map(|origin| &origin.id) != Some(id)
             {
                 self.push_run(&mut rows, source, id, generated, depth);
                 pending = None;
             }
-            let included = matches!(origin, Some(Origin::Included { .. }));
+            let included = matches!(
+                origin.map(|origin| &origin.kind),
+                Some(OriginKind::Included { .. })
+            );
             let depth = groups.enter(
                 if included {
                     None

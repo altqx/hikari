@@ -1,10 +1,11 @@
 use crate::diagnostics::{HssDiagnostic, ReadOnlyReason};
 use crate::id::HssId;
 use crate::time::format_hss_number;
+use hikari_ass::{extradata_line, parse_extradata_line};
 use hikari_subtitle::{
-    DocumentParts, DocumentTime, Extradata, FormatRecord, IntField, Line, LineId, LineVisibility,
-    PropertyRecord, Record, Section, SectionKind, Sections, SourceSpan, StyleRecord,
-    SubtitleFormat, TextEncoding, TimeField,
+    DocumentParts, DocumentTime, Extradata, ExtradataEntry, FormatRecord, IntField, Line, LineId,
+    LineVisibility, PropertyRecord, Record, Section, SectionKind, Sections, SourceSpan,
+    StyleRecord, SubtitleFormat, TextEncoding, TimeField,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,6 +54,15 @@ impl BlockMeta {
             edited: true,
             ..Self::default()
         }
+    }
+
+    /// The comments above the `nth` field with a key that may repeat, counted from 0.
+    pub fn comments_at(&self, key: &str, nth: usize) -> &[String] {
+        self.field_comments
+            .iter()
+            .filter(|(k, _)| k == key)
+            .nth(nth)
+            .map_or(&[], |(_, c)| c.as_slice())
     }
 
     pub fn comments_for(&self, key: &str) -> &[String] {
@@ -891,8 +901,67 @@ pub struct PluginBlock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssExtraDataEntry {
     pub line_id: HssId,
+    /// Escaped as `[Aegisub Extradata]` escapes a key, with spaces as `#20`.
     pub key: String,
+    /// `e` and the escaped value, or `u` and the uuencoded one, as `[Aegisub Extradata]` writes it.
     pub encoded_value: String,
+}
+
+impl AssExtraDataEntry {
+    pub fn encode(line_id: HssId, data: &Extradata) -> Self {
+        let written = extradata_line(&ExtradataEntry {
+            id: 0,
+            data: Extradata {
+                key: data.key.clone(),
+                value: Vec::new(),
+            },
+        });
+        let key = &written[ENTRY_PREFIX.len()..written.len() - ",e".len()];
+        let value = extradata_line(&ExtradataEntry {
+            id: 0,
+            data: Extradata {
+                key: Vec::new(),
+                value: data.value.clone(),
+            },
+        })
+        .split_off(ENTRY_PREFIX.len() + 1);
+        let value = match String::from_utf8(value) {
+            Ok(value) => match value.strip_suffix(' ') {
+                Some(rest) => format!("{rest}#20"),
+                None => value,
+            },
+            Err(_) => format!("e{}", escape_bytes(&data.value)),
+        };
+        Self {
+            line_id,
+            key: match std::str::from_utf8(key) {
+                Ok(key) => key.replace(' ', "#20"),
+                Err(_) => escape_bytes(&data.key),
+            },
+            encoded_value: value,
+        }
+    }
+
+    /// The key and value a Line carries; none when the entry isn't written as Aegisub writes one.
+    pub fn decode(&self) -> Option<Extradata> {
+        if !self.encoded_value.starts_with(['e', 'u']) {
+            return None;
+        }
+        let line = [
+            ENTRY_PREFIX,
+            self.key.as_bytes(),
+            b",",
+            self.encoded_value.as_bytes(),
+        ]
+        .concat();
+        parse_extradata_line(&line).map(|entry| entry.data)
+    }
+}
+
+const ENTRY_PREFIX: &[u8] = b"Data: 0,";
+
+fn escape_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("#{byte:02X}")).collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1282,6 +1351,7 @@ impl HssDocument {
             extradata: Vec::new(),
             next_line_id: next_id,
             frame_rate: None,
+            native: None,
         };
         (parts, line_ids)
     }

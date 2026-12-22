@@ -139,11 +139,11 @@ hikari-webview-panel = { path = "src/webview-panel" }
 hikari-webview-wry = { path = "src/webview-wry" }
 
 [patch.crates-io]
-gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.11" }
-gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.11" }
-gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.11" }
-gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.11" }
-gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.11" }
+gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.12" }
+gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.12" }
+gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.12" }
+gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.12" }
+gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.12" }
 
 [profile.release]
 panic = "unwind"
