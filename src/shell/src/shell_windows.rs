@@ -138,7 +138,7 @@ mod tests {
     use crate::WorkspaceEntity;
 
     #[gpui::test]
-    fn panels_hear_of_an_edit_that_keeps_the_selection(cx: &mut TestAppContext) {
+    fn panels_hear_of_an_edit_and_of_another_tab_with_the_same_selection(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let shared = cx.new(|cx| {
             let mut shared = SharedSessionEntity::new();
@@ -160,6 +160,12 @@ mod tests {
         session.update(cx, |session, cx| {
             session.replace_session(DocumentSession::new_empty_ass(), cx);
         });
+        cx.run_until_parked();
+        let diff = heard.borrow()[0];
+        assert!(diff.document && !diff.selection);
+
+        heard.borrow_mut().clear();
+        workspace.update(cx, |workspace, cx| workspace.create_new(cx));
         cx.run_until_parked();
         let diff = heard.borrow()[0];
         assert!(diff.document && !diff.selection);
