@@ -28,7 +28,8 @@ use hikari_shell::{
     PanelRegistrationStore, SettingsChanged, SettingsHandle, ShellPreferences,
     VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, open_shortcut_gesture,
+    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, note_window_panel,
+    open_shortcut_gesture,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -3688,7 +3689,7 @@ impl PanelRegistration for VideoPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let title = SharedString::from(i18n.read(cx).get("options-video").into_owned());
@@ -3697,6 +3698,7 @@ impl PanelRegistration for VideoPanelRegistration {
         meta.preferred_placement = DockPlacement::Left;
         let i18n = i18n.clone();
         let entity = cx.new(|cx| VideoPanelView::new(i18n, cx));
+        note_window_panel(&entity, window, cx);
         DockPanelEntry::new(meta, entity)
     }
 }
