@@ -5,6 +5,7 @@ mod control_specs;
 pub mod dialog;
 mod discord_page;
 mod file_notices;
+mod own_rows;
 pub mod panel;
 mod project_pages;
 mod qt_page;

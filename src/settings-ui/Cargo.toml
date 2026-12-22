@@ -15,9 +15,12 @@ gpui.workspace = true
 gpui-component.workspace = true
 hikari-dock.workspace = true
 hikari-i18n.workspace = true
+hikari-package-info = { path = "../package-info" }
 hikari-settings.workspace = true
 hikari-shell.workspace = true
+hikari-telemetry = { path = "../telemetry" }
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 hikari-video = { path = "../video" }
 serde_json.workspace = true
 

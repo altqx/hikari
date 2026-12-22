@@ -155,10 +155,6 @@ impl SettingsPanelView {
         shown_theme(self.settings.read(cx), scheme, WindowId::YOURS)
     }
 
-    pub(crate) fn tr(&self, id: &str, cx: &App) -> SharedString {
-        self.i18n.read(cx).get(id).into_owned().into()
-    }
-
     pub(crate) fn stored_text(&self, id: &str, cx: &App) -> String {
         self.settings.read(cx).text(id, WindowId::YOURS)
     }

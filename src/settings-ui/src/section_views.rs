@@ -13,6 +13,8 @@ const OWN_SECTIONS: &[&str] = &[
     "appearance.font",
     "appearance.window",
     "updates.discord",
+    "general.trustedFolders",
+    "automation.keptAnswersAndPresets",
 ];
 
 impl SettingsPanelView {
@@ -20,7 +22,7 @@ impl SettingsPanelView {
     pub(crate) fn section_view(
         &mut self,
         section: &str,
-        _rows: &[VisibleSettingRow],
+        rows: &[VisibleSettingRow],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -31,6 +33,19 @@ impl SettingsPanelView {
             "appearance.font" => self.font_section(window, cx),
             "appearance.window" => self.window_section(window, cx),
             "updates.discord" => self.discord_section(window, cx),
+            "general.notices" => self.notices_section(rows, window, cx),
+            "general.folders" => self.folders_section(rows, window, cx),
+            "general.trustedFolders" => self.trusted_folders_section(cx),
+            "video.view" => self.video_view_section(rows, window, cx),
+            "video.scriptResolution" => self.script_resolution_section(rows, window, cx),
+            "audio.playback" => self.playback_section(rows, window, cx),
+            "conversion.timing" => self.conversion_timing_section(rows, window, cx),
+            "conversion.ass" => self.conversion_ass_section(rows, window, cx),
+            "subtitleProperties.credits" => self.credits_section(rows, window, cx),
+            "automation.keptAnswersAndPresets" => self.kept_answers_section(cx),
+            "updates.checking" => self.update_checks_section(rows, window, cx),
+            "updates.installing" => self.update_installs_section(rows, window, cx),
+            "updates.privacy" => self.privacy_section(rows, window, cx),
             _ => return None,
         })
     }
