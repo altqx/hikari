@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
+use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument, atomic_write};
 use hikari_subtitle::{
     LineId, SectionKind, SharedLine, StyleSlot, StyleValues, SubtitleFormat, decode_style,
     decode_styles, style_raw_fields,
@@ -842,6 +842,11 @@ fn read_catalog_file(path: &Path) -> StyleList {
         .unwrap_or_default()
 }
 
+fn write_catalog_file(path: &Path, bytes: &[u8]) -> bool {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    atomic_write(&target, bytes, None).is_ok()
+}
+
 fn listed(names: &[Vec<u8>], name: &[u8]) -> bool {
     names.iter().any(|n| n.as_slice() == name)
 }
@@ -877,7 +882,7 @@ impl StyleCatalogs {
         let mut names = scan_catalogs(&directory);
         if names.is_empty() {
             let default_bytes = b"\xEF\xBB\xBFStyle: Default,Garamond,30,&H00FFFFFF,&H000000FF,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,0,2,2,2,10,10,10,1";
-            let _ = fs::write(directory.join("Default.sty"), default_bytes);
+            write_catalog_file(&directory.join("Default.sty"), default_bytes);
             names.push(b"Default".to_vec());
         }
         let mut catalogs = Self {
@@ -1022,7 +1027,12 @@ impl StyleCatalogs {
         if !is_safe_catalog_name(&landed) {
             return None;
         }
-        fs::write(self.file(&landed, Tier::Mine), write_catalog(&self.styles)).ok()?;
+        if !write_catalog_file(
+            &self.file(&landed, Tier::Mine),
+            &write_catalog(&self.styles),
+        ) {
+            return None;
+        }
         if !listed(&self.names, &landed) {
             let pos = self.names.partition_point(|n| n <= &landed);
             self.names.insert(pos, landed.clone());
@@ -1116,16 +1126,21 @@ impl StyleCatalogs {
         {
             return None;
         }
-        if !self.from_plugin && self.current.as_slice() == name && self.current_tier == from {
-            self.save();
+        if !self.from_plugin
+            && self.current.as_slice() == name
+            && self.current_tier == from
+            && !self.save()
+        {
+            return None;
         }
         let landed = landing_name(self.names_in_tier(to), name, clash)?;
         if !is_safe_catalog_name(&landed) {
             return None;
         }
-        let _ = fs::create_dir_all(self.directory(to));
-        let styles = read_catalog_file(&self.file(name, from));
-        fs::write(self.file(&landed, to), write_catalog(&styles)).ok()?;
+        let styles = read_catalog(&fs::read(self.file(name, from)).ok()?);
+        if !write_catalog_file(&self.file(&landed, to), &write_catalog(&styles)) {
+            return None;
+        }
         let into = self.names_in_mut(to);
         if !listed(into, &landed) {
             let pos = into.partition_point(|n| n <= &landed);
@@ -1183,12 +1198,10 @@ impl StyleCatalogs {
         if !is_safe_catalog_name(&self.current) {
             return false;
         }
-        let _ = fs::create_dir_all(self.directory(self.current_tier));
-        let ok = fs::write(
-            self.file(&self.current, self.current_tier),
-            write_catalog(&self.styles),
-        )
-        .is_ok();
+        let ok = write_catalog_file(
+            &self.file(&self.current, self.current_tier),
+            &write_catalog(&self.styles),
+        );
         self.changed = !ok;
         ok
     }

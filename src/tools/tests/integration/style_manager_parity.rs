@@ -683,3 +683,41 @@ fn rejects_unsafe_catalog_names_without_escaping_styles_dir() {
     assert_eq!(catalogs.copy_plugin_to_mine(), None);
     assert!(!outside.exists());
 }
+
+#[test]
+fn saving_a_catalogue_replaces_its_file_and_a_failed_move_keeps_the_original() {
+    let dirs = TierDirs::new("safe-writes");
+    let old = write_catalog(&[named_arial("Old")]);
+    dirs.write(&dirs.mine, "Default", &[named_arial("Old")]);
+    let before = dirs.root.join("before.sty");
+    fs::hard_link(dirs.mine.join("Default.sty"), &before).unwrap();
+
+    let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
+    catalogs.styles_mut().push(named_arial("New"));
+    catalogs.mark_changed();
+    assert!(catalogs.save());
+    assert_eq!(
+        fs::read(dirs.mine.join("Default.sty")).unwrap(),
+        write_catalog(&[named_arial("Old"), named_arial("New")])
+    );
+    assert_eq!(fs::read(&before).unwrap(), old);
+    assert_eq!(fs::read_dir(&dirs.mine).unwrap().count(), 1);
+
+    dirs.write(&dirs.mine, "Show", &[named_arial("Show")]);
+    dirs.write(&dirs.project, "Other", &[named_arial("Other")]);
+    let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
+    catalogs.set_project_directory(dirs.project.clone());
+    let show = dirs.mine.join("Show.sty");
+    fs::remove_file(&show).unwrap();
+    fs::create_dir(&show).unwrap();
+    assert_eq!(
+        catalogs.move_catalog(b"Show", Tier::Mine, &ClashChoice::default()),
+        None
+    );
+    assert!(
+        catalogs
+            .names_in_tier(Tier::Mine)
+            .contains(&b"Show".to_vec())
+    );
+    assert!(!dirs.project.join("Show.sty").exists());
+}
