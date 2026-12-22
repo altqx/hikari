@@ -7,13 +7,14 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
-use hikari_dock::{ScreenRect, mostly_on_screens};
+use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
     LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link, shell_window_of,
 };
+use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
 use crate::ShellWindow;
@@ -84,7 +85,23 @@ pub(crate) fn placed_rect(
         return Some(rect);
     }
     let fallback = screens.first().copied().unwrap_or(rect);
-    Some(mostly_on_screens(rect, screens, fallback))
+    let placed = mostly_on_screens(rect, screens, fallback);
+    Some(if title_row_in_reach(placed, screens) {
+        placed
+    } else {
+        whole_on_screens(placed, screens, fallback)
+    })
+}
+
+/// Whether enough of the window's title row is on one screen to drag the window by.
+fn title_row_in_reach(window: ScreenRect, screens: &[ScreenRect]) -> bool {
+    const LEAST_WIDTH: i32 = 80;
+    let height = ThemeMetrics::TITLE_BAR_HEIGHT as i32;
+    let row = ScreenRect::new(window.x, window.y, window.width, height);
+    screens.iter().any(|screen| {
+        let on = screen.intersected(row);
+        on.width >= LEAST_WIDTH.min(row.width) && 2 * on.height >= height
+    })
 }
 
 /// gpui may not name its backend before it connects, so this then picks it as gpui does.
@@ -717,6 +734,17 @@ mod tests {
             "Wayland keeps only the size, so the rect is not moved"
         );
         assert_eq!(placed_rect(&WindowPlace::default(), &screens, false), None);
+        for (y, restored) in [(-4, -4), (-28, 0), (-40, 0), (1070, 380)] {
+            let place = WindowPlace {
+                geometry: Some(ScreenRect::new(300, y, 1100, 700)),
+                maximized: false,
+            };
+            assert_eq!(
+                placed_rect(&place, &screens, false),
+                Some(ScreenRect::new(300, restored, 1100, 700)),
+                "a title row at {y} can be reached again"
+            );
+        }
 
         let full = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
         let maximized = noted(on_screen, full, true, false);
