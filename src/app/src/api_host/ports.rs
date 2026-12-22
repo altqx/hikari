@@ -30,6 +30,7 @@ use crate::AUTOMATION_INCLUDE_ENV;
 pub(super) struct DocumentsPort {
     pub(super) documents: Vec<WorkspaceDocument>,
     pub(super) editing_target: Option<DocumentId>,
+    pub(super) reference: Option<DocumentId>,
     pub(super) sessions: HashMap<DocumentId, DocumentSession>,
 }
 
@@ -43,7 +44,7 @@ impl DocumentHost for DocumentsPort {
     }
 
     fn reference(&self) -> Option<DocumentId> {
-        None
+        self.reference
     }
 
     fn session(&self, document: DocumentId) -> Option<&DocumentSession> {

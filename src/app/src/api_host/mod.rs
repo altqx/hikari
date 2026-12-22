@@ -113,10 +113,11 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
     let untitled = with_i18n(cx, |i18n| i18n.get("documents-untitled").into_owned());
     let ws = workspace.read(cx);
     let editing_target = ws.active_document();
+    let reference = ws.reference();
     let open: Vec<_> = ws
-        .open_documents()
-        .iter()
-        .filter_map(|&id| {
+        .documents()
+        .into_iter()
+        .filter_map(|id| {
             let path = ws.destination(id).map(Path::to_path_buf);
             Some((id, ws.session_entity(id)?, path))
         })
@@ -148,6 +149,7 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
         port: DocumentsPort {
             documents,
             editing_target,
+            reference,
             sessions,
         },
         taken,

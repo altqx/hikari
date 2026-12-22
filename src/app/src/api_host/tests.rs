@@ -4,7 +4,7 @@ use std::{env, fs, process};
 use gpui::{AppContext as _, TestAppContext};
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
-use hikari_document::SubtitleDocument;
+use hikari_document::{StagedOpen, SubtitleDocument};
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
@@ -112,6 +112,60 @@ fn document_apply_is_one_undo_step_announced_once(cx: &mut TestAppContext) {
     });
     assert_eq!(texts, vec![b"Updated".to_vec(), b"Second".to_vec()]);
     assert_eq!(steps_after, steps_before + 1);
+}
+
+#[gpui::test]
+fn the_reference_is_listed_after_the_tabs_and_refuses_edits(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let (tab, reference) = workspace.update(cx, |ws, cx| {
+        let tab = ws.create_new(cx);
+        let staged = StagedOpen {
+            path: "/subs/reference.ass".into(),
+            loaded: load_ass(SAMPLE_ASS),
+            file_bytes: SAMPLE_ASS.to_vec(),
+            replaces: None,
+        };
+        (tab, ws.activate_staged_as_reference(staged, cx).unwrap())
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+
+    let caller = Caller {
+        all_documents: true,
+        ..Caller::default()
+    };
+    let call = |name: &str, params: Value| {
+        cx.update(|cx| with_api_host(cx, |api, host| api.call(host, &caller, name, &params)))
+    };
+    let listed = call("documents.list", json!({})).unwrap();
+    let rows: Vec<_> = listed["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            json!([
+                row["document"],
+                row["editingTarget"],
+                row["reference"],
+                row["readOnly"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            json!([tab.0, true, false, false]),
+            json!([reference.0, false, true, true])
+        ]
+    );
+
+    let refused = call(
+        "document.apply",
+        json!({ "document": reference.0, "revision": 0, "name": "Edit", "edits": [{ "op": "delete_line", "line": 1 }] }),
+    );
+    assert_eq!(refused.unwrap_err().code, errors::PROTECTED);
 }
 
 #[gpui::test]
