@@ -9,9 +9,9 @@ use std::sync::{Arc, Weak};
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, ClickEvent, Context,
     FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeystrokeEvent, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
-    Styled as _, StyledText, Subscription, UnderlineStyle, Window, canvas, div, img,
-    prelude::FluentBuilder as _, px,
+    KeystrokeEvent, MouseButton, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, UnderlineStyle, Window,
+    canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::{FluentArgs, native_name};
 use hikari_onboarding::{
@@ -28,8 +28,8 @@ use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LayoutDirection, LocaleDirectionExt as _, Modality, PopupDropdownOutcome, PopupDropdownSpec,
     PushButtonKind, SettingsHandle, active_theme, check_box, colour_to_rgba, icon_text_button,
-    link_button, open_dialog_window, open_popup_dropdown, push_button, set_active_theme,
-    text_tooltip, type_role_size,
+    link_button, open_dialog_window, open_popup_dropdown, push_button, segmented_buttons,
+    set_active_theme, text_tooltip, type_role_size,
 };
 use hikari_theme::{
     BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, UiFontStyled as _, accent_choice_for,
@@ -60,6 +60,7 @@ fn padding_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
 const BODY_WIDTH: f32 = 860.0;
 const BODY_HEIGHT: f32 = 535.0;
 const STEPS_WIDTH: f32 = 210.0;
+const TITLE_BAR_CELL: f32 = 91.0;
 pub const SAMPLE_FRAME_WIDTH: f32 = 420.0;
 pub const SAMPLE_FRAME_HEIGHT: f32 = 118.0;
 const LABEL_COLUMN: f32 = 110.0;
@@ -363,7 +364,7 @@ impl GettingStartedView {
         let start_theme = HikariTheme::try_global(cx).map(|t| (t.id.clone(), t.resolved));
         Self {
             dialog: None,
-            next_focus: cx.focus_handle(),
+            next_focus: cx.focus_handle().tab_stop(true).tab_index(1),
             steps_focus: cx.focus_handle().tab_stop(true),
             languages_focus: cx.focus_handle().tab_stop(true),
             _shortcuts: cx.observe_keystrokes(Self::on_shortcut),
@@ -852,6 +853,7 @@ impl GettingStartedView {
                     .when(!current, |d| {
                         d.hover(|s| s.bg(colour_to_rgba(roles.hover())))
                     })
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.go_to(index, cx)))
                     .child(
                         div()
@@ -1309,24 +1311,20 @@ impl GettingStartedView {
             self.desktop,
         );
         let system_default = uses_system_title_bar("auto", self.desktop);
-        let segment = |index: usize, label: String, chosen: bool, cx: &mut Context<Self>| {
-            div()
-                .id(("title-bar-choice", index))
-                .flex()
-                .flex_row_for(direction(cx))
-                .items_center()
-                .h(px(ThemeMetrics::CONTROL_HEIGHT - 2.0))
-                .px(px(10.0))
-                .cursor_pointer()
-                .when(chosen, |d| d.bg(colour_to_rgba(roles.select())))
-                .when(!chosen, |d| {
-                    d.hover(|s| s.bg(colour_to_rgba(roles.hover())))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let pick_system = index == 1;
-                    let stored = if pick_system == uses_system_title_bar("auto", this.desktop) {
+        let view = cx.weak_entity();
+        let segments = segmented_buttons(
+            "title-bar-choice",
+            &[
+                tr("getting-started-hikarisub-s", cx),
+                tr("getting-started-system", cx),
+            ],
+            usize::from(system),
+            TITLE_BAR_CELL,
+            move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let stored = if (index == 1) == system_default {
                         "auto"
-                    } else if pick_system {
+                    } else if index == 1 {
                         "system"
                     } else {
                         "custom"
@@ -1336,9 +1334,10 @@ impl GettingStartedView {
                         SettingValue::Text(stored.to_owned()),
                         cx,
                     );
-                }))
-                .child(label)
-        };
+                });
+            },
+            cx,
+        );
         div()
             .flex()
             .flex_row_for(direction(cx))
@@ -1349,22 +1348,7 @@ impl GettingStartedView {
                     .w(px(LABEL_COLUMN))
                     .child(tr("getting-started-title-bar", cx)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(direction(cx))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.control()))
-                    .overflow_hidden()
-                    .child(segment(
-                        0,
-                        tr("getting-started-hikarisub-s", cx),
-                        !system,
-                        cx,
-                    ))
-                    .child(segment(1, tr("getting-started-system", cx), system, cx)),
-            )
+            .child(segments)
             .child(
                 muted_text(
                     tr(
@@ -1474,6 +1458,7 @@ impl GettingStartedView {
                         d.bg(colour_to_rgba(roles.select()))
                             .font_weight(FontWeight::SEMIBOLD)
                     })
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if this.int("program.language") != index as i64 {
                             this.put("program.language", SettingValue::Int(index as i64), cx);
@@ -1553,7 +1538,7 @@ impl GettingStartedView {
         .collect()
     }
 
-    fn render_look_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_look_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let staged = self.staged_theme();
         let high_contrast = staged.theme_type().is_high_contrast();
         let dark = matches!(staged, BuiltinTheme::Dark | BuiltinTheme::HighContrastBlack);
@@ -1624,7 +1609,11 @@ impl GettingStartedView {
                         .w(px(LABEL_COLUMN))
                         .child(tr("getting-started-icons-3972097e", cx)),
                 )
-                .child(self.render_static_choice(tr("getting-started-hikarisub-built-in", cx), cx))
+                .child(self.render_static_choice(
+                    tr("getting-started-hikarisub-built-in", cx),
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
         );
         if self.desktop != Desktop::Unsupported {
@@ -1633,7 +1622,7 @@ impl GettingStartedView {
         out
     }
 
-    fn render_static_choice(&self, text: String, cx: &App) -> AnyElement {
+    fn render_static_choice(&self, text: String, window: &Window, cx: &App) -> AnyElement {
         let roles = active_theme(cx).roles;
         div()
             .flex()
@@ -1647,7 +1636,19 @@ impl GettingStartedView {
             .bg(colour_to_rgba(roles.raised()))
             .border_1()
             .border_color(colour_to_rgba(roles.control()))
-            .child(text)
+            .map(|d| match direction(cx) {
+                LayoutDirection::Ltr => d.pr(px(6.0)),
+                LayoutDirection::Rtl => d.pl(px(6.0)),
+            })
+            .child(div().flex_1().min_w_0().truncate().child(text))
+            .children(icon(
+                "chevron-down",
+                12.0,
+                roles.muted(),
+                roles.muted(),
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -2509,7 +2510,7 @@ impl Render for GettingStartedView {
         let body = match self.page_id() {
             Page::Language => self.render_language_page(cx),
             Page::Import => self.render_import_page(window, cx),
-            Page::Look => self.render_look_page(cx),
+            Page::Look => self.render_look_page(window, cx),
             Page::Layout => self.render_layout_page(cx),
             Page::Media => self.render_media_page(window, cx),
             Page::Editing => self.render_editing_page(window, cx),
