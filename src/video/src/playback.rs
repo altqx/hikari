@@ -656,6 +656,7 @@ pub struct VideoSession {
     current_presented: Option<PresentedFrame>,
     pending_seek_frame: Option<i64>,
     failed_frame: Option<i64>,
+    ended: bool,
     indexing_done: i64,
     indexing_total: i64,
     indexing_cancelled: bool,
@@ -690,6 +691,7 @@ impl VideoSession {
             current_presented: None,
             pending_seek_frame: None,
             failed_frame: None,
+            ended: false,
             indexing_done: 0,
             indexing_total: 0,
             indexing_cancelled: false,
@@ -757,6 +759,11 @@ impl VideoSession {
 
     pub fn play_epoch(&self) -> u64 {
         self.play_epoch
+    }
+
+    /// Whether playback reached the end of the video, until the next seek or Play.
+    pub fn ended(&self) -> bool {
+        self.ended
     }
 
     pub fn failed_frame(&self) -> Option<i64> {
@@ -1016,6 +1023,7 @@ impl VideoSession {
         self.state = SessionState::Ready;
         self.last_error = None;
         self.failed_frame = None;
+        self.ended = false;
         self.refresh_applied_matrix();
         let initial = pending.unwrap_or(0);
         self.seek_frame(initial, now)
@@ -1041,6 +1049,7 @@ impl VideoSession {
         self.decoder = None;
         self.current_frame = 0;
         self.failed_frame = None;
+        self.ended = false;
         self.state = SessionState::Closed;
     }
 
@@ -1049,6 +1058,7 @@ impl VideoSession {
             return false;
         }
         self.failed_frame = None;
+        self.ended = false;
         self.clock.resume(now);
         true
     }
@@ -1216,6 +1226,7 @@ impl VideoSession {
         }
         self.current_frame = frame.index;
         self.failed_frame = None;
+        self.ended = false;
         if let Some(prev) = self.current_presented.replace(PresentedFrame {
             generation,
             frame,
@@ -1266,6 +1277,7 @@ impl VideoSession {
         match self.decode_and_render(target) {
             Ok((frame, overlay)) => {
                 self.failed_frame = None;
+                self.ended = false;
                 self.install_presented(frame, overlay);
                 Ok(self.current_presented.as_ref().expect("installed"))
             }
@@ -1378,6 +1390,7 @@ impl VideoSession {
         }
         if decision.at_end && self.clock.is_playing() && self.clock.loop_range_us().is_none() {
             self.clock.pause(now);
+            self.ended = true;
         }
         Ok(Some(decision))
     }

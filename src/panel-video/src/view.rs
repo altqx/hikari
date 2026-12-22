@@ -2127,6 +2127,12 @@ impl VideoPanelView {
             self.play_until_ms = None;
             self.report_undecodable_frame(frame, cx);
         }
+        if self.playing && self.active_source(cx).is_some_and(|s| s.ended()) {
+            self.playing = false;
+            self.play_until_ms = None;
+            self.adopt_presented_frame(cx);
+            cx.notify();
+        }
         let next_frame_ms = self
             .shown_frame(cx)
             .and_then(|frame| self.frame_pts_ms(frame + 1, cx))

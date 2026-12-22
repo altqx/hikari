@@ -1264,12 +1264,13 @@ impl VideoFrameSource for LiveVideoFrameSource {
                 s.session.sync_audio_master_us(audio_us, now);
             }
         }
+        let had_ended = s.session.ended();
         let before_video_gen = s.video_generation;
         if let Some(target) = s.seek_throttle.tick(now) {
             let _ = s.session.seek_frame(target, now);
         }
         if playing {
-            if !s.session.is_playing() {
+            if !s.session.is_playing() && !s.session.ended() {
                 let _ = s.session.play(now);
             }
             if let Ok(Some(_)) = s.session.on_vsync(now) {
@@ -1299,7 +1300,20 @@ impl VideoFrameSource for LiveVideoFrameSource {
             || s.subtitle_generation != s.last_polled_sub_gen;
         s.last_polled_video_gen = s.video_generation;
         s.last_polled_sub_gen = s.subtitle_generation;
+        let ended = s.session.ended() && !had_ended;
+        drop(s);
+        if ended {
+            self.follow_with_audio(None);
+        }
         changed
+    }
+
+    fn ended(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session
+            .ended()
     }
 
     fn failed_frame(&self) -> Option<i64> {
@@ -1876,6 +1890,33 @@ mod tests {
         assert!(!source.is_playing());
         source.on_play_pause_requested();
         assert_eq!(source.failed_frame(), None);
+    }
+
+    #[test]
+    fn playback_stays_ended_at_the_last_frame_until_a_seek() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        let t0 = Instant::now();
+        source
+            .open_decoder(Box::new(FakeDecoder::new(20, false)), "short.mkv", t0)
+            .expect("open");
+        let at = |ms| t0 + Duration::from_millis(ms);
+
+        source.poll_vsync(at(0), 0, true);
+        source.poll_vsync(at(400), 0, true);
+        assert!(source.is_playing() && !source.ended());
+        for ms in [900, 916, 932] {
+            source.poll_vsync(at(ms), 0, true);
+            assert_eq!(source.presented_frame(), Some(19));
+            assert!(!source.is_playing() && source.ended());
+        }
+
+        source.seek_at(3, at(1_000));
+        assert!(!source.ended());
     }
 
     #[test]
