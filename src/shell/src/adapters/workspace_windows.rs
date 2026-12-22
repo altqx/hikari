@@ -136,6 +136,7 @@ impl WorkspaceEntity {
         for id in &removed {
             self.sessions.remove(id);
             self.meta.remove(id);
+            self.titles.remove(id);
             self.document_windows.remove(id);
         }
         self.open_order.retain(|id| !removed.contains(id));

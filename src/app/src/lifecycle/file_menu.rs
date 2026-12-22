@@ -11,7 +11,8 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, next_shell_window,
+    shell_window_of,
 };
 use serde_json::{Value, json};
 
@@ -19,10 +20,8 @@ use super::dialog_window::{
     BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
-use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
-};
-use crate::document_commands::{SaveFailure, close_document, try_save_document};
+use super::saving::{confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as};
+use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
 
 const QUESTION: &str = "closeQuestion";
 const REVIEW: &str = "unsavedChanges";
@@ -34,6 +33,7 @@ enum CloseKind {
     Tab(DocumentId),
     New(DocumentId),
     Session,
+    Window(WindowId),
     Command(Wording),
 }
 
@@ -126,8 +126,15 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
             save: tr(cx, "documents-save-and-load"),
             discard: tr(cx, "documents-load-without-saving"),
         },
-        CloseKind::Command(Wording::All) => Words {
-            title: tr(cx, "documents-close-all-tabs"),
+        CloseKind::Window(_) | CloseKind::Command(Wording::All) => Words {
+            title: tr(
+                cx,
+                if matches!(kind, CloseKind::Window(_)) {
+                    "documents-close-window"
+                } else {
+                    "documents-close-all-tabs"
+                },
+            ),
             many: tr_count(
                 cx,
                 "documents-save-the-changes-to-documents-c7156dc9",
@@ -163,13 +170,24 @@ pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) ->
 }
 
 pub(super) fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return Vec::new();
     };
-    let ws = ws.read(cx);
-    ws.open_documents()
+    let unsaved: Vec<DocumentId> = ws
+        .open_documents()
         .iter()
-        .filter(|&&id| ws.session(id, cx).is_some_and(|s| s.is_dirty()))
+        .copied()
+        .filter(|&id| ws.session(id, cx).is_some_and(|s| s.is_dirty()))
+        .collect();
+    describe(&unsaved, cx)
+}
+
+fn describe(documents: &[DocumentId], cx: &App) -> Vec<Unsaved> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return Vec::new();
+    };
+    documents
+        .iter()
         .map(|&id| {
             let destination = ws.destination(id);
             Unsaved {
@@ -185,10 +203,11 @@ pub(super) fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
         .collect()
 }
 
-pub(super) fn active_document(cx: &App) -> Result<DocumentId, CommandError> {
+fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, CommandError> {
+    let shell = command_window(window, cx);
     cx.try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_document())
-        .ok_or_else(|| CommandError::Execution("no active document to save".into()))
+        .and_then(|h| h.0.read(cx).active_in(shell?))
+        .ok_or_else(|| CommandError::Execution("no active document to close".into()))
 }
 
 pub(super) fn is_untitled(id: DocumentId, cx: &App) -> bool {
@@ -214,10 +233,7 @@ fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
             Err(SaveFailure::Refused(_)) => {
                 return Err(tr(cx, "documents-a-document-could-not-be"));
             }
-            Err(SaveFailure::NotWritten(err)) => {
-                save_failed(&err, cx);
-                kept.push(choice.doc.title.clone());
-            }
+            Err(SaveFailure::NotWritten(_)) => kept.push(choice.doc.title.clone()),
         }
     }
     if kept.is_empty() {
@@ -242,10 +258,19 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             }
             CloseKind::New(id) => replace_with_new(id, cx),
             CloseKind::Session => super::session::apply_pending(cx),
+            CloseKind::Window(shell) => discard_window(shell, cx),
             CloseKind::Command(_) => run_pending_command(cx),
             CloseKind::Quit => cx.quit(),
         }
     });
+}
+
+fn discard_window(shell: WindowId, cx: &mut App) {
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        let heir = next_shell_window(shell, cx);
+        ws.update(cx, |ws, cx| ws.discard_window(shell, heir, cx));
+    }
+    crate::windows::remove(shell, cx);
 }
 
 fn run_pending_command(cx: &mut App) {
@@ -804,17 +829,19 @@ fn replace_with_new(id: DocumentId, cx: &mut App) {
         return;
     };
     ws.update(cx, |ws, cx| {
+        let window = ws.window_of(id).unwrap_or_else(|| ws.active_window());
         ws.close(id, cx);
-        let fresh = ws.create_new(cx);
+        let fresh = ws.create_new_in(window, cx);
         ws.set_active(fresh, cx);
     });
 }
 
 fn request_close_active(
     kind: fn(DocumentId) -> CloseKind,
+    window: Option<&Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let id = active_document(cx)?;
+    let id = shown_document(window, cx)?;
     match unsaved_documents(cx).into_iter().find(|doc| doc.id == id) {
         Some(doc) => {
             review(kind(id), vec![doc], cx);
@@ -855,35 +882,50 @@ fn request_close(kind: CloseKind, cx: &mut App) -> Value {
     json!({ "unsaved": count })
 }
 
-/// Qt's `admitClose`: closing the last shell window quits, so it asks about unsaved documents first.
-pub(crate) fn admit_window_close(cx: &mut App) -> bool {
-    if crate::windows::places(cx).len() > 1 {
-        return true;
-    }
-    let docs = unsaved_documents(cx);
+/// Qt's `admitClose`: a window with unsaved documents asks before it closes. The last one quits, so
+/// it asks about every document; another one takes its own documents with it.
+pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool {
+    let (kind, docs) = if crate::windows::places(cx).len() > 1 {
+        let (Some(shell), Some(ws)) = (
+            shell_window_of(closing, cx),
+            cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()),
+        ) else {
+            return true;
+        };
+        let heir = next_shell_window(shell, cx);
+        match ws.update(cx, |ws, cx| ws.remove_window(shell, heir, cx)) {
+            Ok(_) => return true,
+            Err(unsaved) => (CloseKind::Window(shell), describe(&unsaved, cx)),
+        }
+    } else {
+        (CloseKind::Quit, unsaved_documents(cx))
+    };
     if docs.is_empty() {
         return true;
     }
-    review(CloseKind::Quit, docs, cx);
+    review(kind, docs, cx);
     false
 }
 
 pub(crate) fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler("GLOBAL_SAVE_SUBS", |_, _, cx| save_active(cx));
-        reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, _, cx| {
-            save_as(active_document(cx)?, Box::new(|_| {}), cx);
+        reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, window, cx| {
+            save_as(
+                document_to_save(window.as_deref(), cx)?,
+                Box::new(|_| {}),
+                cx,
+            );
             Ok(json!({ "picker": true }))
         });
         reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| Ok(save_all(cx)));
         reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
             Ok(request_close(CloseKind::Quit, cx))
         });
-        reg.register_handler("GLOBAL_CLOSE_PAGE", |_, _, cx| {
-            request_close_active(CloseKind::Tab, cx)
+        reg.register_handler("GLOBAL_CLOSE_PAGE", |_, window, cx| {
+            request_close_active(CloseKind::Tab, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_REMOVE_SUBS", |_, _, cx| {
-            request_close_active(CloseKind::New, cx)
+        reg.register_handler("GLOBAL_REMOVE_SUBS", |_, window, cx| {
+            request_close_active(CloseKind::New, window.as_deref(), cx)
         });
         reg.register_handler("GLOBAL_SAVE_WITH_VIDEO_NAME", |_, _, cx| {
             toggle_setting(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, cx)

@@ -9,13 +9,13 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_ass, encode_subtitle, with_generator_comment};
 use hikari_document::{
-    ACTIVE_LINE_KEY, Command, Document, LAYOUT_KEY, LineId, PermitId, SaveCompletion, SaveOptions,
-    SavePlan, SharedLine, SubtitleFormat, atomic_write,
+    ACTIVE_LINE_KEY, Command, Document, DocumentId, LAYOUT_KEY, LineId, PermitId, SaveCompletion,
+    SaveOptions, SavePlan, SharedLine, SubtitleFormat, atomic_write,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, LogSeverity, WorkspaceHandle, command_window,
-    log_notice,
+    CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity, WorkspaceHandle,
+    command_window, post_notice,
 };
 use serde_json::{Value, json};
 
@@ -115,26 +115,49 @@ fn workspace_entity(cx: &App) -> Result<gpui::Entity<hikari_shell::WorkspaceEnti
         .ok_or_else(|| CommandError::Execution("WorkspaceHandle is not installed".into()))
 }
 
-fn save_active_document(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+/// The document a save from `window` writes. A window outside every shell window has none, and the
+/// user is told that nothing was saved.
+pub(crate) fn document_to_save(
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<DocumentId, CommandError> {
     let ws = workspace_entity(cx)?;
     let Some(window) = command_window(window, cx) else {
-        let id = "editor-save-failed-the-file-on";
-        let i18n = cx.try_global::<I18nHandle>();
-        let text = i18n.map_or(id.to_owned(), |h| h.0.read(cx).get(id).into_owned());
-        log_notice(cx, LogSeverity::Error, "", text);
+        let notice = save_failed_notice("", cx);
+        post_notice(cx, notice);
         return Err(CommandError::Execution(
             "the save came from no shell window".into(),
         ));
     };
-    let active_id = ws
-        .read(cx)
+    ws.read(cx)
         .active_in(window)
-        .ok_or_else(|| CommandError::Execution("no active document to save".into()))?;
-    save_document(active_id, None, cx)
+        .ok_or_else(|| CommandError::Execution("no active document to save".into()))
+}
+
+fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
+    const TEXT: &str = "editor-save-failed-the-file-on";
+    let text = cx.try_global::<I18nHandle>().map_or_else(
+        || TEXT.to_owned(),
+        |i18n| i18n.0.read(cx).get(TEXT).into_owned(),
+    );
+    LogNoticeRequest::new(LogSeverity::Error, title, text)
+}
+
+fn tell_not_written(document: DocumentId, destination: &Path, cx: &mut App) {
+    let title = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut notice = save_failed_notice(&title, cx).details(destination.display().to_string());
+    notice.window = workspace_entity(cx)
+        .ok()
+        .and_then(|ws| ws.read(cx).window_of(document));
+    post_notice(cx, notice);
 }
 
 pub(crate) enum SaveFailure {
     Refused(CommandError),
+    /// The write failed, and the user has been told.
     NotWritten(CommandError),
 }
 
@@ -147,7 +170,7 @@ impl From<SaveFailure> for CommandError {
 }
 
 pub(crate) fn save_document(
-    id: hikari_document::DocumentId,
+    id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
@@ -156,7 +179,7 @@ pub(crate) fn save_document(
 
 /// Writes `id` to its destination, or to `save_as`, and marks the document saved.
 pub(crate) fn try_save_document(
-    id: hikari_document::DocumentId,
+    id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
@@ -173,6 +196,7 @@ pub(crate) fn try_save_document(
     let bytes = encode_save_plan(&plan);
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&plan.destination, &bytes, None).map_err(|err| {
+        tell_not_written(id, &plan.destination, cx);
         SaveFailure::NotWritten(CommandError::Execution(format!(
             "failed to save {}: {err:?}",
             plan.destination.display()
@@ -234,15 +258,12 @@ fn close_active_tab(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     close_tab(active, args.get("close_video").and_then(Value::as_bool), cx)
 }
 
-pub(crate) fn close_document(
-    id: hikari_document::DocumentId,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
+pub(crate) fn close_document(id: DocumentId, cx: &mut App) -> Result<Value, CommandError> {
     close_tab(id, None, cx)
 }
 
 fn close_tab(
-    active: hikari_document::DocumentId,
+    active: DocumentId,
     close_video: Option<bool>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
@@ -462,7 +483,7 @@ pub fn register_document_commands(cx: &mut App) {
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_SAVE_SUBS", |_args, window, cx| {
-            save_active_document(window.as_deref(), cx)
+            crate::lifecycle::save_active(window.as_deref(), cx)
         });
         reg.register_handler("GLOBAL_NEXT_TAB", |_args, _window, cx| switch_tab(1, cx));
         reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, _window, cx| {

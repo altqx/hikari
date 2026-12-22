@@ -9,12 +9,12 @@ use gpui::{
     IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, SubtitleDocument};
-use hikari_settings::{WindowId, ids};
+use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
     FileDialogRole, FileDialogService, LastDirMemory, Modality, SaveFileRequest, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceHandle, subtitles_filters,
+    ToastHandle, ToastLevel, WorkspaceHandle, document_settings_window, subtitles_filters,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use serde_json::{Value, json};
@@ -23,10 +23,8 @@ use super::dialog_window::{
     accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
     palette, plain_button, tr, tr_args,
 };
-use super::file_menu::{
-    Unsaved, active_document, document_title, is_untitled, save_failed, unsaved_documents,
-};
-use crate::document_commands::save_document;
+use super::file_menu::{Unsaved, document_title, is_untitled, save_failed, unsaved_documents};
+use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
 const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
@@ -395,9 +393,7 @@ pub(super) fn save_as(id: DocumentId, then: Then, cx: &mut App) {
             confirm_script_info(
                 vec![id],
                 Box::new(move |cx| {
-                    if let Err(err) = save_document(id, Some(path), cx) {
-                        save_failed(&err, cx);
-                    }
+                    save_to(id, Some(path), cx);
                     then(cx);
                 }),
                 cancelled,
@@ -438,15 +434,17 @@ fn destination_read_only(id: DocumentId, cx: &App) -> bool {
 }
 
 fn save_now(id: DocumentId) -> Then {
-    Box::new(move |cx| {
-        if let Err(err) = save_document(id, None, cx) {
-            save_failed(&err, cx);
-        }
-    })
+    Box::new(move |cx| save_to(id, None, cx))
 }
 
-pub(super) fn save_active(cx: &mut App) -> Result<Value, CommandError> {
-    let id = active_document(cx)?;
+fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) {
+    if let Err(SaveFailure::Refused(err)) = try_save_document(id, path, cx) {
+        save_failed(&err, cx);
+    }
+}
+
+pub(crate) fn save_active(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let id = document_to_save(window, cx)?;
     if is_untitled(id, cx) {
         save_as(id, Box::new(|_| {}), cx);
         return Ok(json!({ "picker": true }));
@@ -543,13 +541,8 @@ fn asks_script_info(id: DocumentId, cx: &App) -> bool {
     asks_for_change(id, cx) && !script_info_on_save(id, cx).is_empty()
 }
 
-// MUST KILL: becomes hikari_shell::document_settings_window(id, cx) once W29's projects land.
-fn settings_window(_id: DocumentId, _cx: &App) -> WindowId {
-    WindowId(0)
-}
-
 fn asks_for_change(id: DocumentId, cx: &App) -> bool {
-    let window = settings_window(id, cx);
+    let window = document_settings_window(id, cx);
     cx.try_global::<SettingsHandle>().is_some_and(|s| {
         s.0.read(cx)
             .boolean(ids::SCRIPT_PROPERTIES_ASK_FOR_CHANGE, window)
@@ -563,7 +556,7 @@ fn script_info_on_save(id: DocumentId, cx: &App) -> Vec<ScriptInfoChange> {
     ) else {
         return Vec::new();
     };
-    let window = settings_window(id, cx);
+    let window = document_settings_window(id, cx);
     let settings = settings.0.read(cx);
     ws.0.read(cx)
         .session(id, cx)

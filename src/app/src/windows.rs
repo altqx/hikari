@@ -13,7 +13,7 @@ use hikari_os_hooks::{place_x11_window, x11_client_origin, x11_set_maximized};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
-    LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link,
+    LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link, shell_window_of,
 };
 use raw_window_handle::RawWindowHandle;
 use serde_json::Value;
@@ -402,14 +402,26 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
     if let Some(window) = window
         && shell(window.window_handle().window_id(), cx)
     {
-        if crate::lifecycle::admit_window_close(cx) {
+        if crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx) {
             window.remove_window();
         }
         return;
     }
     if let Some(handle) = last_used(cx)
-        && crate::lifecycle::admit_window_close(cx)
+        && crate::lifecycle::admit_window_close(handle.window_id(), cx)
     {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Closes the shell window `shell` without asking.
+pub(crate) fn remove(shell: hikari_settings::WindowId, cx: &mut App) {
+    let handle = cx.try_global::<ShellWindows>().and_then(|windows| {
+        let mut open = windows.open.iter();
+        open.find(|w| shell_window_of(w.id, cx) == Some(shell))
+            .map(|w| w.handle)
+    });
+    if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
 }
@@ -435,7 +447,9 @@ fn open_at(
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
         let shell = build(window, cx);
         track(&shell, place, window, cx);
-        window.on_window_should_close(cx, |_, cx| crate::lifecycle::admit_window_close(cx));
+        window.on_window_should_close(cx, |window, cx| {
+            crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx)
+        });
         if x11 {
             window.on_next_frame(move |window, cx| {
                 if backend(cx) == Backend::X11 {
@@ -642,7 +656,8 @@ mod tests {
     use gpui::{Empty, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::Document;
-    use hikari_shell::{I18nEntity, WorkspaceEntity};
+    use hikari_settings::WindowId as SettingsWindowId;
+    use hikari_shell::{I18nEntity, WorkspaceEntity, register_shell_window};
 
     #[gpui::test]
     async fn launches_and_restored_places_share_the_one_window(cx: &mut TestAppContext) {
@@ -678,6 +693,7 @@ mod tests {
     fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
         cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
             with_windows(cx, |windows| {
                 windows.open.push(OpenShellWindow {
                     id: handle.window_id(),
@@ -700,31 +716,43 @@ mod tests {
     }
 
     #[gpui::test]
-    fn only_closing_the_last_window_with_unsaved_edits_waits(cx: &mut TestAppContext) {
-        let (workspace, edited) = cx.update(|cx| {
+    fn a_window_with_unsaved_edits_waits_and_a_clean_one_takes_its_tabs(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
             install(cx);
-            let document = Document::new(load_ass(b"[Script Info]\nTitle: Edited\n").document);
-            let edited = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
-            (workspace, edited)
+            workspace
         });
         let first = shell_window(cx);
-        shell_window(cx);
+        let second = shell_window(cx);
+        let edited = [0, 1].map(|window| {
+            let document = Document::new(load_ass(b"[Script Info]\nTitle: Edited\n").document);
+            workspace.update(cx, |ws, cx| {
+                ws.create_new_in(SettingsWindowId(window), cx);
+                ws.create_unsaved_in(SettingsWindowId(window), document, cx)
+            })
+        });
+        let tabs = |cx: &TestAppContext| workspace.read_with(cx, |ws, _| ws.documents().len());
 
         run_close_window(cx);
-        assert_eq!(cx.windows(), [first], "another window keeps the documents");
+        assert!(cx.windows().contains(&second), "its edits wait");
+        assert_eq!(tabs(cx), 4);
+
+        workspace.update(cx, |ws, cx| ws.close(edited[1], cx));
+        run_close_window(cx);
+        assert!(!cx.windows().contains(&second), "nothing in it is unsaved");
+        assert_eq!(tabs(cx), 2, "the first window keeps its own tabs");
 
         run_close_window(cx);
         assert!(
             cx.windows().contains(&first),
-            "the edits wait for an answer"
+            "the last window's edits wait"
         );
 
-        workspace.update(cx, |ws, cx| ws.close(edited, cx));
+        workspace.update(cx, |ws, cx| ws.close(edited[0], cx));
         run_close_window(cx);
         assert!(!cx.windows().contains(&first), "nothing is unsaved");
     }
