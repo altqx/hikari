@@ -3,8 +3,8 @@ mod window;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings_import::{ImportStatus, SnapshotError};
