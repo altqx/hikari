@@ -25,7 +25,7 @@ use hikari_shell::{
     HotkeyCaptureConflict, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
     HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LayoutDirection,
     LocaleDirectionExt as _, SettingsHandle, TypeRole, UiFont, UiFontStyled as _,
-    alias_of_legacy_name, default_menu_bar, hotkey_label, legacy_name_of,
+    alias_of_legacy_name, default_menu_bar, hotkey_label, hotkey_window_label, legacy_name_of,
 };
 
 use crate::shortcuts::{
@@ -365,6 +365,15 @@ impl ShortcutsPageView {
                 .into_iter()
                 .map(|window| (window, i18n.get(area_ftl(window)).into_owned()))
                 .collect(),
+            windows: HotkeyWindow::ALL
+                .into_iter()
+                .map(|window| {
+                    (
+                        window,
+                        hotkey_window_label(window, i18n.runtime()).into_owned(),
+                    )
+                })
+                .collect(),
             scripts: self.live.scripts.clone(),
             missing_macro: i18n.get("options-missing-macro").into_owned(),
         });
@@ -409,6 +418,32 @@ impl ShortcutsPageView {
     pub fn set_search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.editor.search(query, Rc::clone(&self.names));
         self.refresh(cx);
+    }
+
+    /// Searches for `query` and shows it in the search field, leaving the other filters as they are.
+    pub fn show_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_value(query.to_owned(), window, cx);
+        });
+        self.set_search(query, cx);
+    }
+
+    /// The name and key of every command whose name holds each word of `text`, ignoring the page's filters.
+    pub fn matching(&self, text: &str) -> Vec<(String, Option<String>)> {
+        let text = text.to_lowercase();
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        self.editor
+            .list_rows()
+            .map(|row| (self.names.shown_with_window(row), &row.accel))
+            .filter(|(name, _)| {
+                let name = name.to_lowercase();
+                words.iter().all(|word| name.contains(word))
+            })
+            .map(|(name, accel)| (name, (!accel.is_empty()).then(|| accel.clone())))
+            .collect()
     }
 
     fn toggle_block(&mut self, position: isize, cx: &mut Context<Self>) {

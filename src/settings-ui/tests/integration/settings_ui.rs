@@ -196,6 +196,16 @@ fn shortcuts_page_saves_macro_plugin_and_built_in_edits_and_undoes_them(cx: &mut
             page.row_note(&macro_row, cx).as_deref(),
             Some("Save takes it")
         );
+
+        page.set_filter(HotkeyFilterMode::Audio, cx);
+        let bound = |name: &str| (name.to_owned(), Some("Alt-Ctrl-8".to_owned()));
+        assert_eq!(
+            page.matching("EDGES blur"),
+            [bound("blur.lua › Blur edges")]
+        );
+        assert!(page.matching("global save").contains(&bound("Global Save")));
+        assert_eq!(page.matching("Alt-Ctrl-8"), []);
+        assert_eq!(page.matching("  "), []);
     });
 }
 

@@ -253,6 +253,7 @@ pub struct ScriptName {
 pub struct ShortcutNames {
     pub commands: HashMap<i32, String>,
     pub areas: HashMap<HotkeyWindow, String>,
+    pub windows: HashMap<HotkeyWindow, String>,
     pub scripts: HashMap<String, ScriptName>,
     pub missing_macro: String,
 }
@@ -277,14 +278,18 @@ impl ShortcutNames {
             .unwrap_or_else(|| name.to_owned())
     }
 
+    pub fn shown_with_window(&self, row: &HotkeyListRow) -> String {
+        let shown = self.shown(row.key, &row.name);
+        match self.windows.get(&row.key.window) {
+            Some(window) if !self.scripts.contains_key(&row.name) => format!("{window} {shown}"),
+            _ => shown,
+        }
+    }
+
     fn searched(&self, row: &HotkeyListRow) -> String {
         match self.scripts.get(&row.name) {
             Some(script) => format!("{} {}", script.script, script.title),
-            None => format!(
-                "{} {}",
-                self.areas.get(&row.key.window).map_or("", String::as_str),
-                self.shown(row.key, &row.name)
-            ),
+            None => self.shown_with_window(row),
         }
     }
 }
@@ -455,16 +460,19 @@ impl ShortcutsEditor {
 
     /// The built-in command that runs instead of a macro or plugin command on `accel`.
     pub fn taker_of(&self, accel: &str) -> Option<&HotkeyListRow> {
-        (0..self.list.row_count())
-            .map(|index| self.list.row(index))
-            .find(|row| {
-                let everywhere = match row.key.window {
-                    HotkeyWindow::Global => row.key.id < FIRST_SCRIPT_HOTKEY_ID,
-                    HotkeyWindow::Video => row.key.id == VIDEO_PLAY_PAUSE_ID,
-                    _ => false,
-                };
-                everywhere && same_chord(&row.accel, accel)
-            })
+        self.list_rows().find(|row| {
+            let everywhere = match row.key.window {
+                HotkeyWindow::Global => row.key.id < FIRST_SCRIPT_HOTKEY_ID,
+                HotkeyWindow::Video => row.key.id == VIDEO_PLAY_PAUSE_ID,
+                _ => false,
+            };
+            everywhere && same_chord(&row.accel, accel)
+        })
+    }
+
+    /// Every row in list order, whatever the filters and the search hide.
+    pub fn list_rows(&self) -> impl Iterator<Item = &HotkeyListRow> {
+        (0..self.list.row_count()).map(|index| self.list.row(index))
     }
 
     pub fn list_row(&self, raw_index: usize) -> &HotkeyListRow {
