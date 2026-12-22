@@ -58,7 +58,6 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
-pub mod qt_controls;
 mod questions;
 pub mod quick_input;
 pub mod save_request;

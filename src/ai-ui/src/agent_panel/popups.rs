@@ -7,10 +7,7 @@ use gpui::{
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use hikari_ai::model_picker::ModelPickerRowKind;
-use hikari_shell::controls::{CheckBox, TextField};
-use hikari_shell::qt_controls::{
-    button as qt_button, icon as qt_icon, primary_button, window_modal,
-};
+use hikari_shell::controls::{Button, CheckBox, TextField, theme_icon};
 use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 
@@ -51,6 +48,26 @@ pub(super) fn mode_name_id(mode: &str) -> &'static str {
         "full" => "agent-full-access",
         _ => "agent-auto",
     }
+}
+
+fn window_modal(window: &Window, dialog: impl IntoElement) -> AnyElement {
+    let size = window.viewport_size();
+    deferred(
+        anchored().position(point(px(0.0), px(0.0))).child(
+            div()
+                .id("agentWindowModal")
+                .occlude()
+                .child(hikari_shell::covers_web_views())
+                .w(size.width)
+                .h(size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(dialog),
+        ),
+    )
+    .with_priority(2)
+    .into_any_element()
 }
 
 impl AgentPanelView {
@@ -144,7 +161,7 @@ impl AgentPanelView {
                     item.icon
                         .as_deref()
                         .filter(|r| !r.is_empty())
-                        .map(|role| qt_icon(role, 16.0, !unavailable, window, cx)),
+                        .map(|role| theme_icon(role, 16.0, !unavailable, window, cx)),
                 );
             let side = if unavailable {
                 item.disabled.clone().unwrap_or_default()
@@ -265,19 +282,19 @@ impl AgentPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let confirm = primary_button(
+        let confirm = Button::new(
             "agentFullAccessConfirm",
             tr_cx(cx, "agent-turn-on-full-access-119ee9f7"),
-            true,
-            cx,
         )
+        .primary()
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             this.confirm_full_access(true, window, cx);
         }));
-        let cancel = qt_button("agentFullAccessCancel", tr_cx(cx, "agent-cancel"), true, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+        let cancel = Button::new("agentFullAccessCancel", tr_cx(cx, "agent-cancel")).on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.confirm_full_access(false, window, cx);
-            }));
+            }),
+        );
         let this = cx.entity().downgrade();
         let dont_ask = CheckBox::new(
             "agentFullAccessDontWarn",
@@ -364,7 +381,7 @@ pub(super) fn chooser_button(
                 .text_color(ink)
                 .child(label),
         )
-        .child(qt_icon("chevron-down", 12.0, true, window, cx))
+        .child(theme_icon("chevron-down", 12.0, true, window, cx))
 }
 
 pub(super) fn file_chip(
@@ -396,7 +413,7 @@ pub(super) fn file_chip(
             roles.line()
         }))
         .type_role(TypeRole::SMALL, cx)
-        .child(qt_icon("file-subtitles", 14.0, true, window, cx))
+        .child(theme_icon("file-subtitles", 14.0, true, window, cx))
         .child(
             div()
                 .id("fileChipName")
@@ -426,7 +443,7 @@ pub(super) fn chip_remove_button(window: &Window, cx: &App) -> Stateful<Div> {
         .rounded(px(ThemeMetrics::RADIUS))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(qt_icon("tab-close", 12.0, true, window, cx))
+        .child(theme_icon("tab-close", 12.0, true, window, cx))
 }
 
 impl AgentPanelView {
@@ -489,18 +506,14 @@ impl AgentPanelView {
         let roles = active_theme(cx).roles;
         let mut args = hikari_i18n::FluentArgs::new();
         args.set("arg1", title);
-        let delete = qt_button(
-            "agentDeleteConfirm",
-            tr_cx(cx, "agent-delete-12243ae1"),
-            true,
-            cx,
-        )
-        .text_color(colour_to_rgba(roles.danger()))
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.confirm_delete(cx);
-            this.focus_composer(window, cx);
-        }));
-        let cancel = primary_button("agentDeleteCancel", tr_cx(cx, "agent-cancel"), true, cx)
+        let delete = Button::new("agentDeleteConfirm", tr_cx(cx, "agent-delete-12243ae1"))
+            .danger()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.confirm_delete(cx);
+                this.focus_composer(window, cx);
+            }));
+        let cancel = Button::new("agentDeleteCancel", tr_cx(cx, "agent-cancel"))
+            .primary()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.confirm_delete_thread = None;
                 cx.notify();
