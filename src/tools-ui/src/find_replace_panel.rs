@@ -38,6 +38,10 @@ use serde_json::json;
 use crate::find_files::{FindFiles, is_regular_file};
 use crate::find_questions::{message_notice, question_dialog};
 
+mod results;
+
+use results::ResultsList;
+
 const COUNT_DELAY: Duration = Duration::from_millis(150);
 
 pub const FIND_PANEL_NAME: &str = "search";
@@ -593,6 +597,7 @@ pub struct FindReplacePanelView {
     options_shown: bool,
     opened: bool,
     results_closed: bool,
+    results_list: ResultsList,
     folder_focused: bool,
     filters_focused: bool,
     pattern_error: String,
@@ -672,6 +677,7 @@ impl FindReplacePanelView {
             options_shown: false,
             opened: false,
             results_closed: false,
+            results_list: ResultsList::new(cx),
             folder_focused: false,
             filters_focused: false,
             pattern_error: String::new(),
@@ -900,53 +906,6 @@ impl FindReplacePanelView {
 
     pub fn results(&self) -> &[FindResult] {
         self.engine.results()
-    }
-
-    pub fn results_summary(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.results_summary_with(rt))
-    }
-
-    pub fn results_summary_with(&self, i18n: &I18n) -> String {
-        let matches = self.engine.results().iter().filter(|r| !r.header).count();
-        let unique_lines: BTreeSet<(Option<DocumentId>, usize)> = self
-            .engine
-            .results()
-            .iter()
-            .filter(|r| !r.header)
-            .map(|r| (r.document, r.id_line))
-            .collect();
-        let mut match_args = FluentArgs::new();
-        match_args.set("count", FluentValue::from(matches as i64));
-        let matches_text = i18n.format("search-match-es", &match_args);
-        let mut line_args = FluentArgs::new();
-        line_args.set("arg1", FluentValue::from(matches_text));
-        line_args.set("count", FluentValue::from(unique_lines.len() as i64));
-        i18n.format("search-in-line-s", &line_args)
-    }
-
-    pub fn checked_results_count(&self) -> usize {
-        self.engine
-            .results()
-            .iter()
-            .filter(|r| !r.header && r.checked)
-            .count()
-    }
-
-    pub fn replace_checked_label(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.replace_checked_label_with(rt))
-    }
-
-    pub fn replace_checked_label_with(&self, i18n: &I18n) -> String {
-        let mut args = FluentArgs::new();
-        args.set(
-            "count",
-            FluentValue::from(self.checked_results_count() as i64),
-        );
-        i18n.format("search-replace-checked", &args)
-    }
-
-    pub fn can_replace_checked(&self) -> bool {
-        self.engine.can_replace_checked() && self.checked_results_count() > 0
     }
 
     pub fn open_find(&mut self, with_replace: bool, cx: &mut Context<Self>) {
@@ -1398,22 +1357,6 @@ impl FindReplacePanelView {
             FindScope::Folder => engine.replace_in_files(host, opts),
         });
     }
-
-    pub fn show_result(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.run_with_host(cx, |engine, host, _| engine.show_result(host, row));
-    }
-
-    pub fn toggle_result(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.engine.toggle_checked(row);
-        cx.notify();
-    }
-
-    pub fn replace_checked(&mut self, cx: &mut Context<Self>) {
-        let replacement = self.opts.replace.clone();
-        self.run_with_host(cx, |engine, host, _| {
-            engine.replace_checked(host, &replacement);
-        });
-    }
 }
 
 impl BasePanel for FindReplacePanelView {
@@ -1478,7 +1421,6 @@ impl Render for FindReplacePanelView {
                 "search-anywhere",
                 "search-start",
                 "search-end",
-                "search-close-results",
             ];
             let map: BTreeMap<&'static str, SharedString> = keys
                 .into_iter()
@@ -1860,90 +1802,7 @@ impl Render for FindReplacePanelView {
             .text_color(text_colour)
             .child(controls);
         if self.results_pane_visible() {
-            let summary = self.results_summary_with(self.i18n.read(cx).runtime());
-            let results: Vec<(usize, FindResult)> =
-                self.results().iter().cloned().enumerate().collect();
-            let mut list = div()
-                .id("findResultsList")
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col();
-            for (i, r) in results {
-                if !r.header && !r.visible {
-                    continue;
-                }
-                let text = String::from_utf16_lossy(&r.text);
-                if r.header {
-                    list = list.child(
-                        div()
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .flex()
-                            .items_center()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(text),
-                    );
-                } else {
-                    let weak = cx.entity().downgrade();
-                    list = list.child(
-                        div()
-                            .id(("findResult", i))
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.0))
-                            .hover(move |s| s.bg(hover))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.show_result(i, cx)))
-                            .child(
-                                CheckBox::new(("findResultCheck", i), "")
-                                    .checked(r.checked)
-                                    .on_toggle(move |_, _, cx| {
-                                        let _ =
-                                            weak.update(cx, |this, cx| this.toggle_result(i, cx));
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .w(px(40.0))
-                                    .text_color(muted)
-                                    .child(format!("{}", r.key_line + 1)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(text),
-                            ),
-                    );
-                }
-            }
-            root = root
-                .child(div().h(px(1.0)).w_full().bg(colour_to_rgba(roles.line())))
-                .child(
-                    div()
-                        .h(px(28.0))
-                        .px(px(8.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(div().flex_1().text_color(muted).child(summary))
-                        .child(
-                            tool(
-                                "findResultsClose",
-                                "window-close",
-                                get("search-close-results"),
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.close_results(cx))),
-                        ),
-                )
-                .child(list);
+            root = root.child(self.results_pane(cx));
         }
         root
     }
