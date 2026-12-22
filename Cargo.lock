@@ -4771,6 +4771,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-workspace",
  "jiff 1.1.1",
  "serde",
  "serde_json",
