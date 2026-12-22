@@ -65,7 +65,18 @@ pub(crate) fn report(moved: &MoveReport, cx: &mut App) {
     if let Some(earlier) = &moved.earlier_settings {
         let text = tr(
             "main-window-this-portable-copy-keeps-its",
-            &[folder, earlier.display().to_string()],
+            &[folder.clone(), earlier.display().to_string()],
+        );
+        notices.push(LogNoticeRequest::new(
+            LogSeverity::Info,
+            title.clone(),
+            text,
+        ));
+    }
+    if let Some(profile) = &moved.normal_profile {
+        let text = tr(
+            "main-window-this-portable-copy-found-others",
+            &[folder, profile.display().to_string()],
         );
         notices.push(LogNoticeRequest::new(LogSeverity::Info, title, text));
     }

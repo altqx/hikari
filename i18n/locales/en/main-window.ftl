@@ -739,6 +739,8 @@ main-window-left-behind = Left behind: { $arg1 }
 
 main-window-this-portable-copy-keeps-its = This portable copy keeps its settings in { $arg1 }. An earlier version’s settings are still in { $arg2 }: to use them, quit HikariSub, copy hikari.ini from there and delete settings.toml here.
 
+main-window-this-portable-copy-found-others = This portable copy keeps its settings in { $arg1 }. There are other settings in { $arg2 }, saved by an installed copy or by an earlier version of this portable copy. Nothing was copied: to use them here, quit HikariSub and copy the files you want.
+
 main-window-kept-your-changed-the-new = Kept your changed { $arg1 }; the new bundled version was not copied over it.
 
 main-window-could-not-copy-the-bundled = Could not copy the bundled { $arg1 } into the user folder.

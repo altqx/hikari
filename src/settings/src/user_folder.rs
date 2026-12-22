@@ -410,7 +410,10 @@ impl UserFolder {
             return report;
         }
         let finish = |report: MoveReport| {
-            if !report.from.is_empty() || report.earlier_settings.is_some() {
+            if !report.from.is_empty()
+                || report.earlier_settings.is_some()
+                || report.normal_profile.is_some()
+            {
                 let _ = fs::create_dir_all(&self.root);
             }
             if self.root.is_dir() {
@@ -430,6 +433,11 @@ impl UserFolder {
                 && cfg.join("hikari.ini").exists()
             {
                 report.earlier_settings = Some(cfg.clone());
+            }
+            if let Some(profile) = &old_folders.normal_profile
+                && profile.join("settings.toml").exists()
+            {
+                report.normal_profile = Some(profile.clone());
             }
             return finish(report);
         }
@@ -504,17 +512,31 @@ pub struct SeedReport {
 pub struct OldAppFolders {
     pub config: Option<PathBuf>,
     pub data: Option<PathBuf>,
+    /// The installed copies' user folder, which portable copies of beta.7 used too.
+    pub normal_profile: Option<PathBuf>,
 }
 
 impl OldAppFolders {
     pub fn of(env: &UserFolderEnv) -> Self {
         let home = non_empty(&env.home).unwrap_or("");
+        let normal_profile = Some(
+            UserFolder::locate(&UserFolderEnv {
+                user_dir_override: None,
+                portable: false,
+                ..env.clone()
+            })
+            .root,
+        );
         if env.windows {
             let config = non_empty(&env.local_app_data)
                 .map(|lad| join_clean(lad, "HikariSub/HikariSub", true));
             let data =
                 non_empty(&env.app_data).map(|ad| join_clean(ad, "HikariSub/HikariSub", true));
-            Self { config, data }
+            Self {
+                config,
+                data,
+                normal_profile,
+            }
         } else {
             let config = xdg_dir(&env.xdg_config_home, home, ".config")
                 .join("HikariSub")
@@ -525,6 +547,7 @@ impl OldAppFolders {
             Self {
                 config: Some(config),
                 data: Some(data),
+                normal_profile,
             }
         }
     }
@@ -537,6 +560,7 @@ pub struct MoveReport {
     pub left_over: Vec<PathBuf>,
     pub kept_back: Vec<PathBuf>,
     pub earlier_settings: Option<PathBuf>,
+    pub normal_profile: Option<PathBuf>,
 }
 
 #[derive(Default)]
