@@ -326,13 +326,21 @@ impl<L: LinePayload> History<L> {
         self.dropped += 1;
     }
 
+    /// A Line added after an undo never gets the [`LineId`] an undone one had.
+    fn move_to(&mut self, step: usize) {
+        self.cursor = step;
+        let next = self.steps.iter().map(|s| s.document.parts().next_line_id);
+        let next = next.max().unwrap_or_default();
+        self.document_mut().reserve_line_ids(next);
+    }
+
     /// The selection the step being undone was recorded with.
     pub fn undo(&mut self) -> Option<StepSelection> {
         if self.cursor == 0 {
             return None;
         }
         let selection = self.steps[self.cursor].selection.clone();
-        self.cursor -= 1;
+        self.move_to(self.cursor - 1);
         Some(selection)
     }
 
@@ -340,7 +348,7 @@ impl<L: LinePayload> History<L> {
         if self.cursor + 1 >= self.steps.len() {
             return None;
         }
-        self.cursor += 1;
+        self.move_to(self.cursor + 1);
         Some(self.steps[self.cursor].selection.clone())
     }
 
@@ -357,7 +365,7 @@ impl<L: LinePayload> History<L> {
         } else {
             self.steps[step].selection.clone()
         };
-        self.cursor = step;
+        self.move_to(step);
         Jump::Moved(selection)
     }
 
