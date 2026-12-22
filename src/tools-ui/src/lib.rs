@@ -5,6 +5,7 @@ pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
 mod find_files;
+mod find_questions;
 pub mod find_replace_panel;
 mod original_text_tools;
 pub mod problems_panel;
@@ -86,7 +87,7 @@ pub use external_problems::{
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
-    FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
+    FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID,
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use problems_panel::{

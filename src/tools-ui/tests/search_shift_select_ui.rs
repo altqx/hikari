@@ -2,13 +2,17 @@
 
 mod common;
 
+use std::collections::HashSet;
+
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
-use hikari_document::Selection;
+use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{CommandAvailability, CommandRegistry, WorkspaceHandle};
-use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
+use hikari_tools::find_replace::{
+    FindAnswer, FindReplaceSettings, FindScope, find_replace_options,
+};
 use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::document_styles;
 use hikari_tools_ui::{
@@ -60,7 +64,7 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
             )
         });
         panel.update(cx, |p, cx| {
-            p.open_find(true, None, cx);
+            p.open_find(true, cx);
             p.set_find_text("needle", cx);
             p.set_replace_text("replaced", cx);
             p.set_scope(FindScope::Folder, cx);
@@ -70,12 +74,77 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
             let match_rows: Vec<_> = p.results().iter().filter(|r| !r.header).collect();
             assert_eq!(match_rows.len(), 1);
             p.replace_all(cx);
+            assert!(p.busy(), "replacing in files asks first");
+            p.answer(FindAnswer::Yes, cx);
         });
+        assert_eq!(
+            std::fs::read_to_string(dir.join("real.ass"))
+                .expect("real file")
+                .matches("replaced")
+                .count(),
+            1
+        );
     });
     assert_eq!(
         std::fs::read_to_string(&secret).expect("outside untouched"),
         "needle outside\n"
     );
+}
+
+fn all_but_the_last_line(cx: &App) -> Option<HashSet<LineId>> {
+    let session = cx
+        .global::<WorkspaceHandle>()
+        .0
+        .read(cx)
+        .active_session(cx)?;
+    let mut lines: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+    lines.pop();
+    Some(lines.into_iter().collect())
+}
+
+#[gpui::test]
+fn replace_all_waits_for_the_style_question_and_skips_filtered_lines(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-style-question");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (document, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        cx.set_global(ShownLines(all_but_the_last_line));
+        let texts = |cx: &App| -> Vec<Vec<u8>> {
+            let session = env.workspace.read(cx).session(document, cx).expect("open");
+            session
+                .document()
+                .lines()
+                .map(|line| line.text.clone())
+                .collect()
+        };
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_find(true, cx);
+            p.set_find_text("o", cx);
+            p.set_replace_text("0", cx);
+            p.set_styles_filter("Default,Gone", cx);
+            p.replace_all(cx);
+            assert!(p.busy());
+            p.find_next_again(cx);
+        });
+        assert_eq!(texts(cx), [b"one".to_vec(), b"two".to_vec()]);
+
+        panel.update(cx, |p, cx| {
+            p.answer(FindAnswer::Ok, cx);
+            assert!(!p.busy());
+            assert_eq!(p.settings().styles, b"Default");
+        });
+        assert_eq!(texts(cx), [b"0ne".to_vec(), b"two".to_vec()]);
+    });
 }
 
 #[gpui::test]
