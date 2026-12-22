@@ -12,12 +12,13 @@ use gpui::{
 };
 use hikari_document::LineId;
 use hikari_i18n::{FluentArgs, FluentValue};
+pub(crate) use hikari_shell::shown_lines;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowHandle,
     DialogWindowSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, OpenFileRequest, ToastHandle,
     ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba, controls::Button,
-    open_dialog_window, shown_lines,
+    open_dialog_window,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;

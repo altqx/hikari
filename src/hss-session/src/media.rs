@@ -1,7 +1,10 @@
 use crate::binding::UnsupportedEdit;
 use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssHeader, format_hss_number, is_view_state_key, parse_hss_number};
+use hikari_hss::{
+    HssHeader, format_hss_number, is_view_state_key, parse_hss_number, script_paths_of,
+    script_paths_value,
+};
 use hikari_subtitle::{Record, SectionKind, SharedLine};
 
 pub(crate) const PROJECT_GARBAGE: &[u8] = b"[Aegisub Project Garbage]";
@@ -57,7 +60,7 @@ pub(crate) fn garbage_pairs(header: &HssHeader) -> Vec<(Vec<u8>, Vec<u8>)> {
         push(AR_VALUE, format_hss_number(aspect));
     }
     if !header.automation.is_empty() {
-        push(SCRIPTS, header.automation.join("|"));
+        push(SCRIPTS, script_paths_value(&header.automation, ""));
     }
     if !header.export_steps.is_empty() {
         push(FILTERS, header.export_steps.join("|"));
@@ -102,10 +105,7 @@ impl Media {
             keyframes: path(KEYFRAMES),
             timecodes: path(TIMECODES),
             aspect,
-            automation: list(SCRIPTS)
-                .into_iter()
-                .map(|v| v.replace('\\', "/"))
-                .collect(),
+            automation: value(SCRIPTS).map_or_else(Vec::new, |v| script_paths_of(&v)),
             export_steps: list(FILTERS),
         }
     }
