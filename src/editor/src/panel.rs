@@ -38,8 +38,8 @@ use serde_json::json;
 use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey};
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
-    AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
-    MaskedTimeFieldState, NumberFieldState, alignment_icon_role, alignment_tooltip,
+    AlignmentPopoverState, DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
+    InspectorSlot, MaskedTimeFieldState, NumberFieldState, alignment_icon_role, alignment_tooltip,
     editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
     pending_field_text,
 };
@@ -2891,6 +2891,42 @@ impl EditorPanel {
         }
         cx.notify();
         open_menu
+    }
+
+    fn dragged_field(&self) -> Option<DraggedField> {
+        let time = self.time_fields.iter().find(|field| field.is_dragging());
+        let number = || self.number_fields.iter().find(|field| field.is_dragging());
+        time.map(|field| DraggedField::Time(field.role))
+            .or_else(|| number().map(|field| DraggedField::Number(field.role)))
+    }
+
+    fn drag_field_to(
+        &mut self,
+        field: DraggedField,
+        x: i32,
+        y: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match field {
+            DraggedField::Time(role) => self.right_move_time_field(role, x, y, cx),
+            DraggedField::Number(n) => self.right_move_number_field(n, x, y, cx),
+        };
+        self.mirror_field_inputs(window, cx);
+    }
+
+    fn cancel_field_drag(&mut self, field: DraggedField) {
+        match field {
+            DraggedField::Time(role) => self.time_fields[role as usize].right_release(),
+            DraggedField::Number(n) => self.number_fields[n].right_release(),
+        };
+    }
+
+    fn release_field(&mut self, field: DraggedField, cx: &mut Context<Self>) {
+        match field {
+            DraggedField::Time(role) => self.right_release_time_field(role, cx),
+            DraggedField::Number(n) => self.right_release_number_field(n, cx),
+        };
     }
 
     pub fn open_field_context_menu(&mut self, cx: &mut Context<Self>) {

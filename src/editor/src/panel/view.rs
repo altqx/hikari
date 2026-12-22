@@ -2,9 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent, SharedString, Size, Stateful,
-    TextRun, WeakEntity, Window, anchored, canvas, deferred, div, point, prelude::*, px, size, svg,
+    AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, Entity, FontWeight, Hsla,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent,
+    SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas, deferred, div,
+    point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
@@ -24,7 +25,9 @@ mod strip;
 mod suggestions;
 
 use super::EditorPanel;
-use crate::fields::{EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role};
+use crate::fields::{
+    DraggedField, EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role,
+};
 use crate::tag_buttons::visual_button_indices;
 
 pub(super) const COLUMN_MARGIN_X: f32 = 8.0;

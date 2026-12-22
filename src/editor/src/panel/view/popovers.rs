@@ -56,7 +56,7 @@ impl EditorPanel {
         let dismiss = cx.weak_entity();
         Some(
             ComboPopupList::new(
-                ("editorComboList", field as usize),
+                ElementId::from((ElementId::from(field.name()), "list")),
                 anchor,
                 items,
                 self.list_current(field),

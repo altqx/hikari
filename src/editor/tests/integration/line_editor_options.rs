@@ -547,6 +547,7 @@ impl Render for BetweenTabStops {
 fn tab_enters_and_leaves_the_editor_at_its_ends(cx: &mut TestAppContext) {
     cx.update(install_editor_globals);
     let (host, vcx) = cx.add_window_view(|window, cx| {
+        register_shell_window(window, cx);
         let i18n = cx.global::<I18nHandle>().0.clone();
         BetweenTabStops {
             before: cx.focus_handle().tab_stop(true),
@@ -554,6 +555,7 @@ fn tab_enters_and_leaves_the_editor_at_its_ends(cx: &mut TestAppContext) {
             after: cx.focus_handle().tab_stop(true),
         }
     });
+    vcx.update(|window, _| window.activate_window());
     open_sample_line(vcx, 0);
     let (before, editor, after) = host.read_with(vcx, |h, _| {
         (h.before.clone(), h.editor.clone(), h.after.clone())

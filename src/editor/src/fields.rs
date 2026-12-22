@@ -9,6 +9,8 @@ use hikari_editor_core::{
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_subtitle::{Line, SubtitleFormat};
 
+const DRAG_DISTANCE: f64 = 10.0;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaskedTimeFieldState {
     pub role: TimeFieldRole,
@@ -23,6 +25,7 @@ pub struct MaskedTimeFieldState {
     pub typed_count: u32,
     pub modified: bool,
     drag: Option<TimeFieldDrag>,
+    pressed_at: (i32, i32),
     dragged: bool,
 }
 
@@ -41,6 +44,7 @@ impl MaskedTimeFieldState {
             typed_count: 0,
             modified: false,
             drag: None,
+            pressed_at: (0, 0),
             dragged: false,
         }
     }
@@ -260,12 +264,14 @@ impl MaskedTimeFieldState {
         self.sel_start = col;
         self.sel_end = col;
         self.drag = Some(begin_time_field_drag(self.mouse(), &units, col, x, y));
+        self.pressed_at = (x, y);
         self.dragged = false;
     }
 
     pub fn right_move(&mut self, x: i32, y: i32) -> Option<String> {
         let mouse = self.mouse();
         let drag = self.drag.as_mut()?;
+        self.dragged |= is_drag(self.pressed_at, (x, y));
         let next = drag_time_field(mouse, drag, x, y)?;
         let s = to_utf8(&next);
         self.text = s.clone();
@@ -295,6 +301,7 @@ pub struct NumberFieldState {
     pub text: String,
     pub modified: bool,
     drag: Option<NumberFieldDrag>,
+    pressed_at: (i32, i32),
     dragged: bool,
 }
 
@@ -315,6 +322,7 @@ impl NumberFieldState {
             text: "0".to_owned(),
             modified: false,
             drag: None,
+            pressed_at: (0, 0),
             dragged: false,
         }
     }
@@ -355,11 +363,13 @@ impl NumberFieldState {
             x,
             y,
         });
+        self.pressed_at = (x, y);
         self.dragged = false;
     }
 
     pub fn right_move(&mut self, x: i32, y: i32) -> Option<String> {
         let drag = self.drag.as_mut()?;
+        self.dragged |= is_drag(self.pressed_at, (x, y));
         let next = drag_number_field(drag, x, y, self.range)?;
         let s = to_utf8(&next);
         self.text = s.clone();
@@ -374,6 +384,20 @@ impl NumberFieldState {
         self.dragged = false;
         open_menu
     }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DraggedField {
+    Time(TimeFieldRole),
+    Number(usize),
+}
+
+fn is_drag(from: (i32, i32), to: (i32, i32)) -> bool {
+    f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1)) >= DRAG_DISTANCE
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -819,6 +843,8 @@ pub fn margin_hint_text(i18n: &I18n, hint: &str) -> String {
 pub fn field_base_tooltip(i18n: &I18n, field: EditorFocusField) -> String {
     match field {
         EditorFocusField::Alignment => i18n.get("editor-text-position").into_owned(),
+        EditorFocusField::TagButton(_) => String::new(),
+        EditorFocusField::MoreOptions => i18n.get("workspace-more-options").into_owned(),
         EditorFocusField::Start => i18n.get("editor-line-start-time").into_owned(),
         EditorFocusField::End => i18n.get("editor-line-end-time").into_owned(),
         EditorFocusField::Duration => i18n.get("editor-line-duration").into_owned(),

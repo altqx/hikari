@@ -90,27 +90,47 @@ impl EditorPanel {
                     this.time_inputs[role as usize].update(cx, |i, cx| i.focus(window, cx));
                     cx.stop_propagation();
                 }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Right) {
-                        this.right_move_time_field(
-                            role,
-                            f32::from(event.position.x) as i32,
-                            f32::from(event.position.y) as i32,
-                            cx,
-                        );
-                        this.mirror_field_inputs(window, cx);
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
-                    this.right_release_time_field(role, cx);
-                }),
             );
         with_tip(el, tip)
+    }
+
+    fn right_drag_listeners(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (moving, releasing) = (cx.entity(), cx.entity());
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    let Some(field) = captured_drag(&moving, phase, cx) else {
+                        return;
+                    };
+                    let (x, y) = (event.position.x, event.position.y);
+                    moving.update(cx, |this, cx| {
+                        if event.pressed_button != Some(MouseButton::Right) {
+                            this.cancel_field_drag(field);
+                            return;
+                        }
+                        this.drag_field_to(
+                            field,
+                            f32::from(x) as i32,
+                            f32::from(y) as i32,
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if event.button != MouseButton::Right {
+                        return;
+                    }
+                    if let Some(field) = captured_drag(&releasing, phase, cx) {
+                        releasing.update(cx, |this, cx| this.release_field(field, cx));
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn wheel_on_time(
@@ -219,25 +239,6 @@ impl EditorPanel {
                     );
                     this.number_inputs[n].update(cx, |i, cx| i.focus(window, cx));
                     cx.stop_propagation();
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Right) {
-                        this.right_move_number_field(
-                            n,
-                            f32::from(event.position.x) as i32,
-                            f32::from(event.position.y) as i32,
-                            cx,
-                        );
-                        this.mirror_field_inputs(window, cx);
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
-                    this.right_release_number_field(n, cx);
                 }),
             );
         with_tip(el, tip)
@@ -597,7 +598,8 @@ impl EditorPanel {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(6.0));
+            .gap(px(6.0))
+            .child(self.right_drag_listeners(cx));
         for row in 0..=max_row {
             let mut placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
             placed.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -628,6 +630,16 @@ impl EditorPanel {
         }
         column
     }
+}
+
+fn captured_drag(
+    panel: &Entity<EditorPanel>,
+    phase: DispatchPhase,
+    cx: &App,
+) -> Option<DraggedField> {
+    (phase == DispatchPhase::Capture)
+        .then(|| panel.read(cx).dragged_field())
+        .flatten()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
