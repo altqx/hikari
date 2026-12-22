@@ -112,6 +112,7 @@ pub use timing_assistant::{
 pub use translation_matching::{
     PASTE_TRANSLATION_COMMAND_ID, ShownLines, TRANSLATION_MATCHING_COMMAND_ID,
     TranslationMatchingView, can_shift_translation, paste_translation_file, shift_translation,
+    shown_lines,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
@@ -473,6 +474,21 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         })?)
     };
 
+    let scope = match map.get("lines") {
+        None => ExportLineScope::All,
+        Some(value) => value
+            .as_str()
+            .and_then(ExportLineScope::from_id)
+            .ok_or_else(|| {
+                CommandError::Execution("`lines` must be `all`, `selected` or `shown`".into())
+            })?,
+    };
+    if export_target.is_none() && scope != ExportLineScope::All {
+        return Err(CommandError::Execution(
+            "`lines` needs an export `format` other than ass".into(),
+        ));
+    }
+
     let mut requested_filters = Vec::new();
     if let Some(filters_val) = map.get("filters") {
         let Some(arr) = filters_val.as_array() else {
@@ -490,7 +506,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
     }
 
-    let mut working_doc = {
+    let (mut working_doc, mut lines) = {
         let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
             return Err(CommandError::Execution("workspace unavailable".into()));
         };
@@ -498,7 +514,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let Some(session_entity) = ws.active_session_entity() else {
             return Err(CommandError::Execution("no open document".into()));
         };
-        session_entity.read(cx).document().clone()
+        (
+            session_entity.read(cx).document().clone(),
+            scope.lines(&session_entity, cx),
+        )
     };
 
     let mut ran_steps = Vec::new();
@@ -520,6 +539,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             filters: None,
             started: None,
         };
+        let before = working_doc.clone();
         let steps_result = run_export_steps(working_doc, &recipe, &available, ctx, &cancel);
         if steps_result.failed {
             let failed = steps_result
@@ -537,6 +557,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 ran_steps.push(step.name.clone());
             }
         }
+        export_dialog::keep_step_lines(&mut lines, &before, &steps_result.document);
         working_doc = steps_result.document;
     }
 
@@ -546,7 +567,15 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             "ass",
         ),
         Some(meta) => (
-            export_document(&working_doc, meta.format, &ExportOptions::default()).bytes,
+            export_document(
+                &working_doc,
+                meta.format,
+                &ExportOptions {
+                    lines,
+                    ..Default::default()
+                },
+            )
+            .bytes,
             meta.id,
         ),
     };

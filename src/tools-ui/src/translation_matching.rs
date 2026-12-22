@@ -42,12 +42,12 @@ fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
 }
 
 /// The lines the grid shows (filter passed, folded runs included); `None` means every line.
-/// Paste and move skip the others, as qt-final's `shownLines` does.
+/// Paste, move and Export's Shown choice leave the others out, as qt-final's `shownLines` does.
 pub struct ShownLines(pub fn(&App) -> Option<HashSet<LineId>>);
 
 impl Global for ShownLines {}
 
-fn shown_lines(cx: &App) -> Option<HashSet<LineId>> {
+pub fn shown_lines(cx: &App) -> Option<HashSet<LineId>> {
     cx.try_global::<ShownLines>().and_then(|s| (s.0)(cx))
 }
 
