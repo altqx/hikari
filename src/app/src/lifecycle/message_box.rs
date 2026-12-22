@@ -122,6 +122,7 @@ impl Render for MessageView {
                     .gap(px(6.0))
                     .mt(px(4.0))
                     .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .text_size(px(14.0))
