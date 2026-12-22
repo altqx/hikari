@@ -310,18 +310,21 @@ impl FontCatalogWindowView {
     }
 
     fn choose(&mut self, key: CatalogKey, cx: &mut Context<Self>) {
-        self.state.update(cx, |st, cx| st.choose(key, cx));
-        self.chosen_changed(cx);
+        self.change_chosen(cx, |st, cx| st.choose(key, cx));
     }
 
     fn step_catalogue(&mut self, by: isize, cx: &mut Context<Self>) {
-        self.state.update(cx, |st, cx| st.step(by, cx));
-        self.chosen_changed(cx);
+        self.change_chosen(cx, |st, cx| st.step(by, cx));
     }
 
-    fn chosen_changed(&mut self, cx: &mut Context<Self>) {
+    fn change_chosen(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut FontCatalogWindowState, &mut Context<FontCatalogWindowState>),
+    ) {
+        let font = self.current_font(cx);
+        self.state.update(cx, change);
         if self.show == ShowFonts::InChosen {
-            let font = self.current_font(cx);
             self.select_font(font.as_deref(), cx);
         }
     }
