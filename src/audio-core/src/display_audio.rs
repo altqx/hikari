@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -288,8 +288,10 @@ impl DiskStore {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::remove_file(path);
-        for left_over in cache_parts_of(path) {
-            let _ = fs::remove_file(left_over);
+        for part in cache_parts_of(path) {
+            if !is_being_written(&part) {
+                let _ = fs::remove_file(part);
+            }
         }
         let part_path = cache_part_for(path);
         let write_file = OpenOptions::new()
@@ -299,9 +301,9 @@ impl DiskStore {
             .truncate(true)
             .open(&part_path)
             .map_err(|_| part_path.to_string_lossy().into_owned())?;
-        let read_file = OpenOptions::new()
-            .read(true)
-            .open(&part_path)
+        let _ = write_file.try_lock();
+        let read_file = write_file
+            .try_clone()
             .map_err(|_| part_path.to_string_lossy().into_owned())?;
         let shared = Arc::new(DiskShared {
             channels: channels.max(1),
@@ -394,13 +396,36 @@ pub(crate) fn cache_parts_of(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether a running copy of the app still writes `part`. A crash leaves it unlocked.
+pub(crate) fn is_being_written(part: &Path) -> bool {
+    File::open(part).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
 fn part_path_for(path: &Path) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(".part");
     PathBuf::from(os)
 }
 
-fn writer_loop(shared: Arc<DiskShared>, mut file: File) {
+#[cfg(unix)]
+fn write_all_at(file: &File, bytes: &[u8], offset: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, bytes, offset)
+}
+
+#[cfg(windows)]
+fn write_all_at(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let written = std::os::windows::fs::FileExt::seek_write(file, bytes, offset)?;
+        if written == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        bytes = &bytes[written..];
+        offset += written as u64;
+    }
+    Ok(())
+}
+
+fn writer_loop(shared: Arc<DiskShared>, file: File) {
     let ch = shared.channels as usize;
     let mut byte_buf = Vec::<u8>::new();
     loop {
@@ -423,7 +448,8 @@ fn writer_loop(shared: Arc<DiskShared>, mut file: File) {
         for &s in &samples.1 {
             byte_buf.extend_from_slice(&s.to_ne_bytes());
         }
-        let ok = file.write_all(&byte_buf).is_ok();
+        let offset = samples.0 as u64 * 2 * ch as u64;
+        let ok = write_all_at(&file, &byte_buf, offset).is_ok();
         let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         if !ok {
             state.failed = true;
@@ -432,9 +458,6 @@ fn writer_loop(shared: Arc<DiskShared>, mut file: File) {
             state.written = samples.0 + frames;
             state.pending_bytes = state.pending_bytes.saturating_sub(samples.1.len() * 2);
             state.pending.pop_front();
-            if state.pending.is_empty() && state.complete {
-                let _ = file.flush();
-            }
         }
         shared.drained.notify_all();
     }
@@ -1384,7 +1407,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("a_track1_1ch_0.w64");
         let samples = ramp(5_000);
+        fs::create_dir_all(&dir).expect("cache folder");
+        fs::write(dir.join("a_track1_1ch_0.w64.1-0.part"), [1; 64]).expect("crash left-over");
         let first = disk_audio_store(&path, 1).expect("first store");
+        assert_eq!(cache_parts_of(&path).len(), 1);
         assert!(first.append(&samples, 5_000));
         first.complete();
         let second = disk_audio_store(&path, 1).expect("second store");
@@ -1394,8 +1420,7 @@ mod tests {
         first.read(0, 5_000, &mut read);
         assert_eq!(read, samples);
         drop(first);
-        let cached = fs::metadata(&path).map(|meta| meta.len());
-        assert!(cached.is_err() || cached.unwrap() == 10_000);
+        assert_eq!(fs::metadata(&path).expect("first cache").len(), 10_000);
         drop(second);
         assert!(cache_parts_of(&path).is_empty());
         let _ = fs::remove_dir_all(&dir);
