@@ -48,6 +48,7 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
 });
 const SWITCHER_GAP: f32 = 8.0;
 const TAB_GAP: f32 = 8.0;
+const SIDE_BAR_TOOLS_GAP: f32 = 6.0;
 const LAYOUT_MENU_WIDTH: f32 = 220.0;
 
 fn draws_own_frame(window: &Window, cx: &App) -> bool {
@@ -295,6 +296,8 @@ pub struct WindowChrome {
     home_shown: Option<bool>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
+    lead_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tail_bounds: Rc<Cell<Bounds<Pixels>>>,
     title_stops: Vec<TitleStop>,
     fallback_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -381,7 +384,9 @@ impl WindowChrome {
             strip,
             home_shown: None,
             custom: draws_own_frame(window, cx),
-            switcher_bounds: Rc::new(Cell::new(Bounds::default())),
+            switcher_bounds: Rc::default(),
+            lead_bounds: Rc::default(),
+            tail_bounds: Rc::default(),
             title_stops: Vec::new(),
             fallback_focus,
             _subscriptions: subscriptions,
@@ -526,7 +531,6 @@ impl WindowChrome {
             },
             &args,
         );
-        let bounds_slot = Rc::clone(&self.switcher_bounds);
         let raised = colour_to_rgba(roles.raised());
         let rtl = text_direction(cx).is_rtl();
         div()
@@ -571,11 +575,7 @@ impl WindowChrome {
                 window,
                 cx,
             ))
-            .child(
-                canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
+            .child(record_bounds(&self.switcher_bounds))
             .when(keyboard_current, |d| {
                 d.child(
                     div()
@@ -864,6 +864,53 @@ pub fn window_edges(window: &Window, cx: &App) -> Option<impl IntoElement> {
     )
 }
 
+fn record_bounds(slot: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
+    let slot = Rc::clone(slot);
+    canvas(move |bounds, _, _| slot.set(bounds), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+impl WindowChrome {
+    fn give_menus_the_free_room(&self, cx: &App) -> impl IntoElement + use<> {
+        let rtl = text_direction(cx).is_rtl();
+        let (lead, switcher, tail) = (
+            Rc::clone(&self.lead_bounds),
+            Rc::clone(&self.switcher_bounds),
+            Rc::clone(&self.tail_bounds),
+        );
+        let (tabs, menu_bar) = (self.tabs.clone(), self.menu_bar.clone());
+        canvas(
+            move |row, window, cx| {
+                let (lead, switcher) = (lead.get(), switcher.get());
+                let (lead_start, tools) = if rtl {
+                    (row.right() - lead.right(), switcher.left() - lead.left())
+                } else {
+                    (lead.left() - row.left(), lead.right() - switcher.right())
+                };
+                let tabs = if DocumentTabBar::shown(cx) {
+                    tabs.read(cx).minimum_width(cx) + px(2.0 * TAB_GAP)
+                } else {
+                    px(0.0)
+                };
+                let room = row.size.width
+                    - lead_start
+                    - tail.get().size.width
+                    - switcher.size.width
+                    - tools
+                    - tabs
+                    - px(SIDE_BAR_TOOLS_GAP + 2.0 * SWITCHER_GAP);
+                window.defer(cx, move |_, cx| {
+                    menu_bar.update(cx, |bar, cx| bar.set_room(Some(room), cx));
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
 impl Render for WindowChrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_home(window, cx);
@@ -903,6 +950,7 @@ impl Render for WindowChrome {
         let dir = text_direction(cx);
         let rtl = dir.is_rtl();
         let lead = div()
+            .relative()
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_row_for(dir)
@@ -925,7 +973,8 @@ impl Render for WindowChrome {
                 },
                 window,
                 cx,
-            ));
+            ))
+            .child(record_bounds(&self.lead_bounds));
         let reg = cx.global::<CommandRegistry>();
         let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
         let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
@@ -936,8 +985,8 @@ impl Render for WindowChrome {
             .flex_none()
             .items_center()
             .gap(px(2.0))
-            .when(!rtl, |d| d.mr(px(6.0)))
-            .when(rtl, |d| d.ml(px(6.0)))
+            .when(!rtl, |d| d.mr(px(SIDE_BAR_TOOLS_GAP)))
+            .when(rtl, |d| d.ml(px(SIDE_BAR_TOOLS_GAP)))
             .child(Self::command_tool(
                 "left-side-bar-toggle",
                 "side-bar-left",
@@ -965,8 +1014,19 @@ impl Render for WindowChrome {
                 cx,
             ));
         let custom = self.custom;
+        let tail = div()
+            .relative()
+            .flex()
+            .flex_row_for(dir)
+            .flex_none()
+            .items_center()
+            .h_full()
+            .child(trail)
+            .when(custom, |d| d.child(self.render_window_buttons(window, cx)))
+            .child(record_bounds(&self.tail_bounds));
         let title_row = div()
             .id("main-title-bar")
+            .relative()
             .role(accesskit::Role::TitleBar)
             .aria_label(if custom {
                 crate::projects::window_title(WindowId(0), cx)
@@ -1012,8 +1072,8 @@ impl Render for WindowChrome {
                     .mx(px(TAB_GAP))
                     .child(self.tabs.clone()),
             )
-            .child(trail)
-            .when(custom, |d| d.child(self.render_window_buttons(window, cx)));
+            .child(tail)
+            .child(self.give_menus_the_free_room(cx));
         div()
             .flex()
             .flex_col()
