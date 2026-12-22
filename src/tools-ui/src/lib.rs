@@ -746,9 +746,15 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 ));
             }
             reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |_args, window, cx| {
-                let handled =
-                    window.is_some_and(|window| problems_panel::quick_fix_in_panel(window, cx));
-                Ok(json!({ "handled": handled }))
+                let Some(window) = window else {
+                    return Err(CommandError::WindowRequired(
+                        problems_panel::QUICK_FIX_COMMAND_ID.into(),
+                    ));
+                };
+                if !problems_panel::quick_fix_in_panel(window, cx) {
+                    problems_panel::quick_fix_at_caret(window, cx);
+                }
+                Ok(json!({ "handled": true }))
             });
             reg.set_availability(
                 ADD_QC_NOTE_COMMAND_ID,

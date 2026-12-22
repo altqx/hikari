@@ -35,12 +35,12 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandAvailability, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
-    EditorFocusEntity, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    EditedCaret, EditorFocusEntity, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
     LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
     ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, file_drop_area, panel_statuses,
-    post_notice, show_context_menu, show_panel,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, edited_caret, file_drop_area,
+    panel_statuses, post_notice, show_context_menu, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled as _};
@@ -76,6 +76,15 @@ pub const QC_DELETE_ALL_COMMAND_ID: &str = "qc_notes.delete_all";
 const FIX_MENU_ROW: &str = "problems.fix";
 const ROW_HEIGHT: Pixels = px(CONTROL_HEIGHT);
 const LIST_OVERDRAW: Pixels = px(200.0);
+
+fn fix_menu_row(title: String, source_name: String, fix: usize) -> MenuItem {
+    MenuItem::literal(FIX_MENU_ROW, title)
+        .icon("edit")
+        .detail(source_name)
+        .args(json!({ "fix": fix }))
+        .enabled(true)
+        .into()
+}
 pub const READING_SOURCE: &str = "reading";
 pub const EFFECTS_SOURCE: &str = "effects";
 pub const QC_UNSUPPORTED_REASON: &str =
@@ -803,41 +812,50 @@ pub struct CaretQuickFix {
     pub fix: ProblemFix,
 }
 
-/// Returns quick-fix actions for problems on `line_id` covering `caret_utf16`.
-pub fn quick_fixes_at_caret(
-    problems: &Problems,
-    document_id: DocumentId,
-    line_id: LineId,
-    field: ProblemField,
-    current_text: &[u8],
-    caret_utf16: usize,
-) -> Vec<CaretQuickFix> {
-    let mut out = Vec::new();
-    problems.for_each(document_id.0, |held, source_name| {
-        let p = &held.problem;
-        if p.line != line_id || p.field != field || p.fixes.is_empty() {
+fn is_shown_text(against: &[u8], caret: &EditedCaret) -> bool {
+    std::str::from_utf8(against)
+        .ok()
+        .and_then(|text| text.strip_suffix(caret.raw_text.as_str()))
+        .is_some_and(|lead| lead.encode_utf16().count() == caret.carried_lead_utf16)
+}
+
+/// Quick fixes for the edited text's problems at the caret, then for those about the whole text.
+pub fn quick_fixes_at_caret(problems: &Problems, caret: &EditedCaret) -> Vec<CaretQuickFix> {
+    let in_translation = caret.field == EditorField::Translation;
+    let mut at_caret = Vec::new();
+    let mut whole_text = Vec::new();
+    problems.for_each(caret.document.0, |held, source_name| {
+        let problem = &held.problem;
+        if problem.line != caret.line
+            || (problem.field == ProblemField::Translation) != in_translation
+            || !is_shown_text(&problem.against, caret)
+        {
             return;
         }
-        if !p.against.is_empty() && p.against.as_slice() != current_text {
-            return;
-        }
-        let covers = match (p.from, p.to) {
-            (Some(from), Some(to)) => caret_utf16 >= from && caret_utf16 <= to,
-            _ => false,
+        let fixes = if let Some((from, to)) = problem.from.zip(problem.to) {
+            let shown = caret.shown_span(from..to);
+            if !(shown.start..=shown.end).contains(&caret.offset_utf16) {
+                return;
+            }
+            &mut at_caret
+        } else {
+            &mut whole_text
         };
-        if !covers {
-            return;
-        }
-        for (idx, fix) in p.fixes.iter().enumerate() {
-            out.push(CaretQuickFix {
-                problem_id: held.id.clone(),
-                source_name: source_name.to_owned(),
-                fix_index: idx,
-                fix: fix.clone(),
-            });
-        }
+        fixes.extend(
+            problem
+                .fixes
+                .iter()
+                .enumerate()
+                .map(|(fix_index, fix)| CaretQuickFix {
+                    problem_id: held.id.clone(),
+                    source_name: source_name.to_owned(),
+                    fix_index,
+                    fix: fix.clone(),
+                }),
+        );
     });
-    out
+    at_caret.append(&mut whole_text);
+    at_caret
 }
 
 /// Applies one UTF-16 multi-edit [`ProblemFix`] in a single undo step named `"<source>: <fix.title>"`.
@@ -1692,14 +1710,7 @@ impl ProblemsPanelView {
             .fixes
             .iter()
             .enumerate()
-            .map(|(fix, title)| {
-                MenuItem::literal(FIX_MENU_ROW, title.clone())
-                    .icon("edit")
-                    .detail(entry.source_name.clone())
-                    .args(json!({ "fix": fix }))
-                    .enabled(true)
-                    .into()
-            })
+            .map(|(fix, title)| fix_menu_row(title.clone(), entry.source_name.clone(), fix))
             .collect();
         if items.is_empty() {
             items.push(
@@ -1729,20 +1740,22 @@ impl ProblemsPanelView {
         show_context_menu(window, cx, spec);
     }
 
+    fn say_no_quick_fix(&self, reason: &str, cx: &mut Context<Self>) {
+        let notice = LogNoticeRequest::new(
+            LogSeverity::Info,
+            self.tr("qc-notes-quick-fix", cx).to_string(),
+            self.tr(reason, cx).to_string(),
+        );
+        post_notice(cx, notice);
+    }
+
     fn quick_fix_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let listed = self.listed(cx);
         let chosen = listed
             .position(self.chosen_key())
             .map(|row| &listed.entries[row]);
         match chosen.map_or(0, |entry| entry.fixes.len()) {
-            0 => {
-                let notice = LogNoticeRequest::new(
-                    LogSeverity::Info,
-                    self.tr("qc-notes-quick-fix", cx).to_string(),
-                    self.tr("qc-notes-the-chosen-row-has-no", cx).to_string(),
-                );
-                post_notice(cx, notice);
-            }
+            0 => self.say_no_quick_fix("qc-notes-the-chosen-row-has-no", cx),
             1 => {
                 self.apply_alt_enter_on_chosen(cx);
             }
@@ -3430,6 +3443,65 @@ pub(crate) fn quick_fix_in_panel(window: &mut Window, cx: &mut App) -> bool {
     focused
 }
 
+pub(crate) fn quick_fix_at_caret(window: &mut Window, cx: &mut App) {
+    let Some(panel) = ensure_qc_notes_panel(cx) else {
+        return;
+    };
+    let caret = edited_caret(window, cx);
+    let fixes = caret
+        .as_ref()
+        .map(|caret| quick_fixes_at_caret(&panel.read(cx).store, caret))
+        .unwrap_or_default();
+    match (fixes.len(), caret) {
+        (2.., Some(caret)) => open_caret_fix_menu(panel, &caret, fixes, window, cx),
+        (1.., _) => {
+            panel.update(cx, |panel, cx| {
+                panel.apply_quick_fix(&fixes[0].problem_id, fixes[0].fix_index, cx);
+            });
+        }
+        (0, _) => panel.update(cx, |panel, cx| {
+            panel.say_no_quick_fix("qc-notes-no-problem-at-the-caret", cx);
+        }),
+    }
+}
+
+fn open_caret_fix_menu(
+    panel: Entity<ProblemsPanelView>,
+    caret: &EditedCaret,
+    fixes: Vec<CaretQuickFix>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(bounds) = caret.bounds else {
+        return;
+    };
+    let rows = fixes
+        .iter()
+        .enumerate()
+        .map(|(row, choice)| {
+            fix_menu_row(choice.fix.title.clone(), choice.source_name.clone(), row)
+        })
+        .collect();
+    let menu = ContextMenuSpec::new(bounds.bottom_left(), rows)
+        .below(bounds)
+        .on_activate(move |_, args, _, cx| {
+            let row = args.get("fix").and_then(|row| row.as_u64());
+            let Some(choice) = row.and_then(|row| fixes.get(row as usize)) else {
+                return false;
+            };
+            panel.update(cx, |panel, cx| {
+                panel.apply_quick_fix(&choice.problem_id, choice.fix_index, cx)
+            })
+        });
+    if caret.window == window.window_handle() {
+        show_context_menu(window, cx, menu);
+    } else {
+        let _ = caret
+            .window
+            .update(cx, |_, window, cx| show_context_menu(window, cx, menu));
+    }
+}
+
 pub struct ProblemsPanelRegistration;
 
 impl PanelRegistration for ProblemsPanelRegistration {
@@ -3462,5 +3534,59 @@ pub const fn seam_severity(severity: ProblemSeverity) -> SeamProblemSeverity {
         ProblemSeverity::Warning => SeamProblemSeverity::Warning,
         ProblemSeverity::Info => SeamProblemSeverity::Info,
         ProblemSeverity::Hint => SeamProblemSeverity::Hint,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, TestAppContext};
+
+    use super::*;
+
+    #[gpui::test]
+    fn caret_fixes_use_the_shown_text_and_list_whole_line_problems_last(cx: &mut TestAppContext) {
+        const LINE: LineId = LineId(7);
+        let stored = "{\\an8}{\\i1}teh cat";
+        let problem = |span: Option<(usize, usize)>, title: &str, against: &str| Problem {
+            line: LINE,
+            field: ProblemField::Translation,
+            from: span.map(|span| span.0),
+            to: span.map(|span| span.1),
+            against: against.as_bytes().to_vec(),
+            fixes: vec![ProblemFix {
+                title: title.to_owned(),
+                ..ProblemFix::default()
+            }],
+            ..Problem::default()
+        };
+        let mut problems = Problems::new();
+        let found = vec![
+            problem(None, "whole line", stored),
+            problem(Some((11, 14)), "teh", stored),
+            problem(Some((15, 18)), "cat", stored),
+            problem(Some((11, 14)), "edited since", "{\\an8}{\\i1}the cat"),
+        ];
+        assert!(problems.set("test", "test", "Test", 1, "", found));
+        let mut caret = EditedCaret {
+            document: DocumentId(1),
+            line: LINE,
+            field: EditorField::Translation,
+            raw_text: "{\\i1}teh cat".to_owned(),
+            carried_lead_utf16: 6,
+            tags_hidden: true,
+            offset_utf16: 3,
+            window: cx.add_window(|_, _| Empty).into(),
+            bounds: None,
+        };
+        let titles = |caret: &EditedCaret| -> Vec<String> {
+            let fixes = quick_fixes_at_caret(&problems, caret);
+            fixes.into_iter().map(|choice| choice.fix.title).collect()
+        };
+
+        assert_eq!(titles(&caret), ["teh", "whole line"]);
+        caret.offset_utf16 = 5;
+        assert_eq!(titles(&caret), ["cat", "whole line"]);
+        caret.field = EditorField::Text;
+        assert!(titles(&caret).is_empty());
     }
 }
