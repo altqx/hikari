@@ -2,7 +2,7 @@ use crate::binding::UnsupportedEdit;
 use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssHeader, format_hss_number, is_view_state_key, parse_hss_number};
-use hikari_subtitle::{Record, SectionKind};
+use hikari_subtitle::{Record, SectionKind, SharedLine};
 
 pub(crate) const PROJECT_GARBAGE: &[u8] = b"[Aegisub Project Garbage]";
 
@@ -185,8 +185,22 @@ impl Media {
     }
 }
 
-/// Sections and keys of `document` that `.hss` has no place for. View state and the layout don't count.
+/// The text of a record that isn't blank and has no field in the Document: a `;` comment or an unknown line.
+pub(crate) fn stray_text(record: &Record<SharedLine>, source: &[u8]) -> Option<String> {
+    let Record::Opaque(record) = record else {
+        return None;
+    };
+    let bytes = record
+        .inserted
+        .as_deref()
+        .or_else(|| source.get(record.span.offset..record.span.end()))?
+        .trim_ascii();
+    (!bytes.is_empty()).then(|| text(bytes))
+}
+
+/// Records, sections and keys of `document` that `.hss` has no place for. View state and the layout don't count.
 pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdit> {
+    let source = &document.parts().source;
     let mut out = Vec::new();
     for section in document.parts().sections.iter() {
         let keys = || {
@@ -195,18 +209,20 @@ pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdi
                 _ => None,
             })
         };
-        let filled = section.records.iter().any(|record| match record {
-            Record::Opaque(o) => o
-                .inserted
-                .as_ref()
-                .is_some_and(|t| !t.trim_ascii().is_empty()),
-            _ => true,
+        let filled = section.records.iter().any(|record| {
+            !matches!(record, Record::Opaque(_)) || stray_text(record, source).is_some()
         });
         match section.kind {
             SectionKind::ScriptInfo
             | SectionKind::Styles
             | SectionKind::SsaStyles
-            | SectionKind::Events => {}
+            | SectionKind::Events => out.extend(
+                section
+                    .records
+                    .iter()
+                    .filter_map(|record| stray_text(record, source))
+                    .map(|text| UnsupportedEdit::RecordNotKept { text }),
+            ),
             SectionKind::Unknown if section.header.eq_ignore_ascii_case(PROJECT_GARBAGE) => {
                 out.extend(
                     keys()

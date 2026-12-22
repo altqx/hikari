@@ -26,9 +26,10 @@ use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
     LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, ShellPreferences,
-    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, open_shortcut_gesture,
+    ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
+    open_shortcut_gesture,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2687,6 +2688,19 @@ impl VideoPanelView {
         let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
     }
 
+    pub(super) fn show_focused_context_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        set_active_video_panel(&cx.entity(), cx);
+        self.fullscreen_key_pressed("menu", cx);
+        if self.is_jump_to_open() {
+            return;
+        }
+        self.show_context_menu_at(window.mouse_position(), window, cx);
+    }
+
     pub fn handle_key_down(
         &mut self,
         ev: &KeyDownEvent,
@@ -2729,14 +2743,6 @@ impl VideoPanelView {
                 cx.stop_propagation();
                 return;
             }
-        }
-        if ev.keystroke.key == "menu" || (ev.keystroke.key == "f10" && ev.keystroke.modifiers.shift)
-        {
-            let p = self.stage.borrow().last_pointer;
-            let anchor = gpui::point(gpui::px(p.x as f32), gpui::px(p.y as f32));
-            self.show_context_menu_at(anchor, window, cx);
-            cx.stop_propagation();
-            return;
         }
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
@@ -2925,6 +2931,9 @@ impl Render for VideoPanelView {
             .bg(pal.panel)
             .text_color(colour_to_rgba(pal.text))
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                this.show_focused_context_menu(window, cx);
+            }))
             .on_key_up(cx.listener(Self::handle_key_up));
         if !self.fullscreen {
             panel = panel.child(self.slider_drag_tracker(cx));

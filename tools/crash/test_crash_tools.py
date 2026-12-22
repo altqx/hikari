@@ -223,6 +223,16 @@ class Limits(unittest.TestCase):
         self.assertNotIn("hikari-helper.debug packs", out)
         self.assertEqual(self.dry_run(["hikarisub.debug"], "--fail-above", "100")[0], 0)
 
+    def test_the_main_binary_warns_before_it_reaches_a_limit(self):
+        names = ["hikarisub.debug", "hikari-helper.debug"]
+        with mock.patch.object(posthog_symbols, "MAX_UPLOAD", 117):
+            code, out = self.dry_run(names)
+        self.assertEqual(code, 0)
+        self.assertIn("::warning::hikarisub.debug packs to 100 bytes, 85 % of the 117 PostHog takes", out)
+        self.assertNotIn("hikari-helper.debug packs", out)
+        with mock.patch.object(posthog_symbols, "MAX_UPLOAD", 118):
+            self.assertNotIn("::warning::", self.dry_run(names)[1])
+
     def test_a_set_cymbal_cannot_unpack_is_skipped(self):
         with mock.patch.object(posthog_symbols, "MAX_PAYLOAD", 10):
             code, out = self.dry_run(["hikarisub.debug"])

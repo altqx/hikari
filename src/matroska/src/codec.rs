@@ -743,6 +743,7 @@ pub fn load_srt(bytes: &[u8]) -> Document<SharedLine> {
         extradata: Vec::new(),
         next_line_id: next_id,
         frame_rate: None,
+        native: None,
     };
     Document::new(parts)
 }
