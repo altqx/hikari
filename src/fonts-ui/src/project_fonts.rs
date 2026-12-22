@@ -181,7 +181,9 @@ mod tests {
 
     fn project(root: &Path, font: &str) -> OpenProject {
         fs::create_dir_all(root.join("fonts")).unwrap();
-        fs::write(root.join("project.toml"), "fonts = [\"fonts\"]\n").unwrap();
+        fs::create_dir_all(root.join(".hikari")).unwrap();
+        let settings = "version = 1\nfonts = [\"fonts\"]\n";
+        fs::write(root.join(".hikari/project.toml"), settings).unwrap();
         fs::write(root.join("fonts").join(font), font).unwrap();
         OpenProject {
             root: root.to_path_buf(),
@@ -201,7 +203,10 @@ mod tests {
                 catalogs.environment().attachments,
             ]
             .map(|fonts| {
-                let names: Vec<_> = fonts.into_iter().map(|font| font.name).collect();
+                let names = fonts
+                    .iter()
+                    .filter_map(|font| Path::new(&font.name).file_name());
+                let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
                 names.join(" ")
             })
         })
