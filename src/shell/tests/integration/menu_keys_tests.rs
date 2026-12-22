@@ -11,12 +11,14 @@ use hikari_dock::{
 };
 use hikari_hotkeys::HotkeyAnswer;
 use hikari_i18n::{I18n, Pseudo};
+use hikari_settings::Tier;
+use hikari_shell::controls::{TierTransfer, tier_transfer_menu};
 use hikari_shell::{
-    CommandRegistry, ContextMenuHost, ContextMenuSpec, GRID_KEY_CONTEXT, HotkeyCaptureHandle,
-    HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapHandle,
-    LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, RECORDS_KEYS_CONTEXT, TopMenu,
-    ensure_theme_initialized, hotkey_id_of, install_shell_globals, register_submenu_provider,
-    route_shell_keys, update_context_menu,
+    CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
+    GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
+    I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
+    RECORDS_KEYS_CONTEXT, TopMenu, ensure_theme_initialized, hotkey_id_of, install_shell_globals,
+    open_dialog_window, register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -451,6 +453,80 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
     );
 }
 
+impl DialogContent for Note {}
+
+struct DialogOpener(Entity<DialogHost>);
+
+impl Render for DialogOpener {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let hosted = i18n.clone();
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(hosted))));
+    let dialog = vcx
+        .update(|window, cx| {
+            let view = cx.new(|_| Note);
+            open_dialog_window(
+                window,
+                cx,
+                view,
+                DialogWindowSpec::new("catalogues", "Fonts"),
+            )
+        })
+        .expect("the window has a dialog host");
+    vcx.run_until_parked();
+    let window = vcx
+        .update(|_, cx| dialog.window(cx))
+        .expect("the dialog opened");
+    let mut in_dialog = VisualTestContext::from_window(window, vcx);
+
+    let chosen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let open_menu = |vcx: &mut VisualTestContext, movable: bool| {
+        let (i18n, chosen) = (i18n.clone(), chosen.clone());
+        let shown = vcx.update(|window, cx| {
+            let at = point(px(10.0), px(10.0));
+            let menu =
+                tier_transfer_menu(Tier::Mine, movable, at, &i18n, cx, move |choice, _, _| {
+                    chosen.lock().unwrap().push(choice)
+                });
+            hikari_shell::show_context_menu(window, cx, menu)
+        });
+        assert!(shown);
+        vcx.run_until_parked();
+    };
+
+    open_menu(&mut in_dialog, true);
+    in_dialog.simulate_keystrokes("down down enter");
+    assert_eq!(*chosen.lock().unwrap(), [TierTransfer::Move]);
+
+    open_menu(&mut in_dialog, false);
+    in_dialog.simulate_keystrokes("down enter");
+    assert_eq!(
+        *chosen.lock().unwrap(),
+        [TierTransfer::Move, TierTransfer::Copy]
+    );
+
+    open_menu(&mut in_dialog, true);
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert!(in_dialog.update(|_, cx| dialog.is_open(cx)));
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert_eq!(chosen.lock().unwrap().len(), 2);
+    assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
+}
+
 #[gpui::test]
 fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut TestAppContext) {
     let runs = Arc::new(AtomicUsize::new(0));
@@ -494,11 +570,10 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
             shift,
             ..Default::default()
         });
-        vcx.simulate_keystrokes(reported);
 
         let recorded = Arc::new(std::sync::Mutex::new(String::new()));
         let recorded_cb = recorded.clone();
-        vcx.update(|_, cx| {
+        vcx.update(|window, cx| {
             let capture = cx.global::<HotkeyCaptureHandle>().0.clone();
             capture.update(cx, |capture, cx| {
                 capture.open(
@@ -516,7 +591,7 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
                     None,
                     cx,
                 );
-                capture.handle_keystroke(&Keystroke::parse(reported).unwrap(), cx);
+                capture.handle_keystroke(&Keystroke::parse(reported).unwrap(), window, cx);
             });
         });
         assert_eq!(*recorded.lock().unwrap(), stored, "{layout}");

@@ -11,6 +11,7 @@ mod qt_page;
 mod renderers;
 mod section_views;
 pub mod shortcuts;
+pub mod shortcuts_page;
 pub mod sidebar;
 pub mod sync;
 
@@ -22,9 +23,10 @@ pub use panel::{
 };
 pub use renderers::{SubtitleRenderers, subtitle_renderers};
 pub use shortcuts::{
-    CustomShortcutRow, ShortcutEditorRow, ShortcutGroupHeader, ShortcutListItem, ShortcutRow,
-    ShortcutsEditor, ShortcutsListModel, menu_global_command_ids, natural_cmp,
+    ScriptName, ShortcutEditorRow, ShortcutGroups, ShortcutNames, ShortcutsEditor,
+    menu_global_command_ids,
 };
+pub use shortcuts_page::{ShortcutArea, ShortcutItem, ShortcutsPageView};
 pub use sidebar::{
     SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_CHILD_INDENT_STEP_PX,
     SIDEBAR_ICON_GAP_PX, SIDEBAR_ICON_WIDTH_PX, SIDEBAR_PARENT_LABEL_X_PX, SIDEBAR_ROW_HEIGHT_PX,
