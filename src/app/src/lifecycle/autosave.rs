@@ -31,12 +31,13 @@ use hikari_shell::{
 };
 use hikari_subtitle::LineFields as _;
 use hikari_task_pool::TaskPool;
+use hikari_theme::UiFont;
 use hikari_workspace::list_legacy_autosaves;
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, accept, body_text, close, default_button, field_box, footer, hosted_view,
-    open_hosted, palette, scroll_list, tr, tr_args, tr_count,
+    accept, body_text, close, default_button, field_box, footer, hosted_view, open_hosted, palette,
+    scroll_list, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 
@@ -606,10 +607,15 @@ struct AutosavesWindow {
 // MUST KILL: qt-final's window took the unwrapped width of its wrapping help label.
 fn help_width(cx: &App) -> f32 {
     let help = tr(cx, "session-each-opens-as-a-new-4d25337b");
-    let run = gpui::TextStyle::default().to_run(help.len());
+    let font = UiFont::current(cx);
+    let run = gpui::TextStyle {
+        font_family: font.family,
+        ..Default::default()
+    }
+    .to_run(help.len());
     let shaping = gpui::WindowTextSystem::new(cx.text_system().clone());
     let width = shaping
-        .layout_line(help.as_ref(), px(BODY_TEXT_PX), &[run], None)
+        .layout_line(help.as_ref(), font.size, &[run], None)
         .width;
     (f32::from(width) + 48.0).ceil().max(768.0)
 }
@@ -892,6 +898,7 @@ impl AutosavesWindow {
         let w = weak.clone();
         let version = div().w(px(116.0)).flex_none().child(
             ComboBox::new(("autosave-version", index), labels, Some(chosen))
+                .min_width(116.0)
                 .aria_label(tr_args(
                     cx,
                     "session-version-of",
