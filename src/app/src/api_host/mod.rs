@@ -22,6 +22,7 @@ use hikari_api::{
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
+use hikari_settings::UserFolderEnv;
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
     ServiceRegistryGlobal, SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
@@ -54,6 +55,7 @@ struct ApiState {
 
 pub(crate) struct AppApi {
     user_folder: Option<PathBuf>,
+    folders: UserFolderEnv,
     state: Option<ApiState>,
     events: EventBus,
     ran: RanCommands,
@@ -79,6 +81,7 @@ impl AppApi {
                 marks: RowMarks::new(),
             }),
             user_folder: user_folder.map(Path::to_path_buf),
+            folders: UserFolderEnv::current(false, None),
             ran: RanCommands::default(),
             in_grid: ShownInGrid::default(),
             subscriptions: Vec::new(),

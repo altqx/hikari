@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::App;
 use hikari_api::{
-    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, ProjectHost, ProjectState, SettingInfo,
-    SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
+    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost, ProjectState,
+    SettingInfo, SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write};
 use hikari_plugin_protocol::registry::{Source, load_registry};
@@ -92,19 +92,16 @@ impl FileHost for FilesPort<'_, '_> {
                 .flat_map(|projects| projects.0.read(cx).roots())
                 .map(Path::to_path_buf)
                 .collect();
-            let user_folder = cx
-                .try_global::<AppApi>()
-                .and_then(|app_api| app_api.user_folder.as_deref());
-            let env = UserFolderEnv::current(false, None);
+            let app_api = cx.global::<AppApi>();
             let mut own = program_places();
-            own.extend(git_settings(&env));
-            own.push(UserFolder::locate(&env).cache().to_path_buf());
+            own.extend(git_settings(&app_api.folders));
+            own.push(UserFolder::locate(&app_api.folders).cache().to_path_buf());
             let mut places = AppPlaces {
                 own,
                 projects,
                 ..AppPlaces::default()
             };
-            if let Some(folder) = user_folder {
+            if let Some(folder) = &app_api.user_folder {
                 add_user_places(folder, &mut places);
             }
             places
@@ -147,6 +144,7 @@ fn add_user_places(folder: &Path, places: &mut AppPlaces) {
         .map(|plugin| PathBuf::from(plugin.path));
     places.own.extend(plugins_in_development);
     places.own.push(folder.to_path_buf());
+    places.graph_library = Some(folder.join(NODE_GRAPH_FOLDER));
     places.plugin_data = vec![
         folder.join("plugin-data"),
         folder.join("cache").join("plugins"),

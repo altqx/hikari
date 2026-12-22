@@ -387,6 +387,18 @@ pub(crate) fn write_or_stage(
         .map(FileHost::app_places)
         .unwrap_or_default();
     let guarded = guarded_path(Path::new(path), &places);
+    if guarded
+        .as_ref()
+        .is_some_and(|place| place.trusts_lua || !caller.reviewed)
+    {
+        return Err(err_with(
+            errors::REFUSED,
+            format!(
+                "\"{name}\" is where HikariSub keeps settings or code; only the user can change it."
+            ),
+            json!({ "path": name, "reason": "user_only" }),
+        ));
+    }
     if caller.reviewed {
         let Some(review) = host.review.as_deref_mut() else {
             return Err(err(errors::READ_ONLY, "AI writes require a review host."));
@@ -399,20 +411,11 @@ pub(crate) fn write_or_stage(
             caller_id: &caller.id,
             caller_label: &caller.label,
             path,
-            name: guarded.as_deref().unwrap_or(name),
+            name: guarded.as_ref().map_or(name, |place| &place.real),
             before,
             after: bytes,
         });
         return Ok(Written::Staged);
-    }
-    if guarded.is_some() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!(
-                "\"{name}\" is where HikariSub keeps settings or code; only the user can change it."
-            ),
-            json!({ "path": name, "reason": "user_only" }),
-        ));
     }
     if host
         .files

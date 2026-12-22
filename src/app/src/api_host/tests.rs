@@ -6,14 +6,14 @@ use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_seams::{MarkColour, RowMarkKind};
-use hikari_settings::{Defaults, SettingType, WindowId, find_setting};
+use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
     ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
     WorkspaceHandle,
 };
 use serde_json::json;
 
-use super::{install_api_host, with_api_host};
+use super::{AppApi, install_api_host, with_api_host};
 
 const SAMPLE_ASS: &[u8] = concat!(
     "[Script Info]\n",
@@ -231,17 +231,33 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
     });
     fs::write(dir.join("user/plugins.json"), registry.to_string()).unwrap();
     let _host = cx.update(|cx| install_api_host(Some(&dir.join("user")), cx));
+    let home = dir.join("home").to_string_lossy().into_owned();
+    let set_folders = |config: Option<String>, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            cx.global_mut::<AppApi>().folders = UserFolderEnv {
+                home: Some(home.clone()),
+                xdg_config_home: config,
+                ..UserFolderEnv::default()
+            };
+        });
+    };
+    set_folders(None, cx);
     let plugin = Caller {
         id: "plugin:org.example.writer".to_owned(),
         ..Caller::default()
     };
-    let mut write = |path: &str| {
+    let ai = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let write_as = |caller: &Caller, path: &str, cx: &mut TestAppContext| {
         cx.update(|cx| {
             with_api_host(cx, |api, host| {
-                let folder = api.grant_folder(&plugin.id, &dir.to_string_lossy(), true);
+                let folder = api.grant_folder(&caller.id, &dir.to_string_lossy(), true);
                 api.call(
                     host,
-                    &plugin,
+                    caller,
                     "files.write",
                     &json!({ "folder": folder, "path": path, "data": "changed" }),
                 )
@@ -274,19 +290,32 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         "episode/.git/hooks/post-commit",
         "episode/.git",
         "bare/config",
+        "home/.gitconfig",
+        "home/.config/git/config",
     ];
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
         symlink(&settings, dir.join("notes.txt")).unwrap();
         symlink(dir.join(".hikari"), dir.join("notes")).unwrap();
-        guarded.extend(["notes.txt", "notes/project.toml"]);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::write(dir.join("dotfiles"), "kept").unwrap();
+        symlink(dir.join("dotfiles"), dir.join("home/.gitconfig")).unwrap();
+        guarded.extend(["notes.txt", "notes/project.toml", "dotfiles"]);
     }
     for path in guarded {
-        let error = write(path).expect_err(path);
+        let error = write_as(&plugin, path, cx).expect_err(path);
         assert_eq!(error.code, errors::REFUSED, "{path}");
         assert_eq!(error.data["reason"], "user_only", "{path}");
     }
+    for path in ["user/node-effects/glow.json", "episode/glow.lua-asks"] {
+        let error = write_as(&ai, path, cx).expect_err(path);
+        assert_eq!(error.data["reason"], "user_only", "{path}");
+    }
+    let error = write_as(&ai, ".hikari/project.toml", cx).expect_err("no review yet");
+    assert_eq!(error.code, errors::READ_ONLY);
+    set_folders(Some(dir.join("config").to_string_lossy().into_owned()), cx);
+    write_as(&plugin, "config/git/config", cx).expect_err("the Git settings moved");
     assert!(!dir.join(".git").exists());
     for path in [
         ".hikari/dictionary.txt",
@@ -295,7 +324,7 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         "user/cache/plugins/org.example.writer/frames.json",
         "linked.txt",
     ] {
-        write(path).expect(path);
+        write_as(&plugin, path, cx).expect(path);
     }
     assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
     let _ = fs::remove_dir_all(&dir);

@@ -20,6 +20,8 @@ pub struct AppPlaces {
     pub own: Vec<PathBuf>,
     /// Folders inside `own` that plugins may write.
     pub plugin_data: Vec<PathBuf>,
+    /// The user's own graphs, whose Lua runs without asking.
+    pub graph_library: Option<PathBuf>,
     /// The roots of the open Projects.
     pub projects: Vec<PathBuf>,
 }
@@ -43,9 +45,15 @@ fn in_git_folder(real: &Path) -> bool {
         })
 }
 
-/// The real path of `target` when the app reads settings or runs code from it: in its own folders,
+pub(crate) struct GuardedPath {
+    pub(crate) real: String,
+    /// A file here can make Lua run without asking, so not even a reviewed write reaches it.
+    pub(crate) trusts_lua: bool,
+}
+
+/// `target` when the app reads settings or runs code from it: in its own folders,
 /// in a Project open or above the file, in a Git folder, or a record of approved Lua.
-pub(crate) fn guarded_path(target: &Path, places: &AppPlaces) -> Option<String> {
+pub(crate) fn guarded_path(target: &Path, places: &AppPlaces) -> Option<GuardedPath> {
     let real = resolved(target);
     let folded = without_case(&real);
     let within = |place: &Path| folded.starts_with(without_case(&resolved(place)));
@@ -59,7 +67,10 @@ pub(crate) fn guarded_path(target: &Path, places: &AppPlaces) -> Option<String> 
             .chain(real.ancestors().skip(1))
             .any(|root| PROJECT_PLACES.iter().any(|place| within(&root.join(place))))
     };
-    let approves_lua = folded.to_string_lossy().ends_with(LUA_APPROVAL_ENDING);
-    (in_app || approves_lua || in_git_folder(&real) || in_project())
-        .then(|| real.to_string_lossy().into_owned())
+    let trusts_lua = folded.to_string_lossy().ends_with(LUA_APPROVAL_ENDING)
+        || places.graph_library.iter().any(|folder| within(folder));
+    (in_app || trusts_lua || in_git_folder(&real) || in_project()).then(|| GuardedPath {
+        real: real.to_string_lossy().into_owned(),
+        trusts_lua,
+    })
 }

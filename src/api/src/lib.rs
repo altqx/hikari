@@ -44,6 +44,7 @@ pub use folder_skills::{
 };
 pub use formats::{all_formats, built_in_formats, document_from_import};
 pub use guarded_places::AppPlaces;
+pub use hikari_node_effects::NODE_GRAPH_FOLDER;
 pub use hikari_tools::problems::{
     Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity, Problems,
 };
