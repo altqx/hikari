@@ -57,6 +57,7 @@ pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
 pub mod quick_input;
+pub mod save_request;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -65,8 +66,10 @@ pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
+pub mod timing_keys;
 pub mod unapplied_work;
 pub mod video_overlay;
+mod video_preview;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -76,7 +79,8 @@ pub mod window_spelling;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabText, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -199,8 +203,8 @@ pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
-    DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
-    OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
+    OcclusionId, OcclusionRegion, OverlayOcclusion, OverlayOcclusionEvent, covers_web_views,
+    cuts_into_web_views,
 };
 pub use overlays::{
     ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
@@ -257,6 +261,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -272,7 +277,7 @@ pub use settings_page::{
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
     note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_of,
+    shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -291,6 +296,7 @@ pub use text_menu::{
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
+pub use timing_keys::{TimingKeys, run_timing_key};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
@@ -301,14 +307,16 @@ pub use video_overlay::{
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
     VideoToolChromeFactory, VisualTool,
 };
+pub use video_preview::{
+    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
+};
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
     WheelSource, wheel_scroll_pixels,
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
-    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
+    icon_tool_button, inline_bar, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
@@ -321,7 +329,8 @@ pub use window_grammar::{
     ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
-    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+    WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
+    window_spell_checker,
 };
 
 use gpui::AppContext as _;
@@ -379,6 +388,7 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<controls::ControlKeysBound>() {
         controls::bind_control_keys(cx);
         hikari_dock::set_tab_focus_marker(controls::mark_focused_as_tab, cx);
+        hikari_dock::set_dock_tooltip(controls::HkTooltip::hk_tooltip, cx);
         cx.set_global(controls::ControlKeysBound);
         popup_kit::install_prompt_builder(cx);
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
