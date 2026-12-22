@@ -154,7 +154,7 @@ fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
     .collect()
 }
 
-fn text(ftl: &str, cx: &App) -> String {
+pub(super) fn text(ftl: &str, cx: &App) -> String {
     cx.try_global::<Panels>()
         .map(|p| p.i18n.read(cx).get(ftl).into_owned())
         .unwrap_or_default()

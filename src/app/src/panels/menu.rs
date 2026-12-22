@@ -18,6 +18,12 @@ fn panel_menu_items(name: &str, cx: &mut App) -> Vec<MenuItem> {
     items
 }
 
+fn row(command: &'static str, label_ftl: &str, icon: &'static str, cx: &App) -> MenuItem {
+    MenuItem::literal(command, super::view_menu::text(label_ftl, cx))
+        .icon(icon)
+        .into()
+}
+
 fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
     let Some(dock) = dock(cx) else {
         return Vec::new();
@@ -42,58 +48,69 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
         "workspace-move-panel-0ae16530",
     )];
     if holdable && !on_left {
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_TO_LEFT_SIDE_BAR,
             "workspace-move-to-the-left-side",
+            "side-bar-left",
+            cx,
         ));
     }
     if holdable && !on_right {
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_TO_RIGHT_SIDE_BAR,
             "workspace-move-to-the-right-side",
+            "side-bar-right",
+            cx,
         ));
     }
     if side.is_some() {
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_OUT_OF_SIDE_BAR,
             "workspace-move-out-of-the-side",
+            "side-bar-off",
+            cx,
         ));
     }
     if side_count > 1 {
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_SIDE_BAR_LEFT,
             "workspace-move-left-in-the-side",
+            "tab-move-left",
+            cx,
         ));
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_SIDE_BAR_RIGHT,
             "workspace-move-right-in-the-side",
+            "tab-move-right",
+            cx,
         ));
     }
     if tab_count > 1 {
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_TAB_LEFT,
             "workspace-move-tab-left",
+            "tab-move-left",
+            cx,
         ));
-        items.push(MenuItem::command(
+        items.push(row(
             PANEL_MENU_TAB_RIGHT,
             "workspace-move-tab-right",
+            "tab-move-right",
+            cx,
         ));
     }
-    items.push(MenuItem::command(
-        PANEL_MENU_FLOAT,
-        if floating {
-            "workspace-dock"
-        } else {
-            "workspace-float"
-        },
-    ));
+    items.push(if floating {
+        row(PANEL_MENU_FLOAT, "workspace-dock", "panel-dock", cx)
+    } else {
+        row(PANEL_MENU_FLOAT, "workspace-float", "panel-float", cx)
+    });
     items.push(MenuItem::Separator);
     items.push(super::view_menu::lock_layout_row(
         "workspace-lock-layout",
         cx,
     ));
     items.push(MenuItem::Separator);
-    items.push(MenuItem::command(PANEL_MENU_CLOSE, "workspace-close"));
+    items.push(row(PANEL_MENU_CLOSE, "workspace-close", "tab-close", cx));
     items
 }
 
@@ -106,19 +123,10 @@ pub(super) fn open_panel_menu(
     cx: &mut App,
 ) {
     let items = if window_menu {
-        let text = |id: &str| {
-            cx.try_global::<Panels>()
-                .map(|p| p.i18n.read(cx).get(id).into_owned())
-                .unwrap_or_default()
-        };
         vec![
-            MenuItem::literal(FLOATING_WINDOW_DOCK, text("workspace-dock"))
-                .icon("panel-dock")
-                .into(),
+            row(FLOATING_WINDOW_DOCK, "workspace-dock", "panel-dock", cx),
             MenuItem::Separator,
-            MenuItem::literal(FLOATING_WINDOW_CLOSE, text("workspace-close"))
-                .icon("tab-close")
-                .into(),
+            row(FLOATING_WINDOW_CLOSE, "workspace-close", "tab-close", cx),
         ]
     } else {
         panel_menu_items(name, cx)
