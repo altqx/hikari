@@ -568,11 +568,7 @@ pub(crate) fn is_locked(cx: &App) -> bool {
 }
 
 pub(crate) fn current_preset(cx: &App) -> Option<String> {
-    let panels = cx.try_global::<Panels>()?;
-    panels
-        .before_node_effects
-        .is_none()
-        .then(|| panels.preset.clone())
+    cx.try_global::<Panels>().map(|p| p.preset.clone())
 }
 
 pub(crate) fn in_node_effects(cx: &App) -> bool {
