@@ -881,19 +881,15 @@ pub(crate) fn dialog_host_of(window: WindowId, cx: &gpui::App) -> Option<Entity<
 }
 
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
-/// `DialogWindow`. `window` must render a [`DialogHost`], which measures the dialog before
-/// its window opens; `None` when it doesn't.
+/// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
+/// measures the dialog before its window opens. `None` when there is no host.
 pub fn open_dialog_window<V: DialogContent>(
     window: &mut Window,
     cx: &mut gpui::App,
     view: Entity<V>,
     spec: DialogWindowSpec,
 ) -> Option<DialogWindowHandle> {
-    let host = cx
-        .try_global::<DialogHosts>()?
-        .0
-        .get(&window.window_handle().window_id())?
-        .upgrade()?;
+    let host = dialog_host_of(window.window_handle().window_id(), cx)?;
     let parts = view.clone();
     let footer: FooterParts = Rc::new(move |window, cx| {
         parts.update(cx, |view, cx| {
