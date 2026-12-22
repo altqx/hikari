@@ -163,7 +163,7 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertEqual(data["sdk"], "org.gnome.Sdk")
         self.assertEqual(data["command"], "hikarisub")
         args = set(data["finish-args"])
-        for expected in ("--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
+        for expected in ("--share=network", "--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
             self.assertIn(expected, args)
         bus_access = {arg for arg in args if "-name=" in arg or "-bus" in arg}
         self.assertEqual(
