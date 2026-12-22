@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -26,19 +26,32 @@ pub(super) struct StartedStep {
     pub count: usize,
 }
 
+const PREPARING: u8 = 0;
+const STOPPED: u8 = 1;
+const WRITING: u8 = 2;
+
 #[derive(Default)]
 pub(super) struct RunSignals {
     stop: AtomicBool,
+    phase: AtomicU8,
     started: Mutex<Option<StartedStep>>,
 }
 
 impl RunSignals {
-    pub fn stop(&self) {
+    /// Whether the run ends here; false once it writes its file.
+    pub fn stop(&self) -> bool {
         self.stop.store(true, Ordering::Release);
+        self.leave_preparing(STOPPED)
     }
 
-    fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
+    pub fn stopped(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == STOPPED
+    }
+
+    fn leave_preparing(&self, next: u8) -> bool {
+        self.phase
+            .compare_exchange(PREPARING, next, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     pub fn started(&self) -> Option<StartedStep> {
@@ -146,7 +159,7 @@ impl ExportJob {
         if self.destination.exists() && self.consent.replace.as_ref() != Some(&self.destination) {
             return ExportOutcome::AskReplace;
         }
-        if signals.stopped() {
+        if !signals.leave_preparing(WRITING) {
             return ExportOutcome::Stopped;
         }
         if let Err(error) = write_export(&self.destination, &bytes) {

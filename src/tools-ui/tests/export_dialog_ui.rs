@@ -444,18 +444,21 @@ fn an_export_goes_on_without_its_window_and_a_stopped_one_writes_nothing(cx: &mu
         .expect("the export's report");
     cx.run_until_parked();
 
-    let stopped = dir.join("stopped.srt");
+    let [stopped, next] = ["stopped.srt", "next.srt"].map(|name| dir.join(name));
     let window = open(cx);
     window
         .update(cx, |d, _, cx| {
             assert!(!d.reported());
             d.choose("srt", stopped.to_string_lossy(), cx);
             d.run_export(cx);
-            d.stop_export();
+            d.stop_export(cx);
+            assert!(!d.exporting() && d.run_enabled());
+            d.choose("srt", next.to_string_lossy(), cx);
+            d.run_export(cx);
         })
-        .expect("stop an export");
+        .expect("stop an export and start another");
     cx.run_until_parked();
-    assert!(!stopped.exists());
-    let still_running = window.update(cx, |d, _, _| d.exporting()).expect("window");
-    assert!(!still_running);
+    assert!(!stopped.exists() && next.exists());
+    let destination = window.update(cx, |d, _, _| d.destination().to_owned());
+    assert_eq!(destination.expect("window"), next.to_string_lossy());
 }

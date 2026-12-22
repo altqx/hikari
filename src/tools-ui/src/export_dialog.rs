@@ -1719,10 +1719,20 @@ impl ExportDialogView {
         self.export_with(ExportConsent::default(), cx);
     }
 
-    /// Stops the running export before it writes anything.
-    pub fn stop_export(&self) {
-        if let Some(running) = &self.running {
-            running.signals.stop();
+    /// Ends the running export at once, unless it already writes its file.
+    pub fn stop_export(&mut self, cx: &mut Context<Self>) {
+        let ends = (self.running.as_ref()).is_some_and(|running| running.signals.stop());
+        if ends {
+            self.end_run(cx);
+            self.stopped = true;
+            cx.notify();
+        }
+    }
+
+    fn end_run(&mut self, cx: &mut Context<Self>) {
+        self.running = None;
+        if is_dialog_open(DIALOG_ID, cx) {
+            cx.default_global::<RunsOn>().0 = None;
         }
     }
 
@@ -1824,21 +1834,21 @@ impl ExportDialogView {
         });
         let this = cx.entity();
         cx.default_global::<RunsOn>().0 = Some(this.clone());
+        let run_signals = Arc::clone(&signals);
         let ran = cx
             .background_executor()
-            .spawn(async move { (job.run(&signals), job) });
+            .spawn(async move { (job.run(&run_signals), job) });
         cx.spawn(async move |_, cx| {
             let (outcome, job) = ran.await;
-            this.update(cx, |this, cx| this.finish(job, outcome, cx));
+            if !signals.stopped() {
+                this.update(cx, |this, cx| this.finish(job, outcome, cx));
+            }
         })
         .detach();
     }
 
     fn finish(&mut self, job: ExportJob, outcome: ExportOutcome, cx: &mut Context<Self>) {
-        self.running = None;
-        if is_dialog_open(DIALOG_ID, cx) {
-            cx.default_global::<RunsOn>().0 = None;
-        }
+        self.end_run(cx);
         self.destination = job.destination.to_string_lossy().into_owned();
         match outcome {
             ExportOutcome::StepsFailed(steps) => self.show_failed_step(&steps, cx),
@@ -2811,7 +2821,7 @@ impl ExportDialogView {
                     .child(
                         Button::new("exportStop", t("export-stop", cx))
                             .flat()
-                            .on_click(cx.listener(|this, _, _, _| this.stop_export())),
+                            .on_click(cx.listener(|this, _, _, cx| this.stop_export(cx))),
                     ),
             )
             .child(
