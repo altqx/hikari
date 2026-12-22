@@ -109,6 +109,7 @@ hikari-package-info = { path = "src/package-info" }
 hikari-updates = { path = "src/updates" }
 hikari-panel-grid = { path = "src/panel-grid" }
 hikari-panel-video = { path = "src/panel-video" }
+hikari-panel-reference = { path = "src/panel-reference" }
 hikari-panel-workspace = { path = "src/panel-workspace" }
 hikari-pcre2 = { path = "src/pcre2" }
 hikari-peak-pyramid = { path = "src/peak-pyramid" }
