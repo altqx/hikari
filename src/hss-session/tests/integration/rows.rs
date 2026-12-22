@@ -4,8 +4,8 @@ use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
 use hikari_hss::{GeneratedAssLine, HssId, TemplateClass};
 use hikari_hss_session::{
-    GeneratedLines, Generator, GridRowKind, HssRowKind, KaraokePart, LockReason, RowFacts, RowRef,
-    infer_ass_rows,
+    GeneratedLines, Generator, GridRowKind, HssBinding, HssRowKind, KaraokePart, LockReason,
+    RowFacts, RowRef, infer_ass_rows,
 };
 use hikari_subtitle::DocumentTime;
 use std::collections::HashMap;
@@ -78,7 +78,8 @@ fn summary(rows: &[RowFacts]) -> Vec<(HssRowKind, Option<LockReason>, Option<&st
 #[test]
 fn row_kinds_cover_every_hss_and_inferred_ass_row() {
     let includes = MemoryIncludes(HashMap::from([("songs/op.hss", OP)]));
-    let (doc, binding) = open(EPISODE, &includes);
+    let doc = open(EPISODE, &includes);
+    let binding = HssBinding::of(&doc).unwrap();
     let karaoke = HssId::parse("r6m2q4za").unwrap();
     let output: GeneratedLines =
         [(karaoke, vec![generated(5_000_000), generated(6_000_000)])].into();

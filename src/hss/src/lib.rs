@@ -5,6 +5,7 @@ mod diagnostics;
 mod id;
 mod import;
 mod includes;
+mod merge;
 mod model;
 mod parser;
 mod time;
@@ -25,6 +26,10 @@ pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
     MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, resolve_includes,
 };
+pub use merge::{
+    BlockKey, HssChangeKind, HssConflict, HssDiff, HssDiffRow, HssFieldChange, HssMerge,
+    HssMergeRefusal, HssResolutionError, Resolution, diff_hss, merge_hss, stage_row,
+};
 pub use model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_ENGINE, CURRENT_VERSION, ChapterBlock,
     Collisions, EditionBlock, EffectBlock, EffectKind, ExtraItem, GraphBlock, GroupBlock,
@@ -39,4 +44,4 @@ pub use time::{
     TimeParseError, canonical_ass_colour, extract_episode_from_filename, format_hss_number,
     format_hss_time, is_valid_ass_colour, parse_hss_number, parse_hss_time,
 };
-pub use writer::{encode_block, encode_hss};
+pub use writer::{encode_block, encode_hss, encode_with_blocks};

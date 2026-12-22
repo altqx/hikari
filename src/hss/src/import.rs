@@ -11,7 +11,9 @@ use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
 };
 use hikari_ass::{KARA_FROM_KEY, load_ass};
-use hikari_subtitle::{GroupMarker, LineFields, Record, SectionKind, StyleRecord, TextEncoding};
+use hikari_subtitle::{
+    Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord, TextEncoding,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -863,11 +865,13 @@ fn line_from_ass(
                 }
             }
             _ => {
-                ass_data.push(AssExtraDataEntry {
-                    line_id: id.clone(),
-                    key: key_str,
-                    encoded_value: val_str,
-                });
+                ass_data.push(AssExtraDataEntry::encode(
+                    id.clone(),
+                    &Extradata {
+                        key: k.to_vec(),
+                        value: val.to_vec(),
+                    },
+                ));
             }
         }
     }

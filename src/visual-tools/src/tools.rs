@@ -803,6 +803,7 @@ impl Gesture {
             extradata: parts.extradata.clone(),
             next_line_id: parts.next_line_id,
             frame_rate: parts.frame_rate,
+            native: parts.native.clone(),
         })
     }
 
