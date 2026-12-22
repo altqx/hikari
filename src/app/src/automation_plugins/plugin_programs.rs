@@ -167,13 +167,12 @@ struct Tracked {
     started: BTreeSet<String>,
 }
 
-pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
+pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: &mut App) {
     let Some(user_folder) = user_folder else {
         return;
     };
     log_missing_sandbox(cx);
     let programs_root = user_folder.join("plugin-programs");
-    let transport = Arc::new(UreqTransport::new());
     let installed = Arc::new(PluginProgramDownloads::new(
         programs_root.clone(),
         transport.clone(),

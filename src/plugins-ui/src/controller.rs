@@ -1,5 +1,4 @@
 use hikari_plugin_protocol::manifest::{DEFAULT_PANEL_ICON, TrustTier};
-use hikari_plugin_runtime::marketplace::Listing;
 
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState, RetiredBuiltInPlugin};
 
@@ -13,7 +12,6 @@ pub enum PluginsTab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SelectedPluginTarget {
     Installed(String),
-    Marketplace(String),
     RetiredBuiltIn(String),
 }
 
@@ -31,19 +29,6 @@ pub struct InstalledRow {
     pub revoked: bool,
     pub has_update: bool,
     pub has_error: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MarketplaceRow {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub summary: String,
-    pub author: String,
-    pub category: String,
-    pub official: bool,
-    pub installed_version: Option<String>,
-    pub min_hikari_blocked: Option<String>,
 }
 
 /// View model for the Plugins details pane (#1657: link-only `"Settings…"` to Settings › Plugins › <name>).
@@ -80,11 +65,7 @@ pub struct PluginDetailsViewModel {
 pub struct PluginsPanelController {
     pub tab: PluginsTab,
     pub filter_query: String,
-    pub category_filter: Option<String>,
     pub selected: Option<SelectedPluginTarget>,
-    pub marketplace_listings: Vec<Listing>,
-    pub marketplace_loading: bool,
-    pub marketplace_error: Option<String>,
 }
 
 impl PluginsPanelController {
@@ -98,10 +79,6 @@ impl PluginsPanelController {
 
     pub fn set_filter(&mut self, query: impl Into<String>) {
         self.filter_query = query.into();
-    }
-
-    pub fn set_category(&mut self, category: Option<String>) {
-        self.category_filter = category;
     }
 
     pub fn select(&mut self, target: Option<SelectedPluginTarget>) {
@@ -165,53 +142,6 @@ impl PluginsPanelController {
             .collect()
     }
 
-    pub fn marketplace_rows(
-        &self,
-        state: &PluginRuntimeState,
-        app_version: &str,
-    ) -> Vec<MarketplaceRow> {
-        let q = self.filter_query.trim().to_ascii_lowercase();
-        let cat = self.category_filter.as_deref();
-        let mut out = Vec::new();
-        for listing in &self.marketplace_listings {
-            if let Some(c) = cat
-                && !listing.categories.iter().any(|ec| ec == c)
-            {
-                continue;
-            }
-            let latest = listing.versions.first();
-            let name = latest
-                .map(|v| v.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| listing.id.clone());
-            let summary = latest.map(|v| v.summary.clone()).unwrap_or_default();
-            if !q.is_empty()
-                && !name.to_ascii_lowercase().contains(&q)
-                && !listing.id.to_ascii_lowercase().contains(&q)
-                && !summary.to_ascii_lowercase().contains(&q)
-            {
-                continue;
-            }
-            let version = latest.map(|v| v.version.clone()).unwrap_or_default();
-            let min_hikari_blocked = latest
-                .and_then(|v| v.needs_newer_hikari(app_version))
-                .map(|req| req.to_string());
-            let installed_version = state.plugins.get(&listing.id).map(|p| p.version.clone());
-            out.push(MarketplaceRow {
-                id: listing.id.clone(),
-                name,
-                version,
-                summary,
-                author: listing.author_name.clone(),
-                category: listing.categories.first().cloned().unwrap_or_default(),
-                official: listing.author == "hikarisub",
-                installed_version,
-                min_hikari_blocked,
-            });
-        }
-        out
-    }
-
     pub fn details(&self, state: &PluginRuntimeState) -> Option<PluginDetailsViewModel> {
         match self.selected.as_ref()? {
             SelectedPluginTarget::Installed(id) => {
@@ -243,43 +173,6 @@ impl PluginsPanelController {
                     update_needs_review: false,
                     rollback_version: None,
                     revoked_reason: None,
-                    last_error: None,
-                    runs_code: false,
-                })
-            }
-            SelectedPluginTarget::Marketplace(id) => {
-                let listing = self.marketplace_listings.iter().find(|e| &e.id == id)?;
-                let latest = listing.versions.first();
-                let name = latest
-                    .map(|v| v.name.clone())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| listing.id.clone());
-                let version = latest.map(|v| v.version.clone()).unwrap_or_default();
-                let summary = latest.map(|v| v.summary.clone()).unwrap_or_default();
-                let installed = state.plugins.get(id);
-                Some(PluginDetailsViewModel {
-                    id: listing.id.clone(),
-                    name,
-                    version,
-                    author: listing.author_name.clone(),
-                    summary,
-                    icon_role: DEFAULT_PANEL_ICON.to_owned(),
-                    enabled: installed.is_some_and(|p| p.enabled),
-                    full_trust: latest.is_some_and(|v| v.unrestricted),
-                    official: listing.author == "hikarisub",
-                    is_dev: false,
-                    built_in_since: None,
-                    has_settings_link: installed.is_some(),
-                    settings_target_section: format!("plugins.{}", listing.id),
-                    permissions_count: 0,
-                    commands_count: 0,
-                    panels_count: 0,
-                    remembered_folders: 0,
-                    marked_lines: 0,
-                    update_version: None,
-                    update_needs_review: false,
-                    rollback_version: None,
-                    revoked_reason: listing.revoked.as_ref().map(|r| r.reason.clone()),
                     last_error: None,
                     runs_code: false,
                 })

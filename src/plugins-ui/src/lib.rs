@@ -6,6 +6,9 @@ pub mod events;
 pub mod installing;
 pub mod manager;
 mod manifest_text;
+pub mod market;
+pub mod market_client;
+mod market_view;
 pub mod marketplace;
 pub mod panel;
 pub mod processes;
@@ -20,8 +23,7 @@ use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
 
 pub use controller::{
-    InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
-    SelectedPluginTarget,
+    InstalledRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use installing::{
@@ -29,6 +31,7 @@ pub use installing::{
     install_reviewed, pick_plugin_package, plugin_installer,
 };
 pub use manifest_text::{package_read_text, refusal_text};
+pub use market::{MarketplaceHandle, follow_install_link, install_marketplace};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };

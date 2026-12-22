@@ -1,25 +1,18 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
-use hikari_minisign::PublicKey;
-use hikari_plugin_protocol::manifest::{compare_versions, permission_increase};
-use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
+use hikari_i18n::I18n;
+use hikari_plugin_protocol::manifest::{
+    Manifest, TrustTier, compare_versions, permission_increase, read_permissions,
+};
+use hikari_plugin_protocol::registry::{InstalledPlugin, Registry, Source};
 use hikari_plugin_runtime::installer::{InstallReview, Installer};
 use hikari_plugin_runtime::marketplace::{
-    ListedVersion, Listing, MarketIndex, MarketTexts, OfficialAuthor, in_language, install_link_id,
-    listed_package_problem, load_highest_serial, read_index, read_index_texts, revocation,
-    save_highest_serial,
+    ListedScreenshot, ListedVersion, Listing, MarketIndex, MarketTexts, OfficialAuthor,
+    in_language, revocation,
 };
-use hikari_plugin_runtime::media::{icon_problem, screenshot_problem};
-use hikari_plugin_runtime::package::PackageFile;
 
-const MAX_INDEX_FETCH_BYTES: usize = 32 * 1024 * 1024;
-const MAX_MEDIA_FETCH_BYTES: usize = 4 * 1024 * 1024;
-
-pub trait MarketplaceTransport: Send + Sync {
-    fn get(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String>;
-}
+use crate::manifest_text::permission_lines;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateAction {
@@ -33,39 +26,54 @@ pub enum UpdateAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LinkOutcome {
-    NoMarketplace,
-    Unreachable(String),
-    NotFound(String),
-    AlreadyNewest(String),
-    Downloaded { id: String, version: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RevokedOffer {
     pub plugin_id: String,
     pub reason: String,
     pub last_good_version: Option<String>,
 }
 
-/// Checks whether `target` shares scheme, host, and port with `base` (case-insensitive scheme/host).
-pub fn same_origin_url(base: &str, target: &str) -> bool {
-    let Some((b_scheme, b_rest)) = base.split_once("://") else {
-        return false;
-    };
-    let Some((t_scheme, t_rest)) = target.split_once("://") else {
-        return false;
-    };
-    if b_scheme.is_empty() || !b_scheme.eq_ignore_ascii_case(t_scheme) {
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarketAction {
+    Install,
+    Update,
+    Installed,
+    /// It needs a newer HikariSub.
+    Incompatible,
+    /// It has no package for this system.
+    Unavailable,
+}
+
+/// A plugin as the Marketplace view shows it: its newest version that runs here, or its newest one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownListing {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub description: String,
+    pub author_name: String,
+    pub official: bool,
+    pub version: String,
+    pub unrestricted: bool,
+    pub categories: Vec<String>,
+    pub permissions: Vec<String>,
+    pub license: String,
+    pub repo: String,
+    pub published: String,
+    pub changelog: String,
+    pub needs: Option<String>,
+    pub icon: String,
+    pub screenshots: Vec<ListedScreenshot>,
+    pub action: MarketAction,
+}
+
+impl ShownListing {
+    pub fn matches(&self, search: &str, category: Option<&str>) -> bool {
+        let words = search.trim().to_lowercase();
+        category.is_none_or(|category| self.categories.iter().any(|c| c == category))
+            && [&self.name, &self.summary, &self.author_name]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&words))
     }
-    let Some((b_host, b_port)) = crate::coordination::parse_url_authority(b_rest) else {
-        return false;
-    };
-    let Some((t_host, t_port)) = crate::coordination::parse_url_authority(t_rest) else {
-        return false;
-    };
-    b_host.eq_ignore_ascii_case(t_host) && b_port == t_port
 }
 
 /// Returns whether a listing earns the Official badge (both `"hikarisub"` handle and pinned official key).
@@ -81,56 +89,137 @@ fn signed_by(installed: &InstalledPlugin, listing: &Listing) -> bool {
         .is_some_and(|key| key == listing.public_key)
 }
 
-/// Stateful marketplace client coordinating index verification, localized texts, same-origin media,
-/// automatic and batch updates, rollbacks, revocations, and `hikari://install/...` links.
+/// What the marketplace's index means for the installed plugins.
 pub struct MarketplaceController {
-    base_url: Option<String>,
-    marketplace_key: PublicKey,
-    serial_file: Option<PathBuf>,
-    highest_serial: i64,
     api_version: i64,
     app_version: String,
-    locale: String,
     check_updates: bool,
     auto_update: bool,
     index: Option<MarketIndex>,
-    texts: Option<(i64, MarketTexts)>,
-    texts_attempted_for_serial: BTreeSet<(i64, String)>,
+    texts: MarketTexts,
     busy_plugins: BTreeSet<String>,
-    pending_link: Option<String>,
-    last_error: Option<String>,
 }
 
 impl MarketplaceController {
-    pub fn new(
-        base_url: Option<String>,
-        marketplace_key: PublicKey,
-        serial_file: Option<PathBuf>,
-        api_version: i64,
-        app_version: impl Into<String>,
-    ) -> Self {
-        let highest_serial = serial_file.as_deref().map(load_highest_serial).unwrap_or(0);
+    pub fn new(api_version: i64, app_version: impl Into<String>) -> Self {
         Self {
-            base_url,
-            marketplace_key,
-            serial_file,
-            highest_serial,
             api_version,
             app_version: app_version.into(),
-            locale: "en".to_owned(),
             check_updates: false,
             auto_update: false,
             index: None,
-            texts: None,
-            texts_attempted_for_serial: BTreeSet::new(),
+            texts: MarketTexts::default(),
             busy_plugins: BTreeSet::new(),
-            pending_link: None,
-            last_error: None,
         }
     }
 
-    pub fn set_locale(&mut self, locale: impl Into<String>) {
-        self.locale = locale.into();
+    /// Replaces the index. The texts stay only with an index of the same serial.
+    pub fn set_index(&mut self, index: MarketIndex) {
+        if self.index.as_ref().map(|i| i.serial) != Some(index.serial) {
+            self.texts = MarketTexts::default();
+        }
+        self.index = Some(index);
+    }
+
+    pub fn set_texts(&mut self, serial: i64, texts: MarketTexts) {
+        if self.index.as_ref().map(|i| i.serial) == Some(serial) {
+            self.texts = texts;
+        }
+    }
+
+    /// The listing `id` and its newest version that runs here.
+    pub fn runnable(&self, id: &str) -> Option<(&Listing, &ListedVersion)> {
+        let listing = self.index.as_ref()?.find(id)?;
+        let version = listing.newest_for_app(self.api_version, &self.app_version)?;
+        Some((listing, version))
+    }
+
+    fn action(
+        &self,
+        newest: &ListedVersion,
+        runnable: Option<&ListedVersion>,
+        installed: Option<&InstalledPlugin>,
+    ) -> MarketAction {
+        let Some(runnable) = runnable else {
+            let supported = newest.api <= self.api_version
+                && newest.needs_newer_hikari(&self.app_version).is_none();
+            return if supported && !newest.for_this_computer {
+                MarketAction::Unavailable
+            } else {
+                MarketAction::Incompatible
+            };
+        };
+        match installed {
+            None => MarketAction::Install,
+            Some(installed)
+                if compare_versions(&runnable.version, &installed.version) == Ordering::Greater =>
+            {
+                MarketAction::Update
+            }
+            Some(_) => MarketAction::Installed,
+        }
+    }
+
+    /// The listings by name. Revoked plugins and versions are left out.
+    pub fn shown_listings(
+        &self,
+        installed: &Registry,
+        locale: &str,
+        i18n: &I18n,
+    ) -> Vec<ShownListing> {
+        let Some(index) = &self.index else {
+            return Vec::new();
+        };
+        let mut shown: Vec<ShownListing> = index
+            .plugins
+            .iter()
+            .filter(|listing| listing.revoked.is_none())
+            .filter_map(|listing| {
+                let runnable = listing.newest_for_app(self.api_version, &self.app_version);
+                let newest = listing.versions.iter().find(|v| v.revoked.is_none())?;
+                let copy = installed
+                    .get(&listing.id)
+                    .filter(|copy| copy.source != Source::Dev);
+                let version = runnable.unwrap_or(newest).clone();
+                let version = in_language(version, &listing.id, &self.texts, locale);
+                let manifest = Manifest {
+                    tier: if version.unrestricted {
+                        TrustTier::Unrestricted
+                    } else {
+                        TrustTier::Restricted
+                    },
+                    permissions: read_permissions(&version.permissions),
+                    ..Manifest::default()
+                };
+                Some(ShownListing {
+                    id: listing.id.clone(),
+                    action: self.action(newest, runnable, copy),
+                    author_name: listing.author_name.clone(),
+                    official: is_official_listing(listing),
+                    categories: listing.categories.clone(),
+                    repo: listing.repo.clone(),
+                    permissions: permission_lines(&manifest, None, i18n)
+                        .into_iter()
+                        .map(|line| line.text)
+                        .collect(),
+                    needs: version
+                        .required_hikari_version(&index.api_versions)
+                        .map(|needed| needed.to_string()),
+                    published: version.published.chars().take(10).collect(),
+                    name: version.name,
+                    summary: version.summary,
+                    description: version.description,
+                    version: version.version,
+                    unrestricted: version.unrestricted,
+                    license: version.license,
+                    changelog: version.changelog,
+                    icon: version.icon,
+                    screenshots: version.screenshots,
+                })
+            })
+            .collect();
+        shown.sort_by_cached_key(|listing| listing.name.to_lowercase());
+        shown
     }
 
     pub fn set_update_switches(&mut self, check_updates: bool, auto_update: bool) {
@@ -150,174 +239,9 @@ impl MarketplaceController {
         self.index.as_ref()
     }
 
-    pub fn highest_serial(&self) -> i64 {
-        self.highest_serial
-    }
-
-    pub fn last_error(&self) -> Option<&str> {
-        self.last_error.as_deref()
-    }
-
     /// Skips the update that waits for approval, until a newer one is listed.
     pub fn keep_current_version(installer: &Installer, plugin_id: &str) -> Result<(), String> {
         installer.edit(plugin_id, |p| p.skip = std::mem::take(&mut p.held))
-    }
-
-    /// Startup check: makes zero network requests when `check_updates` is off.
-    pub fn startup_check(&mut self, transport: &dyn MarketplaceTransport) -> Result<bool, String> {
-        if !self.check_updates {
-            return Ok(false);
-        }
-        self.refresh(transport)?;
-        Ok(true)
-    }
-
-    /// Fetches and verifies `index.json` + `index.json.minisig`, preserving the highest serial seen.
-    pub fn refresh(
-        &mut self,
-        transport: &dyn MarketplaceTransport,
-    ) -> Result<&MarketIndex, String> {
-        let Some(base) = self.base_url.clone() else {
-            let msg = "no marketplace configured".to_owned();
-            self.last_error = Some(msg.clone());
-            return Err(msg);
-        };
-        let index_url = format!("{}/index.json", base.trim_end_matches('/'));
-        let sig_url = format!("{index_url}.minisig");
-        let index_bytes = transport
-            .get(&index_url, MAX_INDEX_FETCH_BYTES)
-            .inspect_err(|e| self.last_error = Some(e.clone()))?;
-        let sig_bytes = transport
-            .get(&sig_url, 64 * 1024)
-            .inspect_err(|e| self.last_error = Some(e.clone()))?;
-        let sig_str = std::str::from_utf8(&sig_bytes).map_err(|_| "invalid signature encoding")?;
-        let parsed = read_index(
-            &index_bytes,
-            sig_str,
-            &[self.marketplace_key],
-            self.highest_serial,
-        )
-        .map_err(|r| {
-            let msg = format!("{:?}: {}", r.kind, r.detail);
-            self.last_error = Some(msg.clone());
-            msg
-        })?;
-        if parsed.serial > self.highest_serial {
-            self.highest_serial = parsed.serial;
-            if let Some(ref f) = self.serial_file {
-                let _ = save_highest_serial(f, self.highest_serial);
-            }
-        }
-        self.last_error = None;
-        Ok(self.index.insert(parsed))
-    }
-
-    /// Loads localized marketplace texts once per `(serial, locale)`, keeping English on mismatch.
-    pub fn load_locale_texts(&mut self, transport: &dyn MarketplaceTransport) -> bool {
-        let Some(base) = self.base_url.clone() else {
-            return false;
-        };
-        let Some(serial) = self.index.as_ref().map(|i| i.serial) else {
-            return false;
-        };
-        let lang = self.locale.clone();
-        if lang == "en" || lang.is_empty() {
-            return false;
-        }
-        if !self
-            .texts_attempted_for_serial
-            .insert((serial, lang.clone()))
-        {
-            return false;
-        }
-        let url = format!("{}/index-i18n.json", base.trim_end_matches('/'));
-        let sig_url = format!("{url}.minisig");
-        let Ok(bytes) = transport.get(&url, MAX_INDEX_FETCH_BYTES) else {
-            return false;
-        };
-        let Ok(sig_bytes) = transport.get(&sig_url, 64 * 1024) else {
-            return false;
-        };
-        let Ok(sig_str) = std::str::from_utf8(&sig_bytes) else {
-            return false;
-        };
-        let Some(texts) = read_index_texts(&bytes, sig_str, &[self.marketplace_key], serial) else {
-            return false;
-        };
-        self.texts = Some((serial, texts));
-        true
-    }
-
-    pub fn localized_listing(&self, id: &str) -> Option<Listing> {
-        let idx = self.index.as_ref()?;
-        let mut listing = idx.find(id)?.clone();
-        if let Some((texts_serial, texts)) = &self.texts
-            && *texts_serial == idx.serial
-        {
-            listing.versions = listing
-                .versions
-                .into_iter()
-                .map(|v| in_language(v, &listing.id, texts, &self.locale))
-                .collect();
-        }
-        Some(listing)
-    }
-
-    /// Fetches a same-origin icon or screenshot and validates it against the package media rules.
-    pub fn fetch_media(
-        &self,
-        transport: &dyn MarketplaceTransport,
-        url: &str,
-        is_screenshot: bool,
-    ) -> Result<Vec<u8>, String> {
-        let Some(ref base) = self.base_url else {
-            return Err("no marketplace configured".to_owned());
-        };
-        if !same_origin_url(base, url) {
-            return Err("off-origin media is never requested".to_owned());
-        }
-        let data = transport.get(url, MAX_MEDIA_FETCH_BYTES)?;
-        let file_name = url.rsplit('/').next().unwrap_or("media.png").to_owned();
-        let pf = PackageFile {
-            path: file_name,
-            data: data.clone(),
-        };
-        let problem = if is_screenshot {
-            screenshot_problem(&pf)
-        } else {
-            icon_problem(&pf)
-        };
-        if let Some(p) = problem {
-            return Err(p);
-        }
-        Ok(data)
-    }
-
-    /// Downloads a listed package strictly from the marketplace origin, cutting oversized responses
-    /// and verifying SHA-256 + size before returning the bytes.
-    pub fn download_listed_package(
-        &self,
-        transport: &dyn MarketplaceTransport,
-        listing: &Listing,
-    ) -> Result<(String, Vec<u8>), String> {
-        let Some(ref base) = self.base_url else {
-            return Err("no marketplace configured".to_owned());
-        };
-        let Some(ver) = listing.newest_for_app(self.api_version, &self.app_version) else {
-            return Err("no compatible version listed".to_owned());
-        };
-        if !same_origin_url(base, &ver.url) {
-            return Err("download URL is outside the marketplace origin".to_owned());
-        }
-        let limit = usize::try_from(ver.size.max(0)).unwrap_or(0);
-        let bytes = transport.get(&ver.url, limit)?;
-        if bytes.len() > limit {
-            return Err("download exceeded listed size".to_owned());
-        }
-        if let Some(problem) = listed_package_problem(ver, &bytes) {
-            return Err(problem);
-        }
-        Ok((ver.version.clone(), bytes))
     }
 
     /// Offers moving a sideloaded file install onto the marketplace only when signing keys match.
@@ -334,8 +258,7 @@ impl MarketplaceController {
         id: &str,
         installed: &InstalledPlugin,
     ) -> Option<(&'a Listing, &'a ListedVersion)> {
-        let listing = self.index.as_ref()?.find(id)?;
-        let newest = listing.newest_for_app(self.api_version, &self.app_version)?;
+        let (listing, newest) = self.runnable(id)?;
         (installed.source == Source::Marketplace
             && installed.revoked.is_none()
             && signed_by(installed, listing)
@@ -458,66 +381,16 @@ impl MarketplaceController {
         }
         Ok(results)
     }
-
-    pub fn queue_install_link(&mut self, link: impl Into<String>) {
-        self.pending_link = Some(link.into());
-    }
-
-    pub fn process_pending_link(
-        &mut self,
-        transport: &dyn MarketplaceTransport,
-        installed: &BTreeMap<String, InstalledPlugin>,
-    ) -> Option<LinkOutcome> {
-        let link = self.pending_link.take()?;
-        Some(self.open_install_link(&link, transport, installed))
-    }
-
-    pub fn open_install_link(
-        &mut self,
-        link: &str,
-        transport: &dyn MarketplaceTransport,
-        installed: &BTreeMap<String, InstalledPlugin>,
-    ) -> LinkOutcome {
-        if self.base_url.is_none() {
-            return LinkOutcome::NoMarketplace;
-        }
-        let Some(plugin_id) = install_link_id(link) else {
-            return LinkOutcome::NotFound(link.to_owned());
-        };
-        if let Err(err) = self.refresh(transport) {
-            return LinkOutcome::Unreachable(err);
-        }
-        let Some(listing) = self
-            .index
-            .as_ref()
-            .and_then(|i| i.find(&plugin_id))
-            .cloned()
-        else {
-            return LinkOutcome::NotFound(plugin_id);
-        };
-        let Some(newest) = listing.newest_for_app(self.api_version, &self.app_version) else {
-            return LinkOutcome::NotFound(plugin_id);
-        };
-        if let Some(existing) = installed.get(&plugin_id)
-            && compare_versions(&existing.version, &newest.version) != Ordering::Less
-        {
-            return LinkOutcome::AlreadyNewest(existing.version.clone());
-        }
-        match self.download_listed_package(transport, &listing) {
-            Ok((version, _)) => LinkOutcome::Downloaded {
-                id: plugin_id,
-                version,
-            },
-            Err(err) => LinkOutcome::Unreachable(err),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_minisign::PublicKey;
     use hikari_plugin_runtime::installer::PluginFolders;
     use hikari_plugin_runtime::marketplace::Revocation;
+    use hikari_plugin_runtime::package::PackageFile;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering as Atomic};
 
     const ID: &str = "org.example.hello";
@@ -553,7 +426,7 @@ mod tests {
             let mut f = Self {
                 root,
                 installer,
-                market: MarketplaceController::new(None, KEY, None, 1, "0.1.0"),
+                market: MarketplaceController::new(1, "0.1.0"),
             };
             f.market.set_update_switches(true, true);
             f.list(&["1.0.0"]);
@@ -713,5 +586,36 @@ mod tests {
         f.listing().versions[1].revoked = None;
         f.market.apply_revocations(&f.installer).unwrap();
         assert_eq!(f.installed().revoked, None);
+    }
+
+    #[test]
+    fn a_listing_offers_only_what_runs_here() {
+        let mut f = Fixture::new();
+        let shown = |f: &Fixture| {
+            let installed = f.installer.registry().unwrap();
+            let mut shown = f.market.shown_listings(&installed, "en", &I18n::bundled());
+            shown.pop().map(|listing| (listing.action, listing.version))
+        };
+        let offers = |action, version: &str| Some((action, version.to_owned()));
+        assert_eq!(shown(&f), offers(MarketAction::Installed, "1.0.0"));
+
+        f.list(&["2.0.0", "1.1.0", "1.0.0"]);
+        f.listing().versions[0].api = 2;
+        assert_eq!(shown(&f), offers(MarketAction::Update, "1.1.0"));
+
+        f.installer.uninstall(ID, true).unwrap();
+        assert_eq!(shown(&f), offers(MarketAction::Install, "1.1.0"));
+
+        f.list(&["2.0.0"]);
+        f.listing().versions[0].for_this_computer = false;
+        assert_eq!(shown(&f), offers(MarketAction::Unavailable, "2.0.0"));
+        f.listing().versions[0].api = 2;
+        assert_eq!(shown(&f), offers(MarketAction::Incompatible, "2.0.0"));
+
+        f.listing().revoked = Some(Revocation {
+            reason: String::new(),
+            date: String::new(),
+        });
+        assert_eq!(shown(&f), None);
     }
 }

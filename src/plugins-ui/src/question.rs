@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use hikari_i18n::I18n;
 use hikari_plugin_protocol::manifest::{Manifest, permission_increase};
 use hikari_plugin_protocol::registry::Source;
@@ -29,6 +31,16 @@ fn bullets(heading: String, items: &[String]) -> String {
     out
 }
 
+/// Where a reviewed plugin comes from.
+pub(crate) enum Origin {
+    File,
+    Folder(PathBuf),
+    Marketplace {
+        signed_by: String,
+        changelog: String,
+    },
+}
+
 /// What the user is asked before a reviewed package or folder is installed.
 pub(crate) struct InstallQuestion<'a> {
     pub review: &'a InstallReview,
@@ -36,7 +48,7 @@ pub(crate) struct InstallQuestion<'a> {
     pub manifest: &'a Manifest,
     /// The manifest the user said yes to before.
     pub current: Option<&'a Manifest>,
-    pub folder: &'a str,
+    pub origin: &'a Origin,
 }
 
 impl InstallQuestion<'_> {
@@ -73,9 +85,25 @@ impl InstallQuestion<'_> {
         }
     }
 
+    fn shows_full_trust_warning(&self) -> bool {
+        matches!(self.origin, Origin::Marketplace { .. }) && self.manifest.tier.is_full_trust()
+    }
+
     fn trust(&self, i18n: &I18n) -> String {
-        if self.is_dev() {
-            return say(i18n, "plugins-a-dev-plugin-runs-from", &[self.folder]);
+        match self.origin {
+            Origin::Folder(folder) => {
+                let folder = folder.display().to_string();
+                return say(i18n, "plugins-a-dev-plugin-runs-from", &[&folder]);
+            }
+            Origin::Marketplace { signed_by, .. } => {
+                let checked = say(i18n, "plugins-signed-by-and-checked-against", &[signed_by]);
+                if !self.shows_full_trust_warning() {
+                    return checked;
+                }
+                let warning = say(i18n, "plugins-install-it-only-if-trusted", &[signed_by]);
+                return format!("{warning}\n\n{checked}");
+            }
+            Origin::File => {}
         }
         let key = |key: Option<hikari_minisign::PublicKey>| key.map(|k| k.id_text());
         let signer = key(self.review.signer);
@@ -139,7 +167,15 @@ impl InstallQuestion<'_> {
     pub fn message(&self, i18n: &I18n) -> MessageBoxSpec {
         let retrust = self.review.needs_retrust;
         let data_only = self.manifest.data_only() && self.manifest.programs.is_empty();
+        let warn = retrust || self.shows_full_trust_warning();
         let mut detail = vec![self.trust(i18n), self.asks(data_only, i18n)];
+        if let Origin::Marketplace { changelog, .. } = self.origin
+            && !changelog.is_empty()
+        {
+            let version = &self.manifest.version;
+            let heading = say(i18n, "plugins-changes-in", &[version]);
+            detail.push(format!("{heading}\n{changelog}"));
+        }
         if !data_only {
             detail.push(say(i18n, "plugins-every-plugin-can-read-and", &[]));
         }
@@ -147,10 +183,12 @@ impl InstallQuestion<'_> {
         let title = say(i18n, self.title(), &[]);
         let accept = if retrust {
             say(i18n, "plugins-trust-and-install", &[])
+        } else if self.shows_full_trust_warning() {
+            say(i18n, "plugins-install-with-full-trust", &[])
         } else {
             title.clone()
         };
-        let role = if retrust {
+        let role = if warn {
             MessageChoiceRole::Destructive
         } else {
             MessageChoiceRole::Accept
@@ -159,14 +197,14 @@ impl InstallQuestion<'_> {
             title,
             text: self.text(i18n),
             detail: Some(detail.join("\n\n")),
-            severity: if retrust || self.manifest.tier.is_full_trust() {
+            severity: if warn || self.manifest.tier.is_full_trust() {
                 NoticeSeverity::Warning
             } else {
                 NoticeSeverity::Question
             },
             choices: vec![
-                MessageChoice::new(INSTALL, accept, role, !retrust),
-                cancel(retrust, i18n),
+                MessageChoice::new(INSTALL, accept, role, !warn),
+                cancel(warn, i18n),
             ],
             ..Default::default()
         }
@@ -283,7 +321,7 @@ mod tests {
             review: &review(next, signers),
             manifest: next,
             current: Some(current),
-            folder: "",
+            origin: &Origin::File,
         }
         .message(&I18n::bundled())
     }

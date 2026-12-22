@@ -11,10 +11,11 @@ use gpui::{App, BorrowAppContext as _, Global};
 use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::WebViewPanelSpec;
+use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugins_ui::{
     DeclarativePanelState, PluginContentChecks, PluginRuntimeGlobal, PluginWidgetPanelRegistration,
-    PluginsUnsandboxed, ProjectPluginSettingsGlobal, QuestionAnswer, on_plugins_changed,
-    register_plugins_wiring,
+    PluginsUnsandboxed, ProjectPluginSettingsGlobal, QuestionAnswer, install_marketplace,
+    on_plugins_changed, register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
 use hikari_shell::{
@@ -70,7 +71,9 @@ pub(crate) fn install(
     cx.set_global(ProjectPluginSettingsGlobal(Arc::new(
         project_plugin_settings::AppProjectPluginSettings,
     )));
-    plugin_programs::install(user_folder.map(Path::to_path_buf), cx);
+    let transport = Arc::new(UreqTransport::new());
+    install_marketplace(transport.clone(), cx);
+    plugin_programs::install(user_folder.map(Path::to_path_buf), transport, cx);
 }
 
 #[derive(Default, PartialEq)]

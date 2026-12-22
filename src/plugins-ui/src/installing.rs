@@ -6,11 +6,13 @@ use std::rc::Rc;
 use std::sync::{Arc, PoisonError};
 
 use gpui::{App, Global, SharedString};
+use hikari_i18n::I18n;
 use hikari_minisign::MAX_SIGNATURE_BYTES;
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_protocol::registry::Source;
 use hikari_plugin_protocol::text::{catalog_in_files, localize};
 use hikari_plugin_runtime::installer::{InstallReview, Installer};
+use hikari_plugin_runtime::marketplace::{ListedVersion, Listing};
 use hikari_plugin_runtime::package::{
     ContentFileChecks, MAX_PLATFORM_PACKAGE_BYTES, Package, PackageFile, PackageProblem,
     PackageProblemKind, unpack_package,
@@ -23,9 +25,11 @@ use hikari_shell::{
 
 use crate::manager::PluginManagerController;
 use crate::manifest_text::{package_problem_text, refusal_text, say, unreadable_file_text};
+use crate::market_client::DownloadProblem;
 use crate::processes::sync_processes;
 use crate::question::{
-    INSTALL, InstallQuestion, UNINSTALL, UNINSTALL_KEEP_DATA, uninstall_question, unload_question,
+    INSTALL, InstallQuestion, Origin, UNINSTALL, UNINSTALL_KEEP_DATA, uninstall_question,
+    unload_question,
 };
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::plugin_secrets;
@@ -88,13 +92,13 @@ fn read_package(path: &Path) -> Result<PackageOnDisk, ReadProblem> {
     })
 }
 
-fn locale(cx: &App) -> String {
+pub(crate) fn locale(cx: &App) -> String {
     cx.try_global::<I18nHandle>()
         .map(|i18n| i18n.0.read(cx).locale().to_owned())
         .unwrap_or_default()
 }
 
-fn text<R>(cx: &App, read: impl FnOnce(&hikari_i18n::I18n) -> R) -> Option<R> {
+pub(crate) fn text<R>(cx: &App, read: impl FnOnce(&I18n) -> R) -> Option<R> {
     let i18n = cx.try_global::<I18nHandle>()?;
     Some(read(i18n.0.read(cx).runtime()))
 }
@@ -130,7 +134,7 @@ fn tell(title: &str, message: String, cx: &mut App) {
     ask(spec, Box::new(|_, _| {}), cx);
 }
 
-fn tell_not_installed(message: Option<String>, cx: &mut App) {
+pub(crate) fn tell_not_installed(message: Option<String>, cx: &mut App) {
     tell(
         "plugins-plugin-not-installed",
         message.unwrap_or_default(),
@@ -256,7 +260,48 @@ fn review_package(
         });
         return tell_not_installed(why, cx);
     }
-    ask_install(review, None, cx);
+    ask_install(review, Origin::File, cx);
+}
+
+fn download_problem_text(problem: &DownloadProblem, i18n: &I18n) -> String {
+    match problem {
+        DownloadProblem::OtherOrigin => say(i18n, "plugins-the-marketplace-lists-a-download", &[]),
+        DownloadProblem::Failed(why) => say(i18n, "plugins-couldn-t-download-the-plugin", &[why]),
+        DownloadProblem::NotAsListed(why) => say(i18n, "plugins-the-download-isn-t-the", &[why]),
+        DownloadProblem::Package(problem) => package_problem_text(problem, i18n),
+    }
+}
+
+/// Reviews a package downloaded from the marketplace and asks before installing it.
+pub(crate) fn review_listed_package(
+    files: Result<Vec<PackageFile>, DownloadProblem>,
+    listing: &Listing,
+    listed: &ListedVersion,
+    cx: &mut App,
+) {
+    let Some(installer) = installer(cx) else {
+        return tell_not_installed(Some(no_user_folder(cx)), cx);
+    };
+    let files = match files {
+        Ok(files) => files,
+        Err(problem) => {
+            let why = text(cx, |i18n| download_problem_text(&problem, i18n));
+            return tell_not_installed(why, cx);
+        }
+    };
+    match installer.review_listed(files, listing, listed, false) {
+        Ok(review) => {
+            let origin = Origin::Marketplace {
+                signed_by: listing.author_name.clone(),
+                changelog: listed.changelog.clone(),
+            };
+            ask_install(review, origin, cx);
+        }
+        Err(refusal) => {
+            let why = text(cx, |i18n| refusal_text(&refusal, i18n));
+            tell_not_installed(why, cx);
+        }
+    }
 }
 
 /// Reviews the plugin in `folder` and asks before loading it as a dev plugin.
@@ -265,7 +310,7 @@ pub fn install_dev_folder(folder: &Path, cx: &mut App) {
         return tell_not_installed(Some(no_user_folder(cx)), cx);
     };
     match installer.review_dev(folder) {
-        Ok(review) => ask_install(review, Some(folder.to_path_buf()), cx),
+        Ok(review) => ask_install(review, Origin::Folder(folder.to_path_buf()), cx),
         Err(refusal) => {
             let why = text(cx, |i18n| refusal_text(&refusal, i18n));
             tell_not_installed(why, cx);
@@ -290,7 +335,7 @@ fn localized(package: &Package, locale: &str) -> Manifest {
     manifest
 }
 
-fn ask_install(review: InstallReview, folder: Option<PathBuf>, cx: &mut App) {
+fn ask_install(review: InstallReview, origin: Origin, cx: &mut App) {
     let Some(installer) = installer(cx) else {
         return tell_not_installed(Some(no_user_folder(cx)), cx);
     };
@@ -306,30 +351,29 @@ fn ask_install(review: InstallReview, folder: Option<PathBuf>, cx: &mut App) {
         review: &review,
         manifest: &localized(&review.package, installer.locale()),
         current: current.as_ref(),
-        folder: &folder
-            .as_deref()
-            .map(|folder| folder.display().to_string())
-            .unwrap_or_default(),
+        origin: &origin,
     };
     let Some(spec) = text(cx, |i18n| question.message(i18n)) else {
         return;
     };
     let answered = move |answer: &str, cx: &mut App| {
         if answer == INSTALL {
-            install(&review, folder.as_deref(), cx);
+            install(&review, &origin, cx);
         }
     };
     ask(spec, Box::new(answered), cx);
 }
 
-fn install(review: &InstallReview, folder: Option<&Path>, cx: &mut App) {
+fn install(review: &InstallReview, origin: &Origin, cx: &mut App) {
     let id = review.package.manifest.id.as_str();
-    let done = change_files(id, cx, |installer| match folder {
-        Some(folder) => installer.install_dev(review, folder),
-        None => installer.install(review, review.needs_retrust),
+    let done = change_files(id, cx, |installer| match origin {
+        Origin::Folder(folder) => installer.install_dev(review, folder),
+        Origin::File | Origin::Marketplace { .. } => {
+            installer.install(review, review.needs_retrust)
+        }
     });
     match done {
-        Ok(()) => cx.set_global(PluginsPanelRequest(Some(id.to_owned()))),
+        Ok(()) => cx.set_global(PluginsPanelRequest::Choose(id.to_owned())),
         Err(why) => tell_not_installed(Some(why), cx),
     }
 }

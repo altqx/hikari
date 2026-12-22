@@ -9,8 +9,8 @@ use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
 use crate::archive::{UnpackClaims, UnpackLimits, UnpackProblem, unpack_tar_gz};
 use crate::net::{
-    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, TIMEOUT_MS,
-    resolve_redirect_url,
+    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, resolve_redirect_url,
+    transfer_timeout_ms,
 };
 use crate::package::this_platform;
 use crate::zip::zip_entries;
@@ -200,7 +200,7 @@ impl PluginProgramDownloads {
             body: Vec::new(),
             encoding: BodyEncoding::Base64,
             max_response_bytes: expected_size,
-            timeout_ms: TIMEOUT_MS,
+            timeout_ms: transfer_timeout_ms(expected_size),
         };
         let resp = self.download(req, prog_id)?;
         if resp.status != 200 {

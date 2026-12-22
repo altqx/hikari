@@ -44,9 +44,21 @@ pub type QuestionAnswer = Box<dyn FnOnce(&str, &mut App)>;
 /// Asks a question over the active main window.
 pub type AskQuestion = Arc<dyn Fn(MessageBoxSpec, QuestionAnswer, &mut App) + Send + Sync>;
 
-/// The installed plugin the Plugins panel shows next, asked for from elsewhere.
-#[derive(Clone, Default)]
-pub struct PluginsPanelRequest(pub Option<String>);
+/// What the Plugins panel shows next, asked for from elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PluginsPanelRequest {
+    #[default]
+    None,
+    Installed(String),
+    /// Chooses a plugin in the Installed view, but doesn't leave the Marketplace view.
+    Choose(String),
+    /// The Marketplace view. An unknown `category` shows them all.
+    Market {
+        search: String,
+        category: String,
+        listing: Option<String>,
+    },
+}
 
 impl Global for PluginsPanelRequest {}
 
@@ -124,6 +136,7 @@ pub fn clear_plugin_marks(plugin: &str, document: DocumentId, cx: &mut App) {
 
 #[derive(Clone)]
 struct PluginsUiHooks {
+    show_panel: ShowPanel,
     ask: AskQuestion,
 }
 
@@ -132,6 +145,12 @@ impl gpui::Global for PluginsUiHooks {}
 pub(crate) fn ask(spec: MessageBoxSpec, answer: QuestionAnswer, cx: &mut App) {
     if let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() {
         (hooks.ask)(spec, answer, cx);
+    }
+}
+
+pub(crate) fn show_plugins_panel(cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() {
+        (hooks.show_panel)(PANEL_PLUGINS, cx);
     }
 }
 
@@ -511,7 +530,7 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
 
 /// Installs the plugin commands, loads installed plugins and wires `GLOBAL_PLUGINS` to the Plugins panel.
 pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut App) {
-    cx.set_global(PluginsUiHooks { ask });
+    cx.set_global(PluginsUiHooks { show_panel, ask });
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         cx.set_global(StatusItemsTable::default());
         if let Some(sandbox) = rt.sandbox() {
@@ -521,12 +540,18 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
     }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
-            let show = Arc::clone(&show_panel);
-            registry.register_handler(COMMAND_PLUGINS, move |args, _, cx| {
-                if let Some(plugin) = args.get("plugin").and_then(Value::as_str) {
-                    cx.set_global(PluginsPanelRequest(Some(plugin.to_owned())));
+            registry.register_handler(COMMAND_PLUGINS, |args, _, cx| {
+                let given = |name: &str| args.get(name).and_then(Value::as_str);
+                if let Some(plugin) = given("plugin") {
+                    cx.set_global(PluginsPanelRequest::Installed(plugin.to_owned()));
+                } else if given("view") == Some("market") {
+                    cx.set_global(PluginsPanelRequest::Market {
+                        search: given("search").unwrap_or_default().to_owned(),
+                        category: given("category").unwrap_or_default().to_owned(),
+                        listing: None,
+                    });
                 }
-                show(PANEL_PLUGINS, cx);
+                show_plugins_panel(cx);
                 Ok(Value::Null)
             });
             registry.register_handler(COMMAND_INSTALL_DEV, |args, _, cx| {

@@ -11,11 +11,13 @@ use hikari_hotkeys::{
     CustomShortcutKind, HotkeyMap, HotkeyWindow, RegisteredPluginCommand, SavedScriptBinding,
     ScriptCommandEntry, ScriptShortcutRegistry,
 };
+use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
     DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
 };
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::panel_tree_problem;
+use hikari_plugin_runtime::marketplace::OfficialAuthor;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
@@ -578,7 +580,10 @@ impl PluginRuntimeState {
             tier: manifest.tier,
             enabled: installed.enabled,
             is_dev: installed.source == Source::Dev,
-            official: installed.source == Source::Marketplace,
+            official: OfficialAuthor::hikarisub().owns(
+                plugin_id,
+                installed.key.as_deref().and_then(parse_public_key),
+            ),
             revoked_reason: installed.revoked.as_ref().map(|r| r.reason.clone()),
             update_version: None,
             update_needs_review: false,

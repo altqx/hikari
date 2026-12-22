@@ -19,6 +19,8 @@ use crate::controller::{
     PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 use crate::installing::{ask_uninstall, pick_plugin_package};
+use crate::market::{MarketStatus, MarketplaceHandle};
+use crate::market_view::MarketView;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::wiring::{
     COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, PluginsPanelRequest, PluginsUnsandboxed,
@@ -62,6 +64,7 @@ pub struct PluginsPanelView {
     cached_i18n_gen: u64,
     i18n: Option<Entity<I18nEntity>>,
     controller: PluginsPanelController,
+    market: Option<Entity<MarketView>>,
     focus_handle: FocusHandle,
 }
 
@@ -76,6 +79,7 @@ impl PluginsPanelView {
             cached_i18n_gen,
             i18n,
             controller: PluginsPanelController::new(),
+            market: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -96,6 +100,51 @@ impl PluginsPanelView {
         if r.generation() != self.cached_i18n_gen {
             self.title = SharedString::from(r.get("plugins-plugins").into_owned());
             self.cached_i18n_gen = r.generation();
+        }
+    }
+
+    /// The Marketplace view, once the app offers a marketplace.
+    fn market_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<MarketView>> {
+        if self.market.is_none() {
+            let market = cx.try_global::<MarketplaceHandle>()?.0.clone();
+            self.market = Some(cx.new(|cx| MarketView::new(market, window, cx)));
+        }
+        self.market.clone()
+    }
+
+    fn take_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.has_global::<PluginsPanelRequest>() {
+            return;
+        }
+        match std::mem::take(cx.global_mut::<PluginsPanelRequest>()) {
+            PluginsPanelRequest::None => {}
+            PluginsPanelRequest::Installed(plugin) => {
+                self.controller.set_tab(PluginsTab::Installed);
+                self.controller
+                    .select(Some(SelectedPluginTarget::Installed(plugin)));
+            }
+            PluginsPanelRequest::Choose(plugin) => {
+                if self.controller.tab == PluginsTab::Installed {
+                    self.controller
+                        .select(Some(SelectedPluginTarget::Installed(plugin)));
+                }
+            }
+            PluginsPanelRequest::Market {
+                search,
+                category,
+                listing,
+            } => {
+                if let Some(market) = self.market_view(window, cx) {
+                    self.controller.set_tab(PluginsTab::Marketplace);
+                    market.update(cx, |market, cx| {
+                        market.show(search, category, listing, window, cx);
+                    });
+                }
+            }
         }
     }
 
@@ -244,25 +293,23 @@ impl PluginsPanelView {
             }));
         }
 
-        if self.controller.tab == PluginsTab::Installed {
-            if !details.is_dev {
-                let plugin = details.id.clone();
-                let update = button("pluginUpdateFromFile", "plugins-update-from-file");
-                actions = actions.child(update.icon("plugin-update").on_click(move |_, _, cx| {
-                    if let Err(err) = pick_plugin_package(Some(plugin.clone()), cx) {
-                        report_error("plugins-plugin-not-changed", &err.to_string(), cx);
-                    }
-                }));
-            }
+        if !details.is_dev {
             let plugin = details.id.clone();
-            let label = if details.is_dev {
-                "plugins-unload-85f14665"
-            } else {
-                "plugins-uninstall-3361dfee"
-            };
-            let uninstall = button("pluginUninstall", label).danger();
-            actions = actions.child(uninstall.on_click(move |_, _, cx| ask_uninstall(&plugin, cx)));
+            let update = button("pluginUpdateFromFile", "plugins-update-from-file");
+            actions = actions.child(update.icon("plugin-update").on_click(move |_, _, cx| {
+                if let Err(err) = pick_plugin_package(Some(plugin.clone()), cx) {
+                    report_error("plugins-plugin-not-changed", &err.to_string(), cx);
+                }
+            }));
         }
+        let plugin = details.id.clone();
+        let label = if details.is_dev {
+            "plugins-unload-85f14665"
+        } else {
+            "plugins-uninstall-3361dfee"
+        };
+        let uninstall = button("pluginUninstall", label).danger();
+        actions = actions.child(uninstall.on_click(move |_, _, cx| ask_uninstall(&plugin, cx)));
 
         pane.child(actions).into_any_element()
     }
@@ -307,15 +354,7 @@ impl Panel for PluginsPanelView {
 impl Render for PluginsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
-        if let Some(plugin) = cx
-            .try_global::<PluginsPanelRequest>()
-            .and_then(|r| r.0.clone())
-        {
-            cx.set_global(PluginsPanelRequest(None));
-            self.controller.set_tab(PluginsTab::Installed);
-            self.controller
-                .select(Some(SelectedPluginTarget::Installed(plugin)));
-        }
+        self.take_request(window, cx);
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -335,9 +374,11 @@ impl Render for PluginsPanelView {
                 CommandAvailability::Enabled
             )
         });
+        let market = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone());
         let tab_bar = div()
             .id("plugins-panel-tabs")
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(ThemeMetrics::SPACING[1]))
             .pb(px(ThemeMetrics::SPACING[1]))
@@ -380,9 +421,13 @@ impl Render for PluginsPanelView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            this.controller.set_tab(PluginsTab::Marketplace);
-                            cx.notify();
+                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                            if let Some(market) = this.market_view(window, cx) {
+                                this.controller.set_tab(PluginsTab::Marketplace);
+                                window.prevent_default();
+                                market.update(cx, |market, cx| market.open(window, cx));
+                                cx.notify();
+                            }
                         }),
                     )
                     .child(marketplace_tab_label),
@@ -405,7 +450,17 @@ impl Render for PluginsPanelView {
                 )
                 .disabled(!can_install)
                 .on_click(|_, window, cx| run_command(COMMAND_INSTALL_DEV, window, cx)),
-            );
+            )
+            .children(market.map(|market| {
+                let loading = *market.read(cx).status() == MarketStatus::Loading;
+                ToolButton::new(
+                    "pluginCheckUpdates",
+                    "check-updates",
+                    tr(&self.i18n, cx, "plugins-check-for-updates"),
+                )
+                .disabled(loading)
+                .on_click(move |_, _, cx| market.update(cx, |market, cx| market.refresh(cx)))
+            }));
 
         let runtime = cx.try_global::<PluginRuntimeGlobal>().cloned();
         let mut root = div()
@@ -542,56 +597,9 @@ impl Render for PluginsPanelView {
                 }
             }
             PluginsTab::Marketplace => {
-                let rows = rt.with_state(|st| {
-                    self.controller
-                        .marketplace_rows(st, env!("CARGO_PKG_VERSION"))
-                });
-                if self.controller.marketplace_loading {
-                    let loading = tr(&self.i18n, cx, "plugins-loading-the-marketplace");
-                    root = root.child(div().text_xs().text_color(muted).child(loading));
-                } else if rows.is_empty() {
-                    let empty_msg = tr(&self.i18n, cx, "plugins-the-marketplace-lists-no-plugins");
-                    root = root.child(EmptyStateView::new(empty_msg));
-                } else {
-                    let mut list = div()
-                        .id("plugins-marketplace-list")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .gap(px(ThemeMetrics::SPACING[0]));
-                    for (ix, row) in rows.iter().enumerate() {
-                        let target_id = row.id.clone();
-                        let selected = self.controller.selected
-                            == Some(SelectedPluginTarget::Marketplace(row.id.clone()));
-                        let mut item = div()
-                            .id(("plugins-market-row", ix))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                                    this.controller.select(Some(
-                                        SelectedPluginTarget::Marketplace(target_id.clone()),
-                                    ));
-                                    cx.notify();
-                                }),
-                            )
-                            .child(row.name.clone())
-                            .child(div().text_xs().text_color(muted).child(row.version.clone()));
-                        if selected {
-                            item = item.bg(select);
-                        }
-                        list = list.child(item);
-                    }
-                    root = root.child(list);
-                }
+                return root
+                    .children(self.market_view(window, cx))
+                    .into_any_element();
             }
         }
 
