@@ -535,15 +535,19 @@ impl ComboPresets {
         let Some(&ComboTier { tier, hidden }) = self.tiers.get(index) else {
             return row.child(name.clone());
         };
+        let dir = program_direction(cx);
         let heading = self.heading(index).map(|tier| {
             let key = match tier {
                 Tier::Project => "time-shift-this-project",
                 Tier::Mine => "time-shift-yours",
             };
-            div()
-                .absolute()
-                .left(px(10.0))
-                .top(px(6.0))
+            let heading = div().absolute().top(px(6.0));
+            let heading = if dir.is_rtl() {
+                heading.right(px(10.0))
+            } else {
+                heading.left(px(10.0))
+            };
+            heading
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(11.0))
                 .text_color(rgba(c.muted))
@@ -554,6 +558,7 @@ impl ComboPresets {
             .min_w_0()
             .overflow_hidden()
             .text_ellipsis()
+            .text_align_for(dir)
             .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
             .child(name.clone());
         let chip = self.show_tiers.then(|| {
