@@ -22,8 +22,8 @@ use hikari_shell::{
     DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
     I18nHandle, LastDirMemory, LogSeverity, MessageBoxSpec, MessageChoice, MessageChoiceRole,
     MessageHost, Need, NoticeSeverity, OpenFileRequest, OpenFolderRequest, SaveFileRequest,
-    SettingsHandle, WindowDocumentChanged, WorkspaceHandle, command_window, log_notice,
-    open_dialog_window,
+    SettingsHandle, WindowDocumentChanged, WorkspaceHandle, command_window, is_shell_window_open,
+    log_notice, open_dialog_window,
 };
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::json;
@@ -179,18 +179,22 @@ fn start_folder(role: FileDialogRole, shell: WindowId, cx: &App) -> PathBuf {
     )
 }
 
+fn attachments_window_of(shell: WindowId, cx: &mut App) -> Entity<AttachmentsWindow> {
+    let known = cx.default_global::<AttachmentsWindows>().0.get(&shell);
+    known.cloned().unwrap_or_else(|| {
+        let view = cx.new(|cx| AttachmentsWindow::new(shell, cx));
+        let windows = cx.default_global::<AttachmentsWindows>();
+        windows.0.insert(shell, view.clone());
+        view
+    })
+}
+
 /// Opens the Attachments window of `window`'s main window, or brings it to the front.
 pub fn open_attachments_window(window: &mut Window, cx: &mut App) {
     let Some(shell) = command_window(Some(window), cx) else {
         return;
     };
-    let known = cx.default_global::<AttachmentsWindows>().0.get(&shell);
-    let view = known.cloned().unwrap_or_else(|| {
-        let view = cx.new(|cx| AttachmentsWindow::new(shell, cx));
-        let windows = cx.default_global::<AttachmentsWindows>();
-        windows.0.insert(shell, view.clone());
-        view
-    });
+    let view = attachments_window_of(shell, cx);
     view.update(cx, |this, cx| this.follow_shell_document(cx));
     if let Some(open) = view.read(cx).dialog.clone().filter(|d| d.is_open(cx)) {
         open.raise(cx);
@@ -242,6 +246,12 @@ impl AttachmentsWindow {
                     cx.defer(move |cx| dialog.set_title(title, cx));
                 }
                 cx.notify();
+            }),
+            cx.on_window_closed(move |cx, _| {
+                if !is_shell_window_open(shell, cx) {
+                    let windows = cx.default_global::<AttachmentsWindows>();
+                    windows.0.remove(&shell);
+                }
             }),
         ];
         Self {
@@ -907,7 +917,34 @@ impl Render for AttachmentsWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::data_size;
+    use gpui::{Empty, TestAppContext};
+    use hikari_shell::{I18nEntity, WorkspaceEntity, register_shell_window};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_main_window_takes_its_attachments_window_along_when_it_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
+        });
+        let mains = [(); 2].map(|()| cx.add_window(|_, _| Empty));
+        let [closed, kept] = mains.map(|main| {
+            main.update(cx, |_, window, cx| {
+                let shell = register_shell_window(window, cx);
+                attachments_window_of(shell, cx).downgrade()
+            })
+            .expect("open")
+        });
+        mains[0]
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert!(closed.upgrade().is_none());
+        assert!(kept.upgrade().is_some());
+    }
 
     #[test]
     fn sizes_read_like_qt_formatted_data_size() {
