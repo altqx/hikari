@@ -8,7 +8,7 @@ use hikari_automation::{
 use hikari_document::DocumentSession;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, ServiceRegistryGlobal, SharedSessionHandle,
-    lua_trust,
+    commit_pending_edits, lua_trust,
 };
 use serde_json::{Value, json};
 
@@ -110,6 +110,7 @@ fn dispatch_run_macro(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         .ok_or_else(|| {
             CommandError::Execution("automation commands runtime is not installed".to_owned())
         })?;
+    commit_pending_edits(cx);
     let session = active_session(COMMAND_AUTOMATION_RUN_MACRO, cx)?;
     let trust = lua_trust(cx);
     if runs_templater {
@@ -144,6 +145,7 @@ fn dispatch_apply_template(args: &Value, cx: &mut App) -> Result<Value, CommandE
             )
         })?,
     };
+    commit_pending_edits(cx);
     let session = active_session(COMMAND_KARAOKE_APPLY_TEMPLATE, cx)?;
     let trust = lua_trust(cx);
     let summary = session.update(cx, |entity, cx| {
