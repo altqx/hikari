@@ -8,8 +8,8 @@ use hikari_seams::Timecodes;
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow, MediaSessionChanged,
-    MediaSessionHandle, STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionEntity,
-    SourceGeometry, StatusBarInputs, WindowDocumentChanged, WorkspaceHandle, shared_session,
+    STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionEntity, SourceGeometry, StatusBarInputs,
+    WindowDocumentChanged, WorkspaceHandle, media_session_in, panel_in, shared_session,
     source_aspect, status_bar_in, toggle_status_bar_item_visibility,
 };
 use hikari_visual_tools::script_resolution;
@@ -17,13 +17,14 @@ use hikari_visual_tools::script_resolution;
 use super::keep_while_open;
 
 fn status_inputs(
+    window: WindowId,
     session: Option<&Entity<SharedSessionEntity>>,
     video_panel: Option<&Entity<VideoPanelView>>,
     cx: &App,
 ) -> StatusBarInputs {
     let mut input = StatusBarInputs::default();
-    if let Some(media) = cx.try_global::<MediaSessionHandle>() {
-        let timeline = media.0.read(cx).timeline();
+    if let Some(media) = media_session_in(window, cx) {
+        let timeline = media.read(cx).timeline();
         if let Some(video) = timeline.video() {
             input.video = true;
             input.frame_width = video.width;
@@ -92,7 +93,8 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     };
     let input = {
         let feed = feed.borrow();
-        status_inputs(feed.session.as_ref(), feed.video_panel.as_ref(), cx)
+        let (session, panel) = (feed.session.as_ref(), feed.video_panel.as_ref());
+        status_inputs(feed.window, session, panel, cx)
     };
     if feed.borrow().last.as_ref() == Some(&input) {
         return;
@@ -151,10 +153,7 @@ pub(super) fn register_toggle_item(cx: &mut App) {
 }
 
 fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
-    let panel = cx
-        .try_global::<ActiveVideoPanelHandle>()
-        .and_then(|h| h.0.as_ref())
-        .and_then(|weak| weak.upgrade());
+    let panel = panel_in::<VideoPanelView>(feed.borrow().window, cx);
     if panel.as_ref().map(Entity::entity_id)
         == feed.borrow().video_panel.as_ref().map(Entity::entity_id)
     {
@@ -186,7 +185,7 @@ fn subscriptions(window: WindowId, cx: &mut App) -> Vec<Subscription> {
         document_sub: None,
     }));
     let mut subs = Vec::new();
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+    if let Some(media) = media_session_in(window, cx) {
         let feed = feed.clone();
         subs.push(
             cx.subscribe(&media, move |_, event: &MediaSessionChanged, cx| {
