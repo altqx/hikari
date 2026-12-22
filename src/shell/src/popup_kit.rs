@@ -29,6 +29,7 @@ use crate::window_frame::{frame_mode, granted_frame};
 
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
+const MESSAGE_PREFERRED_WIDTH: f32 = 420.0;
 /// Maximum number of simultaneously visible toasts in [`ToastStackHost`].
 pub const MAX_VISIBLE_TOAST_STACK: usize = 3;
 /// Minimum tooltip timeout in milliseconds.
@@ -796,11 +797,10 @@ pub(crate) fn message_body(
                 .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
                 .children(below),
         );
-    // The text asks for 420 px, and fills the box when its buttons make it wider.
     div()
         .mt(px(8.0))
         .w_full()
-        .child(div().w(px(420.0)))
+        .child(div().w(px(MESSAGE_PREFERRED_WIDTH)))
         .child(row)
 }
 
