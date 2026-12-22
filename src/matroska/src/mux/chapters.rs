@@ -1,3 +1,4 @@
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 use serde::{Deserialize, Serialize};
@@ -52,13 +53,12 @@ const MAX_CHAPTER_DEPTH: usize = 64;
 /// Parses a Matroska XML chapter file (as produced by `mkvextract chapters`) into [`ChapterSet`].
 pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
     let mut reader = Reader::from_reader(xml);
-    reader.config_mut().trim_text(true);
 
     let mut editions: Vec<ChapterEdition> = Vec::new();
     let mut cur_edition: Option<ChapterEdition> = None;
     let mut atom_stack: Vec<ChapterAtom> = Vec::new();
     let mut cur_display: Option<ChapterDisplay> = None;
-    let mut cur_tag = String::new();
+    let mut text = String::new();
     let mut buf = Vec::new();
 
     loop {
@@ -103,16 +103,25 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                     }
                     _ => {}
                 }
-                cur_tag = name;
+                text.clear();
             }
-            Ok(Event::Text(t)) => {
-                let text = t
-                    .decode()
-                    .map_err(|e| {
-                        MuxError::new(MuxProblem::InvalidInput, format!("XML text error: {e}"))
-                    })?
-                    .into_owned();
-                match cur_tag.as_str() {
+            Ok(Event::Text(part)) => text.push_str(&part.decode().map_err(bad_text)?),
+            Ok(Event::CData(part)) => text.push_str(&part.decode().map_err(bad_text)?),
+            Ok(Event::GeneralRef(entity)) => {
+                let known = match entity.resolve_char_ref().map_err(bad_text)? {
+                    Some(c) => Some(c.to_string()),
+                    None => {
+                        let name = entity.decode().map_err(bad_text)?;
+                        resolve_predefined_entity(&name).map(str::to_owned)
+                    }
+                };
+                text.push_str(&known.ok_or_else(|| bad_text("unknown entity"))?);
+            }
+            Ok(Event::End(e)) => {
+                let text = std::mem::take(&mut text);
+                let text = text.trim();
+                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                match name.as_str() {
                     "EditionUID" => {
                         if let Some(ed) = cur_edition.as_mut() {
                             ed.uid = text.parse().ok();
@@ -140,14 +149,14 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                     }
                     "ChapterTimeStart" => {
                         if let Some(atom) = atom_stack.last_mut()
-                            && let Some(ns) = parse_timestamp_ns(&text)
+                            && let Some(ns) = parse_timestamp_ns(text)
                         {
                             atom.start_ns = ns;
                         }
                     }
                     "ChapterTimeEnd" => {
                         if let Some(atom) = atom_stack.last_mut() {
-                            atom.end_ns = parse_timestamp_ns(&text);
+                            atom.end_ns = parse_timestamp_ns(text);
                         }
                     }
                     "ChapterFlagHidden" => {
@@ -162,25 +171,19 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                     }
                     "ChapterString" => {
                         if let Some(disp) = cur_display.as_mut() {
-                            disp.title = text;
+                            disp.title = text.to_owned();
                         }
                     }
                     "ChapLanguageIETF" => {
                         if let Some(disp) = cur_display.as_mut() {
-                            disp.language_bcp47 = text;
+                            disp.language_bcp47 = text.to_owned();
                         }
                     }
                     "ChapterLanguage" => {
                         if let Some(disp) = cur_display.as_mut() {
-                            disp.language_legacy = Some(text);
+                            disp.language_legacy = Some(text.to_owned());
                         }
                     }
-                    _ => {}
-                }
-            }
-            Ok(Event::End(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                match name.as_str() {
                     "ChapterDisplay" => {
                         if let (Some(mut disp), Some(atom)) =
                             (cur_display.take(), atom_stack.last_mut())
@@ -210,7 +213,6 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                     }
                     _ => {}
                 }
-                cur_tag.clear();
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -225,6 +227,10 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
     }
 
     Ok(ChapterSet { editions })
+}
+
+fn bad_text(e: impl std::fmt::Display) -> MuxError {
+    MuxError::new(MuxProblem::InvalidInput, format!("XML text error: {e}"))
 }
 
 /// Serializes [`ChapterSet`] to Matroska Chapters XML accepted by `mkvmerge --chapters`.
