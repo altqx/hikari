@@ -4,6 +4,8 @@ use hikari_editor_core::EditorTextRole;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{I18nEntity, TextMenuRow};
 
+use crate::grammar::GrammarFix;
+
 pub const GRID_ALIGN_DISTRIBUTE_ICON_ROLE: &str = "align-distribute";
 pub const PHANTOM_KEEP_START_ICON_ROLE: &str = "phantom-keep-start";
 pub const PHANTOM_KEEP_END_ICON_ROLE: &str = "phantom-keep-end";
@@ -15,6 +17,7 @@ pub struct EditorContextMenuState {
     pub role: EditorTextRole,
     pub spelling_suggestions: Vec<String>,
     pub spelling_word_range_utf16: Option<Range<usize>>,
+    pub grammar: Option<GrammarFix>,
     pub spelling_toggle_visible: bool,
     pub spelling_toggle_label: String,
     pub spelling_toggle_checked: bool,

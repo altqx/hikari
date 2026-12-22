@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,14 +15,15 @@ use hikari_document::{
     remove_attachments,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ControlColours, ScrollBar, rgba};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec,
-    DocumentSessionChanged, DocumentSessionEntity, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LastDirMemory, LogSeverity, MessageBoxSpec,
-    MessageChoice, MessageChoiceRole, MessageHost, Need, NoticeSeverity, OpenFileRequest,
-    OpenFolderRequest, SaveFileRequest, SettingsHandle, WorkspaceHandle, log_notice,
-    open_dialog_window,
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, DocumentSessionChanged,
+    DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
+    I18nHandle, LastDirMemory, LogSeverity, MessageBoxSpec, MessageChoice, MessageChoiceRole,
+    MessageHost, Need, NoticeSeverity, OpenFileRequest, OpenFolderRequest, SaveFileRequest,
+    SettingsHandle, WindowDocumentChanged, WorkspaceHandle, command_window, is_shell_window_open,
+    log_notice, open_dialog_window,
 };
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::json;
@@ -43,12 +45,15 @@ const COLUMN_GAP: f32 = 12.0;
 const PAD_LEFT: f32 = 10.0;
 const PAD_RIGHT: f32 = 14.0;
 
-struct AttachmentsWindowHandle(Entity<AttachmentsWindow>);
+#[derive(Default)]
+struct AttachmentsWindows(HashMap<WindowId, Entity<AttachmentsWindow>>);
 
-impl Global for AttachmentsWindowHandle {}
+impl Global for AttachmentsWindows {}
 
-/// The Attachments window: the fonts and graphics in the active ASS subtitles (`Attachments.qml`).
+/// The Attachments window: the fonts and graphics in the ASS subtitles open in one main window
+/// (`Attachments.qml`).
 pub struct AttachmentsWindow {
+    shell: WindowId,
     model: Option<AttachmentWindowModel>,
     document: Option<DocumentId>,
     revision: u64,
@@ -159,7 +164,7 @@ fn elide_middle(text: &str, width: Pixels, window: &Window, cx: &App) -> SharedS
     shortened(low).into()
 }
 
-fn start_folder(role: FileDialogRole, cx: &App) -> PathBuf {
+fn start_folder(role: FileDialogRole, shell: WindowId, cx: &App) -> PathBuf {
     let memory = cx
         .try_global::<LastDirMemory>()
         .cloned()
@@ -170,18 +175,27 @@ fn start_folder(role: FileDialogRole, cx: &App) -> PathBuf {
         None,
         None,
         settings.and_then(|s| s.file_store()),
-        hikari_settings::WindowId(0),
+        shell,
     )
 }
 
-/// Opens the Attachments window over `window`, or brings it to the front.
+fn attachments_window_of(shell: WindowId, cx: &mut App) -> Entity<AttachmentsWindow> {
+    let known = cx.default_global::<AttachmentsWindows>().0.get(&shell);
+    known.cloned().unwrap_or_else(|| {
+        let view = cx.new(|cx| AttachmentsWindow::new(shell, cx));
+        let windows = cx.default_global::<AttachmentsWindows>();
+        windows.0.insert(shell, view.clone());
+        view
+    })
+}
+
+/// Opens the Attachments window of `window`'s main window, or brings it to the front.
 pub fn open_attachments_window(window: &mut Window, cx: &mut App) {
-    if !cx.has_global::<AttachmentsWindowHandle>() {
-        let view = cx.new(AttachmentsWindow::new);
-        cx.set_global(AttachmentsWindowHandle(view));
-    }
-    let view = cx.global::<AttachmentsWindowHandle>().0.clone();
-    view.update(cx, |this, cx| this.follow_active_document(cx));
+    let Some(shell) = command_window(Some(window), cx) else {
+        return;
+    };
+    let view = attachments_window_of(shell, cx);
+    view.update(cx, |this, cx| this.follow_shell_document(cx));
     if let Some(open) = view.read(cx).dialog.clone().filter(|d| d.is_open(cx)) {
         open.raise(cx);
         return;
@@ -214,13 +228,18 @@ pub(crate) fn register_attachments_command(cx: &mut App) {
 }
 
 impl AttachmentsWindow {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(shell: WindowId, cx: &mut Context<Self>) -> Self {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let subs = vec![
-            cx.subscribe(&workspace, |this, _, _: &ActiveDocumentChanged, cx| {
-                this.follow_active_document(cx);
-            }),
+            cx.subscribe(
+                &workspace,
+                move |this, _, event: &WindowDocumentChanged, cx| {
+                    if event.window == shell {
+                        this.follow_shell_document(cx);
+                    }
+                },
+            ),
             cx.observe(&i18n, |this, _, cx| {
                 if let Some(dialog) = this.dialog.clone() {
                     let title = tr(cx, "attachments-attachments-67eef1e3");
@@ -228,8 +247,15 @@ impl AttachmentsWindow {
                 }
                 cx.notify();
             }),
+            cx.on_window_closed(move |cx, _| {
+                if !is_shell_window_open(shell, cx) {
+                    let windows = cx.default_global::<AttachmentsWindows>();
+                    windows.0.remove(&shell);
+                }
+            }),
         ];
         Self {
+            shell,
             model: None,
             document: None,
             revision: 0,
@@ -247,8 +273,9 @@ impl AttachmentsWindow {
         workspace.session_entity(document)
     }
 
-    fn follow_active_document(&mut self, cx: &mut Context<Self>) {
-        let active = cx.global::<WorkspaceHandle>().0.read(cx).active_document();
+    fn follow_shell_document(&mut self, cx: &mut Context<Self>) {
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let active = workspace.active_in(self.shell);
         let session = active.and_then(|id| Self::session_of(id, cx));
         if active != self.document || session.is_none() {
             self.model = None;
@@ -325,7 +352,7 @@ impl AttachmentsWindow {
                 GRAPHIC_ROLE,
             )
         };
-        let folder = start_folder(role, cx);
+        let folder = start_folder(role, self.shell, cx);
         let request = OpenFileRequest {
             role,
             prompt_ftl: title.into(),
@@ -474,7 +501,7 @@ impl AttachmentsWindow {
             .into_iter()
             .map(|row| (row, model.rows()[row].name.clone()))
             .collect();
-        let folder = start_folder(EXTRACT_ROLE, cx);
+        let folder = start_folder(EXTRACT_ROLE, self.shell, cx);
         let backend = Arc::clone(cx.global::<FileDialogService>().backend());
         let this = cx.entity().downgrade();
         match chosen.as_slice() {
@@ -890,7 +917,34 @@ impl Render for AttachmentsWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::data_size;
+    use gpui::{Empty, TestAppContext};
+    use hikari_shell::{I18nEntity, WorkspaceEntity, register_shell_window};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_main_window_takes_its_attachments_window_along_when_it_closes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
+        });
+        let mains = [(); 2].map(|()| cx.add_window(|_, _| Empty));
+        let [closed, kept] = mains.map(|main| {
+            main.update(cx, |_, window, cx| {
+                let shell = register_shell_window(window, cx);
+                attachments_window_of(shell, cx).downgrade()
+            })
+            .expect("open")
+        });
+        mains[0]
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert!(closed.upgrade().is_none());
+        assert!(kept.upgrade().is_some());
+    }
 
     #[test]
     fn sizes_read_like_qt_formatted_data_size() {

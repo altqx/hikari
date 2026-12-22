@@ -24,7 +24,6 @@ pub fn effective_tab_text_max_chars(raw: i64) -> usize {
 pub struct ShellPreferences {
     pub allow_numpad_hotkeys: bool,
     pub title_bar: String,
-    pub ai_side_bar: String,
     pub fit_panel_to_video: bool,
     pub fill_last_answers: bool,
     pub hidden_questions: BTreeSet<String>,
@@ -39,7 +38,6 @@ impl Default for ShellPreferences {
         Self {
             allow_numpad_hotkeys: false,
             title_bar: String::from("auto"),
-            ai_side_bar: String::from("right"),
             fit_panel_to_video: false,
             fill_last_answers: true,
             hidden_questions: BTreeSet::new(),
@@ -70,10 +68,6 @@ impl ShellPreferences {
         uses_system_title_bar(&self.title_bar, desktop)
     }
 
-    pub fn ai_side_bar_on_left(&self) -> bool {
-        self.ai_side_bar == "left"
-    }
-
     /// Reads the live shell-wide settings from `settings` and bumps `generation` when any field changed.
     pub fn sync_from_settings(&mut self, settings: &SettingsEntity, window: WindowId) -> bool {
         let allow_numpad_hotkeys = settings.boolean(ids::EDITOR_ALLOW_NUMPAD_HOTKEYS, window);
@@ -82,12 +76,6 @@ impl ShellPreferences {
             "system" => String::from("system"),
             "custom" => String::from("custom"),
             _ => String::from("auto"),
-        };
-        let raw_ai_side = settings.text(ids::APPEARANCE_AI_SIDE_BAR, window);
-        let ai_side_bar = if raw_ai_side == "left" {
-            String::from("left")
-        } else {
-            String::from("right")
         };
         let fit_panel_to_video = settings.boolean(ids::VIDEO_FIT_PANEL_TO_VIDEO, window);
         let fill_last_answers = settings.boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, window);
@@ -107,7 +95,6 @@ impl ShellPreferences {
 
         let changed = self.allow_numpad_hotkeys != allow_numpad_hotkeys
             || self.title_bar != title_bar
-            || self.ai_side_bar != ai_side_bar
             || self.fit_panel_to_video != fit_panel_to_video
             || self.fill_last_answers != fill_last_answers
             || self.hidden_questions != hidden_questions
@@ -118,7 +105,6 @@ impl ShellPreferences {
         if changed {
             self.allow_numpad_hotkeys = allow_numpad_hotkeys;
             self.title_bar = title_bar;
-            self.ai_side_bar = ai_side_bar;
             self.fit_panel_to_video = fit_panel_to_video;
             self.fill_last_answers = fill_last_answers;
             self.hidden_questions = hidden_questions;

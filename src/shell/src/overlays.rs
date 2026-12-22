@@ -20,7 +20,7 @@ use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::commands::CommandRegistry;
 use crate::controls::{
     Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
-    control_scope, focus_as_tab, footer_order, popover_surface, push_button_focused, rgba,
+    control_scope, focus_as_tab, footer_order, push_button_focused, rgba, toast_surface,
 };
 use crate::dialog_frame::{
     DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, centred_dialog_rect, find_dialog_geometry,
@@ -2590,8 +2590,9 @@ impl Render for ToastHost {
                 icon_slot = icon_slot.child(icon);
             }
             let dismisser = entity.clone();
-            let card = popover_surface(&colours)
+            let card = toast_surface(&colours)
                 .id(("hikari-toast", id as usize))
+                .child(crate::cuts_into_web_views())
                 .track_focus(&toast.focus)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .role(card_role)
@@ -2671,6 +2672,7 @@ impl Render for ToastHost {
                     .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
+                    .child(crate::cuts_into_web_views())
                     .child(div().flex_1().text_color(rgba(colours.muted)).child(more))
                     .child(
                         Button::new("hikari-toast-more-log", open_log)

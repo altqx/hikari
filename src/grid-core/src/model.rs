@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -8,7 +8,6 @@ use hikari_subtitle::{
     GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine, SubtitleFormat,
 };
 
-use crate::animation::{StyleValues, decode_styles};
 use crate::filtering::{HiddenBlockKind, is_filtered};
 use crate::tags::{GridTagsMode, format_grid_text};
 use crate::timebase::LegacyTimebase;
@@ -280,6 +279,10 @@ pub struct ReviewMark {
     pub before: Option<Line>,
 }
 
+/// Whether the original's formatting is not all placed in a line's translation yet.
+pub type UnplacedRunsFn = Box<dyn Fn(&Line) -> bool + Send + Sync>;
+/// Builds the check for one document, or `None` when its lines get no marks.
+pub type UnplacedRunsRule = fn(&SubtitleDocument) -> Option<UnplacedRunsFn>;
 pub type ChangeStateFn = Box<dyn Fn(&Line) -> u32 + Send + Sync>;
 pub type SpellMarksFn =
     Box<dyn Fn(&str, SubtitleFormat, Option<usize>) -> Vec<(usize, usize)> + Send + Sync>;
@@ -318,6 +321,7 @@ struct Row {
     measures: RefCell<Option<CachedMeasures>>,
     shown_text: RefCell<Option<CachedShownText>>,
     spell_marks: RefCell<Option<CachedSpellMarks>>,
+    unplaced_runs: Cell<Option<bool>>,
 }
 
 impl Row {
@@ -334,6 +338,7 @@ impl Row {
             measures: RefCell::new(None),
             shown_text: RefCell::new(None),
             spell_marks: RefCell::new(None),
+            unplaced_runs: Cell::new(None),
         }
     }
 
@@ -341,6 +346,7 @@ impl Row {
         *self.measures.borrow_mut() = None;
         *self.shown_text.borrow_mut() = None;
         *self.spell_marks.borrow_mut() = None;
+        self.unplaced_runs.set(None);
     }
 }
 
@@ -492,8 +498,8 @@ pub struct LineTableModel {
     translated_lines: usize,
     translatable_lines: usize,
     show_original: bool,
-    run_marks: bool,
-    styles: Vec<StyleValues>,
+    run_marks: Option<UnplacedRunsRule>,
+    unplaced_runs: Option<UnplacedRunsFn>,
     filtered: bool,
     runs: Vec<GeneratedRun>,
     fold_generated: bool,
@@ -549,8 +555,8 @@ impl LineTableModel {
             translated_lines: 0,
             translatable_lines: 0,
             show_original: false,
-            run_marks: false,
-            styles: Vec::new(),
+            run_marks: None,
+            unplaced_runs: None,
             filtered: false,
             runs: Vec::new(),
             fold_generated: false,
@@ -635,6 +641,7 @@ impl LineTableModel {
     pub fn clear_document(&mut self) {
         *self = Self {
             spelling: self.spelling.take(),
+            run_marks: self.run_marks,
             ..Self::new()
         };
     }
@@ -804,12 +811,39 @@ impl LineTableModel {
         (self.translated_lines, self.translatable_lines)
     }
 
-    pub fn set_run_marks(&mut self, on: bool) {
-        if self.run_marks == on {
+    pub fn set_run_marks(&mut self, rule: Option<UnplacedRunsRule>) {
+        if self.run_marks.is_some() == rule.is_some() {
             return;
         }
-        self.run_marks = on;
+        self.run_marks = rule;
         self.run_marks_gen += 1;
+        if let Some(document) = self.prev_doc.clone() {
+            self.refresh_unplaced_runs(&document);
+        }
+        for row in self.rows.iter().chain(&self.draft) {
+            row.unplaced_runs.set(None);
+        }
+    }
+
+    fn refresh_unplaced_runs(&mut self, document: &SubtitleDocument) {
+        self.unplaced_runs = self
+            .run_marks
+            .filter(|_| self.translation_mode)
+            .and_then(|rule| rule(document));
+    }
+
+    pub fn has_unplaced_runs(&self, row: usize) -> bool {
+        let (Some(unplaced_runs), Some(shown)) = (&self.unplaced_runs, self.shown_row(row)) else {
+            return false;
+        };
+        if self.run_folded(row) {
+            return false;
+        }
+        shown.unplaced_runs.get().unwrap_or_else(|| {
+            let unplaced = unplaced_runs(&shown.line);
+            shown.unplaced_runs.set(Some(unplaced));
+            unplaced
+        })
     }
 
     pub fn set_frame_timebase(&mut self, mut frames: Option<LegacyTimebase>) {
@@ -996,11 +1030,14 @@ impl LineTableModel {
         }
 
         let mut updated_rows: Vec<(usize, SharedLine)> = Vec::new();
-        for (_chunk_start, new_slice) in diff_chunks {
-            for record in new_slice {
-                let Record::Line(new_line) = record else {
+        for (old_slice, new_slice) in diff_chunks {
+            for (old_record, new_record) in old_slice.iter().zip(new_slice) {
+                let Record::Line(new_line) = new_record else {
                     continue;
                 };
+                if !matches!(old_record, Record::Line(old_line) if old_line.id == new_line.id) {
+                    return false;
+                }
                 let Some(&row_idx) = self.row_by_id.get(&new_line.id) else {
                     return false;
                 };
@@ -1074,10 +1111,7 @@ impl LineTableModel {
         self.script_limits = script_reading_limits(document);
         self.limits = self.script_limits.over(self.profile_limits);
         self.translation_mode = document.script_info(b"TLMode") == Some(b"Yes");
-        self.styles.clear();
-        if self.run_marks && self.translation_mode {
-            self.styles = decode_styles(document);
-        }
+        self.refresh_unplaced_runs(document);
 
         let mut empty = AUTO_HIDE_BITS;
         let mut translated = 0usize;
