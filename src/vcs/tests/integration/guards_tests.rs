@@ -1,0 +1,245 @@
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fs, io};
+
+use hikari_vcs::{
+    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, TrustMode, VcsProblem, find_git_executable,
+    starter_gitignore,
+};
+
+struct Repo {
+    root: PathBuf,
+    engine: GitEngine,
+}
+
+impl Repo {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("hikari-vcs-guards-{}-{id}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        fs::create_dir_all(&root).unwrap();
+        let mut engine = GitEngine::new();
+        engine.set_trust(TrustMode::Trusted);
+        engine.init(&root, "main").unwrap();
+        for (key, value) in [
+            ("user.name", "Ana"),
+            ("user.email", "ana@example.com"),
+            ("commit.gpgSign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
+            engine.config_set_local(&root, key, value).unwrap();
+        }
+        Self { root, engine }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.root.join(name), text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.root.join(name)).unwrap()
+    }
+
+    fn commit(&self, names: &[&str]) {
+        self.engine.stage_files(&self.root, names).unwrap();
+        self.engine.commit(&self.root, "Work", false).unwrap();
+    }
+
+    fn entry(&self, name: &str) -> Option<FileStatus> {
+        let entries = self.engine.status(&self.root).unwrap().entries;
+        entries.into_iter().find(|entry| entry.path == name)
+    }
+
+    fn is_staged(&self, name: &str) -> bool {
+        self.entry(name)
+            .is_some_and(|entry| !matches!(entry.index_status, '.' | '?'))
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
+    let repo = Repo::new();
+    let names = ["[v2] ep01.ass", "v ep01.ass"];
+    for name in names {
+        repo.write(name, "old");
+    }
+    repo.commit(&names);
+    for name in names {
+        repo.write(name, "new");
+    }
+
+    let odd = &["[v2] ep01.ass"];
+    repo.engine.stage_files(&repo.root, odd).unwrap();
+    assert!(repo.is_staged("[v2] ep01.ass") && !repo.is_staged("v ep01.ass"));
+    repo.engine.stage_files(&repo.root, &names).unwrap();
+    repo.engine.unstage_files(&repo.root, odd).unwrap();
+    assert!(!repo.is_staged("[v2] ep01.ass") && repo.is_staged("v ep01.ass"));
+    repo.engine.unstage_files(&repo.root, &names).unwrap();
+    repo.engine
+        .discard(&repo.root, odd, &|_| unreachable!())
+        .unwrap();
+    assert_eq!(repo.read("[v2] ep01.ass"), "old");
+    assert_eq!(repo.read("v ep01.ass"), "new");
+
+    repo.write("[v2] raw.ass", "");
+    repo.write("v raw.ass", "");
+    repo.engine
+        .add_to_gitignore(&repo.root, &["[v2] raw.ass"])
+        .unwrap();
+    assert!(repo.entry("[v2] raw.ass").is_none());
+    assert!(repo.entry("v raw.ass").is_some());
+}
+
+#[test]
+fn discarding_sends_new_files_to_the_trash_and_a_failing_trash_changes_nothing() {
+    let repo = Repo::new();
+    repo.write("a.ass", "old");
+    repo.commit(&["a.ass"]);
+    repo.write("a.ass", "new");
+    repo.write("new.ass", "mine");
+    let both = &["a.ass", "new.ass"];
+
+    let failing = |_: &Path| Err(io::Error::other("no trash here"));
+    assert!(repo.engine.discard(&repo.root, both, &failing).is_err());
+    assert_eq!(
+        (repo.read("a.ass"), repo.read("new.ass")),
+        ("new".into(), "mine".into())
+    );
+
+    let trashed = RefCell::new(Vec::new());
+    let trash = |file: &Path| {
+        trashed.borrow_mut().push(file.to_owned());
+        Ok(())
+    };
+    repo.engine.discard(&repo.root, both, &trash).unwrap();
+    assert_eq!(repo.read("a.ass"), "old");
+    assert_eq!(*trashed.borrow(), [repo.root.join("new.ass")]);
+    assert_eq!(repo.read("new.ass"), "mine");
+}
+
+#[test]
+fn stage_all_leaves_media_out_and_large_files_are_found() {
+    let repo = Repo::new();
+    assert!(starter_gitignore().contains("*.mkv\n"));
+    for name in ["ep01.ass", "ep01.MKV", "notes [1].txt", "op.flac"] {
+        repo.write(name, "1234567890");
+    }
+    let all = repo.engine.stage_all(&repo.root).unwrap();
+    assert_eq!(all.staged, ["ep01.ass", "notes [1].txt"]);
+    assert_eq!(all.media_left_out, ["ep01.MKV", "op.flac"]);
+    assert!(!repo.is_staged("ep01.MKV"));
+
+    repo.write("notes [1].txt", "");
+    let over = |limit| repo.engine.large_staged_files(&repo.root, limit).unwrap();
+    assert!(over(LARGE_FILE_BYTES).is_empty() && over(10).is_empty());
+    let large = |path: &str| LargeFile {
+        path: path.to_owned(),
+        bytes: 10,
+    };
+    assert_eq!(over(9), [large("ep01.ass"), large("notes [1].txt")]);
+
+    if repo.engine.has_lfs(&repo.root) {
+        repo.write("notes [1].txt", &"x".repeat(5000));
+        repo.engine
+            .stage_files(&repo.root, &["notes [1].txt"])
+            .unwrap();
+        assert_eq!(over(1000).len(), 1);
+        repo.engine
+            .track_with_lfs(&repo.root, "notes [1].txt")
+            .unwrap();
+        assert!(repo.is_staged("notes [1].txt") && repo.is_staged(".gitattributes"));
+        assert!(over(1000).is_empty());
+    }
+}
+
+#[test]
+fn a_leftover_index_lock_is_named_and_goes_only_while_it_is_the_one_asked_about() {
+    let repo = Repo::new();
+    repo.write("a.ass", "old");
+    let lock = repo.root.join(".git/index.lock");
+    assert_eq!(repo.engine.leftover_index_lock(&repo.root).unwrap(), None);
+    fs::write(&lock, "").unwrap();
+
+    let blocked = repo.engine.stage_files(&repo.root, &["a.ass"]).unwrap_err();
+    assert_eq!(blocked.problem, VcsProblem::Locked);
+    let mut asked = repo
+        .engine
+        .leftover_index_lock(&repo.root)
+        .unwrap()
+        .unwrap();
+
+    let written = asked.written.take();
+    let changed = repo.engine.remove_index_lock(&repo.root, &asked);
+    assert_eq!(changed.unwrap_err().problem, VcsProblem::Locked);
+    assert!(lock.exists());
+
+    asked.written = written;
+    repo.engine.remove_index_lock(&repo.root, &asked).unwrap();
+    repo.engine.stage_files(&repo.root, &["a.ass"]).unwrap();
+}
+
+/// The hook runs while our own Git holds the repository.
+#[cfg(unix)]
+#[test]
+fn a_lock_our_own_git_may_hold_is_not_offered_for_removal() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let repo = Repo::new();
+    repo.write("a.ass", "old");
+    repo.engine.stage_files(&repo.root, &["a.ass"]).unwrap();
+    let hook = repo.root.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let wait = "#!/bin/sh\ntouch started\ni=0\nwhile [ ! -f go ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done\n";
+    fs::write(&hook, wait).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    std::thread::scope(|scope| {
+        let commit = scope.spawn(|| repo.engine.commit(&repo.root, "Work", false));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !repo.root.join("started").exists() && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        fs::write(repo.root.join(".git/index.lock"), "").unwrap();
+        let offered = repo.engine.leftover_index_lock(&repo.root).unwrap();
+        fs::remove_file(repo.root.join(".git/index.lock")).unwrap();
+        repo.write("go", "");
+        commit.join().unwrap().unwrap();
+        assert_eq!(offered, None);
+    });
+}
+
+#[test]
+fn an_untrusted_folder_refuses_every_guard_that_writes() {
+    let mut repo = Repo::new();
+    repo.write("a.ass", "mine");
+    repo.engine.set_trust(TrustMode::Untrusted);
+    let (engine, root) = (&repo.engine, repo.root.as_path());
+    let trash = |_: &Path| -> io::Result<()> { panic!("the trash was used") };
+    for refused in [
+        engine.stage_all(root).map(drop),
+        engine.discard(root, &["a.ass"], &trash),
+        engine.add_to_gitignore(root, &["a.ass"]),
+        engine.track_with_lfs(root, "a.ass"),
+        engine.start_repository(root, Some("*.mkv\n")),
+    ] {
+        assert_eq!(refused.unwrap_err().problem, VcsProblem::Untrusted);
+    }
+    assert!(!root.join(".gitignore").exists());
+    let git = find_git_executable(None, None).unwrap();
+    let staged = Command::new(git)
+        .args(["ls-files"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(staged.stdout.is_empty());
+}

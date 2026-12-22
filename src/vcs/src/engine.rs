@@ -11,6 +11,7 @@ use crate::env::{
     guarded_untrusted_args, parse_git_version, trusted_env,
 };
 use crate::error::{VcsFailure, VcsProblem};
+use crate::guards::{RunningWrite, locked};
 use crate::history::FileCommitRecord;
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::GitProgress;
@@ -25,7 +26,7 @@ const MOST_REFS: usize = 500;
 const NO_CONFIG_MATCH: i32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TimeLimit {
+pub(crate) enum TimeLimit {
     Read,
     Write,
     Network,
@@ -83,6 +84,10 @@ impl GitEngine {
 
     pub fn set_limits(&mut self, limits: GitLimits) {
         self.limits = limits;
+    }
+
+    pub fn trust(&self) -> TrustMode {
+        self.trust
     }
 
     pub fn set_trust(&mut self, trust: TrustMode) {
@@ -153,7 +158,7 @@ impl GitEngine {
         }
     }
 
-    fn run_untrusted(
+    pub(crate) fn run_untrusted(
         &self,
         cwd: &Path,
         args: &[String],
@@ -216,19 +221,15 @@ impl GitEngine {
         self.run_untrusted_with(repo, args, stdout_cap, b"", &filters_off)
     }
 
-    fn run_trusted(
+    pub(crate) fn run_trusted(
         &self,
         cwd: &Path,
         args: &[String],
         stdin: &[u8],
         time: TimeLimit,
     ) -> Result<GitCommandOutput, VcsFailure> {
-        if self.trust != TrustMode::Trusted {
-            return Err(VcsFailure::new(
-                VcsProblem::Untrusted,
-                "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
-            ));
-        }
+        self.require_trust()?;
+        let _running = (time != TimeLimit::Read).then(|| RunningWrite::begin(cwd));
         let program = self.resolve_program()?;
         let mut extra: Vec<(&str, &str)> = self
             .askpass
@@ -265,8 +266,9 @@ impl GitEngine {
         }))
     }
 
-    fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
-        check_output(&self.run_trusted(repo, args, b"", TimeLimit::Write)?, repo)
+    pub(crate) fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
+        let out = self.run_trusted(repo, args, b"", TimeLimit::Write)?;
+        self.check_write(&out, repo)
     }
 
     /// Git reads an argument like `[v2].ass` as a pattern that also names `v.ass`, so paths go
@@ -284,6 +286,16 @@ impl GitEngine {
         self.run_trusted(repo, &args, stdin.as_bytes(), TimeLimit::Write)
     }
 
+    fn check_write(&self, out: &GitCommandOutput, repo: &Path) -> Result<(), VcsFailure> {
+        match check_output(out, repo) {
+            Err(e) if e.problem == VcsProblem::Failed => match self.index_lock(repo) {
+                Ok(Some(_)) => Err(locked()),
+                _ => Err(e),
+            },
+            result => result,
+        }
+    }
+
     fn has_no_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
         let args = svec(&["rev-parse", "-q", "--verify", "HEAD"]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
@@ -298,7 +310,7 @@ impl GitEngine {
         time: TimeLimit,
     ) -> Result<(), VcsFailure> {
         let out = self.run_trusted(repo, args, b"", time)?;
-        let result = check_output(&out, repo);
+        let result = self.check_write(&out, repo);
         if out.exit_code > 0 && self.has_conflicts(repo)? {
             return Err(VcsFailure::new(
                 VcsProblem::Conflict,
@@ -403,7 +415,6 @@ impl GitEngine {
         limit: usize,
     ) -> Result<Vec<FileCommitRecord>, VcsFailure> {
         let args = svec(&[
-            "--literal-pathspecs",
             "log",
             "--follow",
             "--no-show-signature",
@@ -554,7 +565,8 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        check_output(&self.run_on_paths(repo, &["add"], paths)?, repo)
+        let out = self.run_on_paths(repo, &["add"], paths)?;
+        self.check_write(&out, repo)
     }
 
     /// Stages arbitrary blob bytes into the index using `hash-object -w --stdin` + `update-index --cacheinfo`.
@@ -589,9 +601,9 @@ impl GitEngine {
         let out = self.run_on_paths(repo, &["reset", "-q", "HEAD"], paths)?;
         if out.exit_code != 0 && self.has_no_commit(repo)? {
             let out = self.run_on_paths(repo, &["rm", "--cached", "-f", "-q"], paths)?;
-            return check_output(&out, repo);
+            return self.check_write(&out, repo);
         }
-        check_output(&out, repo)
+        self.check_write(&out, repo)
     }
 
     /// Discards unstaged modifications for tracked `paths`.
@@ -599,7 +611,8 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        check_output(&self.run_on_paths(repo, &["checkout", "-q"], paths)?, repo)
+        let out = self.run_on_paths(repo, &["checkout", "-q"], paths)?;
+        self.check_write(&out, repo)
     }
 
     /// Creates a commit (or amends HEAD when `amend == true`) and returns the new commit OID.
@@ -611,7 +624,7 @@ impl GitEngine {
         args.push("-F".to_owned());
         args.push("-".to_owned());
         let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
-        check_output(&out, repo)?;
+        self.check_write(&out, repo)?;
         let rev = self.run_untrusted(
             repo,
             &svec(&["rev-parse", "HEAD"]),
@@ -1116,7 +1129,7 @@ fn subfolders(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn svec(items: &[&str]) -> Vec<String> {
+pub(crate) fn svec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
@@ -1145,7 +1158,7 @@ fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     Ok(())
 }
 
-fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
+pub(crate) fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
     if !o.started {
         return Err(VcsFailure::new(
             VcsProblem::NoGit,

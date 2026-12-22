@@ -15,6 +15,8 @@ pub enum VcsProblem {
     TooLarge,
     NotText,
     Conflict,
+    /// The repository's index lock is taken, or was left behind.
+    Locked,
     Failed,
 }
 

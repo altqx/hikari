@@ -8,6 +8,7 @@ pub mod drivers;
 pub mod engine;
 pub mod env;
 pub mod error;
+pub mod guards;
 pub mod history;
 pub mod hosts;
 pub mod porcelain;
@@ -41,6 +42,9 @@ pub use env::{
     guarded_untrusted_args, parse_git_version,
 };
 pub use error::{VcsFailure, VcsProblem};
+pub use guards::{
+    IndexLock, LARGE_FILE_BYTES, LargeFile, StagedAll, is_video_or_audio, starter_gitignore,
+};
 pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_history};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
