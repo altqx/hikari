@@ -4,25 +4,33 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px, size,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, anchored,
+    deferred, div, prelude::*, px, size,
 };
-use hikari_dock::DockPlacement;
+use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
-use hikari_shell::{
-    EmptyStateView, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, SettingsChanged, SettingsHandle, colour_to_rgba, panel_padding_px,
+use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
+use hikari_shell::controls::ToolButton;
+use hikari_shell::qt_controls::{
+    button as qt_button, icon as qt_icon, primary_button, window_modal,
 };
-use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+use hikari_shell::{
+    CommandRegistry, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba,
+};
+use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
 use hikari_workspace::explorer_model::{
     ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem, TrashHandler,
 };
 use hikari_workspace::{PROJECT_FOLDER, Workspace};
+use serde_json::json;
 
-pub const EXPLORER_PANEL_NAME: &str = "explorer";
+pub const EXPLORER_PANEL_NAME: &str = "Explorer";
 pub const EXPLORER_TOGGLE_COMMAND: &str = "GLOBAL_SHOW_EXPLORER";
 pub const EXPLORER_MIN_WIDTH_PX: f32 = 180.0;
 pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
@@ -30,6 +38,7 @@ pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
 /// Returns the static Fluent-keyed dock descriptor for the workspace Explorer panel.
 pub fn explorer_panel_descriptor() -> PanelDescriptor {
     PanelDescriptor {
+        icon: Some("explorer".into()),
         preferred_placement: DockPlacement::Left,
         minimum_body_hint: size(px(EXPLORER_MIN_WIDTH_PX), px(160.0)),
         toggle_command: Some(EXPLORER_TOGGLE_COMMAND.into()),
@@ -326,6 +335,7 @@ pub struct ExplorerPanelController {
     focus: ExplorerFocusTarget,
     inline_edit: Option<ExplorerInlineEdit>,
     trash_prompt: Option<ExplorerTrashPrompt>,
+    problem: Option<String>,
     video: ExplorerVideoState,
     settings_dialog_open: bool,
     settings_project_tab: bool,
@@ -351,6 +361,7 @@ impl ExplorerPanelController {
             focus: ExplorerFocusTarget::Grid,
             inline_edit: None,
             trash_prompt: None,
+            problem: None,
             video: ExplorerVideoState::default(),
             settings_dialog_open: false,
             settings_project_tab: false,
@@ -427,6 +438,14 @@ impl ExplorerPanelController {
         self.inline_edit.as_ref()
     }
 
+    /// What went wrong with the name being typed, or with the last action.
+    pub fn problem(&self) -> Option<&str> {
+        self.inline_edit
+            .as_ref()
+            .and_then(|edit| edit.problem.as_deref())
+            .or(self.problem.as_deref())
+    }
+
     pub fn trash_prompt(&self) -> Option<&ExplorerTrashPrompt> {
         self.trash_prompt.as_ref()
     }
@@ -477,6 +496,7 @@ impl ExplorerPanelController {
             .set_all_files(self.settings.boolean(ids::EXPLORER_ALL_FILES));
         self.model
             .set_group_by_name(self.settings.boolean(ids::EXPLORER_GROUP_BY_NAME));
+        self.problem = None;
         self.model.set_folder(folder);
         self.dock_open = true;
         true
@@ -486,6 +506,7 @@ impl ExplorerPanelController {
     pub fn close_project(&mut self) {
         self.inline_edit = None;
         self.trash_prompt = None;
+        self.problem = None;
         self.model.clear_folder();
         self.dock_open = false;
     }
@@ -845,6 +866,7 @@ impl ExplorerPanelController {
             entry.name,
             select_end,
         );
+        self.problem = None;
         self.inline_edit = Some(edit);
         self.focus = ExplorerFocusTarget::ExplorerInlineField;
         self.revalidate_inline_edit();
@@ -859,6 +881,7 @@ impl ExplorerPanelController {
         let folder = self.model.folder_at(row);
         let default_name = self.i18n.get("explorer-untitled").into_owned();
         let len = default_name.len();
+        self.problem = None;
         self.inline_edit = Some(ExplorerInlineEdit::new(
             ExplorerInlineEditKind::NewFile { folder },
             default_name,
@@ -903,8 +926,14 @@ impl ExplorerPanelController {
         if !confirm {
             return Ok(false);
         }
-        self.model.move_to_trash(&prompt.path)?;
-        Ok(true)
+        let moved = self.model.move_to_trash(&prompt.path);
+        self.problem = moved.is_err().then(|| {
+            let name = prompt.path.file_name().unwrap_or_default();
+            let mut args = FluentArgs::new();
+            args.set("arg1", name.to_string_lossy());
+            self.i18n.format("explorer-couldn-t-move-to-the", &args)
+        });
+        moved.map(|()| true)
     }
 
     /// Types `text` into the currently focused inline edit field.
@@ -1114,21 +1143,66 @@ impl ExplorerPanelController {
     }
 }
 
-/// GPUI L3 view rendering [`ExplorerPanelController`] with focus tracking and keyboard navigation.
+const ROW_MIN_HEIGHT: f32 = 24.0;
+const ROW_INDENT: f32 = 14.0;
+const MENU_ROW_HEIGHT: f32 = 28.0;
+const MENU_MIN_WIDTH: f32 = 200.0;
+
+fn kind_icon(kind: ExplorerRowKind) -> &'static str {
+    match kind {
+        ExplorerRowKind::Folder => "file-folder",
+        ExplorerRowKind::ProjectSettings => "settings",
+        ExplorerRowKind::Subtitles => "file-subtitles",
+        ExplorerRowKind::Video => "file-video",
+        ExplorerRowKind::Audio => "file-audio",
+        ExplorerRowKind::Keyframes => "file-keyframes",
+        ExplorerRowKind::Timecodes => "file-timecodes",
+        ExplorerRowKind::Fonts => "tag-font",
+        ExplorerRowKind::Chapters => "chapters",
+        ExplorerRowKind::Other => "file-other",
+    }
+}
+
+fn row_menu_icon(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "explorerMenuOpenNewTab" => "tab-new",
+        "explorerMenuOpenHere" => "open-subtitles",
+        "explorerMenuShowInFolder" => "show-in-folder",
+        "explorerMenuCopyPath" => "copy-path",
+        "explorerMenuNewFile" => "new-subtitle-file",
+        "explorerMenuRename" => "edit",
+        "explorerMenuTrash" => "delete",
+        _ => return None,
+    })
+}
+
+fn row_menu_shortcut(id: &str) -> Option<&'static str> {
+    match id {
+        "explorerMenuRename" => Some("F2"),
+        "explorerMenuTrash" => Some("Del"),
+        _ => None,
+    }
+}
+
+struct RowMenu {
+    row: usize,
+    position: Point<Pixels>,
+}
+
+/// GPUI view of the project Explorer (Qt `ExplorerPanel.qml`): folder tree, row menu, inline
+/// rename/new file, trash confirmation. Activations open files through the app commands.
 pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
     focus_handle: FocusHandle,
-    theme: BuiltinTheme,
+    row_menu: Option<RowMenu>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
 }
 
+impl EventEmitter<PanelEvent> for ExplorerPanelView {}
+
 impl ExplorerPanelView {
-    pub fn new(
-        mut controller: ExplorerPanelController,
-        theme: BuiltinTheme,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(mut controller: ExplorerPanelController, cx: &mut Context<Self>) -> Self {
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
@@ -1154,7 +1228,7 @@ impl ExplorerPanelView {
         Self {
             controller,
             focus_handle: cx.focus_handle(),
-            theme,
+            row_menu: None,
             _i18n_sub,
             _settings_sub,
         }
@@ -1168,8 +1242,129 @@ impl ExplorerPanelView {
         &mut self.controller
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let key = match event.keystroke.key.as_str() {
+    pub fn has_project(&self) -> bool {
+        !self.controller.model().folder().as_os_str().is_empty()
+    }
+
+    /// Opens `folder` as the project shown in the Explorer.
+    pub fn open_project(&mut self, folder: &Path, cx: &mut Context<Self>) -> bool {
+        let opened = self.controller.open_project(folder);
+        cx.notify();
+        opened
+    }
+
+    fn tr(&self, id: &str) -> SharedString {
+        SharedString::from(self.controller.i18n().get(id).into_owned())
+    }
+
+    fn persist_toggles(&self, cx: &mut Context<Self>) {
+        let model = self.controller.model();
+        let (all, group) = (model.all_files(), model.group_by_name());
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            settings.update(cx, |settings, cx| {
+                let _ = settings.set(ids::EXPLORER_ALL_FILES, all, cx);
+                let _ = settings.set(ids::EXPLORER_GROUP_BY_NAME, group, cx);
+            });
+        }
+    }
+
+    fn panel_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        self.controller.trigger_panel_menu_action(action);
+        if matches!(
+            action,
+            "panelOptions_explorerAllFiles" | "panelOptions_explorerGroupByName"
+        ) {
+            self.persist_toggles(cx);
+        }
+        cx.notify();
+    }
+
+    fn activate(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.controller.row_at(row).cloned() else {
+            return;
+        };
+        self.controller.model_mut().set_current_row(Some(row));
+        match entry.kind {
+            ExplorerRowKind::Folder => self.controller.model_mut().toggle(row),
+            ExplorerRowKind::ProjectSettings => {
+                dispatch(
+                    "GLOBAL_SETTINGS",
+                    json!({ "link": "hikarisub://settings?scope=project" }),
+                    window,
+                    cx,
+                );
+            }
+            ExplorerRowKind::Subtitles => open_subtitles(&entry.path, "new", window, cx),
+            kind => open_media(&entry.path, kind, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn row_menu_action(
+        &mut self,
+        row: usize,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.row_menu = None;
+        let Some(entry) = self.controller.row_at(row).cloned() else {
+            return;
+        };
+        match id {
+            "explorerMenuOpenNewTab" => open_subtitles(&entry.path, "new", window, cx),
+            "explorerMenuOpenHere" if entry.kind == ExplorerRowKind::Subtitles => {
+                open_subtitles(&entry.path, "this", window, cx);
+            }
+            "explorerMenuOpenHere" => open_media(&entry.path, entry.kind, window, cx),
+            "explorerMenuShowInFolder" => cx.reveal_path(&entry.path),
+            "explorerMenuCopyPath" => {
+                cx.write_to_clipboard(ClipboardItem::new_string(to_native_path(&entry.path)));
+            }
+            other => {
+                self.controller.trigger_row_menu_action(row, other);
+            }
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let editing = self.controller.inline_edit().is_some();
+        if !editing {
+            let count = self.controller.model().count();
+            match key {
+                "home" if count > 0 => {
+                    self.controller.model_mut().set_current_row(Some(0));
+                    cx.notify();
+                    return;
+                }
+                "end" if count > 0 => {
+                    self.controller.model_mut().set_current_row(Some(count - 1));
+                    cx.notify();
+                    return;
+                }
+                "enter" => {
+                    if let Some(row) = self.controller.model().current_row() {
+                        self.activate(row, window, cx);
+                    }
+                    return;
+                }
+                "f10" if event.keystroke.modifiers.shift => {
+                    if let Some(row) = self.controller.model().current_row() {
+                        self.row_menu = Some(RowMenu {
+                            row,
+                            position: window.mouse_position(),
+                        });
+                        cx.notify();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let key = match key {
             "left" => Some(ExplorerKey::Left),
             "right" => Some(ExplorerKey::Right),
             "up" => Some(ExplorerKey::Up),
@@ -1179,18 +1374,406 @@ impl ExplorerPanelView {
             "backspace" => Some(ExplorerKey::Backspace),
             "f2" => Some(ExplorerKey::F2),
             "delete" => Some(ExplorerKey::Delete),
-            _ => event
+            _ if editing => event
                 .keystroke
                 .key_char
                 .as_deref()
                 .and_then(|s| s.chars().next())
                 .map(ExplorerKey::Char),
+            _ => None,
         };
         if let Some(k) = key {
             self.controller.set_focus(ExplorerFocusTarget::ExplorerList);
-            let _ = self.controller.handle_key(k);
+            let created_before = self.controller.inline_edit().map(|e| e.kind.clone());
+            let outcome = self.controller.handle_key(k);
+            if let (
+                Some(ExplorerInlineEditKind::NewFile { .. }),
+                ExplorerOpenOutcome::OpenedSubtitle(_),
+            ) = (created_before, &outcome)
+                && let Some(path) = self
+                    .controller
+                    .model()
+                    .current_path()
+                    .map(Path::to_path_buf)
+            {
+                open_subtitles(&path, "new", window, cx);
+            }
+            cx.stop_propagation();
             cx.notify();
         }
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let model = self.controller.model();
+        let buttons = [
+            (
+                "panelOptions_explorerNewFile",
+                "new-subtitle-file",
+                "explorer-new-subtitle-file",
+                false,
+            ),
+            (
+                "panelOptions_explorerGroupByName",
+                "group-by-name",
+                "explorer-group-by-name",
+                model.group_by_name(),
+            ),
+            (
+                "panelOptions_explorerAllFiles",
+                "show-all-files",
+                "explorer-show-all-files",
+                model.all_files(),
+            ),
+            (
+                "panelOptions_explorerRefresh",
+                "refresh",
+                "explorer-refresh",
+                false,
+            ),
+        ];
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .children(buttons.map(|(action, icon, label, checked)| {
+                ToolButton::new(action, icon, self.tr(label))
+                    .checked(checked)
+                    .no_focus()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.panel_action(action, cx);
+                        if this.controller.inline_edit().is_some() {
+                            window.focus(&this.focus_handle, cx);
+                        }
+                    }))
+            }))
+    }
+
+    fn render_row(
+        &self,
+        idx: usize,
+        row: &ExplorerRow,
+        dir: LayoutDirection,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let current = self.controller.model().current_row() == Some(idx);
+        let raised = colour_to_rgba(roles.raised());
+        let editing = self.controller.inline_edit().filter(|edit| {
+            matches!(&edit.kind, ExplorerInlineEditKind::Rename { target } if *target == row.path)
+        });
+        let label = if row.kind == ExplorerRowKind::ProjectSettings {
+            self.tr("explorer-project-settings")
+        } else {
+            SharedString::from(row.name.clone())
+        };
+        let ink = if row.kind == ExplorerRowKind::ProjectSettings {
+            roles.muted()
+        } else {
+            roles.text()
+        };
+        let chevron = div()
+            .id(("explorer-chevron", idx))
+            .size(px(16.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(row.expandable, |slot| {
+                slot.child(qt_icon(
+                    if row.expanded {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    16.0,
+                    true,
+                    window,
+                    cx,
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                        this.controller.model_mut().toggle(idx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+            });
+        let body = match editing {
+            Some(edit) => inline_field(edit, roles, cx).into_any_element(),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .text_color(colour_to_rgba(ink))
+                .child(label)
+                .into_any_element(),
+        };
+        let indent = px(4.0 + row.depth as f32 * ROW_INDENT);
+        div()
+            .id(("explorer-row", idx))
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(4.0))
+            .min_h(px(ROW_MIN_HEIGHT))
+            .when(dir.is_rtl(), |d| d.pr(indent).pl(px(4.0)))
+            .when(!dir.is_rtl(), |d| d.pl(indent).pr(px(4.0)))
+            .when(current, |d| d.bg(colour_to_rgba(roles.select())))
+            .when(!current, |d| d.hover(move |s| s.bg(raised)))
+            .child(chevron)
+            .child(qt_icon(kind_icon(row.kind), 16.0, true, window, cx))
+            .child(body)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.row_menu = None;
+                    this.controller.click_row(idx);
+                    window.focus(&this.focus_handle, cx);
+                    if event.click_count == 2 {
+                        this.activate(idx, window, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.controller.click_row(idx);
+                    window.focus(&this.focus_handle, cx);
+                    this.row_menu = Some(RowMenu {
+                        row: idx,
+                        position: event.position,
+                    });
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn render_row_menu(
+        &self,
+        menu: &RowMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let row = menu.row;
+        let accent = colour_to_rgba(roles.accent());
+        let on_accent = colour_to_rgba(roles.on_accent());
+        let items = self.controller.row_menu_for(row);
+        let mut list = div()
+            .id("explorerRowMenu")
+            .occlude()
+            .min_w(px(MENU_MIN_WIDTH))
+            .py(px(4.0))
+            .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .bg(colour_to_rgba(roles.panel()))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .shadow_md()
+            .text_color(colour_to_rgba(roles.text()))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                this.row_menu = None;
+                cx.notify();
+            }));
+        for item in items {
+            if item.separator {
+                list = list.child(
+                    div()
+                        .my(px(2.0))
+                        .mx(px(4.0))
+                        .h(px(1.0))
+                        .bg(colour_to_rgba(roles.line())),
+                );
+                continue;
+            }
+            let enabled = item.enabled;
+            let id = item.id.clone();
+            let icon = row_menu_icon(&item.id)
+                .map(|role| qt_icon(role, 16.0, enabled, window, cx))
+                .unwrap_or_else(|| div().size(px(16.0)).into_any_element());
+            let shortcut = row_menu_shortcut(&item.id);
+            let ink = if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            };
+            list = list.child(
+                div()
+                    .id(SharedString::from(item.id.clone()))
+                    .h(px(MENU_ROW_HEIGHT))
+                    .mx(px(4.0))
+                    .px(px(8.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_color(colour_to_rgba(ink))
+                    .child(icon)
+                    .child(div().flex_1().whitespace_nowrap().child(item.label))
+                    .children(shortcut.map(|keys| {
+                        div()
+                            .pl(px(16.0))
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(keys)
+                    }))
+                    .when(enabled, |d| {
+                        d.hover(move |s| s.bg(accent).text_color(on_accent))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.row_menu_action(row, &id, window, cx);
+                            }))
+                    }),
+            );
+        }
+        deferred(
+            anchored()
+                .position(menu.position)
+                .snap_to_window_with_margin(px(8.0))
+                .child(list),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    fn render_trash_prompt(
+        &self,
+        prompt: &ExplorerTrashPrompt,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let confirm = primary_button(
+            "explorerTrashConfirm",
+            self.tr("explorer-move-to-the-trash-9ea9d5cf"),
+            true,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            let _ = this.controller.answer_trash_prompt(true);
+            this.controller.set_focus(ExplorerFocusTarget::ExplorerList);
+            window.focus(&this.focus_handle, cx);
+            cx.notify();
+        }));
+        let cancel = qt_button("explorerTrashCancel", self.tr("explorer-cancel"), true, cx)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                let _ = this.controller.answer_trash_prompt(false);
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            }));
+        window_modal(
+            window,
+            div()
+                .id("explorerTrashPrompt")
+                .w(px(320.0))
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .rounded(px(ThemeMetrics::POPUP_RADIUS))
+                .bg(colour_to_rgba(roles.panel()))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .shadow_lg()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.tr("explorer-move-to-the-trash-9ea9d5cf")),
+                )
+                .child(SharedString::from(prompt.message.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(cancel)
+                        .child(confirm),
+                ),
+        )
+    }
+}
+
+fn inline_field(edit: &ExplorerInlineEdit, roles: Roles, cx: &App) -> impl IntoElement + use<> {
+    let _ = cx;
+    let (before, rest) = edit
+        .text
+        .split_at(edit.selection.start.min(edit.text.len()));
+    let (selected, after) = rest.split_at(edit.selection.len().min(rest.len()));
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
+        .px(px(4.0))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .rounded(px(ThemeMetrics::RADIUS))
+        .bg(colour_to_rgba(roles.field()))
+        .border_1()
+        .border_color(colour_to_rgba(roles.focus()))
+        .child(SharedString::from(before.to_owned()))
+        .child(
+            div()
+                .bg(colour_to_rgba(roles.accent()))
+                .text_color(colour_to_rgba(roles.on_accent()))
+                .child(SharedString::from(selected.to_owned())),
+        )
+        .child(
+            div()
+                .w(px(1.0))
+                .h(px(14.0))
+                .bg(colour_to_rgba(roles.text())),
+        )
+        .child(SharedString::from(after.to_owned()))
+}
+
+fn dispatch(command: &str, args: serde_json::Value, window: &mut Window, cx: &mut App) {
+    let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
+}
+
+fn open_subtitles(path: &Path, tab: &str, window: &mut Window, cx: &mut App) {
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
+        let wanted = clean_compare_path(path);
+        let open = workspace
+            .read(cx)
+            .open_documents()
+            .iter()
+            .copied()
+            .find(|id| {
+                workspace
+                    .read(cx)
+                    .destination(*id)
+                    .is_some_and(|dest| clean_compare_path(dest) == wanted)
+            });
+        if let Some(id) = open {
+            workspace.update(cx, |ws, cx| ws.set_active(id, cx));
+            return;
+        }
+    }
+    dispatch(
+        "GLOBAL_OPEN_SUBS",
+        json!({ "file": path.to_string_lossy(), "tab": tab }),
+        window,
+        cx,
+    );
+}
+
+fn open_media(path: &Path, kind: ExplorerRowKind, window: &mut Window, cx: &mut App) {
+    let file = path.to_string_lossy();
+    match kind {
+        ExplorerRowKind::Video => dispatch("VIDEO_OPEN", json!({ "file": file }), window, cx),
+        ExplorerRowKind::Audio => dispatch("audio.open", json!({ "path": file }), window, cx),
+        ExplorerRowKind::Keyframes => {
+            dispatch("GLOBAL_OPEN_KEYFRAMES", json!({ "file": file }), window, cx);
+        }
+        ExplorerRowKind::Timecodes => {
+            dispatch("GLOBAL_OPEN_TIMECODES", json!({ "file": file }), window, cx);
+        }
+        _ => {}
     }
 }
 
@@ -1200,96 +1783,204 @@ impl Focusable for ExplorerPanelView {
     }
 }
 
+impl BasePanel for ExplorerPanelView {
+    fn panel_name(&self) -> &'static str {
+        EXPLORER_PANEL_NAME
+    }
+}
+
+impl Panel for ExplorerPanelView {
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.tr("explorer-explorer")
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.has_project().then(|| self.render_toolbar(cx))
+    }
+}
+
 impl Render for ExplorerPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
-        let roles = builtin_resolved(self.theme, &ThemePicks::default()).roles;
-        let bg = colour_to_rgba(roles.panel());
-        let fg = colour_to_rgba(roles.text());
-        let border = colour_to_rgba(roles.line());
-        let selected_bg = colour_to_rgba(roles.accent());
-        let selected_fg = colour_to_rgba(roles.on_accent());
-        let header_title =
-            SharedString::from(self.controller.i18n().get("explorer-explorer").into_owned());
+        let roles = active_theme(cx).roles;
         let mut root = div()
             .id("explorer-panel")
+            .key_context("ExplorerPanel")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .relative()
             .flex()
             .flex_col()
             .size_full()
-            .p(panel_padding_px())
-            .bg(bg)
-            .text_color(fg)
-            .text_align_for(dir)
-            .border_color(border);
-        root = if dir.is_rtl() {
-            root.border_l_1()
-        } else {
-            root.border_r_1()
-        };
-        root = root.child(
-            div()
-                .pb_1()
-                .border_b_1()
-                .border_color(border)
-                .child(header_title),
-        );
+            .type_role(TypeRole::BODY, cx)
+            .text_color(colour_to_rgba(roles.text()))
+            .text_align_for(dir);
 
-        if self.controller.is_empty_state() {
-            let empty_msg = SharedString::from(
-                self.controller
-                    .i18n()
-                    .get("explorer-open-a-folder-as-a")
-                    .into_owned(),
-            );
+        let creating = self
+            .controller
+            .inline_edit()
+            .filter(|edit| matches!(edit.kind, ExplorerInlineEditKind::NewFile { .. }));
+        if let Some(edit) = creating {
             root = root.child(
                 div()
-                    .flex_1()
-                    .child(EmptyStateView::new(empty_msg).with_icon("explorer")),
+                    .mx(px(8.0))
+                    .mt(px(8.0))
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(qt_icon("file-subtitles", 16.0, true, window, cx))
+                    .child(inline_field(edit, roles, cx)),
             );
-        } else {
-            let mut list = div()
-                .id("explorer-list")
+        }
+        if let Some(problem) = self.controller.problem() {
+            root = root.child(
+                div()
+                    .mx(px(8.0))
+                    .mt(px(4.0))
+                    .text_color(colour_to_rgba(roles.danger()))
+                    .child(SharedString::from(problem.to_owned())),
+            );
+        }
+
+        let rows: Vec<ExplorerRow> = self.controller.model().rows().to_vec();
+        if rows.is_empty() {
+            let has_project = self.has_project();
+            let message = if has_project {
+                self.tr("explorer-no-files-to-show-here")
+            } else {
+                self.tr("explorer-open-a-folder-as-a")
+            };
+            let mut empty = div()
+                .id("explorerEmpty")
+                .m(px(8.0))
                 .flex()
                 .flex_col()
-                .flex_1()
-                .overflow_y_scroll();
-            let current = self.controller.model().current_row();
-            for (idx, row) in self.controller.model().rows().iter().enumerate() {
-                let indent = px((row.depth as f32) * 14.0 + 8.0);
-                let label = if row.kind == ExplorerRowKind::ProjectSettings {
-                    SharedString::from(
-                        self.controller
-                            .i18n()
-                            .get("explorer-project-settings")
-                            .into_owned(),
+                .items_start()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w_full()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(message),
+                );
+            if !has_project {
+                empty = empty.child(
+                    icon_text_button(
+                        "explorerOpenFolder",
+                        "open-project",
+                        self.tr("explorer-open-folder"),
+                        window,
+                        cx,
                     )
-                } else {
-                    SharedString::from(row.name.clone())
-                };
-                let mut item = div().pl(indent).pr_2().py_1().child(label);
-                if current == Some(idx) {
-                    item = item.bg(selected_bg).text_color(selected_fg);
-                }
-                list = list.child(item);
+                    .on_click(|_, window, cx| {
+                        let _ = CommandRegistry::dispatch_global(
+                            "GLOBAL_OPEN_FOLDER",
+                            &json!({}),
+                            Some(window),
+                            cx,
+                        );
+                    }),
+                );
+            } else if !self.controller.model().all_files() {
+                empty = empty.child(
+                    icon_text_button(
+                        "explorerEmptyAllFiles",
+                        "show-all-files",
+                        self.tr("explorer-show-all-files"),
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.panel_action("panelOptions_explorerAllFiles", cx);
+                        },
+                    )),
+                );
             }
-            root = root.child(list);
+            root = root.child(empty);
+        } else {
+            let elements: Vec<AnyElement> = rows
+                .iter()
+                .enumerate()
+                .map(|(idx, row)| self.render_row(idx, row, dir, window, cx))
+                .collect();
+            root = root.child(
+                div()
+                    .id("explorer-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(elements),
+            );
         }
 
-        if let Some(edit) = self.controller.inline_edit() {
-            let mut banner = div().px_2().py_1().border_t_1().border_color(border);
-            banner = banner.child(SharedString::from(edit.text.clone()));
-            if let Some(problem) = &edit.problem {
-                banner = banner.child(SharedString::from(problem.clone()));
-            }
-            root = root.child(banner);
+        if let Some(menu) = &self.row_menu {
+            root = root.child(self.render_row_menu(menu, window, cx));
         }
-
+        if let Some(prompt) = self.controller.trash_prompt() {
+            root = root.child(self.render_trash_prompt(prompt, window, cx));
+        }
         root
+    }
+}
+
+fn icon_text_button(
+    id: &'static str,
+    icon_role: &str,
+    label: SharedString,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    qt_button(id, label, true, cx)
+        .gap(px(6.0))
+        .child(qt_icon(icon_role, 16.0, true, window, cx))
+        .flex_row_reverse()
+}
+
+/// Live Explorer view of the main window, for commands such as Open folder.
+pub struct ExplorerPanelHandle(pub Entity<ExplorerPanelView>);
+
+impl Global for ExplorerPanelHandle {}
+
+/// [`PanelRegistration`] for the Explorer (Qt minimum body 180×160, opens in the end side bar).
+pub struct ExplorerPanelRegistration;
+
+impl PanelRegistration for ExplorerPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        explorer_panel_descriptor()
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let language = i18n.read(cx).runtime().language().to_owned();
+        let mut runtime = I18n::bundled();
+        runtime.set_language(&language);
+        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
+        if let Some(live) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            let live = live.read(cx);
+            for id in [ids::EXPLORER_ALL_FILES, ids::EXPLORER_GROUP_BY_NAME] {
+                let _ = settings.set(id, live.boolean(id, SettingsWindowId(0)));
+            }
+        }
+        let controller = ExplorerPanelController::new(settings, runtime);
+        let entity = cx.new(|cx| ExplorerPanelView::new(controller, cx));
+        cx.set_global(ExplorerPanelHandle(entity.clone()));
+        DockPanelEntry::new(meta, entity)
     }
 }
 
@@ -1302,7 +1993,6 @@ mod tests {
     use hikari_i18n::I18n;
     use hikari_settings::{Defaults, MemoryStorage, SettingValue, Settings, ids};
     use hikari_shell::{SettingsEntity, SettingsHandle, install_shell_globals};
-    use hikari_theme::BuiltinTheme;
 
     use super::{ExplorerPanelController, ExplorerPanelView};
 
@@ -1332,7 +2022,7 @@ mod tests {
                     I18n::bundled(),
                 );
                 assert!(controller.open_project(&folder));
-                let view = cx.new(|cx| ExplorerPanelView::new(controller, BuiltinTheme::Dark, cx));
+                let view = cx.new(|cx| ExplorerPanelView::new(controller, cx));
                 (settings, view)
             });
 
