@@ -233,6 +233,7 @@ impl AudioPanelView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        self.refresh_hidden_lines(cx);
         if let Some(held) = self.held.slot(event.button) {
             *held = true;
         }

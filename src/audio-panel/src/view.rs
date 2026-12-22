@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -30,7 +30,7 @@ use hikari_shell::{
     I18nEntity, I18nHandle, KeymapChanged, KeymapEntity, KeymapHandle, LocaleChanged, MenuItem,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
     active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
-    show_context_menu, shown_keys,
+    show_context_menu, shown_keys, shown_lines,
 };
 use hikari_theme::ThemeRole;
 
@@ -316,6 +316,8 @@ pub struct AudioPanelView {
     _keymap_sub: Option<Subscription>,
     _context_menu_sub: Option<Subscription>,
     live: LiveSession,
+    hidden_lines: HashSet<LineId>,
+    hidden_lines_stale: bool,
 }
 
 /// Snapshot of the workspace's active document read by the audio display between session events.
@@ -451,6 +453,8 @@ impl AudioPanelView {
                 active_idx: -1,
                 ..LiveSession::default()
             },
+            hidden_lines: HashSet::new(),
+            hidden_lines_stale: true,
         };
         panel._session_sub = cx
             .try_global::<SharedSessionHandle>()
@@ -1053,8 +1057,11 @@ impl AudioPanelView {
             append_duration_ms: self.audio_settings.default_duration_ms,
             ..AudioCommitRequest::default()
         };
+        self.refresh_hidden_lines(cx);
+        let hidden = self.hidden_lines.clone();
+        let shown = move |id: LineId| !hidden.contains(&id);
         let outcome = self.write_session(cx, |session| {
-            let out = commit_audio_times(session, &request, None).ok()?;
+            let out = commit_audio_times(session, &request, Some(&shown)).ok()?;
             if let Some(next_id) = out.next {
                 session.set_selection(Selection {
                     active: Some(next_id),
@@ -1115,6 +1122,7 @@ impl AudioPanelView {
     }
 
     fn change_line(&mut self, delta: i32, cx: &mut Context<Self>) -> bool {
+        self.refresh_hidden_lines(cx);
         let (spans, active) = self.session_line_spans();
         let last = spans.len() as i32 - 1;
         if active < 0 || (active == 0 && delta < 0) || (active == last && delta > 0) {
@@ -1233,6 +1241,35 @@ impl AudioPanelView {
         Some(entity.update(cx, |entity, cx| entity.update_session(cx, f)))
     }
 
+    fn refresh_hidden_lines(&mut self, cx: &App) {
+        self.hidden_lines_stale = false;
+        let hidden = match shown_lines(cx) {
+            None => HashSet::new(),
+            Some(shown) => self
+                .line_ids(cx)
+                .into_iter()
+                .filter(|id| !shown.contains(id))
+                .collect(),
+        };
+        if hidden != self.hidden_lines {
+            self.hidden_lines = hidden;
+            self.refresh_live_session(cx);
+        }
+    }
+
+    fn line_ids(&self, cx: &App) -> Vec<LineId> {
+        let ids = |session: &DocumentSession| {
+            let lines = session.document().lines();
+            lines.map(|line| line.id).collect()
+        };
+        if let Some(session) = self.shared.session.as_ref() {
+            return session.lock().map_or_else(|_| Vec::new(), |s| ids(&s));
+        }
+        cx.try_global::<WorkspaceHandle>()
+            .and_then(|h| h.0.read(cx).active_session_entity())
+            .map_or_else(Vec::new, |entity| ids(entity.read(cx).session()))
+    }
+
     fn refresh_live_session(&mut self, cx: &App) {
         if self.shared.session.is_some() {
             return;
@@ -1261,7 +1298,7 @@ impl AudioPanelView {
                 live.spans.push(AudioLineSpan {
                     start_ms,
                     end_ms,
-                    visible: true,
+                    visible: !self.hidden_lines.contains(&line.id),
                 });
             }
         }
@@ -1271,6 +1308,7 @@ impl AudioPanelView {
     fn on_workspace_session_changed(&mut self, cx: &mut Context<Self>) {
         let seen = self.live.seen;
         let (previous, previous_idx) = (self.live.active_id, self.live.active_idx);
+        self.hidden_lines_stale = true;
         self.refresh_live_session(cx);
         if self.live.seen.is_some() && self.live.seen != seen {
             if self.live.active_id != previous {
@@ -1323,7 +1361,7 @@ impl AudioPanelView {
             spans.push(AudioLineSpan {
                 start_ms: (line.start.value.microseconds() / 1000) as i32,
                 end_ms: (line.end.value.microseconds() / 1000) as i32,
-                visible: true,
+                visible: !self.hidden_lines.contains(&line.id),
             });
         }
         (spans, active_idx)
@@ -1765,6 +1803,9 @@ impl Render for AudioPanelView {
             None
         };
 
+        if self.hidden_lines_stale {
+            self.refresh_hidden_lines(cx);
+        }
         let (spans, active_idx) = self.session_line_spans();
         let out_of_view = self
             .line_out_of_view(active_idx, spans.len())
