@@ -74,7 +74,8 @@ impl TranslationQuestion {
             return_focus: None,
             asked_for: None,
             declined: HashSet::new(),
-            _workspace: workspace.map(|ws| cx.observe(&ws, |this, _, cx| this.drop_if_stale(cx))),
+            _workspace: workspace
+                .map(|ws| cx.observe(&ws, |this: &mut Self, _, cx| this.drop_if_stale(cx))),
         });
         cx.set_global(QuestionHandle(question.downgrade()));
         question
