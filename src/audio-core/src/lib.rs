@@ -95,8 +95,7 @@ pub use line_audition::{
 };
 pub use lyrics_insert::add_lyrics_lines;
 pub use output_routing::{
-    AudioOutputController, HOST_API_DIRECTSOUND, HOST_API_WASAPI, SETTING_OUTPUT_DEVICE,
-    SETTING_OUTPUT_DEVICE_NAME, SETTING_OUTPUT_HOST_API, default_host_api, host_api_for_setting,
+    AudioOutputController, SETTING_OUTPUT_DEVICE, SETTING_OUTPUT_DEVICE_NAME,
 };
 pub use pcm::{
     AudioPcmSource, apply_legacy_volume, audio_scale_from_slider, playback_volume_from_slider,

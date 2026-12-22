@@ -604,6 +604,7 @@ dependencies = [
  "hikari-helper-host",
  "hikari-helper-messages",
  "hikari-lua-protocol",
+ "hikari-node-effects",
  "hikari-package-info",
  "hikari-seams",
  "hikari-settings",
@@ -649,6 +650,7 @@ name = "hikari-document"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-file-port",
  "hikari-subtitle",
  "hikari-task-pool",
 ]
@@ -660,6 +662,13 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-subtitle",
+]
+
+[[package]]
+name = "hikari-file-port"
+version = "0.1.0"
+dependencies = [
+ "hikari-task-pool",
 ]
 
 [[package]]
