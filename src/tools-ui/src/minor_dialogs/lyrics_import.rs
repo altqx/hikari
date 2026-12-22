@@ -207,13 +207,9 @@ impl LyricsImportDialog {
         gap.update(cx, |spin, cx| spin.set_disabled(!gap_on, cx));
         let last_line = seconds_box(last_line_ms, window, cx);
         let subs = vec![
-            cx.subscribe(&gap, |this, _, SpinBoxEvent::Changed(cs), cx| {
-                this.gap_ms = cs * 10;
-                this.options_changed(cx);
-            }),
-            cx.subscribe(&last_line, |this, _, SpinBoxEvent::Changed(cs), cx| {
-                this.last_line_ms = cs * 10;
-                this.options_changed(cx);
+            cx.subscribe(&gap, |this, _, _: &SpinBoxEvent, cx| this.take_seconds(cx)),
+            cx.subscribe(&last_line, |this, _, _: &SpinBoxEvent, cx| {
+                this.take_seconds(cx)
             }),
         ];
         let encrypted = lyrics_encrypted(&bytes, format);
@@ -252,6 +248,16 @@ impl LyricsImportDialog {
         LyricsOptions {
             gap: self.gap_on.then_some(self.gap_ms),
             last_line: self.last_line_ms,
+        }
+    }
+
+    fn take_seconds(&mut self, cx: &mut Context<Self>) {
+        let gap_ms = self.gap.read(cx).value() * 10;
+        let last_line_ms = self.last_line.read(cx).value() * 10;
+        if (gap_ms, last_line_ms) != (self.gap_ms, self.last_line_ms) {
+            self.gap_ms = gap_ms;
+            self.last_line_ms = last_line_ms;
+            self.options_changed(cx);
         }
     }
 
@@ -348,7 +354,11 @@ impl LyricsImportDialog {
         parts.join(" · ")
     }
 
-    fn import(&mut self, cx: &mut Context<Self>) {
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for spin in [&self.gap, &self.last_line] {
+            spin.update(cx, |spin, cx| spin.commit(window, cx));
+        }
+        self.take_seconds(cx);
         let Some(lyrics) = &self.lyrics else {
             return;
         };
@@ -397,8 +407,8 @@ impl DialogBody for LyricsImportDialog {
         (self.lyrics.is_some()).then(|| self.default_button.clone())
     }
 
-    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.import(cx);
+    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.import(window, cx);
     }
 }
 
@@ -426,7 +436,7 @@ impl DialogContent for LyricsImportDialog {
                 tr(cx, "documents-import"),
                 true,
                 self.lyrics.is_some(),
-                cx.listener(|this, _, _, cx| this.import(cx)),
+                cx.listener(|this, _, window, cx| this.import(window, cx)),
             )
             .track_focus(&self.default_button)
             .into_any_element(),

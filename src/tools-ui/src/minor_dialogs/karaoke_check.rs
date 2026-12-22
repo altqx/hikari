@@ -333,6 +333,7 @@ impl Render for KaraokeCheckDialog {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
             .w(px(self.body_width()))
+            .min_w_full()
             .h_full()
             .flex()
             .flex_col()
