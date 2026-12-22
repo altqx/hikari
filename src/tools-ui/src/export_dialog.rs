@@ -31,6 +31,8 @@ use hikari_tools::export_steps::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::translation_matching::shown_lines;
+
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
 const MAX_REMEMBERED_EXPORTS: usize = 100;
 pub const NOTHING_LOST_BANNER_HEIGHT_PX: f32 = 30.0;
@@ -495,6 +497,48 @@ pub struct ExportReport {
 pub enum ExportLineScope {
     All,
     Selected,
+    Shown,
+}
+
+impl ExportLineScope {
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Some(match id {
+            "all" => Self::All,
+            "selected" => Self::Selected,
+            "shown" => Self::Shown,
+            _ => return None,
+        })
+    }
+
+    /// The lines this choice writes; `None` writes every line.
+    pub(crate) fn lines(
+        self,
+        session: &Entity<DocumentSessionEntity>,
+        cx: &App,
+    ) -> Option<BTreeSet<LineId>> {
+        match self {
+            Self::All => None,
+            Self::Selected => Some(session.read(cx).selection().selected.clone()),
+            Self::Shown => shown_lines(cx).map(|lines| lines.into_iter().collect()),
+        }
+    }
+}
+
+/// Adds the lines export steps created to a limited choice, so a step's output is always written.
+pub(crate) fn keep_step_lines(
+    lines: &mut Option<BTreeSet<LineId>>,
+    before: &SubtitleDocument,
+    after: &SubtitleDocument,
+) {
+    if let Some(lines) = lines {
+        let known: BTreeSet<LineId> = before.lines().map(|line| line.id).collect();
+        lines.extend(
+            after
+                .lines()
+                .map(|line| line.id)
+                .filter(|id| !known.contains(id)),
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1629,12 +1673,7 @@ impl ExportDialogView {
             opts.fps = fps;
         }
         opts.language = self.language_text.as_bytes().to_vec();
-        if self.line_scope == ExportLineScope::Selected {
-            let selected = session_entity.read(cx).selection().selected.clone();
-            opts.lines = Some(selected);
-        } else {
-            opts.lines = None;
-        }
+        opts.lines = self.line_scope.lines(&session_entity, cx);
 
         let srv3_saved_count = if self.format == ExportFormat::Srv3 {
             self.commit_srv3_style_options(&session_entity, cx)
@@ -1686,6 +1725,11 @@ impl ExportDialogView {
                     ran_before_names.push(step.name.clone());
                 }
             }
+            keep_step_lines(
+                &mut opts.lines,
+                session_entity.read(cx).document(),
+                &steps_result.document,
+            );
             working_doc = steps_result.document;
         }
 
