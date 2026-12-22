@@ -6,20 +6,22 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle,
-    Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UniformListScrollHandle, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use gpui_component::input::{InputEvent, TextareaState};
+use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, TextArea, ToolButton,
     icon_element, rgba, with_tooltip,
 };
 use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
-    panel_padding_px,
+    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, active_theme, panel_padding_px,
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::{
@@ -31,8 +33,9 @@ use hikari_workspace::explorer::{FileKind, classify};
 use super::actions::{Actions, PickedRef};
 use super::menus::{show_commit_menu, show_row_menu};
 use super::rows::{Row, RowKey, Section, can_change, rows};
-use super::service::{GitState, Repository, SourceControl};
+use super::service::{GitState, Repository, SourceControl, SourceControlHandle};
 use super::text::{tr, tr_args, tr_name};
+use crate::views::PANEL_SOURCE_CONTROL;
 
 const ROW_HEIGHT: f32 = 24.0;
 const ROW_GAP: f32 = 6.0;
@@ -287,6 +290,45 @@ impl SourceControlPanelView {
         at.x += px(INDENT);
         at.y += px((index + 1) as f32 * ROW_HEIGHT) + scrolled;
         self.open_menu(index, at, window, cx);
+    }
+}
+
+impl EventEmitter<PanelEvent> for SourceControlPanelView {}
+
+impl BasePanel for SourceControlPanelView {
+    fn panel_name(&self) -> &'static str {
+        PANEL_SOURCE_CONTROL
+    }
+}
+
+impl Panel for SourceControlPanelView {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        tr(cx, "source-control-panel-title")
+    }
+}
+
+/// Shows the [`SourceControlHandle`]'s repositories.
+pub struct SourceControlPanelRegistration;
+
+impl PanelRegistration for SourceControlPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor {
+            icon: Some("source-control".into()),
+            preferred_placement: DockPlacement::Right,
+            ..PanelDescriptor::new(PANEL_SOURCE_CONTROL, "source-control-panel-title")
+        }
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let source_control = cx.global::<SourceControlHandle>().0.clone();
+        let view = cx.new(|cx| SourceControlPanelView::new(source_control, window, cx));
+        DockPanelEntry::new(meta, view)
     }
 }
 

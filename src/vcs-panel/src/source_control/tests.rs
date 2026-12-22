@@ -34,7 +34,7 @@ impl SourceControlApp for TestApp {
         Arc::new(|_| Err(io::ErrorKind::Unsupported.into()))
     }
     fn open_file(&self, _: &Path, _: &mut Window, _: &mut App) {}
-    fn show_in_explorer(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn show_in_folder(&self, _: &Path, _: &mut App) {}
     fn open_folder(&self, _: &mut Window, _: &mut App) {}
     fn choose_git(&self, _: &mut Window, _: &mut App) {}
 }

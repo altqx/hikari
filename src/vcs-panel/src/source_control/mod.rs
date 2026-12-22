@@ -12,5 +12,5 @@ mod text;
 
 pub use app::{SourceControlApp, Trash, UnsavedDocument};
 pub use menus::install_source_control_commands;
-pub use panel::SourceControlPanelView;
+pub use panel::{SourceControlPanelRegistration, SourceControlPanelView};
 pub use service::{GitState, Repository, RunningJob, SourceControl, SourceControlHandle};

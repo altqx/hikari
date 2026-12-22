@@ -145,7 +145,6 @@ source-control-mark-resolved = Mark resolved
 source-control-discard-ellipsis = Discard…
 source-control-add-to-gitignore = Add to .gitignore
 source-control-copy-path = Copy path
-source-control-show-in-explorer = Reveal in the Explorer
 source-control-show-in-folder = Open in the file manager
 source-control-switch-to = Switch to
 source-control-new-branch = New branch…

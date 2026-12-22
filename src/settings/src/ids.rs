@@ -421,6 +421,7 @@ pub const VIDEO_UNTAGGED_MATRIX_WARNING: &str = "video.untaggedMatrixWarning";
 pub const VIDEO_HDR_WARNING: &str = "video.hdrWarning";
 pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
+pub const SCM_GIT_PATH: &str = "scm.gitPath";
 
 pub const ALL_IDS: &[&str] = &[
     AUDIO_AUTO_COMMIT,
@@ -842,4 +843,5 @@ pub const ALL_IDS: &[&str] = &[
     VIDEO_HDR_WARNING,
     AUTOSAVE_INTERVAL_SECONDS,
     AUTOSAVE_SAVED_COPIES,
+    SCM_GIT_PATH,
 ];

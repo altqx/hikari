@@ -25,7 +25,7 @@ pub trait SourceControlApp {
 
     fn trash(&self) -> Trash;
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App);
-    fn show_in_explorer(&self, path: &Path, window: &mut Window, cx: &mut App);
+    fn show_in_folder(&self, path: &Path, cx: &mut App);
     fn open_folder(&self, window: &mut Window, cx: &mut App);
     fn choose_git(&self, window: &mut Window, cx: &mut App);
 }

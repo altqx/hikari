@@ -138,10 +138,10 @@ pub(super) fn show_row_menu(
                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
             );
             menu.row(
-                "source-control-show-in-explorer",
-                "explorer",
+                "source-control-show-in-folder",
+                "show-in-folder",
                 true,
-                move |_, window, cx| app.show_in_explorer(&full, window, cx),
+                move |_, _, cx| app.show_in_folder(&full, cx),
             );
         }
         Row::Branch(branch) => {

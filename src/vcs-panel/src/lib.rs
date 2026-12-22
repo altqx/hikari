@@ -9,8 +9,8 @@ pub use controller::{
     PullRequestsController, RawDiffLayout,
 };
 pub use source_control::{
-    GitState, SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelView,
-    UnsavedDocument, install_source_control_commands,
+    GitState, SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration,
+    SourceControlPanelView, UnsavedDocument, install_source_control_commands,
 };
 pub use views::{
     ChangesTabView, MergeTabView, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL,

@@ -25,6 +25,7 @@ mod project_garbage;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod source_control;
 mod tab_menu;
 mod update_transport;
 mod video_source;
@@ -1380,6 +1381,7 @@ fn main() -> ExitCode {
                 plugin_runtime,
             );
             projects::install(user_folder_for_app.as_deref(), None, cx);
+            source_control::install(cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
                     user_folder: user_folder_for_app.clone(),
