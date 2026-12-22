@@ -21,8 +21,8 @@ use hikari_shell::{
 };
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
-    PackageKind, ShownRelease, UpdateChecker, UpdateEnvironment, UpdateFeed, WhatsNew,
-    WhatsNewState,
+    PackageKind, ShownRelease, UpdateChecker, UpdateEnvironment, UpdateFeed, UpdateProblem,
+    WhatsNew, WhatsNewState,
 };
 #[cfg(windows)]
 use hikari_updates::{ShellRun, WindowsHost};
@@ -61,7 +61,10 @@ enum Request {
 }
 
 enum Event {
-    Notice { message: String, at_start: bool },
+    Notice {
+        problem: UpdateProblem,
+        at_start: bool,
+    },
     Checking(bool),
     Finished(CheckEvent),
     Installer(InstallerSnapshot),
@@ -275,10 +278,9 @@ impl Worker {
                     if expect_health {
                         self.checker.installer_mut().expect_health_report();
                     }
-                    let message = self.checker.installer_mut().start();
-                    if !message.is_empty() {
+                    if let Some(problem) = self.checker.installer_mut().start() {
                         self.send(Event::Notice {
-                            message,
+                            problem,
                             at_start: true,
                         });
                     }
@@ -320,10 +322,10 @@ impl Worker {
                     let outcome = self.checker.download_offer();
                     self.downloading.store(false, Ordering::Relaxed);
                     match outcome {
-                        DownloadOutcome::Failed { message, report } => {
+                        DownloadOutcome::Failed { problem, report } => {
                             if report {
                                 self.send(Event::Notice {
-                                    message,
+                                    problem,
                                     at_start: false,
                                 });
                             }
@@ -748,13 +750,13 @@ fn notice(level: ToastLevel, title: SharedString, text: SharedString, cx: &mut A
 
 fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
     match event {
-        Event::Notice { message, at_start } => {
+        Event::Notice { problem, at_start } => {
             let title = if at_start {
                 tr(cx, "main-window-install-update")
             } else {
                 tr(cx, "main-window-download-and-install")
             };
-            notice(ToastLevel::Error, title, message.into(), cx);
+            notice(ToastLevel::Error, title, problem_text(problem, cx), cx);
         }
         Event::Checking(checking) => entity.update(cx, |ui, cx| {
             ui.checking = checking;
@@ -1211,6 +1213,44 @@ fn progress_bar(progress: f64, cx: &App) -> impl IntoElement {
                 .bg(fill)
                 .w(gpui::relative(progress.clamp(0.0, 1.0) as f32)),
         )
+}
+
+fn problem_text(problem: UpdateProblem, cx: &App) -> SharedString {
+    use UpdateProblem as P;
+    let (id, args) = match problem {
+        P::DownloadFailed { error } => ("cannot-download-the-update", vec![error]),
+        P::WrongChecksum => ("the-downloaded-update-does-not", vec![]),
+        P::CannotWrite { folder } => ("cannot-write-the-update-to", vec![folder]),
+        P::DownloadGone { version } => ("the-download-of-hikarisub-changed", vec![version]),
+        P::OpenInstallFolder { version, file } => {
+            ("hikarisub-is-installed-for-all", vec![version, file])
+        }
+        P::InstallerNotStarted { version, file } => {
+            ("the-installer-of-hikarisub-could", vec![version, file])
+        }
+        P::InstallerNotFinished { version } => ("hikarisub-was-not-installed-its", vec![version]),
+        P::PackageRejected { version } => ("the-downloaded-hikarisub-package-did", vec![version]),
+        P::ReleaseNotChecked { version } => ("hikarisub-could-not-be-checked", vec![version]),
+        P::CannotKeepCopy { image } => ("cannot-keep-a-copy-of", vec![image]),
+        P::CannotReplace { image } => ("cannot-replace-so-the-update", vec![image]),
+        P::PutBack { version } => ("hikarisub-did-not-start-so", vec![version]),
+        P::PackageManagerBusy { version } => ("hikarisub-was-not-installed-because", vec![version]),
+        P::PackageManagerFailed {
+            version,
+            code,
+            file,
+        } => (
+            "the-package-manager-could-not",
+            vec![version, code.to_string(), file],
+        ),
+        P::NotInstalled { version, code } => (
+            "the-update-to-hikarisub-could",
+            vec![version, code.to_string()],
+        ),
+        P::Saved(text) => return text.into(),
+    };
+    let args: Vec<(&str, String)> = ["arg1", "arg2", "arg3"].into_iter().zip(args).collect();
+    tr_args(cx, &format!("main-window-{id}"), &args)
 }
 
 pub(crate) fn quit(cx: &mut App) {
