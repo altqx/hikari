@@ -103,7 +103,7 @@ The plugin manager ([PL4 #416](https://github.com/altqx/hikari/issues/416), [PL6
   Settings has no second copy of these switches. Each plugin has its own "Install updates automatically" check in its details.
 - **The install confirmation always opens,** even for a plugin that asks for nothing extra.
   - It lists the permissions, then the line on what every plugin may do, then who signed the package.
-  - For the unrestricted tier, the button is "Install with full access" in the danger style, with no extra checkbox.
+  - For the unrestricted tier, the button is "Install with full trust" in the danger style, with no extra checkbox.
 - **A held update:** an update that asks for more waits. Its list row says "<version> waits for you", and a bar in the details offers Review….
   - The prompt tags the new items "New" and marks the others "allowed now".
   - "Keep <current version>" skips only that version, so the next one asks again.
