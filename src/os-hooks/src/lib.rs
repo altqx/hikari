@@ -27,7 +27,8 @@ pub use credentials::{
 };
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
-    HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps, fault_for_test,
+    HangWatchdog, HangWatchdogConfig, RecoveryCallback, c_abort_for_test, disable_core_dumps,
+    fault_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};

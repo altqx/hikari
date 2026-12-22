@@ -22,6 +22,16 @@ pub fn fault_for_test() -> ! {
     platform::trigger_segfault()
 }
 
+/// Ends the process the way C libraries do. On Windows no handler hears of `std::process::abort`.
+pub fn c_abort_for_test() -> ! {
+    unsafe extern "C" {
+        fn abort() -> !;
+    }
+    disable_core_dumps();
+    // SAFETY: The C library's `abort` has no preconditions.
+    unsafe { abort() }
+}
+
 /// Configuration for [`HangWatchdog`].
 #[derive(Debug, Clone)]
 pub struct HangWatchdogConfig {

@@ -5,7 +5,7 @@ use hikari_helper_framing::Outcome;
 use hikari_os_hooks::{
     CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashGuard, HangWatchdog, HangWatchdogConfig,
     SingleInstance, SingleInstanceLocation, SingleInstanceRequest, SingleInstanceRole,
-    WindowRequest, disable_core_dumps, fault_for_test, hold_setup_mutex_for_test,
+    WindowRequest, c_abort_for_test, disable_core_dumps, fault_for_test, hold_setup_mutex_for_test,
     install_panic_record_hook, run_crash_monitor_server,
 };
 use std::io::{self, Write};
@@ -101,7 +101,7 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
     std::mem::forget((guard, child));
     match how {
         "exit" => process::exit(0),
-        "abort" => process::abort(),
+        "abort" => c_abort_for_test(),
         "panic" => panic!("intentional panic"),
         _ => fault_for_test(),
     }
