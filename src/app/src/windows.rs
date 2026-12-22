@@ -200,8 +200,29 @@ fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
         window.resize(target.size.max(&MIN_SIZE));
     }
     if place.maximized {
-        window.set_maximized(true);
+        if wayland {
+            maximize_after_resize(window, cx);
+        } else {
+            window.set_maximized(true);
+        }
     }
+}
+
+// MUST KILL: gpui's Wayland resize lands a task later; one that lands on a maximised window is a protocol error that ends the app.
+fn maximize_after_resize(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    window
+        .spawn(cx, async move |cx| {
+            cx.update(|window, cx| {
+                let wanted = with_windows(cx, |windows| {
+                    windows.entry(id).is_some_and(|w| w.place.maximized)
+                });
+                if wanted == Some(true) {
+                    window.set_maximized(true);
+                }
+            })
+        })
+        .detach();
 }
 
 fn window_title(cx: &App) -> String {
