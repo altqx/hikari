@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use hikari_automation::SharedLuaTrust;
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::I18n;
 use hikari_node_effects::karaoke_layout::Resolution;
@@ -16,7 +17,7 @@ use hikari_node_effects::{
     card_fields, copied_nodes, delete_graph, document_graphs, edit_graph,
     export_template_lines_session, field_spec, flatten_graph, folds_unwired_outputs,
     free_graph_name, free_node_id, graph_at, graph_candidates, graph_text, grouped_nodes,
-    input_label, is_generated_by, is_graph_name, is_lua_node, is_typesetting_source,
+    holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node, is_typesetting_source,
     laid_out_graph, line_ref, node_catalogue, node_field, node_graph_presets, node_ports,
     node_spec, node_tag_names, node_tag_spec, nodes_in_frame, parse_graph, plugin_nodes,
     plugin_of_node_type, port_type_name, port_type_named, port_types_connect,
@@ -205,28 +206,6 @@ fn new_graph_node(id: String, node_type: String, at: Option<(f64, f64)>) -> Grap
         collapsed: false,
         shown: Vec::new(),
     }
-}
-
-fn lua_of_graphs(graphs: &[DocumentGraph]) -> BTreeSet<String> {
-    graphs
-        .iter()
-        .filter_map(|g| lua_of_graph(g.graph.as_ref().ok()?))
-        .flatten()
-        .collect()
-}
-
-fn lua_of_graph(graph: &NodeGraph) -> Option<BTreeSet<String>> {
-    let lua = flatten_graph(graph)
-        .ok()?
-        .nodes
-        .into_iter()
-        .filter(is_lua_node)
-        .map(|n| {
-            let fields = ["code", "inputs", "outputs", "path_expression"];
-            format!("{}{:?}", n.node_type, fields.map(|f| node_field(&n, f)))
-        })
-        .collect();
-    Some(lua)
 }
 
 fn run_has_errors(run: &NodeEffectRun) -> bool {
@@ -632,10 +611,10 @@ pub struct NodeEffectsController {
     editable: bool,
     shown: bool,
     preview_on_video: bool,
-    trusted_lua: BTreeMap<SessionSerial, Vec<BTreeSet<String>>>,
+    trust: SharedLuaTrust,
+    lua_trusted: bool,
     pending_asks: bool,
     trusted_copy: Option<String>,
-    document_lua: BTreeSet<String>,
     library_folder: Option<PathBuf>,
     project_folder: Option<PathBuf>,
     plugin_graphs: Vec<PluginContentGraph>,
@@ -721,10 +700,10 @@ impl NodeEffectsController {
             editable: false,
             shown: false,
             preview_on_video: true,
-            trusted_lua: BTreeMap::new(),
+            trust: SharedLuaTrust::default(),
+            lua_trusted: false,
             pending_asks: false,
             trusted_copy: None,
-            document_lua: BTreeSet::new(),
             library_folder: None,
             project_folder: None,
             plugin_graphs: Vec::new(),
@@ -895,6 +874,7 @@ impl NodeEffectsController {
         if self.seen_revision == Some(session.revision())
             && (!self.graphs.is_empty() == self.current.is_some())
         {
+            self.check_trust(session);
             if self.follow_active_line(session) && self.shown {
                 self.run_preview_sync(session);
             }
@@ -926,7 +906,6 @@ impl NodeEffectsController {
     pub fn document_closed(&mut self) {
         self.start_over(None);
         self.graphs.clear();
-        self.document_lua.clear();
         self.unreadable.clear();
         self.newer_format = false;
         self.sources.clear();
@@ -1087,7 +1066,6 @@ impl NodeEffectsController {
     fn reload(&mut self, session: &DocumentSession) {
         let doc = session.document();
         self.graphs = document_graphs(doc);
-        self.document_lua = lua_of_graphs(&self.graphs);
         if self.current_graph().is_none() {
             self.current = self.graphs.first().map(|g| g.line);
         }
@@ -1112,6 +1090,7 @@ impl NodeEffectsController {
                 self.graph = None;
             }
         }
+        self.check_trust(session);
         if self.view().is_none() {
             self.path.clear();
         }
@@ -1494,41 +1473,31 @@ impl NodeEffectsController {
     }
 
     pub fn trusted(&self) -> bool {
-        !self.has_lua() || (!self.pending_asks && self.document_trusted())
+        !self.has_lua() || (!self.pending_asks && self.lua_trusted)
     }
 
-    fn document_trusted(&self) -> bool {
-        self.seen_serial
-            .is_some_and(|serial| self.trusts(serial, &self.document_lua))
+    /// Shares `trust` with the template editor: trusting a document in one trusts it in both.
+    pub fn set_trust(&mut self, trust: SharedLuaTrust) {
+        self.trust = trust;
     }
 
-    fn trusted_in(&self, session: &DocumentSession) -> bool {
-        let lua = lua_of_graphs(&document_graphs(session.document()));
-        self.trusts(session.serial(), &lua)
+    fn check_trust(&mut self, session: &DocumentSession) {
+        self.lua_trusted = self.trust.borrow().trusts(session);
     }
 
-    fn trusts(&self, serial: SessionSerial, lua: &BTreeSet<String>) -> bool {
-        self.trusted_lua
-            .get(&serial)
-            .is_some_and(|approved| approved.iter().any(|set| lua.is_subset(set)))
-    }
-
-    fn trust_lua_of(&mut self, session: &DocumentSession) {
-        let lua = lua_of_graphs(&document_graphs(session.document()));
-        if !self.trusts(session.serial(), &lua) {
-            self.trusted_lua
-                .entry(session.serial())
-                .or_default()
-                .push(lua);
-        }
-    }
-
-    /// Lets the Lua that the document's graphs hold now run, with a pending edit. Lua that gets in
-    /// by anything but an edit made here asks again.
+    /// Lets the Lua that the document holds now run, with a pending edit. Lua that gets in by
+    /// anything but an edit made here asks again.
     pub fn trust_document(&mut self, session: &mut DocumentSession) {
         self.commit(session);
-        self.trust_lua_of(session);
-        if self.shown {
+        self.trust.borrow_mut().trust(session);
+        self.trust_changed(session);
+    }
+
+    /// Runs the preview that waited for trust, wherever the user gave it.
+    pub fn trust_changed(&mut self, session: &DocumentSession) {
+        let was_trusted = self.lua_trusted;
+        self.check_trust(session);
+        if self.shown && self.lua_trusted != was_trusted {
             self.run_preview_sync(session);
         }
     }
@@ -2035,6 +2004,7 @@ impl NodeEffectsController {
         self.graph = Some(root);
         self.pending = true;
         self.edits += 1;
+        self.check_trust(session);
         if self.shown {
             self.run_preview_sync(session);
         }
@@ -2055,19 +2025,11 @@ impl NodeEffectsController {
         origin: InsertOrigin,
         session: &DocumentSession,
     ) {
-        self.pending_asks |=
-            !origin.keeps_lua_trust() && !self.lua_approved_with(inserted, session);
+        self.pending_asks |= !origin.keeps_lua_trust()
+            && holds_lua(inserted)
+            && !self.trust.borrow().trusts_with_graph(session, inserted);
         self.edit_view(v, session);
         self.pending_asks &= self.pending;
-    }
-
-    fn lua_approved_with(&self, inserted: &NodeGraph, session: &DocumentSession) -> bool {
-        lua_of_graph(inserted).is_some_and(|mut lua| {
-            lua.is_empty() || {
-                lua.extend(lua_of_graphs(&document_graphs(session.document())));
-                self.trusts(session.serial(), &lua)
-            }
-        })
     }
 
     fn edit_view_if_changed(&mut self, from: &NodeGraph, to: NodeGraph, session: &DocumentSession) {
@@ -2092,10 +2054,10 @@ impl NodeEffectsController {
             return;
         };
         let with_ch = self.with_choice(graph, session.document());
-        let trusted = !asks && self.trusted_in(session);
+        let trusted = !asks && self.trust.borrow().trusts(session);
         if edit_graph(session, cur, &with_ch).is_ok() {
             if trusted {
-                self.trust_lua_of(session);
+                self.trust.borrow_mut().trust(session);
             }
             let text = self.graph_line_text(session.document());
             self.choices.entry(cur).or_default().graph_text = text;
@@ -2124,12 +2086,12 @@ impl NodeEffectsController {
         if !self.editable {
             return false;
         }
-        let trusted = origin.keeps_lua_trust() && self.trusted_in(session);
+        let trusted = origin.keeps_lua_trust() && self.trust.borrow().trusts(session);
         if !cmd(session) {
             return false;
         }
         if trusted {
-            self.trust_lua_of(session);
+            self.trust.borrow_mut().trust(session);
         }
         self.seen_revision = None;
         self.refresh(session);

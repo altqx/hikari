@@ -2515,9 +2515,7 @@ impl NodeGraphView {
             window,
             cx,
             |this: &mut Self, cx| {
-                this.effects.update(cx, |e, cx| {
-                    e.edit(cx, |c, s| c.trust_document(s));
-                });
+                this.effects.update(cx, NodeEffects::trust_document);
             },
             |this: &mut Self, open, _| this.trust_details = open,
             |this: &mut Self, cx| {
