@@ -25,6 +25,7 @@ pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
+pub mod inline_bars;
 pub mod inline_overlay;
 pub mod key_router;
 pub mod keymap;
@@ -35,12 +36,14 @@ pub mod menu_data;
 pub mod menu_help;
 pub mod menu_hosts;
 pub mod menu_icons;
+pub mod menu_ids;
 pub mod menu_placement;
 pub mod menu_popup;
 pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
+pub mod pending_edits;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
@@ -53,14 +56,16 @@ pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
+pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
+pub mod widgets;
 pub mod window_frame;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
+    SharedSessionEntity, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -96,14 +101,15 @@ pub use file_dialog::{
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
     OpenFolderRequest, SaveFileRequest, VIDEO_EXTENSIONS, all_files_filter, audio_filters,
     ensure_default_extension, filter_matching_paths, is_video_extension, keyframes_filters,
-    lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
+    lyrics_filters, path_to_file_url, picker_folder, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
+    with_picker_folder,
 };
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
     FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
 };
-pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
+pub use font_family_box::{FontFamilyBoxEvent, FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
@@ -126,6 +132,10 @@ pub use hotkey_capture::{
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
     program_direction,
+};
+pub use inline_bars::{
+    BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
+    register_inline_bar_source,
 };
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
@@ -159,7 +169,7 @@ pub use menu_bar::{
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
     menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::default_menu_bar;
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -184,14 +194,17 @@ pub use overlays::{
     named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
-    PanelDescriptor, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry,
-    PanelView, register_catalog_panels, register_panel, request_panel, show_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
+    PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents, PanelEventsHandle, PanelHost,
+    PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelStatus, PanelView,
+    api_close_panel, api_focus_panel, api_open_panel, panel_menu_rows, panel_statuses,
+    register_catalog_panels, register_panel, register_panel_menu, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
     empty_state_icon_asset_path, panel_padding_px,
 };
+pub use pending_edits::commit_pending_edits;
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
@@ -234,15 +247,21 @@ pub use shell_windows::{
     shared_session, shell_window_of,
 };
 pub use status_bar::{
-    AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
-    SourceGeometry, StatusAlignment, StatusBarController, StatusBarEvent, StatusBarField,
-    StatusBarFields, StatusBarHost, StatusBarInputs, StatusBarProgress, StatusSegment,
-    format_plugins_busy, format_selection_status, source_aspect, toggle_status_bar_item_visibility,
+    AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
+    STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
+    StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
+    StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
+    format_selection_status, set_status_text, show_status_message, source_aspect,
+    toggle_status_bar_item_visibility,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
     TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+};
+pub use unapplied_work::{
+    UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
+    register_unapplied_work,
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
@@ -251,6 +270,11 @@ pub use video_overlay::{
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
     WheelSource, wheel_scroll_pixels,
+};
+pub use widgets::{
+    BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
+    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
+    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,

@@ -218,6 +218,11 @@ impl VisualToolsController {
         }
     }
 
+    /// Whether the active tool uses middle-button drags, which otherwise pan the video.
+    pub fn takes_middle_button(&self) -> bool {
+        self.tool.takes_middle_button()
+    }
+
     pub const fn active_family(&self) -> Family {
         self.family
     }

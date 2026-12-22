@@ -3,6 +3,7 @@
 pub mod association_offer;
 pub mod background_open_ui;
 pub mod close_review;
+pub mod document_tab_bar;
 pub mod recovery;
 pub mod reference_comparison;
 pub mod tab_bar;
@@ -20,6 +21,7 @@ pub use close_review::{
     ConvertToAssPrompt, FreedMemoryHook, FreedMemoryReclaimer, KanjiPairStatus, KanjiTimerBridge,
     KanjiTimerPair, MultiCloseReview, ReviewDocumentRow, ReviewSaveAsPicker, SingleCloseQuestion,
 };
+pub use document_tab_bar::{DocumentTab, DocumentTabBar, DocumentTabBarEvent};
 pub use recovery::{
     AutosaveDateRange, AutosaveDialogRow, AutosaveEntryKind, AutosavesDialogView, BeforeWriteHook,
     HomeContinueCardState, RecoveryAutosavesDialog, RecoveryBundleSummary, RecoveryCoordinator,

@@ -1,0 +1,465 @@
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui::{App, BorrowAppContext, Global, Subscription};
+use hikari_audio_core::{AudioBoxPlayer, DisplayAudio};
+use hikari_audio_output::{
+    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, SystemOutputDevice,
+    output_device_choices,
+};
+use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer, active_audio_panel};
+use hikari_i18n::FluentArgs;
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{CommandError, CommandRegistry, I18nHandle, SettingsChanged, SettingsHandle};
+use serde_json::{Value, json};
+
+use crate::audio_wiring::AppAudioHandle;
+use crate::video_wiring::LiveVideoHandle;
+
+/// Plays a short tone on one output device, then returns to the configured one.
+/// Args: `{"device": <row of AUDIO_OUTPUT_CHOICES> | "<device name>"}`; `""` and row 0 are the
+/// system default.
+pub const AUDIO_TEST_SOUND: &str = "AUDIO_TEST_SOUND";
+/// Returns `{looking, labels, ids, names, index}` (rows aligned) for the output device list, listing devices off the UI
+/// thread the first time. Args: `{"refresh": true}` lists them again.
+pub const AUDIO_OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
+/// Dispatched when the output device list changes; watch it with `CommandRegistry::add_observer`.
+pub const AUDIO_OUTPUTS_CHANGED: &str = "AUDIO_OUTPUTS_CHANGED";
+
+const TEST_SOUND_RATE: i32 = 48_000;
+const TEST_SOUND_FRAMES: i64 = TEST_SOUND_RATE as i64 / 2;
+const TEST_SOUND_FADE: f64 = TEST_SOUND_RATE as f64 / 50.0;
+const TEST_SOUND_HZ: f64 = 660.0;
+const TEST_SOUND_AMPLITUDE: f64 = 10_000.0;
+const POSITION_POLL: Duration = Duration::from_millis(5);
+
+const IDLE: u8 = 0;
+const STARTING: u8 = 1;
+const PLAYING: u8 = 2;
+
+type Job = Box<dyn FnOnce(&AudioBoxPlayer) + Send>;
+
+#[derive(Clone, Copy)]
+struct Heard {
+    ms: i64,
+    at: Instant,
+    speed: f64,
+}
+
+struct ControlShared {
+    state: AtomicU8,
+    generation: AtomicU64,
+    heard: Mutex<Option<Heard>>,
+}
+
+/// Runs every call into the player on its own thread, so a device that is slow or impossible to
+/// open never blocks the UI thread.
+pub struct AudioControl {
+    jobs: Mutex<Sender<Job>>,
+    shared: Arc<ControlShared>,
+}
+
+impl AudioControl {
+    fn spawn(player: AudioBoxPlayer) -> Arc<Self> {
+        let (jobs, rx) = mpsc::channel::<Job>();
+        let shared = Arc::new(ControlShared {
+            state: AtomicU8::new(IDLE),
+            generation: AtomicU64::new(0),
+            heard: Mutex::new(None),
+        });
+        let worker_shared = Arc::clone(&shared);
+        let spawned = thread::Builder::new()
+            .name("hikari-audio-control".into())
+            .spawn(move || {
+                loop {
+                    match rx.recv_timeout(POSITION_POLL) {
+                        Ok(job) => job(&player),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                    publish_position(&player, &worker_shared);
+                }
+            });
+        if let Err(err) = spawned {
+            eprintln!("audio output thread not started: {err}");
+        }
+        Arc::new(Self {
+            jobs: Mutex::new(jobs),
+            shared,
+        })
+    }
+
+    fn send(&self, job: impl FnOnce(&AudioBoxPlayer) + Send + 'static) {
+        if let Ok(jobs) = self.jobs.lock() {
+            let _ = jobs.send(Box::new(job));
+        }
+    }
+
+    fn begin(&self) -> u64 {
+        let generation = self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.shared.state.store(STARTING, Ordering::Release);
+        if let Ok(mut heard) = self.shared.heard.lock() {
+            *heard = None;
+        }
+        generation
+    }
+
+    fn run_started(&self, generation: u64, start: impl FnOnce(&AudioBoxPlayer) + Send + 'static) {
+        let shared = Arc::clone(&self.shared);
+        self.send(move |player| {
+            if shared.generation.load(Ordering::Acquire) != generation {
+                return;
+            }
+            start(player);
+            let next = if player.playing() { PLAYING } else { IDLE };
+            if shared.generation.load(Ordering::Acquire) == generation {
+                shared.state.store(next, Ordering::Release);
+            }
+        });
+    }
+}
+
+fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared) {
+    if shared.state.load(Ordering::Acquire) != PLAYING {
+        return;
+    }
+    if !player.playing() {
+        shared.state.store(IDLE, Ordering::Release);
+        return;
+    }
+    let rate = i64::from(player.source_format().sample_rate);
+    if rate <= 0 {
+        return;
+    }
+    let heard = Heard {
+        ms: player.position().saturating_mul(1000) / rate,
+        at: Instant::now(),
+        speed: player.speed(),
+    };
+    if let Ok(mut slot) = shared.heard.lock() {
+        *slot = Some(heard);
+    }
+}
+
+impl AudioOutputControl for AudioControl {
+    fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64 {
+        let generation = self.begin();
+        self.run_started(generation, move |player| {
+            player.set_volume(volume);
+            player.set_speed(speed);
+            player.play(start_sample, sample_count);
+        });
+        generation
+    }
+
+    fn play_clip(&self, clip: Arc<DisplayAudio>, volume: f64) -> u64 {
+        let generation = self.begin();
+        self.run_started(generation, move |player| {
+            player.set_volume(volume);
+            player.play_clip(Some(clip));
+        });
+        generation
+    }
+
+    fn stop(&self) {
+        self.shared.generation.fetch_add(1, Ordering::AcqRel);
+        self.shared.state.store(IDLE, Ordering::Release);
+        self.send(AudioBoxPlayer::stop);
+    }
+
+    fn set_volume(&self, volume: f64) {
+        self.send(move |player| player.set_volume(volume));
+    }
+
+    fn current_play(&self) -> Option<u64> {
+        (self.shared.state.load(Ordering::Acquire) != IDLE)
+            .then(|| self.shared.generation.load(Ordering::Acquire))
+    }
+
+    fn position_ms(&self) -> Option<i64> {
+        if self.shared.state.load(Ordering::Acquire) != PLAYING {
+            return None;
+        }
+        let heard = (*self.shared.heard.lock().ok()?)?;
+        let since = heard.at.elapsed().as_secs_f64() * 1000.0 * heard.speed;
+        Some(heard.ms + since as i64)
+    }
+}
+
+struct AudioOutputState {
+    control: Arc<AudioControl>,
+    devices: Option<Vec<SystemOutputDevice>>,
+    listing: bool,
+    test_sounds: u64,
+    _settings: Option<Subscription>,
+}
+
+impl Global for AudioOutputState {}
+
+pub fn install_audio_player(cx: &mut App) {
+    if cx.has_global::<AudioOutputState>() {
+        return;
+    }
+    let audio = cx
+        .try_global::<AppAudioHandle>()
+        .map(|h| Arc::clone(&h.shared.audio))
+        .unwrap_or_default();
+    let player_audio = Arc::clone(&audio);
+    let player = AudioBoxPlayer::from_factory(
+        || -> Box<dyn AudioOutputPort + Send> { Box::new(CpalOutput::default()) },
+        move || player_audio.lock().ok().and_then(|slot| slot.clone()),
+    );
+    player.set_output_device(configured_device_name(cx));
+    let control = AudioControl::spawn(player);
+    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+        live.attach_audio_output(Arc::clone(&control) as Arc<dyn AudioOutputControl>, audio);
+    }
+    cx.set_global(AudioPanelPlayer(
+        Arc::clone(&control) as Arc<dyn AudioOutputControl>
+    ));
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .map(|settings| {
+            cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+                let device_changed = event.changed_ids.iter().any(|id| {
+                    *id == ids::AUDIO_OUTPUT_DEVICE || *id == ids::AUDIO_OUTPUT_DEVICE_NAME
+                });
+                if event.full_reload || device_changed {
+                    let name = configured_device_name(cx);
+                    control_of(cx).send(move |player| {
+                        player.set_output_device(name);
+                        player.switch_output();
+                    });
+                }
+            })
+        });
+    cx.set_global(AudioOutputState {
+        control,
+        devices: None,
+        listing: false,
+        test_sounds: 0,
+        _settings: settings,
+    });
+    register_output_commands(cx);
+}
+
+fn register_output_commands(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler(AUDIO_TEST_SOUND, |args, _window, cx| {
+            let name = match args.get("device") {
+                Some(Value::String(name)) => name.clone(),
+                Some(Value::Number(row)) => {
+                    let row = row
+                        .as_u64()
+                        .and_then(|r| usize::try_from(r).ok())
+                        .ok_or_else(|| CommandError::InvalidArgs("device".to_owned()))?;
+                    let choice = output_choices(cx)
+                        .and_then(|choices| choices.into_iter().nth(row))
+                        .ok_or_else(|| CommandError::InvalidArgs("device".to_owned()))?;
+                    device_name_of(&choice)
+                }
+                _ => return Err(CommandError::InvalidArgs("device".to_owned())),
+            };
+            play_test_sound(name, cx);
+            Ok(json!({ "played": true }))
+        });
+        reg.register_handler(AUDIO_OUTPUT_CHOICES, |args, _window, cx| {
+            let refresh = args.get("refresh").and_then(Value::as_bool) == Some(true);
+            Ok(output_choices_value(refresh, cx))
+        });
+        reg.register_handler(AUDIO_OUTPUTS_CHANGED, |_args, _window, _cx| Ok(Value::Null));
+    });
+}
+
+fn control_of(cx: &App) -> Arc<AudioControl> {
+    Arc::clone(&cx.global::<AudioOutputState>().control)
+}
+
+fn configured_device_name(cx: &App) -> String {
+    cx.try_global::<SettingsHandle>()
+        .map(|h| {
+            h.0.read(cx)
+                .text(ids::AUDIO_OUTPUT_DEVICE_NAME, WindowId(0))
+        })
+        .unwrap_or_default()
+}
+
+fn configured_device_id(cx: &App) -> String {
+    cx.try_global::<SettingsHandle>()
+        .map(|h| h.0.read(cx).text(ids::AUDIO_OUTPUT_DEVICE, WindowId(0)))
+        .unwrap_or_default()
+}
+
+fn device_name_of(choice: &OutputDeviceChoice) -> String {
+    match choice.kind {
+        OutputDeviceChoiceKind::SystemDefault => String::new(),
+        OutputDeviceChoiceKind::Device | OutputDeviceChoiceKind::Missing => choice.name.clone(),
+    }
+}
+
+fn list_devices_in_background(cx: &mut App) {
+    let Some(state) = cx.try_global::<AudioOutputState>() else {
+        return;
+    };
+    if state.listing {
+        return;
+    }
+    cx.global_mut::<AudioOutputState>().listing = true;
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    let spawned = thread::Builder::new()
+        .name("hikari-audio-devices".into())
+        .spawn(move || {
+            let devices = CpalOutput::default()
+                .devices()
+                .into_iter()
+                .map(|d| SystemOutputDevice {
+                    id: d.id,
+                    name: d.name,
+                    is_default: d.is_default,
+                })
+                .collect::<Vec<_>>();
+            let _ = sender.send(devices);
+        });
+    if spawned.is_err() {
+        cx.global_mut::<AudioOutputState>().listing = false;
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let devices = receiver.await.unwrap_or_default();
+        cx.update(|cx| {
+            let state = cx.global_mut::<AudioOutputState>();
+            state.listing = false;
+            let changed = state.devices.as_ref() != Some(&devices);
+            state.devices = Some(devices);
+            if changed {
+                let _ =
+                    CommandRegistry::dispatch_global(AUDIO_OUTPUTS_CHANGED, &Value::Null, None, cx);
+                hikari_audio_panel::output_devices_changed(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn output_choices(cx: &App) -> Option<Vec<OutputDeviceChoice>> {
+    let devices = cx.try_global::<AudioOutputState>()?.devices.as_ref()?;
+    Some(output_device_choices(
+        devices,
+        &configured_device_id(cx),
+        &configured_device_name(cx),
+    ))
+}
+
+fn output_choices_value(refresh: bool, cx: &mut App) -> Value {
+    let listed = cx
+        .try_global::<AudioOutputState>()
+        .is_some_and(|s| s.devices.is_some());
+    if refresh || !listed {
+        list_devices_in_background(cx);
+    }
+    let Some(choices) = output_choices(cx) else {
+        return json!({ "looking": true });
+    };
+    let chosen = configured_device_id(cx);
+    let index = choices.iter().position(|c| c.id == chosen).unwrap_or(0);
+    let saved_name = configured_device_name(cx);
+    let labels: Vec<String> = choices.iter().map(|c| device_label(c, cx)).collect();
+    let ids: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
+    let names: Vec<&str> = choices
+        .iter()
+        .map(|c| match c.kind {
+            OutputDeviceChoiceKind::SystemDefault => "",
+            OutputDeviceChoiceKind::Device => c.name.as_str(),
+            OutputDeviceChoiceKind::Missing => saved_name.as_str(),
+        })
+        .collect();
+    json!({ "looking": false, "labels": labels, "ids": ids, "names": names, "index": index })
+}
+
+fn device_label(choice: &OutputDeviceChoice, cx: &App) -> String {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.read(cx)) else {
+        return choice.name.clone();
+    };
+    match choice.kind {
+        OutputDeviceChoiceKind::SystemDefault => i18n.get("options-system-default").into_owned(),
+        OutputDeviceChoiceKind::Device => choice.name.clone(),
+        OutputDeviceChoiceKind::Missing => {
+            let mut args = FluentArgs::new();
+            args.set("arg1", choice.name.as_str());
+            let mut out = String::new();
+            if i18n.format_into("options-not-connected", &args, &mut out) {
+                out
+            } else {
+                choice.name.clone()
+            }
+        }
+    }
+}
+
+fn test_tone() -> Arc<DisplayAudio> {
+    let samples: Vec<i16> = (0..TEST_SOUND_FRAMES)
+        .map(|i| {
+            let t = i as f64;
+            let gain = (t / TEST_SOUND_FADE)
+                .min((TEST_SOUND_FRAMES as f64 - t) / TEST_SOUND_FADE)
+                .min(1.0);
+            let phase = std::f64::consts::TAU * TEST_SOUND_HZ * t / f64::from(TEST_SOUND_RATE);
+            (TEST_SOUND_AMPLITUDE * gain * phase.sin()) as i16
+        })
+        .collect();
+    let tone = DisplayAudio::new(TEST_SOUND_RATE, TEST_SOUND_FRAMES, None);
+    tone.append_frames(&samples, TEST_SOUND_FRAMES, 1);
+    tone.finish();
+    Arc::new(tone)
+}
+
+pub fn play_test_sound(device_name: String, cx: &mut App) {
+    if !cx.has_global::<AudioOutputState>() {
+        return;
+    }
+    if let Some(panel) = active_audio_panel(cx) {
+        panel.update(cx, |view, cx| view.stop_playback(cx));
+    }
+    let control = control_of(cx);
+    let configured = configured_device_name(cx);
+    let tone = test_tone();
+    let played = Arc::clone(&tone);
+    let generation = control.begin();
+    control.run_started(generation, move |player| {
+        player.stop();
+        player.set_output_device(device_name);
+        player.switch_output();
+        player.play_clip(Some(played));
+        player.set_output_device(configured);
+    });
+    let test = {
+        let state = cx.global_mut::<AudioOutputState>();
+        state.test_sounds += 1;
+        state.test_sounds
+    };
+    let wait = Duration::from_millis(
+        (TEST_SOUND_FRAMES * 1000 / i64::from(TEST_SOUND_RATE) + 200).unsigned_abs(),
+    );
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(wait).await;
+        cx.update(|cx| {
+            if cx.global::<AudioOutputState>().test_sounds != test {
+                return;
+            }
+            control_of(cx).send(move |player| {
+                if player.playing_clip(&tone) {
+                    player.stop();
+                }
+                player.switch_output();
+            });
+        });
+    })
+    .detach();
+}

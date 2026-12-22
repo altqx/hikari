@@ -282,7 +282,7 @@ impl FindReplaceHost for ActiveDocMutHost<'_> {
     }
 }
 
-fn is_empty_command_args(args: &Value) -> bool {
+pub fn is_empty_command_args(args: &Value) -> bool {
     match args {
         Value::Null => true,
         Value::Object(map) => map.is_empty(),
@@ -290,9 +290,13 @@ fn is_empty_command_args(args: &Value) -> bool {
     }
 }
 
-fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     if is_empty_command_args(args) {
-        return Ok(json!({ "panel": FIND_PANEL_NAME }));
+        return if hikari_shell::show_panel(FIND_PANEL_NAME, cx) {
+            Ok(json!({ "panel": FIND_PANEL_NAME }))
+        } else {
+            Err(CommandError::Execution("the Find panel is not here".into()))
+        };
     }
     let Some(map) = args.as_object() else {
         return Err(CommandError::Execution(
@@ -614,21 +618,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             reg.register_handler(FIND_REPLACE_COMMAND_ID, |args, _window, cx| {
                 run_find_replace_command(args, cx)
             });
-
-            for (cmd, target) in [
-                (SEARCH_COMMAND_ID, FIND_PANEL_NAME),
-                (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),
-                (QC_NOTES_COMMAND_ID, PROBLEMS_PANEL_NAME),
-            ] {
-                if reg.descriptor(cmd).is_none() {
-                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
-                }
-                reg.register_handler(cmd, move |_args, _window, _cx| {
-                    Ok(json!({ "panel": target }))
-                });
-            }
 
             for (cmd, dialog) in [
                 (SELECT_LINES_COMMAND_ID, "select_lines"),

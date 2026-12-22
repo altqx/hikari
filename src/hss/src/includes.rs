@@ -32,6 +32,7 @@ impl Default for IncludeLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IncludeError {
     AbsolutePathNotAllowed(String),
+    OutsideProject(String),
     InvalidPath(String),
     NotFound(String),
     Io(String),
@@ -60,6 +61,7 @@ impl fmt::Display for IncludeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AbsolutePathNotAllowed(p) => write!(f, "absolute include path not allowed: {p}"),
+            Self::OutsideProject(p) => write!(f, "included file is outside the project: {p}"),
             Self::InvalidPath(p) => write!(f, "invalid include path: {p}"),
             Self::NotFound(p) => write!(f, "included file not found: {p}"),
             Self::Io(msg) => write!(f, "include I/O error: {msg}"),
@@ -98,6 +100,8 @@ pub trait IncludeResolver: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedDocument {
     pub styles: Vec<StyleBlock>,
+    /// The included files' styles, before the root file's own override them.
+    pub included_styles: Vec<StyleBlock>,
     pub blocks: Vec<HssBlock>,
     pub mux: Option<MuxBlock>,
     pub mux_tracks: Vec<MuxTrackBlock>,
@@ -136,10 +140,12 @@ pub fn resolve_includes(
         resolver,
         &mut stack,
     )?;
+    let included_styles = state.styles.clone();
     state.merge_document_blocks(doc, root_path, DocumentTime::from_microseconds(0), false)?;
 
     Ok(ResolvedDocument {
         styles: state.styles,
+        included_styles,
         blocks: state.blocks,
         mux: state.mux,
         mux_tracks: state.mux_tracks,

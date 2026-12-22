@@ -3,7 +3,7 @@ use hikari_settings::{
     TieredName, TieredPresets, combine_tiers, hide_by_name, items_in, landing_name,
     other_tier_clash, presets_of_rows, project_path_of, remember_save_tier, remembered_save_tier,
     resolve_by_name, resolve_item, rows_of, send_to_other_tier, tier_clash_suggestion,
-    tier_from_text, tier_store, tier_text, visible_items,
+    tier_from_text, tier_store, tier_text, visible_items, write_in_project,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 use std::fs;
@@ -423,4 +423,50 @@ fn save_tier_rows_keep_one_row_per_bucket() {
         Some(Tier::Mine)
     );
     assert_eq!(added.len(), 4);
+}
+
+#[test]
+fn project_writes_replace_the_file_and_never_leave_the_project() {
+    let dir = temp_dir("write-in-project");
+    let root = dir.join("project");
+    let elsewhere = dir.join("elsewhere");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    let file = project_path_of("fontCatalogs", &root).unwrap();
+
+    write_in_project(&root, &file, b"one").unwrap();
+    write_in_project(&root, &file, b"two").unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"two");
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+
+    assert!(write_in_project(&root, &elsewhere.join("fonts.toml"), b"x").is_err());
+    assert!(write_in_project(&root, &root.join("../elsewhere/fonts.toml"), b"x").is_err());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        fs::remove_dir_all(root.join(".hikari")).unwrap();
+        symlink(&elsewhere, root.join(".hikari")).unwrap();
+        assert!(write_in_project(&root, &file, b"x").is_err());
+
+        fs::remove_file(root.join(".hikari")).unwrap();
+        fs::create_dir_all(root.join("shared")).unwrap();
+        symlink(root.join("shared"), root.join(".hikari")).unwrap();
+        write_in_project(&root, &file, b"kept inside").unwrap();
+        assert_eq!(
+            fs::read(root.join("shared/catalogs/fonts.toml")).unwrap(),
+            b"kept inside"
+        );
+
+        let secret = elsewhere.join("secret");
+        fs::write(&secret, b"mine").unwrap();
+        fs::remove_file(&file).unwrap();
+        symlink(&secret, &file).unwrap();
+        assert!(write_in_project(&root, &file, b"x").is_err());
+        assert_eq!(fs::read(&secret).unwrap(), b"mine");
+    }
+    assert!(!elsewhere.join("catalogs").exists());
+    assert!(!elsewhere.join("fonts.toml").exists());
+    let _ = fs::remove_dir_all(&dir);
 }
