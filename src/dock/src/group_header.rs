@@ -39,8 +39,29 @@ pub(crate) struct HeaderState {
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
     suffix_widths: RefCell<HashMap<(u64, String), f32>>,
     pub(crate) stops: HeaderStops,
+    toolbars: RefCell<HashMap<u64, FocusHandle>>,
+    shown: RefCell<HashMap<u64, String>>,
     pub(crate) side_bar_stops: HeaderStops,
     pub(crate) side_bar_strips: RefCell<HashMap<u64, Bounds<Pixels>>>,
+}
+
+impl HeaderState {
+    /// The panel shown under the header that has focus.
+    pub(crate) fn focused_panel(&self, window: &Window, cx: &App) -> Option<String> {
+        let owner = self
+            .stops
+            .focused_owner(window)
+            .or_else(|| self.focused_toolbar(window, cx))?;
+        self.shown.borrow().get(&owner).cloned()
+    }
+
+    fn focused_toolbar(&self, window: &Window, cx: &App) -> Option<u64> {
+        self.toolbars
+            .borrow()
+            .iter()
+            .find(|(_, toolbar)| toolbar.contains_focused(window, cx))
+            .map(|(owner, _)| *owner)
+    }
 }
 
 /// Focus handles of the tabs and `⋯` buttons, kept across frames by the header that owns them.
@@ -66,6 +87,14 @@ impl HeaderStops {
             .clone();
         let focused = handle.is_focused(window);
         handle.tab_stop(tab_stop || focused)
+    }
+
+    fn focused_owner(&self, window: &Window) -> Option<u64> {
+        self.0
+            .borrow()
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|((owner, _), _)| *owner)
     }
 
     #[cfg(test)]
@@ -222,6 +251,9 @@ pub(crate) fn render_group_header(
     let palette = DockPalette::from_app(cx);
     let node = group.node().as_u64();
     let active_ix = group.active_ix().min(tabs.len().saturating_sub(1));
+    if let Some(shown) = tabs.get(active_ix) {
+        state.shown.borrow_mut().insert(node, shown.name.clone());
+    }
     let header_bounds = state
         .bounds
         .borrow()
@@ -652,6 +684,12 @@ pub(crate) fn render_group_header(
 
     let toolbar_slot = suffix.map(|suffix| {
         let state = state.clone();
+        let toolbar_focus = state
+            .toolbars
+            .borrow_mut()
+            .entry(node)
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, _| {
                 let measured = f32::from(bounds.size.width).ceil();
@@ -684,6 +722,8 @@ pub(crate) fn render_group_header(
             .flex()
             .items_center()
             .overflow_hidden()
+            .track_focus(&toolbar_focus)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(measure)
             .child(suffix)
