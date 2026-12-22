@@ -1629,6 +1629,10 @@ impl VisualTool for DrawingTool {
         Family::Drawing
     }
 
+    fn presets_changed(&mut self, selection: i32, host: &mut dyn VisualHost, shown: bool) {
+        Self::presets_changed(self, selection, host, shown);
+    }
+
     fn takes_wheel(&self, event: &Pointer, _host: &dyn VisualHost) -> bool {
         !event.shift && !event.control
     }

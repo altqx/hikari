@@ -1,12 +1,15 @@
+use gpui_component::input::{InputEvent, InputState};
+use hikari_shell::controls::{Button, CheckBox, Segment, SegmentedButtons, TextField};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gpui::prelude::*;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -17,15 +20,16 @@ use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
+    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
+    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _, WorkspaceEntity,
+    WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
     FindQuestionInfo, FindRecent, FindReplace, FindReplaceHost, FindReplaceSettings, FindResult,
     FindScope, find_replace_from_options, find_replace_options,
 };
+use hikari_tools::find_replace::{FindInText, FindMatchAt};
 use serde_json::json;
 
 pub const FIND_PANEL_NAME: &str = "search";
@@ -566,6 +570,8 @@ pub struct FindReplacePanelView {
     error_log_count: usize,
     auto_answer: Option<FindAnswer>,
     pending_self_writes: usize,
+    fields: Option<(Entity<InputState>, Entity<InputState>)>,
+    field_subs: Vec<Subscription>,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
 }
@@ -638,6 +644,8 @@ impl FindReplacePanelView {
             error_log_count: 0,
             auto_answer: Some(FindAnswer::Ok),
             pending_self_writes: 0,
+            fields: None,
+            field_subs: Vec::new(),
             _i18n_sub,
             _settings_sub,
         }
@@ -901,8 +909,70 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
+    fn ensure_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fields.is_some() {
+            return;
+        }
+        let (find_label, replace_label) = {
+            let r = self.i18n.read(cx);
+            (
+                r.get("search-find").into_owned(),
+                r.get("search-replace-with").into_owned(),
+            )
+        };
+        let find_text = self.find_text();
+        let replace_text = self.replace_text();
+        let find = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(find_text)
+                .placeholder(find_label)
+        });
+        let replace = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(replace_text)
+                .placeholder(replace_label)
+        });
+        self.field_subs = vec![
+            cx.subscribe_in(
+                &find,
+                window,
+                |this, field, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        let text = field.read(cx).value().to_string();
+                        this.set_find_text(&text, cx);
+                    }
+                    InputEvent::PressEnter { .. } => this.find_next(cx),
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            ),
+            cx.subscribe_in(
+                &replace,
+                window,
+                |this, field, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        let text = field.read(cx).value().to_string();
+                        this.set_replace_text(&text, cx);
+                    }
+                    InputEvent::PressEnter { .. } => this.replace(cx),
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            ),
+        ];
+        self.fields = Some((find, replace));
+    }
+
     pub fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle, cx);
+        self.ensure_fields(window, cx);
+        let text = self.find_text();
+        if let Some((find, _)) = self.fields.clone() {
+            find.update(cx, |field, cx| {
+                if field.value() != text.as_str() {
+                    field.set_value(text, window, cx);
+                }
+                field.focus(window, cx);
+                field.select_all(window, cx);
+            });
+        }
     }
 
     pub fn escape_focus(&mut self, cx: &mut Context<Self>) {
@@ -1227,32 +1297,510 @@ impl Panel for FindReplacePanelView {
 }
 
 impl Render for FindReplacePanelView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_fields(window, cx);
+        let (find_field, replace_field) = self.fields.clone().expect("fields built above");
         let roles = active_theme(cx).roles;
-        let (dir, heading, count_text) = {
+        let (t, count_text) = {
             let r = self.i18n.read(cx);
-            (
-                r.direction(),
-                r.get("search-find").into_owned(),
-                self.count_text_with(r.runtime()),
-            )
+            let keys = [
+                "search-find",
+                "search-replace-with",
+                "search-show-replace",
+                "search-hide-replace",
+                "search-match-case",
+                "search-regular-expression",
+                "search-find-previous",
+                "search-find-next",
+                "search-find-all",
+                "search-options",
+                "search-replace",
+                "search-replace-all",
+                "search-no-matches",
+                "search-field",
+                "search-lines",
+                "search-in-text",
+                "search-match-at",
+                "search-include-comments",
+                "search-text-a0c30920",
+                "search-style",
+                "search-actor",
+                "search-effect",
+                "search-all",
+                "search-selected",
+                "search-from-selected",
+                "search-all-text",
+                "search-outside-tags",
+                "search-inside-tags",
+                "search-anywhere",
+                "search-start",
+                "search-end",
+                "search-close-results",
+            ];
+            let map: BTreeMap<&'static str, SharedString> = keys
+                .into_iter()
+                .map(|k| (k, SharedString::from(r.get(k).into_owned())))
+                .collect();
+            (map, self.count_text_with(r.runtime()))
         };
+        let get = |k: &str| t.get(k).cloned().unwrap_or_default();
+        let muted = colour_to_rgba(roles.muted());
+        let danger = colour_to_rgba(roles.danger());
+        let hover = colour_to_rgba(roles.hover());
+        let pressed = colour_to_rgba(roles.pressed());
+        let select = colour_to_rgba(roles.select());
+        let text_colour = colour_to_rgba(roles.text());
+        let tool =
+            |id: &'static str, icon_role: &'static str, label: SharedString, checked: bool| {
+                div()
+                    .id(id)
+                    .role(gpui::accesskit::Role::Button)
+                    .aria_label(label)
+                    .size(px(24.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .when(checked, |d| d.bg(pressed))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .child(crate::qt_controls::icon(icon_role, 16.0, roles.text()))
+            };
+        let toggle = |id: &'static str, text: &'static str, label: SharedString, on: bool| {
+            div()
+                .id(id)
+                .role(gpui::accesskit::Role::CheckBox)
+                .aria_label(label)
+                .h(px(18.0))
+                .px(px(3.0))
+                .flex()
+                .items_center()
+                .rounded(px(3.0))
+                .text_size(crate::qt_controls::role_px(TypeRole::CAPTION, cx))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if on { text_colour } else { muted })
+                .when(on, |d| d.bg(select))
+                .hover(move |s| s.bg(hover))
+                .cursor_pointer()
+                .child(text)
+        };
+        let replace_shown = self.opts.replace_shown;
+        let fold = div()
+            .id("findReplaceToggle")
+            .role(gpui::accesskit::Role::Button)
+            .aria_label(if replace_shown {
+                get("search-hide-replace")
+            } else {
+                get("search-show-replace")
+            })
+            .w(px(22.0))
+            .h(px(24.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .hover(move |s| s.bg(hover))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.opts.replace_shown = !this.opts.replace_shown;
+                cx.notify();
+            }))
+            .child(crate::qt_controls::icon(
+                if replace_shown {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                16.0,
+                roles.text(),
+            ));
+        let find_toggles = div()
+            .flex()
+            .flex_row()
+            .gap(px(2.0))
+            .child(
+                toggle(
+                    "findMatchCase",
+                    "Aa",
+                    get("search-match-case"),
+                    self.opts.match_case,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_match_case(cx))),
+            )
+            .child(
+                toggle(
+                    "findRegex",
+                    ".*",
+                    get("search-regular-expression"),
+                    self.opts.regex,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_regex(cx))),
+            );
+        let mut find_tf = TextField::new("findInput", &find_field)
+            .aria_label(get("search-find"))
+            .error(!self.pattern_error.is_empty())
+            .trailing(find_toggles, 48.0);
+        if self.opts.regex {
+            find_tf = find_tf.font(
+                crate::qt_controls::mono_font_family(cx),
+                hikari_shell::UiFont::current(cx).size.into(),
+            );
+        }
+        let find_box = div().flex_1().min_w(px(120.0)).child(find_tf);
+        let no_matches = count_text == get("search-no-matches").as_ref();
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .min_w(px(64.0))
+                    .flex()
+                    .justify_center()
+                    .text_color(if no_matches { danger } else { muted })
+                    .child(count_text),
+            )
+            .child(
+                tool(
+                    "findPreviousButton",
+                    "match-previous",
+                    get("search-find-previous"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.find_previous(cx))),
+            )
+            .child(
+                tool("findButton", "match-next", get("search-find-next"), false)
+                    .on_click(cx.listener(|this, _, _, cx| this.find_next(cx))),
+            )
+            .child(
+                tool(
+                    "findAllButton",
+                    "find-in-files",
+                    get("search-find-all"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.find_all(cx))),
+            )
+            .child(
+                tool(
+                    "findOptionsButton",
+                    "filter",
+                    get("search-options"),
+                    self.options_shown,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_options(cx))),
+            );
+        let row = |left: Option<gpui::AnyElement>, right: gpui::AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .child(div().w(px(22.0)).flex_none().children(left))
+                .child(right)
+        };
+        let mut controls = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .p(px(8.0))
+            .child(row(
+                Some(fold.into_any_element()),
+                find_box.into_any_element(),
+            ))
+            .child(row(None, div().flex_1().child(buttons).into_any_element()));
+        if !self.pattern_error.is_empty() {
+            controls = controls.child(row(
+                None,
+                div()
+                    .flex_1()
+                    .text_color(danger)
+                    .child(self.pattern_error.clone())
+                    .into_any_element(),
+            ));
+        }
+        if replace_shown {
+            let mut replace_tf = TextField::new("replaceInput", &replace_field)
+                .aria_label(get("search-replace-with"));
+            if self.opts.regex {
+                replace_tf = replace_tf.font(
+                    crate::qt_controls::mono_font_family(cx),
+                    hikari_shell::UiFont::current(cx).size.into(),
+                );
+            }
+            controls = controls
+                .child(row(
+                    None,
+                    div().flex_1().child(replace_tf).into_any_element(),
+                ))
+                .child(row(
+                    None,
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(4.0))
+                        .child(
+                            Button::new("replaceNextButton", get("search-replace"))
+                                .disabled(!self.find_enabled())
+                                .on_click(cx.listener(|this, _, _, cx| this.replace(cx))),
+                        )
+                        .child(
+                            Button::new("replaceAllButton", get("search-replace-all"))
+                                .disabled(!self.find_enabled())
+                                .on_click(cx.listener(|this, _, _, cx| this.replace_all(cx))),
+                        )
+                        .into_any_element(),
+                ));
+        }
+        if self.options_shown {
+            let weak = cx.entity().downgrade();
+            let seg = |id: &'static str,
+                       labels: Vec<SharedString>,
+                       current: usize,
+                       set: fn(&mut Self, usize, &mut Context<Self>)| {
+                let weak = weak.clone();
+                let segments = labels.into_iter().map(Segment::new).collect();
+                div().flex().flex_col().child(
+                    SegmentedButtons::new(id, segments, current).on_activate(move |i, _, cx| {
+                        let _ = weak.update(cx, |this, cx| set(this, i, cx));
+                    }),
+                )
+            };
+            let option = |label: SharedString, control: gpui::AnyElement| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .text_size(crate::qt_controls::role_px(TypeRole::SMALL, cx))
+                            .child(label),
+                    )
+                    .child(control)
+            };
+            const FIELDS: [FindField; 4] = [
+                FindField::Text,
+                FindField::Style,
+                FindField::Actor,
+                FindField::Effect,
+            ];
+            const LINES: [FindLines; 3] = [
+                FindLines::All,
+                FindLines::Selected,
+                FindLines::FromSelection,
+            ];
+            const IN_TEXT: [FindInText; 3] = [
+                FindInText::All,
+                FindInText::OutsideTags,
+                FindInText::InsideTags,
+            ];
+            const MATCH_AT: [FindMatchAt; 3] =
+                [FindMatchAt::Anywhere, FindMatchAt::Start, FindMatchAt::End];
+            let pos = |v: usize| v;
+            let options = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .pl(px(26.0))
+                .child(option(
+                    get("search-field"),
+                    seg(
+                        "findField",
+                        vec![
+                            get("search-text-a0c30920"),
+                            get("search-style"),
+                            get("search-actor"),
+                            get("search-effect"),
+                        ],
+                        pos(FIELDS
+                            .iter()
+                            .position(|f| *f == self.opts.field)
+                            .unwrap_or(0)),
+                        |this, i, cx| this.set_field(FIELDS[i], cx),
+                    )
+                    .into_any_element(),
+                ))
+                .child(option(
+                    get("search-lines"),
+                    seg(
+                        "findLines",
+                        vec![
+                            get("search-all"),
+                            get("search-selected"),
+                            get("search-from-selected"),
+                        ],
+                        LINES
+                            .iter()
+                            .position(|l| *l == self.opts.lines)
+                            .unwrap_or(0),
+                        |this, i, cx| this.set_lines(LINES[i], cx),
+                    )
+                    .into_any_element(),
+                ))
+                .child(option(
+                    get("search-in-text"),
+                    seg(
+                        "findInText",
+                        vec![
+                            get("search-all-text"),
+                            get("search-outside-tags"),
+                            get("search-inside-tags"),
+                        ],
+                        IN_TEXT
+                            .iter()
+                            .position(|v| *v == self.opts.in_text)
+                            .unwrap_or(0),
+                        |this, i, cx| {
+                            this.opts.in_text = IN_TEXT[i];
+                            this.refresh_probe(cx);
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element(),
+                ))
+                .child(option(
+                    get("search-match-at"),
+                    seg(
+                        "findMatchAt",
+                        vec![
+                            get("search-anywhere"),
+                            get("search-start"),
+                            get("search-end"),
+                        ],
+                        MATCH_AT
+                            .iter()
+                            .position(|v| *v == self.opts.match_at)
+                            .unwrap_or(0),
+                        |this, i, cx| {
+                            this.opts.match_at = MATCH_AT[i];
+                            this.refresh_probe(cx);
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element(),
+                ))
+                .child(
+                    CheckBox::new("findIncludeComments", get("search-include-comments"))
+                        .checked(self.opts.include_comments)
+                        .on_toggle(move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| this.set_include_comments(on, cx));
+                        }),
+                );
+            controls = controls.child(options);
+        }
         let mut root = div()
+            .id("search-tool")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "enter"
+                    && !key.modifiers.modified()
+                    && this.focus_handle.is_focused(window)
+                {
+                    cx.stop_propagation();
+                    this.find_next(cx);
+                }
+            }))
             .flex()
             .flex_col()
             .size_full()
-            .p(panel_padding_px())
-            .gap(px(6.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(format!("{heading}: {} ({count_text})", self.find_text(),)));
-        if !self.pattern_error.is_empty() {
-            root = root.child(
-                div()
-                    .text_color(colour_to_rgba(roles.danger()))
-                    .child(self.pattern_error.clone()),
-            );
+            .ui_font(cx)
+            .bg(colour_to_rgba(roles.field()))
+            .text_color(text_colour)
+            .child(controls);
+        if self.results_pane_visible {
+            let summary = self.results_summary_with(self.i18n.read(cx).runtime());
+            let results: Vec<(usize, FindResult)> =
+                self.results().iter().cloned().enumerate().collect();
+            let mut list = div()
+                .id("findResultsList")
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col();
+            for (i, r) in results {
+                if !r.header && !r.visible {
+                    continue;
+                }
+                let text = String::from_utf16_lossy(&r.text);
+                if r.header {
+                    list = list.child(
+                        div()
+                            .h(px(22.0))
+                            .px(px(8.0))
+                            .flex()
+                            .items_center()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(text),
+                    );
+                } else {
+                    let weak = cx.entity().downgrade();
+                    list = list.child(
+                        div()
+                            .id(("findResult", i))
+                            .h(px(22.0))
+                            .px(px(8.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .hover(move |s| s.bg(hover))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.show_result(i, cx)))
+                            .child(
+                                CheckBox::new(("findResultCheck", i), "")
+                                    .checked(r.checked)
+                                    .on_toggle(move |_, _, cx| {
+                                        let _ =
+                                            weak.update(cx, |this, cx| this.toggle_result(i, cx));
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .w(px(40.0))
+                                    .text_color(muted)
+                                    .child(format!("{}", r.key_line + 1)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(text),
+                            ),
+                    );
+                }
+            }
+            root = root
+                .child(div().h(px(1.0)).w_full().bg(colour_to_rgba(roles.line())))
+                .child(
+                    div()
+                        .h(px(28.0))
+                        .px(px(8.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(div().flex_1().text_color(muted).child(summary))
+                        .child(
+                            tool(
+                                "findResultsClose",
+                                "window-close",
+                                get("search-close-results"),
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.close_results(cx))),
+                        ),
+                )
+                .child(list);
         }
         root
     }

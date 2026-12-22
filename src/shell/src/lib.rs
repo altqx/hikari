@@ -4,6 +4,7 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod app_log;
+pub mod choose_styles;
 pub mod clash_review;
 pub mod colour_picker_content;
 mod colour_picker_parts;
@@ -17,6 +18,7 @@ pub mod dialog_frame;
 pub mod dialog_open;
 pub mod dynamic_menu;
 pub mod editbox_selection;
+pub mod edited_caret;
 pub mod file_dialog;
 pub mod focus;
 pub mod font_catalog_bar;
@@ -72,6 +74,7 @@ pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
     set_app_log_sink,
 };
+pub use choose_styles::{ChooseStylesEvent, ChooseStylesPopover};
 pub use clash_review::{
     ClashAcceptText, ClashAction, ClashNameTaken, ClashReviewCallback, ClashReviewSpec, ClashRow,
     ClashRowResult, open_clash_review,
@@ -96,6 +99,10 @@ pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_
 pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
+};
+pub use edited_caret::{
+    EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection, LineSelectionPort, LineSpan,
+    LineText, ReadLineSelectionFn, SelectInLineFn, edited_caret, line_selection, select_in_line,
 };
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
@@ -156,8 +163,8 @@ pub use keymap::{
     hotkey_id_of, hotkey_label, hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of,
     hotkey_window_short_ftl_id, is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of,
     main_default_hotkeys, open_button_shortcut_gesture, open_shortcut_gesture, parse_accel,
-    parse_legacy_script_hotkeys, portable_keys, pressed_keystroke, retired_hotkey_notice_ftl,
-    shown_keys, text_field_owns_key,
+    parse_legacy_script_hotkeys, portable_keys, retired_hotkey_notice_ftl, shown_keys,
+    text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
@@ -212,13 +219,13 @@ pub use popup_dropdown::{
     PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
 };
 pub use popup_kit::{
-    CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ContextMenuFieldKind, InlineBarEvent,
-    InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow, ListChooserSpec,
-    MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS,
-    MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec, MessageBoxView,
-    MessageChoice, MessageChoiceRole, MessageHost, MessageHostCallback, NoticeSeverity,
-    PopoverEvent, PopoverHost, PopoverMode, StackedToast, ToastLogRecord, ToastStackEvent,
-    ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu, is_leap_year,
+    CalendarDate, ContextMenuFieldKind, InlineBarEvent, InlineBarHost, ListChooser,
+    ListChooserCallback, ListChooserRow, ListChooserSpec, MAX_VISIBLE_TOAST_STACK,
+    MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent,
+    MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
+    MessageHost, MessageHostCallback, NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode,
+    StackedToast, ToastLogRecord, ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month,
+    field_opens_context_menu, is_leap_year,
 };
 pub use popup_window::{
     PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
@@ -265,8 +272,10 @@ pub use unapplied_work::{
     register_unapplied_work,
 };
 pub use video_overlay::{
-    PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VisualTool,
+    FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
+    VideoToolChromeFactory, VisualTool,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
