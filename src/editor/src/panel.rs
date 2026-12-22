@@ -265,6 +265,7 @@ impl EditorPanel {
             translation_glossary: String::new(),
             original_input: original_input.clone(),
             translation_input: translation_input.clone(),
+            review_strip: None,
             tag_buttons: TagButtonsModel::new(),
             tag_button_popover: tag_button_popover.clone(),
             colour_popover: colour_popover.clone(),

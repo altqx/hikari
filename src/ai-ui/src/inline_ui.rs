@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, px,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, anchored, canvas, deferred, div, point, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
