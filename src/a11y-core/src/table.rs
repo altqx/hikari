@@ -2,7 +2,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 /// Default bounded capacity of [`VirtualTableCache`].
-pub const DEFAULT_CELL_CACHE_CAPACITY: usize = 256;
+pub const DEFAULT_CELL_CACHE_CAPACITY: usize = 1024;
+
+/// Rows sent above and below the viewport, so a screen reader can step onto them and scroll.
+const EDGE_ROWS: usize = 5;
 
 /// Stable opaque identity of a subtitle row (matches `hikari_document::LineId` raw value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -322,7 +325,8 @@ impl VirtualTableCache {
         Some(self.sync_frame(&source))
     }
 
-    /// Builds the current frame's headers and bounded cell set (visible rows + pinned active cell).
+    /// Builds the current frame's headers and bounded cell set (visible rows, the rows next to them
+    /// and the pinned active cell).
     pub fn sync_frame(&mut self, source: &dyn VirtualTableSource) -> TableFrameSnapshot {
         let row_count = source.row_count();
         let column_count = source.column_count();
@@ -353,7 +357,9 @@ impl VirtualTableCache {
         if self.capacity > 0 && column_count > 0 && row_count > 0 {
             let range = viewport.row_range();
             let mut emitted_active = false;
-            let ordered_rows = planned_rows(&range, active_coords.map(|(r, _)| r));
+            let ordered_rows = planned_rows(&range, active_coords.map(|(r, _)| r))
+                .into_iter()
+                .chain(edge_rows(&range, row_count));
             let mut budget = self.capacity;
 
             if let Some((active_row, active_col)) = active_coords
@@ -373,6 +379,9 @@ impl VirtualTableCache {
                         break 'rows;
                     }
                     let is_active = active_coords == Some((row, col));
+                    if is_active && emitted_active {
+                        continue;
+                    }
                     if budget == 1 && !emitted_active && active_coords.is_some() && !is_active {
                         if let Some((ar, ac)) = active_coords
                             && let Some(cell) =
@@ -540,6 +549,13 @@ fn planned_rows(range: &Range<usize>, active_row: Option<usize>) -> Vec<usize> {
         delta += 1;
     }
     rows
+}
+
+fn edge_rows(viewport: &Range<usize>, row_count: usize) -> impl Iterator<Item = usize> {
+    let edge = if viewport.is_empty() { 0 } else { EDGE_ROWS };
+    let above = viewport.start.saturating_sub(edge)..viewport.start;
+    let below = viewport.end..viewport.end.saturating_add(edge).min(row_count);
+    above.chain(below)
 }
 
 fn build_cell(
@@ -833,7 +849,7 @@ mod tests {
     #[test]
     fn cell_cache_is_bounded_and_pins_active_cell() {
         let grid = FakeGrid::new(1_000);
-        let mut cache = VirtualTableCache::new(DEFAULT_CELL_CACHE_CAPACITY);
+        let mut cache = VirtualTableCache::new(256);
         let pinned = CellKey {
             line: A11yLineKey(1),
             column: A11yColumnKey(12),
@@ -842,7 +858,7 @@ mod tests {
         for row in 1..400 {
             cache.get_or_build(&grid, row, 12, Some(pinned)).unwrap();
         }
-        assert_eq!(cache.len(), DEFAULT_CELL_CACHE_CAPACITY);
+        assert_eq!(cache.len(), 256);
         assert!(cache.contains(pinned));
     }
 
@@ -855,11 +871,41 @@ mod tests {
             total_rows: 1_000,
         };
         grid.active = Some((120, 12));
-        let mut cache = VirtualTableCache::new(DEFAULT_CELL_CACHE_CAPACITY);
+        let mut cache = VirtualTableCache::new(256);
         let snap = cache.sync_frame(&grid);
-        assert_eq!(snap.cells.len(), DEFAULT_CELL_CACHE_CAPACITY);
+        assert_eq!(snap.cells.len(), 256);
         let active_key = snap.active_cell.unwrap();
         assert!(snap.cells.iter().any(|c| c.key == active_key));
+    }
+
+    #[test]
+    fn rows_next_to_the_viewport_are_sent_once_and_stay_inside_the_table() {
+        let mut grid = FakeGrid::new(30);
+        let rows = |grid: &FakeGrid, active| {
+            let mut cells: Vec<_> = VirtualTableCache::default()
+                .sync_frame(grid)
+                .cells
+                .iter()
+                .filter(|cell| cell.visible_col == 12)
+                .map(|cell| cell.visible_row)
+                .collect();
+            assert!(cells.contains(&active));
+            let len = cells.len();
+            cells.dedup();
+            assert_eq!(cells.len(), len);
+            (cells[0], cells[len - 1])
+        };
+        for (first_row, active, expected) in
+            [(10, 22, (5, 24)), (0, 3, (0, 14)), (18, 29, (13, 29))]
+        {
+            grid.viewport = ViewportWindow {
+                first_row,
+                visible_rows: 10,
+                total_rows: 30,
+            };
+            grid.active = Some((active, 12));
+            assert_eq!(rows(&grid, active), expected);
+        }
     }
 
     #[test]
