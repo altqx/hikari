@@ -522,7 +522,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 &spec_for("ui.grid_filter.run_marks_toggle.50k_lines", opts.quick),
                 || {
                     marks = !marks;
-                    model.set_run_marks(marks);
+                    model.set_run_marks(marks.then_some(|_| None));
                     shown.sync(&model);
                     model.run_marks_generation()
                 },
@@ -898,7 +898,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             assert!(session.commit_draft_as(format!("Edit step {i}").into_bytes()));
         }
         let doc_id = hikari_document::DocumentId(1);
-        let mut problems = hikari_api::ProblemStore::new();
+        let mut problems = hikari_api::Problems::new();
         let mut held = Vec::with_capacity(20);
         for i in 0..20 {
             let lid = hikari_subtitle::LineId(200 + i as u64);
@@ -916,7 +916,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             });
         }
         problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", held);
-        problems.refresh(doc_id, session.document());
+        problems.refresh(doc_id.0, session.document());
         let mut docs = BenchDocHost {
             id: doc_id,
             session,
@@ -958,7 +958,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
         let mut doc =
             hikari_document::SubtitleDocument::new(load_ass(&make_api_bench_ass(50_000)).document);
         let doc_id = hikari_document::DocumentId(1);
-        let mut problems = hikari_api::ProblemStore::new();
+        let mut problems = hikari_api::Problems::new();
         let mut held = Vec::with_capacity(100);
         for i in 0..100 {
             let lid = hikari_subtitle::LineId(1 + (i as u64) * 499);
@@ -976,7 +976,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             });
         }
         problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", held);
-        problems.refresh(doc_id, &doc);
+        problems.refresh(doc_id.0, &doc);
         let unrelated = hikari_subtitle::LineId(2);
         let mut tick = 0usize;
         let res = run_bench(&spec_for("api.problems.refresh.50k", opts.quick), || {
@@ -984,7 +984,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             updated.text = format!("Typed {tick}").into_bytes();
             tick += 1;
             assert!(doc.replace_line(hikari_subtitle::SharedLine::new(updated)));
-            problems.refresh(doc_id, &doc)
+            problems.refresh(doc_id.0, &doc)
         })
         .map_err(|e| e.to_string())?;
         results.push(res);
@@ -1050,7 +1050,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 id: doc_id,
                 session: hikari_document::DocumentSession::new(subtitle_doc.clone(), false),
             };
-            let mut problems = hikari_api::ProblemStore::new();
+            let mut problems = hikari_api::Problems::new();
             let mut batch = Vec::with_capacity(5_000);
             let mut filter_lines = Vec::with_capacity(5_000);
             for i in 0..5_000 {
@@ -1096,7 +1096,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 id: doc_id,
                 session: hikari_document::DocumentSession::new(subtitle_doc.clone(), false),
             };
-            let mut problems = hikari_api::ProblemStore::new();
+            let mut problems = hikari_api::Problems::new();
             let mut batch = Vec::with_capacity(10);
             for i in 0..10 {
                 let (lid, ref text) = line_ids[i * 100];

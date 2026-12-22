@@ -186,6 +186,16 @@ impl DocumentSession {
         session
     }
 
+    /// A read-only session holding this document, revision and selection, without the history.
+    pub fn read_only_copy(&self) -> Self {
+        let mut copy = Self::new(self.document().clone(), self.protected);
+        copy.revision = self.revision;
+        copy.version = self.version;
+        copy.read_only = true;
+        copy.set_selection(self.selection().clone());
+        copy
+    }
+
     pub fn with_history_budget(mut self, bytes: usize) -> Self {
         self.history = self.history.with_budget(bytes);
         self
@@ -302,6 +312,19 @@ impl DocumentSession {
                 generation,
             });
         }
+        true
+    }
+
+    /// Selects `selection`, writing the pending edit of the line that is left. False, with nothing
+    /// changed, when that edit is invalid and stays pending.
+    pub fn move_selection(&mut self, selection: Selection) -> bool {
+        if let Some(line) = selection.active
+            && self.selection().active != Some(line)
+            && !self.navigate_to(line)
+        {
+            return false;
+        }
+        self.set_selection(selection);
         true
     }
 

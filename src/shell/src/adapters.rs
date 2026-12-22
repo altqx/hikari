@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
-use hikari_document::document_files::{ProjectGarbageEdit, select_saved_active_line};
+use hikari_document::document_files::{
+    ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
+};
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
@@ -13,7 +15,7 @@ use hikari_document::{
     LoadEvent, LoadHandle, LoadProgress, Loaded, PlaybackCursor, ReloadTarget, SaveCompletion,
     SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff,
     SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
-    SubtitleFormat, WakeFn, start_background_load_with_options,
+    SubtitleFormat, WakeFn, WriteOutcome, start_background_load_with_options,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
@@ -992,7 +994,8 @@ impl DocumentSessionEntity {
         self.active_load.as_ref().map(|l| l.handle.clone())
     }
 
-    pub fn replace_session(&mut self, session: DocumentSession, cx: &mut Context<Self>) {
+    pub fn replace_session(&mut self, mut session: DocumentSession, cx: &mut Context<Self>) {
+        session.set_protected(self.session.is_protected());
         self.session = session;
         let events = self.session.drain_events();
         cx.emit(DocumentSessionChanged {
@@ -1011,8 +1014,9 @@ impl DocumentSessionEntity {
         cx.notify();
     }
 
+    /// See [`DocumentSession::move_selection`].
     pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, |s| s.set_selection(selection))
+        self.mutate(cx, |s| s.move_selection(selection))
     }
 
     pub fn navigate_to(&mut self, line: LineId, cx: &mut Context<Self>) -> bool {
@@ -1297,6 +1301,24 @@ impl DocumentSessionEntity {
         out
     }
 
+    /// Takes the underlying [`DocumentSession`] and its generations without emitting change events.
+    pub fn take_session(&mut self) -> (DocumentSession, SessionGenerations) {
+        let before = self.session.generations();
+        let session = std::mem::replace(&mut self.session, DocumentSession::new_empty_ass());
+        (session, before)
+    }
+
+    /// Restores a taken [`DocumentSession`] and emits [`DocumentSessionChanged`] if anything changed.
+    pub fn return_session(
+        &mut self,
+        session: DocumentSession,
+        before: SessionGenerations,
+        cx: &mut Context<Self>,
+    ) {
+        self.session = session;
+        self.finish_mutation(before, cx);
+    }
+
     fn mutate<F>(&mut self, cx: &mut Context<Self>, f: F) -> bool
     where
         F: FnOnce(&mut DocumentSession) -> bool,
@@ -1425,6 +1447,25 @@ impl WorkspaceEntity {
 
     pub fn set_project_garbage_source(&mut self, source: ProjectGarbageSource) {
         self.project_garbage_source = Some(source);
+    }
+
+    /// The `[Aegisub Project Garbage]` edits a copy of `id` written for `destination` takes.
+    pub fn project_garbage_to_save(
+        &self,
+        id: DocumentId,
+        destination: &Path,
+        cx: &App,
+    ) -> Vec<ProjectGarbageEdit> {
+        let ass = self
+            .session(id, cx)
+            .is_some_and(|s| s.parts().format == SubtitleFormat::Ass);
+        let source = self.project_garbage_source.as_ref().filter(|_| ass);
+        source
+            .map(|source| {
+                let shown_in = (self.active == Some(id)).then(|| self.active_window());
+                source(id, destination, shown_in, cx)
+            })
+            .unwrap_or_default()
     }
 
     pub fn tab_text_max_chars(&self) -> usize {
@@ -1582,12 +1623,30 @@ impl WorkspaceEntity {
             .and_then(|entry| entry.known_bytes.as_deref())
     }
 
+    pub fn set_known_bytes(&mut self, id: DocumentId, bytes: Vec<u8>) {
+        if let Some(entry) = self.meta.get_mut(&id) {
+            entry.known_bytes = Some(bytes);
+        }
+    }
+
     pub fn generation(&self, id: DocumentId) -> u64 {
         self.meta.get(&id).map_or(0, |entry| entry.generation)
     }
 
     pub fn last_save(&self, id: DocumentId) -> Option<SaveStatus> {
         self.meta.get(&id).and_then(|entry| entry.last_save)
+    }
+
+    /// The status bar text for a document's last save, or `None` when there is nothing to say.
+    pub fn save_status_ftl(&self, id: DocumentId, cx: &App) -> Option<&'static str> {
+        Some(match self.last_save(id)?.outcome {
+            None => "editor-saving",
+            Some(WriteOutcome::Written) if self.session(id, cx)?.is_dirty() => return None,
+            Some(WriteOutcome::Written) => "editor-saved",
+            Some(WriteOutcome::DurabilityUncertain) => "editor-saved-the-disk-could-not",
+            Some(WriteOutcome::Cancelled) => "editor-save-cancelled-nothing-was-written",
+            Some(WriteOutcome::Failed) => "editor-save-failed-the-file-on",
+        })
     }
 
     pub fn create_new(&mut self, cx: &mut Context<Self>) -> DocumentId {
@@ -1777,30 +1836,9 @@ impl WorkspaceEntity {
         let snapshot = entity
             .update(cx, |doc, cx| doc.prepare_save_with_flush(cx))
             .map_err(|_| SaveRefusal::InvalidDraft)?;
-        let active_line = {
-            let doc = entity.read(cx);
-            if doc.parts().format == SubtitleFormat::Ass {
-                let row = doc
-                    .selection()
-                    .active
-                    .and_then(|line_id| doc.document().row(line_id))
-                    .unwrap_or(0);
-                Some(row.to_string().into_bytes())
-            } else {
-                None
-            }
-        };
-        let (layout, project_garbage) = if snapshot.parts.format == SubtitleFormat::Ass {
-            let shown_in = (self.active == Some(id)).then(|| self.active_window());
-            let garbage = self
-                .project_garbage_source
-                .clone()
-                .map(|source| source(id, &destination, shown_in, cx))
-                .unwrap_or_default();
-            (layout, garbage)
-        } else {
-            (None, Vec::new())
-        };
+        let active_line = active_line_to_save(entity.read(cx).session());
+        let layout = layout.filter(|_| snapshot.parts.format == SubtitleFormat::Ass);
+        let project_garbage = self.project_garbage_to_save(id, &destination, cx);
         Ok(SavePlan {
             document: id,
             generation,

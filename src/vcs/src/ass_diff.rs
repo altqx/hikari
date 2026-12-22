@@ -236,10 +236,7 @@ pub(crate) struct ParsedAss {
     pub lines: Vec<AssLineSnapshot>,
     pub line_spans: Vec<SourceSpan>,
     pub events_format_end: Option<usize>,
-    pub events_header: String,
     pub events_format: Option<String>,
-    pub events_prefix: Vec<String>,
-    pub trailing_sections: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -312,20 +309,12 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
     let mut lines = Vec::new();
     let mut line_spans = Vec::new();
     let mut events_format_end = None;
-    let mut events_header = "[Events]".to_owned();
     let mut events_format: Option<String> = None;
-    let mut events_prefix = Vec::new();
-    let mut trailing_sections = Vec::new();
-    let mut saw_events = false;
 
     for section in doc.sections.iter() {
         let sec_name = String::from_utf8_lossy(&section.header).into_owned();
         match section.kind {
             SectionKind::Events => {
-                saw_events = true;
-                if !sec_name.is_empty() {
-                    events_header = sec_name;
-                }
                 for rec in section.records.iter() {
                     match rec {
                         Record::Format(fmt) => {
@@ -337,12 +326,6 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                         Record::Line(line) => {
                             lines.push(line_snapshot_from_doc(&doc.source, line));
                             line_spans.push(line.view().span);
-                        }
-                        Record::Opaque(op) if lines.is_empty() => {
-                            let raw = raw_span_string(&doc.source, op.span.offset, op.span.length);
-                            if !raw.is_empty() {
-                                events_prefix.push(raw);
-                            }
                         }
                         _ => {}
                     }
@@ -379,10 +362,6 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                 }
             }
             SectionKind::ScriptInfo | SectionKind::Hikari | SectionKind::Unknown => {
-                if saw_events && section.kind != SectionKind::ScriptInfo {
-                    trailing_sections.push(render_section_verbatim(&doc.source, section, eol));
-                    continue;
-                }
                 let entries = property_sections.entry(sec_name).or_default();
                 for rec in section.records.iter() {
                     if let Record::Property(prop) = rec {
@@ -393,12 +372,7 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                     }
                 }
             }
-            SectionKind::Preamble => {}
-            _ => {
-                if saw_events {
-                    trailing_sections.push(render_section_verbatim(&doc.source, section, eol));
-                }
-            }
+            _ => {}
         }
     }
 
@@ -409,37 +383,8 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
         lines,
         line_spans,
         events_format_end,
-        events_header,
         events_format,
-        events_prefix,
-        trailing_sections,
     }
-}
-
-fn render_section_verbatim(
-    source: &[u8],
-    section: &hikari_subtitle::Section<SharedLine>,
-    eol: &str,
-) -> String {
-    let mut out = String::new();
-    if !section.header.is_empty() {
-        out.push_str(&String::from_utf8_lossy(&section.header));
-        out.push_str(eol);
-    }
-    for rec in section.records.iter() {
-        let span = match rec {
-            Record::Format(r) => Some(r.span),
-            Record::Property(r) => Some(r.span),
-            Record::Style(r) => Some(r.span),
-            Record::Opaque(r) => Some(r.span),
-            Record::Line(l) => Some(l.view().span),
-        };
-        if let Some(sp) = span {
-            out.push_str(&raw_span_string(source, sp.offset, sp.length));
-            out.push_str(eol);
-        }
-    }
-    out
 }
 
 /// Computes a structured per-Line and header diff between two ASS documents per Q875.

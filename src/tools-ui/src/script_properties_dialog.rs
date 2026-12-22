@@ -203,17 +203,47 @@ impl ScriptPropertiesDialogView {
                 field
             });
             let numbers = [
-                (Number::PlayResX, 0, 100_000),
-                (Number::PlayResY, 0, 100_000),
-                (Number::LayoutResX, 0, 100_000),
-                (Number::LayoutResY, 0, 100_000),
-                (Number::CpsWarning, 1, 100),
-                (Number::CpsError, 1, 100),
-                (Number::LineLength, 1, 1000),
-                (Number::MaxLines, 1, 20),
+                (
+                    Number::PlayResX,
+                    "script-properties-video-width",
+                    0,
+                    100_000,
+                ),
+                (
+                    Number::PlayResY,
+                    "script-properties-video-height",
+                    0,
+                    100_000,
+                ),
+                (
+                    Number::LayoutResX,
+                    "script-properties-layout-width",
+                    0,
+                    100_000,
+                ),
+                (
+                    Number::LayoutResY,
+                    "script-properties-layout-height",
+                    0,
+                    100_000,
+                ),
+                (Number::CpsWarning, "script-properties-cps-warning", 1, 100),
+                (Number::CpsError, "script-properties-cps-error", 1, 100),
+                (
+                    Number::LineLength,
+                    "script-properties-characters-per-line",
+                    1,
+                    1000,
+                ),
+                (Number::MaxLines, "script-properties-lines", 1, 20),
             ]
-            .map(|(which, min, max)| {
-                let spin = cx.new(|cx| SpinBox::new(0, min, max, window, cx));
+            .map(|(which, name, min, max)| {
+                let name = t(name, cx);
+                let spin = cx.new(|cx| {
+                    let mut spin = SpinBox::new(0, min, max, window, cx);
+                    spin.set_aria_label(name, cx);
+                    spin
+                });
                 subs.push(cx.subscribe_in(
                     &spin,
                     window,

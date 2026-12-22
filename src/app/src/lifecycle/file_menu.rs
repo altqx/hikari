@@ -14,8 +14,9 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
     Need, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, apply_unapplied_work,
     command_window, commit_pending_edits, discard_unapplied_work, has_unapplied_work,
-    next_shell_window, shell_window_of,
+    next_shell_window, set_save_document, shell_window_of,
 };
+use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
@@ -23,7 +24,7 @@ use super::dialog_window::{
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, tab_title,
+    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
 };
 use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
 use crate::tab_media::carry_tab_media;
@@ -1029,14 +1030,30 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
 }
 
 pub(crate) fn register(cx: &mut App) {
+    set_save_document(save_then, cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, window, cx| {
             save_as(
                 document_to_save(window.as_deref(), cx)?,
-                Box::new(|_| {}),
+                Box::new(|_, _| {}),
                 cx,
             );
             Ok(json!({ "picker": true }))
+        });
+        reg.register_handler("GLOBAL_SAVE_TRANSLATION", |_, window, cx| {
+            let id = document_to_save(window.as_deref(), cx)?;
+            let picker = turn_off_translation_mode_of(id, cx);
+            if picker {
+                save_as(id, Box::new(|_, _| {}), cx);
+            }
+            Ok(json!({ "picker": picker }))
+        });
+        reg.set_availability("GLOBAL_SAVE_TRANSLATION", |cx| {
+            if translation_mode_on(cx) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
         });
         reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| Ok(save_all(cx)));
         reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
@@ -1096,17 +1113,121 @@ pub(crate) fn register(cx: &mut App) {
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gpui::{Entity, TestAppContext};
-    use hikari_document::DocumentSession;
+    use hikari_ass::load_ass;
+    use hikari_document::{DocumentSession, SubtitleDocument};
     use hikari_shell::{
-        DocumentSessionEntity, I18nEntity, I18nHandle, UnappliedWork, WorkspaceEntity,
-        install_shell_globals, register_unapplied_work,
+        DocumentSessionEntity, FileDialogBackend, FileDialogCallback, FileDialogOutcome,
+        FileDialogService, I18nEntity, I18nHandle, OpenFileRequest, OpenFolderRequest,
+        SaveFileRequest, UnappliedWork, WorkspaceEntity, install_shell_globals,
+        register_unapplied_work, save_document_then,
     };
 
     use super::*;
+
+    struct Picks(Option<PathBuf>);
+
+    impl FileDialogBackend for Picks {
+        fn open_files(
+            &self,
+            _: OpenFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+            unreachable!("saving opens no file");
+        }
+
+        fn open_folders(
+            &self,
+            _: OpenFolderRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+            unreachable!("saving opens no folder");
+        }
+
+        fn save_file(
+            &self,
+            _: SaveFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            done: FileDialogCallback,
+        ) {
+            let outcome = match &self.0 {
+                Some(path) => FileDialogOutcome::Selected(vec![path.clone()]),
+                None => FileDialogOutcome::Cancelled,
+            };
+            done(outcome, cx);
+        }
+    }
+
+    const TRANSLATED: &str = "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: O\n\n\
+        [Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,Gate\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Brama\n";
+
+    fn save_translation(cx: &mut App) -> Result<Value, CommandError> {
+        CommandRegistry::dispatch_global("GLOBAL_SAVE_TRANSLATION", &Value::Null, None, cx)
+    }
+
+    #[gpui::test]
+    fn save_translation_writes_a_new_file_and_leaves_the_original(cx: &mut TestAppContext) {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-save-translation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("create the test folder");
+        let (original, new) = (folder.join("both.ass"), folder.join("pl.ass"));
+        fs::write(&original, TRANSLATED).expect("write the original");
+        let read = |path: &Path| fs::read_to_string(path).expect("read a saved file");
+
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register(cx);
+            let document = SubtitleDocument::new(load_ass(TRANSLATED.as_bytes()).document);
+            ws.update(cx, |ws, cx| {
+                let id = ws.create_unsaved(document, cx);
+                ws.set_destination(id, Some(original.clone()), cx);
+            });
+            let session = ws.read(cx).active_session_entity().expect("a session");
+
+            cx.set_global(FileDialogService::new(Arc::new(Picks(None))));
+            save_translation(cx).expect("asks where to save");
+            assert!(!translation_mode_on(cx));
+            assert_eq!(read(&original), TRANSLATED);
+            assert!(!new.exists());
+            assert!(
+                save_translation(cx).is_err(),
+                "greyed outside Translation mode"
+            );
+
+            session.update(cx, |doc, cx| {
+                doc.update_session(cx, |session| assert!(session.undo()));
+            });
+            assert!(translation_mode_on(cx));
+
+            cx.set_global(FileDialogService::new(Arc::new(Picks(Some(new.clone())))));
+            save_translation(cx).expect("saves the translation");
+        });
+
+        assert_eq!(read(&original), TRANSLATED);
+        let saved = read(&new);
+        assert!(saved.contains("Default,,0,0,0,,Brama"));
+        assert!(!saved.contains("Gate") && !saved.contains("TLMode"));
+        let _ = fs::remove_dir_all(&folder);
+    }
 
     fn type_into_first_line(session: &mut DocumentSession, text: &[u8]) {
         let line = session.document().lines().next().expect("a line").id;
@@ -1187,6 +1308,58 @@ mod tests {
                 "the line stays unfinished until the answer"
             );
         });
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn a_save_for_another_command_answers_once(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-save-then-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("saved.ass");
+        let ws = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            ws
+        });
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let save = |cx: &mut TestAppContext| {
+            let answers = Rc::clone(&answers);
+            cx.update(|cx| {
+                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+                save_document_then(id, move |saved, _| answers.borrow_mut().push(saved), cx);
+                id
+            })
+        };
+
+        save(cx);
+        cx.run_until_parked();
+        assert!(answers.borrow().is_empty(), "still choosing a file");
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "cancelled");
+
+        let closed = save(cx);
+        cx.update(|cx| ws.update(cx, |ws, cx| ws.close(closed, cx)));
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "closed in the meantime");
+        assert!(!path.exists());
+
+        save(cx);
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [true]);
+        assert!(path.exists());
+
+        cx.update(|cx| set_save_document(|_, answer, _| drop(answer), cx));
+        save(cx);
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "the question went away unanswered");
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
