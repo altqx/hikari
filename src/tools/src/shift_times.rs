@@ -1288,7 +1288,7 @@ pub fn shift_times(
             true
         },
     );
-    session.run(command)?;
+    session.run_keeping_marks(command)?;
     Ok(plan.outcome)
 }
 

@@ -13,7 +13,7 @@ use gpui::{
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
 use hikari_seams::{SpellMark, SpellMarkKind};
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{active_theme, colour_to_rgba, note_used_text_field};
 use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
@@ -1481,6 +1481,7 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only || matches!(self.kind, AssInputKind::Masked) {
             return;
         }
+        note_used_text_field(window, cx);
         let unbroken = without_line_breaks(new_text, self.line_break);
         let new_text = unbroken.as_ref();
         let range = range_utf16

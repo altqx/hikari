@@ -213,20 +213,14 @@ pub struct AgentPanelView {
     open_settings_cb: Option<OpenSettingsCb>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
-    _field_subs: [Subscription; 5],
+    _field_subs: [Subscription; 6],
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
 
 impl Focusable for AgentPanelView {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if !self.on() || !self.controller.ready() {
-            self.focus_handle.clone()
-        } else if self.threads_list_open {
-            self.thread_search.read(cx).focus_handle(cx)
-        } else {
-            self.composer.read(cx).focus_handle(cx)
-        }
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -259,7 +253,13 @@ impl AgentPanelView {
         });
         let [thread_search, rename, model_search, reply] =
             std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let focus_handle = cx.focus_handle();
         let _field_subs = [
+            cx.on_focus(&focus_handle, window, |this, window, cx| {
+                if this.full_access_prompt.is_none() {
+                    this.focus_field(window, cx);
+                }
+            }),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.subscribe_in(&thread_search, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify()
@@ -295,7 +295,7 @@ impl AgentPanelView {
             }),
         ];
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             controller,
             composer,
             composer_placeholder: SharedString::default(),
@@ -450,9 +450,21 @@ impl AgentPanelView {
         false
     }
 
+    fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.on() || !self.controller.ready() {
+            return;
+        }
+        let field = if self.threads_list_open {
+            self.thread_search.read(cx).focus_handle(cx)
+        } else {
+            self.composer.read(cx).focus_handle(cx)
+        };
+        window.focus(&field, cx);
+    }
+
     fn toggle_threads_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.threads_list_open = !self.threads_list_open;
-        window.focus(&self.focus_handle(cx), cx);
+        self.focus_field(window, cx);
         cx.notify();
     }
 
@@ -1081,6 +1093,10 @@ impl Render for AgentPanelView {
             .px(px(0.0))
             .py(px(0.0))
             .text_size(px(BODY_TEXT))
+            .selection_colors(
+                colour_to_rgba(roles.accent()),
+                colour_to_rgba(roles.on_accent()),
+            )
             .text_color(colour_to_rgba(composer_ink));
         let (send_ink, send_accent) = if send_filled {
             (roles.on_accent(), roles.on_accent())

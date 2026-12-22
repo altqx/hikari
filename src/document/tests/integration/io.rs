@@ -1,9 +1,10 @@
 use hikari_ass::lyrics_import::LyricsProblemKind;
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_ass::{SaveOptions, encode_ass, load_ass, load_subtitle};
+use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
-    ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentStore,
-    DraftChange, LAYOUT_KEY, LoadCompletion, LoadError, LoadPhase, RecoveryContent, RecoveryStore,
-    SaveError, SaveRefusal, Selection, SubtitleFormat, WriteOutcome, atomic_write,
+    ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentSession,
+    DocumentStore, DraftChange, LAYOUT_KEY, LoadCompletion, LoadError, LoadPhase, RecoveryContent,
+    RecoveryStore, SaveError, SaveRefusal, Selection, SubtitleFormat, WriteOutcome, atomic_write,
     load_ass_file_sync, start_background_autosave, start_background_load,
     start_background_load_with_options,
 };
@@ -16,10 +17,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(prefix: &str) -> Self {
+    pub(crate) fn new(prefix: &str) -> Self {
         let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("hikari-doc-{prefix}-{}-{seq}", std::process::id()));
@@ -27,7 +28,7 @@ impl TempDir {
         Self(dir)
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -362,6 +363,53 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
 
     store.prune(SystemTime::now(), Duration::from_secs(60));
     assert!(store.list().is_empty());
+}
+
+#[test]
+fn an_autosave_reads_back_in_its_own_format_with_the_active_line() {
+    let dir = TempDir::new("autosave-format");
+    let folder = dir.path().to_path_buf();
+    let store = Arc::new(RecoveryStore::new(folder, String::from("session-1"), 2));
+    let pool = TaskPool::new(1);
+    let srt =
+        b"1\n00:00:01,000 --> 00:00:02,000\nLine 0\n\n2\n00:00:03,000 --> 00:00:04,000\nLine 1\n";
+    for (extension, source) in [("ass", generate_ass(2)), ("srt", srt.to_vec())] {
+        let mut session =
+            DocumentSession::from_loaded(load_subtitle(&source, extension).expect("subtitles"));
+        let second = session.document().lines().nth(1).expect("line").id;
+        session.set_selection(Selection::single(second));
+        session.edit_draft(
+            second,
+            &DraftChange {
+                text: Some(b"Changed".to_vec()),
+                ..DraftChange::default()
+            },
+        );
+        assert!(session.commit_draft());
+
+        let options = SaveOptions::default();
+        let request = AutosaveRequest::capture(&session, extension, "", "", options, None);
+        let request = request.expect("unsaved change");
+        start_background_autosave(&pool, Arc::clone(&store), request, None);
+        pool.wait_idle();
+
+        let saved = store.read(extension, 1).expect("autosave");
+        let loaded = load_subtitle(&saved.bytes, &saved.extension).expect("reads back");
+        assert_eq!(saved.extension, extension);
+        assert_eq!(loaded.document.format, session.parts().format);
+        let mut restored = DocumentSession::from_loaded(loaded);
+        let texts: Vec<_> = restored
+            .document()
+            .lines()
+            .map(|l| l.text.to_vec())
+            .collect();
+        assert_eq!(texts, [b"Line 0".to_vec(), b"Changed".to_vec()]);
+        if extension == "ass" {
+            select_saved_active_line(&mut restored);
+            let active = restored.selection().active.expect("active line");
+            assert_eq!(restored.document().row(active), Some(1));
+        }
+    }
 }
 
 #[test]

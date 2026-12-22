@@ -21,6 +21,11 @@ struct OpenPopovers {
 
 impl Global for OpenPopovers {}
 
+pub(crate) fn popover_is_open(cx: &App) -> bool {
+    cx.try_global::<OpenPopovers>()
+        .is_some_and(|open| !open.stack.borrow().is_empty())
+}
+
 struct PopoverState {
     focus: FocusHandle,
     focused: bool,

@@ -1410,14 +1410,17 @@ impl HostCore {
                 match admitted {
                     Err(err) => fail_api(&req_admit, err),
                     Ok(adm) => {
-                        let res = hikari.call(&adm.caller, &op_name, op_params);
-                        if let Some(ran) = adm.ran {
-                            ran(&res);
-                        }
-                        match res {
-                            Ok(val) => req_admit.respond(val),
-                            Err(err) => fail_api(&req_admit, err),
-                        }
+                        let ran = adm.ran;
+                        let done = Box::new(move |res| {
+                            if let Some(ran) = ran {
+                                ran(&res);
+                            }
+                            match res {
+                                Ok(val) => req_admit.respond(val),
+                                Err(err) => fail_api(&req_admit, err),
+                            }
+                        });
+                        hikari.submit(&adm.caller, &op_name, op_params, done);
                     }
                 }
             });

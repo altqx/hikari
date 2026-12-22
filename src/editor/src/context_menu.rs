@@ -4,81 +4,17 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::ids;
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, add_spelling_word, show_context_menu,
+    ContextMenuSpec, LiteralMenuItem, MenuItem, TEXT_MENU_ROW, add_spelling_word,
+    show_context_menu, text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
 
 use crate::panel::EditorPanel;
-use crate::text_menu::{EditorContextMenuState, TextMenuAction};
+use crate::text_menu::EditorContextMenuState;
 
 const SUGGESTION: &str = "editor.menu.suggestion";
-const TEXT_ACTION: &str = "editor.menu.text";
 const ADD_WORD: &str = "editor.menu.addWord";
 const SPELLCHECK: &str = "editor.menu.spellcheck";
-
-fn action_name(action: TextMenuAction) -> &'static str {
-    match action {
-        TextMenuAction::Undo => "undo",
-        TextMenuAction::Redo => "redo",
-        TextMenuAction::Cut => "cut",
-        TextMenuAction::Copy => "copy",
-        TextMenuAction::Paste => "paste",
-        TextMenuAction::Delete => "delete",
-        TextMenuAction::SelectAll => "selectAll",
-    }
-}
-
-fn action_of(name: &str) -> Option<TextMenuAction> {
-    Some(match name {
-        "undo" => TextMenuAction::Undo,
-        "redo" => TextMenuAction::Redo,
-        "cut" => TextMenuAction::Cut,
-        "copy" => TextMenuAction::Copy,
-        "paste" => TextMenuAction::Paste,
-        "delete" => TextMenuAction::Delete,
-        "selectAll" => TextMenuAction::SelectAll,
-        _ => return None,
-    })
-}
-
-fn help_ftl(action: TextMenuAction) -> &'static str {
-    match action {
-        TextMenuAction::Undo => "text-menu-undoes-the-last-change-to",
-        TextMenuAction::Redo => "text-menu-redoes-the-last-change-you",
-        TextMenuAction::Cut => "text-menu-moves-the-selected-text-to",
-        TextMenuAction::Copy => "text-menu-copies-the-selected-text-to",
-        TextMenuAction::Paste => "text-menu-inserts-the-text-from-the",
-        TextMenuAction::Delete => "text-menu-deletes-the-selected-text",
-        TextMenuAction::SelectAll => "text-menu-selects-all-the-text-in",
-    }
-}
-
-fn text_rows(state: &EditorContextMenuState, i18n: &I18n) -> Vec<MenuItem> {
-    let mut items = Vec::new();
-    for row in &state.text_rows {
-        if matches!(row.action, TextMenuAction::Cut | TextMenuAction::SelectAll) {
-            items.push(MenuItem::Separator);
-        }
-        items.push(
-            LiteralMenuItem::new(TEXT_ACTION, row.label.clone())
-                .args(json!({ "action": action_name(row.action) }))
-                .shortcut(row.shortcut.clone())
-                .help(i18n.get(help_ftl(row.action)).into_owned())
-                .icon(match row.action {
-                    TextMenuAction::Undo => "undo",
-                    TextMenuAction::Redo => "redo",
-                    TextMenuAction::Cut => "edit-cut",
-                    TextMenuAction::Copy => "edit-copy",
-                    TextMenuAction::Paste => "edit-paste",
-                    TextMenuAction::Delete => "clear",
-                    TextMenuAction::SelectAll => "select-all",
-                })
-                .enabled(row.enabled)
-                .into(),
-        );
-    }
-    items
-}
 
 /// The `qt-final` Line editor / Original text menu (`tests/ui/context_menus.txt`, "Line editor text").
 pub fn line_editor_text_menu(
@@ -117,7 +53,7 @@ pub fn line_editor_text_menu(
     if !items.is_empty() {
         items.push(M::Separator);
     }
-    items.extend(text_rows(state, i18n));
+    items.extend(text_menu_items(&state.text_rows));
     items.extend([
         M::Separator,
         M::submenu(
@@ -260,7 +196,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         self.open_field_context_menu(cx);
-        let items = text_rows(self.context_menu(), self.i18n_entity().read(cx).runtime());
+        let items = text_menu_items(&self.context_menu().text_rows);
         self.show_menu(anchor, items, window, cx);
     }
 
@@ -294,12 +230,8 @@ impl EditorPanel {
                     self.trigger_spelling_suggestion(index as usize, window, cx);
                 }
             }
-            TEXT_ACTION => {
-                if let Some(action) = args
-                    .get("action")
-                    .and_then(Value::as_str)
-                    .and_then(action_of)
-                {
+            TEXT_MENU_ROW => {
+                if let Some(action) = text_menu_action(args) {
                     self.trigger_text_menu_action(action, window, cx);
                 }
             }

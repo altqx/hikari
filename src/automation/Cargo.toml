@@ -27,6 +27,7 @@ hikari-package-info.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
+hikari-tool-process.workspace = true
 hikari-tools = { path = "../tools" }
 serde_json.workspace = true
 sha2.workspace = true

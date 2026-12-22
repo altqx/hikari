@@ -22,6 +22,7 @@ hikari-minisign.workspace = true
 hikari-net-sys = { path = "../net-sys" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
+hikari-tool-process.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -81,7 +81,7 @@ pub struct OpenTarget {
 
 #[derive(Clone)]
 enum LoadedFile {
-    Staged(StagedOpen),
+    Staged(Box<StagedOpen>),
     Failed(String),
     Cancelled,
 }
@@ -289,7 +289,7 @@ impl BackgroundOpenService {
                     open_reference(staged.clone(), cx);
                     continue;
                 }
-                LoadCompletion::Loaded(staged) => LoadedFile::Staged(staged.clone()),
+                LoadCompletion::Loaded(staged) => LoadedFile::Staged(Box::new(staged.clone())),
                 LoadCompletion::Failed { path, error } => {
                     LoadedFile::Failed(load_error_message(path, error, cx))
                 }
@@ -349,7 +349,7 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
-fn load_options() -> BackgroundLoadOptions {
+pub(crate) fn load_options() -> BackgroundLoadOptions {
     BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
@@ -459,7 +459,7 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     let mut files = Vec::with_capacity(request.jobs.len());
     for job in &request.jobs {
         match request.done.remove(job) {
-            Some(LoadedFile::Staged(staged)) => files.push(staged),
+            Some(LoadedFile::Staged(staged)) => files.push(*staged),
             Some(LoadedFile::Failed(message)) => {
                 push_error_toast(message, cx);
                 if !target.past_failures {
@@ -936,9 +936,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn files_get_their_videos_and_a_replaced_tab_still_offers_the_video_beside_them(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn files_get_their_videos_and_the_video_beside_them_is_offered(cx: &mut gpui::TestAppContext) {
         let dir = TempDir::new("videos");
         let subtitles = dir.path().join("a.ass");
         fs::write(&subtitles, SAMPLE_ASS).unwrap();
@@ -1007,6 +1005,25 @@ mod tests {
             assert_eq!(workspace.read(cx).destination(shown), Some(&*second));
             assert_eq!(video, std::path::absolute("/v/b.mkv").unwrap());
         });
+
+        for (song, opens_another) in [("one", false), ("two", true)] {
+            let lyrics = dir.path().join(song).with_extension("lrc");
+            fs::write(&lyrics, "[00:01.00]la\n").unwrap();
+            fs::write(lyrics.with_extension("mkv"), b"").unwrap();
+            service.update(cx, |s, cx| {
+                s.open_file(lyrics, OpenEntryPoint::FileOpen, cx)
+            });
+            pool.wait_idle();
+            service.update(cx, |s, cx| s.poll(cx));
+            let from_folder = json!({ "answer": 1 });
+            let answered = cx.update(|cx| {
+                if opens_another {
+                    crate::video_open::open_video("/v/other.mkv".into(), cx);
+                }
+                CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
+            });
+            assert_eq!(answered.expect("answer")["loaded"], !opens_another);
+        }
     }
 
     #[gpui::test]

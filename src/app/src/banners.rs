@@ -4,8 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     AnyElement, App, BorrowAppContext as _, ClickEvent, Context, Global, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
@@ -13,8 +12,8 @@ use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
 use hikari_panel_tabs::DocumentTabBar;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
-    InlineBarSpec, OnBarClose, PushButtonKind, WorkspaceHandle, icon_text_button, inline_bar,
-    inline_bar_order, inline_bars, push_button, register_inline_bar_source,
+    InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, inline_bar,
+    inline_bar_order, inline_bars, register_inline_bar_source,
 };
 use serde_json::Value;
 
@@ -410,7 +409,19 @@ fn resume_continue(cx: &App) -> Option<HomeContinue> {
 }
 
 /// qt-final's `Main.qml` header: every registered inline bar, stacked under the title row.
-pub struct BannerStrip;
+pub struct BannerStrip {
+    _language: Option<Subscription>,
+}
+
+impl BannerStrip {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        Self {
+            _language: i18n
+                .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify())),
+        }
+    }
+}
 
 impl Render for BannerStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -444,24 +455,11 @@ fn render_bar(
         .enumerate()
         .map(|(i, action)| {
             let id = SharedString::from(format!("{}-action-{i}", spec.key));
-            let button = match &action.icon_role {
-                Some(role) => icon_text_button(
-                    id,
-                    role,
-                    action.label.clone(),
-                    action.kind,
-                    action.enabled,
-                    window,
-                    cx,
-                ),
-                None => push_button(id, action.label.clone(), action.kind, action.enabled, cx),
-            };
             let command = action.command.clone();
             let strip = strip.clone();
-            button
-                .when(action.enabled, |b| {
-                    b.on_click(move |_, window, cx| run(&command, &strip, window, cx))
-                })
+            action
+                .button(id)
+                .on_click(move |_, window, cx| run(&command, &strip, window, cx))
                 .into_any_element()
         })
         .collect();
