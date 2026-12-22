@@ -3866,6 +3866,7 @@ dependencies = [
  "icu_datetime",
  "icu_locale_core",
  "image",
+ "raw-window-handle",
  "rustls-native-certs",
  "serde",
  "serde_json",
