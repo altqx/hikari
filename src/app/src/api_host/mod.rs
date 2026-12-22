@@ -22,7 +22,7 @@ use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    Access, Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost, DocumentHost,
+    Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost, DocumentHost,
     EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
     WorkspaceDocument,
 };
