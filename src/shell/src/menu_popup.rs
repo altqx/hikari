@@ -15,7 +15,7 @@ use hikari_i18n::I18n;
 use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
-use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::commands::{CommandAvailability, CommandRegistry, MenuRowExtras};
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
 use crate::menu_bar::{
@@ -493,7 +493,9 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
     let registry = cx.try_global::<CommandRegistry>();
     let command_state = |id: &str| -> (CommandAvailability, MenuCheck) {
         registry.map_or((CommandAvailability::Enabled, MenuCheck::None), |reg| {
-            let check = if !reg.is_checkable(id) {
+            let check = if let Some(on) = reg.menu_row(id, cx).checked {
+                MenuCheck::Check(on)
+            } else if !reg.is_checkable(id) {
                 MenuCheck::None
             } else if RADIO_COMMANDS.contains(&id) {
                 MenuCheck::Radio(reg.is_checked(id, cx))
@@ -972,6 +974,15 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
     }
 }
 
+fn menu_row_extras(item: &MenuItem, cx: &App) -> Option<MenuRowExtras> {
+    let id = match item {
+        MenuItem::Command { command_id, .. } => command_id,
+        MenuItem::Literal(row) => &row.command_id,
+        _ => return None,
+    };
+    Some(cx.try_global::<CommandRegistry>()?.menu_row(id, cx))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_level<V: MenuPopupHost>(
     props: &MenuPopupProps<'_>,
@@ -1084,6 +1095,11 @@ fn render_level<V: MenuPopupHost>(
                             .as_deref()
                             .and_then(|id| i18n.try_get(id))
                             .map(|text| SharedString::from(text.into_owned()));
+                        if let Some(extras) = menu_row_extras(item, cx) {
+                            content.reason = content.reason.or(extras.under);
+                            content.detail = content.detail.or(extras.detail);
+                            content.help = content.help.or(extras.help);
+                        }
                         out.push((idx, Resolved::Row(state, content)));
                     }
                 }

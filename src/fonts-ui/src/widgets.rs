@@ -148,9 +148,11 @@ pub(crate) fn tr_pair(cx: &App, id: &str, resolution: &PickerResolution) -> Stri
     )
 }
 
-pub(crate) fn body_input(state: &Entity<InputState>) -> Input {
+pub(crate) fn body_input(state: &Entity<InputState>, cx: &App) -> Input {
+    let c = ControlColours::active(cx);
     Input::new(state)
         .appearance(false)
+        .selection_colors(rgba(c.accent), rgba(c.on_accent))
         .with_size(Size::Size(px(BODY_TEXT_PX / 0.875)))
         .h(px(22.0))
 }

@@ -1,66 +1,183 @@
+use std::path::Path;
+
 use crate::shift_times::{ShiftTimesSettings, apply_shift_profile, shift_profile_name};
 use hikari_settings::{
-    Defaults, NamedPreset, SettingValue, Settings, SettingsStorage, Tier, TieredPresets,
-    find_setting, ids, presets_of_rows, rows_of,
+    ClashChoice, NamedPreset, PresetsFile, SettingValue, Settings, SettingsStorage, Tier,
+    TieredName, TieredPresets, find_setting, ids, other_tier, presets_of_rows, rows_of,
 };
 
+/// The postprocessor's rule bits: lead-in 1, lead-out 2, close small gaps 4, snap to keyframes 8.
 const RULE_BITS: i32 = 15;
+/// Makes a run with no rule bits still a postprocessor run.
+const POSTPROCESSOR_RUN_BIT: i32 = 16;
 const ALL_OPTION_BITS: i64 = 127;
 
-const OPTION_BITS: [(&str, i64); 7] = [
-    ("forward", 1),
-    ("fromStartTime", 2),
-    ("moveToVideoTime", 4),
-    ("moveToAudioTime", 8),
-    ("byFrames", 16),
-    ("tagTimes", 32),
-    ("centerTimes", 64),
-];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShiftTool {
+    Shift,
+    Postprocessor,
+}
 
-/// L0 persistence adapter for Shift Times & Timing Postprocessor settings and presets.
-pub struct ShiftTimesSettingsStore<S: SettingsStorage> {
-    store: Settings<S>,
+/// Where [`ShiftTimesState`] reads its remembered values.
+pub trait ShiftSettingsSource {
+    fn integer(&self, id: &str) -> i64;
+    fn text(&self, id: &str) -> String;
+    fn list(&self, id: &str) -> Vec<String>;
+    /// Whether the user's settings hold a value, rather than the default.
+    fn stored(&self, id: &str) -> bool;
+}
+
+impl<S: SettingsStorage> ShiftSettingsSource for Settings<S> {
+    fn integer(&self, id: &str) -> i64 {
+        Settings::integer(self, id)
+    }
+
+    fn text(&self, id: &str) -> String {
+        Settings::text(self, id)
+    }
+
+    fn list(&self, id: &str) -> Vec<String> {
+        Settings::list(self, id)
+    }
+
+    fn stored(&self, id: &str) -> bool {
+        find_setting(id).is_some_and(|def| self.storage().read(def).is_some())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ToolPresets {
+    tiers: TieredPresets,
+    current: String,
+    current_tier: Tier,
+}
+
+impl ToolPresets {
+    fn new(rows: &[String], current: String) -> Self {
+        let mut tiers = TieredPresets::default();
+        *tiers.of_mut(Tier::Mine) = presets_of_rows(rows);
+        Self {
+            tiers,
+            current,
+            current_tier: Tier::Mine,
+        }
+    }
+
+    fn set_project(&mut self, rows: &[String]) {
+        *self.tiers.of_mut(Tier::Project) = presets_of_rows(rows);
+        self.current_tier = self.tiers.find(&self.current, None).unwrap_or(Tier::Mine);
+    }
+
+    fn is_current(&self, name: &str, tier: Tier) -> bool {
+        self.current == name && self.current_tier == tier
+    }
+}
+
+/// The values and presets one window's Shift times and Timing postprocessor panels share.
+///
+/// It holds no settings store: after a change, write [`Self::setting_updates`] and
+/// [`Self::preset_updates`] to the user's settings and call [`Self::save_project`].
+#[derive(Clone, Debug)]
+pub struct ShiftTimesState {
     settings: ShiftTimesSettings,
     pp_which_lines: i32,
     pp_styles: String,
-    shift_presets: TieredPresets,
-    postprocessor_presets: TieredPresets,
-    shift_preset: String,
-    shift_preset_tier: Tier,
-    postprocessor_preset: String,
-    postprocessor_preset_tier: Tier,
+    shift: ToolPresets,
+    postprocessor: ToolPresets,
     timing_preset: String,
+    project: PresetsFile,
+    converted_profiles: bool,
 }
 
-impl<S: SettingsStorage> ShiftTimesSettingsStore<S> {
-    pub fn new(storage: S) -> Self {
-        let mut controller = Self {
-            store: Settings::with_defaults(storage, Defaults::default()),
-            settings: ShiftTimesSettings::default(),
-            pp_which_lines: 0,
-            pp_styles: String::new(),
-            shift_presets: TieredPresets::default(),
-            postprocessor_presets: TieredPresets::default(),
-            shift_preset: String::new(),
-            shift_preset_tier: Tier::Mine,
-            postprocessor_preset: String::new(),
-            postprocessor_preset_tier: Tier::Mine,
-            timing_preset: String::new(),
+impl ShiftTimesState {
+    pub fn load(source: &impl ShiftSettingsSource) -> Self {
+        let int = |id: &str| source.integer(id) as i32;
+        let options = source.integer(ids::SHIFT_TIMES_OPTIONS);
+        let on = |bit: i64| options & bit != 0;
+        let settings = ShiftTimesSettings {
+            time_ms: int(ids::SHIFT_TIMES_TIME),
+            frames: int(ids::SHIFT_TIMES_DISPLAY_FRAMES),
+            which_lines: int(ids::SHIFT_TIMES_WHICH_LINES),
+            which_times: int(ids::SHIFT_TIMES_WHICH_TIMES),
+            correct_end_times: int(ids::SHIFT_TIMES_CORRECT_END_TIMES),
+            styles: source.text(ids::SHIFT_TIMES_STYLES).into_bytes(),
+            postprocessor: int(ids::POSTPROCESSOR_ON) & RULE_BITS,
+            lead_in: int(ids::POSTPROCESSOR_LEAD_IN),
+            lead_out: int(ids::POSTPROCESSOR_LEAD_OUT),
+            threshold_start: int(ids::POSTPROCESSOR_THRESHOLD_START),
+            threshold_end: int(ids::POSTPROCESSOR_THRESHOLD_END),
+            max_overlap: int(ids::POSTPROCESSOR_MAX_OVERLAP),
+            keyframe_before_start: int(ids::POSTPROCESSOR_KEYFRAME_BEFORE_START),
+            keyframe_after_start: int(ids::POSTPROCESSOR_KEYFRAME_AFTER_START),
+            keyframe_before_end: int(ids::POSTPROCESSOR_KEYFRAME_BEFORE_END),
+            keyframe_after_end: int(ids::POSTPROCESSOR_KEYFRAME_AFTER_END),
+            forward: on(1),
+            from_start_time: on(2),
+            move_to_video_time: on(4),
+            move_to_audio_time: on(8),
+            by_frames: on(16),
+            tag_times: on(32),
+            center_times: on(64),
+            ..ShiftTimesSettings::default()
         };
-        controller.load();
-        controller
+        let (lines_id, styles_id) = if source.stored(ids::POSTPROCESSOR_WHICH_LINES) {
+            (ids::POSTPROCESSOR_WHICH_LINES, ids::POSTPROCESSOR_STYLES)
+        } else {
+            (ids::SHIFT_TIMES_WHICH_LINES, ids::SHIFT_TIMES_STYLES)
+        };
+
+        let mut shift = ToolPresets::new(
+            &source.list(ids::SHIFT_TIMES_PRESETS),
+            source.text(ids::SHIFT_TIMES_PRESET),
+        );
+        let profiles = source.list(ids::SHIFT_TIMES_PROFILES);
+        let converted_profiles = !source.stored(ids::SHIFT_TIMES_PRESETS) && !profiles.is_empty();
+        if converted_profiles {
+            *shift.tiers.of_mut(Tier::Mine) = profiles
+                .iter()
+                .map(|profile| {
+                    let values = apply_shift_profile(profile, ShiftTimesSettings::default());
+                    shift_preset_of(shift_profile_name(profile), &values)
+                })
+                .collect();
+        }
+        let postprocessor = ToolPresets::new(
+            &source.list(ids::POSTPROCESSOR_PRESETS),
+            source.text(ids::POSTPROCESSOR_PRESET),
+        );
+        Self {
+            settings,
+            pp_which_lines: int(lines_id),
+            pp_styles: source.text(styles_id),
+            shift,
+            postprocessor,
+            timing_preset: source.text(ids::POSTPROCESSOR_TIMING_PRESET),
+            project: PresetsFile::empty(),
+            converted_profiles,
+        }
     }
 
-    pub fn storage(&self) -> &S {
-        self.store.storage()
+    /// Whether loading turned legacy `shiftTimes.profiles` into presets: write
+    /// [`Self::preset_updates`] and reset that setting.
+    pub fn converted_profiles(&self) -> bool {
+        self.converted_profiles
     }
 
-    pub fn storage_mut(&mut self) -> &mut S {
-        self.store.storage_mut()
+    /// The Project folder the Project tier comes from; empty for none. Returns whether it changed.
+    pub fn set_project_root(&mut self, root: &Path) -> bool {
+        if root == self.project.root() {
+            return false;
+        }
+        self.project = PresetsFile::open(root);
+        self.shift
+            .set_project(&self.project.list(ids::SHIFT_TIMES_PRESETS));
+        self.postprocessor
+            .set_project(&self.project.list(ids::POSTPROCESSOR_PRESETS));
+        true
     }
 
-    pub fn store(&self) -> &Settings<S> {
-        &self.store
+    pub fn has_project(&self) -> bool {
+        !self.project.root().as_os_str().is_empty()
     }
 
     pub fn settings(&self) -> &ShiftTimesSettings {
@@ -75,377 +192,194 @@ impl<S: SettingsStorage> ShiftTimesSettingsStore<S> {
         &self.pp_styles
     }
 
-    pub fn shift_preset(&self) -> &str {
-        &self.shift_preset
+    /// The preset the tool's values came from; empty once a value changes.
+    pub fn preset(&self, tool: ShiftTool) -> &str {
+        &self.presets(tool).current
     }
 
-    pub fn postprocessor_preset(&self) -> &str {
-        &self.postprocessor_preset
+    pub fn preset_tier(&self, tool: ShiftTool) -> Tier {
+        self.presets(tool).current_tier
     }
 
+    /// The Project's presets, then the user's.
+    pub fn preset_rows(&self, tool: ShiftTool) -> Vec<TieredName> {
+        self.presets(tool).tiers.rows()
+    }
+
+    /// The postprocessor preset the Timing layout applies; empty for none.
     pub fn timing_preset(&self) -> &str {
         &self.timing_preset
     }
 
-    pub fn shift_preset_names(&self) -> Vec<String> {
-        self.shift_presets
-            .rows()
-            .into_iter()
-            .filter(|r| !r.hidden)
-            .map(|r| r.name)
-            .collect()
-    }
-
-    pub fn postprocessor_preset_names(&self) -> Vec<String> {
-        self.postprocessor_presets
-            .rows()
-            .into_iter()
-            .filter(|r| !r.hidden)
-            .map(|r| r.name)
-            .collect()
-    }
-
-    fn contains(&self, id: &str) -> bool {
-        find_setting(id).is_some_and(|def| self.store.storage().read(def).is_some())
-    }
-
-    fn load(&mut self) {
-        self.settings.time_ms = self.store.integer(ids::SHIFT_TIMES_TIME) as i32;
-        self.settings.frames = self.store.integer(ids::SHIFT_TIMES_DISPLAY_FRAMES) as i32;
-        self.settings.which_lines = self.store.integer(ids::SHIFT_TIMES_WHICH_LINES) as i32;
-        self.settings.which_times = self.store.integer(ids::SHIFT_TIMES_WHICH_TIMES) as i32;
-        self.settings.correct_end_times =
-            self.store.integer(ids::SHIFT_TIMES_CORRECT_END_TIMES) as i32;
-        self.settings.styles = self.store.text(ids::SHIFT_TIMES_STYLES).into_bytes();
-        self.settings.postprocessor =
-            (self.store.integer(ids::POSTPROCESSOR_ON) as i32) & RULE_BITS;
-        self.settings.lead_in = self.store.integer(ids::POSTPROCESSOR_LEAD_IN) as i32;
-        self.settings.lead_out = self.store.integer(ids::POSTPROCESSOR_LEAD_OUT) as i32;
-        self.settings.threshold_start =
-            self.store.integer(ids::POSTPROCESSOR_THRESHOLD_START) as i32;
-        self.settings.threshold_end = self.store.integer(ids::POSTPROCESSOR_THRESHOLD_END) as i32;
-        self.settings.max_overlap = self.store.integer(ids::POSTPROCESSOR_MAX_OVERLAP) as i32;
-        self.settings.keyframe_before_start =
-            self.store.integer(ids::POSTPROCESSOR_KEYFRAME_BEFORE_START) as i32;
-        self.settings.keyframe_after_start =
-            self.store.integer(ids::POSTPROCESSOR_KEYFRAME_AFTER_START) as i32;
-        self.settings.keyframe_before_end =
-            self.store.integer(ids::POSTPROCESSOR_KEYFRAME_BEFORE_END) as i32;
-        self.settings.keyframe_after_end =
-            self.store.integer(ids::POSTPROCESSOR_KEYFRAME_AFTER_END) as i32;
-
-        if self.contains(ids::POSTPROCESSOR_WHICH_LINES) {
-            self.pp_which_lines = self.store.integer(ids::POSTPROCESSOR_WHICH_LINES) as i32;
-            self.pp_styles = self.store.text(ids::POSTPROCESSOR_STYLES);
-        } else {
-            self.pp_which_lines = self.settings.which_lines;
-            self.pp_styles = String::from_utf8_lossy(&self.settings.styles).into_owned();
+    /// The values a run of `tool` passes to the planner.
+    pub fn run_settings(&self, tool: ShiftTool) -> ShiftTimesSettings {
+        let settings = self.settings.clone();
+        match tool {
+            ShiftTool::Shift => ShiftTimesSettings {
+                postprocessor: 0,
+                ..settings
+            },
+            ShiftTool::Postprocessor => ShiftTimesSettings {
+                postprocessor: (settings.postprocessor & RULE_BITS) | POSTPROCESSOR_RUN_BIT,
+                which_lines: self.pp_which_lines,
+                styles: self.pp_styles.clone().into_bytes(),
+                by_frames: false,
+                tag_times: false,
+                center_times: false,
+                move_to_video_time: false,
+                move_to_audio_time: false,
+                ..settings
+            },
         }
-
-        let options = self.store.integer(ids::SHIFT_TIMES_OPTIONS);
-        self.settings.forward = (options & 1) != 0;
-        self.settings.from_start_time = (options & 2) != 0;
-        self.settings.move_to_video_time = (options & 4) != 0;
-        self.settings.move_to_audio_time = (options & 8) != 0;
-        self.settings.by_frames = (options & 16) != 0;
-        self.settings.tag_times = (options & 32) != 0;
-        self.settings.center_times = (options & 64) != 0;
-
-        let legacy_profiles = self.store.list(ids::SHIFT_TIMES_PROFILES);
-        if !self.contains(ids::SHIFT_TIMES_PRESETS) && !legacy_profiles.is_empty() {
-            for profile in &legacy_profiles {
-                let values = apply_shift_profile(profile, ShiftTimesSettings::default());
-                let name = shift_profile_name(profile).to_owned();
-                let preset = shift_preset_of(&name, &values);
-                self.shift_presets.of_mut(Tier::Mine).push(preset);
-            }
-            self.save_presets();
-            self.store.reset(ids::SHIFT_TIMES_PROFILES);
-        } else {
-            *self.shift_presets.of_mut(Tier::Mine) =
-                presets_of_rows(&self.store.list(ids::SHIFT_TIMES_PRESETS));
-        }
-        *self.postprocessor_presets.of_mut(Tier::Mine) =
-            presets_of_rows(&self.store.list(ids::POSTPROCESSOR_PRESETS));
-        self.shift_preset = self.store.text(ids::SHIFT_TIMES_PRESET);
-        self.postprocessor_preset = self.store.text(ids::POSTPROCESSOR_PRESET);
-        self.timing_preset = self.store.text(ids::POSTPROCESSOR_TIMING_PRESET);
-        self.shift_preset_tier = self
-            .shift_presets
-            .find(&self.shift_preset, None)
-            .unwrap_or(Tier::Mine);
-        self.postprocessor_preset_tier = self
-            .postprocessor_presets
-            .find(&self.postprocessor_preset, None)
-            .unwrap_or(Tier::Mine);
     }
 
     pub fn update_settings(
         &mut self,
         mutate: impl FnOnce(&mut ShiftTimesSettings, &mut i32, &mut String),
     ) {
-        let before_shift = shift_preset_of("", &self.settings);
-        let before_pp =
-            postprocessor_preset_of("", &self.settings, self.pp_which_lines, &self.pp_styles);
-
+        let before = [
+            self.values_of(ShiftTool::Shift, ""),
+            self.values_of(ShiftTool::Postprocessor, ""),
+        ];
         mutate(
             &mut self.settings,
             &mut self.pp_which_lines,
             &mut self.pp_styles,
         );
         self.settings.postprocessor &= RULE_BITS;
-
-        let after_shift = shift_preset_of("", &self.settings);
-        let after_pp =
-            postprocessor_preset_of("", &self.settings, self.pp_which_lines, &self.pp_styles);
-
-        let mut presets_changed = false;
-        if !self.shift_preset.is_empty() && before_shift.values != after_shift.values {
-            self.shift_preset.clear();
-            presets_changed = true;
-        }
-        if !self.postprocessor_preset.is_empty() && before_pp.values != after_pp.values {
-            self.postprocessor_preset.clear();
-            presets_changed = true;
-        }
-        self.save_settings();
-        if presets_changed {
-            self.save_presets();
+        for (tool, before) in [ShiftTool::Shift, ShiftTool::Postprocessor]
+            .into_iter()
+            .zip(before)
+        {
+            if self.values_of(tool, "").values != before.values {
+                self.presets_mut(tool).current.clear();
+            }
         }
     }
 
-    pub fn save_preset(&mut self, tool: &str, name: &str) -> bool {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
+    /// Saves over an existing name in the tier. Without a Project everything goes to the user's.
+    pub fn save_preset(&mut self, tool: ShiftTool, name: &str, tier: Tier) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
             return false;
         }
-        match tool {
-            "shift" => {
-                let preset = shift_preset_of(trimmed, &self.settings);
-                self.shift_presets.save(Tier::Mine, preset);
-                self.shift_preset = trimmed.to_owned();
-                self.shift_preset_tier = Tier::Mine;
-            }
-            "postprocessor" => {
-                let preset = postprocessor_preset_of(
-                    trimmed,
-                    &self.settings,
-                    self.pp_which_lines,
-                    &self.pp_styles,
-                );
-                self.postprocessor_presets.save(Tier::Mine, preset);
-                self.postprocessor_preset = trimmed.to_owned();
-                self.postprocessor_preset_tier = Tier::Mine;
-            }
-            _ => return false,
-        }
-        self.save_presets();
+        let tier = if self.has_project() { tier } else { Tier::Mine };
+        let preset = self.values_of(tool, name);
+        let presets = self.presets_mut(tool);
+        presets.tiers.save(tier, preset);
+        presets.current = name.to_owned();
+        presets.current_tier = tier;
         true
     }
 
-    pub fn apply_preset(&mut self, tool: &str, name: &str) -> bool {
-        let Some((tier, preset)) = (match tool {
-            "shift" => self.shift_presets.find(name, None).and_then(|t| {
-                self.shift_presets
-                    .preset(name, Some(t))
-                    .cloned()
-                    .map(|p| (t, p))
-            }),
-            "postprocessor" => self.postprocessor_presets.find(name, None).and_then(|t| {
-                self.postprocessor_presets
-                    .preset(name, Some(t))
-                    .cloned()
-                    .map(|p| (t, p))
-            }),
-            _ => None,
-        }) else {
+    /// `tier: None` finds the Project's preset first, here and in rename and delete.
+    pub fn apply_preset(&mut self, tool: ShiftTool, name: &str, tier: Option<Tier>) -> bool {
+        let presets = self.presets(tool);
+        let Some(from) = presets.tiers.find(name, tier) else {
             return false;
         };
-
+        let Some(preset) = presets.tiers.preset(name, Some(from)).cloned() else {
+            return false;
+        };
         match tool {
-            "shift" => {
-                apply_shift_preset_fields(&preset, &mut self.settings);
-                self.shift_preset = name.to_owned();
-                self.shift_preset_tier = tier;
-            }
-            "postprocessor" => {
-                apply_postprocessor_preset_fields(
-                    &preset,
-                    &mut self.settings,
-                    &mut self.pp_which_lines,
-                    &mut self.pp_styles,
-                );
-                self.settings.postprocessor &= RULE_BITS;
-                self.postprocessor_preset = name.to_owned();
-                self.postprocessor_preset_tier = tier;
-            }
-            _ => return false,
+            ShiftTool::Shift => apply_shift_preset_fields(&preset, &mut self.settings),
+            ShiftTool::Postprocessor => apply_postprocessor_preset_fields(
+                &preset,
+                &mut self.settings,
+                &mut self.pp_which_lines,
+                &mut self.pp_styles,
+            ),
         }
-        self.save_settings();
-        self.save_presets();
+        let presets = self.presets_mut(tool);
+        presets.current = name.to_owned();
+        presets.current_tier = from;
         true
     }
 
-    pub fn rename_preset(&mut self, tool: &str, from: &str, to: &str) -> bool {
-        let trimmed = to.trim();
-        if trimmed.is_empty() {
+    pub fn rename_preset(
+        &mut self,
+        tool: ShiftTool,
+        from: &str,
+        to: &str,
+        tier: Option<Tier>,
+    ) -> bool {
+        let to = to.trim();
+        let presets = self.presets_mut(tool);
+        let Some(at) = presets.tiers.find(from, tier) else {
+            return false;
+        };
+        if to.is_empty() || presets.tiers.hidden(from, at) {
             return false;
         }
-        match tool {
-            "shift" => {
-                let Some(at) = self.shift_presets.find(from, None) else {
-                    return false;
-                };
-                if self.shift_presets.hidden(from, at)
-                    || !self.shift_presets.rename(at, from, trimmed)
-                {
-                    return false;
-                }
-                if self.shift_preset == from && self.shift_preset_tier == at {
-                    self.shift_preset = trimmed.to_owned();
-                }
-            }
-            "postprocessor" => {
-                let Some(at) = self.postprocessor_presets.find(from, None) else {
-                    return false;
-                };
-                if self.postprocessor_presets.hidden(from, at) {
-                    return false;
-                }
-                let timing = self.timing_preset == from
-                    && self.postprocessor_presets.find(from, None) == Some(at);
-                if !self.postprocessor_presets.rename(at, from, trimmed) {
-                    return false;
-                }
-                if self.postprocessor_preset == from && self.postprocessor_preset_tier == at {
-                    self.postprocessor_preset = trimmed.to_owned();
-                }
-                if timing {
-                    self.timing_preset = trimmed.to_owned();
-                }
-            }
-            _ => return false,
+        let first = presets.tiers.find(from, None) == Some(at);
+        if !presets.tiers.rename(at, from, to) {
+            return false;
         }
-        self.save_presets();
+        if presets.is_current(from, at) {
+            presets.current = to.to_owned();
+        }
+        if tool == ShiftTool::Postprocessor && first && self.timing_preset == from {
+            self.timing_preset = to.to_owned();
+        }
         true
     }
 
-    pub fn delete_preset(&mut self, tool: &str, name: &str) -> bool {
-        match tool {
-            "shift" => {
-                let Some(at) = self.shift_presets.find(name, None) else {
-                    return false;
-                };
-                if self.shift_presets.hidden(name, at) || !self.shift_presets.remove(at, name) {
-                    return false;
-                }
-                if self.shift_preset == name && self.shift_preset_tier == at {
-                    self.shift_preset.clear();
-                }
-            }
-            "postprocessor" => {
-                let Some(at) = self.postprocessor_presets.find(name, None) else {
-                    return false;
-                };
-                if self.postprocessor_presets.hidden(name, at)
-                    || !self.postprocessor_presets.remove(at, name)
-                {
-                    return false;
-                }
-                if self.postprocessor_preset == name && self.postprocessor_preset_tier == at {
-                    self.postprocessor_preset.clear();
-                }
-                if self.timing_preset == name
-                    && self.postprocessor_presets.find(name, None).is_none()
-                {
-                    self.timing_preset.clear();
-                }
-            }
-            _ => return false,
+    pub fn delete_preset(&mut self, tool: ShiftTool, name: &str, tier: Option<Tier>) -> bool {
+        let presets = self.presets_mut(tool);
+        let Some(at) = presets.tiers.find(name, tier) else {
+            return false;
+        };
+        if presets.tiers.hidden(name, at) || !presets.tiers.remove(at, name) {
+            return false;
         }
-        self.save_presets();
+        if presets.is_current(name, at) {
+            presets.current.clear();
+        }
+        let gone = presets.tiers.find(name, None).is_none();
+        if tool == ShiftTool::Postprocessor && gone && self.timing_preset == name {
+            self.timing_preset.clear();
+        }
         true
+    }
+
+    /// A free name to suggest when the other tier already has `name`.
+    pub fn preset_clash(&self, tool: ShiftTool, name: &str, from: Tier) -> Option<String> {
+        self.presets(tool).tiers.clash(name, from)
+    }
+
+    /// Copies or moves a preset to the other tier; returns the name it landed under.
+    pub fn send_preset(
+        &mut self,
+        tool: ShiftTool,
+        name: &str,
+        from: Tier,
+        choice: &ClashChoice,
+        move_it: bool,
+    ) -> Option<String> {
+        if !self.has_project() {
+            return None;
+        }
+        let presets = self.presets_mut(tool);
+        let landed = presets.tiers.send(name, from, choice, move_it)?;
+        if move_it && presets.is_current(name, from) {
+            presets.current.clone_from(&landed);
+            presets.current_tier = other_tier(from);
+        }
+        Some(landed)
     }
 
     pub fn set_timing_preset(&mut self, name: &str) {
-        if name == self.timing_preset {
-            return;
+        let tiers = &self.postprocessor.tiers;
+        let unknown = !tiers.rows().is_empty() && tiers.find(name, None).is_none();
+        if name.is_empty() || !unknown {
+            self.timing_preset = name.to_owned();
         }
-        if !name.is_empty()
-            && !self.postprocessor_presets.rows().is_empty()
-            && self.postprocessor_presets.find(name, None).is_none()
-        {
-            return;
-        }
-        self.timing_preset = name.to_owned();
-        self.save_presets();
     }
 
-    fn save_settings(&mut self) {
+    /// The panels' values as settings. `stored_options` keeps the bits legacy versions don't know.
+    pub fn setting_updates(&self, stored_options: i64) -> Vec<(&'static str, SettingValue)> {
         let s = &self.settings;
-        let _ = self.store.set(ids::SHIFT_TIMES_TIME, i64::from(s.time_ms));
-        let _ = self
-            .store
-            .set(ids::SHIFT_TIMES_DISPLAY_FRAMES, i64::from(s.frames));
-        let _ = self
-            .store
-            .set(ids::SHIFT_TIMES_WHICH_LINES, i64::from(s.which_lines));
-        let _ = self
-            .store
-            .set(ids::SHIFT_TIMES_WHICH_TIMES, i64::from(s.which_times));
-        let _ = self.store.set(
-            ids::SHIFT_TIMES_CORRECT_END_TIMES,
-            i64::from(s.correct_end_times),
-        );
-        let _ = self.store.set(
-            ids::SHIFT_TIMES_STYLES,
-            String::from_utf8_lossy(&s.styles).into_owned(),
-        );
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_ON,
-            i64::from(s.postprocessor & RULE_BITS),
-        );
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_LEAD_IN, i64::from(s.lead_in));
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_LEAD_OUT, i64::from(s.lead_out));
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_THRESHOLD_START,
-            i64::from(s.threshold_start),
-        );
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_THRESHOLD_END, i64::from(s.threshold_end));
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_MAX_OVERLAP, i64::from(s.max_overlap));
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_KEYFRAME_BEFORE_START,
-            i64::from(s.keyframe_before_start),
-        );
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_KEYFRAME_AFTER_START,
-            i64::from(s.keyframe_after_start),
-        );
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_KEYFRAME_BEFORE_END,
-            i64::from(s.keyframe_before_end),
-        );
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_KEYFRAME_AFTER_END,
-            i64::from(s.keyframe_after_end),
-        );
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_WHICH_LINES,
-            i64::from(self.pp_which_lines),
-        );
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_STYLES, self.pp_styles.clone());
-
-        let mut options = self.store.integer(ids::SHIFT_TIMES_OPTIONS) & !ALL_OPTION_BITS;
+        let int = |value: i32| SettingValue::Int(i64::from(value));
         let flags = [
             s.forward,
             s.from_start_time,
@@ -455,32 +389,110 @@ impl<S: SettingsStorage> ShiftTimesSettingsStore<S> {
             s.tag_times,
             s.center_times,
         ];
-        for ((_, bit), on) in OPTION_BITS.iter().zip(flags) {
-            if on {
-                options |= *bit;
-            }
-        }
-        let _ = self.store.set(ids::SHIFT_TIMES_OPTIONS, options);
+        let options = flags
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, on)| on)
+            .fold(stored_options & !ALL_OPTION_BITS, |all, (i, _)| {
+                all | (1 << i)
+            });
+        vec![
+            (ids::SHIFT_TIMES_TIME, int(s.time_ms)),
+            (ids::SHIFT_TIMES_DISPLAY_FRAMES, int(s.frames)),
+            (ids::SHIFT_TIMES_WHICH_LINES, int(s.which_lines)),
+            (ids::SHIFT_TIMES_WHICH_TIMES, int(s.which_times)),
+            (ids::SHIFT_TIMES_CORRECT_END_TIMES, int(s.correct_end_times)),
+            (
+                ids::SHIFT_TIMES_STYLES,
+                SettingValue::Text(String::from_utf8_lossy(&s.styles).into_owned()),
+            ),
+            (ids::POSTPROCESSOR_ON, int(s.postprocessor & RULE_BITS)),
+            (ids::POSTPROCESSOR_LEAD_IN, int(s.lead_in)),
+            (ids::POSTPROCESSOR_LEAD_OUT, int(s.lead_out)),
+            (ids::POSTPROCESSOR_THRESHOLD_START, int(s.threshold_start)),
+            (ids::POSTPROCESSOR_THRESHOLD_END, int(s.threshold_end)),
+            (ids::POSTPROCESSOR_MAX_OVERLAP, int(s.max_overlap)),
+            (
+                ids::POSTPROCESSOR_KEYFRAME_BEFORE_START,
+                int(s.keyframe_before_start),
+            ),
+            (
+                ids::POSTPROCESSOR_KEYFRAME_AFTER_START,
+                int(s.keyframe_after_start),
+            ),
+            (
+                ids::POSTPROCESSOR_KEYFRAME_BEFORE_END,
+                int(s.keyframe_before_end),
+            ),
+            (
+                ids::POSTPROCESSOR_KEYFRAME_AFTER_END,
+                int(s.keyframe_after_end),
+            ),
+            (ids::POSTPROCESSOR_WHICH_LINES, int(self.pp_which_lines)),
+            (
+                ids::POSTPROCESSOR_STYLES,
+                SettingValue::Text(self.pp_styles.clone()),
+            ),
+            (ids::SHIFT_TIMES_OPTIONS, SettingValue::Int(options)),
+        ]
     }
 
-    fn save_presets(&mut self) {
-        let _ = self.store.set(
-            ids::SHIFT_TIMES_PRESETS,
-            rows_of(self.shift_presets.of(Tier::Mine)),
-        );
-        let _ = self.store.set(
-            ids::POSTPROCESSOR_PRESETS,
-            rows_of(self.postprocessor_presets.of(Tier::Mine)),
-        );
-        let _ = self
-            .store
-            .set(ids::SHIFT_TIMES_PRESET, self.shift_preset.clone());
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_PRESET, self.postprocessor_preset.clone());
-        let _ = self
-            .store
-            .set(ids::POSTPROCESSOR_TIMING_PRESET, self.timing_preset.clone());
+    /// The user's presets, each tool's current one and the Timing layout's, as settings.
+    pub fn preset_updates(&self) -> Vec<(&'static str, SettingValue)> {
+        let rows = |tool| SettingValue::List(rows_of(self.presets(tool).tiers.of(Tier::Mine)));
+        let current = |tool| SettingValue::Text(self.preset(tool).to_owned());
+        vec![
+            (ids::SHIFT_TIMES_PRESETS, rows(ShiftTool::Shift)),
+            (ids::POSTPROCESSOR_PRESETS, rows(ShiftTool::Postprocessor)),
+            (ids::SHIFT_TIMES_PRESET, current(ShiftTool::Shift)),
+            (ids::POSTPROCESSOR_PRESET, current(ShiftTool::Postprocessor)),
+            (
+                ids::POSTPROCESSOR_TIMING_PRESET,
+                SettingValue::Text(self.timing_preset.clone()),
+            ),
+        ]
+    }
+
+    /// Writes changed Project presets to the Project folder. `false` when a write failed.
+    pub fn save_project(&mut self) -> bool {
+        if !self.has_project() {
+            return true;
+        }
+        let lists = [
+            (ids::SHIFT_TIMES_PRESETS, &self.shift),
+            (ids::POSTPROCESSOR_PRESETS, &self.postprocessor),
+        ];
+        let mut saved = true;
+        for (id, presets) in lists {
+            let rows = rows_of(presets.tiers.of(Tier::Project));
+            if rows != self.project.list(id) {
+                saved &= self.project.set(id, &rows);
+            }
+        }
+        saved
+    }
+
+    fn presets(&self, tool: ShiftTool) -> &ToolPresets {
+        match tool {
+            ShiftTool::Shift => &self.shift,
+            ShiftTool::Postprocessor => &self.postprocessor,
+        }
+    }
+
+    fn presets_mut(&mut self, tool: ShiftTool) -> &mut ToolPresets {
+        match tool {
+            ShiftTool::Shift => &mut self.shift,
+            ShiftTool::Postprocessor => &mut self.postprocessor,
+        }
+    }
+
+    fn values_of(&self, tool: ShiftTool, name: &str) -> NamedPreset {
+        match tool {
+            ShiftTool::Shift => shift_preset_of(name, &self.settings),
+            ShiftTool::Postprocessor => {
+                postprocessor_preset_of(name, &self.settings, self.pp_which_lines, &self.pp_styles)
+            }
+        }
     }
 }
 

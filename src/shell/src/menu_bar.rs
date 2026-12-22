@@ -426,6 +426,61 @@ pub enum MenuBarEvent {
     TrailingStopActivated(usize),
 }
 
+/// Items other crates append to a top menu, read each time that menu opens; sections sort by key.
+#[derive(Debug, Clone, Default)]
+pub struct MenuContributions {
+    by_menu: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<MenuItem>>>,
+}
+
+impl gpui::Global for MenuContributions {}
+
+impl MenuContributions {
+    pub fn set(cx: &mut App, menu_id: &str, section: &str, items: Vec<MenuItem>) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .by_menu
+            .entry(menu_id.to_owned())
+            .or_default()
+            .insert(section.to_owned(), items);
+    }
+
+    pub fn items(&self, menu_id: &str) -> Vec<MenuItem> {
+        self.by_menu
+            .get(menu_id)
+            .map(|sections| sections.values().flatten().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+pub type MenuOpenHook = std::sync::Arc<dyn Fn(&mut App) + Send + Sync>;
+
+/// Callbacks run when a top menu opens, such as Automation's macro checks.
+#[derive(Clone, Default)]
+pub struct MenuOpenHooks {
+    by_menu: std::collections::BTreeMap<String, Vec<MenuOpenHook>>,
+}
+
+impl gpui::Global for MenuOpenHooks {}
+
+impl MenuOpenHooks {
+    pub fn add(cx: &mut App, menu_id: &str, hook: impl Fn(&mut App) + Send + Sync + 'static) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .by_menu
+            .entry(menu_id.to_owned())
+            .or_default()
+            .push(std::sync::Arc::new(hook));
+    }
+
+    fn of(&self, menu_id: &str) -> Vec<MenuOpenHook> {
+        self.by_menu.get(menu_id).cloned().unwrap_or_default()
+    }
+}
+
 const TITLE_HEIGHT: f32 = 26.0;
 const TITLE_PADDING_X: f32 = 8.0;
 const MORE_WIDTH: f32 = 24.0;
@@ -466,6 +521,7 @@ enum OpenMenu {
 /// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
     model: MenuBarModel,
+    contributed: Vec<usize>,
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     open: Option<OpenMenu>,
@@ -493,6 +549,7 @@ impl MenuBarHost {
     pub fn new(model: MenuBarModel, i18n: Entity<I18nEntity>, keymap: Keymap) -> Self {
         let unfolded = model.menus.len();
         Self {
+            contributed: vec![0; model.menus.len()],
             model,
             i18n,
             keymap,
@@ -572,9 +629,26 @@ impl MenuBarHost {
     }
 
     fn open_title(&mut self, index: usize, at_more: bool, cx: &mut Context<Self>) {
-        let Some(rows) = self.model.menus.get(index).map(|menu| menu.items.len()) else {
+        if index >= self.model.menus.len() {
             return;
-        };
+        }
+        if let Some(extra) = cx.try_global::<MenuContributions>() {
+            self.contributed.resize(self.model.menus.len(), 0);
+            let menu = &mut self.model.menus[index];
+            let base = menu.items.len().saturating_sub(self.contributed[index]);
+            menu.items.truncate(base);
+            let added = extra.items(&menu.id);
+            self.contributed[index] = added.len();
+            menu.items.extend(added);
+        }
+        let hooks = cx
+            .try_global::<MenuOpenHooks>()
+            .map(|h| h.of(&self.model.menus[index].id))
+            .unwrap_or_default();
+        for hook in hooks {
+            cx.defer(move |cx| hook(cx));
+        }
+        let rows = self.model.menus[index].items.len();
         if self.keyboard_stop.is_some() {
             self.keyboard_stop = Some(KeyboardStop::Title(index));
         }
