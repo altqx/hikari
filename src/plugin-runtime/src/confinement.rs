@@ -79,14 +79,14 @@ pub(crate) fn base_environment(temp: &Path) -> BTreeMap<String, String> {
     environment
 }
 
-/// Starts `start` only when the machine enforces all of `profile`.
+/// Starts `start` only when the machine enforces all of `profile` and every folder and file in it could be set up.
 pub(crate) fn start_confined(
     launcher: &dyn SandboxLauncher,
     profile: &SandboxProfile,
     start: &ProcessStart,
 ) -> Result<StartedProcess, StartRefusal> {
     let coverage = launcher.coverage(profile);
-    if !coverage.complete() {
+    if !coverage.complete() || !coverage.missing.is_empty() {
         return Err(StartRefusal::Sandbox(coverage.missing));
     }
     start_retrying(launcher, profile, start)
@@ -132,6 +132,7 @@ mod tests {
     struct Launcher {
         system: (bool, bool),
         profile: (bool, bool),
+        folder_refused: bool,
     }
 
     fn covered((files, network): (bool, bool)) -> SandboxCoverage {
@@ -148,7 +149,11 @@ mod tests {
         }
 
         fn coverage(&self, _profile: &SandboxProfile) -> SandboxCoverage {
-            covered(self.profile)
+            let mut coverage = covered(self.profile);
+            if coverage.complete() && !self.folder_refused {
+                coverage.missing.clear();
+            }
+            coverage
         }
 
         fn start(&self, _: &SandboxProfile, _: &ProcessStart) -> io::Result<StartedProcess> {
@@ -160,12 +165,13 @@ mod tests {
     fn a_host_starts_where_the_system_lacks_the_sandbox_but_not_where_it_failed() {
         let (all, none) = ((true, true), (false, false));
         let cases = [
-            (all, all, true, true),
-            (none, none, true, false),
-            ((true, false), (true, false), true, false),
-            (all, none, false, false),
-            (all, (true, false), false, false),
-            ((true, false), none, false, false),
+            (all, all, false, true, true),
+            (all, all, true, true, false),
+            (none, none, false, true, false),
+            ((true, false), (true, false), false, true, false),
+            (all, none, false, false, false),
+            (all, (true, false), false, false, false),
+            ((true, false), none, false, false, false),
         ];
         let reached = |started| match started {
             Err(StartRefusal::Spawn(_)) => true,
@@ -175,8 +181,12 @@ mod tests {
             }
             Ok(_) => panic!("nothing was to be started"),
         };
-        for (system, profile, host, program) in cases {
-            let launcher = Launcher { system, profile };
+        for (system, profile, folder_refused, host, program) in cases {
+            let launcher = Launcher {
+                system,
+                profile,
+                folder_refused,
+            };
             let (profile, start) = (SandboxProfile::default(), ProcessStart::default());
             let started = (
                 reached(start_host(&launcher, &profile, &start)),
