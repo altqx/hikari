@@ -14,6 +14,7 @@ pub fn grid_scroll_position(document: DocumentId, cx: &App) -> Option<usize> {
         .and_then(|state| state.0.get(&document).copied())
 }
 
-pub(crate) fn record_grid_scroll_position(document: DocumentId, row: usize, cx: &mut App) {
+/// Sets the row the grid puts on top when it next shows `document`.
+pub fn record_grid_scroll_position(document: DocumentId, row: usize, cx: &mut App) {
     cx.default_global::<GridTabScroll>().0.insert(document, row);
 }

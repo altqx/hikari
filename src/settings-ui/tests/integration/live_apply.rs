@@ -232,7 +232,7 @@ fn shell_preferences_numpad_title_bar_ai_sidebar_and_fit_video_apply_live(cx: &m
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
 
     let mut keymap = Keymap::with_defaults();
-    keymap.set_binding(HotkeyWindow::Global, "GLOBAL_SAVE_SUBS", "Num 1");
+    keymap.set_binding(HotkeyWindow::Editor, "EDITBOX_COMMIT", "Num 1");
     let num1 = parse_accel("Num 1").unwrap();
 
     let ctx_before =
@@ -281,7 +281,7 @@ fn shell_preferences_numpad_title_bar_ai_sidebar_and_fit_video_apply_live(cx: &m
             ctx_after.in_text_field,
             ctx_after.allow_numpad_hotkeys,
         ),
-        Some("GLOBAL_SAVE_SUBS")
+        Some("EDITBOX_COMMIT")
     );
 
     cx.read(|cx| {

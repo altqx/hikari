@@ -16,6 +16,7 @@ pub mod inline;
 pub mod inline_controller;
 pub mod inline_run;
 pub mod instructions;
+pub mod mcp_bridge;
 pub mod mcp_clients;
 pub mod mcp_server;
 pub mod model_picker;

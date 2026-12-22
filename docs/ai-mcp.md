@@ -9,7 +9,7 @@ HikariSub serves its [AI tools](ai-tools.md) and the open Documents' state over 
 | `McpServer` (`src/backends/ai_mcp_server.*`) | Listens, checks the token, the Host and the Origin, and relays each message to the sidecar. |
 | `AiMcp` (`src/app/ai_mcp.*`) | Turns the server on and off, from `ai.mcp.server`, `ai.mcp.http` and "Turn off all AI features". |
 | `McpServer` in the sidecar (`src/ai-sidecar/src/mcp/`) | Speaks MCP: versions, `server/discover`, `initialize`, tools and resources. |
-| `McpBridge` (`src/backends/ai_mcp_bridge.*`) | `hikarisub --mcp`, the stdio server an agent starts. |
+| `mcp_bridge` (`src/ai/src/mcp_bridge.rs`) | `hikarisub --mcp`, the stdio server an agent starts. |
 
 Qt never parses MCP. It passes each message to `_hikari/mcp.message`, and writes back the reply the sidecar gives. The sidecar runs every tool through `_hikari/api.call`, marked with the connection. Qt then runs the call as that connection's caller, so HA1 checks and scopes it as it does any other caller's.
 

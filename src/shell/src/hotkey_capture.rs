@@ -14,8 +14,8 @@ use crate::controls::{Button, ComboBox, Popover, control_scope, icon_element};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::key_router::RECORDS_KEYS_CONTEXT;
 use crate::keymap::{
-    HotkeyCapture, HotkeyWindow, capture_hotkey, capture_refusal_text, display_shortcut,
-    hotkey_label, hotkey_name, hotkey_symbol, pressed_keystroke,
+    HotkeyCapture, HotkeyWindow, PressDetails, capture_hotkey, capture_refusal_text,
+    display_shortcut, hotkey_label, hotkey_name, hotkey_symbol, pressed_keystroke,
 };
 use crate::overlays::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, open_dialog_window,
@@ -122,7 +122,11 @@ impl HotkeyCapturePopup {
             let taken = popup
                 .update(cx, |popup, cx| {
                     popup.keys_focus.is_focused(window)
-                        && popup.handle_keystroke(&event.keystroke, window, cx)
+                        && popup.handle_keystroke(
+                            &event.keystroke,
+                            PressDetails::of(event, window),
+                            cx,
+                        )
                 })
                 .unwrap_or(false);
             if taken {
@@ -407,10 +411,10 @@ impl HotkeyCapturePopup {
     }
 
     /// Handles a key press while the capture box is focused.
-    pub fn handle_keystroke(
+    fn handle_keystroke(
         &mut self,
         ks: &Keystroke,
-        window: &Window,
+        details: PressDetails,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.opened {
@@ -439,7 +443,7 @@ impl HotkeyCapturePopup {
         self.on_answer = None;
         self.conflict = None;
 
-        let pressed = pressed_keystroke(ks, window);
+        let pressed = pressed_keystroke(ks, details);
         if let Some(validator) = self.custom_validator.as_ref()
             && let Some(message) = validator(&pressed, self.selected_window, self.command_id)
         {

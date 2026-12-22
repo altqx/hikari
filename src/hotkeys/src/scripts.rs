@@ -313,7 +313,7 @@ fn normalize_shortcut(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if trimmed.contains('+') && !trimmed.starts_with("Num ") {
+    if trimmed.contains('+') && !trimmed.contains("Num ") {
         accel_of_portable(trimmed)
     } else if !qt_keys_of_accel(trimmed).is_empty() {
         trimmed.to_owned()
