@@ -51,10 +51,6 @@ impl AudioPanelView {
         if !self.view.has_source() {
             return AudioMouseResult::default();
         }
-        let pressing = event.kind == AudioMouseType::Press || self.timing.holding();
-        if pressing && self.karaoke_mode && self.audio_settings.onset_snap {
-            self.ensure_vocal_onsets();
-        }
         let mut selection = AudioTimingSelection {
             start_ms: self.selection_start_ms,
             end_ms: self.selection_end_ms,
@@ -104,7 +100,7 @@ impl AudioPanelView {
                 measure: measure.as_ref().map(|m| m as &dyn Fn(&[u16]) -> i32),
                 field_time: Some(&field_time),
                 onsets_ms: if self.audio_settings.onset_snap {
-                    &self.cached_onsets
+                    self.onsets.found()
                 } else {
                     &[]
                 },

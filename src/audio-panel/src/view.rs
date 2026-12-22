@@ -16,7 +16,7 @@ use hikari_audio_core::{
     AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
     KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SpectrumCurve, TimingKeysEverywhere,
     WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene, commit_audio_times,
-    detect_vocal_onsets, follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
+    follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
     legacy_inactive_lines, legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range,
     legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
 };
@@ -45,6 +45,7 @@ use crate::spectrum_tiles::{
 
 mod level_menus;
 mod mouse;
+mod onsets;
 mod tap;
 mod tap_calibration;
 mod tap_menu;
@@ -336,8 +337,7 @@ pub struct AudioPanelView {
     spectrum_tiles: SpectrumTileCache,
     spectrum_tiles_generation: u64,
     audio_generation: u64,
-    cached_onsets: Vec<i32>,
-    onsets_generation: u64,
+    onsets: onsets::VocalOnsets,
     selection_start_ms: i32,
     selection_end_ms: i32,
     modified: bool,
@@ -466,8 +466,7 @@ impl AudioPanelView {
             spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
             spectrum_tiles_generation: 0,
             audio_generation: 1,
-            cached_onsets: Vec::new(),
-            onsets_generation: 0,
+            onsets: onsets::VocalOnsets::default(),
             selection_start_ms: 0,
             selection_end_ms: 0,
             modified: false,
@@ -629,10 +628,7 @@ impl AudioPanelView {
         if initial || prev.tap_hold != self.audio_settings.tap_hold {
             self.karaoke_tap.set_mode(self.audio_settings.tap_mode());
         }
-        if !self.audio_settings.onset_snap {
-            self.cached_onsets.clear();
-            self.onsets_generation = 0;
-        }
+        self.find_onsets(cx);
         cx.notify();
     }
 
@@ -681,32 +677,6 @@ impl AudioPanelView {
         self.dispatch_audio_action(&action, cx)
     }
 
-    pub fn vocal_onsets(&mut self) -> &[i32] {
-        self.ensure_vocal_onsets();
-        &self.cached_onsets
-    }
-
-    fn ensure_vocal_onsets(&mut self) {
-        if !self.audio_settings.onset_snap {
-            self.cached_onsets.clear();
-            self.onsets_generation = 0;
-            return;
-        }
-        if self.onsets_generation == self.audio_generation {
-            return;
-        }
-        let audio = self
-            .shared
-            .audio
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        self.cached_onsets = audio
-            .and_then(|a| detect_vocal_onsets(a.as_ref(), None))
-            .unwrap_or_default();
-        self.onsets_generation = self.audio_generation;
-    }
-
     fn show_video_at(&self, ms: i64, cx: &mut Context<Self>) {
         if !self.audio_settings.sync_video {
             return;
@@ -740,8 +710,8 @@ impl AudioPanelView {
             *slot = audio.clone();
         }
         self.audio_generation = self.audio_generation.wrapping_add(1).max(1);
-        self.cached_onsets.clear();
-        self.onsets_generation = 0;
+        self.onsets = onsets::VocalOnsets::default();
+        self.find_onsets(cx);
         match audio {
             Some(ref a) => {
                 self.view.set_source(a.sample_rate(), a.sample_count());
@@ -806,6 +776,7 @@ impl AudioPanelView {
         );
         self.set_horizontal_zoom(zoom, 0.5, cx);
         self.make_dialogue_visible(false, false);
+        self.find_onsets(cx);
     }
 
     pub fn is_karaoke_mode(&self) -> bool {

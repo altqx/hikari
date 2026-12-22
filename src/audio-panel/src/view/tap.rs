@@ -472,8 +472,13 @@ impl AudioPanelView {
                 let mut song_ms = self.tap_song_now();
                 if pressed && self.karaoke_mode && self.audio_settings.onset_snap {
                     let low = self.karaoke_tap.last_boundary();
-                    let onsets = self.vocal_onsets();
-                    song_ms = snap_to_onset(onsets, song_ms, ONSET_SNAP_WINDOW_MS, low, i32::MAX);
+                    song_ms = snap_to_onset(
+                        self.onsets.found(),
+                        song_ms,
+                        ONSET_SNAP_WINDOW_MS,
+                        low,
+                        i32::MAX,
+                    );
                 }
                 let event = if pressed {
                     self.karaoke_tap.press(TAP_SPACE_KEY, song_ms)

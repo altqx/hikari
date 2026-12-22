@@ -886,7 +886,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                         panel.last_play_range().map(|r| (r.start, r.count)),
                         Some((5850 * 48, 500 * 48))
                     );
-                    let _ = panel.vocal_onsets();
                 });
             })?;
             Ok(())
