@@ -23,7 +23,7 @@ use hikari_shell::{
 use super::{ImportReview, importer, interpretation_row, problem_row, status_text, tr, tr_args};
 use crate::home_view::direction;
 
-const BODY_WIDTH: f32 = 762.0;
+const BODY_WIDTH: f32 = 770.0;
 const PAGE_HEIGHT: f32 = 420.0;
 const ROOT_HEIGHT: f32 = 52.0;
 const ROOTS_SHOWN: usize = 4;
@@ -363,7 +363,7 @@ impl SettingsImportWindow {
         row()
             .flex_none()
             .gap(px(10.0))
-            .mb(px(6.0))
+            .mb(px(18.0))
             .children(steps)
             .into_any_element()
     }
