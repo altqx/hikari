@@ -301,7 +301,7 @@ impl HistoryPanelView {
                     .w(px(INDEX_WIDTH))
                     .flex_none()
                     .flex()
-                    .justify_end()
+                    .justify_end_for(dir)
                     .text_color(ink(roles.muted()))
                     .child(SharedString::from((index + 1).to_string())),
             )
@@ -366,6 +366,7 @@ impl Panel for HistoryPanelView {
 impl Render for HistoryPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
         let list_focused = self.focus_handle.is_focused(window);
         let rows: Vec<_> = self
             .steps
@@ -397,6 +398,7 @@ impl Render for HistoryPanelView {
             .flex()
             .flex_col()
             .gap(px(SPACING))
+            .text_align_for(dir)
             .text_color(colour_to_rgba(roles.text()))
             .children(document_name.map(|name| {
                 div()
@@ -439,7 +441,7 @@ impl Render for HistoryPanelView {
                             .children(rows),
                     ),
             )
-            .child(div().flex().child(go))
+            .child(div().flex().flex_row_for(dir).child(go))
     }
 }
 
