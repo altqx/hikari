@@ -378,6 +378,14 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
                     );
                     panel.set_selection_ms(1200, 2800, cx);
                     assert!(panel.commit_current_timing(cx));
+
+                    panel.set_audio(None, cx);
+                    for kind in [AudioMouseType::Press, AudioMouseType::Release] {
+                        let left = AudioMouseButton::Left;
+                        panel.handle_canvas_mouse(kind, left, 20.0, 80.0, false, false, cx);
+                    }
+                    panel.dispatch_audio_action("AUDIO_LEAD_IN", cx);
+                    panel.dispatch_audio_action("AUDIO_COMMIT", cx);
                 });
             })?;
             let guard = doc_arc.lock().unwrap();
