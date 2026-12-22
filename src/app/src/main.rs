@@ -9,6 +9,7 @@ mod ai_channel;
 mod ai_ports;
 #[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
+mod ai_sign_in;
 mod ai_updates;
 mod api_host;
 mod assistant_wiring;
@@ -74,6 +75,7 @@ use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
+use hikari_ai::settings_controller::AiSettingsController;
 use hikari_ai_ui::{
     AgentPanelRegistration, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsPageRegistration,
     AiSettingsTargets, new_ai_settings_store, register_ai_commands,
@@ -448,6 +450,7 @@ fn install_ai_runtime(
     };
     let api_host = api_host::install_api_host(user_folder, cx);
     ai_ports::sidecar_ports(user_folder, Some(Arc::clone(&api_host)), &mut ports);
+    ai_sign_in::sign_in_port(&mut ports);
     let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let turned_on = AiFeatures::settle_off_default(
         &mut settings.lock().unwrap_or_else(|e| e.into_inner()),
@@ -459,6 +462,7 @@ fn install_ai_runtime(
         });
     }
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    let ai_settings_controller = AiSettingsController::new(features.clone());
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
     }
@@ -495,6 +499,7 @@ fn install_ai_runtime(
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
         pages.register(AiSettingsPageRegistration::new(
+            ai_settings_controller,
             features.clone(),
             Arc::clone(&settings),
             mcp_servers,

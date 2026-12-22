@@ -2,6 +2,7 @@ use crate::providers::{KeyError, KeyStore};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -15,6 +16,12 @@ use url::Url;
 pub const CODEX_SECRET: &str = "codex-chatgpt";
 pub const CODE_LIFETIME_MS: i64 = 15 * 60 * 1000;
 pub const MIN_POLL_INTERVAL_MS: u64 = 3_000;
+const TRANSIENT_LIMIT: u32 = 6;
+const CANCEL_CHECK_MS: u64 = 100;
+const MAX_CALLBACK_BYTES: usize = 16 * 1024;
+const SIGNED_IN_PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>HikariSub</title>\n\
+<p style=\"font:16px system-ui;margin:3em\">You're signed in. You can close this tab and go back to \
+HikariSub.</p>";
 pub const BROWSER_WAIT_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +110,7 @@ pub fn write_private_file(
     (SecretWrite::Saved, String::new())
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CodexSession {
     pub access: String,
     pub refresh: String,
@@ -111,6 +118,12 @@ pub struct CodexSession {
     pub account_id: String,
     pub email: String,
     pub expires_at: i64,
+}
+
+impl fmt::Debug for CodexSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CodexSession").finish_non_exhaustive()
+    }
 }
 
 pub fn session_to_json(session: &CodexSession) -> String {
@@ -373,10 +386,16 @@ impl SignInFailure {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignedIn {
     pub email: String,
     pub key: String,
+}
+
+impl fmt::Debug for SignedIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedIn").finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -404,11 +423,17 @@ impl Default for SignInEndpoints {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
 }
 
 pub trait SignInHttp: Send + Sync {
@@ -455,13 +480,57 @@ pub fn pkce_challenge(verifier: &str) -> String {
 
 /// Only HTTPS pages on `auth.openai.com` and `openrouter.ai` may open from a sign-in flow.
 pub fn openable(url: &Url) -> bool {
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
         return false;
     }
     matches!(
         url.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
         Some("auth.openai.com" | "openrouter.ai")
     )
+}
+
+fn host_of(url: &Url) -> String {
+    url.host_str().unwrap_or_default().to_owned()
+}
+
+fn loopback_port_is_free(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn not_cancelled(cancelled: &AtomicBool) -> Result<(), SignInFailure> {
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(SignInFailure::new("cancelled", "cancelled", ""));
+    }
+    Ok(())
+}
+
+fn asked_wait_ms(reply: &HttpResponse) -> u64 {
+    let asked = reply.headers.get("retry-after");
+    let seconds = asked.and_then(|v| v.trim().parse::<u64>().ok());
+    match seconds {
+        Some(seconds) if seconds > 0 => seconds.min(60) * 1000,
+        _ => 5_000,
+    }
+}
+
+/// What a refused request means: a server error is the network's, an expired code is its own kind,
+/// the rest are denials that name the server's reason.
+fn refusal(reply: &HttpResponse, host: &str) -> SignInFailure {
+    let status = format!("HTTP {}", reply.status);
+    if reply.status >= 500 {
+        return SignInFailure::new("network", status, host);
+    }
+    let body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+    let error = &body["error"];
+    match error.as_str().or_else(|| error["code"].as_str()) {
+        Some("expired_token") => SignInFailure::new("codeExpired", "expired_token", host),
+        Some(reason) if !reason.is_empty() => SignInFailure::new("denied", reason, host),
+        _ => SignInFailure::new("denied", status, host),
+    }
 }
 
 fn form_encode(pairs: &[(&str, &str)]) -> Vec<u8> {
@@ -567,7 +636,7 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             ("refresh_token", &existing.refresh),
             ("client_id", &self.endpoints.codex_client_id),
         ]);
-        self.exchange_codex_token(&body, Some(&existing))
+        self.exchange_codex_token(&body, Some(&existing), None)
     }
 
     pub fn run_sync(
@@ -588,7 +657,13 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             SignInFlow::CodexBrowser => self.run_codex_browser(&cancelled, &mut on_progress),
             SignInFlow::OpenRouter => self.run_open_router(&cancelled, &mut on_progress),
         };
-        *self.active.lock().expect("signin mutex") = None;
+        let mut active = self.active.lock().expect("signin mutex");
+        if active
+            .as_ref()
+            .is_some_and(|flow| Arc::ptr_eq(&flow.cancelled, &cancelled))
+        {
+            *active = None;
+        }
         result
     }
 
@@ -597,157 +672,121 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
         cancelled: &Arc<AtomicBool>,
         on_progress: &mut dyn FnMut(SignInProgress),
     ) -> Result<SignedIn, SignInFailure> {
-        let started = (self.clock.now_ms)();
-        let code_url = url_under(
-            &self.endpoints.codex_api,
-            "/api/accounts/deviceauth/usercode",
-        );
-        let host = code_url.host_str().unwrap_or("").to_owned();
-        let req_body = serde_json::to_vec(&json!({ "client_id": self.endpoints.codex_client_id }))
-            .unwrap_or_default();
-        let resp = self
-            .http
-            .post(&code_url, "application/json", &req_body)
-            .map_err(|e| SignInFailure::new("network", e, host.clone()))?;
-        if cancelled.load(Ordering::SeqCst) {
-            return Err(SignInFailure::new("cancelled", "cancelled", ""));
-        }
-        if resp.status == 404 {
-            return Err(SignInFailure::new(
-                "codesOff",
-                "device codes disabled",
-                host,
-            ));
-        }
-        if resp.status < 200 || resp.status >= 300 {
-            return Err(SignInFailure::new(
-                "denied",
-                format!("HTTP {}", resp.status),
-                host,
-            ));
-        }
-        let parsed: Value = serde_json::from_slice(&resp.body)
-            .map_err(|_| SignInFailure::new("invalid", "invalid JSON", host.clone()))?;
-        let device_auth_id = parsed
-            .get("device_auth_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let user_code = parsed
-            .get("user_code")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let host = host_of(&self.endpoints.codex_issuer);
+        let invalid = |detail: &str| SignInFailure::new("invalid", detail, host.clone());
+        let expires_at = (self.clock.now_ms)() + CODE_LIFETIME_MS;
+        let issued = self.request_device_code(&host, cancelled)?;
+        let text = |name: &str| issued.get(name).and_then(Value::as_str).unwrap_or_default();
+        let (device_auth_id, user_code) = (text("device_auth_id"), text("user_code"));
         if device_auth_id.is_empty() || user_code.is_empty() {
-            return Err(SignInFailure::new(
-                "invalid",
-                "usercode reply without a code",
-                host,
-            ));
+            return Err(invalid("usercode reply without a code"));
         }
-        let interval_s = parsed
-            .get("interval")
-            .and_then(|v| {
-                v.as_u64()
-                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-            })
-            .unwrap_or(5);
-        let interval_ms = (interval_s * 1000).max(MIN_POLL_INTERVAL_MS);
-        let expires_at = started + CODE_LIFETIME_MS;
+        let interval = issued.get("interval");
+        let interval_s = interval
+            .and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
+            .unwrap_or_default();
+        let interval_ms = ((interval_s * 1000.0) as u64).max(MIN_POLL_INTERVAL_MS);
 
         on_progress(SignInProgress {
             step: "code".to_owned(),
-            user_code: user_code.clone(),
+            user_code: user_code.to_owned(),
             open_url: url_under(&self.endpoints.codex_issuer, "/codex/device"),
             expires_at,
-            browser_available: true,
+            browser_available: loopback_port_is_free(self.endpoints.codex_browser_port),
         });
 
         let poll_url = url_under(&self.endpoints.codex_api, "/api/accounts/deviceauth/token");
-        let poll_body = serde_json::to_vec(&json!({
-            "device_auth_id": device_auth_id,
-            "user_code": user_code,
-        }))
-        .unwrap_or_default();
-
-        let mut server_errors = 0u32;
-        loop {
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(SignInFailure::new("cancelled", "cancelled", ""));
-            }
+        let poll_body = json!({ "device_auth_id": device_auth_id, "user_code": user_code });
+        let mut transients = 0;
+        let mut wait_ms = interval_ms;
+        let grant: Value = loop {
+            self.pause(wait_ms, cancelled)?;
+            wait_ms = interval_ms;
             if (self.clock.now_ms)() >= expires_at {
                 return Err(SignInFailure::new("codeExpired", "code expired", host));
             }
-            (self.clock.sleep_ms)(interval_ms);
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(SignInFailure::new("cancelled", "cancelled", ""));
-            }
-            if (self.clock.now_ms)() >= expires_at {
-                return Err(SignInFailure::new("codeExpired", "code expired", host));
-            }
-            let r = match self.http.post(&poll_url, "application/json", &poll_body) {
-                Ok(r) => r,
-                Err(e) => return Err(SignInFailure::new("network", e, host)),
-            };
-            if r.status == 403 || r.status == 404 {
-                server_errors = 0;
-                continue;
-            }
-            if r.status == 429 {
-                let retry_s = r
-                    .headers
-                    .get("retry-after")
-                    .and_then(|v| v.trim().parse::<u64>().ok())
-                    .unwrap_or(5);
-                (self.clock.sleep_ms)((retry_s * 1000).max(MIN_POLL_INTERVAL_MS));
-                continue;
-            }
-            if r.status >= 500 {
-                server_errors += 1;
-                if server_errors <= 3 {
+            let failure = match self.post_json(&poll_url, &poll_body) {
+                Ok(reply) if reply.status == 429 => {
+                    wait_ms = asked_wait_ms(&reply);
                     continue;
                 }
-                return Err(SignInFailure::new(
-                    "network",
-                    format!("HTTP {}", r.status),
-                    host,
-                ));
+                Ok(reply) if matches!(reply.status, 403 | 404) => continue,
+                Ok(reply) if reply.ok() => {
+                    break serde_json::from_slice(&reply.body)
+                        .map_err(|_| invalid("invalid token poll reply"))?;
+                }
+                Ok(reply) if reply.status < 500 => return Err(refusal(&reply, &host)),
+                Ok(reply) => refusal(&reply, &host),
+                Err(error) => SignInFailure::new("network", error, host.clone()),
+            };
+            transients += 1;
+            if transients >= TRANSIENT_LIMIT {
+                return Err(failure);
             }
-            if r.status == 200 {
-                let ok_val: Value = serde_json::from_slice(&r.body).map_err(|_| {
-                    SignInFailure::new("invalid", "invalid token poll reply", host.clone())
-                })?;
-                let auth_code = ok_val
-                    .get("authorization_code")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let verifier = ok_val
-                    .get("code_verifier")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if auth_code.is_empty() || verifier.is_empty() {
+        };
+        let text = |name: &str| grant.get(name).and_then(Value::as_str).unwrap_or_default();
+        let (code, verifier) = (text("authorization_code"), text("code_verifier"));
+        if code.is_empty() || verifier.is_empty() {
+            return Err(invalid("device grant without a code"));
+        }
+        let redirect = url_under(&self.endpoints.codex_issuer, "/deviceauth/callback");
+        let form = form_encode(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect.as_str()),
+            ("client_id", &self.endpoints.codex_client_id),
+            ("code_verifier", verifier),
+        ]);
+        self.exchange_codex_token(&form, None, Some(cancelled))
+    }
+
+    fn request_device_code(
+        &self,
+        host: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<Value, SignInFailure> {
+        let url = url_under(
+            &self.endpoints.codex_api,
+            "/api/accounts/deviceauth/usercode",
+        );
+        let body = json!({ "client_id": self.endpoints.codex_client_id });
+        loop {
+            let reply = self
+                .post_json(&url, &body)
+                .map_err(|e| SignInFailure::new("network", e, host))?;
+            match reply.status {
+                429 => self.pause(asked_wait_ms(&reply), cancelled)?,
+                404 => {
                     return Err(SignInFailure::new(
-                        "invalid",
-                        "missing code or verifier",
+                        "codesOff",
+                        "device codes disabled",
                         host,
                     ));
                 }
-                let redirect = url_under(&self.endpoints.codex_issuer, "/deviceauth/callback");
-                let form = form_encode(&[
-                    ("grant_type", "authorization_code"),
-                    ("code", auth_code),
-                    ("redirect_uri", redirect.as_str()),
-                    ("client_id", &self.endpoints.codex_client_id),
-                    ("code_verifier", verifier),
-                ]);
-                return self.exchange_codex_token(&form, None);
+                _ if reply.ok() => {
+                    not_cancelled(cancelled)?;
+                    return serde_json::from_slice(&reply.body)
+                        .map_err(|_| SignInFailure::new("invalid", "invalid JSON", host));
+                }
+                _ => return Err(refusal(&reply, host)),
             }
-            return Err(SignInFailure::new(
-                "denied",
-                format!("HTTP {}", r.status),
-                host,
-            ));
         }
+    }
+
+    fn post_json(&self, url: &Url, body: &Value) -> Result<HttpResponse, String> {
+        self.http
+            .post(url, "application/json", body.to_string().as_bytes())
+    }
+
+    fn pause(&self, ms: u64, cancelled: &AtomicBool) -> Result<(), SignInFailure> {
+        let mut left = ms;
+        while left > 0 {
+            not_cancelled(cancelled)?;
+            let step = left.min(CANCEL_CHECK_MS);
+            (self.clock.sleep_ms)(step);
+            left -= step;
+        }
+        not_cancelled(cancelled)
     }
 
     fn run_codex_browser(
@@ -776,6 +815,7 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             .append_pair("scope", "openid profile email offline_access")
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
+            .append_pair("id_token_add_organizations", "true")
             .append_pair("state", &state);
 
         on_progress(SignInProgress {
@@ -786,18 +826,19 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             browser_available: true,
         });
 
-        let query = wait_loopback_callback(&listener, "/auth/callback", cancelled)?;
-        if query.get("state").map(String::as_str) != Some(state.as_str()) {
-            return Err(SignInFailure::new("invalid", "state mismatch", ""));
-        }
+        let query = self.wait_for_callback(&listener, "/auth/callback", cancelled)?;
+        let host = host_of(&self.endpoints.codex_issuer);
         if let Some(err) = query.get("error") {
-            return Err(SignInFailure::new("denied", err.clone(), ""));
+            return Err(SignInFailure::new("denied", err.clone(), host));
+        }
+        if query.get("state").map(String::as_str) != Some(state.as_str()) {
+            return Err(SignInFailure::new("invalid", "state mismatch", host));
         }
         let Some(code) = query.get("code").filter(|c| !c.is_empty()) else {
             return Err(SignInFailure::new(
                 "invalid",
                 "missing authorization code",
-                "",
+                host,
             ));
         };
         let form = form_encode(&[
@@ -807,7 +848,7 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             ("client_id", &self.endpoints.codex_client_id),
             ("code_verifier", &verifier),
         ]);
-        self.exchange_codex_token(&form, None)
+        self.exchange_codex_token(&form, None, Some(cancelled))
     }
 
     fn run_open_router(
@@ -822,7 +863,7 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             a.listener_port = Some(bound_port);
         }
 
-        let callback_path = format!("/cb-{}", &random_token("or-path")[..12]);
+        let callback_path = format!("/{}", &random_token("or-path")[..22]);
         let callback_url = format!("http://127.0.0.1:{bound_port}{callback_path}");
         let verifier = random_token("or-verifier");
         let challenge = pkce_challenge(&verifier);
@@ -842,7 +883,7 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             browser_available: true,
         });
 
-        let query = wait_loopback_callback(&listener, &callback_path, cancelled)?;
+        let query = self.wait_for_callback(&listener, &callback_path, cancelled)?;
         let Some(code) = query.get("code").filter(|c| !c.is_empty()) else {
             return Err(SignInFailure::new("denied", "no code returned", ""));
         };
@@ -859,9 +900,16 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
             .http
             .post(&exchange_url, "application/json", &body)
             .map_err(|e| SignInFailure::new("network", e, host.clone()))?;
+        if cancelled.load(Ordering::SeqCst) {
+            return Err(SignInFailure::new("cancelled", "cancelled", ""));
+        }
         if resp.status < 200 || resp.status >= 300 {
             return Err(SignInFailure::new(
-                "denied",
+                if resp.status >= 500 {
+                    "network"
+                } else {
+                    "denied"
+                },
                 format!("HTTP {}", resp.status),
                 host,
             ));
@@ -882,35 +930,55 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
         })
     }
 
+    fn wait_for_callback(
+        &self,
+        listener: &TcpListener,
+        expected_path: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<HashMap<String, String>, SignInFailure> {
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| SignInFailure::new("network", e.to_string(), ""))?;
+        let deadline = (self.clock.now_ms)() + BROWSER_WAIT_MS as i64;
+        loop {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(SignInFailure::new("cancelled", "cancelled", ""));
+            }
+            if (self.clock.now_ms)() >= deadline {
+                return Err(SignInFailure::new("timedOut", "no callback", ""));
+            }
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    if let Some(query) = read_callback(&mut stream, expected_path) {
+                        return Ok(query);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(SignInFailure::new("network", e.to_string(), "")),
+            }
+        }
+    }
+
     fn exchange_codex_token(
         &self,
         form: &[u8],
         refreshed_from: Option<&CodexSession>,
+        cancelled: Option<&AtomicBool>,
     ) -> Result<SignedIn, SignInFailure> {
         let token_url = url_under(&self.endpoints.codex_api, "/oauth/token");
-        let host = token_url.host_str().unwrap_or("").to_owned();
+        let host = host_of(&self.endpoints.codex_issuer);
         let resp = self
             .http
             .post(&token_url, "application/x-www-form-urlencoded", form)
             .map_err(|e| SignInFailure::new("network", e, host.clone()))?;
-        if resp.status == 400 || resp.status == 401 {
-            let kind = if refreshed_from.is_some() {
-                "expired"
-            } else {
-                "denied"
-            };
-            return Err(SignInFailure::new(
-                kind,
-                format!("HTTP {}", resp.status),
-                host,
-            ));
-        }
-        if resp.status < 200 || resp.status >= 300 {
-            return Err(SignInFailure::new(
-                "network",
-                format!("HTTP {}", resp.status),
-                host,
-            ));
+        if !resp.ok() {
+            let mut refused = refusal(&resp, &host);
+            if refreshed_from.is_some() && (400..500).contains(&resp.status) {
+                refused.kind = "expired".to_owned();
+            }
+            return Err(refused);
         }
         let tokens: Value = serde_json::from_slice(&resp.body)
             .map_err(|_| SignInFailure::new("invalid", "invalid token response", host.clone()))?;
@@ -958,6 +1026,9 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
                 session.email = prev.email.clone();
             }
         }
+        if let Some(cancelled) = cancelled {
+            not_cancelled(cancelled)?;
+        }
         self.store_codex_session(session)
     }
 
@@ -988,55 +1059,39 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
     }
 }
 
-fn wait_loopback_callback(
-    listener: &TcpListener,
-    expected_path: &str,
-    cancelled: &Arc<AtomicBool>,
-) -> Result<HashMap<String, String>, SignInFailure> {
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| SignInFailure::new("network", e.to_string(), ""))?;
-    loop {
-        if cancelled.load(Ordering::SeqCst) {
-            return Err(SignInFailure::new("cancelled", "cancelled", ""));
-        }
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                if cancelled.load(Ordering::SeqCst) {
-                    return Err(SignInFailure::new("cancelled", "cancelled", ""));
-                }
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let raw = String::from_utf8_lossy(&buf[..n]);
-                let req_target = raw
-                    .lines()
-                    .next()
-                    .and_then(|l| l.split_whitespace().nth(1))
-                    .unwrap_or("/");
-                let full_url = Url::parse(&format!("http://localhost{req_target}"))
-                    .unwrap_or_else(|_| Url::parse("http://localhost/").unwrap());
-                if full_url.path() != expected_path {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    );
-                    continue;
-                }
-                let _ = stream.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                );
-                let query: HashMap<String, String> = full_url
-                    .query_pairs()
-                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                    .collect();
-                return Ok(query);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(SignInFailure::new("network", e.to_string(), "")),
+fn read_callback(stream: &mut TcpStream, expected_path: &str) -> Option<HashMap<String, String>> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 2048];
+    while !request.contains(&b'\n') && request.len() < MAX_CALLBACK_BYTES {
+        match stream.read(&mut chunk) {
+            Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
+            _ => break,
         }
     }
+    let raw = String::from_utf8_lossy(&request);
+    let target = raw.lines().next().unwrap_or("").split_whitespace().nth(1);
+    let url = target.and_then(|t| Url::parse(&format!("http://localhost{t}")).ok());
+    let ours = url.filter(|url| url.path() == expected_path);
+    let (status, page) = if ours.is_some() {
+        (
+            "200 OK\r\nContent-Type: text/html; charset=utf-8",
+            SIGNED_IN_PAGE,
+        )
+    } else {
+        ("404 Not Found\r\nContent-Type: text/plain", "")
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    );
+    ours.map(|url| {
+        url.query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -1094,6 +1149,175 @@ mod tests {
         ));
         assert!(!openable(&Url::parse("https://evil.example/auth").unwrap()));
         assert!(!openable(&Url::parse("javascript:alert(1)").unwrap()));
+        assert!(!openable(
+            &Url::parse("https://openrouter.ai:8443/auth").unwrap()
+        ));
+    }
+
+    struct NoHttp;
+    impl SignInHttp for NoHttp {
+        fn post(&self, _: &Url, _: &str, _: &[u8]) -> Result<HttpResponse, String> {
+            Err("not reached".to_owned())
+        }
+    }
+
+    #[test]
+    fn browser_sign_in_gives_up_after_ten_minutes() {
+        let now = Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let clock_now = Arc::clone(&now);
+        let sign_in = AiSignIn::new(
+            Arc::new(Mutex::new(MemKeys::default())),
+            SignInEndpoints::default(),
+            Arc::new(NoHttp),
+            SignInClock {
+                now_ms: Arc::new(move || clock_now.fetch_add(60_000, Ordering::SeqCst)),
+                sleep_ms: Arc::new(|_| {}),
+            },
+        );
+        let failure = sign_in
+            .run_sync(SignInFlow::OpenRouter, |_| {})
+            .unwrap_err();
+        assert_eq!(failure.kind, "timedOut");
+        assert!(now.load(Ordering::SeqCst) >= BROWSER_WAIT_MS as i64);
+    }
+
+    struct ScriptedHttp(Mutex<Vec<Result<HttpResponse, String>>>);
+
+    impl ScriptedHttp {
+        fn new(replies: &[(u16, &str, &str)]) -> Arc<Self> {
+            let replies = replies.iter().rev().map(|&(status, retry_after, body)| {
+                if status == 0 {
+                    return Err("unreachable".to_owned());
+                }
+                Ok(HttpResponse {
+                    status,
+                    headers: HashMap::from([("retry-after".to_owned(), retry_after.to_owned())]),
+                    body: body.as_bytes().to_vec(),
+                })
+            });
+            Arc::new(Self(Mutex::new(replies.collect())))
+        }
+    }
+
+    impl SignInHttp for ScriptedHttp {
+        fn post(&self, _: &Url, _: &str, _: &[u8]) -> Result<HttpResponse, String> {
+            self.0.lock().unwrap().pop().expect("a scripted reply")
+        }
+    }
+
+    const DEVICE_CODE: (u16, &str, &str) = (
+        200,
+        "",
+        r#"{"device_auth_id":"d1","user_code":"ABCD-1234","interval":"5"}"#,
+    );
+
+    fn device_sign_in(
+        replies: &[(u16, &str, &str)],
+        endpoints: SignInEndpoints,
+        slept: impl Fn(u64) + Send + Sync + 'static,
+    ) -> Arc<AiSignIn<MemKeys>> {
+        Arc::new(AiSignIn::new(
+            Arc::new(Mutex::new(MemKeys::default())),
+            endpoints,
+            ScriptedHttp::new(replies),
+            SignInClock {
+                now_ms: Arc::new(|| 0),
+                sleep_ms: Arc::new(slept),
+            },
+        ))
+    }
+
+    #[test]
+    fn a_device_sign_in_waits_as_told_and_outlasts_passing_errors() {
+        let slept = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let clock = Arc::clone(&slept);
+        let sign_in = device_sign_in(
+            &[
+                (429, "7", ""),
+                DEVICE_CODE,
+                (403, "", ""),
+                (429, "9", ""),
+                (0, "", ""),
+                (503, "", ""),
+                (
+                    200,
+                    "",
+                    r#"{"authorization_code":"c1","code_verifier":"v1"}"#,
+                ),
+                (200, "", r#"{"access_token":"at","refresh_token":"rt"}"#),
+            ],
+            SignInEndpoints::default(),
+            move |ms| {
+                clock.fetch_add(ms, Ordering::SeqCst);
+            },
+        );
+        sign_in.run_sync(SignInFlow::CodexDevice, |_| {}).unwrap();
+        assert_eq!(sign_in.codex_session().unwrap().access, "at");
+        let polls = 5_000 + 5_000 + 9_000 + 5_000 + 5_000;
+        assert_eq!(slept.load(Ordering::SeqCst), 7_000 + polls);
+    }
+
+    #[test]
+    fn a_refused_sign_in_names_the_servers_reason() {
+        for (status, body, kind, detail) in [
+            (
+                400,
+                r#"{"error":"access_denied"}"#,
+                "denied",
+                "access_denied",
+            ),
+            (
+                400,
+                r#"{"error":{"code":"region_blocked"}}"#,
+                "denied",
+                "region_blocked",
+            ),
+            (
+                400,
+                r#"{"error":"expired_token"}"#,
+                "codeExpired",
+                "expired_token",
+            ),
+            (418, "no", "denied", "HTTP 418"),
+        ] {
+            let sign_in = device_sign_in(
+                &[DEVICE_CODE, (status, "", body)],
+                SignInEndpoints::default(),
+                |_| {},
+            );
+            let failure = sign_in
+                .run_sync(SignInFlow::CodexDevice, |_| {})
+                .unwrap_err();
+            assert_eq!((&*failure.kind, &*failure.detail), (kind, detail));
+            assert_eq!(failure.host, "auth.openai.com");
+        }
+    }
+
+    #[test]
+    fn the_browser_way_is_offered_only_with_a_free_port_and_cancel_ends_the_wait() {
+        let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoints = SignInEndpoints {
+            codex_browser_port: taken.local_addr().unwrap().port(),
+            ..SignInEndpoints::default()
+        };
+        let running: Arc<Mutex<Option<Arc<AiSignIn<MemKeys>>>>> = Arc::default();
+        let slept = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (to_cancel, clock) = (Arc::clone(&running), Arc::clone(&slept));
+        let sign_in = device_sign_in(&[DEVICE_CODE], endpoints, move |ms| {
+            clock.fetch_add(ms, Ordering::SeqCst);
+            to_cancel.lock().unwrap().as_ref().unwrap().cancel();
+        });
+        *running.lock().unwrap() = Some(Arc::clone(&sign_in));
+        let mut offered = None;
+        let failure = sign_in
+            .run_sync(SignInFlow::CodexDevice, |progress| {
+                offered = Some(progress.browser_available);
+            })
+            .unwrap_err();
+        running.lock().unwrap().take();
+        assert_eq!(offered, Some(false));
+        assert_eq!(failure.kind, "cancelled");
+        assert_eq!(slept.load(Ordering::SeqCst), CANCEL_CHECK_MS);
     }
 
     #[test]

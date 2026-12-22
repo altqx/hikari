@@ -1771,11 +1771,16 @@ fn open_dialog_window_for(
             .try_global::<KeymapHandle>()
             .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
         let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
-        cx.new(|_| DialogWindow {
+        cx.new(|cx| DialogWindow {
             host: view_host,
             serial,
             title,
             context_menu,
+            _focus_lost: cx.on_focus_lost(window, |_, window, cx| {
+                if let Some(nearest) = window.focus_lost_restore_target(cx) {
+                    window.focus(&nearest, cx);
+                }
+            }),
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1799,6 +1804,7 @@ struct DialogWindow {
     serial: u64,
     title: SharedString,
     context_menu: Entity<ContextMenuHost>,
+    _focus_lost: Subscription,
 }
 
 impl Render for DialogWindow {

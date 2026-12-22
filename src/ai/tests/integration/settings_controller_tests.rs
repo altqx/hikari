@@ -22,10 +22,11 @@ use hikari_settings::{MemoryStorage, ids as setting_ids};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 use url::Url;
@@ -51,6 +52,12 @@ fn new_settings() -> Arc<Mutex<AiSettingsStore>> {
 struct KeychainState {
     keys: BTreeMap<String, String>,
     fail_with: Option<KeyError>,
+    prompt: Option<Prompt>,
+}
+
+struct Prompt {
+    shown: mpsc::Sender<()>,
+    answered: mpsc::Receiver<()>,
 }
 
 struct SharedMemKeys {
@@ -67,6 +74,11 @@ impl KeyStore for SharedMemKeys {
     }
 
     fn write(&mut self, provider_id: &str, secret: &str) -> Result<(), KeyError> {
+        let prompt = self.state.lock().unwrap().prompt.take();
+        if let Some(prompt) = prompt {
+            prompt.shown.send(()).unwrap();
+            prompt.answered.recv().unwrap();
+        }
         let mut st = self.state.lock().unwrap();
         if let Some(err) = st.fail_with {
             return Err(err);
@@ -429,6 +441,7 @@ struct Env {
     settings: Arc<Mutex<AiSettingsStore>>,
     keys: Arc<Mutex<KeychainState>>,
     channel: Arc<FakeChannel>,
+    http: Arc<FakeSignInHttp>,
     ai: AiFeatures,
     ctrl: AiSettingsController,
 }
@@ -445,7 +458,8 @@ impl Env {
         let keys = Arc::new(Mutex::new(KeychainState::default()));
         let cfg = Arc::new(Mutex::new(Config::default()));
         let channel = Arc::new(FakeChannel::new());
-        let sh_c = Arc::new(FakeSignInHttp::new("ok"));
+        let http = Arc::new(FakeSignInHttp::new("ok"));
+        let sh_c = Arc::clone(&http);
 
         let k_c = Arc::clone(&keys);
         let c_c = Arc::clone(&cfg);
@@ -504,6 +518,7 @@ impl Env {
             settings,
             keys,
             channel,
+            http,
             ai,
             ctrl,
         }
@@ -722,13 +737,132 @@ fn first_provider_downloads_component_once_size_shown() {
     let e = Env::new("first-dl", false);
     e.channel.publish("1.0.0");
     e.ctrl.open_draft();
-    let dl = e.ctrl.download();
-    assert!(dl.needed);
-    assert!(dl.size > 0);
+    assert!(e.ctrl.download().needed);
+    assert!(e.ai.take_describe_request());
     let tested = e.ctrl.test_draft(&gemini_form("sk-gem"));
     assert_eq!(tested.state, "ok");
     assert!(!e.ctrl.download().needed);
     assert!(e.ctrl.components().installed);
+}
+
+fn open_router_form(name: &str) -> ProviderForm {
+    ProviderForm {
+        preset: "openrouter".to_owned(),
+        name: name.to_owned(),
+        ..ProviderForm::default()
+    }
+}
+
+fn pages_opened_by(ctrl: &AiSettingsController) -> mpsc::Receiver<Url> {
+    let (tx, rx) = mpsc::channel();
+    ctrl.set_open_url(Arc::new(move |url| tx.send(url.clone()).unwrap()));
+    rx
+}
+
+fn callback_of(page: &Url) -> Url {
+    let (_, callback) = page
+        .query_pairs()
+        .find(|(name, _)| name == "callback_url")
+        .unwrap();
+    Url::parse(&callback).unwrap()
+}
+
+fn answer_in_browser(callback: &Url) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", callback.port().unwrap())).unwrap();
+    write!(stream, "GET {}?code=c1 HTTP/1.1\r\n\r\n", callback.path()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+#[test]
+fn open_router_sign_in_saves_the_form_with_its_key_only_in_the_keychain() {
+    let e = Env::new("or-sign-in", true);
+    let pages = pages_opened_by(&e.ctrl);
+    let ctrl = e.ctrl.clone();
+    let sign_in = thread::spawn(move || ctrl.sign_in_draft(&open_router_form("My router")));
+    let callback = callback_of(&pages.recv().unwrap());
+    assert!(answer_in_browser(&callback).contains("You're signed in"));
+    sign_in.join().unwrap();
+
+    let rows = e.ctrl.providers();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "My router");
+    assert!(rows[0].signed_in);
+    let id = rows[0].id.clone();
+    assert_eq!(e.keys.lock().unwrap().keys[&id], "sk-or-v1-signed");
+    let config = format!("{:?}", e.ai.providers().unwrap().lock().unwrap().config());
+    assert!(!config.contains("sk-or-v1-signed"));
+
+    assert!(!e.ctrl.lacks_key(&id));
+    e.ctrl.sign_out_provider(&id).unwrap();
+    assert!(e.ctrl.lacks_key(&id));
+    assert!(e.keys.lock().unwrap().keys.is_empty());
+    assert!(!e.ctrl.providers()[0].signed_in);
+
+    *e.http.mode.lock().unwrap() = "refuse-openrouter".to_owned();
+    let ctrl = e.ctrl.clone();
+    let refused = thread::spawn(move || ctrl.sign_in_draft(&open_router_form("Other")));
+    answer_in_browser(&callback_of(&pages.recv().unwrap()));
+    refused.join().unwrap();
+    let draft = e.ctrl.draft();
+    assert_eq!((&*draft.error, &*draft.detail), ("signIn", "denied"));
+    assert_eq!(e.ctrl.providers().len(), 1);
+}
+
+/// Parallel tests can hold a closed port for a moment, by starting a helper or listening on it.
+fn stops_listening(port: u16) -> bool {
+    (0..500).any(|_| {
+        let refused = TcpStream::connect(("127.0.0.1", port)).is_err();
+        if !refused {
+            thread::sleep(Duration::from_millis(10));
+        }
+        refused
+    })
+}
+
+#[test]
+fn closing_the_form_or_turning_ai_off_ends_the_sign_in_and_its_listener() {
+    let turn_off = |e: &Env| {
+        e.settings
+            .lock()
+            .unwrap()
+            .set(setting_ids::AI_OFF, true)
+            .unwrap();
+        e.ai.sync_setting(setting_ids::AI_OFF);
+    };
+    let stops: [&dyn Fn(&Env); 3] = [
+        &|e| e.ctrl.close_draft(),
+        &|e| e.ctrl.cancel_sign_in(),
+        &turn_off,
+    ];
+    for stop in stops {
+        let e = Env::new("or-stop", true);
+        let pages = pages_opened_by(&e.ctrl);
+        let ctrl = e.ctrl.clone();
+        let sign_in = thread::spawn(move || ctrl.sign_in_draft(&open_router_form("Router")));
+        let callback = callback_of(&pages.recv().unwrap());
+        stop(&e);
+        sign_in.join().unwrap();
+        assert!(stops_listening(callback.port().unwrap()));
+        assert!(e.keys.lock().unwrap().keys.is_empty());
+        assert_eq!(e.ctrl.draft().state, "");
+    }
+}
+
+#[test]
+fn a_keychain_prompt_leaves_the_provider_list_usable() {
+    let e = Env::new("keychain-prompt", true);
+    let (shown, is_shown) = mpsc::channel();
+    let (answer, answered) = mpsc::channel();
+    e.keys.lock().unwrap().prompt = Some(Prompt { shown, answered });
+    let ctrl = e.ctrl.clone();
+    let save = thread::spawn(move || ctrl.save_draft(&gemini_form("sk-gem")));
+    is_shown.recv().unwrap();
+    let usable = e.ai.providers().unwrap().try_lock().is_ok();
+    answer.send(()).unwrap();
+    assert_eq!(save.join().unwrap(), Ok("gemini".to_owned()));
+    assert!(usable);
 }
 
 #[test]

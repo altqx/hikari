@@ -2,21 +2,25 @@ use crate::cli::{
     AgentBadge, AgentCli, AgentCompat as CliAgentCompat, AgentInstall, AgentInstallMethod,
     AgentUpdateOutcome, agent_badge,
 };
-use crate::features::AiFeatures;
+use crate::features::{AiFeatures, ComponentJob, DynKeyStore};
 use crate::providers::{
     Config, ErrorKind, Model, ModelRef, Preset, Provider, ROLES, Role, SaveError, SearchService,
-    Wire, capabilities_of, error_kind_id, preset_from_id, preset_id, preset_provider, role_from_id,
-    role_id, search_service_from_id, wire_from_id, wire_id,
+    capabilities_of, error_kind_id, preset_from_id, preset_id, role_from_id, role_id,
+    search_service_from_id, wire_id,
 };
-use crate::signin::{SignInFailure, SignInFlow, SignInProgress, openable};
-use crate::updater::{SidecarDownloadError, SidecarRollback};
+use crate::signin::{AiSignIn, SignInFailure, SignInFlow, SignInProgress, openable};
+use crate::updater::{AgentCompat as SidecarAgentCompat, SidecarDownloadError, SidecarRollback};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 use url::Url;
+
+mod provider_drafts;
 
 pub fn what_is_sent_url() -> &'static str {
     "https://hikarisub.org/en/docs/help/what-is-sent#ai"
@@ -126,7 +130,7 @@ fn searches_on_its_own(preset: Preset) -> bool {
     matches!(preset, Preset::Gemini | Preset::OpenAI | Preset::Anthropic)
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ProviderForm {
     pub id: String,
     pub preset: String,
@@ -134,6 +138,15 @@ pub struct ProviderForm {
     pub base_url: String,
     pub wire: String,
     pub key: String,
+}
+
+impl fmt::Debug for ProviderForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderForm")
+            .field("id", &self.id)
+            .field("preset", &self.preset)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -263,16 +276,18 @@ struct AgentEntry {
 }
 
 type OpenUrlFn = Arc<dyn Fn(&Url) + Send + Sync>;
+/// Called after a change; returns `false` once it no longer wants calls.
+pub type ChangeListener = Arc<dyn Fn() -> bool + Send + Sync>;
+
+const JOB_POLL: Duration = Duration::from_millis(50);
 
 struct Inner {
     status: HashMap<String, ProviderStatus>,
     draft: DraftState,
     probed: Option<Probed>,
-    download_needed: bool,
-    download_size: u64,
-    download_received: u64,
-    download_active: bool,
-    download_error: String,
+    draft_generation: u64,
+    draft_installs: bool,
+    component_missing: bool,
     component_state: String,
     component_error: String,
     codex: CodexState,
@@ -280,6 +295,9 @@ struct Inner {
     search: SearchState,
     sign_in_page: Option<Url>,
     open_url: Option<OpenUrlFn>,
+    running_sign_in: Option<Arc<AiSignIn<DynKeyStore>>>,
+    agent_compat: BTreeMap<String, SidecarAgentCompat>,
+    listeners: Vec<ChangeListener>,
 }
 
 /// Non-GUI controller powering Settings › AI: providers, roles, sidecar download/updates,
@@ -302,11 +320,9 @@ impl AiSettingsController {
                 status: HashMap::new(),
                 draft: DraftState::default(),
                 probed: None,
-                download_needed: false,
-                download_size: 0,
-                download_received: 0,
-                download_active: false,
-                download_error: String::new(),
+                draft_generation: 0,
+                draft_installs: false,
+                component_missing: false,
                 component_state: String::new(),
                 component_error: String::new(),
                 codex: CodexState {
@@ -317,29 +333,73 @@ impl AiSettingsController {
                 search: SearchState::default(),
                 sign_in_page: None,
                 open_url: None,
+                running_sign_in: None,
+                agent_compat: BTreeMap::new(),
+                listeners: Vec::new(),
             })),
         };
+        let weak_features = features.downgrade();
         let weak_inner = Arc::downgrade(&ctrl.inner);
+        let alive = move || {
+            Some(Self {
+                features: weak_features.upgrade()?,
+                inner: weak_inner.upgrade()?,
+            })
+        };
+        let alive_components = alive.clone();
+        features.on_components_changed(Arc::new(move || {
+            if let Some(ctrl) = alive_components() {
+                ctrl.emit();
+            }
+        }));
         features.on_switched(Arc::new(move |on| {
-            if !on && let Some(inner) = weak_inner.upgrade() {
-                let mut st = inner.lock().expect("settings ctrl");
-                st.codex = CodexState {
-                    browser_available: true,
-                    ..CodexState::default()
-                };
-                st.sign_in_page = None;
-                st.status.clear();
-                st.search = SearchState::default();
-                st.probed = None;
-                st.download_needed = false;
-                st.download_size = 0;
-                st.download_received = 0;
-                st.download_active = false;
-                st.download_error.clear();
-                st.draft = DraftState::default();
+            if let Some(ctrl) = alive() {
+                ctrl.switched(on);
             }
         }));
         ctrl
+    }
+
+    fn switched(&self, on: bool) {
+        self.cancel_sign_in();
+        {
+            let mut st = self.inner.lock().expect("settings ctrl");
+            st.codex = CodexState {
+                browser_available: true,
+                ..CodexState::default()
+            };
+            st.status.clear();
+            st.search = SearchState::default();
+            st.draft_installs = false;
+            st.component_missing = false;
+        }
+        self.begin_draft("");
+        if !on {
+            self.features.cancel_component();
+        } else if self.component_needed() {
+            self.features.request_install();
+        }
+    }
+
+    /// Calls `listener` after every change, on any thread, until it returns `false`.
+    pub fn on_changed(&self, listener: ChangeListener) {
+        self.inner
+            .lock()
+            .expect("settings ctrl")
+            .listeners
+            .push(listener);
+    }
+
+    fn emit(&self) {
+        let listeners = self.inner.lock().expect("settings ctrl").listeners.clone();
+        let gone: Vec<_> = listeners.iter().filter(|listener| !listener()).collect();
+        if !gone.is_empty() {
+            self.inner
+                .lock()
+                .expect("settings ctrl")
+                .listeners
+                .retain(|kept| !gone.iter().any(|listener| Arc::ptr_eq(listener, kept)));
+        }
     }
 
     pub fn set_open_url(&self, open: OpenUrlFn) {
@@ -370,6 +430,13 @@ impl AiSettingsController {
                 status: st.status.get(&p.id).cloned().unwrap_or_default(),
             })
             .collect()
+    }
+
+    pub fn lacks_key(&self, provider_id: &str) -> bool {
+        let st = self.inner.lock().expect("settings ctrl");
+        st.status.get(provider_id).is_some_and(|status| {
+            status.state == "failed" && status.error == error_kind_id(ErrorKind::Key)
+        })
     }
 
     pub fn roles(&self) -> BTreeMap<String, String> {
@@ -472,48 +539,37 @@ impl AiSettingsController {
     }
 
     pub fn download(&self) -> DownloadState {
-        let st = self.inner.lock().expect("settings ctrl");
-        DownloadState {
-            needed: st.download_needed,
-            size: st.download_size,
-            received: st.download_received,
-            active: st.download_active,
-            error: st.download_error.clone(),
-        }
-    }
-
-    pub fn component_needed(&self) -> bool {
-        self.prepare_download();
-        self.inner.lock().expect("settings ctrl").download_needed
-    }
-
-    pub fn prepare_download(&self) {
-        if !self.features.on() {
-            return;
-        }
-        if self.features.ports().local_sidecar.is_some() {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.download_needed = false;
-            st.download_size = 0;
-            return;
-        }
-        let Some(updater) = self.features.updater() else {
-            return;
+        let needed = self.component_needed();
+        let activity = self.features.component_activity();
+        let (received, total) = if activity.job() == Some(ComponentJob::Install) {
+            activity.progress()
+        } else {
+            (0, 0)
         };
-        let mut u = updater.lock().expect("updater");
-        if u.current().is_some() {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.download_needed = false;
-            st.download_error.clear();
-            return;
+        DownloadState {
+            needed,
+            size: if total > 0 {
+                total
+            } else {
+                activity.install_size()
+            },
+            received,
+            active: self.features.installing(),
+            error: activity.install_error_id().unwrap_or_default().to_owned(),
         }
-        let described = u.describe();
-        drop(u);
+    }
+
+    /// Whether the AI component must be downloaded first. Never waits for a running download.
+    pub fn component_needed(&self) -> bool {
+        if !self.features.on() || self.features.ports().local_sidecar.is_some() {
+            return false;
+        }
+        let snapshot = self.features.component_snapshot();
         let mut st = self.inner.lock().expect("settings ctrl");
-        st.download_needed = true;
-        if let Ok(bytes) = described {
-            st.download_size = bytes;
+        if let Some(snapshot) = snapshot {
+            st.component_missing = snapshot.present && !snapshot.installed;
         }
+        st.component_missing || self.features.installing()
     }
 
     /// Whether the AI component runs wholly confined, for the privacy text.
@@ -521,285 +577,51 @@ impl AiSettingsController {
         self.features.sandboxed()
     }
 
+    /// Installs the AI component if it is missing and blocks until that is done.
     pub fn install_component(&self) -> Result<(), String> {
+        self.install_while(&|| true)
+    }
+
+    fn install_while(&self, wanted: &dyn Fn() -> bool) -> Result<(), String> {
         if !self.features.on() {
             return Err("off".to_owned());
         }
-        if self.features.ports().local_sidecar.is_some() {
+        if self.features.ports().local_sidecar.is_some() || self.features.updater().is_none() {
             return Ok(());
         }
-        let Some(updater) = self.features.updater() else {
-            return Ok(());
-        };
-        {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.download_active = true;
-            st.download_error.clear();
-        }
-        let res = updater.lock().expect("updater").install();
-        match res {
-            Ok(_) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.download_needed = false;
-                st.download_active = false;
-                st.download_error.clear();
-                Ok(())
+        let activity = self.features.component_activity();
+        let mut joined = false;
+        loop {
+            if !wanted() {
+                return Err("cancelled".to_owned());
             }
-            Err(err) => {
-                let code = download_error_id(err).to_owned();
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.download_needed = true;
-                st.download_active = false;
-                st.download_error = code.clone();
-                Err(code)
+            if activity.job() == Some(ComponentJob::Install) {
+                joined = true;
+            } else if self.features.runnable().is_some() {
+                return Ok(());
+            } else if !self.features.on() {
+                return Err("off".to_owned());
+            } else if joined {
+                return Err(activity
+                    .install_error_id()
+                    .unwrap_or("cancelled")
+                    .to_owned());
+            } else if activity.begin(ComponentJob::Install) {
+                break;
             }
+            thread::sleep(JOB_POLL);
         }
-    }
-
-    pub fn cancel_component(&self) {
-        let mut st = self.inner.lock().expect("settings ctrl");
-        st.download_active = false;
-        st.download_received = 0;
-    }
-
-    pub fn open_draft(&self) {
-        {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.probed = None;
-            st.draft = DraftState::default();
+        self.features.take_install_request();
+        self.features.emit_components_changed();
+        let result = self.features.install_component();
+        let cancelled = activity.cancel_requested();
+        activity.finish(&result);
+        self.features.emit_components_changed();
+        match result {
+            Ok(_) => Ok(()),
+            Err(_) if cancelled => Err("cancelled".to_owned()),
+            Err(error) => Err(download_error_id(error).to_owned()),
         }
-        self.features.set_drafting(true);
-        self.prepare_download();
-    }
-
-    pub fn close_draft(&self) {
-        let was_signing = self.inner.lock().expect("settings ctrl").draft.state == "signingIn";
-        if was_signing {
-            self.cancel_sign_in();
-        }
-        {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.probed = None;
-            st.draft = DraftState::default();
-        }
-        self.features.set_drafting(false);
-    }
-
-    fn parse_draft_provider(&self, form: &ProviderForm) -> Option<Provider> {
-        let provs = self.features.providers()?;
-        let cfg = provs.lock().expect("prov").config().clone();
-        let key = form.key.trim();
-        let mut p = if !form.id.is_empty()
-            && let Some(existing) = cfg.provider(&form.id)
-        {
-            let mut copy = existing.clone();
-            if !key.is_empty() {
-                copy.signed_in = false;
-            }
-            copy
-        } else {
-            let preset = preset_from_id(&form.preset)?;
-            let mut created = preset_provider(preset, fresh_id(&cfg, preset), "");
-            if preset == Preset::Custom {
-                created.needs_key = !key.is_empty();
-            }
-            created
-        };
-        let name = form.name.trim();
-        if name.is_empty() {
-            return None;
-        }
-        p.name = name.to_owned();
-        if p.preset == Preset::Custom {
-            let base = form.base_url.trim();
-            let parsed = Url::parse(base).ok()?;
-            if parsed.host_str().is_none()
-                || (parsed.scheme() != "https" && parsed.scheme() != "http")
-            {
-                return None;
-            }
-            p.base_url = base.to_owned();
-            if let Some(wire) = wire_from_id(&form.wire)
-                && matches!(wire, Wire::Responses | Wire::ChatCompletions)
-            {
-                p.wire = wire;
-            }
-            if !key.is_empty() {
-                p.needs_key = true;
-            }
-        }
-        Some(p)
-    }
-
-    pub fn test_draft(&self, form: &ProviderForm) -> DraftState {
-        let Some(provider) = self.parse_draft_provider(form) else {
-            return self.set_draft("failed", "form", 0, "", 0);
-        };
-        let editing = self.features.providers().is_some_and(|p| {
-            p.lock()
-                .expect("prov")
-                .config()
-                .provider(&provider.id)
-                .is_some()
-        });
-        let typed_key = form.key.trim().to_owned();
-        if provider.needs_key && typed_key.is_empty() && !editing {
-            return self.set_draft("failed", "key", 0, "", 0);
-        }
-        {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.probed = None;
-        }
-        self.set_draft("testing", "", 0, "", 0);
-        self.features.set_drafting(true);
-
-        if self.component_needed()
-            && let Err(err) = self.install_component()
-        {
-            return self.set_draft("failed", &err, 0, "", 0);
-        }
-
-        let probe_key = if !typed_key.is_empty() || !provider.needs_key || !editing {
-            typed_key
-        } else {
-            let Some(provs) = self.features.providers() else {
-                return self.set_draft("failed", error_kind_id(ErrorKind::Key), 0, "", 0);
-            };
-            let Some(stored) = provs.lock().expect("prov").read_key(&provider.id) else {
-                return self.set_draft("failed", error_kind_id(ErrorKind::Key), 0, "", 0);
-            };
-            stored
-        };
-
-        let Some(requests) = self.features.requests() else {
-            return self.set_draft("failed", "noSidecar", 0, "", 0);
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        requests.probe(
-            provider.clone(),
-            probe_key,
-            Box::new(move |res| {
-                let _ = tx.send(res);
-            }),
-        );
-        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(Ok(models)) => {
-                let count = models.len();
-                self.inner.lock().expect("settings ctrl").probed =
-                    Some(Probed { provider, models });
-                self.set_draft("ok", "", 0, "", count)
-            }
-            Ok(Err(err)) => self.set_draft(
-                "failed",
-                error_kind_id(err.kind),
-                err.http_status,
-                &err.detail,
-                0,
-            ),
-            Err(_) => self.set_draft("failed", error_kind_id(ErrorKind::Timeout), 0, "", 0),
-        }
-    }
-
-    pub fn save_draft(&self, form: &ProviderForm) -> Result<String, DraftState> {
-        let Some(mut provider) = self.parse_draft_provider(form) else {
-            return Err(self.set_draft("failed", "form", 0, "", 0));
-        };
-        let Some(provs) = self.features.providers() else {
-            return Err(self.set_draft("failed", "config", 0, "", 0));
-        };
-        let editing = provs
-            .lock()
-            .expect("prov")
-            .config()
-            .provider(&provider.id)
-            .is_some();
-        let key = form.key.trim().to_owned();
-        if provider.needs_key && key.is_empty() && !editing {
-            return Err(self.set_draft("failed", "key", 0, "", 0));
-        }
-
-        if let Some(probed) = self.inner.lock().expect("settings ctrl").probed.take()
-            && same_endpoint(&probed.provider, &provider)
-        {
-            provider.models = probed.models;
-        }
-        let id = provider.id.clone();
-        let res = {
-            let mut p = provs.lock().expect("prov");
-            if editing {
-                let key_opt = (!key.is_empty()).then_some(key.as_str());
-                p.update(provider, key_opt)
-            } else {
-                p.add(provider, &key)
-            }
-        };
-        match res {
-            Ok(()) => {
-                self.features.set_drafting(false);
-                self.set_draft("saved", "", 0, "", 0);
-                Ok(id)
-            }
-            Err(err) => Err(self.set_draft("failed", save_error_id(err), 0, "", 0)),
-        }
-    }
-
-    pub fn test_provider(&self, provider_id: &str) -> ProviderStatus {
-        let exists = self.features.providers().is_some_and(|p| {
-            p.lock()
-                .expect("prov")
-                .config()
-                .provider(provider_id)
-                .is_some()
-        });
-        if !exists {
-            return ProviderStatus::default();
-        }
-        self.set_provider_status(provider_id, "testing", "", 0, "");
-        if self.component_needed()
-            && let Err(err) = self.install_component()
-        {
-            return self.set_provider_status(provider_id, "failed", &err, 0, "");
-        }
-        let Some(requests) = self.features.requests() else {
-            return self.set_provider_status(provider_id, "failed", "noSidecar", 0, "");
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        requests.refresh_models(
-            provider_id,
-            Box::new(move |err| {
-                let _ = tx.send(err);
-            }),
-        );
-        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(None) => self.set_provider_status(provider_id, "ok", "", 0, ""),
-            Ok(Some(err)) => self.set_provider_status(
-                provider_id,
-                "failed",
-                error_kind_id(err.kind),
-                err.http_status,
-                &err.detail,
-            ),
-            Err(_) => self.set_provider_status(
-                provider_id,
-                "failed",
-                error_kind_id(ErrorKind::Timeout),
-                0,
-                "",
-            ),
-        }
-    }
-
-    pub fn remove_provider(&self, provider_id: &str) -> Result<(), SaveError> {
-        let Some(provs) = self.features.providers() else {
-            return Err(SaveError::Config);
-        };
-        provs.lock().expect("prov").remove(provider_id)?;
-        self.inner
-            .lock()
-            .expect("settings ctrl")
-            .status
-            .remove(provider_id);
-        Ok(())
     }
 
     pub fn components(&self) -> ComponentsState {
@@ -856,6 +678,10 @@ impl AiSettingsController {
         self.inner.lock().expect("settings ctrl").codex.clone()
     }
 
+    pub fn codex_signed_out(&self) -> bool {
+        self.inner.lock().expect("settings ctrl").codex.signed_in == Some(false)
+    }
+
     pub fn check_codex(&self) {
         let Some(sign_in) = self.features.sign_in() else {
             return;
@@ -902,6 +728,7 @@ impl AiSettingsController {
             st.codex.error.clear();
             st.codex.host.clear();
             st.codex.user_code.clear();
+            st.running_sign_in = Some(Arc::clone(&sign_in));
         }
         let inner = Arc::clone(&self.inner);
         let result = sign_in.run_sync(flow, move |progress: SignInProgress| {
@@ -955,15 +782,21 @@ impl AiSettingsController {
     }
 
     pub fn cancel_sign_in(&self) {
-        if let Some(sign_in) = self.features.sign_in() {
+        let running = {
+            let mut st = self.inner.lock().expect("settings ctrl");
+            st.codex.state.clear();
+            st.codex.user_code.clear();
+            st.sign_in_page = None;
+            if st.draft.state == "signingIn" {
+                st.draft_generation += 1;
+                st.draft = DraftState::default();
+            }
+            st.running_sign_in.take()
+        };
+        if let Some(sign_in) = running.or_else(|| self.features.sign_in()) {
             sign_in.cancel();
         }
-        let mut st = self.inner.lock().expect("settings ctrl");
-        st.codex.state.clear();
-        st.codex.user_code.clear();
-        if st.draft.state == "signingIn" {
-            st.draft = DraftState::default();
-        }
+        self.emit();
     }
 
     pub fn import_codex(&self) -> Result<String, SignInFailure> {
@@ -1028,67 +861,21 @@ impl AiSettingsController {
         st.codex.error.clear();
     }
 
-    pub fn sign_in_open_router(&self) -> Result<String, SignInFailure> {
-        let Some(sign_in) = self.features.sign_in() else {
-            return Err(SignInFailure::new("unavailable", "AI is off", ""));
-        };
-        self.set_draft("signingIn", "", 0, "", 0);
-        let inner = Arc::clone(&self.inner);
-        let result = sign_in.run_sync(SignInFlow::OpenRouter, move |progress| {
-            let open_cb = {
-                let mut st = inner.lock().expect("settings ctrl");
-                st.sign_in_page = Some(progress.open_url.clone());
-                st.open_url.clone()
-            };
-            if let Some(open) = open_cb
-                && openable(&progress.open_url)
-            {
-                open(&progress.open_url);
-            }
-        });
-        match result {
-            Ok(signed) => {
-                let Some(provs) = self.features.providers() else {
-                    return Err(SignInFailure::new("unavailable", "AI is off", ""));
-                };
-                let mut p = provs.lock().expect("prov");
-                let id = fresh_id(p.config(), Preset::OpenRouter);
-                let mut provider = preset_provider(Preset::OpenRouter, &id, "OpenRouter");
-                provider.signed_in = true;
-                if let Err(err) = p.add(provider, &signed.key) {
-                    let msg = save_error_id(err);
-                    self.set_draft("failed", msg, 0, "", 0);
-                    return Err(SignInFailure::new(msg, "save failed", ""));
-                }
-                self.set_draft("saved", "", 0, "", 0);
-                Ok(id)
-            }
-            Err(fail) => {
-                self.set_draft("failed", &fail.kind, 0, &fail.detail, 0);
-                Err(fail)
-            }
-        }
-    }
-
-    pub fn sign_out_open_router(&self, provider_id: &str) -> Result<(), SaveError> {
-        let Some(provs) = self.features.providers() else {
-            return Err(SaveError::Config);
-        };
-        provs.lock().expect("prov").sign_out(provider_id)
-    }
-
     pub fn agents(&self) -> Vec<AgentRow> {
-        let compat_map = self
+        let read_compat = self
             .features
             .updater()
-            .map(|u| u.lock().expect("updater").agent_compat().clone())
-            .unwrap_or_default();
-        let st = self.inner.lock().expect("settings ctrl");
+            .and_then(|u| u.try_lock().ok().map(|u| u.agent_compat().clone()));
+        let mut st = self.inner.lock().expect("settings ctrl");
+        if let Some(compat) = read_compat {
+            st.agent_compat = compat;
+        }
         st.agents
             .iter()
             .map(|(name, a)| {
                 let refused = self.features.agent_refusal(name);
-                let compat = compat_map
+                let compat = st
+                    .agent_compat
                     .get(name)
                     .map(|c| CliAgentCompat {
                         minimum: c.minimum.clone(),
@@ -1345,9 +1132,7 @@ impl AiSettingsController {
             return self.set_search(service, had, "failed", "noProvider", 0, typed);
         }
         self.set_search(service, had, "testing", "", 0, false);
-        if self.component_needed()
-            && let Err(err) = self.install_component()
-        {
+        if let Err(err) = self.install_component() {
             return self.set_search(service, had, "failed", &err, 0, typed);
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1391,47 +1176,6 @@ impl AiSettingsController {
     fn has_search_key(&self, service: &str) -> bool {
         let st = self.inner.lock().expect("settings ctrl");
         st.search.service == service && st.search.has_key
-    }
-
-    fn set_draft(
-        &self,
-        state: &str,
-        error: &str,
-        http_status: i32,
-        detail: &str,
-        models: usize,
-    ) -> DraftState {
-        let next = DraftState {
-            state: state.to_owned(),
-            error: error.to_owned(),
-            http_status,
-            detail: detail.to_owned(),
-            models,
-        };
-        self.inner.lock().expect("settings ctrl").draft = next.clone();
-        next
-    }
-
-    fn set_provider_status(
-        &self,
-        provider_id: &str,
-        state: &str,
-        error: &str,
-        http_status: i32,
-        detail: &str,
-    ) -> ProviderStatus {
-        let next = ProviderStatus {
-            state: state.to_owned(),
-            error: error.to_owned(),
-            http_status,
-            detail: detail.to_owned(),
-        };
-        self.inner
-            .lock()
-            .expect("settings ctrl")
-            .status
-            .insert(provider_id.to_owned(), next.clone());
-        next
     }
 
     fn set_search(

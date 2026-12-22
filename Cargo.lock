@@ -3778,6 +3778,7 @@ dependencies = [
  "hikari-workspace",
  "jiff 1.1.1",
  "serde_json",
+ "url",
 ]
 
 [[package]]

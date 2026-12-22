@@ -1,27 +1,58 @@
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::pin::pin;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use futures::channel::mpsc;
+use futures::future::{Either, select};
+use futures::{FutureExt as _, StreamExt as _};
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task,
+    WeakEntity, Window, div, px,
 };
 use hikari_ai::features::{
     AcpAgent, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerForm, McpServerRow,
 };
 use hikari_ai::settings_controller::{
-    AgentRow, AiSettingsController, ComponentsState, ProviderForm, ProviderRow,
+    AgentRow, AiSettingsController, ComponentsState, ProviderRow,
 };
 use hikari_settings::ids as setting_ids;
+use hikari_shell::controls::{CheckBox, ControlColours, LinkButton, rgba};
 use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsChanged,
+    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, MessageHost, SettingsChanged,
     SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
-    SettingsSectionMeta, SettingsTab, active_theme, colour_to_rgba, panel_padding_px,
+    SettingsSectionMeta, SettingsTab, panel_padding_px,
 };
-use hikari_theme::ThemeMetrics;
+use url::Url;
 
+use crate::component_section::AiComponentSectionView;
 use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::{tr_bundled, tr_cx};
+
+mod parts;
+mod provider_form;
+mod providers;
+
+pub(crate) use parts::failure_text;
+use parts::{bullet_box, check_note, direction, section};
+use provider_form::ProviderFormView;
+
+const SECTION_GAP: f32 = 24.0;
+const PROGRESS_POLL: Duration = Duration::from_millis(250);
+const KEPT_WHILE_OFF: [&str; 3] = [
+    "options-your-providers-and-their-keys",
+    "options-your-agent-threads",
+    "options-downloaded-ai-component",
+];
+const HIDDEN_WHILE_OFF: [&str; 4] = [
+    "options-inline-ai-actions-and-ai",
+    "options-ai-commands-in-command-search",
+    "options-ai-in-getting-started-and",
+    "options-mcp-server-which-stops-listening",
+];
 
 pub const AI_SETTINGS_PAGE_ID: &str = "ai";
 pub const AI_SETTINGS_PAGE_ORDER: u16 = 1300;
@@ -29,6 +60,7 @@ pub const LOW_RIGHTS_WARNING_TEXT: &str = "On Windows this agent runs with low r
 
 pub struct AiSettingsPageRegistration {
     features: AiFeatures,
+    controller: AiSettingsController,
     settings: Arc<Mutex<AiSettingsStore>>,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
@@ -36,12 +68,14 @@ pub struct AiSettingsPageRegistration {
 
 impl AiSettingsPageRegistration {
     pub fn new(
+        controller: AiSettingsController,
         features: AiFeatures,
         settings: Arc<Mutex<AiSettingsStore>>,
         mcp_servers: Arc<AiMcpServers>,
         mcp: Option<Arc<AiMcp>>,
     ) -> Self {
         Self {
+            controller,
             features,
             settings,
             mcp_servers,
@@ -67,11 +101,18 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     project: false,
                     setting_ids: vec![
                         Cow::Borrowed(setting_ids::AI_OFF),
-                        Cow::Borrowed(setting_ids::AI_AUTO_UPDATE),
                         Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
                         Cow::Borrowed(setting_ids::AI_WEB_SEARCH),
                         Cow::Borrowed(setting_ids::AI_SEARCH_SERVICE),
                     ],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-providers"),
+                    title_ftl: Cow::Borrowed("options-providers"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: Vec::new(),
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-agents"),
@@ -103,6 +144,14 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-components"),
+                    title_ftl: Cow::Borrowed("options-ai-components"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_AUTO_UPDATE)],
+                },
+                SettingsSectionMeta {
                     id: Cow::Borrowed("ai-project"),
                     title_ftl: Cow::Borrowed("options-project"),
                     literal_title: None,
@@ -126,7 +175,8 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
         _window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        let controller = AiSettingsController::new(self.features.clone());
+        let controller = self.controller.clone();
+        open_urls_from(&controller, cx);
         let settings = Arc::clone(&self.settings);
         let mcp_servers = Arc::clone(&self.mcp_servers);
         let mcp = self.mcp.clone();
@@ -136,6 +186,19 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
         })
         .into()
     }
+}
+
+fn open_urls_from(controller: &AiSettingsController, cx: &mut App) {
+    let (tx, mut rx) = mpsc::unbounded::<Url>();
+    controller.set_open_url(Arc::new(move |url| {
+        let _ = tx.unbounded_send(url.clone());
+    }));
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(url) = rx.next().await {
+            cx.update(|cx| cx.open_url(url.as_str()));
+        }
+    })
+    .detach();
 }
 
 pub struct AiSettingsPageView {
@@ -148,9 +211,19 @@ pub struct AiSettingsPageView {
     low_rights: bool,
     mcp_form_open: bool,
     mcp_form_error: String,
+    provider_form: Option<OpenProviderForm>,
+    add_button: Rc<Cell<Bounds<Pixels>>>,
+    components: Entity<AiComponentSectionView>,
+    messages: Entity<MessageHost>,
+    _changes: Task<()>,
     _subscription: Subscription,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
+}
+
+struct OpenProviderForm {
+    view: Entity<ProviderFormView>,
+    _closed: [Subscription; 2],
 }
 
 impl AiSettingsPageView {
@@ -182,8 +255,20 @@ impl AiSettingsPageView {
                         }
                     })
                 });
+        let components = cx.new(|cx| AiComponentSectionView::new(features.clone(), cx));
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|handle| handle.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        cx.on_release(|this: &mut Self, _| this.drop_provider_form())
+            .detach();
         Self {
             state,
+            _changes: Self::watch(&controller, cx),
+            provider_form: None,
+            add_button: Rc::default(),
+            components,
+            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             features,
             settings,
             controller,
@@ -196,6 +281,27 @@ impl AiSettingsPageView {
             _i18n_sub,
             _settings_sub,
         }
+    }
+
+    fn watch(controller: &AiSettingsController, cx: &mut Context<Self>) -> Task<()> {
+        let (tx, mut rx) = mpsc::unbounded::<()>();
+        controller.on_changed(Arc::new(move || tx.unbounded_send(()).is_ok()));
+        let controller = controller.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                let closed = if controller.download().active {
+                    let timer = pin!(cx.background_executor().timer(PROGRESS_POLL).fuse());
+                    let change = pin!(rx.next().fuse());
+                    matches!(select(timer, change).await, Either::Right((None, _)))
+                } else {
+                    rx.next().await.is_none()
+                };
+                while rx.try_recv().is_ok() {}
+                if closed || this.update(cx, Self::controller_changed).is_err() {
+                    break;
+                }
+            }
+        })
     }
 
     pub fn ai_on(&self) -> bool {
@@ -227,19 +333,6 @@ impl AiSettingsPageView {
             return Vec::new();
         }
         self.controller.providers()
-    }
-
-    pub fn save_provider(
-        &mut self,
-        form: &ProviderForm,
-        cx: &mut Context<Self>,
-    ) -> Result<String, String> {
-        let res = self
-            .controller
-            .save_draft(form)
-            .map_err(|draft| draft.error);
-        cx.notify();
-        res
     }
 
     pub fn agents(&self) -> Vec<AgentRow> {
@@ -347,144 +440,158 @@ impl AiSettingsPageView {
     }
 }
 
-impl Render for AiSettingsPageView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let page_state = self.state.read(cx).clone();
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let on = self.ai_on();
+impl AiSettingsPageView {
+    fn ai_features_section(&self, on: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let this = cx.entity().downgrade();
+        let turn_off = CheckBox::new(
+            "setting_ai.off",
+            tr_cx(cx, "options-turn-off-all-ai-features"),
+        )
+        .inset(1.0, 9.0)
+        .wrap()
+        .bold()
+        .checked(!on)
+        .on_toggle(move |off, _, cx| {
+            let _ = this.update(cx, |this, cx| this.set_ai_on(!off, cx));
+        });
+        section(
+            tr_cx(cx, "options-ai-features"),
+            false,
+            None,
+            div().child(turn_off).child(check_note(
+                tr_cx(cx, "options-nothing-ai-related-downloads-starts"),
+                cx,
+            )),
+            cx,
+        )
+    }
 
-        let mut root = div()
+    fn components_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let components = self.components.clone();
+        let whats_new = LinkButton::new("aiWhatsNew", tr_cx(cx, "options-what-s-new"))
+            .icon("open-link")
+            .on_click(move |_, window, cx| {
+                components.update(cx, |view, cx| view.open_whats_new(window, cx));
+            })
+            .into_any_element();
+        section(
+            tr_cx(cx, "options-ai-components"),
+            true,
+            Some(whats_new),
+            div().child(self.components.clone()),
+            cx,
+        )
+    }
+
+    fn agents_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let warning = rgba(ControlColours::active(cx).warning);
+        let rows = self.agents().into_iter().enumerate().map(|(idx, agent)| {
+            let warn = self.low_rights_warning_for(&agent).map(|text| {
+                div()
+                    .id(("aiAgentLowRights", idx))
+                    .text_color(warning)
+                    .child(SharedString::from(text))
+            });
+            div()
+                .id(("aiAgent", idx))
+                .child(SharedString::from(agent.id))
+                .children(warn)
+        });
+        section(
+            tr_cx(cx, "options-external-agents"),
+            true,
+            None,
+            div().children(rows),
+            cx,
+        )
+    }
+
+    fn mcp_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let danger = rgba(ControlColours::active(cx).danger);
+        let servers = self.mcp_servers();
+        let mut rows = div();
+        if servers.is_empty() && !self.mcp_form_open {
+            rows = rows.child(tr_cx(cx, "options-no-mcp-servers-yet-add"));
+        }
+        rows = rows.children(servers.into_iter().enumerate().map(|(idx, server)| {
+            div()
+                .id(("aiMcpServer", idx))
+                .child(SharedString::from(server.name))
+        }));
+        if self.mcp_form_open && !self.mcp_form_error.is_empty() {
+            rows = rows.child(
+                div()
+                    .id("aiMcpServerError")
+                    .text_color(danger)
+                    .child(SharedString::from(self.mcp_form_error.clone())),
+            );
+        }
+        section(tr_cx(cx, "options-mcp-servers"), true, None, rows, cx)
+    }
+
+    fn project_page(&self, state: &SettingsPageState, cx: &Context<Self>) -> gpui::Div {
+        let folder = state.project_root.as_ref().map_or_else(
+            || tr_cx(cx, "options-this-window-has-no-project"),
+            |root| SharedString::from(root.display().to_string()),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(panel_padding_px())
+            .child(tr_cx(cx, "options-ai"))
+            .child(folder)
+    }
+}
+
+impl Render for AiSettingsPageView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = rgba(ControlColours::active(cx).text);
+        let page = div()
             .id("settingsAiPage")
             .flex()
             .flex_col()
             .w_full()
-            .overflow_y_scroll()
-            .gap(px(10.0))
-            .p(panel_padding_px())
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir);
-
-        if page_state.tab == SettingsTab::Project {
-            let folder_label = page_state.project_root.as_ref().map_or_else(
-                || tr_cx(cx, "options-this-window-has-no-project"),
-                |p| SharedString::from(p.display().to_string()),
-            );
-            return root
-                .child(
-                    div()
-                        .id("settingsAiProjectHeader")
-                        .child(tr_cx(cx, "options-ai")),
-                )
-                .child(div().id("settingsAiProjectFolder").child(folder_label));
+            .gap(px(SECTION_GAP))
+            .text_color(text)
+            .text_align_for(direction(cx));
+        let state = self.state.read(cx).clone();
+        if state.tab == SettingsTab::Project {
+            return page.child(self.project_page(&state, cx));
         }
-
-        root = root.child(
-            div()
-                .id("aiEnableToggle")
-                .flex()
-                .flex_row_for(dir)
-                .justify_between()
-                .items_center()
-                .p(px(8.0))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(colour_to_rgba(roles.raised()))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        let next = !this.ai_on();
-                        this.set_ai_on(next, cx);
-                    }),
-                )
-                .child(tr_cx(cx, "options-ai-features"))
-                .child(tr_cx(cx, if on { "options-on" } else { "options-off" })),
-        );
-
+        let on = self.ai_on();
+        let question = self.messages.read(cx).box_view().clone();
+        let page = page
+            .child(div().absolute().child(question))
+            .child(self.ai_features_section(on, cx));
         if !on {
-            return root;
-        }
-
-        let providers = self.providers();
-        let mut providers_box = div()
-            .id("aiProvidersSection")
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(tr_cx(cx, "options-providers"));
-        for (idx, p) in providers.iter().enumerate() {
-            providers_box = providers_box.child(
+            return page.child(
                 div()
-                    .id(("aiProvider", idx))
-                    .child(SharedString::from(p.name.clone())),
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(12.0))
+                    .child(bullet_box(
+                        "options-kept-while-ai-is-off",
+                        &KEPT_WHILE_OFF,
+                        cx,
+                    ))
+                    .child(bullet_box(
+                        "options-hidden-while-ai-is-off",
+                        &HIDDEN_WHILE_OFF,
+                        cx,
+                    )),
             );
         }
-        root = root.child(providers_box);
-
-        let agents = self.agents();
-        let mut agents_box = div()
-            .id("aiAgentsSection")
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(tr_cx(cx, "options-external-agents"));
-        for (idx, a) in agents.iter().enumerate() {
-            let mut row = div()
-                .id(("aiAgent", idx))
-                .flex()
-                .flex_col()
-                .child(SharedString::from(a.id.clone()));
-            if let Some(warn) = self.low_rights_warning_for(a) {
-                row = row.child(
-                    div()
-                        .id(("aiAgentLowRights", idx))
-                        .text_color(colour_to_rgba(roles.warning()))
-                        .child(SharedString::from(warn)),
-                );
-            }
-            agents_box = agents_box.child(row);
+        let providers = self.providers_section(cx);
+        let page = page
+            .child(providers)
+            .child(self.agents_section(cx))
+            .child(self.mcp_section(cx));
+        if self.components.read(cx).present(cx) {
+            page.child(self.components_section(cx))
+        } else {
+            page
         }
-        root = root.child(agents_box);
-
-        let mcp_servers = self.mcp_servers();
-        let mut mcp_box = div()
-            .id("aiMcpServers")
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(tr_cx(cx, "options-mcp-servers"));
-        if mcp_servers.is_empty() && !self.mcp_form_open {
-            mcp_box = mcp_box.child(
-                div()
-                    .id("aiNoMcpServers")
-                    .child(tr_cx(cx, "options-no-mcp-servers-yet-add")),
-            );
-        }
-        for (idx, s) in mcp_servers.iter().enumerate() {
-            mcp_box = mcp_box.child(
-                div()
-                    .id(("aiMcpServer", idx))
-                    .child(SharedString::from(s.name.clone())),
-            );
-        }
-        if self.mcp_form_open {
-            let mut form = div().id("aiMcpServerForm").flex().flex_col().gap(px(4.0));
-            if !self.mcp_form_error.is_empty() {
-                form = form.child(
-                    div()
-                        .id("aiMcpServerError")
-                        .text_color(colour_to_rgba(roles.danger()))
-                        .child(SharedString::from(self.mcp_form_error.clone())),
-                );
-            }
-            mcp_box = mcp_box.child(form);
-        }
-        root = root.child(mcp_box);
-
-        root
     }
 }
