@@ -17,6 +17,7 @@ mod chrome;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
+mod mcp_switch;
 mod media_association;
 mod media_commands;
 mod node_mode;
@@ -109,6 +110,9 @@ use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
+
+use mcp_switch::McpSwitch;
+
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
@@ -205,6 +209,7 @@ enum AppMode {
     Version,
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
+    Mcp(McpSwitch),
     Desktop(Config),
 }
 
@@ -256,6 +261,7 @@ impl Config {
         let mut window_request = WindowRequest::Default;
         let mut pick_folder = false;
         let mut health_file = None;
+        let mut mcp = McpSwitch::default();
         let mut positional = Vec::new();
         let mut after_double_dash = false;
         let mut idx = 0;
@@ -283,6 +289,9 @@ impl Config {
                 "-n" | "--new-window" => window_request = WindowRequest::New,
                 "-r" | "--reuse-window" => window_request = WindowRequest::Current,
                 "--pick-folder" => pick_folder = true,
+                "--mcp" | "--channel" | "--channel-url" => {
+                    idx += usize::from(mcp.take(arg, collected.get(idx + 1)));
+                }
                 "--idle-ms" => {
                     if let Some(v) = collected.get(idx + 1) {
                         idle_ms = v.parse().unwrap_or(0);
@@ -299,6 +308,10 @@ impl Config {
                 _ => {}
             }
             idx += 1;
+        }
+
+        if mcp.on {
+            return AppMode::Mcp(mcp);
         }
 
         let files = launch_files(&positional, cwd);
@@ -1294,6 +1307,7 @@ fn main() -> ExitCode {
                 }
             };
         }
+        AppMode::Mcp(switch) => return switch.run(),
         AppMode::Desktop(cfg) => cfg,
     };
 

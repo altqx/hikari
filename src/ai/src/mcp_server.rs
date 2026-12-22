@@ -965,79 +965,58 @@ fn handle_http_connection(
         .remove(&client_id);
 }
 
-/// Client bridge connecting an external stdio agent (`hikarisub --mcp`) to [`McpServer`].
-pub struct McpBridgeClient {
+#[cfg(unix)]
+pub(crate) type LocalStream = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+pub(crate) type LocalStream = TcpStream;
+
+/// Connects to a running app's local socket and sends the token it asks for.
+pub(crate) fn connect_local(endpoint: &McpEndpoint) -> Result<LocalStream, String> {
+    let not_listening = || NOT_LISTENING_MESSAGE.to_owned();
+    if endpoint.socket.is_empty() {
+        return Err(not_listening());
+    }
     #[cfg(unix)]
-    unix: Option<std::os::unix::net::UnixStream>,
+    let address = &endpoint.socket;
     #[cfg(not(unix))]
-    tcp: Option<TcpStream>,
+    let address = endpoint
+        .socket
+        .strip_prefix("tcp://")
+        .ok_or_else(not_listening)?;
+    let mut stream = LocalStream::connect(address).map_err(|_| not_listening())?;
+    stream
+        .write_all(format!("{}\n", endpoint.token).as_bytes())
+        .and_then(|_| stream.flush())
+        .map_err(|_| not_listening())?;
+    Ok(stream)
+}
+
+/// Asks [`McpServer`]'s local socket one line at a time.
+pub struct McpBridgeClient {
+    stream: LocalStream,
 }
 
 impl McpBridgeClient {
     pub fn open(endpoint: &McpEndpoint) -> Result<Self, String> {
-        if endpoint.socket.is_empty() {
-            return Err(NOT_LISTENING_MESSAGE.to_owned());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::net::UnixStream;
-            let mut stream = UnixStream::connect(&endpoint.socket)
-                .map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .map_err(|e| e.to_string())?;
-            stream
-                .write_all(format!("{}\n", endpoint.token).as_bytes())
-                .and_then(|_| stream.flush())
-                .map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            Ok(Self { unix: Some(stream) })
-        }
-        #[cfg(not(unix))]
-        {
-            let addr = endpoint
-                .socket
-                .strip_prefix("tcp://")
-                .ok_or_else(|| NOT_LISTENING_MESSAGE.to_owned())?;
-            let mut stream =
-                TcpStream::connect(addr).map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .map_err(|e| e.to_string())?;
-            stream
-                .write_all(format!("{}\n", endpoint.token).as_bytes())
-                .and_then(|_| stream.flush())
-                .map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            Ok(Self { tcp: Some(stream) })
-        }
+        let stream = connect_local(endpoint)?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .map_err(|e| e.to_string())?;
+        Ok(Self { stream })
     }
 
     pub fn send_notification(&mut self, json_line: &str) -> Result<(), String> {
-        #[cfg(unix)]
-        let stream = self.unix.as_mut().ok_or("closed")?;
-        #[cfg(not(unix))]
-        let stream = self.tcp.as_mut().ok_or("closed")?;
-
-        stream
+        self.stream
             .write_all(json_line.as_bytes())
-            .and_then(|_| stream.write_all(b"\n"))
-            .and_then(|_| stream.flush())
+            .and_then(|_| self.stream.write_all(b"\n"))
+            .and_then(|_| self.stream.flush())
             .map_err(|e| e.to_string())
     }
 
     pub fn send_and_read_line(&mut self, json_line: &str) -> Result<Option<String>, String> {
-        #[cfg(unix)]
-        let stream = self.unix.as_mut().ok_or("closed")?;
-        #[cfg(not(unix))]
-        let stream = self.tcp.as_mut().ok_or("closed")?;
-
-        stream
-            .write_all(json_line.as_bytes())
-            .and_then(|_| stream.write_all(b"\n"))
-            .and_then(|_| stream.flush())
-            .map_err(|e| e.to_string())?;
-        let mut reader = BufReader::new(stream);
+        self.send_notification(json_line)?;
         let mut line = String::new();
-        match reader.read_line(&mut line) {
+        match BufReader::new(&mut self.stream).read_line(&mut line) {
             Ok(0) => Ok(None),
             Ok(_) => Ok(Some(line.trim().to_owned())),
             Err(e) => Err(e.to_string()),
