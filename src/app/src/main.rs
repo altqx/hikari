@@ -1159,6 +1159,7 @@ impl ShellWindow {
             hikari_panel_grid::grid_action_lines,
         ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
