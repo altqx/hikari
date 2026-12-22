@@ -302,10 +302,6 @@ automation-this-subtitle-file-wants-to = 이 자막 파일이 컴퓨터에서 �
 
 automation-scripts-can-read-change-and = 스크립트는 파일을 읽고, 변경하고, 삭제할 수 있습니다. 이 자막 파일의 출처를 신뢰하는 경우에만 불러오십시오.
 
-automation-always-trust-scripts-in-this = 이 폴더의 스크립트 항상 신뢰
-
-automation-always-trust-scripts-in-these = 이 폴더들의 스크립트 항상 신뢰
-
 automation-don-t-load = 불러오지 않음
 
 automation-select-a-script-editor = 스크립트 편집기 선택

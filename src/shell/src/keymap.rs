@@ -754,6 +754,11 @@ fn normalize_hotkey_accel(shortcut: &str) -> String {
     }
 }
 
+/// Whether two shortcuts are the same keys. qt-final's files join them with `+`, the keymap with `-`.
+fn same_keys(a: &str, b: &str) -> bool {
+    same_chord(&normalize_hotkey_accel(a), &normalize_hotkey_accel(b))
+}
+
 /// Event emitted by [`KeymapEntity`] whenever live bindings, overrides, or script shortcuts change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeymapChanged {
@@ -1036,8 +1041,8 @@ impl KeymapEntity {
         cx: &mut Context<Self>,
     ) {
         let saved = self.saved_script_binding(id);
-        let same_keys = saved.is_some_and(|saved| same_chord(&saved.shortcut, shortcut));
-        self.save_script_binding(id, window, shortcut, !same_keys, cx);
+        let unchanged = saved.is_some_and(|saved| same_keys(&saved.shortcut, shortcut));
+        self.save_script_binding(id, window, shortcut, !unchanged, cx);
     }
 
     /// Sets a shortcut the user just recorded for a macro, which accepts its script as it is now.
@@ -1203,7 +1208,7 @@ impl KeymapEntity {
             let window =
                 HotkeyWindow::from_toml_table_name(&saved.window).unwrap_or(HotkeyWindow::Global);
             let mut active = self.scripts.active_bindings().values();
-            let taken = active.any(|(w, accel)| *w == window && same_chord(accel, &saved.shortcut));
+            let taken = active.any(|(w, accel)| *w == window && same_keys(accel, &saved.shortcut));
             if !taken && !seen.contains(&saved.id) && !saved.shortcut.trim().is_empty() {
                 merged.push(saved.clone());
             }
