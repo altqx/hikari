@@ -222,6 +222,7 @@ fn a_later_start_hands_its_files_over() {
         SingleInstanceRole::Primary
     );
     assert!(holder.listening());
+    drop(SingleInstance::new(loc.clone()));
     let files = vec![
         dir.join("a.ass").to_string_lossy().into_owned(),
         dir.join("字幕 b.ass").to_string_lossy().into_owned(),

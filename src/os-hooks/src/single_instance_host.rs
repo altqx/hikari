@@ -897,7 +897,6 @@ impl SingleInstance {
         self.state.listening.store(false, Ordering::Release);
         self.state.pause.set_paused(false);
         self.state.waiting.wake_all();
-        platform::wake_listener(&self.location.server);
 
         let current_id = thread::current().id();
         let accept = self
@@ -905,10 +904,12 @@ impl SingleInstance {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some(handle) = accept
-            && handle.thread().id() != current_id
-        {
-            let _ = handle.join();
+        let served = accept.is_some();
+        if let Some(handle) = accept {
+            platform::wake_listener(&self.location.server);
+            if handle.thread().id() != current_id {
+                let _ = handle.join();
+            }
         }
 
         let workers: Vec<JoinHandle<()>> = {
@@ -921,7 +922,9 @@ impl SingleInstance {
             }
         }
 
-        platform::cleanup_server_endpoint(&self.location.server);
+        if served {
+            platform::cleanup_server_endpoint(&self.location.server);
+        }
         self.unlock();
     }
 
