@@ -9,14 +9,15 @@ use hikari_hotkeys::{
     AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
     HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand, SavedScriptBinding,
     ScriptShortcutRegistry, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey, default_hotkeys,
-    drop_retired_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict,
-    read_hotkey_lines, same_chord,
+    invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict, same_chord,
 };
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{AutomationHotkey, HotkeyOverride, SettingValue, WindowId, ids};
+use hikari_settings::{AutomationHotkey, HotkeyOverride, ids};
 
 use crate::adapters::{SettingsChanged, SettingsEntity};
+use crate::app_log::{LogSeverity, notice};
 use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle};
+use crate::seams_adapters::I18nHandle;
 
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CommandsByKind, CustomShortcutKind,
@@ -1125,106 +1126,22 @@ impl KeymapEntity {
         self.emit_changed(cx);
     }
 
-    /// Loads stored shortcuts (both TOML overrides and legacy `shortcuts.hotkeys` lines), drops retired bindings with
-    /// localized notices, logs invalid shortcut tokens without installing them, and returns all emitted notices.
-    pub fn sanitize_and_sync_from_settings(
-        &mut self,
-        settings: &Entity<SettingsEntity>,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let mut notices = Vec::new();
-        let (legacy_lines, overrides, automation) = {
-            let s = settings.read(cx);
-            (
-                s.list(ids::SHORTCUTS_HOTKEYS, WindowId(0)),
-                s.hotkey_overrides(),
-                s.automation_hotkeys(),
-            )
+    /// Removes the stored shortcuts of retired commands, and returns each command's id with its shortcut.
+    pub fn drop_retired_shortcuts(&self, cx: &mut Context<Self>) -> Vec<(i32, String)> {
+        let Some(settings) = self.settings.clone() else {
+            return Vec::new();
         };
-
-        let mut map = if !legacy_lines.is_empty() {
-            let mut parsed = HotkeyMap::new();
-            hikari_hotkeys::load_default_hotkeys(&mut parsed, true);
-            read_hotkey_lines(&mut parsed, &legacy_lines);
-            let dropped = drop_retired_hotkeys(&mut parsed);
-            if !dropped.is_empty() {
-                for (key, hk) in &dropped {
-                    if let Some(ftl_id) = retired_hotkey_notice_ftl(key.id) {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", hk.accel.clone());
-                        notices.push(i18n.format(ftl_id, &args));
-                    }
-                }
-                let kept: Vec<String> = legacy_lines
-                    .iter()
-                    .filter(|line| {
-                        let first = line.split_whitespace().next().unwrap_or_default();
-                        let id = first.parse::<i32>().ok().or_else(|| hotkey_id_of(first));
-                        !id.is_some_and(is_retired_hotkey)
-                    })
-                    .cloned()
-                    .collect();
-                let _ = settings.update(cx, |s, cx| {
-                    s.set(ids::SHORTCUTS_HOTKEYS, SettingValue::List(kept), cx)
-                });
-            }
-            parsed
-        } else {
-            let mut removed_overrides = Vec::new();
-            for ov in &overrides {
-                let id = ov
-                    .action
-                    .parse::<i32>()
-                    .ok()
-                    .or_else(|| hotkey_id_of(&ov.action));
-                if let Some(id) = id
-                    && is_retired_hotkey(id)
-                {
-                    if let Some(ftl_id) = retired_hotkey_notice_ftl(id) {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", ov.shortcut.clone());
-                        notices.push(i18n.format(ftl_id, &args));
-                    }
-                    removed_overrides.push((ov.window.clone(), ov.action.clone(), None));
-                }
-            }
-            if !removed_overrides.is_empty() {
-                settings.update(cx, |s, cx| {
-                    let _ = s.apply_hotkey_overrides(&removed_overrides, cx);
-                });
-            }
-            build_hotkey_map(&overrides)
-        };
-
-        for hotkey in map.values() {
-            if hotkey.accel.is_empty() {
-                continue;
-            }
-            if let Some(bad) = invalid_hotkey_key(&hotkey.accel) {
-                let mut args = FluentArgs::new();
-                args.set("arg1", bad);
-                notices.push(i18n.format("hotkeys-shortcut-is-invalid", &args));
+        let mut dropped = Vec::new();
+        let mut changes = Vec::new();
+        for ov in settings.read(cx).hotkey_overrides() {
+            let id = ov.action.parse().ok().or_else(|| hotkey_id_of(&ov.action));
+            if let Some(id) = id.filter(|&id| is_retired_hotkey(id)) {
+                dropped.push((id, ov.shortcut));
+                changes.push((ov.window, ov.action, None));
             }
         }
-
-        let _ = drop_retired_hotkeys(&mut map);
-        self.hotkey_map = map;
-        self.saved_automation = automation.clone();
-        let saved: Vec<SavedScriptBinding> = automation
-            .iter()
-            .map(|entry| SavedScriptBinding {
-                id: entry.id.clone(),
-                window: HotkeyWindow::from_toml_table_name(&entry.window)
-                    .unwrap_or(HotkeyWindow::Global),
-                shortcut: entry.shortcut.clone(),
-            })
-            .collect();
-        self.scripts.load_saved(&saved);
-        self.scripts.resolve(&self.hotkey_map);
-        self.rebuild_keymap_from_hotkey_map();
-        self.emit_changed(cx);
-        notices
+        settings.update(cx, |s, cx| s.apply_hotkey_overrides(&changes, cx));
+        dropped
     }
 
     /// Resolves a non-global window-scoped keystroke following `qt-final` cross-window routing rules.
@@ -1553,6 +1470,40 @@ fn build_hotkey_map(overrides: &[HotkeyOverride]) -> HotkeyMap {
         }
     }
     map
+}
+
+/// Removes stored shortcuts of retired commands, and tells the application Log what to use instead
+/// and which shortcuts can't be pressed.
+pub fn check_stored_shortcuts(cx: &mut App) {
+    let keymap = cx.global::<KeymapHandle>().0.clone();
+    let retired = keymap.update(cx, |keymap, cx| keymap.drop_retired_shortcuts(cx));
+    let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
+    let text = |message: &str, shortcut: String| {
+        let mut args = FluentArgs::new();
+        args.set("arg1", shortcut);
+        i18n.format(message, &args)
+    };
+    let title = i18n.get("options-shortcuts").into_owned();
+    let retired = retired
+        .into_iter()
+        .filter(|(_, shortcut)| !shortcut.is_empty())
+        .filter_map(|(id, shortcut)| Some((retired_hotkey_notice_ftl(id)?, shortcut)))
+        .map(|(message, shortcut)| (LogSeverity::Info, text(message, shortcut)));
+    let invalid = keymap
+        .read(cx)
+        .hotkey_map
+        .values()
+        .filter_map(|hotkey| invalid_hotkey_key(&hotkey.accel))
+        .map(|key| {
+            (
+                LogSeverity::Warning,
+                text("hotkeys-shortcut-is-invalid", key),
+            )
+        });
+    let notices: Vec<_> = retired.chain(invalid).collect();
+    for (severity, text) in notices {
+        notice(cx, severity, title.clone(), text);
+    }
 }
 
 /// Global handle holding the shared reactive [`KeymapEntity`].

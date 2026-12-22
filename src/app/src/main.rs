@@ -91,10 +91,12 @@ use hikari_shell::{
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files, register_shell_window,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
-use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
+use hikari_spelling::{
+    SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
+};
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
     SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
@@ -463,7 +465,7 @@ fn install_ai_runtime(
 fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = user_folder {
-        folders.push(root.join("Dictionary"));
+        folders.push(root.join("dictionaries"));
     }
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
@@ -474,6 +476,19 @@ fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     folders
+}
+
+fn merge_old_dictionary_folder(user_folder: &Path) {
+    let old = user_folder.join("Dictionary");
+    let is_bundled = env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.join("Dictionary") == old)
+    });
+    if !is_bundled
+        && let Err(err) = merge_dictionary_folder(&old, &user_folder.join("dictionaries"))
+    {
+        eprintln!("cannot merge {}: {err}", old.display());
+    }
 }
 
 fn harper_program_path() -> PathBuf {
@@ -679,6 +694,7 @@ fn install_standard_globals(
         .0
         .clone()
         .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    check_stored_shortcuts(cx);
     let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
     let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
     cx.set_global(HotkeyCaptureHandle(capture));
@@ -722,6 +738,9 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
+        if let Some(folder) = settings_folder {
+            merge_old_dictionary_folder(folder);
+        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
