@@ -64,10 +64,10 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 ## Line details (4)
 
-- **The Line editor** has one more row under Comment and Layer, only for a `.hss` ([question 4](#questions-for-the-owner)): **Speaker** (a combo box with the file's speakers, which takes a new name), **Status** (None, Draft, Translated, Edited, Checked, Final), ☐ **Forced**, ☐ **Sound description**. The text field gives up the row's height, so the panel doesn't grow.
+- **The Line editor** has one more row under Comment and Layer, only for a `.hss` ([question 4](#questions-for-the-owner)): **Speaker** (a combo box with the file's speakers, which takes a new name; while empty it shows the Actor in `muted`, so it is filled in only when it differs), **Status** (None, Draft, Translated, Edited, Checked, Final), ☐ **Forced**, ☐ **Sound description**. The text field gives up the row's height, so the panel doesn't grow.
 - **Where the text came from** is in `muted` beside the panel's title: "AI translated", "AI transcribed" or "Imported". Editing the text removes it.
 - **The source text** is Translation mode's Original text field. There is no second place for it.
-- **The Grid** has two more columns, **Speaker** (after Actor) and **Status** (before CPS). Like today's columns they are ticked in the column menu and hidden while empty, so a file that doesn't use them looks as it does today.
+- **The Grid** has two more columns, **Speaker** (after Actor) and **Status** (before CPS). A Line without a speaker shows its Actor there in `muted`; that isn't written to the file and doesn't make the column count as used. Like today's columns they are ticked in the column menu and hidden while empty, so a file that doesn't use them looks as it does today.
 - **Several Lines:** the Grid's context menu has **Line details ›** Speaker…, Status ›, Forced, Sound description. It sets all selected Lines in one undo step. Mixed values show no tick.
 - **Filter:** the Grid's ⋯ › **Show only ›** Status and Speaker, several at once. An active one shows as a chip beside the Filter field ("Status: Draft ×").
 
@@ -116,7 +116,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | --- | --- | --- |
 | Bars | F6 and Shift+F6 reach the bar like a panel; Tab goes through its buttons; Escape closes one that has × | The text when it appears; an error at once, the others when speech is free |
 | Convert | Focus starts on **Convert**; Tab goes through the lists and boxes; Escape cancels | The title and first sentence, then each list with its number of rows |
-| Line details | Tab goes on from Margins to Speaker, Status, Forced, Sound description | "Status, Edited, combo box" |
+| Line details | Tab goes on from Margins to Speaker, Status, Forced, Sound description | "Status, Edited, combo box"; "Speaker, empty, Actor is Phil" |
 | Grid | The Menu key or Shift+F10 opens the context menu; → unfolds and ← folds generated Lines | Status and Speaker as cells; "12 generated lines, gradient, folded"; "read-only" on a generated or included Line |
 | Included files | ↑ ↓ choose, Alt+↑ Alt+↓ move, Delete removes, Enter goes to the time | "op.hss, 2 of 3, 48 lines, starts later by 1 minute 10.2 seconds" |
 | Notes and problems | Ctrl+Tab switches the page; ↑ ↓, Enter, Space, F2, Delete and Escape as today | "Note, line 4, Check the joke…, not done"; "Error, row 214, column 11, “1:99.2” isn't a time" |
@@ -136,7 +136,7 @@ Every state has a word or an icon as well as a colour. High contrast draws every
 - **The Grid** has a minimap at the right, and its Filter field is at the right of the header.
 - **The panels** sit the other way round: Video, Audio and the Line editor above the Grid.
 - **The Bake bar** floated over the Grid. It is now a shared bar.
-- **A karaoke row's readings** above the syllables need a taller row, and every row is 21 units high today. The reading shows in the Line editor and the syllable bar, and the Grid's strip leaves it out.
+- **A karaoke row's readings** above the syllables need a taller row, and every row has one height, which comes from the font. The syllable strip, the marks and the folds are sized from that height, never from a fixed number. The reading shows in the Line editor and the syllable bar, and the Grid's strip leaves it out.
 
 ## Questions for the owner
 
