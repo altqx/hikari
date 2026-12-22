@@ -1250,6 +1250,7 @@ fn main() -> ExitCode {
     if let Some(code) = lifecycle::windows_process_mode(&app_version()) {
         return ExitCode::from(code as u8);
     }
+    hikari_os_hooks::hold_running_mutex();
     let start = Instant::now();
     let config = match Config::from_process() {
         AppMode::Version => {
