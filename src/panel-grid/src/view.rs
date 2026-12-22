@@ -1823,6 +1823,8 @@ impl GridView {
         let dy = -f32::from(delta.y);
         if dx != 0.0 || dy != 0.0 {
             self.wheel_scroll(dx, dy, cx);
+            let (x, y) = self.local_point(event.position);
+            self.update_hover(x, y, cx);
         }
     }
 
