@@ -33,7 +33,7 @@ use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
 use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
-use crate::video_wiring::{LiveVideoHandle, session_script};
+use crate::video_wiring::{LiveVideoHandle, shown_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -555,7 +555,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         shown,
     ) && let Some(session) = ws.read(cx).session(id, cx)
     {
-        let _ = live.set_subtitles(session_script(session, cx));
+        let _ = live.set_subtitles(shown_script(id, session, cx));
     }
     if let Some(video) = staged.video.filter(|_| last.is_some()) {
         crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
