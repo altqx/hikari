@@ -93,6 +93,17 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     });
 }
 
+fn show_save_status(cx: &mut App) {
+    let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let status = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
+        let workspace = workspace.0.read(cx);
+        workspace.save_status_ftl(workspace.active_document()?, cx)
+    });
+    status_bar.update(cx, |bar, cx| bar.set_save_status(status, cx));
+}
+
 fn register_toggle_item(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -154,11 +165,14 @@ pub(crate) fn install(cx: &mut App) {
         cx.subscribe(&shared, move |_, diff, cx| {
             if diff.document || diff.load {
                 refresh(&feed, cx);
+                show_save_status(cx);
             }
         })
         .detach();
     }
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        cx.observe(&workspace, |_, cx| show_save_status(cx))
+            .detach();
         let feed = feed.clone();
         cx.subscribe(
             &workspace,
