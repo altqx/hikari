@@ -614,7 +614,7 @@ mod tests {
                 session.update_window(window, |_, window, cx| {
                     let dock = dock(cx).expect("the window has a dock");
                     hide_panel(&dock, command.panel, window, cx);
-                    window.blur();
+                    window.blur(cx);
                 })?;
                 session.draw_window(window)?;
                 let ran = run(command.id)?;
