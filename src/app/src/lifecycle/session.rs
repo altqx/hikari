@@ -470,13 +470,47 @@ fn without_empty_window(mut windows: Vec<Value>) -> Vec<Value> {
     windows
 }
 
+/// Keeps each tab in the window it was saved in, with the record of any such window that isn't open.
+fn keep_arrangement(session: &mut SessionJson, restored: &[Value]) {
+    let window_of = |tab: &TabJson| tab.window.unwrap_or(0);
+    let shown = session.tabs.iter().find(|t| t.active).map(window_of);
+    for tab in &mut session.tabs {
+        if shown == Some(window_of(tab)) {
+            tab.current = tab.active;
+        }
+    }
+    let used = session.tabs.iter().map(window_of).max().unwrap_or(0) as usize + 1;
+    let open = session.windows.len();
+    session
+        .windows
+        .extend(restored.iter().take(used).skip(open).cloned());
+}
+
+fn forget_arrangement(tab: &mut TabJson) {
+    tab.window = None;
+    tab.current = false;
+}
+
 /// The open tabs, each starting from the record it was loaded with so fields this build
 /// doesn't apply yet (video, position, layout, …) are written back as they were.
 fn current_session(cx: &mut App) -> SessionJson {
     let windows = window_records(cx);
-    let (program, carried) = cx
+    let (program, carried, restored, missing) = cx
         .try_global::<SessionState>()
-        .map(|s| (s.program.clone(), s.carried.clone()))
+        .map(|s| {
+            let missing: HashMap<_, _> = s
+                .unresolved
+                .iter()
+                .filter(|u| u.kind == "subtitles")
+                .map(|u| (u.document, PathBuf::from(&u.path)))
+                .collect();
+            (
+                s.program.clone(),
+                s.carried.clone(),
+                s.windows.clone(),
+                missing,
+            )
+        })
         .unwrap_or_default();
     let mut session = SessionJson {
         version: FORMAT_VERSION,
@@ -492,15 +526,16 @@ fn current_session(cx: &mut App) -> SessionJson {
         .open_documents()
         .iter()
         .filter_map(|&id| {
-            let path = ws.destination(id)?;
+            let path = ws
+                .destination(id)
+                .or_else(|| missing.get(&id).map(PathBuf::as_path))?;
             let mut tab = carried.get(path).cloned().unwrap_or_default();
             tab.active = Some(id) == active;
-            tab.window = None;
-            tab.current = false;
             tab.subtitles = path.to_string_lossy().into_owned();
             Some(tab)
         })
         .collect();
+    keep_arrangement(&mut session, &restored);
     session
 }
 
@@ -585,7 +620,9 @@ pub(super) fn apply_pending(cx: &mut App) {
             ws.close(id, cx);
         }
     });
-    cx.global_mut::<SessionState>().unresolved.clear();
+    let state = cx.global_mut::<SessionState>();
+    state.unresolved.clear();
+    state.carried.values_mut().for_each(forget_arrangement);
     let open_windows = windows::places(cx).len().max(1);
     let opening: Vec<_> = session
         .windows
@@ -1188,7 +1225,11 @@ pub(crate) fn install(
         .iter()
         .flat_map(|s| &s.tabs)
         .filter(|t| !t.subtitles.is_empty())
-        .map(|t| (PathBuf::from(&t.subtitles), t.clone()))
+        .map(|t| {
+            let mut tab = t.clone();
+            forget_arrangement(&mut tab);
+            (PathBuf::from(&t.subtitles), tab)
+        })
         .collect();
     let windows = start
         .as_ref()
@@ -1404,6 +1445,41 @@ mod tests {
             1
         );
         assert_eq!(without_empty_window(vec![json!({}), json!({})]).len(), 2);
+    }
+
+    #[test]
+    fn one_open_window_keeps_the_stored_window_of_every_tab() {
+        let tab = |subtitles: &str, window, current| TabJson {
+            subtitles: subtitles.into(),
+            window,
+            current,
+            ..TabJson::default()
+        };
+        let restored = [
+            json!({ "x": 1 }),
+            json!({ "x": 2, "project": "/p" }),
+            json!({ "x": 3 }),
+        ];
+        let mut session = SessionJson {
+            windows: vec![json!({ "x": 9 })],
+            tabs: vec![
+                tab("/s/a.ass", None, true),
+                TabJson {
+                    active: true,
+                    ..tab("/s/new.ass", None, false)
+                },
+                tab("/s/b.ass", Some(1), true),
+            ],
+            ..SessionJson::default()
+        };
+        keep_arrangement(&mut session, &restored);
+        assert_eq!(
+            session.windows,
+            [json!({ "x": 9 }), restored[1].clone()],
+            "a window none of the open tabs belongs to is dropped"
+        );
+        let kept: Vec<_> = session.tabs.iter().map(|t| (t.window, t.current)).collect();
+        assert_eq!(kept, [(None, false), (None, true), (Some(1), true)]);
     }
 
     #[test]
