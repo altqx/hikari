@@ -22,6 +22,7 @@ enum FileEvent {
     Converted { legacy: PathBuf, file: PathBuf },
     AtDefaults(FileProblem),
     Replaced(FileProblem),
+    Unsaved(PathBuf),
 }
 
 fn file_name(path: &Path) -> String {
@@ -77,11 +78,23 @@ fn log_event(event: FileEvent, cx: &mut App) {
         FileEvent::Replaced(problem) => {
             warn("main-window-could-not-be-read-so-fb9e1bb3", &problem, cx);
         }
+        FileEvent::Unsaved(path) => {
+            let title = message("main-window-settings", &[], cx);
+            let text = message(
+                "documents-could-not-be-saved-d32f0e79",
+                &[file_name(&path)],
+                cx,
+            );
+            let request = LogNoticeRequest::new(LogSeverity::Warning, title, text)
+                .details(path.display().to_string());
+            post_notice(cx, request);
+        }
     }
 }
 
 fn report_to(events: &UnboundedSender<FileEvent>) -> ListReport {
-    let (converted, problem, replaced) = (events.clone(), events.clone(), events.clone());
+    let (converted, problem) = (events.clone(), events.clone());
+    let (replaced, unsaved) = (events.clone(), events.clone());
     ListReport {
         converted: Some(Arc::new(move |legacy, file| {
             let _ = converted.unbounded_send(FileEvent::Converted {
@@ -94,6 +107,9 @@ fn report_to(events: &UnboundedSender<FileEvent>) -> ListReport {
         })),
         replaced: Some(Arc::new(move |p| {
             let _ = replaced.unbounded_send(FileEvent::Replaced(p.clone()));
+        })),
+        unsaved: Some(Arc::new(move |path| {
+            let _ = unsaved.unbounded_send(FileEvent::Unsaved(path.to_path_buf()));
         })),
     }
 }
