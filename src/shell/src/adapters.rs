@@ -1527,6 +1527,7 @@ impl WorkspaceEntity {
     ) -> DocumentId {
         let mut session = DocumentSession::new(document, false);
         session.mark_unsaved();
+        select_saved_active_line(&mut session);
         let entity = cx.new(|_| DocumentSessionEntity::new(session));
         self.open_tab(window, entity, None, None, cx)
     }
