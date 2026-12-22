@@ -5,11 +5,9 @@ use hikari_settings_import::SettingsImportStore;
 use hikari_shell::SettingsEntity;
 
 /// Opens the stored settings after applying the import Getting started left for this start.
-pub(crate) fn open(user_folder: &Path) -> SettingsEntity {
-    let mut import = SettingsImportStore::for_user_folder(
-        FileStore::open(user_folder, Defaults::default()),
-        user_folder,
-    );
+pub(crate) fn open(user_folder: &Path, defaults: Defaults) -> SettingsEntity {
+    let mut import =
+        SettingsImportStore::for_user_folder(FileStore::open(user_folder, defaults), user_folder);
     import.recover();
     SettingsEntity::from_file_store(import.into_settings())
 }
@@ -75,7 +73,7 @@ mod tests {
         importer.choose_all("proposed", true);
         assert!(importer.import_chosen_but(&Default::default()));
 
-        let mut started = open(&user);
+        let mut started = open(&user, Defaults::default());
         let shortcuts: Vec<String> = started
             .hotkey_overrides()
             .into_iter()
@@ -99,7 +97,7 @@ mod tests {
 
         fs::write(user.join("dictionaries/UserDic.udic"), "Hikari\r\nmine\r\n").unwrap();
         drop(started);
-        started = open(&user);
+        started = open(&user, Defaults::default());
         assert_eq!(started.automation_hotkeys().len(), 1);
         assert_eq!(
             fs::read_to_string(user.join("dictionaries/UserDic.udic")).unwrap(),

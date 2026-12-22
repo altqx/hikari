@@ -134,6 +134,12 @@ pub(crate) fn is_open(id: &str, cx: &App) -> bool {
     })
 }
 
+pub(crate) fn any_open(cx: &App) -> bool {
+    cx.try_global::<OpenDialogs>().is_some_and(|d| {
+        !d.windows.is_empty() || d.hosted.values().any(|entry| entry.handle.is_open(cx))
+    })
+}
+
 pub(crate) fn close(id: &str, cx: &mut App) {
     let handle = cx
         .try_global::<OpenDialogs>()
@@ -256,6 +262,7 @@ pub(crate) fn open_dialog<V: Render + 'static>(
         Some(owner) => Bounds::centered_at(owner.center(), dialog_size),
         None => Bounds::centered(None, dialog_size, cx),
     };
+    super::telemetry::dialog_opened(spec.id, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {

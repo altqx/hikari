@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Global, Keystroke, Window};
@@ -452,4 +453,29 @@ impl CommandRegistry {
 
 fn observers_clone(observers: &[CommandObserver]) -> Vec<CommandObserver> {
     observers.to_vec()
+}
+
+/// How the user ran a command; code that dispatches one by itself reports nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandVia {
+    Key,
+    Pointer,
+}
+
+type CommandUseHook = Rc<dyn Fn(&str, CommandVia, &mut App)>;
+
+struct CommandUse(CommandUseHook);
+
+impl Global for CommandUse {}
+
+/// Makes `hook` hear of every command the user runs.
+pub fn on_command_use(cx: &mut App, hook: impl Fn(&str, CommandVia, &mut App) + 'static) {
+    cx.set_global(CommandUse(Rc::new(hook)));
+}
+
+/// Reports that the user ran `id`; call it only where a key or a click asked for the command.
+pub fn note_command_use(id: &str, via: CommandVia, cx: &mut App) {
+    if let Some(hook) = cx.try_global::<CommandUse>().map(|hook| Rc::clone(&hook.0)) {
+        hook(id, via, cx);
+    }
 }

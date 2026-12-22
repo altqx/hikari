@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
+use crate::lifecycle::telemetry;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -200,7 +201,11 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
             layout,
             ai_on,
             setting_shown,
+            pages_changed,
         } => {
+            telemetry::with_analytics(cx, |a| {
+                a.getting_started_finished(&pages_changed.into_iter().collect::<Vec<_>>());
+            });
             let preset = if layout == "fullScreen" {
                 "Typesetting"
             } else {
@@ -219,7 +224,11 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 open_setting(&setting, window, cx);
             }
         }
-        GettingStartedOutcome::Skipped { due: true } => {
+        GettingStartedOutcome::Skipped { due } => {
+            telemetry::with_analytics(cx, |a| a.getting_started_skipped());
+            if !due {
+                return;
+            }
             let i18n = cx.global::<I18nHandle>().0.read(cx);
             let title = i18n
                 .get("getting-started-default-settings-in-use")
@@ -231,7 +240,6 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 toasts.update(cx, |t, cx| t.push_notice(ToastLevel::Info, title, text, cx));
             }
         }
-        GettingStartedOutcome::Skipped { due: false } => {}
     }
 }
 

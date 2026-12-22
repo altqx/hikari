@@ -4,7 +4,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use crate::commands::{CommandRegistry, KeyDispatchContext};
+use crate::commands::{CommandRegistry, CommandVia, KeyDispatchContext, note_command_use};
 use crate::controls::mark_focused_as_tab;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
@@ -172,7 +172,9 @@ fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) ->
     let Some(id) = shortcut_command(event, window, cx) else {
         return false;
     };
-    let _ = CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx);
+    if CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx).is_ok() {
+        note_command_use(&id, CommandVia::Key, cx);
+    }
     true
 }
 

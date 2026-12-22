@@ -15,8 +15,8 @@ use gpui::{
 };
 use hikari_i18n::{FluentArgs, native_name};
 use hikari_onboarding::{
-    GETTING_STARTED_DONE, GETTING_STARTED_SETTINGS, getting_started_page_settings,
-    getting_started_state,
+    GETTING_STARTED_DONE, GETTING_STARTED_SETTINGS, getting_started_page_of,
+    getting_started_page_settings, getting_started_state,
 };
 use hikari_settings::{
     MemoryStorage, OptionsLists, OptionsState, OutputDeviceChoice, OutputDeviceKind, SettingValue,
@@ -199,6 +199,8 @@ pub enum GettingStartedOutcome {
         layout: &'static str,
         ai_on: bool,
         setting_shown: Option<String>,
+        /// The pages whose settings Finish changed, by `getting_started_page_of`.
+        pages_changed: BTreeSet<&'static str>,
     },
     /// Skip setup; `due` when this was the first start.
     Skipped { due: bool },
@@ -595,12 +597,21 @@ impl GettingStartedView {
             cx.notify();
             return;
         }
+        let ai_on = self.turns_ai_on();
+        let mut pages_changed: BTreeSet<_> = self
+            .commit(cx)
+            .iter()
+            .map(|id| getting_started_page_of(id))
+            .collect();
+        if self.importing && self.imported.is_some() {
+            pages_changed.insert("import");
+        }
         self.finished = Some(GettingStartedOutcome::Finished {
             layout: GETTING_STARTED_LAYOUTS[self.layout],
-            ai_on: self.turns_ai_on(),
+            ai_on,
             setting_shown,
+            pages_changed,
         });
-        self.commit(cx);
         self.end_preview(cx);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
             settings.update(cx, |s, cx| {
@@ -631,9 +642,9 @@ impl GettingStartedView {
         GettingStartedOutcome::Skipped { due: self.due }
     }
 
-    fn commit(&self, cx: &mut App) {
+    fn commit(&self, cx: &mut App) -> BTreeSet<String> {
         let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
-            return;
+            return BTreeSet::new();
         };
         let mut scratch = live_copy(cx);
         let chosen = getting_started_page_settings(&self.values);
@@ -659,6 +670,7 @@ impl GettingStartedView {
                 let _ = s.set(id, scratch.value(id), cx);
             }
         });
+        written
     }
 
     fn open_choice(
