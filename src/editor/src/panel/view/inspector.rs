@@ -69,6 +69,7 @@ impl EditorPanel {
         };
         let tip = SharedString::from(self.field_tooltip(field, cx));
         let el = field_background(field.name(), look, roles.field(), cx)
+            .h(px(self.text_field_height))
             .px(px(FIELD_INSET))
             .type_role(TypeRole::SMALL, cx)
             .text_color(colour_to_rgba(ink))
@@ -202,6 +203,7 @@ impl EditorPanel {
             (LAYER_INSET, LAYER_INSET)
         };
         let el = field_background(field.name(), look, roles.field(), cx)
+            .h(px(self.text_field_height))
             .pl(px(left))
             .pr(px(right))
             .type_role(TypeRole::SMALL, cx)
@@ -210,7 +212,7 @@ impl EditorPanel {
                 div()
                     .absolute()
                     .left(px(3.0))
-                    .top(px(3.0))
+                    .top(px((self.text_field_height - 2.0 - 16.0) / 2.0))
                     .child(icon(role, 16.0, enabled, window, cx))
             }))
             .child(input)
@@ -767,6 +769,7 @@ impl EditorPanel {
 #[cfg(test)]
 mod tests {
     use super::{SlotSize, distribute_row};
+    use crate::fields::{InspectorLayout, InspectorSlot, InspectorStep};
 
     fn slot(minimum: f32, preferred: f32, grows: bool, stretch: Option<f32>) -> SlotSize {
         SlotSize {
@@ -803,6 +806,22 @@ mod tests {
         assert_eq!(
             distribute_row(618.0, &numbers),
             vec![86.0, 215.0, 77.0, 222.0]
+        );
+    }
+
+    #[test]
+    fn only_rows_with_text_fields_grow_with_the_program_font() {
+        let layout = InspectorLayout::compute_with(560.0, 30.0, InspectorSlot::smallest_width);
+        let top = |slot| layout.placement(slot).expect("a place").y;
+        assert_eq!(layout.step, InspectorStep::Medium);
+        assert_eq!(
+            [
+                top(InspectorSlot::Start),
+                top(InspectorSlot::Style),
+                top(InspectorSlot::Layer),
+                layout.height
+            ],
+            [0.0, 36.0, 66.0, 96.0]
         );
     }
 }

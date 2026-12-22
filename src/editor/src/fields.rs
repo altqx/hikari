@@ -530,6 +530,13 @@ impl InspectorSlot {
             Self::Margins => 188.0,
         }
     }
+
+    fn has_text_field(self) -> bool {
+        matches!(
+            self,
+            Self::Start | Self::End | Self::Duration | Self::Layer | Self::Margins
+        )
+    }
 }
 
 const SLOT_SPACING: f32 = 6.0;
@@ -614,12 +621,12 @@ const NARROW_ROWS: &[&[InspectorSlot]] = &[
 ];
 
 impl InspectorLayout {
-    pub fn compute(available_width: f32) -> Self {
-        Self::compute_with(available_width, InspectorSlot::smallest_width)
-    }
-
     /// Lays out the inspector for `available_width` with each slot's measured minimum width.
-    pub fn compute_with(available_width: f32, smallest: impl Fn(InspectorSlot) -> f32) -> Self {
+    pub fn compute_with(
+        available_width: f32,
+        text_field_height: f32,
+        smallest: impl Fn(InspectorSlot) -> f32,
+    ) -> Self {
         let wide_minimum = rows_minimum(WIDE_ROWS, &smallest);
         let medium_minimum = rows_minimum(MEDIUM_ROWS, &smallest);
         let narrow_minimum = rows_minimum(NARROW_ROWS, &smallest);
@@ -637,8 +644,13 @@ impl InspectorLayout {
         };
         let row_width = available_width.max(narrow_minimum);
         let mut placements = Vec::with_capacity(9);
+        let mut y = 0.0;
         for (row_idx, row) in rows.iter().enumerate() {
-            let y = row_idx as f32 * (INSPECTOR_CONTROL_HEIGHT + ROW_SPACING);
+            let row_height = if row.iter().any(|slot| slot.has_text_field()) {
+                text_field_height
+            } else {
+                INSPECTOR_CONTROL_HEIGHT
+            };
             let min_sum: f32 = row.iter().map(|&s| smallest(s)).sum();
             let gaps = (row.len().saturating_sub(1) as f32) * SLOT_SPACING;
             let extra = (row_width - min_sum - gaps).max(0.0);
@@ -681,13 +693,13 @@ impl InspectorLayout {
                     y,
                     label_width,
                     width: w,
-                    height: INSPECTOR_CONTROL_HEIGHT,
+                    height: row_height,
                 });
                 x += w + SLOT_SPACING;
             }
+            y += row_height + ROW_SPACING;
         }
-        let height = rows.len() as f32 * INSPECTOR_CONTROL_HEIGHT
-            + rows.len().saturating_sub(1) as f32 * ROW_SPACING;
+        let height = y - ROW_SPACING;
         Self {
             step,
             wide_minimum,
