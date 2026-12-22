@@ -117,10 +117,9 @@ mod tests {
             i18n
         });
         let (view, vcx) = cx.add_window_view(|_, cx| VideoPanelView::new(i18n, cx));
-        let key = |name: &str| Keystroke::parse(name).expect("a key");
-        let press = |name: &str, is_held: bool, vcx: &mut gpui::VisualTestContext| {
+        let press = |name: &'static str, is_held: bool, vcx: &mut gpui::VisualTestContext| {
             let ev = KeyDownEvent {
-                keystroke: key(name),
+                keystroke: Keystroke::parse(name).expect("a key"),
                 is_held,
                 prefer_character_input: false,
                 numpad: false,
@@ -135,9 +134,9 @@ mod tests {
         });
         vcx.run_until_parked();
 
-        let release = |name: &str, vcx: &mut gpui::VisualTestContext| {
+        let release = |name: &'static str, vcx: &mut gpui::VisualTestContext| {
             let ev = KeyUpEvent {
-                keystroke: key(name),
+                keystroke: Keystroke::parse(name).expect("a key"),
             };
             view.update_in(vcx, |v, window, cx| v.compare_key_up(&ev, window, cx))
         };
