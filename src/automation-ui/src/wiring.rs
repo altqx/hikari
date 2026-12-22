@@ -5,18 +5,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString};
-use hikari_automation::measure_service_handler;
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Modifiers, SharedString,
+};
+use hikari_automation::{measure_service_handler, script_file_name};
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandCaller, CommandError, CommandRegistry, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, I18nHandle, LastDirMemory, MenuContributions,
-    MenuItem, MenuOpenHooks, MenuRowExtras, OpenFileRequest, PanelRegistrationStore,
-    ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel,
+    FileDialogRole, FileDialogService, FileFilter, I18nHandle, KeymapChanged, KeymapHandle,
+    LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
+    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel,
+    ask_message,
 };
 use serde_json::{Value, json};
 
+use crate::macro_keys;
 use crate::manager_view::{
     AutomationPanelRegistration, COMMAND_LOAD_SCRIPT, COMMAND_RELOAD_AUTOLOAD, COMMAND_REPEAT_LAST,
     COMMAND_RERUN_LAST,
@@ -25,7 +31,8 @@ use crate::panel::build_macro_menu_tree;
 use crate::panel::{AutomationPanelController, MacroMenuNode, PANEL_AUTOMATION};
 use crate::progress::ProgressCardState;
 use crate::runtime::{
-    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
+    AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
+    AutomationRuntimeHandle, ScriptAnswer, ScriptQuestion, show_unapproved,
 };
 
 pub const COMMAND_LOAD_LAST_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT";
@@ -79,6 +86,10 @@ pub fn register_automation_runtime(
                         });
                     }
                 }
+                AutomationRuntimeEvent::Ask => cx.defer({
+                    let runtime = runtime.clone();
+                    move |cx| show_question(&runtime, cx)
+                }),
                 AutomationRuntimeEvent::Changed => {}
             }
             sync_macro_menu(&runtime, cx);
@@ -90,6 +101,13 @@ pub fn register_automation_runtime(
         notice.borrow_mut().sync(&runtime, cx);
     })
     .detach();
+    if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+        let runtime = runtime.clone();
+        cx.subscribe(&keymap, move |_, _: &KeymapChanged, cx| {
+            sync_macro_menu(&runtime, cx);
+        })
+        .detach();
+    }
 
     let checks = runtime.clone();
     MenuOpenHooks::add(cx, AUTOMATION_MENU, move |cx| {
@@ -104,8 +122,123 @@ pub fn register_automation_runtime(
     .detach();
 
     let autoload = runtime.clone();
-    cx.defer(move |cx| autoload.update(cx, |rt, cx| rt.autoload(cx)));
+    cx.defer(move |cx| {
+        if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+            let runtime = autoload.clone();
+            cx.subscribe(&projects, move |_, _: &ProjectChanged, cx| {
+                runtime.update(cx, |rt, cx| rt.projects_changed(cx));
+            })
+            .detach();
+        }
+        autoload.update(cx, |rt, cx| rt.autoload(cx));
+    });
     runtime
+}
+
+const PATHS_SHOWN: usize = 8;
+
+fn shown_paths(paths: &[String], cx: &App) -> String {
+    let mut shown = paths[..paths.len().min(PATHS_SHOWN)].join("\n");
+    let more = paths.len().saturating_sub(PATHS_SHOWN);
+    if more > 0 {
+        shown.push('\n');
+        shown.push_str(&tr_count(cx, "automation-and-more", more));
+    }
+    shown
+}
+
+fn question_spec(question: &ScriptQuestion, cx: &App) -> MessageBoxSpec {
+    let text = |id: &str| tr(cx, id, &[]);
+    let paths: Vec<String> = question
+        .files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect();
+    let project = question.in_project;
+    let count = |id: &str| tr_count(cx, id, paths.len());
+    let wants = match &question.about {
+        AskedAbout::Project => count("automation-this-project-wants-to-run"),
+        AskedAbout::SubtitleFile => count("automation-this-subtitle-file-wants-to"),
+        AskedAbout::NeededBy(script) => {
+            let name = script_file_name(script).to_owned();
+            tr(cx, "automation-needs-a-file-that-is-new", &[("arg1", name)])
+        }
+    };
+    let warning = if project {
+        "automation-load-project-scripts-only-if"
+    } else {
+        "automation-scripts-can-read-change-and"
+    };
+    let choice =
+        |id: &str, label: &str, role, default| MessageChoice::new(id, text(label), role, default);
+    let mut choices = Vec::new();
+    if matches!(question.about, AskedAbout::NeededBy(_)) {
+        let show = "automation-show-the-file";
+        choices.push(choice("show", show, MessageChoiceRole::Accept, false));
+    }
+    let load = "automation-load";
+    choices.push(choice("load", load, MessageChoiceRole::Accept, false));
+    if !project {
+        let always = if paths.len() == 1 {
+            "automation-always-load-this-script"
+        } else {
+            "automation-always-load-these-scripts"
+        };
+        choices.push(choice("always", always, MessageChoiceRole::Accept, false));
+    }
+    choices.push(choice(
+        "skip",
+        "automation-don-t-load",
+        MessageChoiceRole::Reject,
+        true,
+    ));
+    MessageBoxSpec {
+        title: text("automation-automation"),
+        text: wants,
+        detail: Some(format!("{}\n\n{}", text(warning), shown_paths(&paths, cx))),
+        severity: NoticeSeverity::Warning,
+        details: Some(paths.join("\n")),
+        choices,
+        ..MessageBoxSpec::default()
+    }
+}
+
+/// The shell window that reads its settings as `window`, else the active or first one.
+fn shell_window(window: WindowId, cx: &App) -> Option<AnyWindowHandle> {
+    let projects = cx.try_global::<ProjectsHandle>().map(|h| h.0.read(cx));
+    let windows = cx.windows();
+    let shows = |handle: &&AnyWindowHandle| {
+        projects.is_some_and(|p| p.shell_window(window) == Some(handle.window_id()))
+    };
+    let found = windows.iter().find(shows).copied();
+    found.or_else(|| windows.first().copied())
+}
+
+fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
+    let Some(question) = runtime.read(cx).question().cloned() else {
+        return;
+    };
+    let spec = question_spec(&question, cx);
+    let runtime = runtime.clone();
+    let (id, asked_in) = (question.id, question.window);
+    let answer = move |choice: String, cx: &mut App| {
+        let answer = match choice.as_str() {
+            "show" => {
+                for file in &question.files {
+                    show_unapproved(&file.path, cx);
+                }
+                let runtime = runtime.clone();
+                return cx.defer(move |cx| show_question(&runtime, cx));
+            }
+            "load" => ScriptAnswer::Load,
+            "always" => ScriptAnswer::AlwaysLoad,
+            _ => ScriptAnswer::DontLoad,
+        };
+        runtime.update(cx, |rt, cx| rt.answer_question(id, answer, cx));
+    };
+    if let Some(window) = shell_window(asked_in, cx) {
+        let _ = window.update(cx, |_, window, cx| ask_message(spec, window, cx, answer));
+    }
 }
 
 fn when(on: bool) -> CommandAvailability {
@@ -116,14 +249,14 @@ fn when(on: bool) -> CommandAvailability {
     }
 }
 
-fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
+pub(crate) fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
     cx.try_global::<AutomationRuntimeHandle>()
         .map(|h| h.0.clone())
         .ok_or_else(|| CommandError::Execution("automation runtime is not installed".to_owned()))
 }
 
 /// Lets an API caller run a command only while the script it runs is one the user let in.
-fn script_guard(
+pub(crate) fn script_guard(
     script: impl Fn(&AutomationRuntime) -> Option<String> + Send + Sync + 'static,
 ) -> impl Fn(&App) -> Result<(), String> + Send + Sync + 'static {
     move |cx| {
@@ -162,7 +295,11 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             Ok(Value::Null)
         });
         registry.register_handler(COMMAND_LOAD_LAST_SCRIPT, |_, _, cx| {
-            let ran = runtime(cx)?.update(cx, |rt, cx| rt.run_last_loaded(cx));
+            let caller = CommandCaller::current(cx);
+            let ran = runtime(cx)?.update(cx, |rt, cx| {
+                rt.run_last_loaded(caller, cx);
+                rt.running()
+            });
             Ok(json!({ "ran": ran }))
         });
         registry.set_api_guard(
@@ -290,7 +427,12 @@ pub fn macro_command_id(path: &str, ordinal: usize) -> String {
     format!("{MACRO_COMMAND_PREFIX}{ordinal}:{path}")
 }
 
-fn menu_items(nodes: &[MacroMenuNode]) -> Vec<MenuItem> {
+fn shown_keys(path: &str, ordinal: usize, cx: &App) -> String {
+    let keys = macro_keys::keys_of(&macro_keys::shortcut_id(path, ordinal), cx);
+    keys.map(|(shown, _)| shown).unwrap_or_default()
+}
+
+fn menu_items(nodes: &[MacroMenuNode], cx: &App) -> Vec<MenuItem> {
     nodes
         .iter()
         .map(|node| match node {
@@ -303,6 +445,7 @@ fn menu_items(nodes: &[MacroMenuNode]) -> Vec<MenuItem> {
                 macro_command_id(script_path, *ordinal),
                 label.replace('&', "&&"),
             )
+            .shortcut(shown_keys(script_path, *ordinal, cx))
             .closes_menu()
             .into(),
             MacroMenuNode::Submenu {
@@ -313,13 +456,14 @@ fn menu_items(nodes: &[MacroMenuNode]) -> Vec<MenuItem> {
             } => MenuItem::submenu(
                 object_name.clone(),
                 title.replace('&', "&&"),
-                menu_items(children),
+                menu_items(children, cx),
             ),
         })
         .collect()
 }
 
 fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
+    macro_keys::sync(handle, cx);
     let (nodes, macros) = {
         let rt = handle.read(cx);
         let mut controller = AutomationPanelController::new();
@@ -342,7 +486,16 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                     continue;
                 }
                 let run_path = path.clone();
-                registry.register_handler(&id, move |_, _, cx| {
+                registry.register_handler(&id, move |_, window, cx| {
+                    if window.is_some_and(|window| window.modifiers() == Modifiers::shift()) {
+                        runtime(cx)?.update(cx, |rt, cx| rt.ask_recording(&run_path, ordinal, cx));
+                        return CommandRegistry::dispatch_global(
+                            COMMAND_SHOW_PANEL,
+                            &Value::Null,
+                            None,
+                            cx,
+                        );
+                    }
                     let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&run_path, ordinal, cx));
                     Ok(json!({ "ran": ran }))
                 });
@@ -377,7 +530,7 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
     let mut items = Vec::new();
     if !nodes.is_empty() {
         items.push(MenuItem::Separator);
-        items.extend(menu_items(&nodes));
+        items.extend(menu_items(&nodes, cx));
     }
     MenuContributions::set(cx, AUTOMATION_MENU, "20-macros", items);
 }
@@ -397,6 +550,15 @@ fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
         fluent.set(*k, v.clone());
     }
     i18n.0.read(cx).runtime().format(id, &fluent)
+}
+
+fn tr_count(cx: &App, id: &str, count: usize) -> String {
+    let Some(i18n) = cx.try_global::<I18nHandle>() else {
+        return id.to_owned();
+    };
+    let mut args = FluentArgs::new();
+    args.set("count", count as i64);
+    i18n.0.read(cx).runtime().format(id, &args)
 }
 
 impl ProgressToast {

@@ -3,8 +3,8 @@
 pub mod colour;
 pub mod commands;
 pub mod dialog_memory;
-pub mod document_scripts_ui;
 pub mod hotkeys_ui;
+mod macro_keys;
 pub mod manager_view;
 pub mod packages;
 pub mod panel;
@@ -32,10 +32,6 @@ pub use dialog_memory::{
     LastDialogAnswer, MAX_KEPT_ANSWERS, NamedDialogValues, ScriptDialogMemory,
     accepted_dialog_value, cancel_answer, dialog_geometry_id, dialog_memory_key, dialog_value_of,
     filled_by_name, is_question, last_dialog_answer, named_dialog_values, safe_prefill,
-};
-pub use document_scripts_ui::{
-    BUILTIN_TEMPLATER_MACROS, DocumentScriptsController, LastScriptOutcome,
-    MAX_MACRO_DOCUMENT_BYTES, TrustPromptSpec, parent_folder_key, resolve_document_script_path,
 };
 pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
@@ -67,8 +63,8 @@ pub use resolution_ui::{
     ResolutionCommitOutcome, ResolutionReply, ScriptResolutionPromptController,
 };
 pub use runtime::{
-    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
-    edit_script,
+    AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
+    AutomationRuntimeHandle, ScriptAnswer, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,

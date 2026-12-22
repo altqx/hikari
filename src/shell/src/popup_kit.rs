@@ -401,6 +401,40 @@ fn prompt_spec(
     }
 }
 
+/// The spec the next `window.prompt` shows instead of one made from its arguments.
+struct NextMessage(MessageBoxSpec);
+
+impl gpui::Global for NextMessage {}
+
+/// Shows `spec` over `window`; `answered` gets the pressed choice's id, or the reject choice's when
+/// the window closes first. Needs [`install_prompt_builder`].
+pub fn ask_message(
+    spec: MessageBoxSpec,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    answered: impl FnOnce(String, &mut gpui::App) + 'static,
+) {
+    let reject = spec
+        .choices
+        .iter()
+        .find(|choice| choice.role == MessageChoiceRole::Reject);
+    let reject = reject.map(|choice| choice.id.clone()).unwrap_or_default();
+    let ids: Vec<String> = spec.choices.iter().map(|c| c.id.clone()).collect();
+    let buttons: Vec<PromptButton> = spec
+        .choices
+        .iter()
+        .map(|choice| PromptButton::new(choice.label.clone()))
+        .collect();
+    let text = spec.text.clone();
+    cx.set_global(NextMessage(spec));
+    let pressed = window.prompt(PromptLevel::Info, &text, None, &buttons, cx);
+    cx.spawn(async move |cx| {
+        let id = pressed.await.ok().and_then(|index| ids.get(index).cloned());
+        cx.update(|cx| answered(id.unwrap_or(reject), cx));
+    })
+    .detach();
+}
+
 /// Routes every `window.prompt` through [`PromptBox`] instead of gpui's built-in light prompt.
 pub fn install_prompt_builder(cx: &mut gpui::App) {
     cx.set_prompt_builder(|level, message, detail, buttons, handle, window, cx| {
@@ -408,7 +442,11 @@ pub fn install_prompt_builder(cx: &mut gpui::App) {
             .try_global::<crate::seams_adapters::I18nHandle>()
             .map(|handle| handle.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        let spec = prompt_spec(level, message, detail, buttons);
+        let spec = if cx.has_global::<NextMessage>() {
+            cx.remove_global::<NextMessage>().0
+        } else {
+            prompt_spec(level, message, detail, buttons)
+        };
         let ids = spec.choices.iter().map(|c| c.id.clone()).collect();
         let message = cx.new(|cx| {
             let mut view = MessageBoxView::new(i18n, cx);

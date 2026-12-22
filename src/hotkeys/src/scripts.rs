@@ -34,6 +34,36 @@ pub struct RegisteredMacroCommand {
     pub id: String,
     pub title: String,
     pub script_name: String,
+    pub script_sha256: String,
+}
+
+/// Why a saved macro shortcut runs nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroProblem {
+    NotAMacro,
+    MissingScript,
+    SeveralScripts,
+    NoSuchMacro,
+    Changed,
+}
+
+impl MacroProblem {
+    pub const fn ftl_id(self) -> &'static str {
+        match self {
+            Self::NotAMacro => "automation-not-a-macro-shortcut",
+            Self::MissingScript => "automation-no-loaded-script-has-this",
+            Self::SeveralScripts => "automation-several-loaded-scripts-have-this-0670bcf4",
+            Self::NoSuchMacro => "automation-the-script-has-no-such",
+            Self::Changed => "automation-the-script-or-its-macro",
+        }
+    }
+}
+
+/// A macro whose saved shortcut runs nothing, with the macro a new shortcut would be saved for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusableMacro {
+    pub problem: MacroProblem,
+    pub current: Option<RegisteredMacroCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +99,7 @@ pub struct CommandsByKind {
 pub struct ScriptShortcutRegistry {
     plugins: BTreeMap<String, RegisteredPluginCommand>,
     macros: BTreeMap<String, RegisteredMacroCommand>,
+    unusable: BTreeMap<String, UnusableMacro>,
     saved: BTreeMap<String, SavedScriptBinding>,
     active: BTreeMap<String, (HotkeyWindow, String)>,
     taken_defaults: BTreeMap<String, String>,
@@ -92,6 +123,41 @@ impl ScriptShortcutRegistry {
 
     pub fn register_macro(&mut self, cmd: RegisteredMacroCommand) {
         self.macros.insert(cmd.id.clone(), cmd);
+    }
+
+    /// Replaces the loaded macros and the unusable saved ones; `false` when nothing changed.
+    pub fn set_macros(
+        &mut self,
+        macros: impl IntoIterator<Item = RegisteredMacroCommand>,
+        unusable: BTreeMap<String, UnusableMacro>,
+    ) -> bool {
+        let macros = macros.into_iter().map(|m| (m.id.clone(), m)).collect();
+        let changed = self.macros != macros || self.unusable != unusable;
+        self.macros = macros;
+        self.unusable = unusable;
+        changed
+    }
+
+    /// The loaded macro that a shortcut saved for `id` now would run.
+    pub fn macro_command(&self, id: &str) -> Option<&RegisteredMacroCommand> {
+        let held_back = || self.unusable.get(id)?.current.as_ref();
+        self.macros.get(id).or_else(held_back)
+    }
+
+    /// Why the saved shortcut of macro `id` runs nothing; `None` when it works or none is saved.
+    pub fn macro_problem(&self, id: &str) -> Option<MacroProblem> {
+        if is_plugin_command(id) || self.macros.contains_key(id) || !self.saved.contains_key(id) {
+            return None;
+        }
+        let known = self.unusable.get(id).map(|unusable| unusable.problem);
+        Some(known.unwrap_or(MacroProblem::MissingScript))
+    }
+
+    pub fn title_of(&self, id: &str) -> Option<&str> {
+        let title = self.macros.get(id).map(|m| &m.title);
+        title
+            .or_else(|| self.plugins.get(id).map(|p| &p.title))
+            .map(String::as_str)
     }
 
     pub fn unregister_macro(&mut self, id: &str) {
@@ -129,20 +195,17 @@ impl ScriptShortcutRegistry {
         );
     }
 
-    /// Explicitly clears `id`, storing an empty-shortcut tombstone so a plugin default stays cleared across reloads.
+    /// Clears `id`. A plugin command keeps an empty-shortcut tombstone, so its default stays cleared across reloads.
     pub fn clear_keys(&mut self, id: &str) {
-        let window = if is_plugin_command(id) {
-            HotkeyWindow::Global
-        } else {
-            self.saved
-                .get(id)
-                .map_or(HotkeyWindow::Global, |s| s.window)
-        };
+        if !is_plugin_command(id) {
+            self.saved.remove(id);
+            return;
+        }
         self.saved.insert(
             id.to_owned(),
             SavedScriptBinding {
                 id: id.to_owned(),
-                window,
+                window: HotkeyWindow::Global,
                 shortcut: String::new(),
             },
         );

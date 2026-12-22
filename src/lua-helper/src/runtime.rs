@@ -14,15 +14,16 @@ use crate::subs::{
 use crate::util_impl;
 use hikari_automation::compile_cache::{CompileCache, CompiledSource};
 use hikari_automation::registry::is_builtin_script;
+use hikari_automation::script_approval::{content_sha256, guard_allows, guard_allows_native};
 use hikari_helper_endpoint::{Handler, Request, Responder};
 use hikari_helper_framing::{MAX_PAYLOAD, Outcome};
 use hikari_helper_messages::{Reader, Writer};
 use hikari_lua_protocol::{
     Command, DialogRequest, HostService, HostServiceReply, HostServiceRequest, MacroCheck,
-    MacroCheckVerdict, MacroResult, ProgressEvent, ScriptFilter, ScriptInfo, ScriptMacro, Service,
-    decode_dialog_request, decode_dialog_result, decode_snapshot_lazy, encode_dialog_request,
-    encode_dialog_request_into, encode_info, encode_macro_checks, encode_macro_result_lazy,
-    initial_dialog_result,
+    MacroCheckVerdict, MacroResult, ProgressEvent, ScriptFilter, ScriptGuard, ScriptInfo,
+    ScriptMacro, Service, decode_dialog_request, decode_dialog_result, decode_guard,
+    decode_snapshot_lazy, encode_dialog_request, encode_dialog_request_into, encode_info,
+    encode_macro_checks, encode_macro_result_lazy, initial_dialog_result,
 };
 use hikari_luajit::mlua::{
     Error, Function, HookTriggers, LightUserData, Lua, MultiValue, RegistryKey, Result, Table,
@@ -248,6 +249,7 @@ pub(crate) struct ScriptState {
     include_path: Vec<String>,
     shipped_include: String,
     compile_cache: Option<CompileCache>,
+    guard: Option<ScriptGuard>,
     pub(crate) trace_level: i32,
     top_level: bool,
     checking: bool,
@@ -267,6 +269,7 @@ impl Default for ScriptState {
             include_path: Vec::new(),
             shipped_include: String::new(),
             compile_cache: None,
+            guard: None,
             trace_level: 3,
             top_level: false,
             checking: false,
@@ -711,9 +714,35 @@ pub(crate) fn wrap_plain(lua: &Lua, raw: Function) -> Result<Function> {
     wrapper.call(raw)
 }
 
-fn load_file(lua: &Lua, script: &Rc<RefCell<ScriptState>>, path: &Path) -> Result<Function> {
-    let bytes = std::fs::read(path)
-        .map_err(|_| Error::runtime(format!("cannot read {}", path.to_string_lossy())))?;
+/// Reads a file whose code is about to run, refusing content the guard doesn't let in.
+fn read_code(shared: &SharedState, path: &Path) -> Result<Vec<u8>> {
+    let name = path.to_string_lossy();
+    let bytes = std::fs::read(path).map_err(|_| Error::runtime(format!("cannot read {name}")))?;
+    let script = shared.script.borrow();
+    if script
+        .guard
+        .as_ref()
+        .is_none_or(|guard| guard_allows(guard, &name, &bytes))
+    {
+        return Ok(bytes);
+    }
+    let loading = || shared.subs.proxy.borrow().clone();
+    if let Some(proxy) = shared.current_sink_proxy().or_else(loading) {
+        let file = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut w = Writer::new();
+        w.i32(ProgressEvent::Refused as i32)
+            .str(file.to_string_lossy().as_bytes())
+            .str(content_sha256(&bytes).as_bytes());
+        proxy.progress(w.into_vec());
+    }
+    Err(Error::runtime(format!(
+        "{name} is new or has changed, and hasn't been allowed to run"
+    )))
+}
+
+fn load_file(lua: &Lua, shared: &SharedState, path: &Path) -> Result<Function> {
+    let script = &shared.script;
+    let bytes = read_code(shared, path)?;
     let raw = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
     let name = path.to_string_lossy().into_owned();
     if !name.ends_with("moon") {
@@ -2147,10 +2176,11 @@ fn install_loaders(lua: &Lua, shared: &SharedState) -> Result<()> {
     globals.set("loadfile", Value::Nil)?;
 
     {
-        let script = Rc::clone(&shared.script);
+        let shared = shared.clone();
         globals.set(
             "include",
             lua.create_function(move |lua, arg: Value| {
+                let script = &shared.script;
                 let filename = check_string_arg(&arg)?;
                 let mut filepath = PathBuf::new();
                 if filename.contains('/') || filename.contains('\\') {
@@ -2178,7 +2208,7 @@ fn install_loaders(lua: &Lua, shared: &SharedState) -> Result<()> {
                     )));
                 }
                 note_loaded(&mut script.borrow_mut(), &filepath);
-                let func = load_file(lua, &script, &filepath).map_err(|err| {
+                let func = load_file(lua, &shared, &filepath).map_err(|err| {
                     Error::runtime(format!("Error loading Lua include \"{filename}\":\n{err}"))
                 })?;
                 func.call::<MultiValue>(()).map_err(|err| {
@@ -2209,17 +2239,19 @@ fn install_loaders(lua: &Lua, shared: &SharedState) -> Result<()> {
     package.set("path", package_path)?;
 
     let loaders: Table = package.get("loaders")?;
-    let script = Rc::clone(&shared.script);
+    let loader_shared = shared.clone();
     loaders.raw_set(
         2i64,
         lua.create_function(move |lua, name_val: Value| {
+            let shared = &loader_shared;
+            let script = &shared.script;
             let name = check_string_arg(&name_val)?;
             let found = module_file(lua, &script.borrow(), &name)?;
             let Some(filepath) = found else {
                 return Ok(Value::Nil);
             };
             note_loaded(&mut script.borrow_mut(), &filepath);
-            let func = load_file(lua, &script, &filepath).map_err(|err| {
+            let func = load_file(lua, shared, &filepath).map_err(|err| {
                 Error::runtime(format!(
                     "Error loading Lua module \"{}\":\n{err}",
                     filepath.to_string_lossy()
@@ -2234,7 +2266,94 @@ fn install_loaders(lua: &Lua, shared: &SharedState) -> Result<()> {
         .eval()?;
     lua.set_named_registry_value("moonscript", to_lua)?;
     lua.set_named_registry_value("moonscript line tables", line_tables)?;
+    let guard = shared.script.borrow().guard.clone();
+    if let Some(guard) = guard {
+        guard_other_loaders(lua, shared, guard)?;
+    }
     Ok(())
+}
+
+fn check_native(guard: &ScriptGuard, name: &str) -> Result<()> {
+    if guard_allows_native(guard, name) {
+        return Ok(());
+    }
+    Err(Error::runtime(format!(
+        "{name} can't be loaded: native libraries run only from your own script folders"
+    )))
+}
+
+/// Puts the guard in front of what loads code without `include` or `require`'s own file loader.
+fn guard_other_loaders(lua: &Lua, shared: &SharedState, mut guard: ScriptGuard) -> Result<()> {
+    let package: Table = lua.globals().get("package")?;
+    let system_modules: String = package.get("cpath")?;
+    guard.free_folders.extend(
+        system_modules
+            .split(';')
+            .map(Path::new)
+            .filter(|entry| entry.is_absolute())
+            .filter_map(|entry| Some(entry.parent()?.to_string_lossy().into_owned())),
+    );
+    let guard = Rc::new(guard);
+    let for_library = Rc::clone(&guard);
+    let check_library = lua.create_function(move |_, name: Value| {
+        value_as_string(&name).map_or(Ok(()), |name| check_native(&for_library, &name))
+    })?;
+    let check_module = lua.create_function(move |lua, name: Value| {
+        let name = check_string_arg(&name)?;
+        let cpath: String = lua.globals().get::<Table>("package")?.get("cpath")?;
+        let root = name.split('.').next().unwrap_or(&name).to_owned();
+        for module in [name, root] {
+            let file = module.replace('.', std::path::MAIN_SEPARATOR_STR);
+            let found = cpath
+                .split(';')
+                .map(|entry| entry.replace('?', &file))
+                .find(|candidate| Path::new(candidate).is_file());
+            if let Some(found) = found {
+                check_native(&guard, &found)?;
+            }
+        }
+        Ok(())
+    })?;
+    let for_moon = shared.clone();
+    let read_moon = lua.create_function(move |_, path: String| {
+        read_code(&for_moon, Path::new(&path))
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    })?;
+    lua.load(
+        r#"
+local check_library, check_module, read_moon = ...
+local function checked(check, load)
+    return function(name, ...)
+        check(name)
+        return load(name, ...)
+    end
+end
+for i = 3, #package.loaders do
+    package.loaders[i] = checked(check_module, package.loaders[i])
+end
+package.loadlib = checked(check_library, package.loadlib)
+local ffi = require("ffi")
+ffi.load = checked(check_library, ffi.load)
+for _, name in ipairs { "moonscript", "moonscript.base" } do
+    local found, moon = pcall(require, name)
+    if found and type(moon) == "table" and moon.loadfile then
+        local loadstring = moon.loadstring
+        moon.loadfile = function(path, ...)
+            local read, text = pcall(read_moon, path)
+            if not read then
+                return nil, tostring(text)
+            end
+            return loadstring(text, "@" .. tostring(path), ...)
+        end
+        moon.dofile = function(...)
+            return assert(moon.loadfile(...))()
+        end
+    end
+end
+"#,
+    )
+    .set_name("=guard")
+    .call::<()>((check_library, check_module, read_moon))
 }
 
 fn strip_string_location(msg: &str) -> &str {
@@ -2473,7 +2592,7 @@ impl LuaWorker {
             return;
         }
         match cmd {
-            Some(Command::Load) => self.handle_load(&mut reader, &proxy),
+            Some(Command::Load) => self.handle_load(&mut reader, payload.len(), &proxy),
             Some(Command::Run) => self.handle_run(&mut reader, payload.len(), &proxy, RunMode::Run),
             Some(Command::RunValidated) => {
                 self.handle_run(&mut reader, payload.len(), &proxy, RunMode::RunValidated)
@@ -2502,14 +2621,23 @@ impl LuaWorker {
         }
     }
 
-    fn handle_load(&mut self, reader: &mut Reader<'_>, proxy: &HostProxy) {
+    fn handle_load(&mut self, reader: &mut Reader<'_>, payload_len: usize, proxy: &HostProxy) {
         let path = String::from_utf8_lossy(reader.str()).into_owned();
         let shared_include = String::from_utf8_lossy(reader.str()).into_owned();
         let trace_level = reader.i32();
         let compile_cache = String::from_utf8_lossy(reader.str()).into_owned();
-        if !reader.ok() || path.is_empty() {
-            proxy.finish(Outcome::InvalidInput, b"malformed Load".to_vec());
-            return;
+        let mut guard = match decode_guard(reader, payload_len) {
+            Some(guard) if !path.is_empty() => guard,
+            _ => {
+                proxy.finish(Outcome::InvalidInput, b"malformed Load".to_vec());
+                return;
+            }
+        };
+        if let Some(guard) = &mut guard
+            && let Some(native) = automation_native_dir()
+        {
+            let native = native.to_string_lossy().into_owned();
+            guard.free_folders.push(native);
         }
         if self.lua.is_some() {
             proxy.finish(
@@ -2544,6 +2672,7 @@ impl LuaWorker {
                 shipped_include,
                 compile_cache: (!compile_cache.is_empty())
                     .then(|| CompileCache::new(&compile_cache, &compiler_source)),
+                guard,
                 trace_level,
                 ..ScriptState::default()
             };
@@ -2590,7 +2719,7 @@ impl LuaWorker {
                 Err(err) => return fail(self, format_error(&lua, &err)),
             }
         } else {
-            match load_file(&lua, &self.shared.script, &path_buf) {
+            match load_file(&lua, &self.shared, &path_buf) {
                 Ok(func) => func,
                 Err(err) => return fail(self, format_error(&lua, &err)),
             }

@@ -644,6 +644,7 @@ fn script_shortcut_registry_handles_defaults_conflicts_tombstones_and_disabled_p
         id: "Script clean.lua-0".to_owned(),
         title: "Clean".to_owned(),
         script_name: "clean.lua".to_owned(),
+        script_sha256: String::new(),
     });
     reg.load_saved(&[
         SavedScriptBinding {

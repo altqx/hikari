@@ -28,6 +28,7 @@ pub mod manager;
 pub mod project_automation;
 pub mod registry;
 pub mod runs;
+pub mod script_approval;
 pub mod script_host;
 pub mod script_resolution;
 pub mod services;
@@ -112,6 +113,10 @@ pub use registry::{
 pub use runs::{
     AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunLineLevel,
     RunTimestamp,
+};
+pub use script_approval::{
+    AskedFile, LoadPermission, ScriptApprovals, content_sha256, guard_allows, guard_allows_native,
+    script_files_under,
 };
 pub use script_host::{
     DialogHandler, DialogReply, EventListener, LuaScriptHost, RunOutcome, ScriptHostEvent,

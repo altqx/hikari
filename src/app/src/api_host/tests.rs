@@ -310,6 +310,7 @@ fn no_caller_changes_a_setting_kept_for_the_user(cx: &mut TestAppContext) {
 
     for id in [
         "trust.folders",
+        "trust.scripts",
         "automation.scriptEditor",
         "automation.disabledAutoload",
         "ai.agents.custom",

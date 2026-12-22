@@ -363,6 +363,7 @@ pub const AUTOMATION_DIALOG_PRESETS: &str = "automation.dialogPresets";
 pub const NODE_EFFECTS_EXPORT_FORMAT: &str = "nodeEffects.exportFormat";
 pub const GRAMMAR_LANGUAGE: &str = "grammar.language";
 pub const TRUST_FOLDERS: &str = "trust.folders";
+pub const TRUST_SCRIPTS: &str = "trust.scripts";
 pub const AI_MCP_SERVER: &str = "ai.mcp.server";
 pub const AI_MCP_HTTP: &str = "ai.mcp.http";
 pub const AI_MCP_SKILLS: &str = "ai.mcp.skills";
@@ -784,6 +785,7 @@ pub const ALL_IDS: &[&str] = &[
     NODE_EFFECTS_EXPORT_FORMAT,
     GRAMMAR_LANGUAGE,
     TRUST_FOLDERS,
+    TRUST_SCRIPTS,
     AI_MCP_SERVER,
     AI_MCP_HTTP,
     AI_MCP_SKILLS,

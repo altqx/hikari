@@ -22,7 +22,8 @@ use hikari_lua_protocol::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsHandle,
-    SharedSessionHandle, WorkspaceHandle, document_project,
+    SharedSessionHandle, WorkspaceHandle, active_settings_window, commit_pending_edits,
+    document_project,
 };
 
 use crate::dialog_memory::{
@@ -34,6 +35,11 @@ use crate::script_dialog::{
     DialogShownOptions, ScriptDialogController, ScriptDialogHandle, ScriptDialogViewEvent,
     open_script_dialog,
 };
+
+mod listed;
+
+use listed::Listed;
+pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
 
 const CARD_TICK: Duration = Duration::from_millis(250);
 const MACRO_CHECK_BUDGET: Duration = Duration::from_millis(500);
@@ -104,33 +110,21 @@ impl AutomationRuntimeConfig {
     pub fn include_dirs(&self) -> String {
         self.folders().include.join("\n")
     }
-
-    pub fn autoload_scripts(&self) -> Vec<String> {
-        let listings: Vec<(String, Vec<String>)> = self
-            .folders()
-            .autoload
-            .into_iter()
-            .map(|folder| {
-                let mut names: Vec<String> = std::fs::read_dir(&folder)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .collect();
-                names.sort();
-                (folder, names)
-            })
-            .collect();
-        choose_autoload_scripts(&listings, cfg!(windows))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationRuntimeEvent {
     Changed,
-    RunFinished { ok: bool, message: String },
-    Notice { error: bool, message: String },
+    /// [`AutomationRuntime::question`] has a new question for the user.
+    Ask,
+    RunFinished {
+        ok: bool,
+        message: String,
+    },
+    Notice {
+        error: bool,
+        message: String,
+    },
 }
 
 struct ActiveRun {
@@ -154,13 +148,13 @@ enum Wake {
 /// Owns the loaded Lua scripts, runs macros against the active document and shows their dialogs.
 pub struct AutomationRuntime {
     config: AutomationRuntimeConfig,
+    recording: Option<(String, usize)>,
     manager: AutomationManager,
     scripts: Vec<ScriptStatus>,
-    document_scripts: Vec<String>,
+    listed: Listed,
     run: Option<ActiveRun>,
     last_macro: Option<(String, usize)>,
     repeat: AutomationRepeatController,
-    last_loaded: Option<String>,
     last_message: String,
     progress: AutomationProgressController,
     dialog: Option<ScriptDialogHandle>,
@@ -193,6 +187,7 @@ impl AutomationRuntime {
             let _ = dialog_tx.unbounded_send(Wake::Dialog(request, reply));
         })));
         manager.set_service_handler(services);
+        let listed = Listed::new(&config, &mut manager);
         if let Some(user) = &config.user_dir {
             manager.set_compile_cache(user.join("cache").join("lua").to_string_lossy());
         }
@@ -211,11 +206,11 @@ impl AutomationRuntime {
             config,
             manager,
             scripts: Vec::new(),
-            document_scripts: Vec::new(),
+            listed,
             run: None,
+            recording: None,
             last_macro: None,
             repeat: AutomationRepeatController::new(),
-            last_loaded: None,
             last_message: String::new(),
             progress: AutomationProgressController::new(),
             dialog: None,
@@ -230,7 +225,7 @@ impl AutomationRuntime {
     }
 
     pub fn is_document_script(&self, path: &str) -> bool {
-        self.document_scripts.iter().any(|p| p == path)
+        self.listed.document.scripts().iter().any(|p| p == path)
     }
 
     pub fn progress(&self) -> &AutomationProgressController {
@@ -295,60 +290,23 @@ impl AutomationRuntime {
             .any(|off| names_match(off, name))
     }
 
-    pub fn autoload_paths(&self) -> Vec<String> {
-        self.config.autoload_scripts()
-    }
-
-    pub fn autoload(&mut self, cx: &mut Context<Self>) {
-        self.manager.load(BUILTIN_KARAOKE_TEMPLATER);
-        for script in self.config.autoload_scripts() {
-            if self.autoload_enabled(&script, cx) {
-                self.manager.load(&script);
-            }
-        }
-        self.refresh(cx);
-    }
-
-    /// Loads the autoload folders again. For an API caller new and changed scripts stay out, since
-    /// the user hasn't let them run.
-    pub fn reload_autoload(&mut self, caller: CommandCaller, cx: &mut Context<Self>) {
-        if self.running() {
-            return;
-        }
-        let mut left_out = Vec::new();
-        if !self.manager.reload(BUILTIN_KARAOKE_TEMPLATER)
-            && self.manager.host(BUILTIN_KARAOKE_TEMPLATER).is_none()
-        {
-            self.manager.load(BUILTIN_KARAOKE_TEMPLATER);
-        }
-        for script in self.config.autoload_scripts() {
-            if !self.autoload_enabled(&script, cx) {
-                continue;
-            }
-            if caller == CommandCaller::Api && !self.may_run_for_api(&script) {
-                left_out.push(script_file_name(&script).to_owned());
-            } else if self.manager.host(&script).is_some() {
-                self.manager.reload(&script);
-            } else {
-                self.manager.load(&script);
-            }
-        }
-        if !left_out.is_empty() {
-            cx.emit(AutomationRuntimeEvent::Notice {
-                error: false,
-                message: tr_args(
-                    cx,
-                    "automation-new-or-changed-scripts-not-loaded",
-                    &[("arg1", left_out.join(", "))],
-                ),
-            });
-        }
-        self.refresh(cx);
-    }
-
     /// Whether a plugin or AI agent may run `path`: it is loaded, and its file hasn't changed since.
     pub fn may_run_for_api(&self, path: &str) -> bool {
         self.manager.unchanged_since_load(path)
+    }
+
+    pub(crate) fn registry(&mut self) -> &hikari_automation::AutomationRegistry {
+        self.manager.registry()
+    }
+
+    /// Asks the panel to record a shortcut in the row of this macro.
+    pub(crate) fn ask_recording(&mut self, path: &str, ordinal: usize, cx: &mut Context<Self>) {
+        self.recording = Some((path.to_owned(), ordinal));
+        cx.notify();
+    }
+
+    pub(crate) fn take_recording(&mut self) -> Option<(String, usize)> {
+        self.recording.take()
     }
 
     pub fn last_macro_script(&self) -> Option<String> {
@@ -359,42 +317,12 @@ impl AutomationRuntime {
         self.repeat.last_run().map(|run| run.script_path.clone())
     }
 
-    pub fn last_loaded_script(&self) -> Option<String> {
-        self.last_loaded.clone()
-    }
-
-    /// Loads a script picked by the user; it belongs to the open document rather than autoload.
-    pub fn load_script(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let path = path.to_string_lossy().into_owned();
-        if self.manager.host(&path).is_some() {
-            self.manager.reload(&path);
-        } else {
-            self.manager.load(&path);
-        }
-        if !self.config.autoload_scripts().contains(&path) && !self.is_document_script(&path) {
-            self.document_scripts.push(path.clone());
-        }
-        self.last_loaded = Some(path.clone());
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-            settings.update(cx, |s, cx| {
-                let _ = s.set(ids::AUTOMATION_LAST_SCRIPT, path.clone(), cx);
-            });
-        }
-        self.refresh(cx);
-    }
-
-    pub fn reload(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
-        let ok = self.manager.reload(path);
-        self.refresh(cx);
-        ok
-    }
-
     pub fn unload(&mut self, path: &str, cx: &mut Context<Self>) {
         if is_builtin_script(path) || self.running_macro().is_some_and(|(p, _)| p == path) {
             return;
         }
         self.manager.unload(path);
-        self.document_scripts.retain(|p| p != path);
+        self.listed.document.remove(path);
         self.refresh(cx);
     }
 
@@ -418,27 +346,12 @@ impl AutomationRuntime {
             });
         }
         if enabled && self.manager.host(path).is_none() {
+            self.note_caller(path, CommandCaller::current(cx));
             self.manager.load(path);
         } else if !enabled && self.manager.host(path).is_some() {
             self.manager.unload(path);
         }
         self.refresh(cx);
-    }
-
-    pub fn run_last_loaded(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(path) = self.last_loaded.clone() else {
-            cx.emit(AutomationRuntimeEvent::Notice {
-                error: false,
-                message: tr(cx, "automation-this-subtitle-file-does-not"),
-            });
-            return false;
-        };
-        let ready = self
-            .scripts
-            .iter()
-            .find(|s| s.path == path)
-            .is_some_and(|s| s.state == ScriptState::Ready && !s.info.macros.is_empty());
-        ready && self.run(&path, 0, cx)
     }
 
     pub fn rerun_last(&mut self, cx: &mut Context<Self>) -> bool {
@@ -511,6 +424,7 @@ impl AutomationRuntime {
         let Some(macro_name) = self.macro_name(path, ordinal) else {
             return false;
         };
+        self.note_caller(path, CommandCaller::current(cx));
         let Some(session) = cx
             .try_global::<SharedSessionHandle>()
             .and_then(|h| h.0.read(cx).active_session())
@@ -519,6 +433,7 @@ impl AutomationRuntime {
             cx.emit(AutomationRuntimeEvent::Changed);
             return false;
         };
+        commit_pending_edits(cx);
         let snapshot = session.update(cx, |entity, cx| {
             entity.update_session(cx, snapshot_for_macro)
         });
@@ -635,18 +550,7 @@ impl AutomationRuntime {
         if !has_document {
             return;
         }
-        if !self.running() {
-            let changed: Vec<String> = self
-                .scripts
-                .iter()
-                .map(|s| s.path.clone())
-                .filter(|p| self.manager.modified_since_load(p))
-                .collect();
-            for path in changed {
-                self.manager.reload(&path);
-            }
-            self.scripts = self.manager.scripts();
-        }
+        self.read_scripts_for_menu(cx);
         self.start_checks(cx);
     }
 
@@ -820,10 +724,14 @@ impl AutomationRuntime {
                 ScriptHostEvent::Progress(p) => self.progress.set_progress(p),
                 ScriptHostEvent::Task(t) => self.progress.set_task(&t),
                 ScriptHostEvent::DialogWithdrawn => self.close_dialog(cx),
+                ScriptHostEvent::FileRefused(file) => self.file_refused(&path, file),
+                ScriptHostEvent::Loaded => self.ended(&path, false, cx),
+                ScriptHostEvent::LoadFailed(_) => self.ended(&path, true, cx),
                 ScriptHostEvent::CheckFinished => self.take_checks(&path, cx),
                 ScriptHostEvent::Finished { outcome, message }
                     if self.run.as_ref().is_some_and(|r| r.path == path) =>
                 {
+                    self.ended(&path, outcome == RunOutcome::Failed, cx);
                     finished = Some((outcome, message));
                 }
                 _ => {}
@@ -832,6 +740,9 @@ impl AutomationRuntime {
         if let Some((outcome, message)) = finished {
             self.finish(outcome, message, cx);
         }
+        self.scripts = self.manager.scripts();
+        self.drop_builtin_clashes(cx);
+        self.continue_run_last(cx);
         self.refresh(cx);
     }
 
@@ -1087,6 +998,19 @@ fn tr(cx: &App, id: &str) -> String {
 
 /// Opens `path` in the editor named by `automation.scriptEditor`, or the system's default app.
 pub fn edit_script(path: &str, cx: &mut App) {
+    if !open_in_script_editor(path, cx) {
+        cx.open_with_system(Path::new(path));
+    }
+}
+
+/// Shows a file that isn't approved: the system's default app could run it.
+pub(crate) fn show_unapproved(path: &str, cx: &mut App) {
+    if !open_in_script_editor(path, cx) {
+        cx.reveal_path(Path::new(path));
+    }
+}
+
+fn open_in_script_editor(path: &str, cx: &App) -> bool {
     let editor = cx
         .try_global::<SettingsHandle>()
         .map(|s| {
@@ -1094,9 +1018,10 @@ pub fn edit_script(path: &str, cx: &mut App) {
                 .text(ids::AUTOMATION_SCRIPT_EDITOR, WindowId(0))
         })
         .unwrap_or_default();
-    if editor.trim().is_empty() {
-        cx.open_with_system(Path::new(path));
-    } else {
-        let _ = std::process::Command::new(editor.trim()).arg(path).spawn();
+    let editor = editor.trim();
+    if editor.is_empty() {
+        return false;
     }
+    let _ = std::process::Command::new(editor).arg(path).spawn();
+    true
 }
