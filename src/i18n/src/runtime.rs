@@ -428,6 +428,19 @@ impl I18n {
         })
     }
 
+    /// Translates `source` through whichever of `ids` reads exactly so in English; `source` when none does.
+    pub fn translate_source<'a>(&'a self, source: &'a str, ids: &[&'a str]) -> Cow<'a, str> {
+        ids.iter()
+            .find(|id| {
+                self.catalogs
+                    .en
+                    .get_message(id)
+                    .and_then(|message| message.value())
+                    .is_some_and(|pattern| format_simple(&self.catalogs.en, pattern) == source)
+            })
+            .map_or(Cow::Borrowed(source), |id| self.get(id))
+    }
+
     /// Formats a message with arguments into a caller-supplied reusable `out` buffer via
     /// [`FluentBundle::write_pattern`].
     ///

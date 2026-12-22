@@ -733,6 +733,7 @@ fn install_standard_globals(
             None => cx.new(|_| SettingsEntity::in_memory(defaults)),
         };
         cx.set_global(SettingsHandle(settings));
+        chrome::mark_getting_started_on_first_start(cx);
     }
     if !cx.has_global::<I18nHandle>() {
         let settings = cx.global::<SettingsHandle>().0.clone();
