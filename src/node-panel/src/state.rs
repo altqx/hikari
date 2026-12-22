@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5,15 +6,15 @@ use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
     Subscription, Task,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_i18n::I18n;
-use hikari_seams::VideoPreviewOverride;
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton,
-    ToastHandle, ToastLevel, WorkspaceHandle, lua_trust, lua_trust_given,
+    MediaSessionChanged, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction,
+    ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, lua_trust,
+    lua_trust_given, show_on_video,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -50,7 +51,6 @@ pub struct NodeEffects {
     commit_task: Option<Task<()>>,
     timed_edits: u64,
     poll_task: Option<Task<()>>,
-    preview_revision: u64,
     preview_pushed: bool,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
@@ -113,7 +113,6 @@ impl NodeEffects {
             commit_task: None,
             timed_edits: 0,
             poll_task: None,
-            preview_revision: 0,
             preview_pushed: false,
             attached: Attached::default(),
             _subscriptions: subscriptions,
@@ -473,40 +472,26 @@ impl NodeEffects {
     }
 
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        let session = self
+            .session
+            .clone()
+            .filter(|_| self.controller.video_preview());
+        let source = PreviewSource::NodeEffects(WindowId(0));
+        let Some(session) = session else {
+            if std::mem::take(&mut self.preview_pushed) {
+                hide_from_video(source, cx);
+            }
             return;
         };
-        let doc = self
-            .session
-            .as_ref()
-            .and_then(|s| self.controller.video_document(s.read(cx).document()));
-        match doc {
-            Some(doc) => {
-                let bytes = encode_ass(
-                    doc.parts(),
-                    SaveOptions {
-                        renderer: true,
-                        hide_original_on_video: false,
-                    },
-                );
-                self.preview_revision = self.preview_revision.wrapping_add(1);
-                self.preview_pushed = true;
-                let rev = self.preview_revision;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(
-                        VideoPreviewOverride::active(Arc::from(bytes), rev),
-                        mcx,
-                    );
-                });
-            }
-            None if self.preview_pushed => {
-                self.preview_pushed = false;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
-            }
-            None => {}
-        }
+        self.preview_pushed = true;
+        let effects = cx.weak_entity();
+        let change: VideoChange = Rc::new(move |document, cx| {
+            effects
+                .upgrade()
+                .and_then(|effects| effects.read(cx).controller.video_document(document))
+                .unwrap_or_else(|| document.clone())
+        });
+        show_on_video(source, &session, change, cx);
     }
 }
 
@@ -555,7 +540,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use gpui::TestAppContext;
-    use hikari_ass::load_ass;
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
