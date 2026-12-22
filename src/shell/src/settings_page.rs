@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AnyView, App, Entity, Global, Window};
@@ -32,9 +33,20 @@ pub enum SettingsTab {
 pub struct SettingsSectionMeta {
     pub id: Cow<'static, str>,
     pub title_ftl: Cow<'static, str>,
+    /// Shown as given in place of the translated `title_ftl`, e.g. a plugin's own name.
+    pub literal_title: Option<Cow<'static, str>>,
     pub keywords_ftl: Option<Cow<'static, str>>,
     pub project: bool,
     pub setting_ids: Vec<Cow<'static, str>>,
+}
+
+impl SettingsSectionMeta {
+    pub fn title(&self, i18n: &hikari_i18n::I18n) -> String {
+        match &self.literal_title {
+            Some(title) => title.as_ref().to_owned(),
+            None => i18n.get(self.title_ftl.as_ref()).into_owned(),
+        }
+    }
 }
 
 /// Descriptor for a page displayed in the Settings window sidebar and search index.
@@ -64,6 +76,18 @@ pub trait SettingsPageRegistration: Send + Sync + 'static {
 
     fn build(&self, state: Entity<SettingsPageState>, window: &mut Window, cx: &mut App)
     -> AnyView;
+
+    /// Whether the Project tab lists this page after its project pages, as qt-final does for
+    /// Plugins while a plugin has project-settable settings.
+    fn has_project_content(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// Sections that change while the app runs, such as one per installed plugin; `None` keeps
+    /// [`SettingsPageMeta::sections`] from [`Self::meta`].
+    fn live_sections(&self, _cx: &App) -> Option<Vec<SettingsSectionMeta>> {
+        None
+    }
 }
 
 struct RegisteredPage {
@@ -129,6 +153,36 @@ impl SettingsPageRegistry {
     }
 
     /// Returns all registered page descriptors ordered by `(order, insertion_order)`.
+    /// Pages whose [`SettingsPageRegistration::has_project_content`] is true, in [`Self::list`] order.
+    pub fn with_project_content(&self, cx: &App) -> Vec<SettingsPageId> {
+        self.list()
+            .into_iter()
+            .map(|meta| meta.id)
+            .filter(|id| {
+                self.entries
+                    .get(id)
+                    .is_some_and(|entry| entry.page.has_project_content(cx))
+            })
+            .collect()
+    }
+
+    /// [`Self::list`] with each page's [`SettingsPageRegistration::live_sections`] in place.
+    pub fn list_live(&self, cx: &App) -> Vec<SettingsPageMeta> {
+        self.list()
+            .into_iter()
+            .map(|mut meta| {
+                if let Some(sections) = self
+                    .entries
+                    .get(&meta.id)
+                    .and_then(|entry| entry.page.live_sections(cx))
+                {
+                    meta.sections = sections;
+                }
+                meta
+            })
+            .collect()
+    }
+
     pub fn list(&self) -> Vec<SettingsPageMeta> {
         let mut items: Vec<(u16, usize, SettingsPageMeta)> = self
             .entries
@@ -165,5 +219,34 @@ impl SettingsPageRegistry {
             .and_then(|reg| reg.entries.get(id))
             .map(|entry| Arc::clone(&entry.page))?;
         Some(page.build(state, window, cx))
+    }
+}
+
+/// What the Settings window's Project › Spelling page offers, supplied by the spelling UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpellingProjectChoices {
+    /// Installed dictionaries as `(symbol, display name)`.
+    pub dictionaries: Vec<(String, String)>,
+    /// Grammar rule groups as `(setting id, title)`, in Settings order.
+    pub grammar_groups: Vec<(&'static str, String)>,
+}
+
+/// Returns the current [`SpellingProjectChoices`].
+pub type SpellingProjectChoicesFn = dyn Fn(&App) -> SpellingProjectChoices;
+
+/// Installed by the spelling UI so the Settings UI can list dictionaries and rule groups.
+#[derive(Clone)]
+pub struct SpellingProjectChoicesSource(pub Rc<SpellingProjectChoicesFn>);
+
+impl Global for SpellingProjectChoicesSource {}
+
+/// The spelling UI's [`SpellingProjectChoices`], or none when it isn't installed.
+pub fn spelling_project_choices(cx: &App) -> SpellingProjectChoices {
+    match cx.try_global::<SpellingProjectChoicesSource>() {
+        Some(source) => {
+            let source = source.0.clone();
+            source(cx)
+        }
+        None => SpellingProjectChoices::default(),
     }
 }

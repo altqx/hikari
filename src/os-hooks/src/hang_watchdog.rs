@@ -53,6 +53,12 @@ pub fn trigger_crash_for_test(how: &str, record_path: &Path, version: &str) -> !
     }
 }
 
+/// Writes to a null pointer, leaving the crash to whatever handler the process has.
+pub fn fault_for_test() -> ! {
+    disable_core_dumps();
+    platform::trigger_segfault()
+}
+
 /// Configuration for [`HangWatchdog`].
 #[derive(Debug, Clone)]
 pub struct HangWatchdogConfig {

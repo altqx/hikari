@@ -62,6 +62,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-general"),
                     title_ftl: Cow::Borrowed("options-ai-features"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
@@ -75,6 +76,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-agents"),
                     title_ftl: Cow::Borrowed("options-external-agents"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
@@ -89,6 +91,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-mcp"),
                     title_ftl: Cow::Borrowed("options-mcp-servers"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
@@ -102,6 +105,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-project"),
                     title_ftl: Cow::Borrowed("options-project"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: true,
                     setting_ids: vec![

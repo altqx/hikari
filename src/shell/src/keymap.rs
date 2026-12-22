@@ -16,7 +16,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{AutomationHotkey, HotkeyOverride, SettingValue, WindowId, ids};
 
 use crate::adapters::{SettingsChanged, SettingsEntity};
-use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode};
+use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle};
 
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CommandsByKind, CustomShortcutKind,
@@ -1369,20 +1369,13 @@ impl HoveredPanelKeyRouter {
     }
 }
 
-/// Opens the global [`HotkeyCaptureHandle`] for a Shift+click shortcut gesture on a button or menu item.
-pub fn open_shortcut_gesture(
-    command_symbol: &str,
-    preferred_window: Option<HotkeyWindow>,
-    offer_windows: bool,
-    mode: HotkeyCaptureMode,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> bool {
+/// Opens the shortcut capture window for a Shift+click on a button or menu item, starting in the
+/// command's own window. Returns `false` when the symbol is unknown.
+pub fn open_shortcut_gesture(command_symbol: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(command_id) = hotkey_id_of(command_symbol) else {
         return false;
     };
-    let default_window = preferred_window.unwrap_or_else(|| hotkey_window_of(command_id));
-    open_hotkey_capture(command_id, default_window, offer_windows, mode, window, cx)
+    open_hotkey_capture(command_id, hotkey_window_of(command_id), true, window, cx)
 }
 
 /// Shift+click (primary) or Ctrl+click (`second`: the paired hotkey `id - 10`) on a panel button, as qt-final's
@@ -1402,22 +1395,14 @@ pub fn open_button_shortcut_gesture(
     if hotkey_name(id).is_none() {
         return false;
     }
-    open_hotkey_capture(
-        id,
-        hotkey_window,
-        false,
-        HotkeyCaptureMode::Compact,
-        Some(window),
-        cx,
-    )
+    open_hotkey_capture(id, hotkey_window, false, window, cx)
 }
 
 fn open_hotkey_capture(
     command_id: i32,
     default_window: HotkeyWindow,
     offer_windows: bool,
-    mode: HotkeyCaptureMode,
-    window: Option<&mut Window>,
+    window: &mut Window,
     cx: &mut App,
 ) -> bool {
     let Some(capture) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone()) else {
@@ -1431,7 +1416,6 @@ fn open_hotkey_capture(
             command_id,
             default_window,
             offer_windows,
-            mode,
             Box::new(move |accel, chosen_window, popup, cx| {
                 let conflict =
                     keymap
@@ -1461,7 +1445,6 @@ fn open_hotkey_capture(
                     });
                 }
             }),
-            None,
             window,
             cx,
         );

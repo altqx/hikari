@@ -13,7 +13,8 @@ const MIN_ROLE_POINTS: f32 = 8.0;
 /// How a [`TypeRole`] derives its pixel size from the program font, one variant per qt-final idiom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RoleScale {
-    /// `TypeRoles.sized(font, reference)`: program points × reference / 13, at least 8 pt.
+    /// `TypeRoles.sized(font, reference)`: program points × reference / 13, at least 8 pt, which Qt
+    /// rounds to whole points.
     Reference(f32),
     /// `Math.round(Qt.application.font.pixelSize * factor)`.
     PixelFactor(f32),
@@ -29,6 +30,8 @@ pub struct TypeRole {
 }
 
 impl TypeRole {
+    /// `DialogWindow.fontAt(14, Font.DemiBold)`: the text a dialog asks or states first.
+    pub const DIALOG_TITLE: Self = Self::new(14.0, FontWeight::SEMIBOLD);
     pub const BODY: Self = Self::new(13.0, FontWeight::NORMAL);
     pub const BODY_STRONG: Self = Self::new(13.0, FontWeight::SEMIBOLD);
     pub const SMALL: Self = Self::new(12.0, FontWeight::NORMAL);
@@ -141,7 +144,8 @@ impl UiFont {
         let body = f32::from(self.size);
         px(match role.scale {
             RoleScale::Reference(reference) => {
-                points_to_px((self.points * reference / BODY_REFERENCE).max(MIN_ROLE_POINTS))
+                let points = self.points * reference / BODY_REFERENCE;
+                points_to_px(points.max(MIN_ROLE_POINTS).round())
             }
             RoleScale::PixelFactor(factor) => (body * factor).round(),
             RoleScale::PixelsLess { by, min } => (body - by).max(min),
@@ -233,6 +237,7 @@ mod tests {
             (10.0, TypeRole::TINY, 11.0),
             (10.0, TypeRole::NOTE_BOLD, 11.0),
             (10.0, menu_less, 12.0),
+            (10.0, TypeRole::DIALOG_TITLE, 15.0),
             (14.0, TypeRole::SMALL, 17.0),
             (14.0, TypeRole::NOTE, 16.0),
             (14.0, menu_less, 18.0),
