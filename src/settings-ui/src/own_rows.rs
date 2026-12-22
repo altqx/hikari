@@ -17,15 +17,17 @@ use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, OpenFolderRequest,
 };
 use hikari_telemetry::WHAT_IS_SENT_URL;
+use hikari_theme::UiFont;
 use hikari_tools::style_manager::{StyleCatalogs, Tier};
 use serde_json::Value;
 
 use crate::control_specs::number_spec;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::SCRIPT_FIELDS;
-use crate::qt_page::{InputKind, RowControl, RowFrame, body_text_px, input_look, sized_input};
+use crate::qt_page::{
+    InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_look, sized_input,
+};
 
-const NOTE_LINE: f32 = 15.0;
 const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
 const FPS_WIDTH: f32 = 120.0;
@@ -803,7 +805,7 @@ impl SettingsPanelView {
             Some(control) => (control, None),
             None => (
                 div()
-                    .line_height(px(16.0))
+                    .line_height(UiFont::label_height(cx))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(rgba(c.text))
                     .child(frame.label)

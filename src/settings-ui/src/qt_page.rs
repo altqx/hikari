@@ -15,7 +15,7 @@ use hikari_settings::{
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
-    paint_chevron, rgba, tab_focused,
+    label_height, paint_chevron, rgba, spin_box_height, tab_focused,
 };
 use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
 
@@ -34,10 +34,9 @@ const TREE_GAP: f32 = 6.0;
 const TREE_PAGE_LABEL_X: f32 = TREE_PADDING + 2.0 * (TREE_MARK + TREE_GAP);
 const TREE_CHILD_INDENT: f32 = 12.0;
 const CONTENT_X: f32 = 24.0;
-const LABEL_LINE: f32 = 16.0;
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
-const NOTE_LINE: f32 = 15.0;
+pub(crate) const NOTE_LINE: f32 = 17.0;
 pub(crate) const TEXT_FIELD_WIDTH: f32 = 260.0;
 const NUMBER_WIDTH: f32 = 120.0;
 
@@ -559,7 +558,7 @@ impl SettingsPanelView {
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
-                    .line_height(px(LABEL_LINE))
+                    .line_height(px(label_height(window, cx)))
                     .text_color(rgba(c.text))
                     .child(title),
             )
@@ -646,6 +645,7 @@ impl SettingsPanelView {
                     .child(
                         field_frame(look, &c)
                             .w(px(NUMBER_WIDTH))
+                            .h(px(spin_box_height(window, cx)))
                             .pr(px(12.0))
                             .child(sized_input(&input, font_px).text_center())
                             .child(stepper),
