@@ -16,9 +16,9 @@ use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, 
 use hikari_ai::model_picker::{ModelPickerRow, ModelPickerRowKind};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{BODY_TEXT, ControlColours, focus_outline, tab_focused};
-use hikari_shell::qt_controls::{
-    icon as qt_icon, primary_button, qt_darker, tinted_icon, tool_button,
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ButtonKind, ControlColours, ToolButton, ToolFill, focus_outline,
+    tab_focused, theme_icon,
 };
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
@@ -875,17 +875,11 @@ impl Render for AgentPanelView {
             .gap(px(4.0))
             .px(px(4.0))
             .children(ready.then(|| {
-                tool_button(
-                    "agentThreadsButton",
-                    "history",
-                    self.threads_list_open,
-                    true,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.toggle_threads_list(window, cx);
-                }))
+                ToolButton::new("agentThreadsButton", "history", tr_cx(cx, "agent-threads"))
+                    .checked(self.threads_list_open)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_threads_list(window, cx);
+                    }))
             }))
             .child(
                 div()
@@ -914,30 +908,28 @@ impl Render for AgentPanelView {
                         .relative()
                         .child(track_bounds(&self.anchors, |a| &a.thread_menu))
                         .child(
-                            tool_button(
+                            ToolButton::new(
                                 "agentThreadMenuButton",
                                 "panel-menu",
-                                false,
-                                has_thread,
-                                window,
-                                cx,
+                                tr_cx(cx, "workspace-more-options"),
                             )
-                            .when(has_thread, |b| {
-                                b.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            .disabled(!has_thread)
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
                                     this.open_thread_menu(window, cx);
-                                }))
-                            }),
+                                },
+                            )),
                         ),
                 )
             })
             .children(ready.then(|| {
-                tool_button("agentNewThread", "add", false, true, window, cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
+                ToolButton::new("agentNewThread", "add", tr_cx(cx, "agent-new-thread")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.controller.new_thread();
                         this.threads_list_open = false;
                         this.focus_composer(window, cx);
-                    },
-                ))
+                    }),
+                )
             }));
 
         let body = if !ready {
@@ -1034,7 +1026,6 @@ impl Render for AgentPanelView {
         let has_text = ready && !self.composer.read(cx).value().trim().is_empty();
         let stops = running && !has_text;
         let send_enabled = running || has_text;
-        let send_filled = !stops && send_enabled;
         let composer_ink = if ready {
             roles.text()
         } else {
@@ -1052,48 +1043,22 @@ impl Render for AgentPanelView {
                 colour_to_rgba(roles.on_accent()),
             )
             .text_color(colour_to_rgba(composer_ink));
-        let (send_ink, send_accent) = if send_filled {
-            (roles.on_accent(), roles.on_accent())
-        } else if send_enabled {
-            (roles.text(), roles.accent())
+        let send = if stops {
+            ToolButton::new("agentStop", "media-stop", tr_cx(cx, "agent-stop"))
+                .fill(ToolFill::Raised)
         } else {
-            (roles.disabled(), roles.disabled())
+            ToolButton::new("agentSend", "ai-send", tr_cx(cx, "agent-send")).fill(ToolFill::Accent)
         };
-        let send_down = colour_to_rgba(qt_darker(roles.accent(), 1.15));
-        let send = div()
-            .id(if stops { "agentStop" } else { "agentSend" })
-            .flex_none()
-            .size(px(ThemeMetrics::CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .when(send_filled, |d| {
-                d.bg(colour_to_rgba(roles.accent()))
-                    .active(move |s| s.bg(send_down))
-            })
-            .when(stops, |d| {
-                d.bg(colour_to_rgba(roles.raised()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.control()))
-            })
-            .when(send_enabled, |d| d.cursor_pointer())
-            .child(tinted_icon(
-                if stops { "media-stop" } else { "ai-send" },
-                16.0,
-                send_ink,
-                send_accent,
-                window,
-                cx,
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+        let send = send.disabled(!send_enabled).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
                 if stops {
                     this.controller.stop();
                     cx.notify();
                 } else {
                     this.send_composer(window, cx);
                 }
-            }));
+            },
+        ));
 
         let mode_ink = if !ready {
             colour_to_rgba(roles.disabled())
@@ -1108,14 +1073,11 @@ impl Render for AgentPanelView {
             .items_center()
             .gap(px(4.0))
             .child(
-                tool_button("agentAttach", "attach", false, can_attach, window, cx).when(
-                    can_attach,
-                    |d| {
-                        d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.open_attach_menu(false, window, cx);
-                        }))
-                    },
-                ),
+                ToolButton::new("agentAttach", "attach", tr_cx(cx, "agent-attach-a-file"))
+                    .disabled(!can_attach)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_attach_menu(false, window, cx);
+                    })),
             )
             .child(
                 chooser_button(
@@ -1219,19 +1181,15 @@ fn clear(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
 
 fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl IntoElement {
     let roles = active_theme(cx).roles;
-    let turn_on = primary_button(
-        "agentTurnOnAi",
-        tr_cx(cx, "agent-turn-on-ai-9c04d45d"),
-        true,
-        cx,
-    )
-    .on_click(|_, _window, cx| {
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
-            });
-        }
-    });
+    let turn_on = Button::new("agentTurnOnAi", tr_cx(cx, "agent-turn-on-ai-9c04d45d"))
+        .kind(ButtonKind::Highlighted)
+        .on_click(|_, _window, cx| {
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                settings.update(cx, |settings, cx| {
+                    let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+                });
+            }
+        });
     div()
         .id("agentPanelOff")
         .size_full()
@@ -1255,7 +1213,7 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(qt_icon("ai-assistant", 14.0, true, window, cx))
+                        .child(theme_icon("ai-assistant", 14.0, true, window, cx))
                         .child(
                             div()
                                 .flex_1()

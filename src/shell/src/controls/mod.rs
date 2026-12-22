@@ -19,7 +19,8 @@ mod toggle;
 mod tooltip;
 
 pub use button::{
-    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
+    theme_icon, tinted_icon,
 };
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,

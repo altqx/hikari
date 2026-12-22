@@ -6,7 +6,7 @@ use gpui::{
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
 use hikari_i18n::FluentArgs;
-use hikari_shell::qt_controls::primary_button;
+use hikari_shell::controls::Button;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
     LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WorkspaceEntity,
@@ -350,17 +350,15 @@ impl Render for HistoryPanelView {
         let document_name = self.document_name(cx).map(SharedString::from);
         let count = SharedString::from(self.count_label(cx));
         let can_go = !self.steps.is_empty() && !self.on_current_step();
-        let go = primary_button(
+        let go = Button::new(
             "hikari-history-go",
             SharedString::from(self.go_to_step_label(cx)),
-            can_go,
-            cx,
         )
-        .when(can_go, |button| {
-            button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.go_to_selected_step(cx);
-            }))
-        });
+        .primary()
+        .disabled(!can_go)
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.go_to_selected_step(cx);
+        }));
 
         div()
             .id("hikari-history-panel")
