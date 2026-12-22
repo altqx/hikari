@@ -15,7 +15,7 @@ const CMD_TAP_PRESS: &str = "audio.tap_press";
 const CMD_ONSET_SNAP: &str = "audio.onset_snap";
 const CMD_TAP_SPEED: &str = "audio.tap_speed";
 const CMD_TAP_CALIBRATE: &str = "audio.tap_calibrate";
-const TAP_SPEEDS: [i32; 5] = [25, 33, 50, 75, 100];
+pub(super) const SPEEDS: [i32; 5] = [25, 33, 50, 75, 100];
 
 impl AudioPanelView {
     pub(crate) fn render_tap_button(
@@ -74,7 +74,7 @@ impl AudioPanelView {
         let hold = self.audio_settings.tap_hold;
         let speed = self.audio_settings.speed_percent;
         let percent = |value: i32| self.tr1("audio-text-e8b83648", &value.to_string(), cx);
-        let speeds = TAP_SPEEDS
+        let speeds = SPEEDS
             .into_iter()
             .map(|value| {
                 MenuItem::from(
@@ -166,7 +166,7 @@ impl AudioPanelView {
         });
     }
 
-    fn set_speed_percent(&mut self, percent: i64, cx: &mut Context<Self>) {
+    pub(super) fn set_speed_percent(&mut self, percent: i64, cx: &mut Context<Self>) {
         let percent = percent.clamp(25, 100);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             settings.update(cx, |settings, cx| {

@@ -83,6 +83,8 @@ pub use fullscreen_window::{
 
 /// Stable dock registration name for the core Video panel.
 pub const PANEL_VIDEO: &str = "video";
+/// gpui reports three lines for one notch of a mouse wheel.
+const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 
 const MIN_ZOOM: f64 = 0.125;
 const MAX_ZOOM: f64 = 10.0;
@@ -2550,7 +2552,10 @@ impl VideoPanelView {
     ) {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let (nx, ny) = match ev.delta {
-            ScrollDelta::Lines(delta) => (f64::from(delta.x), f64::from(delta.y)),
+            ScrollDelta::Lines(delta) => (
+                f64::from(delta.x) / WHEEL_LINES_PER_NOTCH,
+                f64::from(delta.y) / WHEEL_LINES_PER_NOTCH,
+            ),
             ScrollDelta::Pixels(delta) => (f64::from(delta.x) / 40.0, f64::from(delta.y) / 40.0),
         };
         if self.is_zoom_mode(cx) {

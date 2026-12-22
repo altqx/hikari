@@ -61,7 +61,12 @@ pub fn icon(
         .map(IntoElement::into_any_element)
 }
 
-fn state_overlay(id: &'static str, group: SharedString, down: bool, ink: &Ink) -> Stateful<Div> {
+pub fn state_overlay(
+    id: &'static str,
+    group: SharedString,
+    down: bool,
+    ink: &Ink,
+) -> Stateful<Div> {
     let (hover, pressed) = (ink.hover, ink.pressed);
     let mut layer = div()
         .id((ElementId::from(id), "overlay"))
@@ -235,7 +240,7 @@ pub fn gap() -> Div {
     div().flex_shrink_0().w(px(GROUP_GAP))
 }
 
-pub fn commit_mark(glyph: &'static str, ink: &Ink) -> Div {
+pub fn commit_mark(glyph: impl Into<SharedString>, ink: &Ink) -> Div {
     div()
         .min_w(px(9.0))
         .h(px(9.0))
@@ -248,5 +253,5 @@ pub fn commit_mark(glyph: &'static str, ink: &Ink) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(glyph)
+        .child(glyph.into())
 }

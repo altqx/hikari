@@ -303,7 +303,7 @@ impl AudioPanelView {
         }
     }
 
-    fn has_audio(&self) -> bool {
+    pub(super) fn has_audio(&self) -> bool {
         self.shared.audio.lock().ok().is_some_and(|g| g.is_some())
     }
 

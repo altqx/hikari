@@ -341,6 +341,7 @@ fn list_devices_in_background(cx: &mut App) {
             if changed {
                 let _ =
                     CommandRegistry::dispatch_global(AUDIO_OUTPUTS_CHANGED, &Value::Null, None, cx);
+                hikari_audio_panel::output_devices_changed(cx);
             }
         });
     })

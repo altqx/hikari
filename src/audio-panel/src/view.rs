@@ -7,8 +7,8 @@ use std::time::Instant;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Stateful, Subscription,
-    WeakEntity, Window, canvas, div, prelude::*, px,
+    Pixels, Render, RenderImage, ScrollEvent, SharedString, Stateful, Subscription, WeakEntity,
+    Window, canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks, AudioKaraokeMouse,
@@ -41,9 +41,12 @@ use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
 };
 
+mod level_menus;
 mod tap;
 mod tap_calibration;
 mod tap_menu;
+
+pub use level_menus::output_devices_changed;
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
@@ -161,6 +164,8 @@ enum AudioMenu {
     Commit,
     Karaoke,
     Tap,
+    Zoom,
+    Output,
 }
 
 const CMD_AUTO_COMMIT: &str = "audio.auto_commit";
@@ -308,6 +313,11 @@ pub struct AudioPanelView {
     commit_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     karaoke_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     tap_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    zoom_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    output_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    menu_window: Option<gpui::AnyWindowHandle>,
+    speaker_wheel_rest: f32,
+    zoom_wheel_rest: f32,
     hover_x: Option<f32>,
     pointer_over: bool,
     canvas_bounds: Option<Bounds<Pixels>>,
@@ -415,6 +425,11 @@ impl AudioPanelView {
             commit_face_bounds: Rc::default(),
             karaoke_face_bounds: Rc::default(),
             tap_face_bounds: Rc::default(),
+            zoom_face_bounds: Rc::default(),
+            output_face_bounds: Rc::default(),
+            menu_window: None,
+            speaker_wheel_rest: 0.0,
+            zoom_wheel_rest: 0.0,
             hover_x: None,
             pointer_over: false,
             canvas_bounds: None,
@@ -539,7 +554,7 @@ impl AudioPanelView {
             || prev.link != self.audio_settings.link
             || (self.audio_settings.link && prev.vertical_zoom != self.audio_settings.vertical_zoom)
         {
-            self.playback_volume = self.audio_settings.playback_volume();
+            self.push_volume(cx);
         }
         if initial || prev.tap_hold != self.audio_settings.tap_hold {
             self.karaoke_tap.set_mode(self.audio_settings.tap_mode());
@@ -1510,31 +1525,6 @@ impl AudioPanelView {
         );
     }
 
-    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let delta = match event.delta {
-            ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
-            ScrollDelta::Lines(l) => (l.x * 24.0, l.y * 24.0),
-        };
-        let zoom_scroll = event.modifiers.control ^ self.audio_settings.wheel_default_to_zoom;
-        if zoom_scroll {
-            let step = if delta.1 > 0.0 { 5 } else { -5 };
-            let next = (self.view.samples_percent() + step).clamp(1, 100);
-            self.view
-                .set_samples_percent(next, true, 0.5, SCROLLBAR_THICKNESS);
-        } else {
-            let dx = if delta.0.abs() > 0.01 {
-                delta.0
-            } else {
-                delta.1
-            };
-            let shift_cols = (-dx / 4.0).round() as i64;
-            let next_pos = (self.view.position() + shift_cols).max(0);
-            self.view
-                .update_position(next_pos, false, SCROLLBAR_THICKNESS);
-        }
-        cx.notify();
-    }
-
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -1940,7 +1930,7 @@ impl Render for AudioPanelView {
             .flex_col()
             .bg(panel_bg)
             .text_color(theme.roles.get(ThemeRole::Text).to_gpui_rgba())
-            .on_scroll(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.on_wheel(event, cx)))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_hover(cx.listener(Self::on_panel_hover))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -2211,11 +2201,15 @@ impl AudioPanelView {
             AudioMenu::Commit => Rc::clone(&self.commit_face_bounds),
             AudioMenu::Karaoke => Rc::clone(&self.karaoke_face_bounds),
             AudioMenu::Tap => Rc::clone(&self.tap_face_bounds),
+            AudioMenu::Zoom => Rc::clone(&self.zoom_face_bounds),
+            AudioMenu::Output => Rc::clone(&self.output_face_bounds),
         }
     }
 
-    fn build_menu_items(&self, menu: AudioMenu, cx: &App) -> Vec<MenuItem> {
+    fn build_menu_items(&self, menu: AudioMenu, cx: &mut Context<Self>) -> Vec<MenuItem> {
         match menu {
+            AudioMenu::Zoom => self.zoom_menu_rows(cx),
+            AudioMenu::Output => self.output_menu_rows(true, cx),
             AudioMenu::PlayAround => {
                 let chosen = self.play_around_choice().0;
                 let mut items = Vec::with_capacity(PLAY_AROUNDS.len() + 1);
@@ -2347,6 +2341,9 @@ impl AudioPanelView {
                         });
                         true
                     }
+                    AudioMenu::Zoom | AudioMenu::Output => entity
+                        .update(cx, |this, cx| this.run_level_menu_row(symbol, args, cx))
+                        .unwrap_or(false),
                     AudioMenu::Tap => entity
                         .update(cx, |this, cx| {
                             this.run_tap_menu_row(symbol, args, window, cx)
@@ -2359,6 +2356,7 @@ impl AudioPanelView {
         }
         if show_context_menu(window, cx, spec) {
             self.open_menu = Some(menu);
+            self.menu_window = Some(window.window_handle());
             cx.notify();
         }
     }
@@ -2374,9 +2372,7 @@ impl AudioPanelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let open = self.open_menu == Some(menu)
-            && context_menu_for(window.window_handle().window_id(), cx)
-                .is_some_and(|h| h.read(cx).is_open());
+        let open = self.menu_is_open(menu, window, cx);
         let chevron = buttons::chevron(chevron_id, tip, open, true, ink).on_click(cx.listener(
             move |this, ev: &ClickEvent, window, cx| {
                 this.open_split_menu(menu, ev.position(), window, cx);
@@ -2755,22 +2751,6 @@ impl AudioPanelView {
                 })),
             );
 
-        let percent = self.view.samples_percent().clamp(1, 100);
-        let magnification = (50.0 / f64::from(percent)).powi(3);
-        let mag_text = if magnification >= 10.0 {
-            format!("{}×", magnification.round())
-        } else {
-            format!("{magnification:.1}×")
-        };
-        let volume_role = if self.playback_volume > 0.66 {
-            "volume"
-        } else if self.playback_volume > 0.2 {
-            "volume-low"
-        } else {
-            "volume-quiet"
-        };
-        let hover = ink.hover;
-        let output_tip = self.tr("audio-volume-and-output-device", cx);
         let customise_tip = self.tr("audio-more-options", cx);
         let tail = div()
             .on_children_prepainted(self.min_body_reporter(cx))
@@ -2778,36 +2758,8 @@ impl AudioPanelView {
             .flex_row()
             .items_center()
             .gap(px(buttons::ROW_SPACING))
-            .child(
-                div()
-                    .id("audio-zoom")
-                    .h(px(buttons::BUTTON_SIZE))
-                    .px(px(4.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .rounded(px(4.0))
-                    .hover(move |s| s.bg(hover))
-                    .children(buttons::icon("zoom", ink.text, ink.accent, window, cx))
-                    .child(SharedString::from(mag_text))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _w, cx| {
-                            cx.stop_propagation();
-                            this.set_zoom_percent(50, cx);
-                        }),
-                    ),
-            )
-            .child(buttons::button(
-                "audio-output",
-                volume_role,
-                output_tip.clone(),
-                output_tip,
-                false,
-                ink,
-                window,
-                cx,
-            ))
+            .child(self.render_zoom_button(ink, window, cx))
+            .child(self.render_output_button(ink, window, cx))
             .child(buttons::button(
                 "audio-customise",
                 "settings",

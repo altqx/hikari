@@ -14,5 +14,6 @@ pub use spectrum_tiles::{
 };
 pub use view::{
     AudioMinBodySink, AudioOutputControl, AudioPanelPlayer, AudioPanelShared, AudioPanelView,
-    active_audio_panel, resolve_audio_action, resolve_audio_action_with_policy,
+    active_audio_panel, output_devices_changed, resolve_audio_action,
+    resolve_audio_action_with_policy,
 };
