@@ -8,6 +8,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use hikari_i18n::FluentArgs;
 use hikari_settings::{
     CATALOGUE_PAGES, CatalogueSearchResult, SettingValue, WindowId, catalogue_description,
     catalogue_label, catalogue_section_title, find_setting, ids,
@@ -54,9 +55,15 @@ pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("update", "script-properties-editing"),
 ];
 
-fn field_text(input: &Entity<InputState>, enabled: bool, font_px: Pixels, cx: &App) -> Input {
+fn field_text(
+    input: &Entity<InputState>,
+    name: SharedString,
+    enabled: bool,
+    font_px: Pixels,
+    cx: &App,
+) -> Input {
     let ink = ControlColours::active(cx).disabled;
-    sized_input(input, font_px, cx)
+    sized_input(input, name, font_px, cx)
         .disabled(!enabled)
         .dims_disabled(false)
         .when(!enabled, |el| el.text_color(rgba(ink)))
@@ -167,6 +174,12 @@ impl SettingsPanelView {
         self.i18n.read(cx).get(id).into_owned().into()
     }
 
+    pub(crate) fn tr_with(&self, id: &str, arg: &str, cx: &App) -> SharedString {
+        let mut args = FluentArgs::new();
+        args.set("arg1", arg.to_owned());
+        self.i18n.read(cx).format(id, &args).into()
+    }
+
     /// Follows the window's Project: the scope tabs show only while one is open.
     pub(crate) fn sync_project_scope(&mut self, cx: &mut Context<Self>) {
         let project = window_project(WINDOW, cx);
@@ -180,7 +193,7 @@ impl SettingsPanelView {
     /// "Project: <name>", the Project scope tab's label.
     pub(crate) fn project_scope_label(&self, cx: &App) -> Option<String> {
         let name = window_project(WINDOW, cx)?.name;
-        let mut args = hikari_i18n::FluentArgs::new();
+        let mut args = FluentArgs::new();
         args.set("arg1", name);
         Some(self.i18n.read(cx).format("project-project-a2805ad3", &args))
     }
@@ -676,10 +689,11 @@ impl SettingsPanelView {
                 let label_el = div()
                     .line_height(px(label_height(window, cx)))
                     .text_color(rgba(c.text))
-                    .child(label)
+                    .child(label.clone())
                     .into_any_element();
                 let control_el = self.render_project_control(
                     &id,
+                    label,
                     value.as_ref(),
                     values,
                     control,
@@ -738,6 +752,7 @@ impl SettingsPanelView {
     fn render_project_control(
         &mut self,
         id: &str,
+        name: SharedString,
         value: Option<&SettingValue>,
         values: &ProjectValues,
         control: Control,
@@ -753,7 +768,7 @@ impl SettingsPanelView {
                 let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
                 input_frame(&input, !enabled, window, cx)
                     .flex_1()
-                    .child(field_text(&input, enabled, font_px, cx))
+                    .child(field_text(&input, name, enabled, font_px, cx))
                     .into_any_element()
             }
             Control::Script => {
@@ -765,6 +780,7 @@ impl SettingsPanelView {
                 let write = self.tr("options-write-84819f46", cx);
                 let panel = cx.entity().downgrade();
                 let check = CheckBox::new(format!("project-{on_id}"), write)
+                    .aria_label(self.tr_with("options-write-414bbe13", &name, cx))
                     .checked(on)
                     .disabled(!enabled)
                     .on_toggle(move |checked, _, cx| {
@@ -796,7 +812,7 @@ impl SettingsPanelView {
                     .child(
                         input_frame(&input, !enabled, window, cx)
                             .flex_1()
-                            .child(field_text(&input, enabled, font_px, cx)),
+                            .child(field_text(&input, name, enabled, font_px, cx)),
                     )
                     .into_any_element()
             }
@@ -845,7 +861,7 @@ impl SettingsPanelView {
                 let choices: Vec<SettingValue> = (0..items.len())
                     .map(|i| SettingValue::Int(i as i64))
                     .collect();
-                self.project_combo(id, items, current, choices, CHOICE_WIDTH, enabled, cx)
+                self.project_combo(id, name, items, current, choices, CHOICE_WIDTH, enabled, cx)
             }
             Control::Pick(choices, width) => {
                 let current_text = text_of(value);
@@ -860,7 +876,7 @@ impl SettingsPanelView {
                     .into_iter()
                     .map(|(v, _)| SettingValue::Text(v))
                     .collect();
-                self.project_combo(id, items, current, values, width, enabled, cx)
+                self.project_combo(id, name, items, current, values, width, enabled, cx)
             }
             Control::Named(choices) => {
                 let current_text = text_of(value);
@@ -871,7 +887,7 @@ impl SettingsPanelView {
                     .into_iter()
                     .map(|(v, _)| SettingValue::Text(v))
                     .collect();
-                self.project_combo(id, items, current, values, CHOICE_WIDTH, enabled, cx)
+                self.project_combo(id, name, items, current, values, CHOICE_WIDTH, enabled, cx)
             }
         }
     }
@@ -880,6 +896,7 @@ impl SettingsPanelView {
     fn project_combo(
         &mut self,
         id: &str,
+        name: SharedString,
         items: Vec<SharedString>,
         current: Option<usize>,
         values: Vec<SettingValue>,
@@ -893,6 +910,7 @@ impl SettingsPanelView {
             .w(px(width))
             .child(
                 ComboBox::new(format!("project-{id}"), items, current)
+                    .aria_label(name)
                     .disabled(!enabled)
                     .on_select(move |index, _window, cx| {
                         let value = values[index].clone();

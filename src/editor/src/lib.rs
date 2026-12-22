@@ -6,6 +6,7 @@ mod context_menu;
 pub mod fields;
 pub mod panel;
 pub mod remove_tags_options;
+mod tag_button_settings;
 pub mod tag_buttons;
 pub mod tag_popup;
 pub mod text_menu;

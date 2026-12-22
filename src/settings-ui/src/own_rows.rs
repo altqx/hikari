@@ -37,6 +37,14 @@ const CAN_SEND_REPORTS: bool = match option_env!("HIKARI_POSTHOG_KEY") {
     Some(key) => !key.is_empty(),
     None => false,
 };
+const CYCLED_TAGS: [(&str, &str); 6] = [
+    ("\\blur", ids::EDITING_CYCLE_VALUES_BLUR),
+    ("\\bord", ids::EDITING_CYCLE_VALUES_BORD),
+    ("\\shad", ids::EDITING_CYCLE_VALUES_SHAD),
+    ("\\alpha", ids::EDITING_CYCLE_VALUES_ALPHA),
+    ("\\an", ids::EDITING_CYCLE_VALUES_AN),
+    ("\\fsp", ids::EDITING_CYCLE_VALUES_FSP),
+];
 const OPEN_USER_FOLDER: &str = "app.open_user_folder";
 
 static PACKAGE: LazyLock<PackageInfo> = LazyLock::new(detect_current_package_kind);
@@ -428,6 +436,32 @@ impl SettingsPanelView {
         self.rows_with(rows, after_usage.as_deref(), vec![link], window, cx)
     }
 
+    pub(crate) fn cycle_values_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let font_px = body_text_px(cx);
+        let muted = ControlColours::active(cx).muted;
+        let about = div()
+            .text_color(rgba(muted))
+            .child(self.tr("options-each-cycle-command-steps-the", cx))
+            .into_any_element();
+        let mut rows = vec![about];
+        for (tag, id) in CYCLED_TAGS {
+            let values = self.settings.read(cx).text(id, WindowId::YOURS);
+            let described = self.tr_with("options-values-for-in-order", tag, cx);
+            let input = self.input_for(id, InputKind::Text, &values, window, cx);
+            let field = input_frame(&input, false, window, cx)
+                .flex_1()
+                .child(sized_input(&input, described, font_px, cx).font_family("monospace"))
+                .into_any_element();
+            let frame = RowFrame::plain(id, tag.into());
+            rows.push(self.render_frame(frame, vec![field], window, cx));
+        }
+        column(rows)
+    }
+
     fn zooms_like_aegisub(&self, cx: &App) -> bool {
         self.settings
             .read(cx)
@@ -693,12 +727,14 @@ impl SettingsPanelView {
                 settings.boolean(&switch_id, WindowId::YOURS),
             )
         };
+        let label = self.tr(name, cx);
         let panel = cx.entity().downgrade();
         let toggled = switch_id.clone();
         let write = CheckBox::new(
             format!("setting-{switch_id}"),
             self.tr("options-write-84819f46", cx),
         )
+        .aria_label(self.tr_with("options-write-414bbe13", &label, cx))
         .checked(written)
         .on_toggle(move |on, _, cx| {
             let _ = panel.update(cx, |this, cx| {
@@ -709,8 +745,8 @@ impl SettingsPanelView {
         let field = input_frame(&input, false, window, cx)
             .flex_1()
             .min_w_0()
-            .child(sized_input(&input, body_text_px(cx), cx));
-        let mut frame = RowFrame::plain(text_id.clone(), self.tr(name, cx));
+            .child(sized_input(&input, label.clone(), body_text_px(cx), cx));
+        let mut frame = RowFrame::plain(text_id.clone(), label);
         frame.settings = vec![text_id, switch_id];
         self.render_frame(
             frame,

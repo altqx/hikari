@@ -106,6 +106,7 @@ impl SettingsPanelView {
             .w(px(TEXT_FIELD_WIDTH))
             .child(
                 ComboBox::new("setting-audio.outputDevice", labels, current)
+                    .aria_label(self.setting_name(ids::AUDIO_OUTPUT_DEVICE, cx))
                     .disabled(!listed)
                     .on_select(move |index, _, cx| {
                         let _ = panel.update(cx, |this, cx| this.choose_output_device(index, cx));
