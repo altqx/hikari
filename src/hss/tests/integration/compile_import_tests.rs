@@ -217,7 +217,7 @@ fn compile_basic_fixture_is_byte_stable_and_matches_golden_layout() {
     )));
     assert!(ass_text.contains("[Aegisub Project Garbage]\n"));
     assert!(ass_text.contains("Video File: ep04.mkv\n"));
-    assert!(ass_text.contains("Automation Scripts: scripts/clean.lua\n"));
+    assert!(ass_text.contains("Automation Scripts: ~scripts/clean.lua\n"));
     assert!(ass_text.contains(
         "Dialogue: 0,0:01:02.35,0:01:04.80,Default,Hana; Sato,0,0,0,,Where are you going?\n"
     ));
@@ -608,7 +608,7 @@ Keyframes File: ../raws/ep01.kf
 Timecodes File: ../raws/ep01.tc
 Video AR Mode: 4
 Video AR Value: 1.777778
-Automation Scripts: scripts/a.lua|scripts/b.lua
+Automation Scripts: ~scripts/a.lua|scripts/b.lua|$kara.lua
 Export Filters: Clean Tags|Fix Styles
 Video Zoom Percent: 0.750000
 Scroll Position: 120
@@ -669,7 +669,10 @@ alpha=beta
     assert_eq!(h.cps, Some((20, 25)));
     assert_eq!(h.video.as_deref(), Some("../raws/ep01.mkv"));
     assert_eq!(h.video_aspect, Some(1.777778));
-    assert_eq!(h.automation, vec!["scripts/a.lua", "scripts/b.lua"]);
+    assert_eq!(
+        h.automation,
+        vec!["scripts/a.lua", "scripts/b.lua", "$kara.lua"]
+    );
     assert_eq!(h.export_steps, vec!["Clean Tags", "Fix Styles"]);
 
     let hss_bytes = encode_hss(&imported.document);

@@ -75,6 +75,9 @@ video: ../raws/ep.mkv
 automation: a.lua
 font-file: fonts/a.ttf ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 include: ../shared/signs.hss 0:10.000
+audio: dummy-audio:silence?sr=44100
+automation: $kara.lua
+honya: .
 
 [style Default]
 font: 72 Gandhi Sans
@@ -87,7 +90,7 @@ style: Default
 @cccccccc 0:03.000 0:04.000
 style: Default
 comment
-> Ask --> about this
+> Ask ---> about this
 
 [graph gggggggg] Sparkles
 body:
@@ -113,7 +116,9 @@ fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
     for wanted in [
         "Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000\n",
         "Video File: ../raws/ep.mkv\n",
-        "Automation Scripts: ../ep/a.lua\n",
+        "Audio File: dummy-audio:silence?sr=44100\n",
+        "Automation Scripts: ~../ep/a.lua|$kara.lua\n",
+        "Honya Project: ../ep\n",
         "Dialogue: 0,0:00:11.00,0:00:12.00,Sign,,0,0,0,,{=1}\u{200F}Shared\n",
         "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=2}Hello\n",
         "Data: 1,note,eshared\nData: 2,note,eepisode\n",
@@ -122,6 +127,12 @@ fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
         assert!(text.contains(wanted), "{wanted:?} isn't in {text}");
     }
     assert_eq!(compiled.not_run, [HssId::parse("gggggggg").unwrap()]);
+
+    let dummy = "?dummy:23.976:40000:1920:1080:47:163:254:";
+    let episode = EPISODE.replace("../raws/ep.mkv", dummy);
+    fs::write(project.0.join("ep/ep.hss"), episode).unwrap();
+    let text = project.text("ep/ep.hss", "out/ep.ass", ASS);
+    assert!(text.contains(&format!("Video File: {dummy}\n")), "{text}");
 }
 
 #[test]
@@ -134,7 +145,7 @@ fn other_formats_carry_comments_direction_and_vertical_text() {
     );
     let vtt = export(ExportFormat::WebVtt);
     assert!(
-        vtt.contains("\nNOTE\nAsk -> about this\n\n00:00:11.000 --> 00:00:12.000 vertical:rl\n")
+        vtt.contains("\nNOTE\nAsk --- > about this\n\n00:00:11.000 --> 00:00:12.000 vertical:rl\n")
     );
     let ttml = export(ExportFormat::Ttml);
     assert!(ttml.contains("xml:lang=\"he\""));
@@ -163,7 +174,7 @@ fn failures_name_the_file_and_the_line() {
     let root = PathBuf::from("ep.hss");
 
     let (file, line, kind) = failure("a bad time", EPISODE.replace("0:01.000 0:02", "soon 0:02"));
-    assert_eq!((file, line), (root.clone(), 13));
+    assert_eq!((file, line), (root.clone(), 16));
     assert!(matches!(kind, ProblemKind::Source(_)));
 
     let (file, line, kind) = failure("a missing include", EPISODE.replace("signs.hss", "no.hss"));

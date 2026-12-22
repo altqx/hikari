@@ -816,7 +816,7 @@ fn push_vtt_note(out: &mut Vec<u8>, note: &Flat<'_>) {
     let rows: Vec<String> = note
         .rows
         .iter()
-        .map(|row| String::from_utf8_lossy(&plain_row(row)).replace("-->", "->"))
+        .map(|row| String::from_utf8_lossy(&plain_row(row)).replace("-->", "-- >"))
         .filter(|row| !row.trim().is_empty())
         .collect();
     if !rows.is_empty() {

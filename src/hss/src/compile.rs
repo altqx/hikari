@@ -6,6 +6,7 @@ use crate::model::{
     KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplaterKind, TextDirection,
 };
+use crate::script_paths::script_paths_value;
 use crate::srv3::srv3_property;
 use crate::time::format_hss_number;
 use crate::writer::encode_hss;
@@ -545,7 +546,7 @@ pub fn compile_to_ass(
         &styles,
         ass_block,
         &templates,
-        options.include_sources_for_aegisub,
+        options,
         &input_hash,
         &output_hash,
     );
@@ -1435,7 +1436,7 @@ fn build_script_info_records(
     styles: &[StyleBlock],
     ass_block: Option<&AssBlock>,
     templates: &[&TemplateBlock],
-    include_sources: bool,
+    options: &CompileOptions<'_>,
     input_hash: &str,
     output_hash: &str,
 ) -> Vec<Record<Line>> {
@@ -1504,9 +1505,13 @@ fn build_script_info_records(
         push_prop(&mut records, "Hikari Max Lines", v.to_string());
     }
     if let Some(v) = &h.honya {
-        push_prop(&mut records, "Honya Project", v.clone());
+        push_prop(
+            &mut records,
+            "Honya Project",
+            path_from(options.source_folder, v),
+        );
     }
-    if include_sources
+    if options.include_sources_for_aegisub
         && templates
             .iter()
             .any(|t| t.templater == TemplaterKind::Karaok)
@@ -1559,15 +1564,8 @@ fn build_garbage_records(h: &HssHeader, source_folder: &str) -> Vec<Record<Line>
         push_prop(&mut records, "Video AR Value", format_hss_number(aspect));
     }
     if !h.automation.is_empty() {
-        push_prop(
-            &mut records,
-            "Automation Scripts",
-            h.automation
-                .iter()
-                .map(from_output)
-                .collect::<Vec<_>>()
-                .join("|"),
-        );
+        let value = script_paths_value(&h.automation, source_folder);
+        push_prop(&mut records, "Automation Scripts", value);
     }
     if !h.export_steps.is_empty() {
         push_prop(&mut records, "Export Filters", h.export_steps.join("|"));

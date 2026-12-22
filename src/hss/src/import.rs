@@ -7,6 +7,7 @@ use crate::model::{
     KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
 };
+use crate::script_paths::script_paths_of;
 use crate::srv3::srv3_field;
 use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
@@ -293,9 +294,7 @@ pub fn import_ass(
                         } else if k.eq_ignore_ascii_case("Timecodes File") {
                             header.timecodes = Some(normalize_rel_slashes(&v));
                         } else if k.eq_ignore_ascii_case("Automation Scripts") {
-                            for item in v.split('|').map(str::trim).filter(|s| !s.is_empty()) {
-                                header.automation.push(normalize_rel_slashes(item));
-                            }
+                            header.automation.extend(script_paths_of(&v));
                         } else if k.eq_ignore_ascii_case("Export Filters") {
                             for item in v.split('|').map(str::trim).filter(|s| !s.is_empty()) {
                                 header.export_steps.push(item.to_owned());

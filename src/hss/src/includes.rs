@@ -349,7 +349,7 @@ fn shift_time(t: DocumentTime, offset: DocumentTime) -> DocumentTime {
     )
 }
 
-fn is_absolute_path(path: &str) -> bool {
+pub(crate) fn is_absolute_path(path: &str) -> bool {
     path.starts_with('/')
         || path.starts_with('\\')
         || (path.len() >= 2
@@ -357,13 +357,18 @@ fn is_absolute_path(path: &str) -> bool {
             && path.as_bytes()[1] == b':')
 }
 
-/// `path`, relative to `folder`, as a path relative to what `folder` is relative to.
+/// `path`, relative to `folder`, as a path relative to what `folder` is relative to. A dummy video or audio isn't a path.
 pub(crate) fn path_from(folder: &str, path: &str) -> String {
-    if folder.is_empty() || is_absolute_path(path) {
-        path.to_owned()
+    let is_dummy = path.starts_with('?') || path.starts_with("dummy-audio:");
+    if folder.is_empty() || is_dummy || is_absolute_path(path) {
+        return path.to_owned();
+    }
+    let root = &folder[..folder.len() - folder.trim_start_matches('/').len()];
+    let path = resolve_relative(&format!("{folder}/"), path);
+    if root.is_empty() && path.is_empty() {
+        ".".to_owned()
     } else {
-        let root = &folder[..folder.len() - folder.trim_start_matches('/').len()];
-        format!("{root}{}", resolve_relative(&format!("{folder}/"), path))
+        format!("{root}{path}")
     }
 }
 

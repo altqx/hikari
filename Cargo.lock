@@ -4258,6 +4258,7 @@ name = "hikari-hss-session"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-automation",
  "hikari-document",
  "hikari-grid-core",
  "hikari-hss",
