@@ -653,7 +653,7 @@ pub struct NodeEffectsController {
     i18n: Option<I18n>,
 
     seen_serial: Option<SessionSerial>,
-    seen_revision: u64,
+    seen_revision: Option<u64>,
     graphs: Vec<DocumentGraph>,
     current: Option<LineId>,
     graph: Option<NodeGraph>,
@@ -741,7 +741,7 @@ impl NodeEffectsController {
             settings: None,
             i18n: None,
             seen_serial: None,
-            seen_revision: 0,
+            seen_revision: None,
             graphs: Vec::new(),
             current: None,
             graph: None,
@@ -892,7 +892,7 @@ impl NodeEffectsController {
         if self.pending && self.pending_overwritten(session) {
             self.drop_pending();
         }
-        if session.revision() == self.seen_revision
+        if self.seen_revision == Some(session.revision())
             && (!self.graphs.is_empty() == self.current.is_some())
         {
             if self.follow_active_line(session) && self.shown {
@@ -900,7 +900,7 @@ impl NodeEffectsController {
             }
             return;
         }
-        self.seen_revision = session.revision();
+        self.seen_revision = Some(session.revision());
         self.reload(session);
     }
 
@@ -910,7 +910,7 @@ impl NodeEffectsController {
         self.preview_pending = false;
         self.compare.reset();
         self.seen_serial = serial;
-        self.seen_revision = 0;
+        self.seen_revision = None;
         self.current = None;
         self.graph = None;
         self.path.clear();
@@ -1623,7 +1623,7 @@ impl NodeEffectsController {
         );
         let ok = session.run(cmd).is_ok();
         if ok {
-            self.seen_revision = 0;
+            self.seen_revision = None;
             self.refresh(session);
         }
         ok
@@ -2084,7 +2084,7 @@ impl NodeEffectsController {
         let asks = self.pending_asks;
         self.drop_pending();
         if overwritten {
-            self.seen_revision = 0;
+            self.seen_revision = None;
             self.refresh(session);
             return;
         }
@@ -2100,7 +2100,7 @@ impl NodeEffectsController {
             let text = self.graph_line_text(session.document());
             self.choices.entry(cur).or_default().graph_text = text;
         }
-        self.seen_revision = 0;
+        self.seen_revision = None;
         self.refresh(session);
     }
 
@@ -2131,7 +2131,7 @@ impl NodeEffectsController {
         if trusted {
             self.trust_lua_of(session);
         }
-        self.seen_revision = 0;
+        self.seen_revision = None;
         self.refresh(session);
         true
     }
@@ -4456,7 +4456,7 @@ impl NodeEffectsController {
             }
         }
         if edited {
-            self.seen_revision = 0;
+            self.seen_revision = None;
             self.refresh(session);
         } else if self.shown {
             self.run_preview_sync(session);
@@ -4698,6 +4698,16 @@ mod tests {
         c.trust_document(&mut doc);
         assert!(runs_lua(&mut c));
         (c, doc)
+    }
+
+    #[test]
+    fn a_file_just_opened_shows_its_graphs() {
+        let (_, doc) = trusted_document();
+        let opened = DocumentSession::new(doc.document().clone(), false);
+        let mut c = NodeEffectsController::new();
+        c.refresh(&opened);
+        assert_eq!(c.name(), "mine");
+        assert!(c.has_lua() && !c.trusted());
     }
 
     #[test]
