@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod ipc;
 pub mod session;
 pub mod widget;
+pub mod widget_json;
 
 pub use hikari_plugin_host_sys::{load_or_compile_at, load_or_compile_component, wit};
 
@@ -114,6 +115,12 @@ pub trait HostCallbacks: Send {
         false
     }
 
+    fn edit_lock(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn edit_unlock(&mut self) {}
+
     fn timer_schedule(&mut self, _id: u64, _ms: u32, _repeating: bool) -> Result<(), String> {
         Ok(())
     }
@@ -139,7 +146,10 @@ pub enum InvocationKind {
 
 impl InvocationKind {
     fn may_begin_job(self) -> bool {
-        matches!(self, Self::Command | Self::PanelEvent | Self::Timer)
+        matches!(
+            self,
+            Self::Command | Self::PanelEvent | Self::Timer | Self::Format
+        )
     }
 }
 
@@ -268,12 +278,15 @@ impl wit::hikari::plugin::edit_lock::Host for PluginState {
         if self.edit_locked {
             return Err("edit lock already held".into());
         }
+        self.callbacks.edit_lock()?;
         self.edit_locked = true;
         Ok(())
     }
 
     fn unlock(&mut self) {
-        self.edit_locked = false;
+        if std::mem::take(&mut self.edit_locked) {
+            self.callbacks.edit_unlock();
+        }
     }
 }
 
@@ -298,7 +311,7 @@ impl wit::hikari::plugin::net::Host for PluginState {
 impl wit::hikari::plugin::jobs::Host for PluginState {
     fn begin(&mut self, title: String, cancellable: bool) -> Result<u64, String> {
         if !self.invocation.may_begin_job() {
-            return Err("jobs may only start from a command, panel click, or timer".into());
+            return Err("jobs may only start from a command, a click in a panel or dialog, a format or a timer".into());
         }
         self.next_job_id += 1;
         let id = self.next_job_id;
@@ -522,7 +535,7 @@ impl PluginInstance {
     }
 
     pub fn on_event(&mut self, name: &str, payload_json: &str) -> Result<(), HostError> {
-        let kind = if name == "panel.event" || name == "panel.click" {
+        let kind = if matches!(name, "panel.event" | "panel.click" | "dialog.event") {
             InvocationKind::PanelEvent
         } else {
             InvocationKind::OtherEvent
@@ -592,7 +605,7 @@ fn finish_store_call<T>(
         Ok(Err(err)) => Err(HostError::Plugin(err)),
         Err(err) => Err(classify_wasmtime_error(store, err, false)),
     };
-    store.data_mut().edit_locked = false;
+    wit::hikari::plugin::edit_lock::Host::unlock(store.data_mut());
     res
 }
 
@@ -719,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn jobs_only_start_from_command_panel_click_or_timer() {
+    fn jobs_only_start_from_work_the_user_can_see() {
         let mut cmd = make_state(PluginPermissions::default(), InvocationKind::Command);
         assert!(jobs::Host::begin(&mut cmd, "Work".into(), true).is_ok());
 
@@ -730,7 +743,6 @@ mod tests {
             InvocationKind::Init,
             InvocationKind::OtherEvent,
             InvocationKind::Provider,
-            InvocationKind::Format,
         ] {
             let mut st = make_state(PluginPermissions::default(), kind);
             assert!(jobs::Host::begin(&mut st, "Nope".into(), false).is_err());

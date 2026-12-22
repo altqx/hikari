@@ -17,11 +17,9 @@ use hikari_plugin_protocol::manifest::{
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::panel_tree_problem;
 use hikari_plugin_runtime::popups::PopupController;
-use hikari_plugin_runtime::supervisor::{
-    HostLaunchConfig, HostProcessFactory, NoHostProcessFactory, PluginRegistryBridge,
-    PluginRunState, PluginSupervisor, SupervisorHandle,
-};
-use hikari_seams::{EditorCompletionProvider, NodePluginProvider};
+use hikari_plugin_runtime::process::HostLaunchConfig;
+use hikari_plugin_runtime::registry_bridge::PluginRegistryBridge;
+use hikari_seams::{EditorCompletionProvider, NodePluginProvider, SandboxLauncher};
 use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
 use serde_json::{Map, Value};
@@ -121,7 +119,6 @@ pub struct ManagedPluginSnapshot {
     pub icon_role: String,
     pub tier: TrustTier,
     pub enabled: bool,
-    pub run_state: PluginRunState,
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
@@ -198,7 +195,7 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
 
 pub struct PluginRuntimeState {
     pub user_dir: Option<PathBuf>,
-    pub supervisor: SupervisorHandle,
+    pub launches: BTreeMap<String, HostLaunchConfig>,
     pub shortcuts: ScriptShortcutRegistry,
     pub built_in_hotkeys: HotkeyMap,
     pub plugins: BTreeMap<String, ManagedPluginSnapshot>,
@@ -216,13 +213,10 @@ pub struct PluginRuntimeState {
 }
 
 impl PluginRuntimeState {
-    fn new(user_dir: Option<PathBuf>, factory: Option<Arc<dyn HostProcessFactory>>) -> Self {
-        let supervisor = SupervisorHandle::new(PluginSupervisor::new(
-            factory.unwrap_or_else(|| Arc::new(NoHostProcessFactory)),
-        ));
+    fn new(user_dir: Option<PathBuf>) -> Self {
         Self {
             user_dir,
-            supervisor,
+            launches: BTreeMap::new(),
             shortcuts: ScriptShortcutRegistry::new(),
             built_in_hotkeys: HotkeyMap::new(),
             plugins: BTreeMap::new(),
@@ -310,14 +304,13 @@ impl PluginRuntimeState {
                 &snapshot.manifest,
                 &package_root,
             );
-            if let Some(cfg) = launch {
-                self.supervisor
-                    .lock()
-                    .register(snapshot.manifest.clone(), cfg);
-            }
         } else {
             self.unregister_plugin_contributions(bridge, &plugin_id);
         }
+        match launch {
+            Some(launch) => self.launches.insert(plugin_id.clone(), launch),
+            None => self.launches.remove(&plugin_id),
+        };
         self.plugins.insert(plugin_id, snapshot);
         self.shortcuts.resolve(&self.built_in_hotkeys);
     }
@@ -370,14 +363,32 @@ impl PluginRuntimeState {
         plugin_id: &str,
     ) {
         bridge.remove_manifest(plugin_id);
-        self.supervisor.lock().stop(plugin_id);
         let prefix = format!("plugin.{plugin_id}.");
         self.shortcuts.unregister_plugin_commands(&prefix);
+        self.forget_running(plugin_id);
+        self.widget_panels.retain(|_, p| p.plugin_id != plugin_id);
+        self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
+    }
+
+    /// How to start each plugin that is on and has code.
+    pub fn wanted_processes(&self) -> BTreeMap<String, HostLaunchConfig> {
+        self.launches
+            .iter()
+            .filter(|(id, _)| self.plugins.get(*id).is_some_and(|p| p.enabled))
+            .map(|(id, launch)| (id.clone(), launch.clone()))
+            .collect()
+    }
+
+    /// Drops what a plugin showed while it ran.
+    pub fn forget_running(&mut self, plugin_id: &str) {
         self.popups.close_of(plugin_id);
         self.status_items.retain(|(pid, _), _| pid != plugin_id);
         self.jobs.retain(|j| j.plugin_id != plugin_id);
-        self.widget_panels.retain(|_, p| p.plugin_id != plugin_id);
-        self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
+        for panel in self.widget_panels.values_mut() {
+            if panel.plugin_id == plugin_id {
+                panel.tree = None;
+            }
+        }
     }
 
     pub fn render_widget_panel(&mut self, dock_id: &str, tree: Value) -> Result<(), String> {
@@ -520,7 +531,6 @@ impl PluginRuntimeState {
             icon_role,
             tier: manifest.tier,
             enabled: installed.enabled,
-            run_state: PluginRunState::Stopped,
             is_dev: installed.source == Source::Dev,
             official: installed.source == Source::Marketplace,
             revoked_reason: installed.revoked.as_ref().map(|r| r.reason.clone()),
@@ -539,12 +549,13 @@ impl PluginRuntimeState {
     }
 }
 
-/// Process-wide GPUI global hosting the L0 `PluginSupervisor`, `PluginRegistryBridge`, and `ScriptShortcutRegistry`.
+/// Process-wide GPUI global hosting the plugin state, `PluginRegistryBridge` and `ScriptShortcutRegistry`.
 ///
 /// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider`, `EditorCompletionProvider`,
 /// and `PluginApiBridge` (into `hikari-webview-panel`) with zero L3↔L3 coupling.
 #[derive(Clone)]
 pub struct PluginRuntimeGlobal {
+    sandbox: Option<Arc<dyn SandboxLauncher>>,
     state: Arc<Mutex<PluginRuntimeState>>,
     bridge: Arc<PluginRegistryBridge>,
     first_frame_ready: Arc<AtomicBool>,
@@ -553,19 +564,26 @@ pub struct PluginRuntimeGlobal {
 impl Global for PluginRuntimeGlobal {}
 
 impl PluginRuntimeGlobal {
+    /// A runtime that starts no plugin, because no sandbox was given.
     pub fn new(user_dir: Option<PathBuf>) -> Self {
-        Self::with_factory(user_dir, None)
+        Self::with_sandbox(user_dir, None)
     }
 
-    pub fn with_factory(
+    pub fn with_sandbox(
         user_dir: Option<PathBuf>,
-        factory: Option<Arc<dyn HostProcessFactory>>,
+        sandbox: Option<Arc<dyn SandboxLauncher>>,
     ) -> Self {
         Self {
-            state: Arc::new(Mutex::new(PluginRuntimeState::new(user_dir, factory))),
+            sandbox,
+            state: Arc::new(Mutex::new(PluginRuntimeState::new(user_dir))),
             bridge: Arc::new(PluginRegistryBridge::new()),
             first_frame_ready: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// What confines the plugin hosts; without it none starts.
+    pub fn sandbox(&self) -> Option<Arc<dyn SandboxLauncher>> {
+        self.sandbox.clone()
     }
 
     /// Returns the shared L0 bridge implementing `NodePluginProvider`, `EditorCompletionProvider`,
@@ -587,23 +605,10 @@ impl PluginRuntimeGlobal {
     /// Never called under `--quit-after-first-frame`, preserving zero plugin-host spawns at startup.
     pub fn mark_first_frame_ready(&self) {
         self.first_frame_ready.store(true, Ordering::SeqCst);
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.supervisor.lock().mark_first_frame_rendered();
     }
 
     pub fn is_first_frame_ready(&self) -> bool {
         self.first_frame_ready.load(Ordering::SeqCst)
-    }
-
-    pub fn shutdown(&self) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let ids: Vec<String> = guard.plugins.keys().cloned().collect();
-        for id in ids {
-            guard.supervisor.lock().stop(&id);
-            guard.popups.close_of(&id);
-        }
-        guard.jobs.clear();
-        guard.status_items.clear();
     }
 
     pub fn with_state<R>(&self, f: impl FnOnce(&PluginRuntimeState) -> R) -> R {

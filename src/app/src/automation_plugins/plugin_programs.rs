@@ -34,11 +34,10 @@ use hikari_plugin_runtime::programs::{
     PluginProgramContext, PluginPrograms, ProgramError, ProgramEvent,
 };
 use hikari_plugin_runtime::secrets::PluginSecrets;
-use hikari_plugin_runtime::supervisor::HostError;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginRuntimeGlobal, answer_service, emit_plugin_event, fire_plugin_timers,
-    plugin_secrets, report_failed_start, report_program_refusal, report_sandbox_refusal,
+    PluginApiFallback, PluginRuntimeGlobal, emit_plugin_event, plugin_secrets,
+    report_program_refusal, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -435,7 +434,6 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
             cx,
         );
     }
-    fire_plugin_timers(cx);
     if global.shared.problems_dirty.swap(false, Ordering::SeqCst) || docs_changed {
         paint_problems(global, tracked, cx);
         list_problems(global, tracked, cx);
@@ -443,9 +441,6 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
 }
 
 fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
-    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
-        return;
-    };
     let ready: Vec<String> = {
         let Ok(downloads) = global.downloads.try_lock() else {
             return;
@@ -461,16 +456,8 @@ fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
             .map(|(id, _)| id.clone())
             .collect()
     };
-    let supervisor = rt.with_state(|st| st.supervisor.clone());
     for id in ready {
-        let started = supervisor.try_with(|sup| {
-            sup.ensure_started(&id, &mut |plugin, call| answer_service(cx, plugin, call))
-        });
-        match started {
-            Err(HostError::SandboxUnavailable(why)) => report_sandbox_refusal(&id, &why, cx),
-            Err(HostError::SpawnFailed(why)) => report_failed_start(&id, &why, cx),
-            _ => {}
-        }
+        start_plugin(&id, cx);
         tracked.started.insert(id);
     }
 }
@@ -624,6 +611,7 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
     let wanted: BTreeSet<String> = plugins.iter().map(|(id, _)| id.clone()).collect();
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
+            tracked.started.remove(id);
             global.programs.end(id);
             lock(&global.shared.api).forget(id);
         }

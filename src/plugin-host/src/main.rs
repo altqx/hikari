@@ -78,6 +78,7 @@ fn measure_per_plugin_memory(
             tier: TrustTier::Restricted,
             settings_json: "{}".into(),
             memory_cap_bytes: DEFAULT_MEMORY_CAP_BYTES,
+            background: false,
         };
         let reply = ipc_roundtrip(&mut stdin, &mut stdout, 1, &load_req)?;
         if !reply.ok {

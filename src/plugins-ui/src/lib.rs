@@ -6,6 +6,7 @@ pub mod events;
 pub mod manager;
 pub mod marketplace;
 pub mod panel;
+pub mod processes;
 pub mod runtime;
 pub mod settings_page;
 pub mod status_items;
@@ -19,9 +20,14 @@ pub use controller::{
     InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
     SelectedPluginTarget,
 };
-pub use events::{PluginEvents, emit_plugin_event, fire_plugin_timers};
+pub use events::{PluginEvents, emit_plugin_event};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
+};
+pub use processes::{
+    PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
+    end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,
+    plugin_process_state, queue_plugin_command, start_plugin,
 };
 pub use runtime::{
     CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,
@@ -39,8 +45,8 @@ pub use status_items::{
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, PluginsUnsandboxed,
-    ShowPanel, answer_service, install_dev_folder, load_installed_plugins, register_plugins_wiring,
-    report_failed_start, report_program_refusal, report_sandbox_refusal, run_plugin_command,
+    ShowPanel, install_dev_folder, load_installed_plugins, plugins_changed,
+    register_plugins_wiring, report_program_refusal, report_sandbox_refusal, run_plugin_command,
     set_plugin_enabled,
 };
 

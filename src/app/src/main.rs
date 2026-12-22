@@ -106,7 +106,6 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
-use hikari_plugin_runtime::supervisor::ConfinedHostProcessFactory;
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
@@ -908,9 +907,7 @@ fn install_standard_globals(
             if let Some(automation) = cx.try_global::<AutomationCommandsGlobal>() {
                 automation.executor.shutdown();
             }
-            if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
-                rt.shutdown();
-            }
+            hikari_plugins_ui::end_all_processes(cx);
             if let Some(rt) = cx.try_global::<WebViewRuntime>() {
                 let _ = rt.clear_loaded_on_clean_close();
             }
@@ -1394,10 +1391,8 @@ fn main() -> ExitCode {
     // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
-    let plugin_runtime = PluginRuntimeGlobal::with_factory(
-        user_folder_for_app.clone(),
-        Some(Arc::new(ConfinedHostProcessFactory(Arc::new(OsSandbox)))),
-    );
+    let plugin_runtime =
+        PluginRuntimeGlobal::with_sandbox(user_folder_for_app.clone(), Some(Arc::new(OsSandbox)));
     let (mut services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
     if settings_folder.is_none() {

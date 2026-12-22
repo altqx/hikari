@@ -4849,6 +4849,7 @@ dependencies = [
  "gpui-component",
  "hikari-base64",
  "hikari-dock",
+ "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-minisign",
@@ -4858,6 +4859,7 @@ dependencies = [
  "hikari-shell",
  "hikari-theme",
  "ring",
+ "serde",
  "serde_json",
 ]
 

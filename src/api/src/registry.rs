@@ -85,6 +85,11 @@ impl ApiError {
             code,
             kind: self.code.clone(),
             message: self.message.clone(),
+            data: match &self.data {
+                Value::Null => None,
+                Value::Object(fields) if fields.is_empty() => None,
+                data => Some(Box::new(data.clone())),
+            },
         }
     }
 }

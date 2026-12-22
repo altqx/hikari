@@ -1,6 +1,6 @@
 [package]
 name = "hikari-plugin-runtime"
-description = "Plugin host supervisor, safe archive unpacker, package validator, installer, marketplace client, secrets, popups, and HTTP relay"
+description = "Plugin host processes, safe archive unpacker, package validator, installer, marketplace client, secrets, popups, and HTTP relay"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

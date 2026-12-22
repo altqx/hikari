@@ -76,11 +76,7 @@ fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
     ServiceReply {
         ok: false,
         payload_json: None,
-        error: Some(PluginRpcError {
-            code: -32000,
-            kind: kind.to_owned(),
-            message: message.into(),
-        }),
+        error: Some(PluginRpcError::refused(kind, message)),
     }
 }
 

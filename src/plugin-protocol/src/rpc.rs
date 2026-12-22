@@ -7,14 +7,31 @@ pub struct PluginRpcError {
     pub code: i32,
     pub kind: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<Value>>,
 }
 
 impl PluginRpcError {
+    pub fn refused(kind: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: -32000,
+            kind: kind.into(),
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    pub fn with_reason(mut self, reason: &str) -> Self {
+        self.data = Some(Box::new(serde_json::json!({ "reason": reason })));
+        self
+    }
+
     pub fn permission_denied(message: impl Into<String>) -> Self {
         Self {
             code: -32001,
             kind: "permission_denied".into(),
             message: message.into(),
+            data: None,
         }
     }
 
@@ -24,6 +41,7 @@ impl PluginRpcError {
             code: -32601,
             kind: "unknown_operation".into(),
             message: format!("unknown operation: {op}"),
+            data: None,
         }
     }
 
@@ -32,6 +50,7 @@ impl PluginRpcError {
             code: -32602,
             kind: "invalid_params".into(),
             message: message.into(),
+            data: None,
         }
     }
 
@@ -40,6 +59,7 @@ impl PluginRpcError {
             code: -32603,
             kind: "internal_error".into(),
             message: message.into(),
+            data: None,
         }
     }
 }

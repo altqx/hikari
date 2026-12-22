@@ -4,15 +4,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt as _;
-use futures::channel::mpsc;
 use gpui::{App, BorrowAppContext as _, Global, SharedString};
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::InstallReview;
-use hikari_plugin_runtime::supervisor::{HostError, HostLaunchConfig};
+use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec,
     FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, MenuContributions, MenuItem,
@@ -23,7 +21,12 @@ use serde_json::{Value, json};
 use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
 use crate::panel::PANEL_PLUGINS;
-use crate::runtime::{CANCEL_GRACE, PluginRuntimeGlobal, PluginRuntimeState};
+use crate::processes::{
+    PluginCall, answer_plugin, install_plugin_processes, queue_plugin_command, release_edit_turn,
+    sync_processes, take_edit_turn, tell_plugins_changed,
+};
+use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
+use crate::settings_page::set_plugin_setting;
 use crate::status_items::{
     StatusItemOutcome, StatusItemsTable, publish_status_items, refresh_status_items,
 };
@@ -31,7 +34,6 @@ use crate::status_items::{
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
 const PLUGIN_API_VERSION: i64 = 1;
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Shows a dock panel by id; supplied by the app, which owns the dock.
 pub type ShowPanel = Arc<dyn Fn(&str, &mut App) + Send + Sync>;
@@ -64,16 +66,12 @@ impl PluginApiFallback {
     }
 
     fn answer(&self, cx: &mut App, plugin: &str, call: ServiceCall) -> ServiceReply {
-        match (self.0.as_ref(), &call) {
-            (Some(handler), _) => handler(cx, plugin, call),
-            (
-                None,
-                ServiceCall::ApiCall { operation, .. } | ServiceCall::FilesCall { operation, .. },
-            ) => reply(false, Some(PluginRpcError::unknown_operation(operation))),
-            (None, _) => reply(
-                false,
-                Some(PluginRpcError::unknown_operation("host service")),
-            ),
+        match &self.0 {
+            Some(handler) => handler(cx, plugin, call),
+            None => ServiceReply::refused(PluginRpcError::refused(
+                "unavailable",
+                "HikariSub offers no API here",
+            )),
         }
     }
 }
@@ -125,11 +123,12 @@ pub fn load_installed_plugins(rt: &PluginRuntimeGlobal) -> usize {
         let launch = (!manifest.wasm.is_empty()).then(|| HostLaunchConfig {
             host_binary: host_binary(),
             plugin_id: id.clone(),
+            version: manifest.version.clone(),
+            tier: manifest.tier,
             plugin_root: root.clone(),
             wasm_path: root.join(&manifest.wasm),
             compiled_dir: installer.compiled_folder(&id),
-            data_dir: data_dir.clone(),
-            cancel_grace: CANCEL_GRACE,
+            background: manifest.permissions.background.is_some(),
         });
         let snapshot =
             PluginRuntimeState::snapshot_from_installed(&id, installed, manifest, data_dir);
@@ -156,19 +155,24 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
     if let Some(key) = key {
         manager_for(&rt).set_enabled(&key, enabled)?;
     }
-    rt.with_state_mut(|st, bridge| {
-        st.set_plugin_enabled(bridge, plugin_id, enabled);
-        if !enabled {
-            st.supervisor.lock().stop(plugin_id);
-        }
-    });
+    rt.with_state_mut(|st, bridge| st.set_plugin_enabled(bridge, plugin_id, enabled));
     rt.sync_plugin_shortcuts_to_keymap(plugin_id, cx);
-    rt.sync_own_icons_to_bridge(cx);
-    refresh_plugin_menu(cx);
+    plugins_changed(cx);
     Ok(())
 }
 
-fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
+/// Brings processes, icons, menus and every `on_plugins_changed` listener in line with the plugins that are on.
+pub fn plugins_changed(cx: &mut App) {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
+        return;
+    };
+    sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
+    rt.sync_own_icons_to_bridge(cx);
+    refresh_plugin_menu(cx);
+    tell_plugins_changed(cx);
+}
+
+pub(crate) fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
     let Some(i18n) = cx.try_global::<I18nHandle>() else {
         return id.to_owned();
     };
@@ -207,12 +211,7 @@ pub fn report_program_refusal(plugin_id: &str, why: &str, cx: &mut App) {
     report_not_started(plugin_id, "plugins-a-program-didn-t-start", reason, cx);
 }
 
-/// Tells the user, once per reason, that a plugin's process couldn't be started.
-pub fn report_failed_start(plugin_id: &str, why: &str, cx: &mut App) {
-    let title = "plugins-didn-t-start-6ba6a093";
-    report_not_started(plugin_id, title, why.to_owned(), cx);
-}
-
+/// Tells the user, once per reason, that a plugin's process wasn't started.
 fn report_not_started(plugin_id: &str, title: &str, reason: String, cx: &mut App) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
@@ -233,35 +232,32 @@ fn plugin_command_id(plugin_id: &str, command: &str) -> String {
     format!("plugin.{plugin_id}.{command}")
 }
 
-/// Runs a plugin command in its sandboxed host and reports a failure as a toast.
+/// Queues a plugin command the user chose. A plugin that can't run it is reported as a toast.
 pub fn run_plugin_command(plugin_id: &str, command: &str, cx: &mut App) -> Result<Value, String> {
-    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
-        return Err("plugin runtime is not installed".to_owned());
+    queue_plugin_command(plugin_id, command, json!({}), "menu", None, cx)
+        .map(|()| Value::Null)
+        .inspect_err(|reason| notice(plugin_id, ToastLevel::Error, reason, "", cx))
+}
+
+pub(crate) fn plugin_name(plugin: &str, cx: &App) -> String {
+    cx.try_global::<PluginRuntimeGlobal>()
+        .and_then(|rt| rt.with_state(|st| st.plugins.get(plugin).map(|p| p.name.clone())))
+        .unwrap_or_else(|| plugin.to_owned())
+}
+
+/// Shows what a plugin says, or what happened to it, under its name.
+pub(crate) fn notice(plugin: &str, level: ToastLevel, title: &str, detail: &str, cx: &mut App) {
+    let name = plugin_name(plugin, cx);
+    let text = if detail.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}\n{detail}")
     };
-    let supervisor = rt.with_state(|st| st.supervisor.clone());
-    let result = supervisor.try_with(|sup| {
-        sup.invoke_command(
-            plugin_id,
-            command,
-            json!({}),
-            COMMAND_TIMEOUT,
-            &mut |plugin, call| answer_service(cx, plugin, call),
-        )
-    });
-    result.map_err(|err| {
-        if let HostError::SandboxUnavailable(why) = &err {
-            report_sandbox_refusal(plugin_id, why, cx);
-            return why.clone();
-        }
-        let name = rt.with_state(|st| {
-            st.plugins
-                .get(plugin_id)
-                .map_or_else(|| plugin_id.to_owned(), |p| p.name.clone())
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+        toasts.update(cx, |host, cx| {
+            host.push_notice(level, name, text, cx);
         });
-        let text = format!("{name}: {err:?}");
-        toast(ToastLevel::Error, text.clone(), cx);
-        text
-    })
+    }
 }
 
 /// Rebuilds the plugin commands placed in the Automation menu after `GLOBAL_PLUGINS`.
@@ -359,8 +355,7 @@ fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
             match manager_for(&rt).load_dev(&folder) {
                 Ok(_) => {
                     load_installed_plugins(&rt);
-                    rt.sync_own_icons_to_bridge(cx);
-                    refresh_plugin_menu(cx);
+                    plugins_changed(cx);
                 }
                 Err(err) => toast(
                     ToastLevel::Error,
@@ -431,188 +426,152 @@ pub fn install_dev_folder(folder: &Path, cx: &mut App) {
     }
 }
 
-enum ServiceWork {
-    Notify {
-        plugin: String,
-        level: String,
-        text: String,
-    },
-    Panel {
-        plugin: String,
-        panel: String,
-        tree: Value,
-    },
-    StatusItems,
-}
-
-fn refusal(kind: &str, message: &str) -> ServiceReply {
-    reply(
-        false,
-        Some(PluginRpcError {
-            code: -32000,
-            kind: kind.to_owned(),
-            message: message.to_owned(),
-        }),
-    )
-}
-
-fn set_status_item(table: &StatusItemsTable, plugin: &str, params_json: &str) -> ServiceReply {
-    let Ok(params) = serde_json::from_str::<Value>(params_json) else {
-        return reply(
-            false,
-            Some(PluginRpcError::invalid_params("params aren't JSON")),
-        );
-    };
-    match table.set(plugin, &params) {
-        StatusItemOutcome::Set => ServiceReply {
-            ok: true,
-            payload_json: Some(json!({ "item": params.get("item") }).to_string()),
-            error: None,
-        },
-        StatusItemOutcome::NotRunning => refusal("unavailable", "Plugin is not running."),
-        StatusItemOutcome::UnknownItem => refusal("not_found", "Unknown status item."),
-        StatusItemOutcome::Empty => refusal("invalid_params", "Status item change is empty."),
-    }
-}
-
-fn reply(ok: bool, error: Option<PluginRpcError>) -> ServiceReply {
-    ServiceReply {
-        ok,
-        payload_json: ok.then(|| "{}".to_owned()),
-        error,
-    }
-}
-
-struct ServiceWorkTx(mpsc::UnboundedSender<ServiceWork>);
-
-impl Global for ServiceWorkTx {}
-
-/// Answers a plugin host's synchronous service call on the UI thread.
-pub fn answer_service(cx: &mut App, plugin: &str, call: ServiceCall) -> ServiceReply {
-    let send_work = |cx: &App, work: ServiceWork| {
-        if let Some(tx) = cx.try_global::<ServiceWorkTx>() {
-            let _ = tx.0.unbounded_send(work);
+fn set_status_item(plugin: &str, params: &Value, cx: &mut App) -> ServiceReply {
+    let outcome = cx.default_global::<StatusItemsTable>().set(plugin, params);
+    let refused =
+        |kind: &str, message: &str| ServiceReply::refused(PluginRpcError::refused(kind, message));
+    match outcome {
+        StatusItemOutcome::Set => {
+            publish_status_items(cx);
+            ServiceReply::value(&json!({ "item": params.get("item") }))
         }
+        StatusItemOutcome::NotRunning => refused("unavailable", "Plugin is not running."),
+        StatusItemOutcome::UnknownItem => refused("not_found", "Unknown status item."),
+        StatusItemOutcome::Empty => refused("invalid_params", "Status item change is empty."),
+    }
+}
+
+fn parsed(json: &str) -> Result<Value, PluginRpcError> {
+    serde_json::from_str(json).map_err(|err| PluginRpcError::invalid_params(err.to_string()))
+}
+
+fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceReply {
+    let rendered = parsed(tree).and_then(|tree| {
+        let rt = cx
+            .try_global::<PluginRuntimeGlobal>()
+            .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?;
+        rt.with_state_mut(|st, _| st.render_widget_panel(&format!("plugin:{plugin}/{panel}"), tree))
+            .map_err(PluginRpcError::invalid_params)
+    });
+    match rendered {
+        Ok(()) => {
+            cx.refresh_windows();
+            ServiceReply::done()
+        }
+        Err(error) => ServiceReply::refused(error),
+    }
+}
+
+fn api_call(plugin: &str, operation: String, params_json: String, cx: &mut App) -> ServiceReply {
+    let allowed = parsed(&params_json).and_then(|params| {
+        if operation.starts_with("files.") {
+            return Ok(params);
+        }
+        let rt = cx
+            .try_global::<PluginRuntimeGlobal>()
+            .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?;
+        rt.registry_bridge()
+            .check_grant(plugin, &operation, &params)?;
+        Ok(params)
+    });
+    let params = match allowed {
+        Ok(params) => params,
+        Err(error) => return ServiceReply::refused(error),
     };
-    match call {
+    if operation == "status_items.set" {
+        return set_status_item(plugin, &params, cx);
+    }
+    let call = ServiceCall::ApiCall {
+        operation,
+        params_json,
+    };
+    let host = cx.default_global::<PluginApiFallback>().clone();
+    host.answer(cx, plugin, call)
+}
+
+fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> ServiceReply {
+    let known = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
+        rt.with_state(|st| {
+            let declared = st
+                .plugins
+                .get(plugin)
+                .is_some_and(|p| p.manifest.settings.iter().any(|s| s.id == id));
+            (declared, st.user_dir.is_some())
+        })
+    });
+    let saved = match known {
+        Some((true, true)) => parsed(value_json).and_then(|value| {
+            set_plugin_setting(plugin, id, value, cx)
+                .map_err(|reason| PluginRpcError::refused("refused", reason))
+        }),
+        Some((false, _)) => Err(PluginRpcError::refused(
+            "not_found",
+            format!("“{id}” isn't a setting in hikari-plugin.json"),
+        )),
+        _ => Err(PluginRpcError::refused(
+            "unavailable",
+            "HikariSub can’t keep settings here",
+        )),
+    };
+    match saved {
+        Ok(()) => ServiceReply::done(),
+        Err(error) => ServiceReply::refused(error),
+    }
+}
+
+/// Serves what a plugin asks of HikariSub. An answer that waits for the user is given later, through `call`.
+pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
+    let plugin = call.plugin().to_owned();
+    let reply = match request {
         ServiceCall::Notify { level, text, .. } => {
-            send_work(
-                cx,
-                ServiceWork::Notify {
-                    plugin: plugin.to_owned(),
-                    level,
-                    text,
-                },
-            );
-            reply(true, None)
+            let level = match level.as_str() {
+                "error" => ToastLevel::Error,
+                "warning" => ToastLevel::Warning,
+                _ => ToastLevel::Info,
+            };
+            notice(&plugin, level, &text, "", cx);
+            ServiceReply::done()
         }
         ServiceCall::PanelRender {
             panel_id,
             tree_json,
-        } => match serde_json::from_str(&tree_json) {
-            Ok(tree) => {
-                send_work(
-                    cx,
-                    ServiceWork::Panel {
-                        plugin: plugin.to_owned(),
-                        panel: panel_id,
-                        tree,
-                    },
-                );
-                reply(true, None)
-            }
-            Err(err) => reply(false, Some(PluginRpcError::invalid_params(err.to_string()))),
-        },
+        } => render_panel(&plugin, &panel_id, &tree_json, cx),
         ServiceCall::Subscribe { event } => {
             cx.default_global::<PluginEvents>()
-                .subscribe(plugin, &event);
-            reply(true, None)
+                .subscribe(&plugin, &event);
+            ServiceReply::done()
         }
-        ServiceCall::TimerSchedule { id, ms, repeating } => {
-            cx.default_global::<PluginEvents>()
-                .schedule(plugin, id, ms, repeating);
-            reply(true, None)
-        }
-        ServiceCall::TimerCancel { id } => {
-            cx.default_global::<PluginEvents>().cancel(plugin, id);
-            reply(true, None)
+        ServiceCall::EditLock => return take_edit_turn(call, cx),
+        ServiceCall::EditUnlock => {
+            release_edit_turn(&plugin, cx);
+            ServiceReply::done()
         }
         ServiceCall::ApiCall {
             operation,
             params_json,
-        } if operation == "status_items.set" => {
-            let table = cx.default_global::<StatusItemsTable>().clone();
-            let answer = set_status_item(&table, plugin, &params_json);
-            if answer.ok {
-                send_work(cx, ServiceWork::StatusItems);
-            }
-            answer
+        } => api_call(&plugin, operation, params_json, cx),
+        ServiceCall::SettingSet { id, value_json } => {
+            save_own_setting(&plugin, &id, &value_json, cx)
         }
-        call @ (ServiceCall::ApiCall { .. }
-        | ServiceCall::FilesCall { .. }
-        | ServiceCall::SettingGet { .. }) => {
-            let fallback = cx
-                .try_global::<PluginApiFallback>()
-                .cloned()
-                .unwrap_or_default();
-            fallback.answer(cx, plugin, call)
+        request @ (ServiceCall::FilesCall { .. } | ServiceCall::SettingGet { .. }) => {
+            let host = cx.default_global::<PluginApiFallback>().clone();
+            host.answer(cx, &plugin, request)
         }
-        _ => reply(
-            false,
-            Some(PluginRpcError::unknown_operation("host service")),
-        ),
-    }
-}
-
-fn install_host_services(cx: &mut App) {
-    let (tx, mut rx) = mpsc::unbounded::<ServiceWork>();
-    cx.set_global(ServiceWorkTx(tx));
-    cx.set_global(StatusItemsTable::default());
-    cx.spawn(async move |cx| {
-        while let Some(work) = rx.next().await {
-            cx.update(|cx| match work {
-                ServiceWork::Notify {
-                    plugin,
-                    level,
-                    text,
-                } => {
-                    let level = match level.as_str() {
-                        "error" => ToastLevel::Error,
-                        "warning" => ToastLevel::Warning,
-                        _ => ToastLevel::Info,
-                    };
-                    let name = cx
-                        .try_global::<PluginRuntimeGlobal>()
-                        .and_then(|rt| {
-                            rt.with_state(|st| st.plugins.get(&plugin).map(|p| p.name.clone()))
-                        })
-                        .unwrap_or(plugin);
-                    toast(level, format!("{name}\n{text}"), cx);
-                }
-                ServiceWork::Panel {
-                    plugin,
-                    panel,
-                    tree,
-                } => {
-                    if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-                        let dock_id = format!("plugin:{plugin}/{panel}");
-                        let _ = rt.with_state_mut(|st, _| st.render_widget_panel(&dock_id, tree));
-                    }
-                    cx.refresh_windows();
-                }
-                ServiceWork::StatusItems => publish_status_items(cx),
-            });
-        }
-    })
-    .detach();
+        _ => ServiceReply::refused(PluginRpcError::unknown_operation("host service")),
+    };
+    answer_plugin(&call, &reply, cx);
 }
 
 /// Installs the plugin commands, loads installed plugins and wires `GLOBAL_PLUGINS` to the Plugins panel.
 pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut App) {
     cx.set_global(PluginsUiHooks { ask });
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-        install_host_services(cx);
+        cx.set_global(StatusItemsTable::default());
+        if let Some(sandbox) = rt.sandbox() {
+            install_plugin_processes(Arc::new(ConfinedHostLauncher(sandbox)), cx);
+        }
         load_installed_plugins(&rt);
+        sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
         rt.sync_own_icons_to_bridge(cx);
     }
     if cx.has_global::<CommandRegistry>() {

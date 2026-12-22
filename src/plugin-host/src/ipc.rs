@@ -1,4 +1,5 @@
 use crate::i18n::PluginCatalog;
+use crate::widget_json::{dialog_json, panel_tree_json};
 use crate::wit::hikari::plugin::types::{ApiError, LogLevel, Tier};
 use crate::wit::hikari::plugin::ui::{DialogSpec, WidgetTree};
 use crate::{
@@ -7,6 +8,7 @@ use crate::{
 };
 use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
+use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{
     HostReply, HostRequest, ServiceCall, ServiceReply, encode_reply_frame,
 };
@@ -72,39 +74,51 @@ impl IpcCallbacks {
             }
         }
     }
+
+    fn answer(&self, call: &ServiceCall) -> Result<String, PluginRpcError> {
+        let reply = self
+            .roundtrip(call)
+            .map_err(|message| PluginRpcError::refused("ipc_error", message))?;
+        match reply {
+            ServiceReply { ok: true, .. } => {
+                Ok(reply.payload_json.unwrap_or_else(|| "{}".to_owned()))
+            }
+            ServiceReply { error, .. } => Err(error
+                .unwrap_or_else(|| PluginRpcError::refused("error", "the service call failed"))),
+        }
+    }
+
+    fn text(&self, call: &ServiceCall) -> Result<String, String> {
+        self.answer(call).map_err(|error| error.message)
+    }
+
+    fn done(&self, call: &ServiceCall) -> Result<(), String> {
+        if !self.bidirectional {
+            return Ok(());
+        }
+        self.text(call).map(|_| ())
+    }
+}
+
+fn refusal(error: PluginRpcError) -> ApiError {
+    ApiError {
+        code: error.kind,
+        message: error.message,
+        data_json: error.data.map(|data| data.to_string()),
+    }
 }
 
 impl HostCallbacks for IpcCallbacks {
     fn api_call(&mut self, operation: &str, params_json: &str) -> Result<String, ApiError> {
-        let reply = self
-            .roundtrip(&ServiceCall::ApiCall {
-                operation: operation.to_owned(),
-                params_json: params_json.to_owned(),
-            })
-            .map_err(|message| ApiError {
-                code: "ipc_error".into(),
-                message,
-                data_json: None,
-            })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else if let Some(err) = reply.error {
-            Err(ApiError {
-                code: err.kind,
-                message: err.message,
-                data_json: None,
-            })
-        } else {
-            Err(ApiError {
-                code: "error".into(),
-                message: "service call failed".into(),
-                data_json: None,
-            })
-        }
+        self.answer(&ServiceCall::ApiCall {
+            operation: operation.to_owned(),
+            params_json: params_json.to_owned(),
+        })
+        .map_err(refusal)
     }
 
     fn notify(&mut self, level: LogLevel, toast: bool, text: &str) {
-        let _ = self.roundtrip(&ServiceCall::Notify {
+        let _ = self.answer(&ServiceCall::Notify {
             level: log_level_name(level).to_owned(),
             toast,
             text: text.to_owned(),
@@ -112,163 +126,113 @@ impl HostCallbacks for IpcCallbacks {
     }
 
     fn setting_get(&mut self, id: &str) -> Option<String> {
-        if let Some(val) = self.local_settings.get(id) {
-            return Some(val.clone());
+        if let Some(value) = self.local_settings.get(id) {
+            return Some(value.clone());
         }
-        let reply = self
-            .roundtrip(&ServiceCall::SettingGet { id: id.to_owned() })
-            .ok()?;
-        reply.ok.then_some(reply.payload_json).flatten()
+        self.answer(&ServiceCall::SettingGet { id: id.to_owned() })
+            .ok()
     }
 
     fn setting_set(&mut self, id: &str, value_json: &str) -> Result<(), String> {
-        self.local_settings
-            .insert(id.to_owned(), value_json.to_owned());
-        if self.bidirectional {
-            let reply = self.roundtrip(&ServiceCall::SettingSet {
-                id: id.to_owned(),
-                value_json: value_json.to_owned(),
-            })?;
-            if !reply.ok {
-                return Err(reply
-                    .error
-                    .map_or_else(|| "setting.set refused".into(), |e| e.message));
-            }
+        if !self.bidirectional {
+            self.local_settings
+                .insert(id.to_owned(), value_json.to_owned());
+            return Ok(());
         }
-        Ok(())
+        self.done(&ServiceCall::SettingSet {
+            id: id.to_owned(),
+            value_json: value_json.to_owned(),
+        })
     }
 
     fn timer_schedule(&mut self, id: u64, ms: u32, repeating: bool) -> Result<(), String> {
-        let reply = self.roundtrip(&ServiceCall::TimerSchedule { id, ms, repeating })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "timer refused".into(), |e| e.message))
-        }
+        self.done(&ServiceCall::TimerSchedule { id, ms, repeating })
     }
 
     fn timer_cancel(&mut self, id: u64) {
-        let _ = self.roundtrip(&ServiceCall::TimerCancel { id });
+        let _ = self.answer(&ServiceCall::TimerCancel { id });
+    }
+
+    fn job_begin(&mut self, id: u64, title: &str, cancellable: bool) -> Result<(), String> {
+        self.done(&ServiceCall::JobBegin {
+            id,
+            title: title.to_owned(),
+            cancellable,
+        })
+    }
+
+    fn job_progress(&mut self, id: u64, fraction: f64, text: &str) -> Result<(), String> {
+        self.done(&ServiceCall::JobProgress {
+            id,
+            fraction: if fraction.is_finite() { fraction } else { -1.0 },
+            text: text.to_owned(),
+        })
+    }
+
+    fn job_cancelled(&mut self, id: u64) -> bool {
+        self.answer(&ServiceCall::JobCancelled { id })
+            .is_ok_and(|answer| answer == "true")
+    }
+
+    fn edit_lock(&mut self) -> Result<(), String> {
+        self.done(&ServiceCall::EditLock)
+    }
+
+    fn edit_unlock(&mut self) {
+        let _ = self.answer(&ServiceCall::EditUnlock);
     }
 
     fn subscribe(&mut self, event: &str) -> Result<(), String> {
-        if !self.bidirectional {
-            return Ok(());
-        }
-        let reply = self.roundtrip(&ServiceCall::Subscribe {
+        self.done(&ServiceCall::Subscribe {
             event: event.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "subscribe refused".into(), |e| e.message))
-        }
+        })
     }
 
-    fn panel_render(&mut self, panel_id: &str, _tree: &WidgetTree) -> Result<(), String> {
-        if !self.bidirectional {
-            return Ok(());
-        }
-        let reply = self.roundtrip(&ServiceCall::PanelRender {
+    fn panel_render(&mut self, panel_id: &str, tree: &WidgetTree) -> Result<(), String> {
+        self.done(&ServiceCall::PanelRender {
             panel_id: panel_id.to_owned(),
-            tree_json: "{}".into(),
-        })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "panel.render refused".into(), |e| e.message))
-        }
+            tree_json: panel_tree_json(tree)?.to_string(),
+        })
     }
 
-    fn dialog_show(&mut self, dialog_id: &str, _spec: &DialogSpec) -> Result<(), String> {
-        if !self.bidirectional {
-            return Ok(());
-        }
-        let reply = self.roundtrip(&ServiceCall::DialogShow {
+    fn dialog_show(&mut self, dialog_id: &str, spec: &DialogSpec) -> Result<(), String> {
+        self.done(&ServiceCall::DialogShow {
             dialog_id: dialog_id.to_owned(),
-            spec_json: "{}".into(),
-        })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "dialog.show refused".into(), |e| e.message))
-        }
+            spec_json: dialog_json(spec)?.to_string(),
+        })
     }
 
-    fn dialog_ask(&mut self, dialog_id: &str, _spec: &DialogSpec) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::DialogAsk {
+    fn dialog_ask(&mut self, dialog_id: &str, spec: &DialogSpec) -> Result<String, String> {
+        self.text(&ServiceCall::DialogAsk {
             dialog_id: dialog_id.to_owned(),
-            spec_json: "{}".into(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "dialog.ask refused".into(), |e| e.message))
-        }
+            spec_json: dialog_json(spec)?.to_string(),
+        })
     }
 
     fn quick_pick(&mut self, spec_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::QuickPick {
+        self.text(&ServiceCall::QuickPick {
             spec_json: spec_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "null".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "quick_pick refused".into(), |e| e.message))
-        }
+        })
     }
 
     fn input_box(&mut self, spec_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::InputBox {
+        self.text(&ServiceCall::InputBox {
             spec_json: spec_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "null".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "input_box refused".into(), |e| e.message))
-        }
+        })
     }
 
     fn files_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::FilesCall {
+        self.text(&ServiceCall::FilesCall {
             operation: operation.to_owned(),
             params_json: params_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "files call refused".into(), |e| e.message))
-        }
+        })
     }
 
     fn net_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::NetCall {
+        self.text(&ServiceCall::NetCall {
             operation: operation.to_owned(),
             params_json: params_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "net call refused".into(), |e| e.message))
-        }
+        })
     }
 }
 
@@ -343,6 +307,7 @@ pub fn run_server(
                 Err(_) => break,
             }
         }
+        cancel_engine.increment_epoch();
     });
 
     let mut plugins: HashMap<String, PluginInstance> = HashMap::new();
@@ -364,6 +329,7 @@ pub fn run_server(
                 tier,
                 settings_json,
                 memory_cap_bytes,
+                background,
             }) => {
                 let cap = if memory_cap_bytes == 0 {
                     DEFAULT_MEMORY_CAP_BYTES
@@ -392,7 +358,10 @@ pub fn run_server(
                         &comp,
                         cap,
                         catalog,
-                        PluginPermissions::default(),
+                        PluginPermissions {
+                            background,
+                            ..PluginPermissions::default()
+                        },
                         callbacks,
                     ) {
                         Ok(mut inst) => {
@@ -667,5 +636,28 @@ mod tests {
         let f3 = decoder.take_frame().unwrap();
         assert_eq!(f3.header.request, 3);
         assert_eq!(f3.header.code, Outcome::Ok as u16);
+    }
+
+    #[test]
+    fn a_refused_setting_keeps_the_value_the_app_has() {
+        let refused = PluginRpcError::refused("not_found", "no such setting");
+        let (replies, service_rx) = mpsc::channel();
+        replies.send((1, ServiceReply::refused(refused))).unwrap();
+        replies.send((2, ServiceReply::value(&json!(3)))).unwrap();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut callbacks = IpcCallbacks {
+            stdout: Arc::new(Mutex::new(Box::new(SharedWriter(Arc::clone(&sent))))),
+            service_rx: Arc::new(Mutex::new(service_rx)),
+            next_call_id: Arc::new(AtomicU64::new(1)),
+            session: 1,
+            run: 1,
+            local_settings: HashMap::new(),
+            bidirectional: true,
+        };
+        assert_eq!(
+            callbacks.setting_set("size", "9"),
+            Err("no such setting".to_owned())
+        );
+        assert_eq!(callbacks.setting_get("size"), Some("3".to_owned()));
     }
 }
