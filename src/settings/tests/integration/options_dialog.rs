@@ -502,20 +502,8 @@ fn binds_the_legacy_controls_in_order() {
         DefaultValue::Bool(false)
     );
 
-    #[cfg(windows)]
-    {
-        assert_eq!(all.len(), legacy_len + 112);
-        let host_api = all[legacy_len + 111];
-        assert_eq!(host_api.setting, "audio.outputHostApi");
-        assert_eq!(host_api.control, OptionsControl::IndexChoice);
-        assert_eq!(host_api.page, OptionsPage::Audio);
-        assert_eq!(host_api.entries, 2);
-    }
-    #[cfg(not(windows))]
-    {
-        assert_eq!(all.len(), legacy_len + 111);
-        assert!(find_options_binding("audio.outputHostApi").is_none());
-    }
+    assert_eq!(all.len(), legacy_len + 111);
+    assert!(find_options_binding("audio.outputHostApi").is_none());
     assert!(find_options_binding("video.playbackPlayer").is_none());
     assert!(find_options_binding("video.subtitleProvider").is_none());
 

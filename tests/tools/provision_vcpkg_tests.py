@@ -164,6 +164,7 @@ class ProvisionVcpkgTests(unittest.TestCase):
                 "libswresample.a",
                 "libswscale.a",
                 "libass.a",
+                "libva.a",
                 "libluajit-5.1.a",
                 "libhunspell-1.7.a",
                 "libClipper2.a",

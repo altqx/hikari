@@ -277,13 +277,6 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
         ],
     ),
     (
-        "audio.outputHostApi",
-        &[
-            ChoiceLabel::Literal("WASAPI"),
-            ChoiceLabel::Literal("DirectSound"),
-        ],
-    ),
-    (
         "audio.timingKeysEverywhere",
         &[
             ChoiceLabel::Ftl("options-never"),
