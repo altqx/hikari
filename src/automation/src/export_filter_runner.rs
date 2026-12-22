@@ -13,7 +13,7 @@ const KARAOKE_TEMPLATE_FILTER: &str = "Karaoke template";
 
 use crate::macro_transaction::{apply_macro_result, snapshot_for_macro};
 use crate::manager::AutomationManager;
-use crate::registry::script_file_name;
+use crate::registry::{is_builtin_script, script_file_name};
 use crate::script_host::{LuaScriptHost, RunOutcome, ScriptHostState};
 
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -87,8 +87,8 @@ fn find_filter_target(
     filter_name: &str,
 ) -> Option<(String, i32, Arc<LuaScriptHost>)> {
     for status in manager.scripts() {
-        let matches_script =
-            status.path == script_file || script_file_name(&status.path) == script_file;
+        let matches_script = script_file_name(&status.path) == script_file
+            || (is_builtin_script(script_file) && status.path == script_file);
         if !matches_script {
             continue;
         }

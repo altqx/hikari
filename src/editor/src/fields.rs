@@ -912,37 +912,3 @@ pub fn editor_problem_text(i18n: &I18n, problem: EditorProblem) -> String {
         | EditorProblem::CommandRefused(_) => String::new(),
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PanelOptionEntry {
-    pub id: &'static str,
-    pub label: String,
-    pub checked: bool,
-    pub radio: bool,
-    pub enabled: bool,
-}
-
-pub fn editor_panel_options(
-    i18n: &I18n,
-    frames_available: bool,
-    show_frames: bool,
-) -> Vec<PanelOptionEntry> {
-    let times_on = !show_frames || !frames_available;
-    let frames_on = show_frames && frames_available;
-    vec![
-        PanelOptionEntry {
-            id: "panelOptions_showTimes",
-            label: i18n.get("editor-show-times").into_owned(),
-            checked: times_on,
-            radio: true,
-            enabled: true,
-        },
-        PanelOptionEntry {
-            id: "panelOptions_showFrames",
-            label: i18n.get("editor-show-frames").into_owned(),
-            checked: frames_on,
-            radio: true,
-            enabled: frames_available,
-        },
-    ]
-}

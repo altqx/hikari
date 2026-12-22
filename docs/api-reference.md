@@ -1388,7 +1388,7 @@ What installing a package would do, as the install question shows it: its trust 
 | `version` | string | yes |  |
 | `change` | one of `install`, `update`, `reinstall` or `downgrade` | yes |  |
 | `installedVersion` | string | yes |  |
-| `tier` | one of `restricted` or `unrestricted` | yes | unrestricted runs outside the sandbox and needs the user's full trust. |
+| `tier` | one of `restricted` or `unrestricted` | yes | unrestricted may show web view panels and needs the user's full trust. |
 | `needsRetrust` | boolean | yes | The signing key changed, or an unsigned package replaces a signed one. |
 | `keyId` | string | yes | The signing key; empty when unsigned. |
 | `pinnedKeyId` | string | yes |  |
@@ -1421,7 +1421,7 @@ Installs a scaffolded or granted plugin package and turns it on, once the user a
 | `version` | string | yes |  |
 | `change` | one of `install`, `update`, `reinstall` or `downgrade` | yes |  |
 | `installedVersion` | string | yes |  |
-| `tier` | one of `restricted` or `unrestricted` | yes | unrestricted runs outside the sandbox and needs the user's full trust. |
+| `tier` | one of `restricted` or `unrestricted` | yes | unrestricted may show web view panels and needs the user's full trust. |
 | `needsRetrust` | boolean | yes | The signing key changed, or an unsigned package replaces a signed one. |
 | `keyId` | string | yes | The signing key; empty when unsigned. |
 | `pinnedKeyId` | string | yes |  |
