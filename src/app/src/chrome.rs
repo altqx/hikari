@@ -9,7 +9,7 @@ use gpui::{
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    WindowControlArea, canvas, div, img, prelude::FluentBuilder as _, px,
+    WindowControlArea, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
@@ -24,7 +24,7 @@ use hikari_panel_home::{
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
-use hikari_shell::menu_bar::MenuItem;
+use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
 use hikari_shell::{
@@ -119,6 +119,25 @@ fn register_chrome_commands(cx: &mut App) {
         });
     });
     crate::tab_menu::register_tab_menu_commands(cx);
+}
+
+fn style_catalogue_item(cx: &App) -> MenuItem {
+    let catalogue = cx
+        .try_global::<SettingsHandle>()
+        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId(0)))
+        .unwrap_or_default();
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    let label = if catalogue.is_empty() {
+        i18n.get("home-new-files-use-no-catalogue").into_owned()
+    } else {
+        let mut args = FluentArgs::new();
+        args.set("arg1", catalogue);
+        i18n.format("home-new-files-use", &args)
+    };
+    LiteralMenuItem::new(HOME_STYLE_CATALOGUE, label)
+        .icon("styles")
+        .enabled(true)
+        .into()
 }
 
 /// Opens Getting started after the first frame when `workspace.gettingStarted` is unset or due, as Qt's first start does.
@@ -306,9 +325,9 @@ impl WindowChrome {
         banners::install(cx);
         crate::file_bars::install(cx);
         set_tab_focus_marker(mark_focused_as_tab, cx);
-        let strip = cx.new(|_| BannerStrip);
+        let strip = cx.new(BannerStrip::new);
         let tabs = cx.new(DocumentTabBar::new);
-        let home = cx.new(|cx| HomePageView::new(version, cx));
+        let home = cx.new(|cx| HomePageView::new(version, window, cx));
         let quick_open =
             cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), window, cx));
         let mut subscriptions = vec![
@@ -457,28 +476,19 @@ impl WindowChrome {
                             "main-window-load-session-from-file-fc722e0b",
                         ),
                         MenuItem::Separator,
-                        MenuItem::command(HOME_STYLE_CATALOGUE, "home-new-files-use-no-catalogue"),
+                        style_catalogue_item(cx),
                     ],
                 );
                 let bounds = *bounds;
                 self.context_menu
                     .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
             }
-            HomeEvent::RecentMenu { position, projects } => {
-                let spec = ContextMenuSpec::new(
-                    *position,
-                    hikari_panel_home::recent_menu_items(*projects, cx),
-                );
-                let bounds = Bounds::new(*position, gpui::size(px(1.0), px(1.0)));
+            HomeEvent::RecentMenu { anchor, items } => {
+                let spec = ContextMenuSpec::new(anchor.origin, items.clone());
+                let bounds = *anchor;
                 self.context_menu
                     .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
             }
-            HomeEvent::OpenRecent(path) => dispatch(
-                "GLOBAL_OPEN_SUBS",
-                json!({ "file": path.display().to_string() }),
-                window,
-                cx,
-            ),
             HomeEvent::ShowSetting(setting) => open_setting(setting, window, cx),
             HomeEvent::TurnOnAi => {
                 if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
@@ -489,6 +499,9 @@ impl WindowChrome {
             }
             HomeEvent::Plugins => {
                 dispatch("GLOBAL_PLUGINS", json!({ "view": "market" }), window, cx)
+            }
+            HomeEvent::AllNews if crate::lifecycle::has_release_notes(cx) => {
+                dispatch("app.whats_new", Value::Null, window, cx)
             }
             HomeEvent::AllNews => cx.open_url(&hikari_updates::WhatsNew::all_release_notes_url(
                 &hikari_updates::UpdateFeed::github(),
@@ -508,6 +521,12 @@ impl WindowChrome {
         });
         self.dock
             .update(cx, |dock, cx| dock.set_center_overlay(overlay, window, cx));
+        if shown {
+            let home = self.home_view.clone();
+            window.defer(cx, move |window, cx| {
+                home.update(cx, |home, cx| home.show(window, cx))
+            });
+        }
     }
 
     fn open_layout_menu(&mut self, cx: &mut Context<Self>) {
@@ -542,7 +561,10 @@ impl WindowChrome {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let (label, locked) = Self::layout_label(cx);
-        let open = self.context_menu.read(cx).is_open();
+        let open = self
+            .context_menu
+            .read(cx)
+            .is_open_below(self.switcher_bounds.get());
         let i18n = cx.global::<I18nHandle>().0.read(cx);
         let tip = i18n
             .get(if locked {
@@ -551,11 +573,24 @@ impl WindowChrome {
                 "workspace-layout-of-this-tab"
             })
             .into_owned();
+        let mut args = FluentArgs::new();
+        args.set("arg1", label.to_string());
+        let name = i18n.format(
+            if locked {
+                "workspace-layout-locked"
+            } else {
+                "workspace-layout"
+            },
+            &args,
+        );
         let bounds_slot = Rc::clone(&self.switcher_bounds);
         let raised = colour_to_rgba(roles.raised());
         let rtl = text_direction(cx).is_rtl();
         div()
             .id("layout-switcher")
+            .role(accesskit::Role::Button)
+            .aria_label(name)
+            .aria_expanded(open)
             .relative()
             .flex()
             .flex_row_for(text_direction(cx))
@@ -638,6 +673,8 @@ impl WindowChrome {
             .into_owned();
         let enabled = state.enabled;
         icon_tool_button(id, role, state, window, cx)
+            .role(accesskit::Role::Button)
+            .aria_label(tip.clone())
             .tooltip(text_tooltip(tip))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(enabled, |d| {
@@ -715,9 +752,12 @@ impl WindowChrome {
             .flex()
             .flex_row_for(text_direction(cx))
             .h_full()
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .children(buttons.into_iter().map(|(role, tip, area)| {
                 div()
                     .id(role)
+                    .role(accesskit::Role::Button)
+                    .aria_label(tip.clone())
                     .flex()
                     .items_center()
                     .justify_center()
@@ -737,10 +777,18 @@ impl WindowChrome {
             }))
     }
 
-    fn render_app_icon(&self, window: &mut Window) -> impl IntoElement {
+    fn render_app_icon(&self, window: &mut Window, cx: &App) -> impl IntoElement {
+        let name = cx
+            .global::<I18nHandle>()
+            .0
+            .read(cx)
+            .get("main-window-window-menu")
+            .into_owned();
         let opacity = if window.is_window_active() { 1.0 } else { 0.55 };
         div()
             .id("title-bar-app-icon")
+            .role(accesskit::Role::Button)
+            .aria_label(name)
             .flex()
             .flex_none()
             .items_center()
@@ -854,6 +902,7 @@ impl Render for WindowChrome {
         let dir = text_direction(cx);
         let rtl = dir.is_rtl();
         let lead = div()
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_row_for(dir)
             .flex_none()
@@ -880,6 +929,7 @@ impl Render for WindowChrome {
         let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
         let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
         let trail = div()
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_row_for(dir)
             .flex_none()
@@ -916,6 +966,16 @@ impl Render for WindowChrome {
         let custom = self.custom;
         let title_row = div()
             .id("main-title-bar")
+            .role(accesskit::Role::TitleBar)
+            .aria_label(if custom {
+                crate::projects::window_title(WindowId(0), cx)
+            } else {
+                cx.global::<I18nHandle>()
+                    .0
+                    .read(cx)
+                    .get("main-window-menus")
+                    .into_owned()
+            })
             .flex()
             .flex_row_for(dir)
             .flex_none()
@@ -937,8 +997,11 @@ impl Render for WindowChrome {
                             window.start_window_move();
                         }
                     })
+                    .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, _| {
+                        window.show_window_menu(event.position);
+                    })
             })
-            .when(custom, |d| d.child(self.render_app_icon(window)))
+            .when(custom, |d| d.child(self.render_app_icon(window, cx)))
             .child(lead)
             .child(
                 div()

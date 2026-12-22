@@ -1,11 +1,14 @@
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    prelude::FluentBuilder as _, px,
 };
+use hikari_i18n::FluentArgs;
+use hikari_shell::controls::CheckBox;
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, LocaleDirectionExt as _,
-    active_theme, check_box, colour_to_rgba, icon_text_button, push_button, type_role_size,
+    active_theme, colour_to_rgba, type_role_size,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -73,33 +76,19 @@ pub(crate) fn render_continue_card(
         .iter()
         .enumerate()
         .map(|(i, action)| match action {
-            ContinueAction::Button(button) => {
-                let id = ("home-continue-action", i);
-                let element = match &button.icon_role {
-                    Some(role) => icon_text_button(
-                        id,
-                        role,
-                        button.label.clone(),
-                        button.kind,
-                        button.enabled,
-                        window,
-                        cx,
-                    ),
-                    None => push_button(id, button.label.clone(), button.kind, button.enabled, cx),
-                };
-                let command = button.command.clone();
-                element
-                    .when(button.enabled, |e| {
-                        e.on_click(move |_, window, cx| dispatch(&command, window, cx))
-                    })
+            ContinueAction::Button(action) => {
+                let command = action.command.clone();
+                action
+                    .button(("home-continue-action", i))
+                    .on_click(move |_, window, cx| dispatch(&command, window, cx))
                     .into_any_element()
             }
             ContinueAction::Always { label, command } => {
                 let command = command.clone();
                 let on_always = on_always.take();
-                check_box("home-continue-always", label.clone(), always, true, cx)
-                    .on_click(move |_, window, cx| {
-                        let next = !always;
+                CheckBox::new("home-continue-always", label.clone())
+                    .checked(always)
+                    .on_toggle(move |next, window, cx| {
                         let mut args = command.args.clone();
                         if let Some(map) = args.as_object_mut() {
                             map.insert("on".into(), next.into());
@@ -120,8 +109,17 @@ pub(crate) fn render_continue_card(
         .text_color(colour_to_rgba(roles.muted()))
         .when(!crash, |d| d.truncate())
         .child(card.line.clone());
+    let mut name = FluentArgs::new();
+    name.set("arg1", card.title.clone());
+    let name = cx
+        .global::<I18nHandle>()
+        .0
+        .read(cx)
+        .format("home-continue", &name);
     div()
         .id("home-continue")
+        .role(accesskit::Role::Group)
+        .aria_label(name)
         .relative()
         .w_full()
         .flex_none()

@@ -1,20 +1,25 @@
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, canvas,
-    div, img, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Render, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window,
+    accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::controls::{
+    Button, ControlColours, LinkButton, ToolButton, control_focus, focus_outline,
+    mark_focused_as_tab, tab_focused,
+};
+use hikari_shell::menu_bar::MenuItem;
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, PushButtonKind, SettingsHandle, ToolButtonState, active_theme,
-    colour_to_rgba, icon_text_button, icon_tool_button, push_button, text_tooltip, type_role_size,
+    LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba, text_tooltip,
+    type_role_size,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -22,7 +27,6 @@ use serde_json::Value;
 mod recent;
 
 use recent::RecentState;
-pub use recent::recent_menu_items;
 
 use crate::continue_card::{HomeContinue, render_continue_card};
 use crate::home_page::WhatsNewContent;
@@ -37,10 +41,9 @@ const NARROW_NEWS_HEIGHT: f32 = 200.0;
 pub enum HomeEvent {
     QuickOpen(String),
     MoreMenu(Bounds<Pixels>),
-    OpenRecent(PathBuf),
     RecentMenu {
-        position: Point<Pixels>,
-        projects: bool,
+        anchor: Bounds<Pixels>,
+        items: Vec<MenuItem>,
     },
     ShowSetting(String),
     TurnOnAi,
@@ -64,8 +67,8 @@ pub struct HomePageView {
     version: String,
     whats_new: WhatsNewContent,
     plugins: HomePluginsSummary,
-    selected: Option<usize>,
     focus: FocusHandle,
+    new_focus: FocusHandle,
     width: Rc<Cell<f32>>,
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
     continue_card: Option<HomeContinue>,
@@ -181,23 +184,27 @@ fn key_cap(text: String, cx: &App) -> gpui::Div {
         .child(text)
 }
 
-fn flat_link(id: &'static str, label: String, cx: &App) -> gpui::Stateful<gpui::Div> {
-    let link = push_button(id, label, PushButtonKind::Flat, true, cx);
+fn flat_link(button: Button, cx: &App) -> gpui::Div {
+    let row = div().flex().flex_row_for(direction(cx));
     if direction(cx).is_rtl() {
-        link.mr(px(-12.0))
+        row.mr(px(-12.0))
     } else {
-        link.ml(px(-12.0))
+        row.ml(px(-12.0))
     }
+    .child(button.flat())
 }
 
 impl HomePageView {
-    pub fn new(version: impl Into<String>, cx: &mut Context<Self>) -> Self {
+    pub fn new(version: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let version = version.into();
         let mut whats_new = WhatsNewContent::new();
         whats_new.set_version(version.clone());
         let mut subscriptions = Vec::new();
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-            subscriptions.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&settings, |this, _, cx| {
+                this.reload_recent_if_stored_changed(cx);
+                cx.notify();
+            }));
         }
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
@@ -209,15 +216,26 @@ impl HomePageView {
                 marketplace: true,
                 ..Default::default()
             },
-            selected: None,
             focus: cx.focus_handle(),
+            new_focus: cx.focus_handle().tab_stop(true),
             width: Rc::new(Cell::new(1280.0)),
             more_bounds: Rc::new(Cell::new(Bounds::default())),
             continue_card: None,
             restore_always: false,
-            recent: RecentState::new(cx),
+            recent: RecentState::new(window, cx),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Call when Home comes up: reads the recent files again and takes the focus.
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload_recent(cx);
+        let first = if self.has_recent_rows(cx) {
+            &self.recent.list
+        } else {
+            &self.new_focus
+        };
+        window.focus(first, cx);
     }
 
     pub fn set_continue(&mut self, card: Option<HomeContinue>, cx: &mut Context<Self>) {
@@ -258,8 +276,27 @@ impl HomePageView {
         let roles = active_theme(cx).roles;
         let keys = keys_for("GLOBAL_QUICK_OPEN", cx);
         let focus = colour_to_rgba(roles.focus());
+        let field_focus = control_focus(&"home-quick-open".into(), None, true, window, cx);
+        let ring = tab_focused(&field_focus, window, cx);
+        let label = tr("home-search-files-projects-and-commands", cx);
         let field = div()
             .id("home-quick-open")
+            .role(accesskit::Role::Button)
+            .aria_label(tr("quick-pick-quick-open-28fdaa47", cx))
+            .aria_description(label.clone())
+            .track_focus(&field_focus)
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                let m = event.keystroke.modifiers;
+                let typed = event.keystroke.key_char.as_deref().filter(|text| {
+                    !(m.control || m.alt || m.platform)
+                        && text.chars().count() == 1
+                        && !text.chars().any(char::is_control)
+                });
+                if let Some(typed) = typed {
+                    cx.emit(HomeEvent::QuickOpen(typed.to_owned()));
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_row_for(direction(cx))
             .items_center()
@@ -271,7 +308,11 @@ impl HomePageView {
             .rounded(px(ThemeMetrics::RADIUS))
             .bg(colour_to_rgba(roles.field()))
             .border_1()
-            .border_color(colour_to_rgba(roles.control()))
+            .border_color(if ring {
+                focus
+            } else {
+                colour_to_rgba(roles.control())
+            })
             .hover(move |s| s.border_color(focus))
             .child(
                 div()
@@ -296,7 +337,7 @@ impl HomePageView {
                     .text_ellipsis()
                     .text_size(type_role_size(12.5))
                     .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr("home-search-files-projects-and-commands", cx)),
+                    .child(label),
             )
             .when(!keys.is_empty(), |d| {
                 let cap = key_cap(keys, cx);
@@ -336,20 +377,29 @@ impl HomePageView {
             .child(field)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_tile(
         &self,
         id: &'static str,
         role: &'static str,
         label_ftl: &'static str,
         command: Option<&'static str>,
-        default: bool,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let roles = active_theme(cx).roles;
+        let default = id == "home-new";
+        let narrow = command.is_none();
         let keys = command.map(|c| keys_for(c, cx)).unwrap_or_default();
+        let given = default.then(|| self.new_focus.clone());
+        let focus = control_focus(&id.into(), given, true, window, cx);
+        let ring = tab_focused(&focus, window, cx).then(|| {
+            focus_outline(
+                ThemeMetrics::POPUP_RADIUS + 1.0,
+                2.0,
+                &ControlColours::active(cx),
+            )
+        });
+        let label = tr(label_ftl, cx);
         let hover = colour_to_rgba(roles.hover());
         let pressed = colour_to_rgba(roles.pressed());
         let icon_ink = if default {
@@ -362,6 +412,22 @@ impl HomePageView {
         };
         div()
             .id(id)
+            .role(accesskit::Role::Button)
+            .aria_label(label.clone())
+            .aria_description(keys.clone())
+            .track_focus(&focus)
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "left" => window.focus_prev(cx),
+                    "right" => window.focus_next(cx),
+                    _ => return,
+                }
+                mark_focused_as_tab(window, cx);
+                cx.stop_propagation();
+            })
             .relative()
             .flex()
             .flex_col()
@@ -402,7 +468,7 @@ impl HomePageView {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr(label_ftl, cx)),
+                    .child(label),
             )
             .child(
                 line(div().relative())
@@ -416,6 +482,7 @@ impl HomePageView {
                         keys
                     }),
             )
+            .children(ring)
     }
 
     fn render_tiles(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -432,8 +499,6 @@ impl HomePageView {
                     "new-subtitle-file",
                     "home-new",
                     Some("GLOBAL_ADD_PAGE"),
-                    true,
-                    false,
                     window,
                     cx,
                 )
@@ -446,8 +511,6 @@ impl HomePageView {
                     "open-subtitles",
                     "home-open-10491278",
                     Some("GLOBAL_OPEN_SUBS"),
-                    false,
-                    false,
                     window,
                     cx,
                 )
@@ -459,8 +522,6 @@ impl HomePageView {
                     "open-project",
                     "home-open-folder",
                     Some("GLOBAL_OPEN_FOLDER"),
-                    false,
-                    false,
                     window,
                     cx,
                 )
@@ -472,39 +533,30 @@ impl HomePageView {
                     "open-video",
                     "home-open-video",
                     Some("GLOBAL_OPEN_VIDEO"),
-                    false,
-                    false,
                     window,
                     cx,
                 )
                 .on_click(|_, window, cx| dispatch("GLOBAL_OPEN_VIDEO", window, cx)),
             )
             .child(
-                self.render_tile(
-                    "home-more",
-                    "panel-menu",
-                    "home-more",
-                    None,
-                    false,
-                    true,
-                    window,
-                    cx,
-                )
-                .child(
-                    canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.emit(HomeEvent::MoreMenu(this.more_bounds.get()));
-                })),
+                self.render_tile("home-more", "panel-menu", "home-more", None, window, cx)
+                    .child(
+                        canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.emit(HomeEvent::MoreMenu(this.more_bounds.get()));
+                    })),
             )
     }
 
-    fn card(id: &'static str, spacing: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
+    fn card(id: &'static str, name: String, spacing: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
         let roles = active_theme(cx).roles;
         div()
             .id(id)
+            .role(accesskit::Role::Group)
+            .aria_label(name)
             .flex()
             .flex_col()
             .gap(px(spacing))
@@ -544,18 +596,7 @@ impl HomePageView {
                     .child(text),
             )
             .children(close.map(|(id, tip)| {
-                icon_tool_button(
-                    id,
-                    "tab-close",
-                    ToolButtonState {
-                        enabled: true,
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                )
-                .tooltip(text_tooltip(tip))
-                .on_click(move |_, _, cx| {
+                ToolButton::new(id, "tab-close", tip).on_click(move |_, _, cx| {
                     if id == "whats-new-close" {
                         set_setting("home.whatsNewClosed", version.clone(), cx);
                     } else {
@@ -580,19 +621,28 @@ impl HomePageView {
             .then(|| self.whats_new.picture().map(Path::to_path_buf))
             .flatten();
         let caption = Self::translate(&self.whats_new.caption(), cx);
-        let mut card = Self::card("home-whats-new", 10.0, cx).child(self.card_heading(
-            "whats-new",
-            heading,
-            Some((
-                "whats-new-close",
-                tr("home-close-until-the-next-version", cx),
-            )),
-            window,
-            cx,
-        ));
+        let credit = self.whats_new.credit().to_owned();
+        let mut card =
+            Self::card("home-whats-new", heading.clone(), 10.0, cx).child(self.card_heading(
+                "whats-new",
+                heading,
+                Some((
+                    "whats-new-close",
+                    tr("home-close-until-the-next-version", cx),
+                )),
+                window,
+                cx,
+            ));
         if let Some(path) = picture {
             card = card.child(
                 div()
+                    .id("home-whats-new-picture")
+                    .role(accesskit::Role::Image)
+                    .aria_label(caption.clone())
+                    .when(!credit.is_empty(), |d| {
+                        d.aria_description(credit.clone())
+                            .tooltip(text_tooltip(credit))
+                    })
                     .relative()
                     .flex_none()
                     .w_full()
@@ -658,13 +708,9 @@ impl HomePageView {
                     ),
             );
         }
-        card.child(
-            div().flex().flex_row_for(direction(cx)).child(
-                flat_link("whats-new-all", tr("home-all-that-s-new", cx), cx)
-                    .text_size(type_role_size(12.5))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::AllNews))),
-            ),
-        )
+        let all_news = Button::new("whats-new-all", tr("home-all-that-s-new", cx))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::AllNews)));
+        card.child(flat_link(all_news, cx).text_size(type_role_size(12.5)))
     }
 
     fn render_plugins(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -703,7 +749,7 @@ impl HomePageView {
         let mut updates_args = FluentArgs::new();
         updates_args.set("count", updates as i64);
         let updates_text = tr_with("home-updates", &updates_args, cx);
-        Self::card("home-plugins", 8.0, cx)
+        Self::card("home-plugins", tr("home-plugins", cx), 8.0, cx)
             .child(
                 div()
                     .flex()
@@ -746,43 +792,39 @@ impl HomePageView {
             .when(!checks_updates && summary.installed > 0, |d| {
                 d.child(
                     div()
-                        .id("home-plugins-update-checks")
+                        .flex()
+                        .flex_row_for(direction(cx))
                         .text_size(type_role_size(12.5))
-                        .text_color(colour_to_rgba(roles.accent()))
-                        .cursor_pointer()
-                        .child(tr("home-update-checks-are-off", cx))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(HomeEvent::ShowSetting("plugins.checkUpdates".into()))
-                        })),
+                        .child(
+                            LinkButton::new(
+                                "home-plugins-update-checks",
+                                tr("home-update-checks-are-off", cx),
+                            )
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(HomeEvent::ShowSetting("plugins.checkUpdates".into()))
+                            })),
+                        ),
                 )
             })
             .when(summary.marketplace, |d| {
-                d.child(
-                    div().flex().flex_row_for(direction(cx)).child(
-                        icon_text_button(
-                            "home-plugins-marketplace",
-                            "marketplace",
-                            tr("home-marketplace", cx),
-                            PushButtonKind::Flat,
-                            true,
-                            window,
-                            cx,
-                        )
-                        .when(summary.installed == 0 && !direction(cx).is_rtl(), |d| {
-                            d.ml(px(-12.0))
-                        })
-                        .when(summary.installed == 0 && direction(cx).is_rtl(), |d| {
-                            d.mr(px(-12.0))
-                        })
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Plugins))),
-                    ),
-                )
+                let market = Button::new("home-plugins-marketplace", tr("home-marketplace", cx))
+                    .icon("marketplace")
+                    .min_width(0.0)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Plugins)));
+                d.child(if summary.installed == 0 {
+                    flat_link(market, cx)
+                } else {
+                    div()
+                        .flex()
+                        .flex_row_for(direction(cx))
+                        .child(market.flat())
+                })
             })
     }
 
     fn render_ai(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        Self::card("home-ai", 8.0, cx)
+        Self::card("home-ai", tr("home-ai-is-off", cx), 8.0, cx)
             .child(self.card_heading(
                 "ai-assistant",
                 tr("home-ai-is-off", cx),
@@ -796,12 +838,11 @@ impl HomePageView {
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(tr("home-translation-help-review-and-the", cx)),
             )
-            .child(
-                div().flex().flex_row_for(direction(cx)).child(
-                    flat_link("home-ai-turn-on", tr("home-turn-on", cx), cx)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::TurnOnAi))),
-                ),
-            )
+            .child(flat_link(
+                Button::new("home-ai-turn-on", tr("home-turn-on", cx))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::TurnOnAi))),
+                cx,
+            ))
     }
 
     fn render_news(
@@ -814,6 +855,8 @@ impl HomePageView {
         if self.whats_new_shown(cx) {
             let count = if narrow {
                 1
+            } else if self.continue_card.is_some() {
+                2
             } else {
                 self.whats_new.items().len()
             };
@@ -857,7 +900,7 @@ impl HomePageView {
                 .flex_none()
                 .gap(px(12.0))
                 .w(px(NEWS_WIDTH))
-                .children(cards)
+                .children(cards.into_iter().map(|card| div().flex_none().child(card)))
         };
         Some(grid.into_any_element())
     }
@@ -907,8 +950,17 @@ impl Render for HomePageView {
             .id("home-page")
             .text_align_for(direction(cx))
             .key_context("HomePage")
+            .role(accesskit::Role::Pane)
+            .aria_label(tr("home-home", cx))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let m = event.keystroke.modifiers;
+                let find = event.keystroke.key == "f" && m.secondary(cx) && !m.shift && !m.alt;
+                if find && this.focus_filter(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .occlude()
             .relative()
             .size_full()
