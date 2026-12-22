@@ -11,8 +11,9 @@ use hikari_i18n::I18n;
 use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle,
+    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, MediaSessionChanged,
+    MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
+    WorkspaceHandle,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -53,6 +54,7 @@ pub struct NodeEffects {
     attached: Attached,
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
+    flush_hook: Option<u64>,
 }
 
 #[derive(Default)]
@@ -110,6 +112,7 @@ impl NodeEffects {
             attached: Attached::default(),
             _subscriptions: subscriptions,
             _session_sub: None,
+            flush_hook: None,
         };
         this.attach_services(cx);
         this.attach_globals(cx);
@@ -264,7 +267,17 @@ impl NodeEffects {
             return;
         }
         self.commit(cx);
+        if let (Some(old), Some(hook)) = (&self.session, self.flush_hook.take()) {
+            old.update(cx, |s, _| s.remove_before_history_move_hook(hook));
+        }
         self.session = session.clone();
+        self.flush_hook = session.as_ref().map(|session| {
+            let this = cx.weak_entity();
+            let commit: DraftFlushHook = Arc::new(move |session, cx| {
+                let _ = this.update(cx, |this, _| this.controller.commit(session));
+            });
+            session.update(cx, |s, _| s.add_before_history_move_hook(commit))
+        });
         self._session_sub = session.as_ref().map(|entity| {
             cx.subscribe(entity, |this, _, event: &DocumentSessionChanged, cx| {
                 if event.diff.document || event.diff.selection || event.diff.history {
@@ -548,5 +561,37 @@ mod tests {
             assert!(e.mode_on() && e.has_document());
             assert!(e.controller().graphs().is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn a_save_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let effects = cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            NodeEffects::global(cx)
+        });
+        let document = workspace.update(cx, |w, cx| w.create_new(cx));
+        let session = workspace
+            .read_with(cx, |w, _| w.session_entity(document))
+            .expect("open");
+        effects.update(cx, |e, cx| {
+            e.edit(cx, |c, doc| c.new_graph(doc));
+            e.with_document(cx, |c, doc| c.set_seed(4711, doc));
+            assert!(e.controller().has_pending_edit());
+        });
+
+        let saved = session
+            .update(cx, |s, cx| s.prepare_save_with_flush(cx))
+            .expect("saves");
+        let file = encode_ass(&saved.parts, SaveOptions::default());
+        assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
+        assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
+
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(815, doc));
+        });
+        assert!(session.update(cx, |s, cx| s.undo(cx)));
+        cx.run_until_parked();
+        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 4711);
     }
 }
