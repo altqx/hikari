@@ -18,6 +18,7 @@ use hikari_settings::{WindowId, ids};
 
 use crate::colour_picker_content::ColourPickerContent;
 use crate::controls::Popover;
+use crate::popup_window::hold_popups_open;
 use crate::{I18nEntity, LocaleChanged, SettingsEntity};
 
 const PREVIEW_DELAY: Duration = Duration::from_millis(50);
@@ -759,6 +760,7 @@ impl ColourPopover {
     fn watch_sampler(&mut self, cx: &mut Context<Self>) {
         self.pointer = self.backend.poll_pointer().pop().unwrap_or_default();
         self.sampler_polls = 0;
+        let popups_open = hold_popups_open(cx);
         self.sampler_watch = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(SAMPLER_POLL).await;
@@ -766,6 +768,7 @@ impl ColourPopover {
                     break;
                 }
             }
+            drop(popups_open);
         }));
     }
 
