@@ -5,15 +5,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext, Entity, Global, WeakEntity, Window};
+use gpui::{App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window};
 use hikari_audio_core::{DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
-    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, active_audio_panel, register_audio_panel,
+    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, ShownVideo, active_audio_panel,
+    register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
+use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::{AudioMetadata, AudioPeaksPort};
 use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, MediaSessionHandle, PanelRegistrationStore,
+    CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, PanelRegistrationStore,
 };
 use serde_json::{Value, json};
 
@@ -46,6 +49,50 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
         path: None,
         dock: None,
     });
+}
+
+/// Keeps the Audio panel's frame times, keyframes and video marker up with the open video.
+pub fn follow_media_timeline(cx: &mut App) {
+    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    copy_media_timeline(&media, cx);
+    cx.subscribe(&media, |media, event: &MediaSessionChanged, cx| {
+        if event.timeline_changed {
+            copy_media_timeline(&media, cx);
+        }
+    })
+    .detach();
+    cx.observe_new(|_: &mut VideoPanelView, _, cx| {
+        cx.observe_self(mark_shown_video).detach();
+    })
+    .detach();
+}
+
+fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>) {
+    if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+        return;
+    }
+    let shown = video.time_and_length_ms(cx).map(|(ms, _)| ShownVideo {
+        frame: video.current_frame(),
+        playing_ms: video.is_playing().then_some(ms),
+    });
+    if let Some(panel) = active_audio_panel(cx) {
+        panel.update(cx, |panel, cx| panel.set_shown_video(shown, cx));
+    }
+}
+
+fn copy_media_timeline(media: &Entity<MediaSessionEntity>, cx: &mut App) {
+    let Some(shared) = cx.try_global::<AppAudioHandle>().map(|h| h.shared.clone()) else {
+        return;
+    };
+    let timeline = media.read(cx).timeline().clone();
+    if let Ok(mut slot) = shared.timeline.lock() {
+        *slot = timeline;
+    }
+    if let Some(panel) = active_audio_panel(cx) {
+        panel.update(cx, |_, cx| cx.notify());
+    }
 }
 
 /// Binds a weak reference to the main window's [`DockWorkspace`] so audio commands can show the panel.

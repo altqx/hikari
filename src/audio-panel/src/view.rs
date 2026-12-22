@@ -146,6 +146,14 @@ pub struct AudioPanelShared {
     pub keymap: Arc<Mutex<Keymap>>,
 }
 
+/// What the Video panel shows, as the Audio panel marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShownVideo {
+    pub frame: i64,
+    /// The time being shown while the video plays.
+    pub playing_ms: Option<i64>,
+}
+
 impl Default for AudioPanelShared {
     fn default() -> Self {
         Self {
@@ -320,6 +328,7 @@ pub struct AudioPanelView {
     zoom_wheel_rest: f32,
     hover_x: Option<f32>,
     pointer_over: bool,
+    shown_video: Option<ShownVideo>,
     canvas_bounds: Option<Bounds<Pixels>>,
     scroll_track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     scroll_drag: Option<f32>,
@@ -432,6 +441,7 @@ impl AudioPanelView {
             zoom_wheel_rest: 0.0,
             hover_x: None,
             pointer_over: false,
+            shown_video: None,
             canvas_bounds: None,
             scroll_track_bounds: Rc::default(),
             scroll_drag: None,
@@ -654,6 +664,14 @@ impl AudioPanelView {
 
     pub fn shared(&self) -> &AudioPanelShared {
         &self.shared
+    }
+
+    /// Marks the frame the Video panel shows; while it plays, the cursor follows it.
+    pub fn set_shown_video(&mut self, shown: Option<ShownVideo>, cx: &mut Context<Self>) {
+        if self.shown_video != shown {
+            self.shown_video = shown;
+            cx.notify();
+        }
     }
 
     pub fn set_audio(&mut self, audio: Option<Arc<DisplayAudio>>, cx: &mut Context<Self>) {
@@ -1157,7 +1175,7 @@ impl AudioPanelView {
 
     fn current_video_frame(&self) -> Option<AudioVideoFrame> {
         let tl = self.shared.timeline.lock().ok()?;
-        let frame = tl.current_frame()?;
+        let frame = self.shown_video?.frame;
         let start_ms = tl.ms_at_frame(frame)? as i32;
         let previous_ms = if frame > 0 {
             tl.ms_at_frame(frame - 1).unwrap_or(i64::from(start_ms)) as i32
@@ -1742,6 +1760,18 @@ impl Render for AudioPanelView {
             window.request_animation_frame();
         }
 
+        let video_ms = self
+            .shown_video
+            .and_then(|shown| shown.playing_ms)
+            .filter(|_| !playing && self.audio_settings.sync_video);
+        if let Some(ms) = video_ms
+            && let Some(ref a) = audio
+        {
+            let sample = ms.max(0).saturating_mul(i64::from(a.sample_rate())) / 1000;
+            let _ = follow_cursor(&mut self.view, sample, SCROLLBAR_THICKNESS);
+        }
+        let cursor_ms = video_ms.unwrap_or(cursor_ms);
+
         if self.applied_spectrum_curve != self.audio_settings.spectrum_curve {
             self.spectrum_tiles
                 .set_curve(self.audio_settings.spectrum_curve, window);
@@ -1845,7 +1875,7 @@ impl Render for AudioPanelView {
                 shapes.extend(audio_cursor(
                     &self.view,
                     cx_pos,
-                    playing,
+                    playing || video_ms.is_some(),
                     &options,
                     self.karaoke_mode,
                 ));

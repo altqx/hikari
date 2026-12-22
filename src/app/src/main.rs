@@ -689,6 +689,7 @@ fn install_standard_globals(
     video_wiring::install_subtitle_providers(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
+    audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
