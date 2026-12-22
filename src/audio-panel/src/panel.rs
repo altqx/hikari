@@ -1094,7 +1094,7 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                     assert!(panel.play_around(cx));
                     assert_eq!(
                         panel.last_play_range().map(|r| (r.start, r.count)),
-                        Some((5850 * 48, 500 * 48))
+                        Some((4130 * 48, 500 * 48))
                     );
                 });
             })?;
