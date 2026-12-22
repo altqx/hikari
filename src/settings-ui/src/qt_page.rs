@@ -96,17 +96,32 @@ fn label_text(
     }
 }
 
+pub(crate) type SaveTyped =
+    Rc<dyn Fn(&mut SettingsPanelView, &str, &mut Context<SettingsPanelView>)>;
+
 pub(crate) struct RowInput {
     field: Entity<InputState>,
     shown: Option<String>,
+    save: SaveTyped,
 }
 
 impl RowInput {
-    pub(crate) fn new(field: &Entity<InputState>, shown: &str) -> Self {
+    pub(crate) fn typed(&self, cx: &App) -> SharedString {
+        self.field.read(cx).value()
+    }
+
+    pub(crate) fn new(field: &Entity<InputState>, shown: &str, save: SaveTyped) -> Self {
         Self {
             field: field.clone(),
             shown: Some(shown.to_owned()),
+            save,
         }
+    }
+
+    fn unsaved(&self, cx: &App) -> Option<(SaveTyped, SharedString)> {
+        let typed = self.typed(cx);
+        let shown = self.shown.as_deref()?;
+        (typed.as_ref() != shown).then(|| (Rc::clone(&self.save), typed))
     }
 }
 
@@ -260,6 +275,13 @@ impl SettingsPanelView {
         }
     }
 
+    pub(crate) fn save_typed_fields(&mut self, cx: &mut Context<Self>) {
+        let unsaved: Vec<_> = self.inputs.values().filter_map(|i| i.unsaved(cx)).collect();
+        for (save, typed) in unsaved {
+            save(self, &typed, cx);
+        }
+    }
+
     pub(crate) fn show_stored_value(&mut self, key: &str) {
         if let Some(input) = self.inputs.get_mut(key) {
             input.shown = None;
@@ -289,19 +311,21 @@ impl SettingsPanelView {
             state
         });
         let id = setting.to_owned();
+        let save: SaveTyped = Rc::new(move |this, text, cx| this.commit_input(&id, kind, text, cx));
+        let on_leave = Rc::clone(&save);
         let sub = cx.subscribe_in(
             &state,
             window,
             move |this, state, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    let text = state.read(cx).value().to_string();
-                    this.commit_input(&id, kind, &text, cx);
+                    let text = state.read(cx).value();
+                    on_leave(this, &text, cx);
                 }
             },
         );
         self.input_subscriptions.push(sub);
         self.inputs
-            .insert(setting.to_owned(), RowInput::new(&state, current));
+            .insert(setting.to_owned(), RowInput::new(&state, current, save));
         state
     }
 
@@ -953,7 +977,9 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn number_rows_keep_what_was_typed_or_stepped_when_focus_leaves(cx: &mut TestAppContext) {
+    fn number_rows_keep_what_was_typed_or_stepped_when_focus_leaves_or_the_window_closes(
+        cx: &mut TestAppContext,
+    ) {
         cx.update(|cx| {
             hikari_dock::init(cx);
             ensure_theme_initialized(cx);
@@ -1014,5 +1040,13 @@ mod tests {
                 assert_eq!(stored(zoom, cx), kept, "{typed:?}");
             });
         }
+
+        cx.update(|window, cx| {
+            let kept = field(&panel, kept, cx);
+            kept.update(cx, |input, cx| input.set_value("12", window, cx));
+            assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 9);
+            panel.update(cx, |panel, cx| panel.save_typed_fields(cx));
+            assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 12);
+        });
     }
 }

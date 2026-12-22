@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
@@ -9,8 +10,8 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::SettingLink;
 use hikari_shell::controls::{Button, ControlColours, rgba};
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle, SettingsTab,
-    dialog_body, dialog_window_handle, show_dialog_window,
+    AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle,
+    SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
 };
 
 use crate::menus::without_broken_filter;
@@ -253,10 +254,23 @@ fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
     spec.resizable = true;
     spec.flush = true;
     spec.footer_margin = Some(12.0);
+    let shown: Rc<RefCell<Option<Entity<SettingsDialogView>>>> = Rc::default();
+    let on_close: DialogAction = {
+        let shown = Rc::clone(&shown);
+        Rc::new(move |_, cx| {
+            if let Some(view) = shown.take() {
+                let panel = view.read(cx).panel.clone();
+                panel.update(cx, |panel, cx| panel.save_typed_fields(cx));
+            }
+        })
+    };
+    spec.on_accept = Some(Rc::clone(&on_close));
+    spec.on_reject = Some(on_close);
     show_dialog_window(
         spec,
         move |window, cx| {
             let view = cx.new(|cx| SettingsDialogView::new(window, cx));
+            shown.replace(Some(view.clone()));
             cx.set_global(OpenSettingsDialog(view.downgrade()));
             if let Some(step) = &step {
                 let panel = view.read(cx).panel.clone();

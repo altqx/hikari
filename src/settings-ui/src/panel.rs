@@ -28,6 +28,7 @@ use hikari_shell::{
 use serde_json::json;
 
 use crate::column::{Anchor, ColumnScroll};
+use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{
@@ -121,6 +122,7 @@ pub struct SettingsPanelView {
     pub(crate) menu_focus: HashMap<String, FocusHandle>,
     pub(crate) flashed_row: Option<String>,
     pub(crate) search_field: Option<Entity<InputState>>,
+    pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
@@ -208,6 +210,7 @@ impl SettingsPanelView {
             menu_focus: HashMap::new(),
             flashed_row: None,
             search_field: None,
+            project_keys: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
@@ -369,7 +372,8 @@ impl SettingsPanelView {
             state.focus_setting = None;
             cx.notify();
         });
-        let external = self.external_page_of_section(section_id, cx).is_some();
+        let external = self.tab(cx) == SettingsTab::Yours
+            && self.external_page_of_section(section_id, cx).is_some();
         self.column.go_to(if external {
             Anchor::Page(page_id)
         } else {
@@ -555,6 +559,7 @@ impl SettingsPanelView {
             &self.expanded_pages,
             self.search_result.as_ref(),
             &crate::project_pages::extra_project_pages(cx),
+            &|page| self.project_section_keys(page, cx),
         )
     }
 
@@ -897,6 +902,10 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
                 HotkeyWindow::Global,
             ));
             reg.register_handler(SETTINGS_COMMAND_ID, |args, _window, cx| {
+                if let Some(page) = args.get("page").and_then(|v| v.as_str()) {
+                    crate::dialog::open_settings_page(page, false, cx);
+                    return Ok(json!({ "dialog": crate::dialog::SETTINGS_DIALOG_ID }));
+                }
                 let link = args
                     .get("link")
                     .and_then(|v| v.as_str())

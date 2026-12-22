@@ -1,3 +1,6 @@
+use std::iter::repeat;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -10,16 +13,18 @@ use hikari_settings::{
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
-    rgba,
+    label_height, rgba,
 };
 use hikari_shell::{
     ProjectValueSource, ProjectValues, SettingsPageId, SettingsPageRegistry, SettingsTab,
     project_overrides, project_values, put_project_setting, spelling_project_choices,
     window_project,
 };
+use hikari_theme::UiFont;
 
+use crate::column::Anchor;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{RowInput, body_text_px, input_look, sized_input};
+use crate::qt_page::{RowInput, SaveTyped, body_text_px, input_look, sized_input};
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -34,8 +39,7 @@ pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
 const WINDOW: WindowId = WindowId(0);
 const CHOICE_WIDTH: f32 = 260.0;
 const PICK_WIDTH: f32 = 320.0;
-const LABEL_LINE: f32 = 16.0;
-const NOTE_LINE: f32 = 15.0;
+const NOTE_TEXT: f32 = 12.0;
 
 pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("title", "script-properties-title"),
@@ -45,6 +49,11 @@ pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("timing", "script-properties-timer"),
     ("update", "script-properties-editing"),
 ];
+
+fn note_height(cx: &App) -> f32 {
+    let font = UiFont::current(cx);
+    (f32::from(font.line_height) * NOTE_TEXT / f32::from(font.size)).ceil()
+}
 
 pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
     ("", "project-not-set"),
@@ -90,6 +99,7 @@ impl Row {
 enum Item {
     Row(Row),
     Note(SharedString),
+    AiKeys,
 }
 
 struct Section {
@@ -184,8 +194,8 @@ impl SettingsPanelView {
         Some(
             div()
                 .id(SharedString::from(format!("yours-elsewhere-{setting}")))
-                .text_size(px(12.0))
-                .line_height(px(NOTE_LINE))
+                .text_size(px(NOTE_TEXT))
+                .line_height(px(note_height(cx)))
                 .text_color(rgba(c.muted))
                 .underline()
                 .cursor_pointer()
@@ -335,6 +345,10 @@ impl SettingsPanelView {
                     key: "ai.privacy",
                     items: vec![Item::Row(Row::new(ids::AI_EXCLUDE, Control::Value))],
                 },
+                Section {
+                    key: "ai.keys",
+                    items: vec![Item::AiKeys],
+                },
             ],
             "updates" => {
                 let mut items = vec![Item::Row(Row::new(
@@ -376,12 +390,18 @@ impl SettingsPanelView {
         })
     }
 
+    /// The sections the Project tab shows for `page`, in order.
+    pub(crate) fn project_section_keys(&self, page: &str, cx: &App) -> Option<Vec<&'static str>> {
+        self.project_sections(page, cx)
+            .map(|sections| sections.iter().map(|s| s.key).collect())
+    }
+
     /// qt-final's Project tab: every project page stacked under its heading, in sidebar order.
     pub(crate) fn render_project_column(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Vec<(String, AnyElement)>> {
+    ) -> Option<Vec<(Option<Anchor>, AnyElement)>> {
         project_values(WINDOW, cx)?;
         let c = ControlColours::active(cx);
         let mut stacked: Vec<(String, SharedString, Vec<AnyElement>)> = Vec::new();
@@ -411,30 +431,32 @@ impl SettingsPanelView {
                 .unwrap_or_else(|| SharedString::from(id.as_str().to_owned()));
             stacked.push((id.as_str().to_owned(), title, vec![view.into_any_element()]));
         }
-        let mut pages = Vec::new();
+        let mut column: Vec<(Option<Anchor>, AnyElement)> = Vec::new();
         for (page, title, sections) in stacked {
-            pages.push((
-                page,
+            let keys = self.project_section_keys(&page, cx).unwrap_or_default();
+            column.push((
+                Some(Anchor::Page(page)),
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .when(!pages.is_empty(), |el| el.mt(px(24.0)))
+                    .when(!column.is_empty(), |el| el.mt(px(12.0)))
                     .child(
                         div()
                             .mt(px(12.0))
                             .text_size(px(20.0))
-                            .line_height(px(26.0))
+                            .line_height(px(24.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgba(c.text))
                             .child(title),
                     )
-                    .child(div().h(px(1.0)).bg(rgba(c.line)))
-                    .children(sections)
+                    .child(div().h(px(1.0)).mt(px(6.0)).mb(px(4.0)).bg(rgba(c.line)))
                     .into_any_element(),
             ));
+            let anchors = keys.into_iter().map(|key| Anchor::Section(key.to_owned()));
+            column.extend(anchors.map(Some).chain(repeat(None)).zip(sections));
         }
-        Some(pages)
+        Some(column)
     }
 
     /// The qt-final ProjectSettingsPages page for `page`, or `None` when the page has none.
@@ -453,7 +475,7 @@ impl SettingsPanelView {
                 let i18n = self.i18n.read(cx);
                 catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
             };
-            let mut rows = div().flex().flex_col().gap(px(10.0));
+            let mut rows = div().flex().flex_col().gap(px(8.0));
             for item in section.items {
                 rows = rows.child(match item {
                     Item::Note(text) => div()
@@ -461,6 +483,9 @@ impl SettingsPanelView {
                         .child(text)
                         .into_any_element(),
                     Item::Row(row) => self.render_project_row(row, &values, window, cx),
+                    Item::AiKeys => self
+                        .render_project_ai_keys(window, cx)
+                        .unwrap_or_else(|| div().into_any_element()),
                 });
             }
             out.push(
@@ -475,7 +500,7 @@ impl SettingsPanelView {
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
-                            .line_height(px(LABEL_LINE))
+                            .line_height(px(label_height(window, cx)))
                             .text_color(rgba(c.text))
                             .child(title),
                     )
@@ -546,8 +571,8 @@ impl SettingsPanelView {
         });
         let note_el = (!note.is_empty()).then(|| {
             div()
-                .text_size(px(12.0))
-                .line_height(px(NOTE_LINE))
+                .text_size(px(NOTE_TEXT))
+                .line_height(px(note_height(cx)))
                 .text_color(rgba(c.muted))
                 .child(note)
         });
@@ -558,8 +583,8 @@ impl SettingsPanelView {
             .flatten();
         let place_el = div()
             .id(SharedString::from(format!("project-elsewhere-{id}")))
-            .text_size(px(12.0))
-            .line_height(px(NOTE_LINE))
+            .text_size(px(NOTE_TEXT))
+            .line_height(px(note_height(cx)))
             .text_color(rgba(c.muted))
             .when(place.link.is_some(), |el| el.underline().cursor_pointer())
             .children(warn_icon)
@@ -618,7 +643,7 @@ impl SettingsPanelView {
             }
             control => {
                 let label_el = div()
-                    .line_height(px(LABEL_LINE))
+                    .line_height(px(label_height(window, cx)))
                     .text_color(rgba(c.text))
                     .child(label)
                     .into_any_element();
@@ -865,27 +890,32 @@ impl SettingsPanelView {
         });
         let id = setting.to_owned();
         let shown_key = key.clone();
+        let save: SaveTyped = Rc::new(move |this, raw, cx| {
+            this.show_stored_value(&shown_key);
+            let text = if trim { raw.trim() } else { raw };
+            let before = project_values(WINDOW, cx)
+                .map(|v| text_of(v.values.get(id.as_str())))
+                .unwrap_or_default();
+            if before != text {
+                let value = SettingValue::Text(text.to_owned());
+                let _ = put_project_setting(WINDOW, &id, Some(value), cx);
+            }
+            cx.notify();
+        });
+        let on_leave = Rc::clone(&save);
         let sub = cx.subscribe_in(
             &state,
             window,
             move |this, state, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    this.show_stored_value(&shown_key);
-                    let raw = state.read(cx).value().to_string();
-                    let text = if trim { raw.trim().to_owned() } else { raw };
-                    let before = project_values(WINDOW, cx)
-                        .map(|v| text_of(v.values.get(id.as_str())))
-                        .unwrap_or_default();
-                    if before != text {
-                        let _ =
-                            put_project_setting(WINDOW, &id, Some(SettingValue::Text(text)), cx);
-                    }
-                    cx.notify();
+                    let raw = state.read(cx).value();
+                    on_leave(this, &raw, cx);
                 }
             },
         );
         self.input_subscriptions.push(sub);
-        self.inputs.insert(key, RowInput::new(&state, current));
+        self.inputs
+            .insert(key, RowInput::new(&state, current, save));
         state
     }
 }

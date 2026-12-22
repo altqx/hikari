@@ -70,14 +70,22 @@ impl ColumnScroll {
     }
 
     fn scroll_top_for(&self, target: &Anchor) -> Option<Pixels> {
-        let Anchor::Row(setting) = target else {
-            return self.top_of(target);
+        let setting = match target {
+            Anchor::Page(_) => return self.top_of(target),
+            Anchor::Section(section) => {
+                let page = Anchor::Page(parent_page_of(section).to_owned());
+                return self.top_of(target).or_else(|| self.top_of(&page));
+            }
+            Anchor::Row(setting) => setting,
         };
         let view = self.handle.bounds();
         self.row_bounds
             .get()
             .map(|row| row.top() - self.handle.offset().y - view.top() - view.size.height / 3.0)
-            .or_else(|| self.top_of(&Anchor::Section(catalogue_section_of(setting).to_owned())))
+            .or_else(|| {
+                let section = catalogue_section_of(setting).to_owned();
+                self.scroll_top_for(&Anchor::Section(section))
+            })
     }
 
     fn settle(&mut self) {
@@ -176,8 +184,8 @@ impl SettingsPanelView {
             .then(|| self.render_project_column(window, cx))
             .flatten();
         if let Some(pages) = project {
-            for (page, content) in pages {
-                column.push(Some(Anchor::Page(page)), content);
+            for (anchor, content) in pages {
+                column.push(anchor, content);
             }
         } else {
             for entry in self.sidebar_entries(cx) {
