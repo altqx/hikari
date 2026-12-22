@@ -748,6 +748,7 @@ impl Render for QuickPick {
             id: "quickPickField",
             state: &self.field,
             label: self.accessible_name(),
+            description: self.options.placeholder.clone().into(),
             busy: self.options.busy,
             error: false,
             trailing: None,
