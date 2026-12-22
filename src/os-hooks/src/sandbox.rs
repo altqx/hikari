@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -152,6 +154,43 @@ impl SandboxChild {
     }
 }
 
+/// The whole environment and the folder a [`Launcher::start_piped`] child gets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChildSetup {
+    pub environment: BTreeMap<String, String>,
+    pub working_directory: Option<PathBuf>,
+}
+
+/// A child started by [`Launcher::start_piped`], with the parent's ends of its standard streams.
+pub struct PipedChild {
+    child: SandboxChild,
+    launcher: Launcher,
+    pub stdin: Option<File>,
+    pub stdout: Option<File>,
+    pub stderr: Option<File>,
+}
+
+impl PipedChild {
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn wait(&mut self) -> io::Result<i32> {
+        self.child.wait()
+    }
+
+    pub fn wait_timeout(&mut self, timeout: Duration) -> io::Result<Option<i32>> {
+        self.child.wait_timeout(timeout)
+    }
+
+    /// Ends the child and every process it started, and reaps the child.
+    pub fn kill_tree(&mut self) {
+        self.child.inner.kill_group();
+        self.launcher.kill_tree();
+        let _ = self.child.wait();
+    }
+}
+
 /// Starts child processes confined to an optional [`Profile`].
 pub struct Launcher {
     inner: platform::LauncherInner,
@@ -180,6 +219,23 @@ impl Launcher {
         self.inner
             .spawn(program, args)
             .map(|inner| SandboxChild { inner })
+    }
+
+    /// Starts `program` in a session of its own with piped standard streams and exactly `setup`'s environment.
+    pub fn start_piped(
+        mut self,
+        program: &Path,
+        args: &[OsString],
+        setup: &ChildSetup,
+    ) -> io::Result<PipedChild> {
+        let (inner, [stdin, stdout, stderr]) = self.inner.start_piped(program, args, setup)?;
+        Ok(PipedChild {
+            child: SandboxChild { inner },
+            launcher: self,
+            stdin: Some(stdin),
+            stdout: Some(stdout),
+            stderr: Some(stderr),
+        })
     }
 
     pub fn kill_tree(&mut self) {
@@ -267,6 +323,21 @@ pub mod probe {
                     open_file(&format!("write {}", args[i + 1]), &args[i + 1], true);
                     i += 2;
                 }
+                "env" if i + 1 < args.len() => {
+                    println!("env {}={:?}", args[i + 1], std::env::var(&args[i + 1]).ok());
+                    i += 2;
+                }
+                "cwd" => {
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    println!("cwd {}", cwd.display());
+                    i += 1;
+                }
+                "stdin" => {
+                    let mut line = String::new();
+                    let _ = io::stdin().read_line(&mut line);
+                    println!("stdin {}", line.trim_end());
+                    i += 1;
+                }
                 "sleep" if i + 1 < args.len() => {
                     let secs = args[i + 1].parse::<u64>().unwrap_or(0);
                     thread::sleep(Duration::from_secs(secs));
@@ -330,14 +401,14 @@ pub mod probe {
 
 #[cfg(unix)]
 mod platform {
-    use super::{Coverage, Network, Profile, SandboxOutput};
+    use super::{ChildSetup, Coverage, Network, Profile, SandboxOutput};
     use std::ffi::{CString, OsString};
-    use std::fs;
+    use std::fs::{self, File};
     use std::io::{self, Read};
+    use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::net::UnixStream;
-    #[cfg(target_os = "linux")]
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
@@ -424,6 +495,15 @@ mod platform {
     impl ChildInner {
         pub fn id(&self) -> u32 {
             self.child.id()
+        }
+
+        pub fn kill_group(&self) {
+            if let Ok(pid) = libc::pid_t::try_from(self.child.id())
+                && pid > 1
+            {
+                // SAFETY: `start_piped` made the child lead its own session, so the group holds only its processes.
+                unsafe { libc::killpg(pid, libc::SIGKILL) };
+            }
         }
 
         pub fn wait(&mut self) -> io::Result<i32> {
@@ -1019,21 +1099,61 @@ mod platform {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-
-            #[cfg(target_os = "linux")]
-            {
-                let plan = Arc::clone(&self.plan);
-                if plan.enabled {
-                    // SAFETY: Closure performs only async-signal-safe syscalls on pre-allocated buffers.
-                    unsafe {
-                        cmd.pre_exec(move || enter_linux_sandbox(&plan));
-                    }
-                }
-            }
-
+            self.confine(&mut cmd);
             let child = cmd.spawn()?;
             Ok(ChildInner { child })
         }
+
+        pub fn start_piped(
+            &mut self,
+            program: &Path,
+            args: &[OsString],
+            setup: &ChildSetup,
+        ) -> io::Result<(ChildInner, [File; 3])> {
+            let mut cmd = Command::new(program);
+            cmd.args(args)
+                .env_clear()
+                .envs(&setup.environment)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            if let Some(dir) = &setup.working_directory {
+                cmd.current_dir(dir);
+            }
+            // SAFETY: setsid is async-signal-safe and takes no pointers.
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            self.confine(&mut cmd);
+            let mut child = cmd.spawn()?;
+            let missing = || io::Error::other("a standard stream wasn't piped");
+            let stdin = OwnedFd::from(child.stdin.take().ok_or_else(missing)?);
+            let stdout = OwnedFd::from(child.stdout.take().ok_or_else(missing)?);
+            let stderr = OwnedFd::from(child.stderr.take().ok_or_else(missing)?);
+            Ok((
+                ChildInner { child },
+                [stdin.into(), stdout.into(), stderr.into()],
+            ))
+        }
+
+        #[cfg(target_os = "linux")]
+        fn confine(&self, cmd: &mut Command) {
+            let plan = Arc::clone(&self.plan);
+            if plan.enabled {
+                // SAFETY: Closure performs only async-signal-safe syscalls on pre-allocated buffers.
+                unsafe {
+                    cmd.pre_exec(move || enter_linux_sandbox(&plan));
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        fn confine(&self, _cmd: &mut Command) {}
 
         pub fn kill_tree(&mut self) {}
     }
@@ -1135,13 +1255,14 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{Coverage, Network, Profile, SandboxOutput};
+    use super::{ChildSetup, Coverage, Network, Profile, SandboxOutput};
     use crate::user_alone::{IntegrityLabel, current_user_sid_string, set_integrity_label};
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString, c_void};
-    use std::fs;
+    use std::fs::{self, File};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
     use std::path::{Path, PathBuf};
     use std::ptr;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -1207,11 +1328,11 @@ mod platform {
         SECURITY_MANDATORY_LOW_RID,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateMutexW, CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList,
-        EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
-        GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-        LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, OpenProcessToken,
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessAsUserW,
+        CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+        GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetExitCodeProcess, INFINITE,
+        InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
+        OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
         PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
         PROCESS_QUERY_LIMITED_INFORMATION, ReleaseMutex, STARTF_USESTDHANDLES, STARTUPINFOEXW,
         STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
@@ -1237,6 +1358,13 @@ mod platform {
 
         fn raw(&self) -> HANDLE {
             self.0
+        }
+
+        fn into_file(self) -> File {
+            let raw = self.0;
+            std::mem::forget(self);
+            // SAFETY: `raw` is a valid handle this value owned; the File now closes it.
+            unsafe { File::from_raw_handle(raw) }
         }
     }
 
@@ -1781,7 +1909,14 @@ mod platform {
         Some(job)
     }
 
-    fn create_inheritable_pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+    /// The end of a pipe the child inherits; the parent keeps the other.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ChildEnd {
+        Read,
+        Write,
+    }
+
+    fn create_inheritable_pipe(child_end: ChildEnd) -> io::Result<(OwnedHandle, OwnedHandle)> {
         let mut read_h: HANDLE = ptr::null_mut();
         let mut write_h: HANDLE = ptr::null_mut();
         let sa = SECURITY_ATTRIBUTES {
@@ -1795,8 +1930,12 @@ mod platform {
         }
         let read_owned = OwnedHandle::new(read_h).ok_or_else(io::Error::last_os_error)?;
         let write_owned = OwnedHandle::new(write_h).ok_or_else(io::Error::last_os_error)?;
-        // SAFETY: Clearing HANDLE_FLAG_INHERIT on the parent read end.
-        if unsafe { SetHandleInformation(read_owned.raw(), HANDLE_FLAG_INHERIT, 0) } == 0 {
+        let parent = match child_end {
+            ChildEnd::Read => &write_owned,
+            ChildEnd::Write => &read_owned,
+        };
+        // SAFETY: Clearing HANDLE_FLAG_INHERIT on the parent's end.
+        if unsafe { SetHandleInformation(parent.raw(), HANDLE_FLAG_INHERIT, 0) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok((read_owned, write_owned))
@@ -1827,6 +1966,22 @@ mod platform {
         })
     }
 
+    /// `NAME=value` entries sorted by name without case, as CreateProcessW wants them.
+    fn environment_block(environment: &BTreeMap<String, String>) -> Vec<u16> {
+        let mut entries: Vec<(&String, &String)> = environment.iter().collect();
+        entries.sort_by_key(|(name, _)| name.to_uppercase());
+        let mut block = Vec::new();
+        for (name, value) in entries {
+            block.extend(format!("{name}={value}").encode_utf16());
+            block.push(0);
+        }
+        if block.is_empty() {
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
     pub struct ChildInner {
         process: OwnedHandle,
         pid: u32,
@@ -1838,6 +1993,8 @@ mod platform {
         pub fn id(&self) -> u32 {
             self.pid
         }
+
+        pub fn kill_group(&self) {}
 
         pub fn wait(&mut self) -> io::Result<i32> {
             // SAFETY: Waiting indefinitely on owned process handle.
@@ -2051,9 +2208,59 @@ mod platform {
         }
 
         pub fn spawn(&mut self, program: &Path, args: &[OsString]) -> io::Result<ChildInner> {
-            let (out_read, out_write) = create_inheritable_pipe()?;
-            let (err_read, err_write) = create_inheritable_pipe()?;
+            let (out_read, out_write) = create_inheritable_pipe(ChildEnd::Write)?;
+            let (err_read, err_write) = create_inheritable_pipe(ChildEnd::Write)?;
+            let (process, pid) =
+                self.create_process(program, args, None, out_write, err_write, None)?;
+            Ok(ChildInner {
+                process,
+                pid,
+                stdout_reader: Some(drain_pipe(out_read)),
+                stderr_reader: Some(drain_pipe(err_read)),
+            })
+        }
 
+        pub fn start_piped(
+            &mut self,
+            program: &Path,
+            args: &[OsString],
+            setup: &ChildSetup,
+        ) -> io::Result<(ChildInner, [File; 3])> {
+            let (in_read, in_write) = create_inheritable_pipe(ChildEnd::Read)?;
+            let (out_read, out_write) = create_inheritable_pipe(ChildEnd::Write)?;
+            let (err_read, err_write) = create_inheritable_pipe(ChildEnd::Write)?;
+            let (process, pid) = self.create_process(
+                program,
+                args,
+                Some(in_read),
+                out_write,
+                err_write,
+                Some(setup),
+            )?;
+            Ok((
+                ChildInner {
+                    process,
+                    pid,
+                    stdout_reader: None,
+                    stderr_reader: None,
+                },
+                [
+                    in_write.into_file(),
+                    out_read.into_file(),
+                    err_read.into_file(),
+                ],
+            ))
+        }
+
+        fn create_process(
+            &mut self,
+            program: &Path,
+            args: &[OsString],
+            in_read: Option<OwnedHandle>,
+            out_write: OwnedHandle,
+            err_write: OwnedHandle,
+            setup: Option<&ChildSetup>,
+        ) -> io::Result<(OwnedHandle, u32)> {
             let job = agent_job(self.low_rights_helper.is_some());
             let job_raw: HANDLE = job.as_ref().map_or(ptr::null_mut(), OwnedHandle::raw);
 
@@ -2087,7 +2294,11 @@ mod platform {
                 false
             };
 
-            let inherited = [out_write.raw(), err_write.raw()];
+            let inherited: Vec<HANDLE> = in_read
+                .iter()
+                .chain([&out_write, &err_write])
+                .map(OwnedHandle::raw)
+                .collect();
             let attr_count = u32::from(has_container) + u32::from(!job_raw.is_null()) + 1;
 
             let mut attr_list = if attr_count > 0 {
@@ -2138,7 +2349,7 @@ mod platform {
                         0,
                         PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
                         inherited.as_ptr().cast(),
-                        std::mem::size_of_val(&inherited),
+                        std::mem::size_of_val(inherited.as_slice()),
                         ptr::null_mut(),
                         ptr::null(),
                     )
@@ -2163,7 +2374,9 @@ mod platform {
             let mut startup = STARTUPINFOEXW::default();
             startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-            startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+            startup.StartupInfo.hStdInput = in_read
+                .as_ref()
+                .map_or(INVALID_HANDLE_VALUE, OwnedHandle::raw);
             startup.StartupInfo.hStdOutput = out_write.raw();
             startup.StartupInfo.hStdError = err_write.raw();
             if let Some(desk_name) = self.desktop_name.as_mut() {
@@ -2174,12 +2387,19 @@ mod platform {
             }
 
             let mut pi = PROCESS_INFORMATION::default();
-            let flags = if attr_list.is_some() {
+            let mut flags = if attr_list.is_some() {
                 EXTENDED_STARTUPINFO_PRESENT
             } else {
                 0
             };
-            // SAFETY: All pointers in `startup` and `attr_list` remain live across CreateProcessW.
+            let environment = setup.map(|s| environment_block(&s.environment));
+            let folder = setup
+                .and_then(|s| s.working_directory.as_ref())
+                .map(|dir| wide_str(&native_path_string(dir)));
+            if setup.is_some() {
+                flags |= CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+            }
+            // SAFETY: All pointers in `startup`, `attr_list`, `environment` and `folder` remain live across CreateProcessW.
             let ok = unsafe {
                 CreateProcessW(
                     ptr::null(),
@@ -2188,12 +2408,15 @@ mod platform {
                     ptr::null(),
                     1,
                     flags,
-                    ptr::null(),
-                    ptr::null(),
+                    environment
+                        .as_ref()
+                        .map_or(ptr::null(), |block| block.as_ptr().cast()),
+                    folder.as_ref().map_or(ptr::null(), |dir| dir.as_ptr()),
                     &raw const startup.StartupInfo,
                     &mut pi,
                 )
             };
+            drop(in_read);
             drop(out_write);
             drop(err_write);
             drop(attr_list);
@@ -2205,14 +2428,7 @@ mod platform {
             if let Some(j) = job {
                 self.jobs.push(j);
             }
-            let stdout_reader = Some(drain_pipe(out_read));
-            let stderr_reader = Some(drain_pipe(err_read));
-            Ok(ChildInner {
-                process: proc_guard,
-                pid: pi.dwProcessId,
-                stdout_reader,
-                stderr_reader,
-            })
+            Ok((proc_guard, pi.dwProcessId))
         }
 
         pub fn kill_tree(&mut self) {

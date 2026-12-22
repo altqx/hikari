@@ -56,6 +56,7 @@ pub struct Button {
     min_width: f32,
     elide: bool,
     tooltip: Option<SharedString>,
+    aria_label: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
     focusable: bool,
@@ -75,6 +76,7 @@ impl Button {
             min_width: 80.0,
             elide: false,
             tooltip: None,
+            aria_label: None,
             focus: None,
             tab_index: None,
             focusable: true,
@@ -138,6 +140,12 @@ impl Button {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// The accessible name, where it says more than the visible label.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -361,10 +369,10 @@ impl RenderOnce for Button {
         let mut button = div()
             .id(self.id)
             .group(group)
-            .a11y_button(if icon_only {
-                self.tooltip.clone().unwrap_or_default()
-            } else {
-                self.label.clone()
+            .a11y_button(match self.aria_label {
+                Some(label) => label,
+                None if icon_only => self.tooltip.clone().unwrap_or_default(),
+                None => self.label.clone(),
             })
             .h(px(if icon_only {
                 ICON + 6.0

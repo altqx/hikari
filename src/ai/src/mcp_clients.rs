@@ -961,6 +961,12 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                 )
             })?;
             let launch = starter(&entry.plugin, &entry.plugin_server)?;
+            if launch.sandboxed {
+                return Err(format!(
+                    "plugin {}'s MCP server {} needs a sandbox, which plugin servers don't have yet",
+                    entry.plugin, entry.plugin_server
+                ));
+            }
             GuardedStdioSession::spawn(
                 &launch.program.to_string_lossy(),
                 &launch.arguments,
