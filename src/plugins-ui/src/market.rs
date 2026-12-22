@@ -21,7 +21,7 @@ use hikari_shell::{
 };
 
 use crate::installing::{
-    edit_installed, install_update, installer, locale, no_user_folder, offer_download,
+    edit_installed, install_update, locale, no_user_folder, offer_download, plugin_installer,
     reload_plugin, tell_not_installed, text,
 };
 use crate::manifest_text::say;
@@ -92,7 +92,7 @@ fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> on
 }
 
 fn serial_file(cx: &App) -> Option<PathBuf> {
-    let installer = installer(cx)?;
+    let installer = plugin_installer(cx)?;
     let registry = &installer.folders().registry;
     Some(registry.with_file_name("marketplace.json"))
 }
@@ -130,7 +130,7 @@ fn index_problem_text(problem: &IndexProblem, i18n: &I18n) -> String {
 }
 
 fn installed_plugins(cx: &App) -> Registry {
-    let mut installed = installer(cx)
+    let mut installed = plugin_installer(cx)
         .and_then(|installer| installer.registry().ok())
         .unwrap_or_default();
     installed.retain(|_, plugin| plugin.source != Source::Dev);
@@ -367,7 +367,7 @@ impl Marketplace {
     }
 
     fn apply_revocations(&mut self, cx: &mut Context<Self>) {
-        let Some(installer) = installer(cx) else {
+        let Some(installer) = plugin_installer(cx) else {
             return;
         };
         for change in self
@@ -410,7 +410,7 @@ impl Marketplace {
         else {
             return;
         };
-        let Some(installer) = installer(cx) else {
+        let Some(installer) = plugin_installer(cx) else {
             return;
         };
         self.updating = Some(listing.id.clone());
@@ -436,7 +436,7 @@ impl Marketplace {
     }
 
     fn take_update(&mut self, review: InstallReview, version: String, cx: &mut Context<Self>) {
-        let Some(installer) = installer(cx) else {
+        let Some(installer) = plugin_installer(cx) else {
             return;
         };
         let id = review.package.manifest.id.as_str();
@@ -448,7 +448,7 @@ impl Marketplace {
             UpdateStep::WaitUntilIdle => {
                 self.waiting_until_idle.insert(id.to_owned(), review);
             }
-            UpdateStep::Install => install_update(&review, cx),
+            UpdateStep::Install => install_update(review, cx),
         }
     }
 
@@ -456,7 +456,7 @@ impl Marketplace {
         if !plugin_is_busy(plugin, cx)
             && let Some(review) = self.waiting_until_idle.remove(plugin)
         {
-            install_update(&review, cx);
+            install_update(review, cx);
         }
     }
 
@@ -491,7 +491,7 @@ impl Marketplace {
         let Some((listing, listed)) = wanted else {
             return tell_not_listed(id, cx);
         };
-        let Some(installer) = installer(cx) else {
+        let Some(installer) = plugin_installer(cx) else {
             return tell_not_installed(Some(no_user_folder(cx)), cx);
         };
         self.downloading = Some(id.to_owned());

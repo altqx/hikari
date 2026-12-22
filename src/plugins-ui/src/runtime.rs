@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -236,7 +236,7 @@ pub struct PluginRuntimeState {
     pub project_cues: ProjectPluginCues,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
     pub network_enabled: bool,
-    being_replaced: BTreeSet<String>,
+    being_replaced: BTreeMap<String, Option<ManagedPluginSnapshot>>,
 }
 
 impl PluginRuntimeState {
@@ -255,7 +255,7 @@ impl PluginRuntimeState {
             project_cues: ProjectPluginCues::default(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
             network_enabled: false,
-            being_replaced: BTreeSet::new(),
+            being_replaced: BTreeMap::new(),
         }
     }
 
@@ -320,7 +320,7 @@ impl PluginRuntimeState {
         launch: Option<HostLaunchConfig>,
     ) {
         let plugin_id = snapshot.id.clone();
-        if self.being_replaced.contains(&plugin_id) {
+        if self.being_replaced.contains_key(&plugin_id) {
             return;
         }
         snapshot.package_root = package_root.clone();
@@ -406,14 +406,6 @@ impl PluginRuntimeState {
         self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
     }
 
-    /// Forgets a plugin whose files are about to change or go.
-    pub fn remove_plugin(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) {
-        self.unregister_plugin_contributions(bridge, plugin_id);
-        self.launches.remove(plugin_id);
-        self.plugins.remove(plugin_id);
-        self.shortcuts.resolve(&self.built_in_hotkeys);
-    }
-
     /// How to start each plugin that is on and has code.
     pub fn wanted_processes(&self) -> BTreeMap<String, HostLaunchConfig> {
         self.launches
@@ -437,13 +429,25 @@ impl PluginRuntimeState {
 
     /// Stops and forgets a plugin and keeps it out until [`Self::end_replacing`]; `false` if it already is.
     pub fn begin_replacing(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) -> bool {
-        if !self.being_replaced.insert(plugin_id.to_owned()) {
+        if self.being_replaced.contains_key(plugin_id) {
             return false;
         }
         self.unregister_plugin_contributions(bridge, plugin_id);
-        self.plugins.remove(plugin_id);
+        self.launches.remove(plugin_id);
+        let shown = self.plugins.remove(plugin_id);
+        self.being_replaced.insert(plugin_id.to_owned(), shown);
         self.shortcuts.resolve(&self.built_in_hotkeys);
         true
+    }
+
+    /// The installed plugins, with those whose files are being changed as they were before.
+    pub fn listed_plugins(&self) -> BTreeMap<&str, &ManagedPluginSnapshot> {
+        let changing = self.being_replaced.values().flatten();
+        self.plugins
+            .values()
+            .chain(changing)
+            .map(|plugin| (plugin.id.as_str(), plugin))
+            .collect()
     }
 
     /// Lets a plugin whose files have changed be registered again.

@@ -585,7 +585,6 @@ fn sync_plugins(
         return Vec::new();
     }
     for id in &replaced {
-        tracked.started.remove(id);
         tracked.fetching.remove(id);
     }
     tracked.plugins.retain(|(id, _)| !replaced.contains(id));
@@ -629,7 +628,6 @@ fn sync_plugins(
         .retain(|id| wanted.contains(id) && !replaced.contains(id));
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
-            tracked.started.remove(id);
             global.programs.end(id);
         }
     }

@@ -90,7 +90,9 @@ impl PluginsPanelController {
     pub fn choose_a_plugin(&mut self, state: &PluginRuntimeState) {
         let gone = match &self.selected {
             None => true,
-            Some(SelectedPluginTarget::Installed(id)) => !state.plugins.contains_key(id),
+            Some(SelectedPluginTarget::Installed(id)) => {
+                !state.listed_plugins().contains_key(id.as_str())
+            }
             Some(_) => false,
         };
         if gone && self.tab == PluginsTab::Installed {
@@ -104,7 +106,7 @@ impl PluginsPanelController {
     pub fn installed_rows(&self, state: &PluginRuntimeState) -> Vec<InstalledRow> {
         let q = self.filter_query.trim().to_ascii_lowercase();
         state
-            .plugins
+            .listed_plugins()
             .values()
             .filter(|p| {
                 q.is_empty()
@@ -145,10 +147,10 @@ impl PluginsPanelController {
 
     pub fn details(&self, state: &PluginRuntimeState) -> Option<PluginDetailsViewModel> {
         match self.selected.as_ref()? {
-            SelectedPluginTarget::Installed(id) => {
-                let p = state.plugins.get(id)?;
-                Some(details_from_snapshot(p))
-            }
+            SelectedPluginTarget::Installed(id) => state
+                .listed_plugins()
+                .get(id.as_str())
+                .map(|p| details_from_snapshot(p)),
             SelectedPluginTarget::RetiredBuiltIn(id) => {
                 let r = state.retired_built_ins.iter().find(|r| &r.id == id)?;
                 Some(PluginDetailsViewModel {

@@ -10,6 +10,7 @@ use hikari_plugin_runtime::installer::{InstallRefusal, InstallRefusalKind};
 use hikari_plugin_runtime::package::{
     MAX_PACKAGE_FILES, PackageProblem, PackageProblemKind, this_platform,
 };
+use hikari_plugin_runtime::package_file::PackageReadError;
 
 use crate::coordination::parse_url_authority;
 use crate::wiring::PLUGIN_API_VERSION;
@@ -314,7 +315,7 @@ pub(crate) fn package_problem_text(problem: &PackageProblem, i18n: &I18n) -> Str
 }
 
 /// Why a package can't be installed.
-pub(crate) fn refusal_text(refusal: &InstallRefusal, i18n: &I18n) -> String {
+pub fn refusal_text(refusal: &InstallRefusal, i18n: &I18n) -> String {
     match refusal.kind {
         InstallRefusalKind::Package => match &refusal.package {
             Some(problem) => package_problem_text(problem, i18n),
@@ -346,10 +347,14 @@ pub(crate) fn refusal_text(refusal: &InstallRefusal, i18n: &I18n) -> String {
     }
 }
 
-pub(crate) fn unreadable_file_text(file: &Path, i18n: &I18n) -> String {
-    say(
-        i18n,
-        "plugins-hikarisub-can-t-read",
-        &[&file.display().to_string()],
-    )
+/// Why a package file can't be read.
+pub fn package_read_text(file: &Path, error: &PackageReadError, i18n: &I18n) -> String {
+    match error {
+        PackageReadError::Unreadable => say(
+            i18n,
+            "plugins-hikarisub-can-t-read",
+            &[&file.display().to_string()],
+        ),
+        PackageReadError::Package(problem) => package_problem_text(problem, i18n),
+    }
 }

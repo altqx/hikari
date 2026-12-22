@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 
 use crate::events::PluginEvents;
 use crate::installing::{
-    install_dev_folder, install_package_file, installer, pick_dev_folder, pick_plugin_package,
+    install_dev_folder, install_package_file, pick_dev_folder, pick_plugin_package,
+    plugin_installer,
 };
 use crate::panel::PANEL_PLUGINS;
 use crate::processes::{
@@ -163,8 +164,8 @@ fn host_binary() -> PathBuf {
 }
 
 /// Registers every plugin in the user folder's `plugins.json` with the runtime.
-fn load_installed_plugins(rt: &PluginRuntimeGlobal, cx: &App) {
-    let Some(installer) = installer(cx) else {
+pub(crate) fn load_installed_plugins(rt: &PluginRuntimeGlobal, cx: &App) {
+    let Some(installer) = plugin_installer(cx) else {
         return;
     };
     for id in installer.registry().unwrap_or_default().keys() {
@@ -213,7 +214,7 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
         return Err("plugin runtime is not installed".to_owned());
     };
     if rt.with_state(|st| st.plugins.contains_key(plugin_id)) {
-        installer(cx)
+        plugin_installer(cx)
             .ok_or_else(|| tr(cx, "plugins-plugins-need-a-user-folder", &[]))?
             .set_enabled(plugin_id, enabled)?;
     }
@@ -576,7 +577,7 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
             });
             for command in [COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE] {
                 registry.set_availability(command, |cx| {
-                    if installer(cx).is_some() {
+                    if plugin_installer(cx).is_some() {
                         CommandAvailability::Enabled
                     } else {
                         CommandAvailability::Disabled(None)
