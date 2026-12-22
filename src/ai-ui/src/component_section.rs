@@ -572,7 +572,6 @@ impl Render for AiComponentSectionView {
         let mut auto_update_note = div()
             .id("aiAutoUpdateNote")
             .w_full()
-            .text_size(px(12.0))
             .text_color(muted)
             .child(auto_update_note_text);
         auto_update_note = match dir {

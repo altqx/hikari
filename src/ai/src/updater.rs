@@ -792,6 +792,7 @@ impl AiSidecarUpdater {
             self.current = std::mem::take(&mut self.previous);
         }
         self.clear_available(version);
+        self.prune();
         self.save();
     }
 
