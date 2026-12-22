@@ -875,6 +875,7 @@ impl SideBarFrameState {
         } else if let Some(entry) = slot.active.as_deref().and_then(|name| catalog.get(name)) {
             div()
                 .id(("hikari-sb-pane", edge_ix))
+                .track_focus(&entry.focus_handle(cx).tab_stop(false))
                 .role(accesskit::Role::Pane)
                 .aria_label(entry.title())
                 .flex_1()

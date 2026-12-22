@@ -1,4 +1,4 @@
-use gpui::{App, BorrowAppContext as _};
+use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_node_panel::NodeEffects;
 use hikari_shell::menu_ids::{
@@ -10,16 +10,17 @@ use hikari_shell::menu_ids::{
     VIEW_RESET_SIDE_BARS, panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, PanelAction,
-    request_panel,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
+    PanelAction, WorkspaceHandle, request_panel,
 };
+use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
 use serde_json::{Value, json};
 
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
-    dock, edge_slot, has_backup, ids, in_main_window, in_node_effects, is_locked, registered,
-    reset_layout, reset_side_bars, restore_backup, saved_layout_rows, set_locked, set_node_effects,
-    update_side_bars, visual_edge,
+    dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
+    registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows, set_locked,
+    set_node_effects, show_panel, update_side_bars, visual_edge,
 };
 
 pub(super) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
@@ -31,15 +32,153 @@ const TOGGLE_RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
 const SWAP_SIDE_BARS: &str = "GLOBAL_SWAP_SIDE_BARS";
 const NODE_EFFECTS_COMMANDS: [&str; 2] = ["GLOBAL_NODE_EFFECTS", "GLOBAL_TOGGLE_NODE_EFFECTS"];
 
-const SHOW_COMMANDS: [(&str, &str, bool); 7] = [
-    ("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, true),
-    ("GLOBAL_SHOW_LOG", ids::LOG, true),
-    ("GLOBAL_SHOW_GRID", ids::GRID, false),
-    ("GLOBAL_HISTORY", ids::HISTORY, false),
-    ("GLOBAL_SHOW_AI_AGENT", ids::AGENT, false),
-    ("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, false),
-    ("audio.toggle", ids::AUDIO, true),
+#[derive(Clone, Copy, PartialEq)]
+enum Opens {
+    Show,
+    Toggle,
+    Find { replace: bool },
+}
+
+#[derive(Clone, Copy)]
+struct PanelCommand {
+    id: &'static str,
+    panel: &'static str,
+    opens: Opens,
+    needs_file: bool,
+    lane_handler_wins: bool,
+}
+
+impl PanelCommand {
+    const fn new(id: &'static str, panel: &'static str, opens: Opens) -> Self {
+        Self {
+            id,
+            panel,
+            opens,
+            needs_file: false,
+            lane_handler_wins: false,
+        }
+    }
+
+    const fn needs_file(mut self) -> Self {
+        self.needs_file = true;
+        self
+    }
+
+    const fn lane_handler_wins(mut self) -> Self {
+        self.lane_handler_wins = true;
+        self
+    }
+
+    fn run(self, args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+        let opened = match self.opens {
+            Opens::Show => request_panel(self.panel, PanelAction::Show, cx),
+            Opens::Toggle => request_panel(self.panel, PanelAction::Toggle, cx),
+            Opens::Find { .. } if !is_empty_command_args(args) => {
+                return run_find_replace_command(args, cx);
+            }
+            Opens::Find { replace } => {
+                in_main_window(cx, move |dock, window, cx| {
+                    open_find(dock, replace, window, cx);
+                });
+                registered(self.panel, cx)
+            }
+        };
+        if opened {
+            Ok(json!({ "panel": self.panel }))
+        } else {
+            Err(CommandError::Execution(format!(
+                "the {} panel is not here",
+                self.panel
+            )))
+        }
+    }
+
+    fn availability(self, cx: &App) -> CommandAvailability {
+        if !registered(self.panel, cx) {
+            CommandAvailability::Disabled(None)
+        } else if self.needs_file && !file_open(cx) {
+            CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
+        } else if self.opens == Opens::Toggle {
+            locked_reason(cx)
+        } else {
+            CommandAvailability::Enabled
+        }
+    }
+}
+
+const PANEL_COMMANDS: [PanelCommand; 12] = [
+    PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
+    PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
+    PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
+    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::Show).needs_file(),
+    PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false }).needs_file(),
+    PanelCommand::new(
+        "GLOBAL_FIND_REPLACE",
+        ids::SEARCH,
+        Opens::Find { replace: true },
+    )
+    .needs_file(),
+    PanelCommand::new("GLOBAL_SHOW_SHIFT_TIMES", ids::TIMING, Opens::Show),
+    PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
+        .needs_file()
+        .lane_handler_wins(),
+    PanelCommand::new("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, Opens::Show),
+    PanelCommand::new("GLOBAL_SHOW_AI_AGENT", ids::AGENT, Opens::Show),
+    PanelCommand::new("GLOBAL_SHOW_AI_REVIEW", ids::REVIEW, Opens::Show).lane_handler_wins(),
+    PanelCommand::new("audio.toggle", ids::AUDIO, Opens::Toggle).lane_handler_wins(),
 ];
+
+fn file_open(cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .is_some_and(|workspace| workspace.0.read(cx).active_document().is_some())
+}
+
+fn open_find(dock: &Entity<DockWorkspace>, replace: bool, window: &mut Window, cx: &mut App) {
+    let find_view = |cx: &App| {
+        let entry = dock.read(cx).catalog().get(ids::SEARCH)?;
+        entry.any_view().downcast::<FindReplacePanelView>().ok()
+    };
+    let has_focus = panel_has_focus(dock, ids::SEARCH, window, cx);
+    let replace_shown = find_view(cx).is_some_and(|view| view.read(cx).replace_shown());
+    if has_focus && (!replace || replace_shown) {
+        hide_panel(dock, ids::SEARCH, window, cx);
+        if let Some(editor) = dock.read(cx).catalog().get(ids::EDITOR) {
+            window.focus(&editor.focus_handle(cx), cx);
+        }
+        return;
+    }
+    show_panel(dock, ids::SEARCH, window, cx);
+    if let Some(view) = find_view(cx) {
+        view.update(cx, |view, cx| {
+            view.escape_focus(cx);
+            view.open_find(replace, None, cx);
+            view.focus_find(window, cx);
+        });
+    }
+}
+
+fn panel_has_focus(
+    dock: &Entity<DockWorkspace>,
+    panel: &str,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    let Some(entry) = dock.read(cx).catalog().get(panel) else {
+        return false;
+    };
+    let focus = entry.focus_handle(cx);
+    let floating = dock
+        .read(cx)
+        .floating_host()
+        .read(cx)
+        .floating_window(panel);
+    match floating {
+        Some(floating) => floating
+            .update(cx, |_, window, cx| focus.contains_focused(window, cx))
+            .unwrap_or(false),
+        None => focus.contains_focused(window, cx),
+    }
+}
 
 fn locked_reason(cx: &App) -> CommandAvailability {
     if is_locked(cx) {
@@ -219,32 +358,16 @@ pub(super) fn register(cx: &mut App) {
             });
         }
 
-        for (id, panel, toggles) in SHOW_COMMANDS {
-            ensure(reg, id);
-            if id == "audio.toggle" && reg.has_handler(id) {
+        for command in PANEL_COMMANDS {
+            ensure(reg, command.id);
+            if command.lane_handler_wins && reg.has_handler(command.id) {
                 continue;
             }
-            reg.register_handler(id, move |_, _, cx| {
-                let action = if toggles {
-                    PanelAction::Toggle
-                } else {
-                    PanelAction::Show
-                };
-                request_panel(panel, action, cx);
-                Ok(json!({ "panel": panel }))
-            });
-            if toggles {
-                reg.set_checked(id, move |cx| panel_shown(panel, cx));
+            reg.register_handler(command.id, move |args, _, cx| command.run(args, cx));
+            if command.opens == Opens::Toggle {
+                reg.set_checked(command.id, move |cx| panel_shown(command.panel, cx));
             }
-            reg.set_availability(id, move |cx| {
-                if !registered(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else if toggles {
-                    locked_reason(cx)
-                } else {
-                    CommandAvailability::Enabled
-                }
-            });
+            reg.set_availability(command.id, move |cx| command.availability(cx));
         }
 
         for panel in VIEW_PANEL_IDS {
@@ -445,4 +568,80 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
             CommandAvailability::Disabled(None)
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AppContext as _;
+    use hikari_ass::load_ass;
+    use hikari_document::Document;
+    use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_shell::SettingsHandle;
+
+    use super::*;
+    use crate::{ShellWindow, build_service_registry, install_standard_globals};
+
+    #[test]
+    fn panel_commands_open_and_focus_their_panel_or_fail() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let plugin_runtime = PluginRuntimeGlobal::new(None);
+                let services = build_service_registry(&plugin_runtime, None);
+                install_standard_globals(cx, None, None, services, plugin_runtime);
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |settings, cx| {
+                    settings
+                        .set(hikari_settings::ids::AI_OFF, false, cx)
+                        .unwrap();
+                });
+                let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                let document = Document::new(load_ass(b"[Script Info]\n").document);
+                workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
+            });
+            let window = session
+                .open_window(hikari_test_support::viewport(1280, 800), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
+                })
+                .await?;
+            let run = |id: &'static str| -> gpui::Result<bool> {
+                let ran = session
+                    .update(|cx| CommandRegistry::dispatch_global(id, &Value::Null, None, cx));
+                session.draw_window(window)?;
+                Ok(ran.is_ok())
+            };
+
+            for command in PANEL_COMMANDS {
+                session.update_window(window, |_, window, cx| {
+                    let dock = dock(cx).expect("the window has a dock");
+                    hide_panel(&dock, command.panel, window, cx);
+                    window.blur();
+                })?;
+                session.draw_window(window)?;
+                let ran = run(command.id)?;
+                let (known, shown, focused) = session.update_window(window, |_, window, cx| {
+                    let dock = dock(cx).expect("the window has a dock");
+                    (
+                        registered(command.panel, cx),
+                        panel_shown(command.panel, cx),
+                        panel_has_focus(&dock, command.panel, window, cx),
+                    )
+                })?;
+                assert_eq!(
+                    (ran, shown, focused),
+                    (known, known, known),
+                    "{}: (ran, shown, focused)",
+                    command.id
+                );
+            }
+
+            assert!(run("GLOBAL_FIND_REPLACE")?);
+            assert!(run("GLOBAL_FIND_REPLACE")?);
+            assert!(
+                !session.update(|cx| panel_shown(ids::SEARCH, cx)),
+                "Find and replace closes the panel that has the keys"
+            );
+            Ok(())
+        })
+        .expect("panel commands run in a headless window");
+    }
 }

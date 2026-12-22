@@ -241,12 +241,16 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
 
     fn content_frame(
         &self,
-        _group: &TabGroupContext,
+        group: &TabGroupContext,
         _window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
+        let focus = group.active_panel().map(|panel| panel.focus_handle(cx));
         div()
             .id("tab-group-content")
+            .when_some(focus, |body, focus| {
+                body.track_focus(&focus.tab_stop(false))
+            })
             .p(px(PANEL_BODY_MARGIN))
             .bg(DockPalette::from_app(cx).field)
     }

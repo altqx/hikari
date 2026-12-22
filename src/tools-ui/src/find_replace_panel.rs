@@ -901,6 +901,10 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
+    pub fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
     pub fn escape_focus(&mut self, cx: &mut Context<Self>) {
         self.find_focused = false;
         cx.notify();

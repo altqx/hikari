@@ -39,7 +39,7 @@ use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
-pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_QC_NOTES";
+pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_SHOW_QC_NOTES";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const READING_SOURCE: &str = "reading";
 pub const EFFECTS_SOURCE: &str = "effects";

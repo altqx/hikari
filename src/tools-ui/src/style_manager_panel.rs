@@ -1335,7 +1335,6 @@ impl PanelRegistration for StyleManagerPanelRegistration {
             icon: Some("styles".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(180.0), px(120.0)),
-            toggle_command: Some(STYLE_MANAGER_COMMAND_ID.into()),
             ..PanelDescriptor::new(STYLE_MANAGER_PANEL_NAME, "search-styles")
         }
     }
