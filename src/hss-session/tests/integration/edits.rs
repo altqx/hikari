@@ -1,6 +1,8 @@
 use crate::{MemoryIncludes, line_of, open};
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssBlock, IncludeError, IncludeResolver, TextDirection, parse_hss};
+use hikari_hss::{
+    HssBlock, IncludeError, IncludeResolver, TextDirection, format_hss_time, parse_hss,
+};
 use hikari_hss_session::{FsIncludeResolver, HssBinding, HssSaveRefusal, UnsupportedEdit};
 use hikari_subtitle::{AttachmentKind, Extradata, Line, Record, SectionKind, SharedLine};
 use std::collections::{BTreeMap, HashMap};
@@ -62,8 +64,8 @@ style: Song
 type Shown = (
     Vec<(
         bool,
-        i64,
-        i64,
+        String,
+        String,
         String,
         String,
         String,
@@ -102,8 +104,8 @@ fn shown(doc: &SubtitleDocument) -> Shown {
         .map(|l| {
             (
                 l.comment,
-                l.start.value.microseconds(),
-                l.end.value.microseconds(),
+                format_hss_time(l.start.value),
+                format_hss_time(l.end.value),
                 text(&l.style),
                 text(&l.actor),
                 text(&l.text),

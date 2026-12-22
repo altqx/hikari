@@ -100,6 +100,8 @@ pub trait IncludeResolver: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedDocument {
     pub styles: Vec<StyleBlock>,
+    /// The included files' styles, before the root file's own override them.
+    pub included_styles: Vec<StyleBlock>,
     pub blocks: Vec<HssBlock>,
     pub mux: Option<MuxBlock>,
     pub mux_tracks: Vec<MuxTrackBlock>,
@@ -138,10 +140,12 @@ pub fn resolve_includes(
         resolver,
         &mut stack,
     )?;
+    let included_styles = state.styles.clone();
     state.merge_document_blocks(doc, root_path, DocumentTime::from_microseconds(0), false)?;
 
     Ok(ResolvedDocument {
         styles: state.styles,
+        included_styles,
         blocks: state.blocks,
         mux: state.mux,
         mux_tracks: state.mux_tracks,

@@ -1,17 +1,27 @@
 use crate::binding::UnsupportedEdit;
 use crate::project::{projected_line, shown_style_name};
-use hikari_hss::{BlockMeta, HssBlock, HssId, LineBlock, StyleBlock};
-use hikari_subtitle::{GroupMarker, Line, LineVisibility};
+use hikari_hss::{BlockMeta, HssBlock, HssId, LineBlock, StyleBlock, format_hss_time};
+use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineVisibility};
 use std::collections::{HashMap, HashSet};
 
 const TM_ORDER_KEY: &[u8] = b"_hikari_tm_order";
 const PLANE_KEY: &[u8] = b"_aegi_perspective_ambient_plane";
 
 pub(crate) fn same_line(a: &Line, b: &Line) -> bool {
+    a.start.value == b.start.value && a.end.value == b.end.value && same_beyond_times(a, b)
+}
+
+/// Whether `read` is `line` as a changed block stores it, with times in whole milliseconds.
+pub(crate) fn kept_line(line: &Line, read: &Line) -> bool {
+    let same_time = |a: DocumentTime, b: DocumentTime| format_hss_time(a) == format_hss_time(b);
+    same_time(line.start.value, read.start.value)
+        && same_time(line.end.value, read.end.value)
+        && same_beyond_times(line, read)
+}
+
+fn same_beyond_times(a: &Line, b: &Line) -> bool {
     a.comment == b.comment
         && a.layer.value == b.layer.value
-        && a.start.value == b.start.value
-        && a.end.value == b.end.value
         && a.style == b.style
         && a.actor == b.actor
         && a.bookmark == b.bookmark

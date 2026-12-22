@@ -6,8 +6,8 @@ use crate::project::{
     projected_line, style_records,
 };
 use crate::reconcile::{
-    Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, new_line_block, same_line,
-    text, unused_id,
+    Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
+    same_line, text, unused_id,
 };
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
@@ -15,7 +15,7 @@ use crate::styles::{lost_styles, reconcile_styles};
 use hikari_document::{ImportHookFn, Loaded, SubtitleDocument};
 use hikari_hss::{
     HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError, IncludeLimits,
-    IncludeResolver, ReadOnlyReason, encode_hss, parse_hss, resolve_includes,
+    IncludeResolver, ReadOnlyReason, encode_block, encode_hss, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{Line, LineId, Record, SectionKind, StyleRecord};
 use std::collections::{HashMap, HashSet};
@@ -156,7 +156,7 @@ fn resolve(
         .collect();
     (
         Some(IncludedContent {
-            styles: resolved.styles,
+            styles: resolved.included_styles,
             blocks,
             diagnostics: resolved.diagnostics,
         }),
@@ -423,7 +423,12 @@ impl HssBinding {
         let bytes = encode_hss(&hss);
         let reparsed = parse_hss(&bytes);
         if reparsed.document.is_read_only() {
-            return Err(HssSaveRefusal::Unreadable(reparsed.diagnostics));
+            let unreadable = unreadable_edits(&hss, &origins);
+            return Err(if unreadable.is_empty() {
+                HssSaveRefusal::Unreadable(reparsed.diagnostics)
+            } else {
+                HssSaveRefusal::Unsupported(unreadable)
+            });
         }
         let Projection {
             parts,
@@ -456,6 +461,30 @@ impl HssBinding {
     }
 }
 
+/// The changed Lines and styles that don't read back as one block of their own.
+fn unreadable_edits(hss: &HssDocument, origins: &HashMap<LineId, Origin>) -> Vec<UnsupportedEdit> {
+    let reads_back = |block: &HssBlock| {
+        let mut file = b"HikariSub Source 1\n\n".to_vec();
+        file.extend(encode_block(block));
+        let read = parse_hss(&file).document;
+        !read.is_read_only() && read.blocks.len() == 1
+    };
+    hss.blocks
+        .iter()
+        .filter(|block| block.meta().is_some_and(|m| m.edited) && !reads_back(block))
+        .filter_map(|block| match block {
+            HssBlock::Line(line) => origins
+                .iter()
+                .find(|(_, origin)| origin.id() == &line.id)
+                .map(|(id, _)| UnsupportedEdit::LineNotKept { line: *id }),
+            HssBlock::Style(style) => Some(UnsupportedEdit::StyleNotKept {
+                name: style.name.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The Lines of `document` that a file read back as `read` doesn't show the same way, in the same order.
 fn lost_lines(
     document: &SubtitleDocument,
@@ -477,14 +506,14 @@ fn lost_lines(
     let mut lost: Vec<UnsupportedEdit> = own
         .iter()
         .enumerate()
-        .filter(|(i, line)| !read_own.get(*i).is_some_and(|r| same_line(line, r)))
+        .filter(|(i, line)| !read_own.get(*i).is_some_and(|r| kept_line(line, r)))
         .map(|(_, line)| UnsupportedEdit::LineNotKept { line: line.id })
         .collect();
     let in_place = included.len() == read_included.len()
         && included
             .iter()
             .zip(&read_included)
-            .all(|(a, b)| same_line(a, b));
+            .all(|(a, b)| kept_line(a, b));
     if !in_place {
         lost.push(UnsupportedEdit::IncludedLinesMoved);
     }
