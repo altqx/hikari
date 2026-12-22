@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyElement, App, Context, ElementId, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::DocumentId;
 use hikari_editor_core::tag_cleanup::{
@@ -377,7 +377,7 @@ impl RemoveTagsDialog {
             };
             let on = self.cleanup.contains(key);
             let box_ = checkbox(
-                SharedString::from(format!("removeTagsCleanup_{key}")),
+                ElementId::from((ElementId::from("removeTagsCleanup"), key)),
                 Some(tr(cx, name_id)),
                 on,
                 true,
