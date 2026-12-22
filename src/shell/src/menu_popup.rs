@@ -484,10 +484,12 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
     let registry = cx.try_global::<CommandRegistry>();
     let command_state = |id: &str| -> (CommandAvailability, MenuCheck) {
         registry.map_or((CommandAvailability::Enabled, MenuCheck::None), |reg| {
-            let check = if reg.is_checkable(id) {
-                MenuCheck::Check(reg.is_checked(id, cx))
-            } else {
+            let check = if !reg.is_checkable(id) {
                 MenuCheck::None
+            } else if RADIO_COMMANDS.contains(&id) {
+                MenuCheck::Radio(reg.is_checked(id, cx))
+            } else {
+                MenuCheck::Check(reg.is_checked(id, cx))
             };
             (reg.availability(id, cx), check)
         })
@@ -1510,6 +1512,15 @@ const CLOSING_CHECK_COMMANDS: &[&str] = &[
     "GLOBAL_TOGGLE_LOCK_LAYOUT",
     "GLOBAL_VIDEO_ZOOM",
     "VIDEO_FULL_SCREEN",
+];
+
+const RADIO_COMMANDS: &[&str] = &[
+    "GLOBAL_GRID_TAGS_HIDE",
+    "GLOBAL_GRID_TAGS_REPLACE",
+    "GLOBAL_GRID_TAGS_SHOW",
+    "session.restore.0",
+    "session.restore.1",
+    "session.restore.2",
 ];
 
 pub(crate) fn row_action(item: &MenuItem, modifiers: Modifiers, cx: &App) -> RowAction {
