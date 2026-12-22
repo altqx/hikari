@@ -1,12 +1,11 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global};
+use gpui::App;
 use hikari_audio_core::AudioBox;
 use hikari_document::DocumentId;
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
-use hikari_shell::{WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle};
+use hikari_shell::{WindowDocumentChanged, WorkspaceHandle};
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
 use crate::audio_wiring::{
@@ -35,27 +34,11 @@ struct MediaTabs {
     asked_by_user: bool,
 }
 
-/// The video each subtitle file that is still being opened was started with.
-#[derive(Default)]
-struct LaunchVideos(HashMap<PathBuf, PathBuf>);
-
-impl Global for LaunchVideos {}
-
 /// Shows each tab's own video, audio, keyframes and timecodes while that tab is the current one.
 pub(crate) fn install_media_tabs(cx: &mut App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    cx.subscribe(&workspace, |workspace, event: &WorkspaceChanged, cx| {
-        if let WorkspaceChanged::Opened(document) = event {
-            let path = workspace.read(cx).source_file(*document).map(PathBuf::from);
-            let videos = &mut cx.default_global::<LaunchVideos>().0;
-            if let Some(video) = path.and_then(|path| videos.remove(&path)) {
-                give_tab_video(*document, video, cx);
-            }
-        }
-    })
-    .detach();
     cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {
         for_window(event.window, cx, follow_current_tab);
     })
@@ -127,27 +110,7 @@ pub(crate) fn document_for_media(cx: &mut App) -> Option<DocumentId> {
     media_document(cx)
 }
 
-/// Gives a subtitle file that is still being opened the video it was started with.
-pub(crate) fn pair_launch_video(subtitles: PathBuf, video: PathBuf, cx: &mut App) {
-    let videos = &mut cx.default_global::<LaunchVideos>().0;
-    videos.insert(subtitles, video);
-}
-
-/// Forgets the video of a subtitle file that could not be opened.
-pub(crate) fn drop_launch_video(subtitles: &Path, cx: &mut App) {
-    cx.default_global::<LaunchVideos>().0.remove(subtitles);
-}
-
-pub(crate) fn open_video_in_new_tab(video: PathBuf, cx: &mut App) {
-    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let window = media_window(cx);
-    let document = workspace.update(cx, |workspace, cx| workspace.create_new_in(window, cx));
-    give_tab_video(document, video, cx);
-}
-
-fn give_tab_video(document: DocumentId, video: PathBuf, cx: &mut App) {
+pub(crate) fn give_tab_video(document: DocumentId, video: PathBuf, cx: &mut App) {
     let video = media_path(video).to_string_lossy().into_owned();
     update_tab_media(document, cx, |media| media.set_video(video));
     reopen_tab_media(document, MediaFile::Video, cx);

@@ -949,10 +949,9 @@ impl VideoSession {
 
     pub fn set_subtitles(&mut self, ass_bytes: Vec<u8>) -> Result<u64, String> {
         self.ass_bytes = ass_bytes;
-        self.subtitles_enabled = !self.ass_bytes.is_empty();
-        let generation = self.prepare_subtitles()?;
+        let prepared = self.prepare_subtitles();
         self.rerender_current_overlay();
-        Ok(generation)
+        prepared
     }
 
     fn refresh_applied_matrix(&mut self) {
@@ -997,6 +996,12 @@ impl VideoSession {
     }
 
     fn prepare_subtitles(&mut self) -> Result<u64, String> {
+        let prepared = self.prepare_script();
+        self.subtitles_enabled = prepared.is_ok() && !self.ass_bytes.is_empty();
+        prepared
+    }
+
+    fn prepare_script(&mut self) -> Result<u64, String> {
         if let Some(renderer) = self.renderer.as_mut() {
             let snap = RenderSnapshot {
                 script: self.ass_bytes.clone(),
@@ -1378,7 +1383,9 @@ impl VideoSession {
                 .take_for_frame(decision.target_frame, &mut self.pool)
                 && slot.frame.index == decision.target_frame
             {
-                let overlay = if slot.subtitle_generation == self.subtitle_generation {
+                let overlay = if self.subtitles_enabled
+                    && slot.subtitle_generation == self.subtitle_generation
+                {
                     slot.overlay
                 } else {
                     self.frame_overlay(&slot.frame)

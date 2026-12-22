@@ -10,16 +10,15 @@ use hikari_shell::{
     WorkspaceHandle,
 };
 use hikari_workspace::{
-    AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, TabMediaPaths,
-    association_load, association_offer, find_same_named_file, resolve_media_associations,
-    saved_view,
+    AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, association_load,
+    association_offer, find_same_named_file, resolve_media_associations, saved_view,
 };
 use serde_json::{Value, json};
 
 use crate::audio_wiring::main_dock;
 use crate::media_commands::{open_audio, open_keyframes, open_timecodes_path};
 use crate::media_tabs::{seek_shown_video, window_showing};
-use crate::tab_media::{tab_media, update_tab_media};
+use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
 use crate::video_open::{VideoAudio, open_video_then};
 use crate::video_wiring::ensure_video_panel_visible;
 use crate::window_media::{
@@ -37,7 +36,10 @@ pub fn install_media_association(cx: &mut App) {
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| match event {
             WorkspaceChanged::Opened(document) => {
-                offer_associations(*document, cx);
+                let came_with_media = tab_media(*document, cx).is_some();
+                if !came_with_media {
+                    offer_associations(*document, cx);
+                }
                 for_document(*document, cx, show_association_offer);
             }
             WorkspaceChanged::Closed(document) => {
@@ -59,12 +61,9 @@ pub fn install_media_association(cx: &mut App) {
     }
 }
 
-fn offer_associations(document: DocumentId, cx: &mut App) {
-    cx.global_mut::<PendingOffers>().0.remove(&document);
-    let came_with_media = tab_media(document, cx).is_some();
-    if came_with_media {
-        return;
-    }
+/// Offers the media `document` names, whether it has other media already or not.
+pub(crate) fn offer_associations(document: DocumentId, cx: &mut App) {
+    cx.default_global::<PendingOffers>().0.remove(&document);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -98,7 +97,11 @@ fn offer_associations(document: DocumentId, cx: &mut App) {
     let directory_video = find_same_named_file(path, true)
         .map(|found| native_separators(&found.to_string_lossy()))
         .unwrap_or_default();
-    let offer = association_offer(&associations, &directory_video, &TabMediaPaths::default());
+    let offer = association_offer(
+        &associations,
+        &directory_video,
+        &tab_media_paths(document, cx),
+    );
     if offer.asks() {
         cx.global_mut::<PendingOffers>().0.insert(document, offer);
     }

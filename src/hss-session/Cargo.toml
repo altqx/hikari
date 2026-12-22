@@ -17,5 +17,9 @@ hikari-grid-core.workspace = true
 hikari-hss.workspace = true
 hikari-subtitle.workspace = true
 
+[[bench]]
+name = "hss_save_perf"
+harness = false
+
 [lints]
 workspace = true

@@ -22,16 +22,17 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{
-    Button, CheckBox, ControlColours, ProgressBar, focus_outline, tab_focused,
+    Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
 };
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
     MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsHandle, ShellPreferences, VideoFullscreenControl,
-    VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle,
-    active_theme, colour_to_rgba, note_window_panel, open_shortcut_gesture, program_direction,
+    SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
+    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, note_window_panel,
+    open_shortcut_gesture, program_direction,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -76,6 +77,7 @@ mod fullscreen_overlays;
 mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
+mod readouts;
 mod zoom;
 
 use fullscreen_overlays::FullscreenHint;
@@ -370,9 +372,9 @@ pub struct VideoPanelView {
     middle_drag_moved: bool,
     render_cost_shown: bool,
     jump_to: JumpToField,
-    zoom_menu_open: bool,
+    zoom_menu: Option<Subscription>,
+    zoom_readout_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pinch_scale: f64,
-    zoom_menu_dismissed_at: Option<Point<Pixels>>,
     context_menu_open: bool,
     seek_bounds: SliderBounds,
     volume_bounds: SliderBounds,
@@ -567,9 +569,9 @@ impl VideoPanelView {
             middle_drag_moved: false,
             render_cost_shown: initial_render_cost_visible,
             jump_to: JumpToField::default(),
-            zoom_menu_open: false,
+            zoom_menu: None,
+            zoom_readout_bounds: Rc::default(),
             pinch_scale: 1.0,
-            zoom_menu_dismissed_at: None,
             context_menu_open: false,
             seek_bounds: SliderBounds::default(),
             volume_bounds: SliderBounds::default(),
@@ -715,7 +717,7 @@ impl VideoPanelView {
         FullscreenBarState {
             awake: self.fullscreen_bar_awake,
             playing: self.playing,
-            menu_open: self.context_menu_open || self.zoom_menu_open || self.is_jump_to_open(),
+            menu_open: self.context_menu_open || self.zoom_menu.is_some() || self.is_jump_to_open(),
             pointer_over_bar: self.fullscreen_pointer_over_bar,
         }
     }
@@ -946,26 +948,6 @@ impl VideoPanelView {
         self.zoom_label(cx).to_string()
     }
 
-    pub fn is_zoom_menu_open(&self) -> bool {
-        self.zoom_menu_open
-    }
-
-    pub fn toggle_zoom_menu(&mut self, cx: &mut Context<Self>) {
-        self.zoom_menu_open = !self.zoom_menu_open;
-        cx.notify();
-    }
-
-    pub fn close_zoom_menu(&mut self, cx: &mut Context<Self>) {
-        if self.zoom_menu_open {
-            self.zoom_menu_open = false;
-            if self.fullscreen {
-                self.fullscreen_bar_awake = true;
-                self.restart_fullscreen_idle_timer(cx);
-            }
-            cx.notify();
-        }
-    }
-
     pub fn timecode_text(&self) -> String {
         format_video_timecode(self.pts_ms)
     }
@@ -1170,6 +1152,16 @@ impl VideoPanelView {
             Some(key) if !key.is_empty() => format!("{base_text} ({key})\n{hint}"),
             _ => format!("{base_text}\n{hint}"),
         }
+    }
+
+    fn shortcut_text(&self, action: &str, cx: &App) -> Option<String> {
+        let window = Some(HotkeyWindow::Video);
+        let keys = match (&self.local_keymap, cx.try_global::<KeymapHandle>()) {
+            (Some(keymap), _) => keymap.display_shortcut_for(action, window),
+            (None, Some(keymap)) => keymap.0.read(cx).display_shortcut_for(action, window),
+            (None, None) => None,
+        };
+        keys.filter(|keys| !keys.is_empty())
     }
 
     /// Returns the live tooltip for the Video Stop button (`VIDEO_STOP`).
@@ -1590,7 +1582,7 @@ impl VideoPanelView {
         self.fullscreen_last_pointer = None;
         self.fullscreen_pointer_over_bar = false;
         self.context_menu_open = false;
-        self.zoom_menu_open = false;
+        self.zoom_menu = None;
         self.slider_drag = None;
         {
             let mut stage = self.stage.borrow_mut();
@@ -2421,6 +2413,19 @@ impl VideoPanelView {
         }
     }
 
+    pub(super) fn show_focused_context_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        set_active_video_panel(&cx.entity(), cx);
+        self.fullscreen_key_pressed("menu", cx);
+        if self.is_jump_to_open() {
+            return;
+        }
+        self.show_context_menu_at(window.mouse_position(), window, cx);
+    }
+
     pub fn handle_key_down(
         &mut self,
         ev: &KeyDownEvent,
@@ -2436,11 +2441,6 @@ impl VideoPanelView {
                 self.leave_jump_to(window, cx);
                 cx.stop_propagation();
             }
-            return;
-        }
-        if ev.keystroke.key == "escape" && self.zoom_menu_open {
-            self.close_zoom_menu(cx);
-            cx.stop_propagation();
             return;
         }
         if !self.fullscreen && ev.keystroke.key == "escape" && self.association_offer.is_some() {
@@ -2463,14 +2463,6 @@ impl VideoPanelView {
                 cx.stop_propagation();
                 return;
             }
-        }
-        if ev.keystroke.key == "menu" || (ev.keystroke.key == "f10" && ev.keystroke.modifiers.shift)
-        {
-            let p = self.stage.borrow().last_pointer;
-            let anchor = gpui::point(gpui::px(p.x as f32), gpui::px(p.y as f32));
-            self.show_context_menu_at(anchor, window, cx);
-            cx.stop_propagation();
-            return;
         }
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
@@ -2646,6 +2638,9 @@ impl Render for VideoPanelView {
             .bg(pal.panel)
             .text_color(colour_to_rgba(pal.text))
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                this.show_focused_context_menu(window, cx);
+            }))
             .on_key_up(cx.listener(Self::handle_key_up));
         if !self.fullscreen {
             panel = panel.child(self.slider_drag_tracker(cx));
@@ -2958,7 +2953,7 @@ impl VideoPanelView {
                 .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
         if has_video {
-            transport = transport.child(self.render_zoom_readout(pal, pal.text, cx));
+            transport = transport.child(self.render_zoom_readout(pal, pal.text, window, cx));
         }
         transport = transport.child(self.render_volume(pal, has_video, window, cx));
 
@@ -3103,7 +3098,7 @@ impl VideoPanelView {
         pal: &TransportPalette,
         props: TimeFieldProps,
         has_video: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
@@ -3134,17 +3129,13 @@ impl VideoPanelView {
                 .text_size(px(jump_to::TIME_TEXT_SIZE))
                 .line_height(px(jump_to::TIME_LINE_HEIGHT))
                 .text_color(colour_to_rgba(ink))
+                .a11y_button(self.time_accessible_name(&time, cx))
                 .child(SharedString::from(time));
             if has_video {
                 button = button
                     .hover(move |s| s.bg(hover).border_1().border_color(control))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            let _ = this.open_jump_to(cx);
-                        }),
-                    );
+                    .hk_tooltip(self.time_tooltip(cx));
+                button = self.readout_button(button, props.time_id, Self::ask_jump_to, window, cx);
             } else {
                 button = button.opacity(0.5);
             }
@@ -3161,113 +3152,6 @@ impl VideoPanelView {
             ));
         }
         field
-    }
-
-    fn render_zoom_readout(
-        &mut self,
-        pal: &TransportPalette,
-        ink: hikari_theme::Colour,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let label = self.zoom_label(cx);
-        let (hover, open) = (pal.hover, self.zoom_menu_open);
-        let mut readout = div()
-            .id("video-zoom-readout")
-            .relative()
-            .flex_shrink_0()
-            .h(px(24.0))
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .rounded(px(2.0))
-            .text_color(colour_to_rgba(ink))
-            .hover(move |s| s.bg(hover))
-            .a11y_button(label.clone())
-            .child(label)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    cx.stop_propagation();
-                    if this.zoom_menu_dismissed_at.take() == Some(ev.position) {
-                        return;
-                    }
-                    this.toggle_zoom_menu(cx);
-                }),
-            );
-        if open {
-            readout = readout.bg(pal.hover).child(self.render_zoom_menu(pal, cx));
-        }
-        readout
-    }
-
-    fn render_zoom_menu(&self, pal: &TransportPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let raised = colour_to_rgba(roles.raised());
-        let i18n = self.i18n.read(cx);
-        let items: [(Option<&'static str>, &'static str); 8] = [
-            (Some("GLOBAL_VIDEO_ZOOM_FIT"), "main-window-fit-to-panel"),
-            (Some("GLOBAL_VIDEO_ZOOM_50"), "video-50"),
-            (Some("GLOBAL_VIDEO_ZOOM_100"), "video-100"),
-            (Some("GLOBAL_VIDEO_ZOOM_200"), "video-200"),
-            (
-                Some("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS"),
-                "main-window-1-1-device-pixels",
-            ),
-            (None, ""),
-            (Some("GLOBAL_VIDEO_ZOOM_IN"), "main-window-zoom-in"),
-            (Some("GLOBAL_VIDEO_ZOOM_OUT"), "main-window-zoom-out"),
-        ];
-        let mut menu = div()
-            .id("video-zoom-menu")
-            .occlude()
-            .flex()
-            .flex_col()
-            .min_w(px(180.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .bg(raised)
-            .border_1()
-            .border_color(pal.line)
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                this.zoom_menu_dismissed_at = Some(ev.position);
-                this.close_zoom_menu(cx);
-            }));
-        for (idx, (command, ftl)) in items.into_iter().enumerate() {
-            let Some(command) = command else {
-                menu = menu.child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.line));
-                continue;
-            };
-            let hover = pal.hover;
-            menu = menu.child(
-                div()
-                    .id(("video-zoom-item", idx))
-                    .h(px(24.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .whitespace_nowrap()
-                    .hover(move |s| s.bg(hover))
-                    .child(SharedString::from(i18n.get(ftl).into_owned()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.close_zoom_menu(cx);
-                            this.execute_video_action(command, Some(window), cx);
-                        }),
-                    ),
-            );
-        }
-        div().absolute().top_0().left_0().child(
-            gpui::deferred(
-                gpui::anchored()
-                    .anchor(gpui::Anchor::TopLeft)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(div().mt(px(24.0)).child(menu)),
-            )
-            .with_priority(1),
-        )
     }
 
     fn render_volume(

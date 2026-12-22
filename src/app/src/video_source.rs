@@ -1223,9 +1223,9 @@ impl LiveVideoFrameSource {
     pub fn set_subtitles(&self, ass_bytes: Vec<u8>) -> Result<u64, String> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.ensure_renderer(&self.active_subtitle_factory());
-        let generation = s.session.set_subtitles(ass_bytes)?;
+        let prepared = s.session.set_subtitles(ass_bytes);
         s.sync_cached_frames(false);
-        Ok(generation)
+        prepared
     }
 
     /// Shows the video in the script's `YCbCr Matrix`.
@@ -1787,6 +1787,8 @@ mod tests {
         }
     }
 
+    const REFUSED_SCRIPT: &[u8] = b"1\n00:00:00,000 --> 00:00:01,000\nSRT\n";
+
     struct FakeSubtitleRenderer {
         script_loaded: bool,
         renders: Arc<AtomicUsize>,
@@ -1802,6 +1804,9 @@ mod tests {
         fn clear_memory_fonts(&mut self) {}
 
         fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
+            if ass_bytes == REFUSED_SCRIPT {
+                return Err(ServiceError::unsupported("refused"));
+            }
             self.script_loaded = !ass_bytes.is_empty();
             Ok(())
         }
@@ -2285,6 +2290,33 @@ mod tests {
         assert!(sub_pool.in_flight.is_empty());
         assert!(sub_pool.last_overlay.is_none());
         assert!(sub_pool.last_drawn_bounds.is_none());
+    }
+
+    #[test]
+    fn a_script_the_renderer_refuses_takes_the_subtitles_before_it_off_the_video() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        source
+            .open_decoder(
+                Box::new(FakeDecoder::new(20, false)),
+                "tabs.mkv",
+                Instant::now(),
+            )
+            .expect("open");
+        source.set_subtitles(b"[Events]\n".to_vec()).unwrap();
+        assert!(source.current_subtitle_overlay().is_some());
+
+        assert!(source.set_subtitles(REFUSED_SCRIPT.to_vec()).is_err());
+        assert!(source.current_subtitle_overlay().is_none());
+        source.on_step_frame(2);
+        assert!(source.current_subtitle_overlay().is_none());
+
+        source.set_subtitles(b"[Events]\n".to_vec()).unwrap();
+        assert!(source.current_subtitle_overlay().is_some());
     }
 
     #[test]
