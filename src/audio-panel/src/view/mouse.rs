@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use gpui::{
     AnyElement, App, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, prelude::*,
@@ -231,7 +233,6 @@ impl AudioPanelView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
-        self.hover_x = None;
         if let Some(held) = self.held.slot(event.button) {
             *held = true;
         }
@@ -285,7 +286,7 @@ impl AudioPanelView {
         ) else {
             return;
         };
-        if result.keep_cursor || self.is_clock_playing() || self.followed_video_ms().is_some() {
+        if result.keep_cursor {
             return;
         }
         let hover_x = (self.pointer_over && !result.hide_cursor).then_some(x);
@@ -313,6 +314,22 @@ impl AudioPanelView {
         cx.notify();
     }
 
+    pub(super) fn pointer_line_x(&self) -> Option<f32> {
+        self.hover_x.filter(|_| !self.held.any())
+    }
+
+    pub(super) fn shown_cursor_x(&self) -> Option<f32> {
+        let playing_ms = self.shared.clock.lock().ok().and_then(|clock| {
+            clock
+                .is_playing()
+                .then(|| clock.position_ms(Instant::now()))
+        });
+        playing_ms
+            .or_else(|| self.followed_video_ms())
+            .map(|ms| self.view.x_at_ms(ms))
+            .or_else(|| self.pointer_line_x())
+    }
+
     fn on_drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button.is_none() {
             self.lose_mouse_capture(cx);
@@ -327,7 +344,7 @@ impl AudioPanelView {
         );
     }
 
-    fn on_drag_end(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn on_drag_end(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(held) = self.held.slot(event.button) else {
             return;
         };
@@ -341,6 +358,13 @@ impl AudioPanelView {
             event.modifiers,
             cx,
         );
+        let hover = MouseMoveEvent {
+            position: event.position,
+            pressed_button: None,
+            modifiers: event.modifiers,
+        };
+        self.on_hover_move(&hover, window, cx);
+        cx.notify();
     }
 
     fn lose_mouse_capture(&mut self, cx: &mut Context<Self>) {
@@ -385,9 +409,9 @@ impl AudioPanelView {
                         });
                     }
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = entity.update(cx, |panel, cx| panel.on_drag_end(event, cx));
+                        let _ = entity.update(cx, |panel, cx| panel.on_drag_end(event, window, cx));
                     }
                 });
             },

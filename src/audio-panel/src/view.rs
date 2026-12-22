@@ -889,7 +889,6 @@ impl AudioPanelView {
         let Some(audio) = audio else {
             return false;
         };
-        self.hover_x = None;
         self.plays_to_end = end_ms < 0;
         self.last_play_end_ms = end_ms;
         let range = legacy_play_range(audio.sample_rate(), audio.sample_count(), start_ms, end_ms);
@@ -1533,7 +1532,7 @@ impl AudioPanelView {
                 let start_ms = self.committed_start(cx);
                 let split = self.karaoke.split_at_cursor(
                     &self.view,
-                    self.hover_x.map(|x| x as i32),
+                    self.shown_cursor_x().map(|x| x as i32),
                     self.pointer_over,
                     start_ms,
                 );
@@ -1859,7 +1858,7 @@ impl Render for AudioPanelView {
                     self.karaoke_mode,
                 ));
             }
-        } else if let Some(hx) = self.hover_x {
+        } else if let Some(hx) = self.pointer_line_x() {
             shapes.extend(audio_cursor(
                 &self.view,
                 hx,
