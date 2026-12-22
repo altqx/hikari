@@ -37,6 +37,8 @@ fn panel_placement(area: PanelArea) -> DockPlacement {
     }
 }
 
+const DROP_GROUP: &str = "plugin-panel-drop";
+
 /// A dock panel that draws the widget tree its plugin renders, or says why there is none.
 pub struct PluginWidgetPanelView {
     spec: DeclarativePanelState,
@@ -282,9 +284,7 @@ impl Render for PluginWidgetPanelView {
         if self.takes_files {
             let plugin = self.spec.plugin_id.clone();
             root = root
-                .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                    style.border_2().border_color(rgba(c.accent))
-                })
+                .group(DROP_GROUP)
                 .on_drop(move |paths: &ExternalPaths, _, cx| {
                     drop_files(&dock, &plugin, paths.paths(), cx);
                 });
@@ -301,6 +301,16 @@ impl Render for PluginWidgetPanelView {
                 .child(self.surface.clone()),
         )
         .child(ScrollBar::vertical("bar", &self.scroll))
+        .when(self.takes_files, |root| {
+            root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .group_drag_over::<ExternalPaths>(DROP_GROUP, move |style| {
+                        style.border_2().border_color(rgba(c.accent))
+                    }),
+            )
+        })
     }
 }
 
