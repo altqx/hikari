@@ -264,7 +264,8 @@ pub use settings_page::{
 };
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
+    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
+    shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,

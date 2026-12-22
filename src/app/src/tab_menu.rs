@@ -4,9 +4,11 @@ use std::path::Path;
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, Global, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle,
     KeymapHandle, LiteralMenuItem, MenuItem, WorkspaceEntity, WorkspaceHandle,
+    is_shell_window_open, other_shell_windows,
 };
 use serde_json::{Value, json};
 
@@ -14,6 +16,7 @@ const SAVE_CMD: &str = "tabs.menu.save";
 const SHOW_IN_FOLDER_CMD: &str = "tabs.menu.show_in_folder";
 const COPY_PATH_CMD: &str = "tabs.menu.copy_path";
 const SWITCH_CMD: &str = "tabs.menu.switch";
+const MOVE_TO_WINDOW_CMD: &str = "tabs.menu.move_to_window";
 const CLOSE_CMD: &str = "tabs.menu.close";
 const CLOSE_REVIEWED_CMD: &str = "tabs.menu.close_reviewed";
 const CLOSE_ALL_CMD: &str = "tabs.menu.close_all";
@@ -50,6 +53,14 @@ fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
         .and_then(Value::as_u64)
         .map(DocumentId)
         .ok_or_else(|| CommandError::InvalidArgs("missing numeric `document`".into()))
+}
+
+fn window_arg(args: &Value) -> Result<WindowId, CommandError> {
+    args.get("window")
+        .and_then(Value::as_u64)
+        .and_then(|window| u32::try_from(window).ok())
+        .map(WindowId)
+        .ok_or_else(|| CommandError::InvalidArgs("missing numeric `window`".into()))
 }
 
 fn documents_arg(args: &Value) -> Result<Vec<DocumentId>, CommandError> {
@@ -162,6 +173,33 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
     Ok(Value::Null)
 }
 
+/// qt-final `MoveTabMenu`: a row per other window, named after its current tab.
+fn move_to_window_submenu(document: DocumentId, cx: &App) -> MenuItem {
+    let rows = cx.try_global::<WorkspaceHandle>().map(|handle| {
+        let ws = handle.0.read(cx);
+        let own = ws.window_of(document).unwrap_or_else(|| ws.active_window());
+        other_shell_windows(own, cx)
+            .into_iter()
+            .map(|window| {
+                let title = ws
+                    .active_in(window)
+                    .and_then(|current| ws.tab_name(current, cx))
+                    .unwrap_or_else(|| tr("home-home", cx));
+                LiteralMenuItem::new(MOVE_TO_WINDOW_CMD, title)
+                    .args(json!({ "document": document.0, "window": window.0 }))
+                    .icon("window-restore")
+                    .into()
+            })
+            .collect()
+    });
+    MenuItem::submenu(
+        "moveTabToWindowMenu",
+        "tabs-move-tab-to-window",
+        rows.unwrap_or_default(),
+    )
+    .submenu_icon("tab-to-window")
+}
+
 /// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip.
 /// "Switch to" puts the chosen tab in the place of `first_visible`, so it can be seen.
 pub fn tab_menu_items(
@@ -190,7 +228,7 @@ pub fn tab_menu_items(
                                 "document": doc_id.0,
                                 "first_visible": first_visible.map(|first| first.0),
                             }))
-                            .checked(active == Some(doc_id)),
+                            .radio(active == Some(doc_id)),
                     )))
                 })
                 .collect::<Vec<_>>();
@@ -271,6 +309,7 @@ pub fn tab_menu_items(
             )
             .args(json!({ "document": id.0 })),
         )),
+        move_to_window_submenu(id, cx),
         MenuItem::Separator,
         MenuItem::Literal(Box::new(
             with_shortcut(
@@ -329,6 +368,14 @@ pub fn register_tab_menu_commands(cx: &mut App) {
             });
             Ok(Value::Null)
         });
+        reg.register_handler(MOVE_TO_WINDOW_CMD, |args, _, cx| {
+            let id = document_arg(args)?;
+            let window = window_arg(args)?;
+            if is_shell_window_open(window, cx) {
+                workspace(cx)?.update(cx, |ws, cx| ws.move_document(id, window, cx));
+            }
+            Ok(Value::Null)
+        });
         reg.register_handler(CLOSE_CMD, |args, window, cx| {
             let documents = documents_arg(args)?;
             let kind = args.get("kind").and_then(Value::as_str).unwrap_or("tab");
@@ -346,4 +393,72 @@ pub fn register_tab_menu_commands(cx: &mut App) {
         });
         reg.register_handler(CLOSE_ALL_CMD, |_, _, cx| confirm_close_all(cx));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, Empty, TestAppContext};
+    use hikari_shell::{install_shell_globals, register_shell_window};
+
+    use super::*;
+
+    fn window_rows(document: DocumentId, cx: &App) -> Vec<LiteralMenuItem> {
+        let MenuItem::Submenu { items, .. } = move_to_window_submenu(document, cx) else {
+            unreachable!("a submenu row")
+        };
+        items
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Literal(row) => Some(*row),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_tab_moves_to_any_other_open_window(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            register_tab_menu_commands(cx);
+            workspace
+        });
+        let open_window = |cx: &mut TestAppContext| {
+            let window = cx.add_window(|_, _| Empty);
+            let id = window
+                .update(cx, |_, window, cx| register_shell_window(window, cx))
+                .expect("open");
+            (window, id)
+        };
+        let (_, first) = open_window(cx);
+        let document = workspace.update(cx, |ws, cx| ws.create_new_in(first, cx));
+        assert!(cx.update(|cx| window_rows(document, cx)).is_empty());
+
+        let (second_window, _) = open_window(cx);
+        let (_, third) = open_window(cx);
+        let shown = workspace.update(cx, |ws, cx| ws.create_new_in(third, cx));
+        cx.update(|cx| {
+            let labels: Vec<_> = window_rows(document, cx)
+                .iter()
+                .map(|row| row.label.to_string())
+                .collect();
+            let tab = workspace.read(cx).tab_name(shown, cx).expect("open");
+            assert_eq!(labels, ["Home".to_owned(), tab]);
+        });
+
+        let rows = cx.update(|cx| window_rows(document, cx));
+        let choose = |row: &LiteralMenuItem, cx: &mut TestAppContext| {
+            cx.update(|cx| CommandRegistry::dispatch_global(&row.command_id, &row.args, None, cx))
+                .expect("runs");
+            workspace.read_with(cx, |ws, _| ws.window_of(document))
+        };
+        assert_eq!(choose(&rows[1], cx), Some(third));
+
+        second_window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert_eq!(choose(&rows[0], cx), Some(third));
+    }
 }
