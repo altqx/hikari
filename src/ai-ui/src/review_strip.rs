@@ -7,11 +7,14 @@ use gpui::{
 };
 use hikari_editor_core::{DiffKind, word_diff};
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::{Button, ButtonKind, ToolButton, control_scope};
 use hikari_shell::{I18nHandle, LocaleChanged, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, ThemeMetrics};
 
-use crate::review::{AiReviewHub, ReviewCurrent, ReviewHubAsk};
-use crate::widgets::{Button, icon, icon_tool_button, themed_icon, tip};
+use crate::review::{
+    AiReviewHub, ReviewCurrent, ReviewCurrentChanged, ReviewHubAsk, ReviewHubChanged,
+};
+use crate::widgets::{ICON_PX, icon, themed_icon};
 use crate::{tr_cx, tr_fmt_cx};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,14 +92,14 @@ impl ReviewStripView {
         let hub = AiReviewHub::global(cx);
         let mut subs = Vec::new();
         if let Some(hub) = &hub {
-            subs.push(cx.observe(hub, |this, hub, cx| {
-                let now = hub.read(cx).current(cx);
-                if now != this.shown {
-                    this.confirming = false;
-                    this.shown = now;
-                }
-                cx.notify();
+            subs.push(cx.subscribe(hub, |this, hub, _: &ReviewHubChanged, cx| {
+                this.follow(&hub, cx);
             }));
+            subs.push(
+                cx.subscribe(hub, |this, hub, _: &ReviewCurrentChanged, cx| {
+                    this.follow(&hub, cx);
+                }),
+            );
             subs.push(cx.subscribe(hub, |this, _, ask: &ReviewHubAsk, cx| {
                 if *ask == ReviewHubAsk::Line && this.shown.is_some() {
                     this.confirming = true;
@@ -113,6 +116,15 @@ impl ReviewStripView {
             confirming: false,
             shown,
             _subs: subs,
+        }
+    }
+
+    fn follow(&mut self, hub: &Entity<AiReviewHub>, cx: &mut Context<Self>) {
+        let now = hub.read(cx).current(cx);
+        if now != self.shown {
+            self.confirming = false;
+            self.shown = now;
+            cx.notify();
         }
     }
 
@@ -149,14 +161,13 @@ impl ReviewStripView {
         let hub_prev = hub.clone();
         let hub_next = hub.clone();
         let hub_keep = hub.clone();
-        let this = cx.entity().downgrade();
         let head = div()
             .w_full()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            .child(themed_icon("ai-assistant", 16.0, true, window, cx))
+            .child(themed_icon("ai-assistant", ICON_PX, window, cx))
             .child(
                 div()
                     .id("reviewStripTitle")
@@ -175,32 +186,31 @@ impl ReviewStripView {
             .child(
                 Button::new("reviewStripUndo", tr_cx(cx, "review-undo"))
                     .icon("undo")
-                    .on_click(move |_, _, cx| {
-                        let _ = this.update(cx, |v, cx| v.undo(cx));
-                    })
-                    .render(window, cx)
-                    .tooltip(tip(tr_cx(cx, "review-undo-ai-change"))),
+                    .tooltip(tr_cx(cx, "review-undo-ai-change"))
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             )
             .child(
                 Button::new("reviewStripKeep", tr_cx(cx, "review-keep"))
                     .icon("review-keep")
-                    .highlighted(true)
+                    .kind(ButtonKind::Highlighted)
+                    .tooltip(tr_cx(cx, "review-keep-ai-change"))
                     .on_click(move |_, _, cx| {
                         if let Some(hub) = &hub_keep {
                             hub.update(cx, |h, cx| h.keep_line(cx));
                         }
-                    })
-                    .render(window, cx)
-                    .tooltip(tip(tr_cx(cx, "review-keep-ai-change"))),
+                    }),
             )
             .child(
-                icon_tool_button("reviewStripPrevious", "chevron-left", true, window, cx)
-                    .tooltip(tip(tr_cx(cx, "review-previous-ai-change")))
-                    .on_click(move |_, _, cx| {
-                        if let Some(hub) = &hub_prev {
-                            hub.update(cx, |h, cx| h.step(-1, cx));
-                        }
-                    }),
+                ToolButton::new(
+                    "reviewStripPrevious",
+                    "chevron-left",
+                    tr_cx(cx, "review-previous-ai-change"),
+                )
+                .on_click(move |_, _, cx| {
+                    if let Some(hub) = &hub_prev {
+                        hub.update(cx, |h, cx| h.step(-1, cx));
+                    }
+                }),
             )
             .child(
                 div()
@@ -210,16 +220,20 @@ impl ReviewStripView {
                     .child(tr_fmt_cx(cx, "review-of", &of_args)),
             )
             .child(
-                icon_tool_button("reviewStripNext", "chevron-right", true, window, cx)
-                    .tooltip(tip(tr_cx(cx, "review-next-ai-change")))
-                    .on_click(move |_, _, cx| {
-                        if let Some(hub) = &hub_next {
-                            hub.update(cx, |h, cx| h.step(1, cx));
-                        }
-                    }),
+                ToolButton::new(
+                    "reviewStripNext",
+                    "chevron-right",
+                    tr_cx(cx, "review-next-ai-change"),
+                )
+                .on_click(move |_, _, cx| {
+                    if let Some(hub) = &hub_next {
+                        hub.update(cx, |h, cx| h.step(1, cx));
+                    }
+                }),
             );
-        let mut strip = div()
-            .id("reviewStrip")
+        let mut strip = control_scope(div().id("reviewStrip"))
+            .role(gpui::accesskit::Role::Group)
+            .aria_label(tr_fmt_cx(cx, "review-changed-by", &title_args))
             .w_full()
             .flex()
             .flex_col()
@@ -252,8 +266,6 @@ impl ReviewStripView {
         if self.confirming {
             let warning = roles.warning();
             let hub_force = hub.clone();
-            let cancel = cx.entity().downgrade();
-            let anyway = cx.entity().downgrade();
             strip = strip.child(
                 div()
                     .id("reviewStripConfirm")
@@ -262,7 +274,14 @@ impl ReviewStripView {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(icon("notice-warning", 16.0, warning, warning, window, cx))
+                    .child(icon(
+                        "notice-warning",
+                        ICON_PX,
+                        warning,
+                        warning,
+                        window,
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -271,26 +290,21 @@ impl ReviewStripView {
                     )
                     .child(
                         Button::new("reviewStripUndoAnyway", tr_cx(cx, "review-undo-anyway"))
-                            .on_click(move |_, _, cx| {
-                                let _ = anyway.update(cx, |v, cx| {
-                                    v.confirming = false;
-                                    cx.notify();
-                                });
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.confirming = false;
+                                cx.notify();
                                 if let Some(hub) = &hub_force {
                                     hub.update(cx, |h, cx| h.undo_line(true, cx));
                                 }
-                            })
-                            .render_without_icon(cx),
+                            })),
                     )
                     .child(
-                        Button::new("reviewStripCancel", tr_cx(cx, "review-cancel"))
-                            .on_click(move |_, _, cx| {
-                                let _ = cancel.update(cx, |v, cx| {
-                                    v.confirming = false;
-                                    cx.notify();
-                                });
-                            })
-                            .render_without_icon(cx),
+                        Button::new("reviewStripCancel", tr_cx(cx, "review-cancel")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.confirming = false;
+                                cx.notify();
+                            }),
+                        ),
                     ),
             );
         }

@@ -63,16 +63,15 @@ pub use commands::{
 };
 pub use component_section::AiComponentSectionView;
 pub use inline_ui::{
-    INLINE_AI_OVERLAY_ID, INLINE_LANGUAGES, InlineAiBarEvent, InlineAiBarView, InlineAiBoxEvent,
-    InlineAiBoxView, InlineAiLayer, InlineAiLayerHandle, InlineBoxRequest, InlineTextField,
-    attach_inline_notify, format_inline_doing, format_inline_money, format_inline_notice,
-    open_ai_settings,
+    CatchUp, INLINE_AI_OVERLAY_ID, INLINE_LANGUAGES, InlineAiBoxView, InlineAiLayer,
+    InlineAiLayerHandle, InlineBoxRequest, InlineTextField, attach_inline_notify,
+    format_inline_doing, format_inline_money, format_inline_notice, open_ai_settings,
 };
 pub use model_picker::{ModelPickerEvent, ModelPickerItems, ModelPickerView, model_picker_texts};
-pub use restore_dialog::{RestoreCheckpointHandle, RestoreCheckpointView, open_restore_checkpoint};
+pub use restore_dialog::open_restore_checkpoint;
 pub use review::{
     AiReviewHandle, AiReviewHub, FsReviewDisk, KeptFile, PANEL_REVIEW, ReviewHubAsk,
-    ReviewHubChanged,
+    ReviewHubChanged, ReviewedDocumentEdited,
 };
 pub use review_panel::{ReviewPanelRegistration, ReviewPanelView};
 pub use review_strip::{ReviewStripView, review_strip, word_diff_runs};

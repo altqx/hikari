@@ -40,8 +40,6 @@ plugins-the-signature-s-trusted-comment = 서명의 신뢰 주석이 서명 후�
 
 plugins-the-minisig-file-beside-the = 패키지 옆의 .minisig 파일이 minisign 서명이 아닙니다.
 
-plugins-full-trust-it-may-run = 전체 신뢰: HikariSub의 제한 밖에서 네이티브 코드를 실행할 수 있습니다.
-
 plugins-shows-its-own-panels-inside = HikariSub 안에 자체 패널을 표시합니다
 
 plugins-read-and-edit-every-open = 열려 있는 모든 자막 파일 읽기 및 편집: { $arg1 }
@@ -120,13 +118,9 @@ plugins-it-asks-for-these-permissions = 다음 권한을 요청합니다
 
 plugins-it-asks-for-no-permissions = 활성 자막 파일 외에는 권한을 요청하지 않습니다.
 
-plugins-install-it-only-if-you = { $arg1 }을(를) 신뢰할 때만 설치하세요. 이 플러그인은 컴퓨터에 대한 모든 권한을 갖습니다.
-
 plugins-signed-by-and-checked-against = { $arg1 }이(가) 서명했고 마켓플레이스와 대조해 확인했습니다.
 
 plugins-trust-and-install = 신뢰하고 설치
-
-plugins-install-with-full-access = 모든 권한으로 설치
 
 plugins-cancelling = 취소하는 중…
 

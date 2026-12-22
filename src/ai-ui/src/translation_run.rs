@@ -1,27 +1,28 @@
 use gpui::{
-    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
-    relative,
+    App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px, relative,
 };
 use hikari_ai::inline_controller::{InlineAiController, InlineNotice, InlineProgress};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::Button;
+use hikari_shell::controls::{Button, ToolButton};
 use hikari_shell::{
     I18nHandle, LocaleChanged, LogSeverity, active_theme, colour_to_rgba, log_line, show_panel,
 };
 use hikari_theme::ThemeMetrics;
 
-use crate::inline_ui::{InlineAiLayer, format_inline_notice, open_ai_settings};
-use crate::widgets::{ICON_PX, icon, icon_tool_button, tip};
+use crate::inline_ui::{InlineAiLayer, InlineRunState, format_inline_notice, open_ai_settings};
+use crate::widgets::{ICON_PX, icon};
 use crate::{tr_cx, tr_fmt_cx};
 
 const SMALL_TEXT: f32 = 12.0;
 const RUN_LINE_HEIGHT: f32 = 2.0;
 const LOG_PANEL: &str = "Log";
 
-fn ended_translation(controller: &InlineAiController) -> Option<InlineNotice> {
-    let progress = controller.progress();
-    let notice = controller.notice();
+fn ended_translation(run: &InlineRunState) -> Option<&InlineNotice> {
+    let InlineRunState {
+        progress, notice, ..
+    } = run;
     (progress.action == "translate" && !progress.running && !notice.is_empty()).then_some(notice)
 }
 
@@ -44,12 +45,12 @@ pub(crate) struct TranslationFailures {
 }
 
 impl TranslationFailures {
-    pub(crate) fn follow(&mut self, controller: &InlineAiController, cx: &mut App) {
-        let failed = ended_translation(controller).filter(has_failed);
+    pub(crate) fn follow(&mut self, run: &InlineRunState, cx: &mut App) {
+        let failed = ended_translation(run).filter(|notice| has_failed(notice));
         let was_told = std::mem::replace(&mut self.is_told, failed.is_some());
         if let Some(notice) = failed.filter(|_| !was_told) {
             let title = tr_cx(cx, "translation-ai-translation");
-            let text = failure_text(&notice, cx);
+            let text = failure_text(notice, cx);
             log_line(cx, LogSeverity::Warning, title, text);
         }
     }
@@ -58,20 +59,20 @@ impl TranslationFailures {
 /// An AI translation's progress and result over the original text, as `TranslationRunState.qml`.
 pub(crate) struct TranslationRunView {
     controller: InlineAiController,
+    layer: Entity<InlineAiLayer>,
     _subs: Vec<Subscription>,
 }
 
 impl TranslationRunView {
-    pub(crate) fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(layer: Entity<InlineAiLayer>, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
-        if let Some(layer) = InlineAiLayer::global(cx) {
-            subs.push(cx.observe(&layer, |_, _, cx| cx.notify()));
-        }
+        subs.push(cx.observe(&layer, |_, _, cx| cx.notify()));
         Self {
-            controller,
+            controller: layer.read(cx).controller().clone(),
+            layer,
             _subs: subs,
         }
     }
@@ -176,24 +177,29 @@ impl TranslationRunView {
                 );
         }
         row.child(
-            icon_tool_button("translationRunDismiss", "window-close", true, window, cx)
-                .tooltip(tip(tr_cx(cx, "translation-dismiss")))
-                .on_click(move |_, _, _| controller.dismiss()),
+            ToolButton::new(
+                "translationRunDismiss",
+                "window-close",
+                tr_cx(cx, "translation-dismiss"),
+            )
+            .on_click(move |_, _, _| controller.dismiss()),
         )
     }
 }
 
 impl Render for TranslationRunView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let progress = self.controller.progress();
-        let ended = ended_translation(&self.controller);
+        let run = self.layer.read(cx).run();
+        let progress = &run.progress;
         let root = div().id("translationRunState").w_full().flex_none();
         if !self.controller.on() {
             root
         } else if progress.running && progress.action == "translate" {
-            root.child(self.render_running(&progress, cx))
+            root.child(self.render_running(progress, cx))
         } else {
-            root.children(ended.map(|notice| self.render_ended(&notice, window, cx)))
+            root.children(
+                ended_translation(&run).map(|notice| self.render_ended(notice, window, cx)),
+            )
         }
     }
 }

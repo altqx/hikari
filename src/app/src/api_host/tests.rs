@@ -145,7 +145,7 @@ fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
             let session = workspace.read(cx).session(document, cx).expect("session");
             let line = session.document().lines().next().expect("line");
             let steps = session.history_steps().len();
-            let waiting = review.read(cx).waiting_in(document, cx);
+            let waiting = review.read(cx).waiting_in(document);
             (line.id, line.text.clone(), steps, waiting)
         })
     };
@@ -163,6 +163,7 @@ fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
             })
         })
         .expect("the edit applies at once");
+        cx.run_until_parked();
     };
     let marked = |cx: &mut TestAppContext| {
         cx.run_until_parked();

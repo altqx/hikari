@@ -1,254 +1,173 @@
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
-    point, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::{I18nHandle, LocaleChanged, active_theme, colour_to_rgba};
-use hikari_theme::ThemeMetrics;
+use hikari_shell::controls::{Button, CheckBox};
+use hikari_shell::{
+    AppDialog, DialogContent, DialogWindowSpec, Modality, active_theme, colour_to_rgba,
+    dialog_body, dialog_window_handle, show_dialog_window,
+};
 
 use crate::review::{AiReviewHub, ReviewCheckpoint};
-use crate::widgets::{Button, check_box, primary_button};
 use crate::{tr_cx, tr_fmt_cx};
 
-struct RestoreDialog {
+const DIALOG_ID: &str = "restoreCheckpoint";
+const TEXT_WIDTH: f32 = 420.0;
+
+struct RestoreCheckpointView {
     turn: u64,
-    checkpoint: ReviewCheckpoint,
+    checkpoint: Rc<ReviewCheckpoint>,
     also_my_edits: bool,
     also_changed_files: bool,
+    restore: FocusHandle,
 }
-
-/// The Restore checkpoint dialog, shared by the Review panel and the Agent panel's timeline.
-pub struct RestoreCheckpointView {
-    dialog: Option<RestoreDialog>,
-    _subs: Vec<Subscription>,
-}
-
-pub struct RestoreCheckpointHandle(pub Entity<RestoreCheckpointView>);
-
-impl Global for RestoreCheckpointHandle {}
 
 /// Opens the Restore checkpoint dialog for `turn`, as Main.qml's `restoreCheckpointDialog.openFor`.
 pub fn open_restore_checkpoint(turn: u64, cx: &mut App) {
-    let Some(view) = cx
-        .try_global::<RestoreCheckpointHandle>()
-        .map(|h| h.0.clone())
-    else {
-        return;
-    };
     let Some(hub) = AiReviewHub::global(cx) else {
         return;
     };
-    let checkpoint = hub.read(cx).checkpoint(turn, cx);
-    view.update(cx, |v, cx| {
-        v.dialog = Some(RestoreDialog {
-            turn,
-            checkpoint,
-            also_my_edits: false,
-            also_changed_files: false,
-        });
-        cx.notify();
-    });
+    let checkpoint = Rc::new(hub.read(cx).checkpoint(turn, cx));
+    let mut spec = DialogWindowSpec::new(DIALOG_ID, tr_cx(cx, "review-restore-checkpoint"));
+    spec.modality = Modality::Window;
+    show_dialog_window(
+        spec,
+        move |_, cx| {
+            cx.new(|cx| RestoreCheckpointView {
+                turn,
+                checkpoint: Rc::clone(&checkpoint),
+                also_my_edits: false,
+                also_changed_files: false,
+                restore: cx.focus_handle().tab_stop(true),
+            })
+        },
+        cx,
+    );
+}
+
+fn close(cx: &mut App) {
+    if let Some(dialog) = dialog_window_handle(DIALOG_ID, cx) {
+        dialog.reject(cx);
+    }
+}
+
+fn counted(cx: &App, id: &str, count: usize) -> SharedString {
+    let mut args = FluentArgs::new();
+    args.set("count", count as i64);
+    tr_fmt_cx(cx, id, &args)
+}
+
+fn row(name: SharedString, count: SharedString, cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .gap(px(5.0))
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .child(
+            div()
+                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+                .child(count),
+        )
 }
 
 impl RestoreCheckpointView {
-    pub fn install(cx: &mut App) -> Entity<Self> {
-        let view = cx.new(|cx: &mut Context<Self>| {
-            let mut subs = Vec::new();
-            if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-                subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-            }
-            Self {
-                dialog: None,
-                _subs: subs,
-            }
-        });
-        cx.set_global(RestoreCheckpointHandle(view.clone()));
-        view
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.dialog.is_some()
-    }
-
-    fn render_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dialog = self.dialog.as_ref()?;
-        let roles = active_theme(cx).roles;
-        let mut body = div()
-            .id("restoreCheckpointDialog")
-            .occlude()
-            .w(px(468.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(px(24.0))
-            .bg(colour_to_rgba(roles.panel()))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(
-                div()
-                    .w(px(420.0))
-                    .child(tr_cx(cx, "review-every-ai-change-from-this")),
-            );
-        for doc in &dialog.checkpoint.documents {
-            let mut lines = FluentArgs::new();
-            lines.set("count", doc.lines as i64);
-            let mut text = tr_fmt_cx(cx, "review-line-s", &lines).to_string();
-            if doc.others > 0 {
-                let mut others = FluentArgs::new();
-                others.set("count", doc.others as i64);
-                text = format!(
-                    "{text}, {}",
-                    tr_fmt_cx(cx, "review-other-change-s", &others)
-                );
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(doc.title.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(SharedString::from(text)),
-                    ),
-            );
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        if self.checkpoint.is_empty() {
+            return;
         }
-        if dialog.checkpoint.files > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", dialog.checkpoint.files as i64);
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.0))
-                    .child(div().flex_1().child(tr_cx(cx, "review-project-files")))
-                    .child(
-                        div()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr_fmt_cx(cx, "review-file-s", &args)),
-                    ),
-            );
+        if let Some(hub) = AiReviewHub::global(cx) {
+            let (turn, edits, files) = (self.turn, self.also_my_edits, self.also_changed_files);
+            hub.update(cx, |hub, cx| hub.restore(turn, edits, files, cx));
         }
-        if dialog.checkpoint.files_changed_since > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", dialog.checkpoint.files_changed_since as i64);
-            body = body.child(
-                check_box(
-                    "restoreAlsoChangedFiles",
-                    dialog.also_changed_files,
-                    true,
-                    Some(tr_fmt_cx(cx, "review-also-put-back-file-s", &args)),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(d) = this.dialog.as_mut() {
-                        d.also_changed_files = !d.also_changed_files;
-                    }
-                    cx.notify();
-                })),
-            );
-        }
-        let edited = dialog.checkpoint.edited_since();
-        if edited > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", edited as i64);
-            body = body.child(
-                check_box(
-                    "restoreAlsoMyEdits",
-                    dialog.also_my_edits,
-                    true,
-                    Some(tr_fmt_cx(cx, "review-also-undo-my-edits-to", &args)),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(d) = this.dialog.as_mut() {
-                        d.also_my_edits = !d.also_my_edits;
-                    }
-                    cx.notify();
-                })),
-            );
-        }
-        body = body
-            .child(
-                div()
-                    .w(px(420.0))
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_cx(cx, "review-your-other-edits-stay-undo")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(4.0))
-                    .child(
-                        primary_button(
-                            "restoreCheckpointButton",
-                            tr_cx(cx, "review-restore"),
-                            !dialog.checkpoint.is_empty(),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(d) = this.dialog.take()
-                                && let Some(hub) = AiReviewHub::global(cx)
-                            {
-                                hub.update(cx, |h, cx| {
-                                    h.restore(d.turn, d.also_my_edits, d.also_changed_files, cx)
-                                });
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        Button::new("restoreCheckpointCancel", tr_cx(cx, "review-cancel"))
-                            .on_click({
-                                let this = cx.entity().downgrade();
-                                move |_, _, cx| {
-                                    let _ = this.update(cx, |v, cx| {
-                                        v.dialog = None;
-                                        cx.notify();
-                                    });
-                                }
-                            })
-                            .render(window, cx),
-                    ),
-            );
-        let viewport = window.viewport_size();
-        Some(
-            deferred(
-                anchored().position(point(px(0.0), px(0.0))).child(
-                    div()
-                        .id("restoreCheckpointBackdrop")
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(colour_to_rgba(roles.background().with_alpha(110)))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(body),
-                ),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        close(cx);
     }
 }
 
 impl Render for RestoreCheckpointView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_dialog(window, cx)
-            .unwrap_or_else(|| div().id("restoreCheckpointClosed").into_any_element())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let checkpoint = Rc::clone(&self.checkpoint);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(tr_cx(cx, "review-every-ai-change-from-this"));
+        for document in &checkpoint.documents {
+            let mut count = counted(cx, "review-line-s", document.lines);
+            if document.others > 0 {
+                let others = counted(cx, "review-other-change-s", document.others);
+                count = format!("{count}, {others}").into();
+            }
+            body = body.child(row(document.title.clone().into(), count, cx));
+        }
+        if checkpoint.files > 0 {
+            let count = counted(cx, "review-file-s", checkpoint.files);
+            body = body.child(row(tr_cx(cx, "review-project-files"), count, cx));
+        }
+        if checkpoint.files_changed_since > 0 {
+            let label = counted(
+                cx,
+                "review-also-put-back-file-s",
+                checkpoint.files_changed_since,
+            );
+            body = body.child(
+                CheckBox::new("restoreAlsoChangedFiles", label)
+                    .checked(self.also_changed_files)
+                    .on_toggle(cx.processor(|this, checked: bool, _, cx| {
+                        this.also_changed_files = checked;
+                        cx.notify();
+                    })),
+            );
+        }
+        let edited = checkpoint.edited_since();
+        if edited > 0 {
+            let label = counted(cx, "review-also-undo-my-edits-to", edited);
+            body = body.child(
+                CheckBox::new("restoreAlsoMyEdits", label)
+                    .checked(self.also_my_edits)
+                    .on_toggle(cx.processor(|this, checked: bool, _, cx| {
+                        this.also_my_edits = checked;
+                        cx.notify();
+                    })),
+            );
+        }
+        let body = body.child(
+            div()
+                .text_color(colour_to_rgba(roles.muted()))
+                .child(tr_cx(cx, "review-your-other-edits-stay-undo")),
+        );
+        dialog_body(TEXT_WIDTH, body)
+    }
+}
+
+impl Focusable for RestoreCheckpointView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.restore.clone()
+    }
+}
+
+impl AppDialog for RestoreCheckpointView {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.restore(cx);
+    }
+}
+
+impl DialogContent for RestoreCheckpointView {
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("restoreCheckpointButton", tr_cx(cx, "review-restore"))
+                .primary()
+                .disabled(self.checkpoint.is_empty())
+                .track_focus(&self.restore)
+                .on_click(cx.listener(|this, _, _, cx| this.restore(cx)))
+                .into_any_element(),
+            Button::new("restoreCheckpointCancel", tr_cx(cx, "review-cancel"))
+                .on_click(|_, _, cx| close(cx))
+                .into_any_element(),
+        ]
     }
 }

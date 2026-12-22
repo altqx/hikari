@@ -1,29 +1,31 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
-    point, px, size,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, list, prelude::FluentBuilder as _, px, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_shell::{
-    I18nEntity, I18nHandle, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
-    colour_to_rgba,
+use hikari_shell::controls::{
+    Button, ButtonKind, HkTooltip as _, ScrollBar, ToolButton, control_scope,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_shell::{
+    I18nEntity, I18nHandle, LocaleChanged, MessageBoxSpec, MessageHost, NoticeSeverity,
+    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+};
+use hikari_theme::{Colour, ThemeMetrics, UiFontStyled as _};
 
 use crate::commands::CMD_SHOW_AI_REVIEW;
 use crate::review::{
-    AiReviewHub, FileDiffLineKind, KeptFile, PANEL_REVIEW, ReviewChangeRow, ReviewFileDetail,
-    ReviewFileDiff, ReviewFileRow, ReviewHubAsk, ReviewItemDetail, ReviewItemRow, ReviewItemTitle,
-    ReviewTurnRow, formatted_data_size, turns_elsewhere, turns_here,
+    AiReviewHub, FileDiffLineKind, KeptFile, PANEL_REVIEW, ReviewChangeRow, ReviewElsewhereRow,
+    ReviewFileDetail, ReviewFileDiff, ReviewFileRow, ReviewHubAsk, ReviewHubChanged,
+    ReviewItemDetail, ReviewItemRow, ReviewItemTitle, ReviewRows, ReviewTurnRow,
+    formatted_data_size,
 };
-use crate::widgets::{
-    Button, hairline, icon_tool_button, primary_button, question, themed_icon, tip,
-};
+use crate::widgets::{ICON_PX, hairline, item_row, question, themed_icon};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub struct ReviewPanelRegistration;
@@ -44,11 +46,11 @@ impl PanelRegistration for ReviewPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let entity = cx.new(ReviewPanelView::new);
+        let entity = cx.new(|cx| ReviewPanelView::new(window, cx));
         DockPanelEntry::new(meta, entity)
     }
 }
@@ -60,13 +62,95 @@ struct Confirming {
     edited: usize,
 }
 
+impl Confirming {
+    fn all(edited: usize) -> Self {
+        Self {
+            change: None,
+            item: None,
+            edited,
+        }
+    }
+}
+
+const ITEM_ROW_HEIGHT: f32 = 28.0;
+const DRAWN_PAST_EDGE: f32 = 200.0;
+const TURN_GAP: f32 = 4.0;
+const TURN_TOP: f32 = 6.0;
+const BLOCK_GAP: f32 = 2.0;
+
+/// What the panel shows, read again only when the review, the target tab or a title changes.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shown {
+    title: String,
+    waiting: usize,
+    rows: ReviewRows,
+}
+
+/// One row of the panel's list, as indices into [`ReviewRows::turns`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelRow {
+    Turn(usize),
+    Change(usize, usize),
+    Item(usize, usize, usize),
+    File(usize, usize),
+    UndoAllQuestion,
+    Nothing,
+}
+
+/// What a [`PanelRow`] stands for, whatever rows come and go around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowKey {
+    Turn(u64),
+    Change(u64),
+    Item(u64, usize),
+    File(u64),
+    Other,
+}
+
+impl RowKey {
+    fn of(row: PanelRow, turns: &[ReviewTurnRow]) -> Self {
+        match row {
+            PanelRow::Turn(turn) => Self::Turn(turns[turn].turn),
+            PanelRow::Change(turn, change) => Self::Change(turns[turn].changes[change].change),
+            PanelRow::Item(turn, change, item) => {
+                let change = &turns[turn].changes[change];
+                Self::Item(change.change, change.items[item].item)
+            }
+            PanelRow::File(turn, file) => Self::File(turns[turn].files[file].file),
+            PanelRow::UndoAllQuestion | PanelRow::Nothing => Self::Other,
+        }
+    }
+}
+
+fn panel_rows(turns: &[ReviewTurnRow], asks_undo_all: bool) -> Vec<PanelRow> {
+    let mut rows = Vec::new();
+    for (t, turn) in turns.iter().enumerate() {
+        rows.push(PanelRow::Turn(t));
+        for (c, change) in turn.changes.iter().enumerate() {
+            rows.push(PanelRow::Change(t, c));
+            rows.extend((0..change.items.len()).map(|i| PanelRow::Item(t, c, i)));
+        }
+        rows.extend((0..turn.files.len()).map(|f| PanelRow::File(t, f)));
+    }
+    if asks_undo_all {
+        rows.push(PanelRow::UndoAllQuestion);
+    }
+    if turns.is_empty() {
+        rows.push(PanelRow::Nothing);
+    }
+    rows
+}
+
 pub struct ReviewPanelView {
     focus_handle: FocusHandle,
+    shown: Option<Shown>,
+    list_rows: Vec<PanelRow>,
+    list: ListState,
     confirming: Option<Confirming>,
     open_file: Option<u64>,
     open_diff: Option<ReviewFileDiff>,
     keeping_file: Option<u64>,
-    file_not_written: bool,
+    messages: Option<Entity<MessageHost>>,
     _subs: Vec<Subscription>,
 }
 
@@ -95,42 +179,99 @@ fn review_hub(cx: &App) -> Option<Entity<AiReviewHub>> {
 }
 
 impl ReviewPanelView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
-        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        if let Some(i18n) = &i18n {
+            subs.push(cx.subscribe(i18n, |this, _, _: &LocaleChanged, cx| {
+                this.follow(cx);
+                cx.notify();
+            }));
         }
         let mut confirming = None;
         if let Some(hub) = review_hub(cx) {
-            subs.push(cx.observe(&hub, |_, _, cx| cx.notify()));
+            subs.push(cx.subscribe(&hub, |this, _, _: &ReviewHubChanged, cx| this.follow(cx)));
             subs.push(cx.subscribe(&hub, |this, hub, ask: &ReviewHubAsk, cx| {
                 if let ReviewHubAsk::All(edited) = *ask {
                     hub.update(cx, |h, _| h.take_pending_ask());
-                    this.confirming = Some(Confirming {
-                        change: None,
-                        item: None,
-                        edited,
-                    });
-                    cx.notify();
+                    this.confirm(Some(Confirming::all(edited)), cx);
                 }
             }));
             if let Some(ReviewHubAsk::All(edited)) = hub.update(cx, |h, _| h.take_pending_ask()) {
-                confirming = Some(Confirming {
-                    change: None,
-                    item: None,
-                    edited,
-                });
+                confirming = Some(Confirming::all(edited));
             }
+            subs.push(cx.observe_window_activation(window, move |_, window, cx| {
+                if window.is_window_active() {
+                    hub.update(cx, |hub, cx| hub.check_files(cx));
+                }
+            }));
         }
-        Self {
+        let mut panel = Self {
             focus_handle: cx.focus_handle(),
+            shown: None,
+            list_rows: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(DRAWN_PAST_EDGE)),
             confirming,
             open_file: None,
             open_diff: None,
             keeping_file: None,
-            file_not_written: false,
+            messages: i18n.map(|i18n| cx.new(|cx| MessageHost::new(i18n, cx))),
             _subs: subs,
+        };
+        panel.follow(cx);
+        panel
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let hub = review_hub(cx).filter(|hub| hub.read(cx).on());
+        let shown = hub.map(|hub| {
+            let hub = hub.read(cx);
+            Shown {
+                title: AiReviewHub::target_title(cx),
+                waiting: hub.waiting(cx),
+                rows: hub.rows(cx),
+            }
+        });
+        if self.shown != shown {
+            self.change_rows(|this| this.shown = shown);
+            cx.notify();
         }
+    }
+
+    fn turns(&self) -> &[ReviewTurnRow] {
+        self.shown.as_ref().map_or(&[], |shown| &shown.rows.turns)
+    }
+
+    /// Makes `change`, then lists the rows anew with the row at the top staying there.
+    fn change_rows(&mut self, change: impl FnOnce(&mut Self)) {
+        let top = self.list.logical_scroll_top();
+        let row_at_top = self.list_rows.get(top.item_ix);
+        let key_at_top = row_at_top.map(|row| RowKey::of(*row, self.turns()));
+        change(self);
+        let rows = panel_rows(self.turns(), self.asking(None, None));
+        if rows == self.list_rows {
+            return;
+        }
+        self.list_rows = rows;
+        self.list
+            .reset_with_uniform_height(self.list_rows.len(), px(ITEM_ROW_HEIGHT));
+        let still_there = key_at_top.and_then(|key| self.row_of(key));
+        self.list.scroll_to(ListOffset {
+            item_ix: still_there.unwrap_or(top.item_ix.min(self.list_rows.len() - 1)),
+            offset_in_item: still_there.map_or(px(0.0), |_| top.offset_in_item),
+        });
+    }
+
+    fn row_of(&self, key: RowKey) -> Option<usize> {
+        let turns = self.turns();
+        self.list_rows
+            .iter()
+            .position(|row| RowKey::of(*row, turns) == key)
+    }
+
+    fn confirm(&mut self, confirming: Option<Confirming>, cx: &mut Context<Self>) {
+        self.change_rows(|this| this.confirming = confirming);
+        cx.notify();
     }
 
     fn undo(&mut self, change: Option<u64>, item: Option<usize>, cx: &mut Context<Self>) {
@@ -139,25 +280,25 @@ impl ReviewPanelView {
         };
         let edited = hub.read(cx).edited_since(change, item, cx);
         if edited > 0 {
-            self.confirming = Some(Confirming {
+            let confirming = Confirming {
                 change,
                 item,
                 edited,
-            });
-            cx.notify();
+            };
+            self.confirm(Some(confirming), cx);
             return;
         }
         hub.update(cx, |h, cx| h.undo(change, item, false, cx));
     }
 
     fn undo_anyway(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.confirming.take() else {
+        let Some(target) = self.confirming else {
             return;
         };
+        self.confirm(None, cx);
         if let Some(hub) = review_hub(cx) {
             hub.update(cx, |h, cx| h.undo(target.change, target.item, true, cx));
         }
-        cx.notify();
     }
 
     fn asking(&self, change: Option<u64>, item: Option<usize>) -> bool {
@@ -190,60 +331,65 @@ impl ReviewPanelView {
         match hub.update(cx, |h, cx| h.keep_file(file, force, cx)) {
             KeptFile::Kept => {}
             KeptFile::ChangedOnDisk => self.keeping_file = Some(file),
-            KeptFile::WriteFailed => self.file_not_written = true,
+            KeptFile::WriteFailed => self.tell_file_not_written(cx),
         }
         cx.notify();
     }
 
+    fn tell_file_not_written(&self, cx: &mut Context<Self>) {
+        let Some(messages) = &self.messages else {
+            return;
+        };
+        let message = MessageBoxSpec {
+            title: tr_cx(cx, "review-keep").to_string(),
+            text: tr_cx(cx, "review-the-file-couldn-t-be").to_string(),
+            detail: Some(tr_cx(cx, "review-it-stays-in-the-review").to_string()),
+            severity: NoticeSeverity::Error,
+            ..MessageBoxSpec::default()
+        };
+        messages.update(cx, |messages, cx| messages.ask(message, None, cx));
+    }
+
     fn row_buttons(
         &self,
-        id: (&'static str, u64, usize),
-        change: Option<u64>,
-        item: Option<usize>,
-        window: &Window,
+        id: &str,
+        undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        keep: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let undo_label = tr_cx(cx, "review-undo");
-        let keep_label = tr_cx(cx, "review-keep");
+    ) -> Div {
         div()
             .flex()
             .flex_row()
             .gap(px(2.0))
             .flex_shrink_0()
             .child(
-                icon_tool_button(
-                    format!("reviewUndo-{}-{}-{}", id.0, id.1, id.2),
-                    "undo",
-                    true,
-                    window,
-                    cx,
-                )
-                .tooltip(tip(undo_label))
-                .on_click(cx.listener(move |this, _, _, cx| this.undo(change, item, cx))),
+                ToolButton::new(format!("reviewUndo-{id}"), "undo", tr_cx(cx, "review-undo"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        undo(this, cx);
+                    })),
             )
             .child(
-                icon_tool_button(
-                    format!("reviewKeep-{}-{}-{}", id.0, id.1, id.2),
+                ToolButton::new(
+                    format!("reviewKeep-{id}"),
                     "review-keep",
-                    true,
-                    window,
-                    cx,
+                    tr_cx(cx, "review-keep"),
                 )
-                .tooltip(tip(keep_label))
-                .on_click(cx.listener(move |this, _, _, cx| this.keep(change, item, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    keep(this, cx);
+                })),
             )
-            .into_any_element()
     }
 
     fn render_item(
         &self,
-        change: &ReviewChangeRow,
+        change: u64,
         item: &ReviewItemRow,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let roles = active_theme(cx).roles;
-        let change_id = change.change;
         let item_id = item.item;
         let title = item_title_text(&item.title, cx);
         let detail = match &item.detail {
@@ -253,159 +399,95 @@ impl ReviewPanelView {
             ReviewItemDetail::Removed => tr_cx(cx, "review-removed"),
             ReviewItemDetail::None => SharedString::default(),
         };
-        let stripe = if item.edited_since {
-            roles.warning()
-        } else {
-            roles.accent()
-        };
-        let mut row = div()
-            .id(SharedString::from(format!(
-                "reviewItem-{change_id}-{item_id}"
-            )))
-            .relative()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
+        let name = format!("{title} {detail}");
+        let (row, focus) = item_row(
+            format!("reviewItem-{change}-{item_id}").into(),
+            name,
+            window,
+            cx,
+        );
+        self.reveal_when_tabbed_to(RowKey::Item(change, item_id), &focus, window, cx);
+        let row = row
             .gap(px(8.0))
             .pl(px(10.0))
             .pr(px(8.0))
             .py(px(2.0))
-            .cursor_pointer()
-            .hover(|s| s.bg(colour_to_rgba(roles.hover())))
             .on_click(cx.listener(move |_, _, _, cx| {
                 if let Some(hub) = review_hub(cx) {
-                    hub.update(cx, |h, cx| h.show(change_id, Some(item_id), cx));
+                    hub.update(cx, |h, cx| h.show(change, Some(item_id), cx));
                 }
             }))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.0))
-                    .bg(colour_to_rgba(stripe)),
-            )
+            .child(stripe(if item.edited_since {
+                roles.warning()
+            } else {
+                roles.accent()
+            }))
             .child(
                 div()
                     .flex_shrink_0()
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(title),
             )
-            .child(div().flex_1().min_w_0().truncate().child(detail));
-        if item.edited_since {
-            row = row.child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(colour_to_rgba(roles.warning()))
-                    .child(tr_cx(cx, "review-you-edited-it-since")),
-            );
-        }
-        row = row.child(self.row_buttons(
-            ("item", change_id, item_id),
-            Some(change_id),
-            Some(item_id),
-            window,
-            cx,
-        ));
-        let mut block = div().w_full().flex().flex_col().child(row);
-        if self.asking(Some(change_id), Some(item_id)) {
-            block = block.child(self.confirm_question(
-                tr_cx(cx, "review-you-changed-it-after-this"),
-                false,
+            .child(div().flex_1().min_w_0().truncate().child(detail))
+            .when(item.edited_since, |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(colour_to_rgba(roles.warning()))
+                        .child(tr_cx(cx, "review-you-edited-it-since")),
+                )
+            })
+            .child(self.row_buttons(
+                &format!("item-{change}-{item_id}"),
+                move |this, cx| this.undo(Some(change), Some(item_id), cx),
+                move |this, cx| this.keep(Some(change), Some(item_id), cx),
                 cx,
             ));
+        let block = div().w_full().flex().flex_col().child(row);
+        if !self.asking(Some(change), Some(item_id)) {
+            return block;
         }
-        block.into_any_element()
+        block.child(self.confirm_question(tr_cx(cx, "review-you-changed-it-after-this"), cx))
     }
 
-    fn confirm_question(
-        &self,
-        text: SharedString,
-        all: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut actions = Vec::new();
-        if all {
-            actions.push(
-                Button::new("reviewUndoAllAnyway", tr_cx(cx, "review-undo-all-anyway"))
-                    .on_click({
-                        let this = cx.entity().downgrade();
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |v, cx| v.undo_anyway(cx));
-                        }
-                    })
-                    .render_plain(cx),
-            );
-            actions.push(
-                Button::new("reviewLeaveMyEdits", tr_cx(cx, "review-leave-my-edits"))
-                    .on_click({
-                        let this = cx.entity().downgrade();
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |v, cx| {
-                                v.confirming = None;
-                                if let Some(hub) = review_hub(cx) {
-                                    hub.update(cx, |h, cx| h.undo(None, None, false, cx));
-                                }
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .render_plain(cx),
-            );
-        } else {
-            actions.push(
-                Button::new("reviewUndoAnyway", tr_cx(cx, "review-undo-anyway"))
-                    .on_click({
-                        let this = cx.entity().downgrade();
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |v, cx| v.undo_anyway(cx));
-                        }
-                    })
-                    .render_plain(cx),
-            );
-        }
-        actions.push(
-            Button::new("reviewConfirmCancel", tr_cx(cx, "review-cancel"))
-                .on_click({
-                    let this = cx.entity().downgrade();
-                    move |_, _, cx| {
-                        let _ = this.update(cx, |v, cx| {
-                            v.confirming = None;
-                            cx.notify();
-                        });
-                    }
-                })
-                .render_plain(cx),
-        );
-        question(text, actions, cx).into_any_element()
+    fn confirm_question(&self, text: SharedString, cx: &mut Context<Self>) -> Div {
+        let anyway = Button::new("reviewUndoAnyway", tr_cx(cx, "review-undo-anyway"))
+            .on_click(cx.listener(|this, _, _, cx| this.undo_anyway(cx)))
+            .into_any_element();
+        question(text, vec![anyway, self.cancel_button(cx)], cx)
     }
 
-    fn render_change(
-        &self,
-        change: &ReviewChangeRow,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let change_id = change.change;
-        let mut block = div().w_full().flex().flex_col();
-        if change.child {
-            let mut args = FluentArgs::new();
-            args.set("arg1", change.caller.as_str());
-            block = block.child(
-                div()
-                    .mt(px(4.0))
-                    .truncate()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_fmt_cx(cx, "review-sub-agent", &args)),
-            );
-        }
-        let mut by_args = FluentArgs::new();
-        by_args.set("arg1", change.caller.as_str());
-        let by = tr_fmt_cx(cx, "review-by", &by_args);
-        let mut head = div()
+    fn undo_all_question(&self, cx: &mut Context<Self>) -> Div {
+        let anyway = Button::new("reviewUndoAllAnyway", tr_cx(cx, "review-undo-all-anyway"))
+            .on_click(cx.listener(|this, _, _, cx| this.undo_anyway(cx)))
+            .into_any_element();
+        let leave = Button::new("reviewLeaveMyEdits", tr_cx(cx, "review-leave-my-edits"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm(None, cx);
+                if let Some(hub) = review_hub(cx) {
+                    hub.update(cx, |h, cx| h.undo(None, None, false, cx));
+                }
+            }))
+            .into_any_element();
+        question(
+            tr_cx(cx, "review-you-edited-some-of-these"),
+            vec![anyway, leave, self.cancel_button(cx)],
+            cx,
+        )
+    }
+
+    fn cancel_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("reviewConfirmCancel", tr_cx(cx, "review-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| this.confirm(None, cx)))
+            .into_any_element()
+    }
+
+    fn render_change(&self, change: &ReviewChangeRow, cx: &mut Context<Self>) -> Div {
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        let id = change.change;
+        let mut caller = FluentArgs::new();
+        caller.set("arg1", change.caller.as_str());
+        let head = div()
             .w_full()
             .flex()
             .flex_row()
@@ -414,105 +496,94 @@ impl ReviewPanelView {
             .min_h(px(24.0))
             .child(
                 div()
-                    .id(SharedString::from(format!("reviewChangeName-{change_id}")))
+                    .id(SharedString::from(format!("reviewChangeName-{id}")))
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::BOLD)
-                    .tooltip(tip(by))
-                    .child(SharedString::from(change.name.clone())),
-            );
-        if change.waiting > 0 {
-            head = head.child(self.row_buttons(
-                ("change", change_id, 0),
-                Some(change_id),
-                None,
-                window,
-                cx,
-            ));
-        }
-        block = block.child(head);
-        if self.asking(Some(change_id), None) {
-            let mut args = FluentArgs::new();
-            args.set("count", self.confirming.map_or(0, |c| c.edited) as i64);
-            block = block.child(self.confirm_question(
-                tr_fmt_cx(cx, "review-you-changed-line-s-after", &args),
-                false,
-                cx,
-            ));
-        }
-        if change.waiting == 0 {
-            block = block.child(
-                div()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_cx(cx, "review-all-kept-or-undone")),
-            );
-        }
-        for item in &change.items {
-            block = block.child(self.render_item(change, item, window, cx));
-        }
-        block.into_any_element()
+                    .child(SharedString::from(change.name.clone()))
+                    .hk_tooltip(tr_fmt_cx(cx, "review-by", &caller)),
+            )
+            .when(!change.items.is_empty(), |head| {
+                head.child(self.row_buttons(
+                    &format!("change-{id}"),
+                    move |this, cx| this.undo(Some(id), None, cx),
+                    move |this, cx| this.keep(Some(id), None, cx),
+                    cx,
+                ))
+            });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when(change.child, |block| {
+                block.child(
+                    div()
+                        .mt(px(4.0))
+                        .truncate()
+                        .text_color(muted)
+                        .child(tr_fmt_cx(cx, "review-sub-agent", &caller)),
+                )
+            })
+            .child(head)
+            .when(self.asking(Some(id), None), |block| {
+                let mut args = FluentArgs::new();
+                args.set("count", self.confirming.map_or(0, |c| c.edited) as i64);
+                let text = tr_fmt_cx(cx, "review-you-changed-line-s-after", &args);
+                block.child(self.confirm_question(text, cx))
+            })
+            .when(change.items.is_empty(), |block| {
+                block.child(
+                    div()
+                        .text_color(muted)
+                        .child(tr_cx(cx, "review-all-kept-or-undone")),
+                )
+            })
     }
 
     fn render_file(
         &self,
         file: &ReviewFileRow,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let roles = active_theme(cx).roles;
         let file_id = file.file;
         let open = self.open_file == Some(file_id);
-        let detail = file_detail_text(&file.detail, cx);
-        let detail = if file.changed_on_disk {
+        let mut detail = file_detail_text(&file.detail, cx);
+        if file.changed_on_disk {
             let mut args = FluentArgs::new();
             args.set("arg1", detail.to_string());
-            tr_fmt_cx(cx, "review-changed-on-disk-since", &args)
+            detail = tr_fmt_cx(cx, "review-changed-on-disk-since", &args);
+        }
+        let mut caller = FluentArgs::new();
+        caller.set("arg1", file.caller.as_str());
+        let icon = if file.is_new {
+            "review-new-file"
         } else {
-            detail
+            "review-file"
         };
-        let mut by_args = FluentArgs::new();
-        by_args.set("arg1", file.caller.as_str());
-        let stripe = if file.changed_on_disk {
-            roles.warning()
+        let (row, focus) = item_row(
+            format!("reviewFile-{file_id}").into(),
+            format!("{} {detail}", file.path),
+            window,
+            cx,
+        );
+        self.reveal_when_tabbed_to(RowKey::File(file_id), &focus, window, cx);
+        let (stripe_ink, detail_ink) = if file.changed_on_disk {
+            (roles.warning(), roles.warning())
         } else {
-            roles.accent()
+            (roles.accent(), roles.muted())
         };
-        let mut row = div()
-            .id(SharedString::from(format!("reviewFile-{file_id}")))
-            .relative()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
+        let row = row
             .gap(px(8.0))
             .pl(px(10.0))
             .pr(px(8.0))
             .py(px(2.0))
-            .cursor_pointer()
-            .tooltip(tip(tr_fmt_cx(cx, "review-by", &by_args)))
-            .hover(|s| s.bg(colour_to_rgba(roles.hover())))
+            .when(open, |row| row.bg(colour_to_rgba(roles.select())))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(file_id, cx)))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.0))
-                    .bg(colour_to_rgba(stripe)),
-            )
-            .child(themed_icon(
-                if file.is_new {
-                    "review-new-file"
-                } else {
-                    "review-file"
-                },
-                16.0,
-                true,
-                window,
-                cx,
-            ))
+            .child(stripe(stripe_ink))
+            .child(themed_icon(icon, ICON_PX, window, cx))
             .child(
                 div()
                     .flex_1()
@@ -522,282 +593,212 @@ impl ReviewPanelView {
                     .child(
                         div()
                             .truncate()
+                            .text_ellipsis_middle()
                             .child(SharedString::from(file.path.clone())),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_color(colour_to_rgba(if file.changed_on_disk {
-                                roles.warning()
-                            } else {
-                                roles.muted()
-                            }))
+                            .text_color(colour_to_rgba(detail_ink))
                             .child(detail),
                     ),
-            );
-        if open {
-            row = row.bg(colour_to_rgba(roles.select()));
-        }
-        let undo_label = tr_cx(cx, "review-undo");
-        let keep_label = tr_cx(cx, "review-keep");
-        row = row.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(2.0))
-                .flex_shrink_0()
-                .child(
-                    icon_tool_button(
-                        format!("reviewFileUndo-{file_id}"),
-                        "undo",
-                        true,
-                        window,
-                        cx,
-                    )
-                    .tooltip(tip(undo_label))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        if let Some(hub) = review_hub(cx) {
-                            hub.update(cx, |h, cx| h.undo_file(file_id, cx));
-                        }
-                    })),
-                )
-                .child(
-                    icon_tool_button(
-                        format!("reviewFileKeep-{file_id}"),
-                        "review-keep",
-                        true,
-                        window,
-                        cx,
-                    )
-                    .tooltip(tip(keep_label))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.keep_file(file_id, false, cx)),
-                    ),
-                ),
-        );
-        let mut block = div().w_full().flex().flex_col().child(row);
-        if self.keeping_file == Some(file_id) {
-            let actions = vec![
-                Button::new("reviewKeepFileAnyway", tr_cx(cx, "review-keep-anyway"))
-                    .on_click({
-                        let this = cx.entity().downgrade();
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |v, cx| v.keep_file(file_id, true, cx));
-                        }
-                    })
-                    .render_plain(cx),
-                Button::new("reviewKeepFileCancel", tr_cx(cx, "review-cancel"))
-                    .on_click({
-                        let this = cx.entity().downgrade();
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |v, cx| {
-                                v.keeping_file = None;
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .render_plain(cx),
-            ];
-            block = block.child(question(
-                tr_cx(cx, "review-the-file-changed-on-disk"),
-                actions,
-                cx,
-            ));
-        }
-        if open {
-            let mut pane = div()
-                .ml(px(10.0))
-                .p(px(4.0))
-                .bg(colour_to_rgba(roles.raised()))
-                .border_1()
-                .border_color(colour_to_rgba(roles.line()))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .flex()
-                .flex_col();
-            match &self.open_diff {
-                Some(diff) if !diff.text => {
-                    pane = pane.child(
-                        div()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr_cx(cx, "review-not-a-text-file-or")),
-                    );
-                }
-                Some(diff) => {
-                    for (kind, text) in &diff.lines {
-                        let (ink, bg, strike) = match kind {
-                            FileDiffLineKind::Same | FileDiffLineKind::Gap => {
-                                (roles.muted(), None, false)
-                            }
-                            FileDiffLineKind::Removed => {
-                                (roles.text(), Some(roles.danger().with_alpha(56)), true)
-                            }
-                            FileDiffLineKind::Added => {
-                                (roles.text(), Some(roles.success().with_alpha(56)), false)
-                            }
-                        };
-                        let shown = if *kind == FileDiffLineKind::Gap {
-                            "⋯".to_owned()
-                        } else {
-                            text.clone()
-                        };
-                        let mut line = div()
-                            .w_full()
-                            .truncate()
-                            .font_family("monospace")
-                            .text_color(colour_to_rgba(ink))
-                            .child(SharedString::from(shown));
-                        if let Some(bg) = bg {
-                            line = line.bg(colour_to_rgba(bg));
-                        }
-                        if strike {
-                            line = line.line_through();
-                        }
-                        pane = pane.child(line);
+            )
+            .child(self.row_buttons(
+                &format!("file-{file_id}"),
+                move |_, cx| {
+                    if let Some(hub) = review_hub(cx) {
+                        hub.update(cx, |h, cx| h.undo_file(file_id, cx));
                     }
-                }
-                None => {}
-            }
-            block = block.child(pane);
-        }
-        block.into_any_element()
-    }
-
-    fn render_turn(
-        &self,
-        turn: &ReviewTurnRow,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let turn_id = turn.turn;
-        let mut args = FluentArgs::new();
-        args.set("arg1", turn.number as i64);
-        let mut block = div()
+                },
+                move |this, cx| this.keep_file(file_id, false, cx),
+                cx,
+            ))
+            .hk_tooltip(tr_fmt_cx(cx, "review-by", &caller));
+        div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .px(px(8.0))
-            .mt(px(6.0))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(themed_icon("checkpoint", 16.0, true, window, cx))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::BOLD)
-                            .child(tr_fmt_cx(cx, "review-turn", &args)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(turn.label.clone())),
-                    )
-                    .child(
-                        Button::new(
-                            SharedString::from(format!("reviewRestore-{turn_id}")),
-                            tr_cx(cx, "review-restore-checkpoint"),
-                        )
-                        .icon("checkpoint")
-                        .enabled(turn.restorable)
-                        .on_click({
-                            let this = cx.entity().downgrade();
-                            move |_, _, cx| {
-                                let _ = this.update(cx, |_, cx| {
-                                    crate::restore_dialog::open_restore_checkpoint(turn_id, cx)
-                                });
-                            }
-                        })
-                        .render(window, cx),
-                    ),
-            );
-        for change in &turn.changes {
-            block = block.child(self.render_change(change, window, cx));
-        }
-        for file in &turn.files {
-            block = block.child(self.render_file(file, window, cx));
-        }
-        block.into_any_element()
+            .child(row)
+            .when(self.keeping_file == Some(file_id), |block| {
+                block.child(self.keep_anyway_question(file_id, cx))
+            })
+            .when(open, |block| {
+                block.children(self.open_diff.as_ref().map(|diff| file_diff(diff, cx)))
+            })
     }
 
-    fn render_file_not_written(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.file_not_written {
-            return None;
-        }
-        let roles = active_theme(cx).roles;
-        let viewport = window.viewport_size();
-        let body = div()
-            .id("reviewFileNotWritten")
-            .occlude()
-            .w(px(420.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(px(16.0))
-            .bg(colour_to_rgba(roles.panel()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.0))
-                    .items_center()
-                    .child(themed_icon("notice-error", 16.0, true, window, cx))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .child(tr_cx(cx, "review-the-file-couldn-t-be")),
-                    ),
-            )
-            .child(
-                div()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_cx(cx, "review-it-stays-in-the-review")),
-            )
-            .child(div().flex().flex_row().justify_end().child(
-                primary_button("reviewFileNotWrittenOk", "OK", true, cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.file_not_written = false;
-                        cx.notify();
-                    },
-                )),
-            ));
-        Some(
-            deferred(
-                anchored().position(point(px(0.0), px(0.0))).child(
-                    div()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(colour_to_rgba(roles.background().with_alpha(110)))
-                        .child(body),
-                ),
-            )
-            .with_priority(2)
-            .into_any_element(),
+    fn keep_anyway_question(&self, file: u64, cx: &mut Context<Self>) -> Div {
+        let keep = Button::new("reviewKeepFileAnyway", tr_cx(cx, "review-keep-anyway"))
+            .on_click(cx.listener(move |this, _, _, cx| this.keep_file(file, true, cx)))
+            .into_any_element();
+        let cancel = Button::new("reviewKeepFileCancel", tr_cx(cx, "review-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.keeping_file = None;
+                cx.notify();
+            }))
+            .into_any_element();
+        question(
+            tr_cx(cx, "review-the-file-changed-on-disk"),
+            vec![keep, cancel],
+            cx,
         )
+    }
+
+    fn render_turn(&self, turn: &ReviewTurnRow, window: &Window, cx: &mut Context<Self>) -> Div {
+        let turn_id = turn.turn;
+        let mut args = FluentArgs::new();
+        args.set("arg1", turn.number as i64);
+        div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .child(themed_icon("checkpoint", ICON_PX, window, cx))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::BOLD)
+                    .child(tr_fmt_cx(cx, "review-turn", &args)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(turn.label.clone())),
+            )
+            .child(
+                Button::new(
+                    SharedString::from(format!("reviewRestore-{turn_id}")),
+                    tr_cx(cx, "review-restore-checkpoint"),
+                )
+                .icon("checkpoint")
+                .disabled(!turn.restorable)
+                .on_click(move |_, _, cx| {
+                    crate::restore_dialog::open_restore_checkpoint(turn_id, cx);
+                }),
+            )
+    }
+
+    fn render_row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (Some(&row), turns) = (self.list_rows.get(index), self.turns()) else {
+            return div().into_any_element();
+        };
+        let in_turn = div().w_full().px(px(8.0));
+        match row {
+            PanelRow::Turn(turn) => in_turn
+                .pt(px(TURN_TOP + if turn > 0 { TURN_GAP } else { 0.0 }))
+                .child(self.render_turn(&turns[turn], window, cx)),
+            PanelRow::Change(turn, change) => in_turn
+                .pt(px(BLOCK_GAP))
+                .child(self.render_change(&turns[turn].changes[change], cx)),
+            PanelRow::Item(turn, change, item) => {
+                let change = &turns[turn].changes[change];
+                in_turn.child(self.render_item(change.change, &change.items[item], window, cx))
+            }
+            PanelRow::File(turn, file) => in_turn.pt(px(BLOCK_GAP)).child(self.render_file(
+                &turns[turn].files[file],
+                window,
+                cx,
+            )),
+            PanelRow::UndoAllQuestion => {
+                div().w_full().p(px(8.0)).child(self.undo_all_question(cx))
+            }
+            PanelRow::Nothing => div()
+                .w_full()
+                .p(px(8.0))
+                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+                .child(tr_cx(cx, "review-changes-the-ai-makes-to")),
+        }
+        .into_any_element()
+    }
+
+    fn reveal_when_tabbed_to(
+        &self,
+        key: RowKey,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = format!("reveal-{key:?}");
+        let panel = cx.weak_entity();
+        let focus = focus.clone();
+        window.use_keyed_state(id, cx, move |window, cx| {
+            window.on_focus_in(&focus, cx, move |_, cx| {
+                let _ = panel.update(cx, |panel, cx| panel.reveal(key, cx));
+            })
+        });
+    }
+
+    fn reveal(&mut self, key: RowKey, cx: &mut Context<Self>) {
+        let Some(row) = self.row_of(key) else {
+            return;
+        };
+        let seen = self.list.viewport_bounds();
+        let is_seen = self
+            .list
+            .bounds_for_item(row)
+            .is_some_and(|row| row.top() >= seen.top() && row.bottom() <= seen.bottom());
+        if !is_seen {
+            self.list.scroll_to_reveal_item(row);
+            cx.notify();
+        }
     }
 }
 
-impl Button {
-    pub(crate) fn render_plain(self, cx: &App) -> AnyElement {
-        self.render_without_icon(cx).into_any_element()
+fn stripe(ink: Colour) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(px(3.0))
+        .bg(colour_to_rgba(ink))
+}
+
+fn file_diff(diff: &ReviewFileDiff, cx: &App) -> Div {
+    let roles = active_theme(cx).roles;
+    let pane = div()
+        .ml(px(10.0))
+        .p(px(4.0))
+        .bg(colour_to_rgba(roles.raised()))
+        .border_1()
+        .border_color(colour_to_rgba(roles.line()))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .flex()
+        .flex_col();
+    if !diff.text {
+        return pane.child(
+            div()
+                .text_color(colour_to_rgba(roles.muted()))
+                .child(tr_cx(cx, "review-not-a-text-file-or")),
+        );
     }
+    pane.children(diff.lines.iter().map(|(kind, text)| {
+        let line = div().w_full().truncate().mono_font(cx);
+        let ink = match kind {
+            FileDiffLineKind::Same | FileDiffLineKind::Gap => roles.muted(),
+            FileDiffLineKind::Removed | FileDiffLineKind::Added => roles.text(),
+        };
+        let line = line.text_color(colour_to_rgba(ink));
+        match kind {
+            FileDiffLineKind::Same => line.child(SharedString::from(text.clone())),
+            FileDiffLineKind::Gap => line.child("⋯"),
+            FileDiffLineKind::Removed => line
+                .bg(colour_to_rgba(roles.danger().with_alpha(56)))
+                .line_through()
+                .child(SharedString::from(text.clone())),
+            FileDiffLineKind::Added => line
+                .bg(colour_to_rgba(roles.success().with_alpha(56)))
+                .child(SharedString::from(text.clone())),
+        }
+    }))
 }
 
 pub(crate) fn item_title_text(title: &ReviewItemTitle, cx: &App) -> SharedString {
@@ -847,37 +848,25 @@ pub(crate) fn file_detail_text(detail: &ReviewFileDetail, cx: &App) -> SharedStr
     }
 }
 
-impl Render for ReviewPanelView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let root = div()
-            .id("reviewPanel")
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(colour_to_rgba(roles.panel()))
-            .text_color(colour_to_rgba(roles.text()));
-        let Some(hub) = review_hub(cx) else {
-            return root;
-        };
-        if !hub.read(cx).on() {
-            return root;
-        }
-        let turns = hub.read(cx).turns(cx);
-        let waiting = hub.read(cx).waiting(cx);
-        let here = turns_here(&turns);
-        let elsewhere = turns_elsewhere(&turns);
-        let title = AiReviewHub::target_title(cx);
-
-        let waiting_text = if waiting > 0 {
+impl ReviewPanelView {
+    fn render_header(&self, shown: &Shown, cx: &mut Context<Self>) -> Div {
+        let waiting_text = if shown.waiting > 0 {
             let mut args = FluentArgs::new();
-            args.set("count", waiting as i64);
+            args.set("count", shown.waiting as i64);
             tr_fmt_cx(cx, "review-change-s-to-review", &args)
         } else {
             tr_cx(cx, "review-nothing-to-review")
         };
-        let header = div()
+        let undo_all = Button::new("reviewUndoAll", tr_cx(cx, "review-undo-all"))
+            .icon("undo")
+            .disabled(shown.waiting == 0)
+            .on_click(cx.listener(|this, _, _, cx| this.undo(None, None, cx)));
+        let keep_all = Button::new("reviewKeepAll", tr_cx(cx, "review-keep-all"))
+            .icon("review-keep")
+            .kind(ButtonKind::Highlighted)
+            .disabled(shown.waiting == 0)
+            .on_click(cx.listener(|this, _, _, cx| this.keep(None, None, cx)));
+        div()
             .flex_shrink_0()
             .m(px(8.0))
             .flex()
@@ -886,13 +875,12 @@ impl Render for ReviewPanelView {
                 div()
                     .truncate()
                     .font_weight(FontWeight::BOLD)
-                    .child(SharedString::from(title)),
+                    .child(SharedString::from(shown.title.clone())),
             )
             .child(
                 div()
-                    .id("reviewWaiting")
                     .truncate()
-                    .text_color(colour_to_rgba(roles.muted()))
+                    .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
                     .child(waiting_text),
             )
             .child(
@@ -902,118 +890,102 @@ impl Render for ReviewPanelView {
                     .flex_row()
                     .justify_end()
                     .gap(px(8.0))
-                    .child(
-                        Button::new("reviewUndoAll", tr_cx(cx, "review-undo-all"))
-                            .icon("undo")
-                            .enabled(waiting > 0)
-                            .on_click({
-                                let this = cx.entity().downgrade();
-                                move |_, _, cx| {
-                                    let _ = this.update(cx, |v, cx| v.undo(None, None, cx));
-                                }
-                            })
-                            .render(window, cx),
-                    )
-                    .child(
-                        Button::new("reviewKeepAll", tr_cx(cx, "review-keep-all"))
-                            .icon("review-keep")
-                            .highlighted(true)
-                            .enabled(waiting > 0)
-                            .on_click({
-                                let this = cx.entity().downgrade();
-                                move |_, _, cx| {
-                                    let _ = this.update(cx, |v, cx| v.keep(None, None, cx));
-                                }
-                            })
-                            .render(window, cx),
-                    ),
-            );
+                    .child(undo_all)
+                    .child(keep_all),
+            )
+    }
 
-        let mut list = div()
-            .id("reviewScroll")
+    fn render_list(&self, cx: &mut Context<Self>) -> Div {
+        let rows = list(self.list.clone(), cx.processor(Self::render_row));
+        div()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .relative()
+            .child(rows.size_full().pb(px(8.0)))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(ScrollBar::THICKNESS + 4.0))
+                    .child(ScrollBar::vertical("reviewScrollBar", &self.list)),
+            )
+    }
+}
+
+fn elsewhere_row(row: &ReviewElsewhereRow, cx: &App) -> Div {
+    let document: DocumentId = row.document;
+    let mut args = FluentArgs::new();
+    args.set("count", row.waiting as i64);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::BOLD)
+                .child(SharedString::from(row.title.clone())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+                .child(tr_fmt_cx(cx, "review-change-s", &args)),
+        )
+        .child(
+            Button::new(
+                SharedString::from(format!("reviewGoToTab-{}", document.0)),
+                tr_cx(cx, "review-go-to-tab"),
+            )
+            .icon("tab-switch")
+            .on_click(move |_, _, cx| {
+                if let Some(hub) = review_hub(cx) {
+                    hub.update(cx, |h, cx| h.go_to_tab(document, cx));
+                }
+            }),
+        )
+}
+
+fn elsewhere(rows: &[ReviewElsewhereRow], cx: &App) -> Div {
+    div()
+        .flex_shrink_0()
+        .m(px(8.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+                .child(tr_cx(cx, "review-also-to-review")),
+        )
+        .children(rows.iter().map(|row| elsewhere_row(row, cx)))
+}
+
+impl Render for ReviewPanelView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let root = control_scope(div().id("reviewPanel"))
+            .track_focus(&self.focus_handle)
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .pb(px(8.0));
-        for turn in &here {
-            list = list.child(self.render_turn(turn, window, cx));
-        }
-        if self.asking(None, None) {
-            list = list.child(div().m(px(8.0)).child(self.confirm_question(
-                tr_cx(cx, "review-you-edited-some-of-these"),
-                true,
-                cx,
-            )));
-        }
-        if here.is_empty() {
-            list = list.child(
-                div()
-                    .m(px(8.0))
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_cx(cx, "review-changes-the-ai-makes-to")),
-            );
-        }
-
-        let mut root = root.child(header).child(hairline(cx)).child(list);
-
-        if !elsewhere.is_empty() {
-            let mut section = div()
-                .flex_shrink_0()
-                .m(px(8.0))
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(tr_cx(cx, "review-also-to-review")),
-                );
-            for row in &elsewhere {
-                let document: DocumentId = row.document;
-                let mut args = FluentArgs::new();
-                args.set("count", row.waiting as i64);
-                section = section.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::BOLD)
-                                .child(SharedString::from(row.title.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_color(colour_to_rgba(roles.muted()))
-                                .child(tr_fmt_cx(cx, "review-change-s", &args)),
-                        )
-                        .child(
-                            Button::new(
-                                SharedString::from(format!("reviewGoToTab-{}", document.0)),
-                                tr_cx(cx, "review-go-to-tab"),
-                            )
-                            .icon("tab-switch")
-                            .on_click(move |_, _, cx| {
-                                if let Some(hub) = review_hub(cx) {
-                                    hub.update(cx, |h, cx| h.go_to_tab(document, cx));
-                                }
-                            })
-                            .render(window, cx),
-                        ),
-                );
-            }
-            root = root.child(hairline(cx)).child(section);
-        }
-        if let Some(message) = self.render_file_not_written(window, cx) {
-            root = root.child(message);
-        }
-        root
+            .bg(colour_to_rgba(roles.panel()))
+            .text_color(colour_to_rgba(roles.text()));
+        let Some(shown) = &self.shown else {
+            return root;
+        };
+        let messages = self.messages.as_ref();
+        root.child(self.render_header(shown, cx))
+            .child(hairline(cx))
+            .child(self.render_list(cx))
+            .when(!shown.rows.elsewhere.is_empty(), |root| {
+                root.child(hairline(cx))
+                    .child(elsewhere(&shown.rows.elsewhere, cx))
+            })
+            .children(messages.map(|messages| messages.read(cx).box_view().clone()))
     }
 }

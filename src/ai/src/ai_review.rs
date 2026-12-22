@@ -681,6 +681,14 @@ impl AiReview {
         out
     }
 
+    pub fn newest_turn_with_kept_files(&self) -> Option<u64> {
+        self.files
+            .iter()
+            .filter(|f| f.settled && !f.undone)
+            .map(|f| f.turn)
+            .max()
+    }
+
     pub fn restore_files(
         &mut self,
         turn: u64,
@@ -825,15 +833,6 @@ fn kept_from(files: &[FileChange], turn: u64) -> Vec<KeptPath> {
         };
     }
     out
-}
-
-fn find_line<'a>(lines: &[&'a Line], id: LineId) -> Option<&'a Line> {
-    lines.iter().copied().find(|l| l.id == id)
-}
-
-fn next_of(lines: &[&Line], id: LineId) -> Option<LineId> {
-    let pos = lines.iter().position(|l| l.id == id)?;
-    lines.get(pos + 1).map(|l| l.id)
 }
 
 fn styles_of(document: &SubtitleDocument) -> BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
@@ -1057,7 +1056,7 @@ struct NowState {
 
 struct Snapshot<'a> {
     document: &'a SubtitleDocument,
-    lines: Vec<&'a Line>,
+    order: OnceCell<Vec<LineId>>,
     styles: OnceCell<BTreeMap<Vec<u8>, Vec<Vec<u8>>>>,
     info: OnceCell<BTreeMap<Vec<u8>, Vec<u8>>>,
 }
@@ -1066,10 +1065,18 @@ impl<'a> Snapshot<'a> {
     fn new(document: &'a SubtitleDocument) -> Self {
         Self {
             document,
-            lines: document.lines().map(|l| &**l).collect(),
+            order: OnceCell::new(),
             styles: OnceCell::new(),
             info: OnceCell::new(),
         }
+    }
+
+    fn next_of(&self, id: LineId) -> Option<LineId> {
+        let row = self.document.row(id)?;
+        let order = self
+            .order
+            .get_or_init(|| self.document.lines().map(|l| l.id).collect());
+        order.get(row + 1).copied()
     }
 
     fn styles(&self) -> &BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
@@ -1083,7 +1090,7 @@ impl<'a> Snapshot<'a> {
     fn of(&self, item: &ReviewItem) -> NowState {
         match item.kind {
             ItemKind::Line => {
-                let line = find_line(&self.lines, item.line);
+                let line = self.document.line(item.line);
                 if item.before.is_none() {
                     return NowState {
                         applied: line.is_some(),
@@ -1107,7 +1114,7 @@ impl<'a> Snapshot<'a> {
                     .before
                     .as_ref()
                     .is_some_and(|before| same_line_fields(line, before));
-                let place_back = !item.moved || next_of(&self.lines, item.line) == item.before_next;
+                let place_back = !item.moved || self.next_of(item.line) == item.before_next;
                 let matches_after = item
                     .after
                     .as_ref()
@@ -1200,10 +1207,7 @@ fn style_index(document: &SubtitleDocument, name: &[u8]) -> Option<usize> {
 }
 
 fn row_of(document: &SubtitleDocument, id: LineId) -> usize {
-    document
-        .lines()
-        .position(|l| l.id == id)
-        .map_or(0, |i| i + 1)
+    document.row(id).map_or(0, |row| row + 1)
 }
 
 fn undo_items(doc: &mut SubtitleDocument, newest_first: &[Vec<&ReviewItem>]) -> bool {

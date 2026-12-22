@@ -839,6 +839,7 @@ struct ActiveRun {
     document: u64,
     ask: InlineAsk,
     parsed: Ask,
+    span: Option<(usize, usize)>,
     role: Role,
     label: String,
     mode: String,
@@ -1290,17 +1291,67 @@ impl InlineAiController {
             }
         }
         let ok = self.write_keys(keys);
+        self.close_results();
         self.emit_run_changed();
         ok
     }
 
     pub fn discard(&self) {
-        let engine = {
-            let mut st = self.state.lock().expect("inline state");
-            st.run.take().and_then(|r| r.engine)
+        if self.close_results() {
+            self.emit_run_changed();
+        }
+    }
+
+    fn close_results(&self) -> bool {
+        let mut st = self.state.lock().expect("inline state");
+        let Some(run) = &mut st.run else {
+            return false;
         };
-        if let Some(e) = engine {
-            e.stop();
+        if run.engine.as_ref().is_some_and(ActiveEngine::running) {
+            return false;
+        }
+        for line in &mut run.lines {
+            match line.state {
+                LineState::Changed => line.state = LineState::Dropped,
+                LineState::Edited => line.after.clear(),
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Whether `doc_id`'s Lines still matter to the last run or to the synonyms being asked for.
+    pub fn follows(&self, doc_id: u64) -> bool {
+        let st = self.state.lock().expect("inline state");
+        st.run.as_ref().is_some_and(|run| run.document == doc_id)
+            || st.synonyms.as_ref().is_some_and(|s| s.doc_id == doc_id)
+    }
+
+    /// The outcome of a write that [`InlineDocumentHost::apply_edits`] queued: `edited` Lines no
+    /// longer were as the AI's answer expects and stayed as the user has them, `failed` Lines
+    /// couldn't be written.
+    pub fn wrote(&self, doc_id: u64, edited: &[LineId], failed: &[LineId]) {
+        if edited.is_empty() && failed.is_empty() {
+            return;
+        }
+        let edited: HashSet<LineId> = edited.iter().copied().collect();
+        let failed: HashSet<LineId> = failed.iter().copied().collect();
+        {
+            let mut st = self.state.lock().expect("inline state");
+            let Some(run) = st.run.as_mut().filter(|run| run.document == doc_id) else {
+                return;
+            };
+            for line in &mut run.lines {
+                if line.state != LineState::Written {
+                    continue;
+                }
+                if edited.contains(&line.id) {
+                    line.state = LineState::Edited;
+                    line.after.clear();
+                } else if failed.contains(&line.id) {
+                    line.state = LineState::Failed;
+                }
+            }
         }
         self.emit_run_changed();
     }
@@ -1334,25 +1385,30 @@ impl InlineAiController {
                 run.parsed.clone(),
                 run.label.clone(),
                 run.role,
+                run.span,
                 failed_ids,
             )
         };
-        let (doc_id, ask_in, parsed, label, role, failed_ids) = retry_info;
+        let (doc_id, ask_in, parsed, label, role, span, failed_ids) = retry_info;
         let Some(picked) = self.pick_lines(&parsed, doc_id, failed_ids) else {
             return false;
         };
         if picked.send.is_empty() {
             return false;
         }
-        self.launch(&ask_in, parsed, label, role, picked, None)
+        self.launch(&ask_in, parsed, label, role, picked, span)
     }
 
     pub fn dismiss(&self) {
         {
             let mut st = self.state.lock().expect("inline state");
-            if let Some(run) = &mut st.run {
-                run.dismissed = true;
+            let Some(run) = &mut st.run else {
+                return;
+            };
+            if run.engine.as_ref().is_some_and(ActiveEngine::running) {
+                return;
             }
+            run.dismissed = true;
         }
         self.emit_run_changed();
     }
@@ -2159,6 +2215,7 @@ impl InlineAiController {
             document: picked.document,
             ask: last_ask.clone(),
             parsed: ask,
+            span,
             role,
             label,
             mode,
@@ -2525,6 +2582,7 @@ fn write_keys_in_state(
                 }
             };
             edits.push(edit);
+            line.state = LineState::Written;
             written_indices.push(idx);
         }
         if edits.is_empty() {
@@ -2559,13 +2617,11 @@ fn write_keys_in_state(
     {
         let mut st = state.lock().expect("inline state");
         if let Some(run) = st.run.as_mut() {
-            for idx in written_indices {
-                if let Some(line) = run.lines.get_mut(idx) {
-                    line.state = if ok {
-                        LineState::Written
-                    } else {
-                        LineState::Failed
-                    };
+            if !ok {
+                for idx in written_indices {
+                    if let Some(line) = run.lines.get_mut(idx) {
+                        line.state = LineState::Failed;
+                    }
                 }
             }
             run.last_revision = host.revision(doc_id);

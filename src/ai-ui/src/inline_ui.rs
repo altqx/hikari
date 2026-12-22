@@ -1,33 +1,36 @@
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, anchored, canvas, deferred, div, point, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, KeyDownEvent,
+    KeystrokeEvent, ListAlignment, ListSizingBehavior, ListState, MouseButton, ParentElement as _,
+    Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakFocusHandle, Window, accesskit, anchored, canvas, deferred, div, list, point, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
+use hikari_a11y::ControlA11yExt as _;
 use hikari_ai::inline_controller::{
     InlineAiController, InlineAsk, InlineNotice, InlinePlan, InlineProgress, InlineResultRow,
     without_stop,
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    BODY_TEXT, ControlColours, EditableComboBox, FieldLook, field_frame, rgba, tab_focused,
+    BODY_TEXT, Button, CheckBox, ControlColours, EditableComboBox, FieldLook, HkTooltip as _,
+    ScrollBar, ToolButton, control_focus, control_scope, field_frame, rgba, tab_focused,
 };
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, TextMenu, active_theme, colour_to_rgba,
+    menu_is_open,
 };
 use hikari_theme::ThemeMetrics;
 
 use crate::review_strip::word_diff_runs;
 use crate::translation_run::TranslationFailures;
-use crate::widgets::{
-    Button, check_box, icon, icon_tool_button, primary_button, progress_bar, themed_icon,
-};
+use crate::widgets::{ICON_PX, fusion_progress_bar, icon, themed_icon};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub const INLINE_AI_OVERLAY_ID: &str = "inline-ai-box";
@@ -54,6 +57,14 @@ pub const INLINE_LANGUAGES: [&str; 20] = [
     "Tamil",
     "Hindi",
 ];
+
+const RECENT_SHOWN_CHARS: usize = 40;
+const RESULTS_HEIGHT: f32 = 320.0;
+const RESULT_ROW_HEIGHT: f32 = 34.0;
+
+/// Tells the controller's document host about the editing target as it is now; run before the
+/// controller is asked about it.
+pub type CatchUp = Rc<dyn Fn(&App)>;
 
 /// One inline AI request as the menu or Repeat asks for it: `choose` asks for a language,
 /// `ask_each` asks for an instruction, `repeat` runs without asking.
@@ -235,92 +246,95 @@ fn diff_label(before: &str, after: &str, cx: &App) -> gpui::StyledText {
     gpui::StyledText::new(text).with_highlights(highlights.collect::<Vec<_>>())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineAiBarEvent {
-    SettingsRequested,
-    Applied(Vec<u64>),
-    Discarded,
-    Dismissed,
-    ShowLine(u64),
-}
-
 /// The bar above the Grid: run progress, the end-of-run notice, and in Manual mode the results popup.
-pub struct InlineAiBarView {
+pub(crate) struct InlineAiBarView {
     controller: InlineAiController,
-    unticked: Vec<u64>,
-    results_open: bool,
+    layer: Entity<InlineAiLayer>,
+    unticked: HashSet<u64>,
+    results: Option<OpenResults>,
+    window: Option<AnyWindowHandle>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _subs: Vec<Subscription>,
 }
 
-impl EventEmitter<InlineAiBarEvent> for InlineAiBarView {}
+struct OpenResults {
+    list: ListState,
+    _escape_discards: Subscription,
+}
 
 impl InlineAiBarView {
-    pub fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(layer: Entity<InlineAiLayer>, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
-        if let Some(layer) = InlineAiLayer::global(cx) {
-            subs.push(cx.observe(&layer, |_, _, cx| cx.notify()));
-        }
-        Self {
-            controller,
-            unticked: Vec::new(),
-            results_open: false,
+        subs.push(cx.observe(&layer, |this, _, cx| this.follow(cx)));
+        let mut bar = Self {
+            controller: layer.read(cx).controller().clone(),
+            layer,
+            unticked: HashSet::new(),
+            results: None,
+            window: None,
             bounds: Rc::new(Cell::new(None)),
             _subs: subs,
+        };
+        bar.follow(cx);
+        bar
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let count = self.layer.read(cx).run().results.len();
+        match &self.results {
+            _ if count == 0 => {
+                self.results = None;
+                self.unticked.clear();
+            }
+            Some(open) if open.list.item_count() == count => {}
+            Some(open) => open
+                .list
+                .reset_with_uniform_height(count, px(RESULT_ROW_HEIGHT)),
+            None => {
+                let list = ListState::new(count, ListAlignment::Top, px(RESULTS_HEIGHT))
+                    .with_uniform_item_height(px(RESULT_ROW_HEIGHT));
+                let bar = cx.weak_entity();
+                let escape = cx.intercept_keystrokes(move |event, window, cx| {
+                    let _ = bar.update(cx, |bar, cx| bar.discard_on_escape(event, window, cx));
+                });
+                self.unticked.clear();
+                self.results = Some(OpenResults {
+                    list,
+                    _escape_discards: escape,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn discard_on_escape(
+        &mut self,
+        event: &KeystrokeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = window.window_handle();
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        let asks = self.layer.read(cx).inline_box.read(cx).open;
+        if is_escape && self.window == Some(here) && !asks && !menu_is_open(here.window_id(), cx) {
+            self.controller.discard();
+            cx.stop_propagation();
         }
     }
 
-    pub fn controller(&self) -> &InlineAiController {
-        &self.controller
+    fn is_ticked(&self, row: &InlineResultRow) -> bool {
+        !row.stale && !self.unticked.contains(&row.key)
     }
 
-    pub fn is_visible(&self, cx: &App) -> bool {
-        if !self.controller.on() {
-            return false;
-        }
-        let progress = self.controller.progress();
-        let notice = self.controller.notice();
-        let running = progress.running;
-        let noticed = !running && !notice.is_empty();
-        let shown_elsewhere = InlineAiLayer::global(cx)
-            .is_some_and(|layer| layer.read(cx).translation_shown_elsewhere);
-        let shown_here = !(shown_elsewhere && progress.action == "translate");
-        (running || noticed) && shown_here
-    }
-
-    fn ticked_keys(&self, results: &[InlineResultRow]) -> Vec<u64> {
-        results
-            .iter()
-            .filter(|r| !r.stale && !self.unticked.contains(&r.key))
-            .map(|r| r.key)
-            .collect()
-    }
-
-    pub fn apply_ticked(&mut self, cx: &mut Context<Self>) -> bool {
-        let keys = self.ticked_keys(&self.controller.results());
+    fn apply_ticked(&mut self, cx: &mut Context<Self>) {
+        let run = self.layer.read(cx).run();
+        let ticked = run.results.iter().filter(|row| self.is_ticked(row));
+        let keys: Vec<u64> = ticked.map(|row| row.key).collect();
         self.unticked.clear();
-        let ok = self.controller.apply(&keys);
-        if ok {
-            cx.emit(InlineAiBarEvent::Applied(keys));
-        }
-        cx.notify();
-        ok
-    }
-
-    pub fn discard(&mut self, cx: &mut Context<Self>) {
-        self.controller.discard();
-        self.unticked.clear();
-        cx.emit(InlineAiBarEvent::Discarded);
-        cx.notify();
-    }
-
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.controller.dismiss();
-        cx.emit(InlineAiBarEvent::Dismissed);
-        cx.notify();
+        self.controller.apply(&keys);
     }
 
     fn render_progress(
@@ -341,8 +355,13 @@ impl InlineAiBarView {
         if progress.cost_known {
             text = format!("{text} · {}", format_inline_money(progress.cost));
         }
-        div()
-            .id("inlineAiProgress")
+        control_scope(div().id("inlineAiProgress"))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.controller.stop();
+                    cx.stop_propagation();
+                }
+            }))
             .w_full()
             .flex()
             .flex_col()
@@ -361,7 +380,7 @@ impl InlineAiBarView {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(themed_icon("ai-assistant", 16.0, true, window, cx))
+                    .child(themed_icon("ai-assistant", ICON_PX, window, cx))
                     .child(
                         div()
                             .id("inlineAiProgressText")
@@ -379,14 +398,15 @@ impl InlineAiBarView {
                     .child(
                         Button::new("inlineAiStop", tr_cx(cx, "inline-ai-stop"))
                             .icon("media-stop")
-                            .on_click({
-                                let controller = self.controller.clone();
-                                move |_, _, _| controller.stop()
-                            })
-                            .render(window, cx),
+                            .on_click(cx.listener(|this, _, _, _| this.controller.stop())),
                     ),
             )
-            .child(progress_bar(progress.done, progress.total, cx))
+            .child(fusion_progress_bar(
+                tr_cx(cx, "inline-ai-progress"),
+                progress.done,
+                progress.total,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -397,44 +417,32 @@ impl InlineAiBarView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let warns = notice.warns();
-        let (icon_role, ink) = if warns {
-            ("notice-warning", roles.warning())
+        let icon_el = if notice.warns() {
+            let ink = roles.warning();
+            icon("notice-warning", ICON_PX, ink, ink, window, cx)
         } else {
-            ("notice-info", roles.text())
-        };
-        let icon_el = if warns {
-            icon(icon_role, 16.0, ink, ink, window, cx)
-        } else {
-            themed_icon(icon_role, 16.0, true, window, cx)
+            themed_icon("notice-info", ICON_PX, window, cx)
         };
         let mut actions = div().flex().flex_row().items_center().gap(px(8.0));
         if !notice.failed.is_empty() {
-            let controller = self.controller.clone();
             actions = actions.child(
-                Button::new("inlineAiRetry", tr_cx(cx, "inline-ai-retry"))
-                    .on_click(move |_, _, _| {
-                        controller.retry();
-                    })
-                    .render_without_icon(cx),
+                Button::new("inlineAiRetry", tr_cx(cx, "inline-ai-retry")).on_click(cx.listener(
+                    |this, _, _, _| {
+                        this.controller.retry();
+                    },
+                )),
             );
         }
         if notice.end == "noModel" {
-            let this = cx.entity().downgrade();
             actions = actions.child(
                 Button::new(
                     "inlineAiOpenSettings",
                     tr_cx(cx, "inline-ai-open-settings-ai"),
                 )
-                .on_click(move |_, window, cx| {
-                    let _ = this.update(cx, |_, cx| cx.emit(InlineAiBarEvent::SettingsRequested));
-                    open_ai_settings(Some(window), cx);
-                })
-                .render_without_icon(cx),
+                .on_click(|_, window, cx| open_ai_settings(Some(window), cx)),
             );
         }
-        div()
-            .id("inlineAiNotice")
+        control_scope(div().id("inlineAiNotice"))
             .w_full()
             .flex()
             .flex_row()
@@ -458,113 +466,110 @@ impl InlineAiBarView {
             )
             .child(actions)
             .child(
-                icon_tool_button("inlineBarClose", "tab-close", true, window, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+                ToolButton::new(
+                    "inlineBarClose",
+                    "tab-close",
+                    tr_cx(cx, "main-window-close"),
+                )
+                .on_click(cx.listener(|this, _, _, _| this.controller.dismiss())),
             )
+            .into_any_element()
+    }
+
+    fn render_result(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let run = self.layer.read(cx).run();
+        let Some(row) = run.results.get(index) else {
+            return div().into_any_element();
+        };
+        let roles = active_theme(cx).roles;
+        let muted = colour_to_rgba(roles.muted());
+        let key = row.key;
+        let mut line = FluentArgs::new();
+        line.set("arg1", row.row as i64);
+        let mut text = div().flex_1().min_w_0().flex().flex_col().gap(px(2.0));
+        if row.stale {
+            text = text.child(div().text_color(muted).child(tr_fmt_cx(
+                cx,
+                "inline-ai-out-of-date-you-edited",
+                &line,
+            )));
+        } else {
+            text = text.child(diff_label(&row.before, &row.after, cx));
+            if row.needs_review {
+                let mut issues = FluentArgs::new();
+                issues.set("arg1", row.issues.join(" "));
+                text = text.child(div().text_color(muted).child(tr_fmt_cx(
+                    cx,
+                    "inline-ai-not-approved-by-the-reviewer",
+                    &issues,
+                )));
+            }
+        }
+        let tick = CheckBox::new(("inlineAiTick", index), "")
+            .aria_label(tr_fmt_cx(cx, "inline-ai-apply-line", &line))
+            .checked(self.is_ticked(row))
+            .disabled(row.stale)
+            .on_toggle(cx.processor(move |this, ticked: bool, _, cx| {
+                cx.stop_propagation();
+                if ticked {
+                    this.unticked.remove(&key);
+                } else {
+                    this.unticked.insert(key);
+                }
+                cx.notify();
+            }));
+        div()
+            .id(("inlineAiResultRow", index))
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .p(px(5.0))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .hover(|s| s.bg(colour_to_rgba(roles.select())))
+            .on_click(cx.listener(move |this, _, _, _| this.controller.show(key)))
+            .child(tick)
+            .child(
+                div()
+                    .w(px(32.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .text_color(muted)
+                    .child(SharedString::from(row.row.to_string())),
+            )
+            .child(text)
             .into_any_element()
     }
 
     fn render_results(
         &self,
-        results: &[InlineResultRow],
-        progress: &InlineProgress,
+        list_state: &ListState,
+        run: &InlineRunState,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let ticked = self.ticked_keys(results).len();
+        let muted = colour_to_rgba(roles.muted());
+        let count = run.results.len();
+        let ticked = run.results.iter().filter(|row| self.is_ticked(row)).count();
         let mut title_args = FluentArgs::new();
-        title_args.set("count", results.len() as i64);
-        title_args.set("arg1", progress.label.as_str());
-        let mut list = div()
-            .id("inlineAiResultList")
-            .mx(px(10.0))
-            .max_h(px(320.0))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-        for (index, row) in results.iter().enumerate() {
-            let key = row.key;
-            let checked = !row.stale && !self.unticked.contains(&key);
-            let mut row_args = FluentArgs::new();
-            row_args.set("arg1", row.row as i64);
-            let mut text_col = div().flex_1().min_w_0().flex().flex_col().gap(px(2.0));
-            if row.stale {
-                text_col = text_col.child(
-                    div()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(tr_fmt_cx(cx, "inline-ai-out-of-date-you-edited", &row_args)),
-                );
-            } else {
-                text_col = text_col.child(div().child(diff_label(&row.before, &row.after, cx)));
-            }
-            if !row.stale && row.needs_review {
-                let mut issues = FluentArgs::new();
-                issues.set("arg1", row.issues.join(" "));
-                text_col = text_col.child(
-                    div()
-                        .id(SharedString::from(format!("inlineAiNeedsReview{index}")))
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(tr_fmt_cx(
-                            cx,
-                            "inline-ai-not-approved-by-the-reviewer",
-                            &issues,
-                        )),
-                );
-            }
-            let controller = self.controller.clone();
-            list = list.child(
-                div()
-                    .id(("inlineAiResultRow", index))
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .p(px(5.0))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(colour_to_rgba(roles.select())))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        controller.show(key);
-                        cx.emit(InlineAiBarEvent::ShowLine(key));
-                    }))
-                    .child(
-                        check_box(
-                            format!("inlineAiTick{index}"),
-                            checked,
-                            !row.stale,
-                            None,
-                            cx,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(pos) = this.unticked.iter().position(|k| *k == key) {
-                                this.unticked.remove(pos);
-                            } else {
-                                this.unticked.push(key);
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .justify_end()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(SharedString::from(row.row.to_string())),
-                    )
-                    .child(text_col),
-            );
-        }
+        title_args.set("count", count as i64);
+        title_args.set("arg1", run.progress.label.as_str());
+        let title = tr_fmt_cx(cx, "inline-ai-result-s", &title_args);
         let mut footer_args = FluentArgs::new();
         footer_args.set("arg1", ticked as i64);
-        footer_args.set("arg2", results.len() as i64);
+        footer_args.set("arg2", count as i64);
         let mut apply_args = FluentArgs::new();
         apply_args.set("arg1", ticked as i64);
+
         let bounds = self.bounds.get();
         let parent_w = bounds.map_or(px(656.0), |b| b.size.width);
         let width = px(640.0).min(parent_w - px(16.0)).max(px(240.0));
@@ -574,8 +579,75 @@ impl InlineAiBarView {
                 b.origin.y + px(8.0),
             )
         });
-        let popup = div()
-            .id("inlineAiResults")
+        let header = div()
+            .m(px(10.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(themed_icon("ai-assistant", ICON_PX, window, cx))
+            .child(div().font_weight(FontWeight::BOLD).child(title.clone()))
+            .child(div().text_color(muted).child(tr_cx(cx, "inline-ai-manual")))
+            .child(div().flex_1())
+            .child(
+                ToolButton::new(
+                    "inlineAiResultsClose",
+                    "window-close",
+                    tr_cx(cx, "inline-ai-discard"),
+                )
+                .on_click(cx.listener(|this, _, _, _| this.controller.discard())),
+            );
+        let rows = div()
+            .relative()
+            .mx(px(10.0))
+            .child(
+                list(list_state.clone(), cx.processor(Self::render_result))
+                    .with_sizing_behavior(ListSizingBehavior::Infer)
+                    .w_full()
+                    .max_h(px(RESULTS_HEIGHT)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(ScrollBar::THICKNESS + 4.0))
+                    .child(ScrollBar::vertical("inlineAiResultsScrollBar", list_state)),
+            );
+        let footer = div()
+            .m(px(10.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(muted)
+                    .child(tr_fmt_cx(
+                        cx,
+                        "inline-ai-of-ticked-click-a-row",
+                        &footer_args,
+                    )),
+            )
+            .child(
+                Button::new("inlineAiDiscard", tr_cx(cx, "inline-ai-discard"))
+                    .on_click(cx.listener(|this, _, _, _| this.controller.discard())),
+            )
+            .child(
+                Button::new(
+                    "inlineAiApply",
+                    tr_fmt_cx(cx, "inline-ai-apply", &apply_args),
+                )
+                .primary()
+                .disabled(ticked == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.apply_ticked(cx))),
+            );
+        let popup = control_scope(div().id("inlineAiResults"))
+            .a11y_dialog(title, false, false)
             .occlude()
             .w(width)
             .flex()
@@ -585,146 +657,50 @@ impl InlineAiBarView {
             .border_color(colour_to_rgba(roles.line()))
             .rounded(px(ThemeMetrics::RADIUS))
             .text_color(colour_to_rgba(roles.text()))
-            .child(
-                div()
-                    .m(px(10.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(themed_icon("ai-assistant", 16.0, true, window, cx))
-                    .child(
-                        div()
-                            .id("inlineAiResultsTitle")
-                            .font_weight(FontWeight::BOLD)
-                            .child(tr_fmt_cx(cx, "inline-ai-result-s", &title_args)),
-                    )
-                    .child(
-                        div()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr_cx(cx, "inline-ai-manual")),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        icon_tool_button("inlineAiResultsClose", "window-close", true, window, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-                    ),
-            )
-            .child(list)
-            .child(
-                div()
-                    .m(px(10.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr_fmt_cx(
-                                cx,
-                                "inline-ai-of-ticked-click-a-row",
-                                &footer_args,
-                            )),
-                    )
-                    .child(
-                        Button::new("inlineAiDiscard", tr_cx(cx, "inline-ai-discard"))
-                            .on_click({
-                                let this = cx.entity().downgrade();
-                                move |_, _, cx| {
-                                    let _ = this.update(cx, |v, cx| v.discard(cx));
-                                }
-                            })
-                            .render_without_icon(cx),
-                    )
-                    .child(
-                        primary_button(
-                            "inlineAiApply",
-                            tr_fmt_cx(cx, "inline-ai-apply", &apply_args),
-                            ticked > 0,
-                            cx,
-                        )
-                        .when_enabled(
-                            ticked > 0,
-                            cx.listener(|this, _, _, cx| {
-                                this.apply_ticked(cx);
-                            }),
-                        ),
-                    ),
-            )
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    this.discard(cx);
-                }
-            }));
+            .child(header)
+            .child(rows)
+            .child(footer);
         deferred(anchored().position(origin).child(popup))
             .with_priority(1)
             .into_any_element()
     }
 }
 
-trait WhenEnabled {
-    fn when_enabled(
-        self,
-        enabled: bool,
-        f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self;
-}
-
-impl WhenEnabled for gpui::Stateful<gpui::Div> {
-    fn when_enabled(
-        self,
-        enabled: bool,
-        f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        if enabled { self.on_click(f) } else { self }
-    }
-}
-
 impl Render for InlineAiBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let bounds = Rc::clone(&self.bounds);
-        let progress = self.controller.progress();
-        let notice = self.controller.notice();
-        let results = if self.controller.on() {
-            self.controller.results()
-        } else {
-            Vec::new()
-        };
-        if results.is_empty() {
-            self.results_open = false;
-            self.unticked.clear();
-        } else if !self.results_open {
-            self.results_open = true;
-            self.unticked.clear();
-        }
-        let roles = active_theme(cx).roles;
-        let mut root = div()
+        let root = div()
             .id("inlineAiBar")
             .relative()
             .w_full()
             .flex()
             .flex_col()
-            .text_color(colour_to_rgba(roles.text()))
+            .text_color(colour_to_rgba(active_theme(cx).roles.text()))
             .child(
                 canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
                     .absolute()
                     .size_full(),
             );
-        if self.is_visible(cx) {
-            if progress.running {
-                root = root.child(self.render_progress(&progress, window, cx));
-            } else if !notice.is_empty() {
-                root = root.child(self.render_notice(&notice, window, cx));
-            }
+        if !self.controller.on() {
+            return root;
         }
-        if self.results_open {
-            root = root.child(self.render_results(&results, &progress, window, cx));
-        }
-        root
+        let layer = self.layer.read(cx);
+        let run = layer.run();
+        let shown_elsewhere =
+            layer.translation_shown_elsewhere && run.progress.action == "translate";
+        let bar = if shown_elsewhere {
+            None
+        } else if run.progress.running {
+            Some(self.render_progress(&run.progress, window, cx))
+        } else if !run.notice.is_empty() {
+            Some(self.render_notice(&run.notice, window, cx))
+        } else {
+            None
+        };
+        let list = self.results.as_ref().map(|open| open.list.clone());
+        root.children(bar)
+            .children(list.map(|list| self.render_results(&list, &run, window, cx)))
     }
 }
 
@@ -735,15 +711,12 @@ enum FocusTarget {
     Language,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineAiBoxEvent {
-    Closed,
-}
-
 /// InlineAiBox.qml: asks for an instruction or language, shows the plan, confirms costly runs.
 pub struct InlineAiBoxView {
     focus_handle: FocusHandle,
+    focus_before: Option<WeakFocusHandle>,
     controller: InlineAiController,
+    catch_up: CatchUp,
     ask: InlineAsk,
     editor: bool,
     span: (Option<usize>, Option<usize>),
@@ -760,8 +733,6 @@ pub struct InlineAiBoxView {
     _subs: Vec<Subscription>,
 }
 
-impl EventEmitter<InlineAiBoxEvent> for InlineAiBoxView {}
-
 impl Focusable for InlineAiBoxView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -769,7 +740,7 @@ impl Focusable for InlineAiBoxView {
 }
 
 impl InlineAiBoxView {
-    pub fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
+    fn new(controller: InlineAiController, catch_up: CatchUp, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
@@ -779,7 +750,9 @@ impl InlineAiBoxView {
         }
         Self {
             focus_handle: cx.focus_handle(),
+            focus_before: None,
             controller,
+            catch_up,
             ask: InlineAsk::default(),
             editor: false,
             span: (None, None),
@@ -845,10 +818,12 @@ impl InlineAiBoxView {
     }
 
     fn refresh(&mut self, cx: &App) {
+        (self.catch_up)(cx);
         self.plan = self.controller.plan(&self.ask_now(cx), self.editor);
     }
 
     fn start(&mut self, cx: &App) {
+        (self.catch_up)(cx);
         let (s, e) = self.span;
         self.controller.start(
             &self.ask_now(cx),
@@ -876,12 +851,17 @@ impl InlineAiBoxView {
                         .placeholder(instruction_placeholder)
                         .submit_on_enter(true)
                 });
-                let sub =
-                    cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
-                        InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
-                        InputEvent::PressEnter { shift: false, .. } => this.run(cx),
+                let sub = cx.subscribe_in(
+                    &state,
+                    window,
+                    |this, _, ev: &InputEvent, window, cx| match ev {
+                        InputEvent::Change | InputEvent::Focus | InputEvent::Blur => {
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { shift: false, .. } => this.run(window, cx),
                         InputEvent::PressEnter { shift: true, .. } => {}
-                    });
+                    },
+                );
                 self._subs.push(sub);
                 self.instruction = Some(state.clone());
                 state
@@ -895,15 +875,18 @@ impl InlineAiBoxView {
             Some(state) => state.clone(),
             None => {
                 let state = cx.new(|cx| InputState::new(window, cx));
-                let sub =
-                    cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                let sub = cx.subscribe_in(
+                    &state,
+                    window,
+                    |this, _, ev: &InputEvent, window, cx| match ev {
                         InputEvent::Change => {
                             this.refresh(cx);
                             cx.notify();
                         }
-                        InputEvent::PressEnter { .. } => this.run(cx),
+                        InputEvent::PressEnter { .. } => this.run(window, cx),
                         InputEvent::Focus | InputEvent::Blur => cx.notify(),
-                    });
+                    },
+                );
                 self._subs.push(sub);
                 self.language = Some(state.clone());
                 state
@@ -972,13 +955,17 @@ impl InlineAiBoxView {
         cx.notify();
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open {
-            self.open = false;
-            self.pending_focus = None;
-            cx.emit(InlineAiBoxEvent::Closed);
-            cx.notify();
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
         }
+        self.open = false;
+        self.pending_focus = None;
+        let before = self.focus_before.take();
+        if let Some(before) = before.and_then(|focus| focus.upgrade()) {
+            window.focus(&before, cx);
+        }
+        cx.notify();
     }
 
     fn can_run(&self, cx: &App) -> bool {
@@ -988,7 +975,7 @@ impl InlineAiBoxView {
             && (!self.translating() || !self.language_text(cx).is_empty())
     }
 
-    fn run(&mut self, cx: &mut Context<Self>) {
+    fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if (self.typed() && self.instruction_text(cx).is_empty())
             || (self.translating() && self.language_text(cx).is_empty())
             || self.plan.send == 0
@@ -1002,7 +989,7 @@ impl InlineAiBoxView {
             return;
         }
         self.start(cx);
-        self.close(cx);
+        self.close(window, cx);
     }
 
     fn verb(&self, cx: &App) -> SharedString {
@@ -1036,14 +1023,14 @@ impl InlineAiBoxView {
         tr_fmt_cx(cx, "inline-ai-line-s-b7bd305a", &args)
     }
 
-    fn on_key(&mut self, e: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e.keystroke.key.as_str() {
             "escape" => {
-                self.close(cx);
+                self.close(window, cx);
                 cx.stop_propagation();
             }
-            "enter" if self.confirming => {
-                self.run(cx);
+            "enter" if self.confirming && self.focus_handle.is_focused(window) => {
+                self.run(window, cx);
                 cx.stop_propagation();
             }
             _ => {}
@@ -1084,6 +1071,47 @@ impl InlineAiBoxView {
             .into_any_element()
     }
 
+    fn recent_chip(
+        &self,
+        index: usize,
+        instruction: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let id = gpui::ElementId::from(("inlineAiRecentChip", index));
+        let focus = control_focus(&id, None, true, window, cx);
+        let is_cut = instruction.chars().count() > RECENT_SHOWN_CHARS;
+        let shown = if is_cut {
+            let start: String = instruction.chars().take(RECENT_SHOWN_CHARS - 1).collect();
+            format!("{start}…")
+        } else {
+            instruction.clone()
+        };
+        let chip = div()
+            .id(id)
+            .a11y_button(instruction.clone())
+            .track_focus(&focus)
+            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .rounded(px(ThemeMetrics::CONTROL_HEIGHT / 2.0))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .cursor_pointer()
+            .hover(|s| s.bg(colour_to_rgba(roles.select())))
+            .child(SharedString::from(shown));
+        let chip = if is_cut {
+            chip.hk_tooltip(instruction.clone())
+        } else {
+            chip
+        };
+        chip.on_click(cx.listener(move |this, _, window, cx| {
+            this.set_instruction(instruction.clone(), window, cx);
+        }))
+    }
+
     fn render_box(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let title_icon = if self.translating() {
@@ -1098,8 +1126,8 @@ impl InlineAiBoxView {
         } else {
             self.verb(cx)
         };
-        let mut body = div()
-            .id("inlineAiBox")
+        let mut body = control_scope(div().id("inlineAiBox"))
+            .a11y_dialog(title.clone(), false, false)
             .occlude()
             .track_focus(&self.focus_handle)
             .on_action(|_: &InputEnter, _, _| {})
@@ -1122,7 +1150,7 @@ impl InlineAiBoxView {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(themed_icon(title_icon, 16.0, true, window, cx))
+                    .child(themed_icon(title_icon, ICON_PX, window, cx))
                     .child(
                         div()
                             .id("inlineAiBoxTitle")
@@ -1133,8 +1161,12 @@ impl InlineAiBoxView {
                             .child(title),
                     )
                     .child(
-                        icon_tool_button("inlineAiBoxClose", "window-close", true, window, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        ToolButton::new(
+                            "inlineAiBoxClose",
+                            "window-close",
+                            tr_cx(cx, "inline-ai-close"),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             );
         if self.confirming {
@@ -1197,31 +1229,7 @@ impl InlineAiBoxView {
                     .flex_wrap()
                     .gap(px(6.0));
                 for (i, item) in recent.into_iter().enumerate() {
-                    let shown = if item.chars().count() > 40 {
-                        let mut s: String = item.chars().take(39).collect();
-                        s.push('…');
-                        s
-                    } else {
-                        item.clone()
-                    };
-                    let hover = roles.select();
-                    flow = flow.child(
-                        div()
-                            .id(("inlineAiRecentChip", i))
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(12.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(12.0))
-                            .border_1()
-                            .border_color(colour_to_rgba(roles.line()))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(colour_to_rgba(hover)))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_instruction(item.clone(), window, cx);
-                            }))
-                            .child(SharedString::from(shown)),
-                    );
+                    flow = flow.child(self.recent_chip(i, item, window, cx));
                 }
                 fields = fields.child(flow);
             }
@@ -1262,7 +1270,7 @@ impl InlineAiBoxView {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .child(themed_icon("ai-assistant", 14.0, true, window, cx))
+                    .child(themed_icon("ai-assistant", 14.0, window, cx))
                     .child(
                         div()
                             .id("inlineAiModel")
@@ -1321,17 +1329,13 @@ impl InlineAiBoxView {
                 )
                 .child(
                     Button::new("inlineAiCancel", tr_cx(cx, "inline-ai-cancel"))
-                        .on_click({
-                            let this = cx.entity().downgrade();
-                            move |_, _, cx| {
-                                let _ = this.update(cx, |v, cx| v.close(cx));
-                            }
-                        })
-                        .render_without_icon(cx),
+                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                 )
                 .child(
-                    primary_button("inlineAiRun", run_label, can_run, cx)
-                        .when_enabled(can_run, cx.listener(|this, _, _, cx| this.run(cx))),
+                    Button::new("inlineAiRun", run_label)
+                        .primary()
+                        .disabled(!can_run)
+                        .on_click(cx.listener(|this, _, window, cx| this.run(window, cx))),
                 ),
         );
         body.into_any_element()
@@ -1345,6 +1349,9 @@ impl Render for InlineAiBoxView {
         }
         self.ensure_fields(window, cx);
         if let Some(target) = self.pending_focus.take() {
+            if self.focus_before.is_none() {
+                self.focus_before = window.focused(cx).map(|focus| focus.downgrade());
+            }
             match target {
                 FocusTarget::Box => window.focus(&self.focus_handle, cx),
                 FocusTarget::Instruction => {
@@ -1373,7 +1380,7 @@ impl Render for InlineAiBoxView {
                     .justify_center()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.close(cx)),
+                        cx.listener(|this, _, window, cx| this.close(window, cx)),
                     )
                     .child(body),
             ),
@@ -1383,11 +1390,31 @@ impl Render for InlineAiBoxView {
     }
 }
 
+/// The last run as the views show it, read once for each change.
+#[derive(Debug, Default)]
+pub(crate) struct InlineRunState {
+    pub(crate) progress: InlineProgress,
+    pub(crate) notice: InlineNotice,
+    pub(crate) results: Vec<InlineResultRow>,
+}
+
+impl InlineRunState {
+    fn of(controller: &InlineAiController) -> Self {
+        Self {
+            progress: controller.progress(),
+            notice: controller.notice(),
+            results: controller.results(),
+        }
+    }
+}
+
 /// Window-level host for the inline AI box, and the state its menus work on. Render it once in each
 /// main window.
 pub struct InlineAiLayer {
     controller: InlineAiController,
+    catch_up: CatchUp,
     inline_box: Entity<InlineAiBoxView>,
+    run: Rc<InlineRunState>,
     edited: Option<InlineTextField>,
     translation_shown_elsewhere: bool,
     failures: TranslationFailures,
@@ -1398,8 +1425,12 @@ pub struct InlineAiLayerHandle(pub Entity<InlineAiLayer>);
 impl Global for InlineAiLayerHandle {}
 
 impl InlineAiLayer {
-    pub fn install(controller: InlineAiController, cx: &mut App) -> Entity<Self> {
-        let layer = cx.new(|cx| Self::new(controller, cx));
+    pub fn install(
+        controller: InlineAiController,
+        catch_up: CatchUp,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let layer = cx.new(|cx| Self::new(controller, catch_up, cx));
         cx.set_global(InlineAiLayerHandle(layer.clone()));
         crate::inline_menu::install(&layer, cx);
         layer
@@ -1409,8 +1440,9 @@ impl InlineAiLayer {
         cx.try_global::<InlineAiLayerHandle>().map(|h| h.0.clone())
     }
 
-    fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
-        let inline_box = cx.new(|cx| InlineAiBoxView::new(controller.clone(), cx));
+    fn new(controller: InlineAiController, catch_up: CatchUp, cx: &mut Context<Self>) -> Self {
+        let inline_box =
+            cx.new(|cx| InlineAiBoxView::new(controller.clone(), Rc::clone(&catch_up), cx));
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         attach_inline_notify(
             &controller,
@@ -1422,12 +1454,7 @@ impl InlineAiLayer {
             use futures::StreamExt as _;
             while rx.next().await.is_some() {
                 while rx.try_recv().is_ok() {}
-                let alive = this.update(cx, |layer, cx| {
-                    layer.inline_box.update(cx, |_, cx| cx.notify());
-                    layer.failures.follow(&layer.controller, cx);
-                    cx.notify();
-                });
-                if alive.is_err() {
+                if this.update(cx, Self::follow_run).is_err() {
                     break;
                 }
             }
@@ -1435,15 +1462,32 @@ impl InlineAiLayer {
         .detach();
         Self {
             controller,
+            catch_up,
             inline_box,
+            run: Rc::default(),
             edited: None,
             translation_shown_elsewhere: false,
             failures: TranslationFailures::default(),
         }
     }
 
+    fn follow_run(&mut self, cx: &mut Context<Self>) {
+        self.run = Rc::new(InlineRunState::of(&self.controller));
+        self.inline_box.update(cx, |_, cx| cx.notify());
+        self.failures.follow(&self.run, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn run(&self) -> Rc<InlineRunState> {
+        Rc::clone(&self.run)
+    }
+
     pub fn controller(&self) -> &InlineAiController {
         &self.controller
+    }
+
+    pub(crate) fn catch_up(&self, cx: &App) {
+        (self.catch_up)(cx);
     }
 
     /// Set while the Original text panel shows AI translations, so the Grid's bar doesn't.
@@ -1497,7 +1541,7 @@ impl InlineAiLayer {
 }
 
 impl Render for InlineAiLayer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("inlineAiLayer")
             .absolute()
@@ -1505,9 +1549,5 @@ impl Render for InlineAiLayer {
             .left_0()
             .size_0()
             .child(self.inline_box.clone())
-            .children(
-                cx.try_global::<crate::restore_dialog::RestoreCheckpointHandle>()
-                    .map(|h| h.0.clone()),
-            )
     }
 }
