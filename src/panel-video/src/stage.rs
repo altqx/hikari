@@ -413,8 +413,12 @@ impl Element for VideoStageElement {
     ) {
         if !prepaint.cursor_hidden {
             window.set_cursor_style(prepaint.cursor, &prepaint.hitbox);
-        } else {
-            // MUST KILL: gpui 0.3.0 has no CursorStyle::None or Window::hide_cursor yet
+        }
+        if self.input.force_hide_cursor
+            && window.is_window_active()
+            && prepaint.hitbox.is_hovered(window)
+        {
+            cx.hide_cursor_until_mouse_moves();
         }
         window.paint_quad(fill(bounds, self.input.matte));
 
