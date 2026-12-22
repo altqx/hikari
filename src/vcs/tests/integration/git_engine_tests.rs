@@ -211,8 +211,13 @@ fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
 
     engine.stage_files(repo, &names).unwrap();
     engine.commit(repo, "One", false).unwrap();
-    let commits = |name| engine.file_history_commits(repo, name, 9).unwrap().len();
+    let commits = |name| {
+        let commits = engine.file_commits(repo, "HEAD", name, 9);
+        commits.unwrap().len()
+    };
     assert_eq!((commits("[v2].ass"), commits("v.ass")), (1, 2));
+    let as_option = engine.file_commits(repo, "--output=log.txt", "v.ass", 9);
+    assert_eq!(as_option.unwrap_err().problem, VcsProblem::NoRef);
 }
 
 #[test]

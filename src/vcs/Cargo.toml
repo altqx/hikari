@@ -14,6 +14,7 @@ layer = "L0"
 getrandom = "=0.4.4"
 hikari-ass.workspace = true
 hikari-file-port = { path = "../file-port" }
+hikari-hss.workspace = true
 hikari-net-sys = { path = "../net-sys" }
 hikari-seams = { path = "../seams" }
 hikari-subtitle.workspace = true

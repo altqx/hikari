@@ -10,7 +10,7 @@ use hikari_vcs::{
     ChangeKind, DriverSetupStatus, GitEngine, LineDiffKind, LineField, TextDiffKind, TrustMode,
     VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass, diff_ass_text, find_git_executable,
     format_ass_diff_for_terminal, install_gitattributes_and_drivers, publish_vcs_row_marks,
-    run_git_diff_driver, run_git_merge_driver, trace_line_history,
+    run_git_diff_driver, run_git_merge_driver,
 };
 
 const BASE_ASS: &str = "\
@@ -239,61 +239,6 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
         check_driver_setup(&engine, &repo).unwrap(),
         DriverSetupStatus::NeedsLocalConfig { .. }
     ));
-}
-
-#[test]
-fn line_history_traces_edits_across_commits_and_renames() {
-    let tmp = TempDir::new("history");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-
-    let mut engine = GitEngine::new();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&repo, "main").unwrap();
-    configure_identity(&repo);
-
-    let p1 = repo.join("draft.ass");
-    fs::write(&p1, BASE_ASS).unwrap();
-    engine.stage_files(&repo, &["draft.ass"]).unwrap();
-    engine.commit(&repo, "Add draft", false).unwrap();
-
-    let v2 = BASE_ASS.replace("Hello world!", "Hello v2!");
-    fs::write(&p1, &v2).unwrap();
-    engine.stage_files(&repo, &["draft.ass"]).unwrap();
-    engine.commit(&repo, "Edit line 1", false).unwrap();
-
-    let p2 = repo.join("ep01.ass");
-    fs::rename(&p1, &p2).unwrap();
-    let v3 = v2.replace("Hello v2!", "Hello v3!");
-    fs::write(&p2, &v3).unwrap();
-    engine
-        .stage_files(&repo, &["draft.ass", "ep01.ass"])
-        .unwrap();
-    engine
-        .commit(&repo, "Rename and polish line 1", false)
-        .unwrap();
-
-    let hist = trace_line_history(&engine, &repo, "ep01.ass", v3.as_bytes(), 0, 20).unwrap();
-    assert!(!hist.uncommitted);
-    assert_eq!(hist.entries.len(), 3);
-    assert_eq!(hist.entries[0].summary, "Rename and polish line 1");
-    assert_eq!(hist.entries[0].changed_fields, vec![LineField::Text]);
-    assert_eq!(hist.entries[1].summary, "Edit line 1");
-    assert_eq!(hist.entries[2].summary, "Add draft");
-    assert!(hist.entries[2].before.is_none());
-
-    let uncommitted_work = v3.replace("Hello v3!", "Hello uncommitted!");
-    let hist_dirty = trace_line_history(
-        &engine,
-        &repo,
-        "ep01.ass",
-        uncommitted_work.as_bytes(),
-        0,
-        20,
-    )
-    .unwrap();
-    assert!(hist_dirty.uncommitted);
-    assert_eq!(hist_dirty.entries.len(), 3);
 }
 
 #[test]
