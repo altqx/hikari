@@ -293,14 +293,20 @@ impl HssBinding {
         self.new_ids.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn line_of(&self, id: &HssId) -> Option<LineId> {
-        self.origins
-            .iter()
-            .filter(|(_, origin)| {
-                origin.id == *id && !matches!(origin.kind, OriginKind::KaraokePart(_))
-            })
-            .map(|(line, _)| *line)
-            .min()
+    /// The Lines the blocks with these ids show in, the first one of each block.
+    pub(crate) fn lines_of<'a>(&self, ids: HashSet<&'a HssId>) -> HashMap<LineId, &'a HssId> {
+        let mut first: HashMap<&'a HssId, LineId> = HashMap::with_capacity(ids.len());
+        if !ids.is_empty() {
+            for (line, origin) in &self.origins {
+                if let Some(&id) = ids.get(&origin.id)
+                    && !matches!(origin.kind, OriginKind::KaraokePart(_))
+                {
+                    let known = first.entry(id).or_insert(*line);
+                    *known = (*known).min(*line);
+                }
+            }
+        }
+        first.into_iter().map(|(id, line)| (line, id)).collect()
     }
 
     pub(crate) fn lock_of(origin: &Origin) -> Option<LockReason> {

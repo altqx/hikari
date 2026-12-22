@@ -7,7 +7,7 @@ use hikari_hss::{
     EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, HssBlock, HssId, TemplateClass, has_karaoke_tags,
 };
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 /// Generated Lines by the id of the block that made them, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
@@ -226,11 +226,7 @@ impl HssBinding {
         document: &SubtitleDocument,
         generated: Option<&GeneratedLines>,
     ) -> Vec<RowFacts> {
-        let sources: HashMap<LineId, &HssId> = generated
-            .into_iter()
-            .flat_map(|g| g.keys())
-            .filter_map(|id| self.line_of(id).map(|line| (line, id)))
-            .collect();
+        let sources = self.lines_of(generated.into_iter().flat_map(|g| g.keys()).collect());
 
         let mut rows = Vec::with_capacity(document.lines().size_hint().0);
         let mut pending: Option<(LineId, &HssId, usize)> = None;
