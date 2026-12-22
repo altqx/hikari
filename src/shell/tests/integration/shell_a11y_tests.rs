@@ -446,11 +446,10 @@ impl Render for ValueControls {
         div()
             .size_full()
             .child(self.spin.clone())
-            .child(ComboBox::new(
-                "combo",
-                vec!["One".into(), "Two".into()],
-                Some(0),
-            ))
+            .child(
+                ComboBox::new("combo", vec!["One".into(), "Two".into()], Some(0))
+                    .aria_label("Kind"),
+            )
             .child(
                 Slider::new("slider", 3.0, 0.0, 10.0)
                     .aria_label("Level")
