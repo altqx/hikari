@@ -40,8 +40,6 @@ plugins-the-signature-s-trusted-comment = Zaufany komentarz podpisu został zmie
 
 plugins-the-minisig-file-beside-the = Plik .minisig obok pakietu nie jest podpisem minisign.
 
-plugins-full-trust-it-may-run = Pełne zaufanie: może uruchamiać kod natywny poza ograniczeniami HikariSub.
-
 plugins-shows-its-own-panels-inside = Wyświetla własne panele w HikariSub
 
 plugins-read-and-edit-every-open = Odczytywać i edytować każdy otwarty plik napisów: { $arg1 }
@@ -120,13 +118,9 @@ plugins-it-asks-for-these-permissions = Prosi o te uprawnienia
 
 plugins-it-asks-for-no-permissions = Wtyczka nie prosi o uprawnienia wykraczające poza aktywny plik napisów.
 
-plugins-install-it-only-if-you = Zainstaluj ją tylko, jeśli ufasz: { $arg1 }. Dostanie pełny dostęp do komputera.
-
 plugins-signed-by-and-checked-against = Podpisane przez: { $arg1 } i sprawdzone w katalogu wtyczek.
 
 plugins-trust-and-install = Zaufaj i zainstaluj
-
-plugins-install-with-full-access = Zainstaluj z pełnym dostępem
 
 plugins-cancelling = Anulowanie…
 

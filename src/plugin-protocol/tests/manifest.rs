@@ -487,6 +487,17 @@ fn a_data_only_package_holds_only_data() {
         problem(&bad_perm, 1).detail,
         "a data-only package asks for no permissions"
     );
+    let programs = r#"{"programs": [{"id": "lsp", "title": "LSP", "platforms": {"linux-x64": {"path": "bin/lsp"}}}], "languageServers": [{"id": "s", "title": "S", "program": "lsp", "fields": ["text"]}], "settings": [{"id": "s", "title": "S", "type": "boolean", "default": true}]}"#;
+    let mut program_package = data_only(programs);
+    program_package["permissions"] = json!({"programs": "Runs a checker."});
+    let parsed = parse(&program_package, 1).unwrap();
+    assert_eq!(parsed.language_servers.len(), 1);
+    let mut program_package_with_commands = program_package.clone();
+    program_package_with_commands["contributes"]["commands"] = json!([{"id": "a", "title": "A"}]);
+    assert_eq!(
+        problem(&program_package_with_commands, 1).detail,
+        "needs code, and a package of programs runs none"
+    );
     let mut bad_tier = data_only("{}");
     bad_tier["tier"] = json!("unrestricted");
     assert_eq!(

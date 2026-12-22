@@ -1,8 +1,8 @@
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, LineId, Selection};
 use hikari_tools::{
-    LegacyTimebase, ShiftContext, ShiftFailure, ShiftProblem, ShiftTimesSettings, change_tag_times,
-    plan_shift, shift_times,
+    LegacyTimebase, ShiftContext, ShiftFailure, ShiftPreview, ShiftProblem, ShiftTimesSettings,
+    change_tag_times, plan_shift, shift_times,
 };
 use std::collections::BTreeSet;
 
@@ -368,4 +368,35 @@ fn plan_skips_unchanged_text_copy_and_handles_styles_and_utf16_lengths() {
     assert_eq!(plan.lines[0].row, 0);
     assert_eq!(plan.lines[1].row, 1);
     assert_eq!(plan.lines[2].row, 3);
+}
+
+#[test]
+fn preview_shows_the_selection_then_changed_lines_in_file_order() {
+    let mut script = String::from(
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..12 {
+        script += &format!("Dialogue: 0,0:00:{i:02}.00,0:00:{i:02}.50,Default,,0,0,0,,line {i}\n");
+    }
+    let mut session = load_session(script.as_bytes());
+    select_rows(&mut session, &[11], 11);
+    let back = ShiftTimesSettings {
+        forward: false,
+        time_ms: 100,
+        ..Default::default()
+    };
+    let not_the_last = row_id(&session, 11);
+    let visible = |id| id != not_the_last;
+    let context = ShiftContext::default();
+
+    let all = plan_shift(&session, &back, &context, None).unwrap();
+    let preview = ShiftPreview::new(&session, &all);
+    let rows: Vec<usize> = preview.rows.iter().map(|r| r.line.row).collect();
+    assert_eq!(rows, [0, 1, 2, 3, 4, 5, 6, 11]);
+    assert_eq!((preview.changed, preview.total, preview.more), (12, 12, 4));
+    assert_eq!(preview.rows[7].text, b"line 11");
+
+    let filtered = plan_shift(&session, &back, &context, Some(&visible)).unwrap();
+    let preview = ShiftPreview::new(&session, &filtered);
+    assert_eq!((preview.changed, preview.more), (11, 3));
 }

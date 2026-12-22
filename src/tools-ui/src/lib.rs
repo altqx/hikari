@@ -3,6 +3,7 @@
 pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
+pub mod external_problems;
 pub mod find_replace_panel;
 mod original_text_tools;
 pub mod problems_panel;
@@ -12,13 +13,16 @@ pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shared_problems;
+mod shift_parts;
 pub mod shift_times_panel;
+mod shift_times_state;
 pub mod style_manager_panel;
 pub mod style_manager_window;
 pub mod style_preview;
 pub(crate) mod style_row;
 pub mod styles_panel;
 pub mod timing_assistant;
+mod timing_postprocessor_panel;
 pub mod translation_matching;
 pub mod translation_panel;
 
@@ -65,14 +69,19 @@ pub(crate) fn with_app_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
 
 pub use export_dialog::{
     BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
-    EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportLineScope,
-    ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote, ExportReportLossRow,
-    FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe,
-    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry,
-    deserialize_recipe, encode_text_for_export, export_filters_to_save, format_meta,
-    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
-    is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
-    loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
+    EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportFrameTimes,
+    ExportLineScope, ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote,
+    ExportReportLossRow, FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX,
+    REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe, Srv3ColourPopoverState, Srv3ColourSlot,
+    Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry, deserialize_recipe, encode_text_for_export,
+    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
+    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description,
+    loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
+    save_export_recipe_to_settings, serialize_recipe,
+};
+pub use external_problems::{
+    ExternalProblems, ExternalProblemsChanged, ExternalProblemsHandle, ExternalSet, ExternalSetKey,
+    external_sources,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
@@ -109,9 +118,10 @@ pub use shift_times_panel::{
     NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
     SHOW_SHIFT_TIMES_COMMAND_ID, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftStylesPopupState,
     ShiftTimesPanelRegistration, ShiftTimesPanelView, ShiftTimesStateGlobal,
-    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, open_timing_assistant,
-    pack_shift_options, parse_ass_time_ms, run_shift_command,
+    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, pack_shift_options,
+    parse_ass_time_ms, run_shift_command,
 };
+pub use shift_times_state::apply_timing_layout_preset;
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
@@ -123,6 +133,10 @@ pub use styles_panel::StylesPanelView;
 pub use timing_assistant::{
     TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
     register_timing_helper_commands,
+};
+pub use timing_postprocessor_panel::{
+    TIMING_POSTPROCESSOR_PANEL_NAME, TimingPostprocessorPanel,
+    TimingPostprocessorPanelRegistration, open_timing_assistant, run_timing_postprocessor,
 };
 pub use translation_matching::{
     PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
@@ -554,7 +568,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
         let cancel = AtomicBool::new(false);
         let ctx = ExportStepsContext {
-            timecodes: None,
+            timecodes: export_dialog::export_frame_times(cx),
             filters: None,
             started: None,
         };
@@ -599,7 +613,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
     };
     export_dialog::write_export(&dest, &bytes)
-        .map_err(|err| CommandError::Execution(format!("failed to write export: {err}")))?;
+        .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
         "path": path_str,
@@ -622,6 +636,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
             store.register(ShiftTimesPanelRegistration);
+            store.register(TimingPostprocessorPanelRegistration);
             store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);
             store.register(OriginalTextPanelRegistration);
@@ -642,7 +657,8 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             reg.register_handler(
                 TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID,
                 |_args, _window, cx| {
-                    let outcome = run_shift_command(true, cx).map_err(CommandError::Execution)?;
+                    let outcome = run_timing_postprocessor(cx)
+                        .map_err(|problem| CommandError::Execution(problem.to_string()))?;
                     Ok(json!({
                         "end_correction_skipped": outcome.end_correction_skipped,
                         "centering_skipped": outcome.centering_skipped,
