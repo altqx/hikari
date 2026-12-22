@@ -156,8 +156,7 @@ impl VisualToolsController {
     }
 
     /// Subscribes to `settings` so `video.handleSize`, `video.vectorClipSmoothing`,
-    /// `video.drawingSmoothing`, `video.visualWarningsOff`, and `translation.hideOriginalOnVideo`
-    /// apply live.
+    /// `video.drawingSmoothing` and `video.visualWarningsOff` apply live.
     pub fn attach_settings(&mut self, settings: Entity<SettingsEntity>, cx: &mut Context<Self>) {
         self.sync_from_settings(&settings, cx);
         self.settings_subscription = Some(cx.subscribe(
