@@ -11,7 +11,6 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_i18n::FluentArgs;
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
     SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_page_of,
@@ -81,15 +80,6 @@ pub struct VisibleSettingRow {
     pub value: SettingValue,
     pub is_modified: bool,
     pub projectable: bool,
-}
-
-/// The script text a row's label names.
-fn label_value(setting: &str) -> Option<&'static str> {
-    match setting {
-        ids::EDITOR_SOFT_LINE_BREAK => Some("\\n"),
-        ids::AUDIO_KARAOKE_KF_THRESHOLD => Some("\\kf"),
-        _ => None,
-    }
 }
 
 fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
@@ -595,23 +585,8 @@ impl SettingsPanelView {
             rows.push(VisibleSettingRow {
                 id: row.setting.to_owned(),
                 section: row.section.to_owned(),
-                label: label_value(row.setting).map_or_else(
-                    || catalogue_label(row.setting, &tr),
-                    |value| {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", value);
-                        i18n.format(row.label_ftl, &args)
-                    },
-                ),
-                description: match (row.setting, row.description_ftl) {
-                    (ids::AUDIO_KARAOKE_KF_THRESHOLD, Some(ftl)) => {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", "\\k");
-                        args.set("arg2", "\\kf");
-                        i18n.format(ftl, &args)
-                    }
-                    _ => catalogue_description(row.setting, &tr),
-                },
+                label: catalogue_label(row.setting, &tr),
+                description: catalogue_description(row.setting, &tr),
                 value: settings.value(row.setting, WindowId::YOURS),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
