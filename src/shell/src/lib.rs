@@ -62,6 +62,7 @@ pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
+pub mod window_spelling;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
@@ -286,6 +287,9 @@ pub use window_frame::{
     TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
     WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
     granted_frame, resize_edges, system_title_bar_by_default, uses_system_title_bar,
+};
+pub use window_spelling::{
+    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
 };
 
 use gpui::AppContext as _;
