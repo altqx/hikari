@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    Global, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render, SharedString, Size,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
+    Global, KeyContext, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render,
+    SharedString, Size, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
@@ -4141,9 +4141,14 @@ impl Render for EditorPanel {
         .size_full();
 
         let pane_name = self.pane_name(cx);
+        let mut key_context = KeyContext::default();
+        key_context.add(hikari_shell::EDITOR_KEY_CONTEXT);
+        if self.state.tag_list().open() || self.tag_list_popup.read(cx).options_open() {
+            key_context.add(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT);
+        }
         div()
             .id("editor-panel")
-            .key_context(hikari_shell::EDITOR_KEY_CONTEXT)
+            .key_context(key_context)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.controls_focus.is_focused(window) {

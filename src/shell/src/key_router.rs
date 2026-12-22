@@ -23,6 +23,9 @@ const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
 
+/// Added to the key context of an element while Escape is for it, whatever popup is open elsewhere.
+pub const TAKES_ESCAPE_KEY_CONTEXT: &str = "HikariTakesEscape";
+
 const SCOPES: [(&str, HotkeyWindow); 5] = [
     (GRID_KEY_CONTEXT, HotkeyWindow::Grid),
     (EDITOR_KEY_CONTEXT, HotkeyWindow::Editor),
@@ -114,6 +117,18 @@ pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bo
 pub fn menu_is_open(window: WindowId, cx: &App) -> bool {
     context_menu_for(window, cx).is_some_and(|menu| menu.read(cx).is_open())
         || menu_bar_for(window, cx).is_some_and(|bar| bar.read(cx).is_open())
+}
+
+/// Whether an Escape pressed in `window` may close a popup that never takes the focus: nothing is
+/// open over the panels, and the focused element doesn't use the key itself.
+pub fn escape_is_free(stack: &[KeyContext], window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    let in_panels =
+        window.focused(cx).is_none() || hikari_dock::focused_panel_in(window, cx).is_some();
+    in_panels
+        && !stack.iter().any(|c| c.contains(TAKES_ESCAPE_KEY_CONTEXT))
+        && !menu_is_open(id, cx)
+        && !dialog_host_for(id, cx).is_some_and(|host| host.read(cx).is_modal_open())
 }
 
 fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
