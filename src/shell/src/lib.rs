@@ -7,6 +7,7 @@ pub mod app_log;
 pub mod colour_picker_content;
 mod colour_picker_parts;
 pub mod colour_popover;
+pub mod command_needs;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -60,6 +61,7 @@ pub use app_log::{
 };
 pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
+pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,

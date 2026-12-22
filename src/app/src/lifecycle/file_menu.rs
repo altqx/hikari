@@ -11,8 +11,8 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, next_shell_window,
-    shell_window_of,
+    Need, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window,
+    next_shell_window, shell_window_of,
 };
 use serde_json::{Value, json};
 
@@ -924,6 +924,13 @@ pub(crate) fn register(cx: &mut App) {
         reg.register_handler("GLOBAL_CLOSE_PAGE", |_, window, cx| {
             request_close_active(CloseKind::Tab, window.as_deref(), cx)
         });
+        for id in [
+            "GLOBAL_SAVE_SUBS_AS",
+            "GLOBAL_SAVE_ALL_SUBS",
+            "GLOBAL_CLOSE_PAGE",
+        ] {
+            reg.set_needs(id, &[Need::Document]);
+        }
         reg.register_handler("GLOBAL_REMOVE_SUBS", |_, window, cx| {
             request_close_active(CloseKind::New, window.as_deref(), cx)
         });
