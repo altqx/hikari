@@ -3813,6 +3813,7 @@ dependencies = [
  "hikari-ffms2",
  "hikari-font-sys",
  "hikari-fonts-ui",
+ "hikari-grid-core",
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
@@ -4518,6 +4519,7 @@ name = "hikari-panel-explorer"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
