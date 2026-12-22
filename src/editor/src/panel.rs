@@ -723,6 +723,12 @@ impl EditorPanel {
         self.draft_redo.clear();
         self.close_tag_list(cx);
         self.state.snippet_walk_mut().end();
+        for field in &mut self.time_fields {
+            field.clear_modified();
+        }
+        for field in &mut self.number_fields {
+            field.clear_modified();
+        }
         if let Some(session_entity) = self.active_session.clone() {
             let state = &mut self.state;
             session_entity.update(cx, |doc, cx| {
@@ -2057,10 +2063,11 @@ impl EditorPanel {
                 self.show_folded_menu(window, cx);
                 true
             }
-            (EditorFocusField::StyleEdit, "space" | "enter") if plain => {
+            (EditorFocusField::StyleEdit, "space") if plain => {
                 self.request_edit_style(Some(window), cx);
                 true
             }
+            (_, "enter") if plain => true,
             _ => false,
         }
     }
@@ -3309,10 +3316,7 @@ impl EditorPanel {
             MarginSlot::Vertical => (EditorFocusField::MarginVertical, 3),
         };
         let hint = self.state.style_margin_hint(slot);
-        !hint.is_empty()
-            && self.number_fields[idx].text == "0"
-            && self.focused_field != field
-            && !self.field_pending(field)
+        !hint.is_empty() && self.number_fields[idx].text == "0" && !self.field_pending(field)
     }
 
     pub fn field_a11y_description(&self, field: EditorFocusField, cx: &App) -> String {
@@ -3327,6 +3331,7 @@ impl EditorPanel {
             _ => None,
         };
         if let Some(s) = slot
+            && self.focused_field != field
             && self.margin_hint_visible(s)
         {
             return margin_hint_text(i18n, self.margin_hint(s));

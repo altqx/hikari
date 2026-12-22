@@ -253,6 +253,22 @@ struct ShapedParagraph {
 }
 
 impl ShapedParagraph {
+    fn rows(&self) -> SmallVec<[Range<usize>; 2]> {
+        if let Some(rows) = self.line.bidi_rows() {
+            return rows.iter().map(|row| row.range.clone()).collect();
+        }
+        let layout = &self.line.unwrapped_layout;
+        let mut start = 0;
+        let mut rows = SmallVec::new();
+        for boundary in self.line.wrap_boundaries() {
+            let end = layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index;
+            rows.push(start..end);
+            start = end;
+        }
+        rows.push(start..self.byte_end - self.byte_start);
+        rows
+    }
+
     fn row_offset(&self, y_in_paragraph: Pixels, line_height: Pixels) -> Pixels {
         if self.row_offsets.is_empty() || line_height <= px(0.0) {
             return px(0.0);
@@ -1171,22 +1187,8 @@ impl AssTextInput {
             return 0..self.content.len();
         };
         let local = offset - para.byte_start;
-        let rows: SmallVec<[Range<usize>; 2]> = match para.line.bidi_rows() {
-            Some(rows) => rows.iter().map(|row| row.range.clone()).collect(),
-            None => {
-                let layout = &para.line.unwrapped_layout;
-                let mut start = 0;
-                let mut rows = SmallVec::new();
-                for boundary in para.line.wrap_boundaries() {
-                    let end = layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index;
-                    rows.push(start..end);
-                    start = end;
-                }
-                rows.push(start..para.byte_end - para.byte_start);
-                rows
-            }
-        };
-        rows.into_iter()
+        para.rows()
+            .into_iter()
             .find(|row| row.start <= local && local <= row.end)
             .map_or(para.byte_start..para.byte_end, |row| {
                 para.byte_start + row.start..para.byte_start + row.end
@@ -1877,47 +1879,37 @@ impl Element for AssTextElement {
         ));
         if !is_placeholder && !selected_range.is_empty() {
             let sel_bg = theme.roles.accent().to_hsla();
-            let start_pt = pos_for(selected_range.start);
-            let end_pt = pos_for(selected_range.end);
-            if (start_pt.y - end_pt.y).abs() < px(1.0) {
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + start_pt.x, bounds.top() + start_pt.y),
-                        point(
-                            bounds.left() + end_pt.x,
-                            bounds.top() + start_pt.y + line_height,
-                        ),
-                    ),
-                    sel_bg,
-                ));
-            } else {
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + start_pt.x, bounds.top() + start_pt.y),
-                        point(bounds.right(), bounds.top() + start_pt.y + line_height),
-                    ),
-                    sel_bg,
-                ));
-                let mid_top = start_pt.y + line_height;
-                if end_pt.y > mid_top {
+            for para in &paragraphs {
+                for (index, row) in para.rows().into_iter().enumerate() {
+                    let row = para.byte_start + row.start..para.byte_start + row.end;
+                    if selected_range.start >= row.end || selected_range.end <= row.start {
+                        continue;
+                    }
+                    let left = if selected_range.start > row.start {
+                        pos_for(selected_range.start).x
+                    } else {
+                        px(0.0)
+                    };
+                    let last_row = row.end == para.byte_end;
+                    let right = if selected_range.end < row.end || last_row {
+                        pos_for(selected_range.end.min(row.end)).x
+                    } else if para.line.bidi_rows().is_some() {
+                        bounds.size.width
+                    } else {
+                        match display[row.clone()].trim_end().len() {
+                            0 => pos_for(row.end).x,
+                            text => pos_for(row.start + text).x,
+                        }
+                    };
+                    let top = para.y_offset + line_height * index as f32;
                     selection_quads.push(fill(
                         Bounds::from_corners(
-                            point(bounds.left(), bounds.top() + mid_top),
-                            point(bounds.right(), bounds.top() + end_pt.y),
+                            bounds.origin + point(left.min(right), top),
+                            bounds.origin + point(left.max(right), top + line_height),
                         ),
                         sel_bg,
                     ));
                 }
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left(), bounds.top() + end_pt.y),
-                        point(
-                            bounds.left() + end_pt.x,
-                            bounds.top() + end_pt.y + line_height,
-                        ),
-                    ),
-                    sel_bg,
-                ));
             }
         }
 

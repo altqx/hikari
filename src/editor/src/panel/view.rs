@@ -9,7 +9,9 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
-use hikari_shell::controls::{ComboPopupList, ControlColours, focus_outline, with_tooltip};
+use hikari_shell::controls::{
+    ComboPopupList, ControlColours, focus_outline, forget_tab_focus, tab_focused, with_tooltip,
+};
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
     active_theme, colour_to_rgba,
@@ -326,6 +328,7 @@ fn check_mark(colour: Colour) -> impl IntoElement + use<> {
 struct FieldLook {
     enabled: bool,
     focused: bool,
+    tabbed: bool,
     open: bool,
     pending: bool,
     hover_fill: bool,
@@ -340,6 +343,8 @@ fn field_background(
     let roles = active_theme(cx).roles;
     let border = if !look.enabled {
         roles.disabled()
+    } else if look.pending {
+        roles.warning()
     } else if look.focused || look.open {
         roles.accent()
     } else {
@@ -357,7 +362,7 @@ fn field_background(
         .border_1()
         .border_color(colour_to_rgba(border))
         .when(look.enabled, |el| {
-            let edged = !look.focused && !look.open;
+            let edged = !look.focused && !look.open && !look.pending;
             el.hover(move |s| {
                 let s = if edged {
                     s.border_color(colour_to_rgba(hover))
@@ -381,6 +386,13 @@ fn field_background(
                     .border_1()
                     .border_color(colour_to_rgba(warning)),
             )
+        })
+        .when(look.tabbed, |el| {
+            el.child(focus_outline(
+                ThemeMetrics::RADIUS,
+                1.0,
+                &ControlColours::active(cx),
+            ))
         })
 }
 

@@ -13,6 +13,7 @@ use hikari_editor::{
 };
 use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, TagCleanupOptions, TagFamilies, TagFamily,
+    TimeFieldRole,
 };
 use hikari_seams::{EditorField, TextOffsetSpace, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
@@ -477,6 +478,41 @@ fn edited_caret_maps_raw_problem_spans_onto_the_shown_text(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_dragged_time_is_marked_until_it_is_applied(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+    let end = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let panel = panel.read(cx);
+            let text = panel.time_field(TimeFieldRole::End).text.clone();
+            (text, panel.field_pending(EditorFocusField::End))
+        })
+    };
+    let (before, _) = end(vcx);
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.right_press_time_field(TimeFieldRole::End, before.len(), 0, 0, cx);
+            assert!(p.right_move_time_field(TimeFieldRole::End, 20, 0, cx));
+        });
+    });
+    vcx.run_until_parked();
+    let (dragged, pending) = end(vcx);
+    assert_ne!(dragged, before);
+    assert!(pending);
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.right_release_time_field(TimeFieldRole::End, cx);
+            p.blur_editor_fields(cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(end(vcx), (dragged, false));
+}
+
+#[gpui::test]
 fn moved_shortcuts_apply_in_the_line_text(cx: &mut TestAppContext) {
     const ADD_LINE_WRAP: i32 = 3014;
     let (panel, vcx) = build_panel(cx);
@@ -513,6 +549,7 @@ fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
     for (field, key) in [
         (EditorFocusField::StyleChoice, "down"),
         (EditorFocusField::Comment, "space"),
+        (EditorFocusField::Comment, "enter"),
     ] {
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| p.focus_field(field, Some(window), cx));
@@ -523,6 +560,7 @@ fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
     }
     vcx.update(|_, cx| {
         let state = panel.read(cx).state();
+        assert_eq!(state.text(), "{\\i1}Hi{\\i0} there");
         assert_eq!(state.style(), "Sign");
         assert!(state.comment());
     });

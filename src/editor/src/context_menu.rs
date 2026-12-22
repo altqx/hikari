@@ -4,7 +4,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::ids;
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, TEXT_MENU_ROW, add_spelling_word,
+    ContextMenuSpec, HotkeyWindow, LiteralMenuItem, MenuItem, TEXT_MENU_ROW, add_spelling_word,
     show_context_menu, text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
     misspelled: Option<&str>,
     show_as_it_was: bool,
+    can_revert: bool,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
@@ -83,13 +84,20 @@ pub fn line_editor_text_menu(
                 M::command("EDITBOX_SPLIT_AT_CURSOR_VIDEO", "editor-at-the-video-frame"),
             ],
         ),
-        M::command("EDITBOX_REVERT_LINE", "editor-revert-the-line"),
+        LiteralMenuItem::new(
+            "EDITBOX_REVERT_LINE",
+            i18n.get("editor-revert-the-line").into_owned(),
+        )
+        .enabled(can_revert)
+        .gesture(HotkeyWindow::Editor, false)
+        .into(),
         M::command("EDITBOX_INSERT_AS_IT_WAS", "editor-insert-the-line-as-it"),
         LiteralMenuItem::new(
             "EDITBOX_SHOW_AS_IT_WAS",
             i18n.get("editor-show-the-line-as-it").into_owned(),
         )
         .checked(show_as_it_was)
+        .gesture(HotkeyWindow::Editor, false)
         .into(),
         M::submenu(
             "text-change-case",
@@ -182,6 +190,7 @@ impl EditorPanel {
             &state,
             misspelled.as_deref(),
             self.state().show_as_it_was(),
+            self.state().editable() && self.state().changed_since_active(),
             self.i18n_entity().read(cx).runtime(),
         );
         self.show_menu(anchor, items, window, cx);

@@ -52,6 +52,7 @@ impl EditorPanel {
                 weak.update(cx, |editor, cx| editor.run_folded_row(id, args, window, cx))
                     .unwrap_or(false)
             });
+        forget_tab_focus(cx);
         show_context_menu(window, cx, spec);
     }
 

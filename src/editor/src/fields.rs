@@ -60,11 +60,13 @@ impl MaskedTimeFieldState {
         self.mouse_form = mouse_form;
         self.frames = frames;
         self.value = value.to_owned();
-        self.text = value.to_owned();
-        self.modified = false;
-        let len = to_utf16(&self.text).len();
-        self.sel_start = self.sel_start.min(len);
-        self.sel_end = self.sel_end.min(len);
+        if self.text != value {
+            self.text = value.to_owned();
+            self.modified = false;
+            let end = to_utf16(value).len();
+            self.sel_start = end;
+            self.sel_end = end;
+        }
     }
 
     pub fn select(&mut self, start: usize, end: usize) {
@@ -124,7 +126,6 @@ impl MaskedTimeFieldState {
             self.text = to_utf8(&edit.state.text);
             self.sel_start = edit.state.selection_start;
             self.sel_end = edit.state.selection_end;
-            self.modified = true;
             self.typed_count += 1;
             return true;
         }
@@ -153,7 +154,6 @@ impl MaskedTimeFieldState {
                 self.text = to_utf8(&units);
                 self.sel_start = a;
                 self.sel_end = a;
-                self.modified = true;
                 self.typed_count += 1;
                 return true;
             }
@@ -164,7 +164,6 @@ impl MaskedTimeFieldState {
             self.text = to_utf8(&units);
             self.sel_start = a - 1;
             self.sel_end = a - 1;
-            self.modified = true;
             self.typed_count += 1;
             return true;
         }
@@ -176,7 +175,6 @@ impl MaskedTimeFieldState {
         self.sel_start = edit.state.selection_start;
         self.sel_end = edit.state.selection_end;
         if edit.changed {
-            self.modified = true;
             self.typed_count += 1;
         }
         edit.changed
@@ -194,7 +192,6 @@ impl MaskedTimeFieldState {
             self.text = to_utf8(&units);
             self.sel_start = a;
             self.sel_end = a;
-            self.modified = true;
             self.typed_count += 1;
             return true;
         }
@@ -203,7 +200,6 @@ impl MaskedTimeFieldState {
         }
         units.remove(a);
         self.text = to_utf8(&units);
-        self.modified = true;
         self.typed_count += 1;
         true
     }
@@ -218,7 +214,6 @@ impl MaskedTimeFieldState {
             self.text = to_utf8(&edit.state.text);
             self.sel_start = edit.state.selection_start;
             self.sel_end = edit.state.selection_end;
-            self.modified = true;
             self.typed_count += 1;
             return true;
         }
@@ -328,14 +323,13 @@ impl NumberFieldState {
     }
 
     pub fn sync_from_value(&mut self, value: &str) {
+        self.modified &= self.text == value;
         self.value = value.to_owned();
         self.text = value.to_owned();
-        self.modified = false;
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
-        self.modified = true;
     }
 
     pub fn needs_apply(&self) -> bool {

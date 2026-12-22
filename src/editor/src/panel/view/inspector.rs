@@ -45,6 +45,7 @@ impl EditorPanel {
             && (role == TimeFieldRole::Start || self.state.has_end());
         let input = self.time_inputs[role as usize].clone();
         let focused = input.read(cx).is_focused(window);
+        let tabbed = tab_focused(input.read(cx).focus_handle_ref(), window, cx);
         let pending = self.field_pending(field);
         let warning = match role {
             TimeFieldRole::Start => self.state.start_warning(),
@@ -61,6 +62,7 @@ impl EditorPanel {
         let look = FieldLook {
             enabled,
             focused,
+            tabbed,
             open: false,
             pending,
             hover_fill: false,
@@ -103,6 +105,7 @@ impl EditorPanel {
                     let Some(field) = captured_drag(&moving, phase, cx) else {
                         return;
                     };
+                    cx.stop_propagation();
                     let (x, y) = (event.position.x, event.position.y);
                     moving.update(cx, |this, cx| {
                         if event.pressed_button != Some(MouseButton::Right) {
@@ -164,6 +167,7 @@ impl EditorPanel {
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let input = self.number_inputs[n].clone();
         let focused = input.read(cx).is_focused(window);
+        let tabbed = tab_focused(input.read(cx).focus_handle_ref(), window, cx);
         let pending = self.field_pending(field);
         let slot = match field {
             EditorFocusField::MarginLeft => Some(MarginSlot::Left),
@@ -172,7 +176,7 @@ impl EditorPanel {
             _ => None,
         };
         let hint = slot
-            .filter(|s| self.margin_hint_visible(*s))
+            .filter(|s| !focused && self.margin_hint_visible(*s))
             .map(|s| SharedString::from(self.margin_hint(s).to_owned()));
         let ink = if !enabled {
             roles.disabled()
@@ -186,6 +190,7 @@ impl EditorPanel {
         let look = FieldLook {
             enabled,
             focused,
+            tabbed,
             open: false,
             pending,
             hover_fill: false,
@@ -247,10 +252,11 @@ impl EditorPanel {
     fn style_combo(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
-        let focused = self.is_tabbed_to(EditorFocusField::StyleChoice, window, cx);
+        let tabbed = self.is_tabbed_to(EditorFocusField::StyleChoice, window, cx);
         let look = FieldLook {
             enabled,
             focused: false,
+            tabbed,
             open: self.open_dropdown == Some(EditorFocusField::StyleChoice),
             pending: false,
             hover_fill: true,
@@ -282,13 +288,6 @@ impl EditorPanel {
                 roles.disabled()
             }))
             .a11y_combobox(label, value.clone(), false)
-            .when(focused, |el| {
-                el.child(focus_outline(
-                    ThemeMetrics::RADIUS,
-                    1.0,
-                    &ControlColours::active(cx),
-                ))
-            })
             .child(div().truncate().child(value))
             .child(
                 div()
@@ -344,10 +343,12 @@ impl EditorPanel {
             ),
         };
         let focused = input.read(cx).is_focused(window);
+        let tabbed = tab_focused(input.read(cx).focus_handle_ref(), window, cx);
         let open = self.open_dropdown == Some(field);
         let look = FieldLook {
             enabled,
             focused,
+            tabbed,
             open,
             pending: false,
             hover_fill: false,
