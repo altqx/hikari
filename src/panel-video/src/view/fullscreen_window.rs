@@ -179,6 +179,7 @@ impl Render for VideoFullscreenRoot {
         let panel_hover = self.panel.clone();
         let panel_key_down = self.panel.clone();
         let panel_key_up = self.panel.clone();
+        let panel_menu_key = self.panel.clone();
         div()
             .id("video-fullscreen-root")
             .relative()
@@ -202,6 +203,13 @@ impl Render for VideoFullscreenRoot {
                     panel.handle_key_down(ev, window, cx);
                 });
             })
+            .on_action(
+                move |_: &hikari_shell::ShowFocusedContextMenu, window, cx| {
+                    panel_menu_key.update(cx, |panel, cx| {
+                        panel.show_focused_context_menu(window, cx);
+                    });
+                },
+            )
             .on_key_up(move |ev: &KeyUpEvent, window, cx| {
                 panel_key_up.update(cx, |panel, cx| {
                     panel.handle_key_up(ev, window, cx);
