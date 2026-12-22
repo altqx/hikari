@@ -3,38 +3,43 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::ids;
+use hikari_settings::{Tier, WindowId, ids, remember_save_tier, remembered_save_tier};
 use hikari_shell::controls::{
-    Button, ComboPopupList, ControlColours, FieldLook, TextField, field_frame, over, paint_chevron,
-    rgba,
+    Button, ComboPopupList, ControlColours, FieldLook, TextField, TierSaveArrow, field_frame, over,
+    paint_chevron, rgba,
 };
 use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SharedSessionHandle, panel_padding_px, set_current_misspell,
+    SettingsChanged, SettingsHandle, SharedSessionHandle, panel_padding_px, set_current_misspell,
+    shell_window_of,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;
 
 use crate::controller::{
-    SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingUiEvent, SpellingWalkViewState, WalkOp,
-    dictionary_display_name,
+    SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
+    SpellingWalkViewState, WalkOp, dictionary_display_name,
 };
 use crate::grammar::{GrammarServiceEntity, GrammarUiEvent, GrammarWalkViewState};
+use crate::windows::window_spelling_service;
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
 const BODY_TEXT_PX: f32 = 13.33;
+
+const DICTIONARY_TIER_LIST: &str = "dictionary";
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -108,6 +113,8 @@ pub struct SpellCheckerPanel {
     language_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     pending_replacement: Option<String>,
     focus_replacement: bool,
+    action_pressed: bool,
+    focus_in: Option<(AnyWindowHandle, Subscription)>,
     _subs: Vec<Subscription>,
 }
 
@@ -118,12 +125,21 @@ impl SpellCheckerPanel {
         grammar: Entity<GrammarServiceEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subs = vec![
+        let mut subs = vec![
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
             cx.subscribe(&spelling, |_, _, _: &SpellingUiEvent, cx| cx.notify()),
             cx.subscribe(&grammar, |_, _, _: &GrammarUiEvent, cx| cx.notify()),
             cx.on_release(|_, cx| set_current_misspell(None, cx)),
         ];
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&settings, |_, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::WORKSPACE_SAVE_TIERS) {
+                        cx.notify();
+                    }
+                }),
+            );
+        }
         Self {
             i18n,
             spelling,
@@ -142,6 +158,8 @@ impl SpellCheckerPanel {
             language_anchor: Rc::default(),
             pending_replacement: None,
             focus_replacement: false,
+            action_pressed: false,
+            focus_in: None,
             _subs: subs,
         }
     }
@@ -268,6 +286,53 @@ impl SpellCheckerPanel {
         self.run(WalkOp::Start, cx);
     }
 
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown_in = window.window_handle();
+        if !matches!(&self.focus_in, Some((followed, _)) if *followed == shown_in) {
+            let focus_in = cx.on_focus_in(&self.focus_handle, window, |this, _, cx| {
+                this.check_what_changed_elsewhere(cx);
+            });
+            self.focus_in = Some((shown_in, focus_in));
+        }
+    }
+
+    /// Restarts the check if the line was edited or left meanwhile, but never under a pressed
+    /// action, which would then act on another word.
+    fn check_what_changed_elsewhere(&mut self, cx: &mut Context<Self>) {
+        if self.checking && self.mode == CheckPanelMode::Spelling && !self.action_pressed {
+            self.run(WalkOp::Activated, cx);
+        }
+    }
+
+    fn holds_actions<E: InteractiveElement>(element: E, cx: &Context<Self>) -> E {
+        element
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.action_pressed = true))
+            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.action_pressed = false))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.action_pressed = false),
+            )
+    }
+
+    /// Where "Add to dictionary" saves; `None` without a project, which leaves only the user's.
+    fn dictionary_tier(&self, cx: &App) -> Option<Tier> {
+        self.spelling.read(cx).project_root()?;
+        let rows = cx
+            .global::<SettingsHandle>()
+            .0
+            .read(cx)
+            .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        Some(remembered_save_tier(&rows, DICTIONARY_TIER_LIST).unwrap_or(Tier::Project))
+    }
+
+    fn add_word(&mut self, cx: &mut Context<Self>) {
+        let tier = match self.dictionary_tier(cx) {
+            Some(Tier::Project) => WordTier::Project,
+            Some(Tier::Mine) | None => WordTier::Mine,
+        };
+        self.run(WalkOp::AddWord(tier), cx);
+    }
+
     fn run(&mut self, op: WalkOp<'_>, cx: &mut Context<Self>) {
         let Some(shared) = cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()) else {
             return;
@@ -289,14 +354,22 @@ impl SpellCheckerPanel {
             return;
         };
         let doc_id = doc.0;
+        let words_of = match op {
+            WalkOp::AddWord(tier) => Some(tier),
+            _ => None,
+        };
         let (step, changed) = self.spelling.update(cx, |sp, sp_cx| {
             session.update(sp_cx, |entity, entity_cx| {
                 entity.update_session(entity_cx, |s| sp.run_walk_op(doc_id, s, op))
             })
         });
         if changed {
-            self.spelling
-                .update(cx, |_, cx| cx.emit(SpellingUiEvent::SpellingChanged));
+            self.spelling.update(cx, |_, cx| {
+                if let Some(tier) = words_of {
+                    cx.emit(SpellingUiEvent::WordsChanged(tier));
+                }
+                cx.emit(SpellingUiEvent::SpellingChanged)
+            });
         }
         let step = step.unwrap_or_default();
         if step.unchanged {
@@ -556,7 +629,7 @@ impl SpellCheckerPanel {
             .items_center()
             .justify_center()
             .p(panel_padding_px())
-            .child(empty)
+            .child(Self::holds_actions(div(), cx).child(empty))
             .into_any_element()
     }
 
@@ -599,8 +672,20 @@ impl SpellCheckerPanel {
             i18n.get("spelling-replace-all").into_owned(),
             i18n.get("spelling-ignore").into_owned(),
             i18n.get("spelling-ignore-all").into_owned(),
-            i18n.get("spelling-add-to-dictionary-756732e4").into_owned(),
         ];
+        let to_project = i18n
+            .get("spelling-add-to-project-dictionary-7eb3d606")
+            .into_owned();
+        let to_mine = i18n
+            .get("spelling-add-to-my-dictionary-8484da3e")
+            .into_owned();
+        let where_to_add = i18n.get("spelling-where-to-add").into_owned();
+        let tier = self.dictionary_tier(cx);
+        let add = match tier {
+            None => i18n.get("spelling-add-to-dictionary-756732e4").into_owned(),
+            Some(Tier::Project) => to_project.clone(),
+            Some(Tier::Mine) => to_mine.clone(),
+        };
         let (before, after) = self.context.clone();
         let word_column = div()
             .flex()
@@ -715,7 +800,7 @@ impl SpellCheckerPanel {
                     .child(text),
             );
         }
-        let suggestions = div()
+        let suggestions = Self::holds_actions(div(), cx)
             .w(px(220.0))
             .min_w(px(160.0))
             .h_full()
@@ -725,9 +810,9 @@ impl SpellCheckerPanel {
             .border_color(rgba(c.line))
             .bg(rgba(c.field))
             .child(list);
-        let [replace, replace_all, ignore, ignore_all, add] = labels;
+        let [replace, replace_all, ignore, ignore_all] = labels;
         let action = |button: Button| div().flex_1().child(button);
-        let actions = div()
+        let actions = Self::holds_actions(div(), cx)
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -770,11 +855,20 @@ impl SpellCheckerPanel {
                     )),
             )
             .child(
-                Button::new("spell-add-word", add)
-                    .icon("dictionary-add")
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.run(WalkOp::AddWord(WordTier::Mine), cx)),
-                    ),
+                div()
+                    .flex()
+                    .flex_row_for(self.i18n.read(cx).direction())
+                    .gap(px(1.0))
+                    .child(action(
+                        Button::new("spell-add-word", add)
+                            .icon("dictionary-add")
+                            .on_click(cx.listener(|this, _, _, cx| this.add_word(cx))),
+                    ))
+                    .children(tier.map(|tier| {
+                        TierSaveArrow::new("spell-add-word-arrow", &self.i18n, tier)
+                            .texts(to_project, to_mine, where_to_add)
+                            .on_tier_change(|tier, _, cx| remember_dictionary_tier(tier, cx))
+                    })),
             );
         div()
             .size_full()
@@ -789,6 +883,15 @@ impl SpellCheckerPanel {
     }
 }
 
+fn remember_dictionary_tier(tier: Tier, cx: &mut App) {
+    let settings = cx.global::<SettingsHandle>().0.clone();
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, DICTIONARY_TIER_LIST, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
+}
+
 fn open_setting(setting: &str, cx: &mut App) {
     let link = json!({ "link": format!("hikarisub://settings/{setting}") });
     let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, None, cx);
@@ -796,6 +899,7 @@ fn open_setting(setting: &str, cx: &mut App) {
 
 impl Render for SpellCheckerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_focus(window, cx);
         let c = ControlColours::active(cx);
         let dir = self.i18n.read(cx).direction();
         let found = self.checking
@@ -874,11 +978,16 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let i18n_entity = i18n.clone();
-        let spelling = self.spelling.clone();
+        let spelling = match shell_window_of(window.window_handle().window_id(), cx) {
+            Some(shell) if cx.has_global::<SpellingServiceHandle>() => {
+                window_spelling_service(shell, cx)
+            }
+            _ => self.spelling.clone(),
+        };
         let grammar = self.grammar.clone();
         let view = cx.new(|cx| SpellCheckerPanel::new(i18n_entity, spelling, grammar, cx));
         cx.set_global(OpenSpellchecker {
