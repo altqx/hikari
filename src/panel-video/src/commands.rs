@@ -329,11 +329,13 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
         for id in NEEDS_VIDEO {
-            reg.set_availability(id, |cx| {
+            let reason = (id == "GLOBAL_FULL_SCREEN_TYPESETTING")
+                .then_some("main-window-open-a-video-first");
+            reg.set_availability(id, move |cx| {
                 if video_loaded(cx) {
                     CommandAvailability::Enabled
                 } else {
-                    CommandAvailability::Disabled(None)
+                    CommandAvailability::Disabled(reason)
                 }
             });
         }
