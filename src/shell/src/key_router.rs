@@ -5,6 +5,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, CommandVia, KeyDispatchContext, note_command_use};
+use crate::controls::mark_focused_as_tab;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
@@ -176,13 +177,34 @@ fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut A
     }
 }
 
-/// Dispatches keymap shortcuts the focused panel left unhandled, once, and underlines menu bar
-/// mnemonics while Alt is held. Menu navigation, Alt+mnemonic, F10 and an Alt tap are taken
-/// before key bindings by an interceptor the menu hosts install.
+fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let m = event.keystroke.modifiers;
+    if event.keystroke.key != "tab"
+        || m.control
+        || m.alt
+        || m.platform
+        || m.function
+        || records_keys(window)
+    {
+        return false;
+    }
+    if m.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+    mark_focused_as_tab(window, cx);
+    true
+}
+
+/// Dispatches keymap shortcuts the focused panel left unhandled, once, moves the focus for a Tab
+/// or Shift+Tab that nothing else took, and underlines menu bar mnemonics while Alt is held. Menu
+/// navigation, Alt+mnemonic, F10 and an Alt tap are taken before key bindings by an interceptor
+/// the menu hosts install.
 pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
     element
         .on_key_down(|event, window, cx| {
-            if dispatch_shortcut(event, window, cx) {
+            if dispatch_shortcut(event, window, cx) || move_focus_by_tab(event, window, cx) {
                 cx.stop_propagation();
             }
         })

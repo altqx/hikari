@@ -184,9 +184,12 @@ jobs:
 
           python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/language_data.py windows-x86_64 out/language-data
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/stage-payload.py `
             --bin-dir target/dist `
             --vsfiltermod out/vsfiltermod `
+            --language-data out/language-data `
             --out out/package/payload/HikariSub `
             --symbols-out out/symbols/HikariSub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

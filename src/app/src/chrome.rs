@@ -12,7 +12,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
     WindowControlArea, canvas, div, img, prelude::FluentBuilder as _, px,
 };
-use hikari_dock::{CenterOverlay, DockWorkspace};
+use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
     QuickOpenController, QuickOpenOutcome, QuickOpenPopupView, QuickOpenShortcut,
@@ -24,6 +24,7 @@ use hikari_panel_home::{
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
+use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::menu_bar::MenuItem;
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
@@ -312,6 +313,7 @@ impl WindowChrome {
         apply_pseudolocale(cx);
         banners::install(cx);
         crate::file_bars::install(cx);
+        set_tab_focus_marker(mark_focused_as_tab, cx);
         let strip = cx.new(|_| BannerStrip);
         let tabs = cx.new(DocumentTabBar::new);
         let home = cx.new(|cx| HomePageView::new(version, cx));
@@ -320,9 +322,13 @@ impl WindowChrome {
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
                 DocumentTabBarEvent::CloseRequested(id) => crate::tab_menu::close_tab(*id, cx),
-                DocumentTabBarEvent::MenuRequested { tab, position } => {
-                    let spec =
-                        ContextMenuSpec::new(*position, crate::tab_menu::tab_menu_items(*tab, cx));
+                DocumentTabBarEvent::MenuRequested {
+                    tab,
+                    first_visible,
+                    position,
+                } => {
+                    let items = crate::tab_menu::tab_menu_items(*tab, *first_visible, cx);
+                    let spec = ContextMenuSpec::new(*position, items);
                     let bounds = Bounds::new(*position, gpui::size(px(1.0), px(1.0)));
                     this.context_menu
                         .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
