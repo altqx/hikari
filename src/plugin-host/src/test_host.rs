@@ -470,6 +470,7 @@ impl TestHost {
         match operation {
             "panels.render" => self.render_panel(text(params, "panel"), &params["tree"]),
             "panels.show" => self.own_panel(text(params, "panel")),
+            "panels.post" => self.own_page(text(params, "panel")),
             "dialogs.show" | "dialogs.ask" => {
                 let asks = operation == "dialogs.ask";
                 self.present_dialog(text(params, "dialog"), &params["spec"], asks)
@@ -528,6 +529,16 @@ impl TestHost {
             )));
         }
         Ok(json!({}))
+    }
+
+    fn own_page(&self, panel: &str) -> Answer {
+        let own = self.manifest.panels.iter().find(|p| p.id == panel);
+        if own.is_none_or(|p| p.entry.is_empty()) {
+            return Err(PluginRpcError::invalid_params(format!(
+                "“{panel}” isn't a web view panel in hikari-plugin.json"
+            )));
+        }
+        Ok(json!({ "delivered": false }))
     }
 
     fn render_panel(&self, panel: &str, tree: &Value) -> Answer {

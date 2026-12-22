@@ -30,9 +30,9 @@ A `.hikariplugin` file is a zip. It holds `hikari-plugin.json` at its top level 
 | `screenshots` | no | One to six `{path, caption}` objects. `path` is a package `.png` or `.jpg`; `caption`, at most 120 characters, shows under the image and is its alt text. |
 | `publicKey` | no | The author's minisign public key, the base64 line of its `.pub`. |
 | `permissions` | no | `documents.all` (the reason), `network` (`hosts` and a `reason`), `files` (folder requests, each `id`, `title`, `writable`, `reason`; the ids `data` and `cache` are the plugin's own), `vcs.read` (the reason). See [Files](#files), [Network](#network) and [Git](#git). |
-| `contributes` | no | `commands` (`id`, `title`), `panels` (`id`, `title`, `area`: `left`, `right` or `bottom`, where the panel docks when first shown, `right` by default; and for a Full trust plugin `qml`, a package `.qml` file that makes it a [QML panel](#qml-panels)), `settings` (`boolean`, `integer`, `number`, `string` or `choice`, each with a `default`), and `nodes`, [node-effects nodes](#nodes). |
+| `contributes` | no | `commands` (`id`, `title`), `panels` (`id`, `title`, `area`: `left`, `right` or `bottom`, where the panel docks when first shown, `right` by default; and for a Full trust plugin `entry`, a package `.html` file that makes it a [web view panel](#web-view-panels)), `settings` (`boolean`, `integer`, `number`, `string` or `choice`, each with a `default`), and `nodes`, [node-effects nodes](#nodes). |
 
-Beyond the schema, an id repeated within `files`, `commands`, `panels`, `settings` or `nodes` is refused, and so is a port name repeated across a node's inputs and outputs, or an input `default` that isn't of its type; a setting default outside its `options` or its `minimum`/`maximum` is refused too. A `qml` panel in a manifest that isn't `unrestricted` is refused with "Only Full trust plugins can ship QML panels." A package with QML panels must hold each panel's file, and every `.qml`, `.js` and `.mjs` file in it must keep to the [import rule](#qml-panels).
+Beyond the schema, an id repeated within `files`, `commands`, `panels`, `settings` or `nodes` is refused, and so is a port name repeated across a node's inputs and outputs, or an input `default` that isn't of its type; a setting default outside its `options` or its `minimum`/`maximum` is refused too. A panel with an `entry` in a manifest that isn't `unrestricted` is refused, and a package with web view panels must hold each panel's file.
 
 ### Media and README
 
@@ -155,7 +155,7 @@ Automation > Plugins… (`GLOBAL_PLUGINS`, 5231) opens the dockable **Plugins** 
 Each enabled plugin runs in its own `hikari-plugin-helper` process, started when HikariSub starts or when the plugin is turned on, installed or updated. The helper uses the same framing and endpoint as the automation helper. A plugin's crash ends only its own helper.
 
 - **Restricted (the default).** A fresh LuaJIT state with `string` (without `dump`), `table`, `math`, `bit`, `coroutine` and the base functions, minus `dofile`, `loadfile` and `module`. `load` and `loadstring` take text only, so bytecode never loads. There's no `ffi`, `io`, `os`, `debug`, `jit` or `package`, so no `package.loadlib` either. `require "a.b"` reads only `lua/a/b.lua` or `lua/a/b/init.lua` in the package, and only as text.
-- **Unrestricted.** The full LuaJIT libraries, with `package.path` pointed at the package's `lua/` folder and `package.cpath` at its `lib/`. Installing one shows the full-trust warning. Only these plugins can ship [QML panels](#qml-panels), and the warning then adds "Shows its own panels inside HikariSub".
+- **Unrestricted.** The full LuaJIT libraries, with `package.path` pointed at the package's `lua/` folder and `package.cpath` at its `lib/`. Installing one shows the full-trust warning. Only these plugins can ship [web view panels](#web-view-panels), and the warning then adds "Shows its own panels inside HikariSub".
 - **Memory.** A counting allocator caps the state at 2 GB. A command or event that hits the cap fails with "the plugin ran out of memory: it may hold 2 GB", and the plugin keeps running.
 - **Time.** The load, each command, each event and each timer callback runs one at a time, with no time limit. One that runs longer than 10 seconds, and isn't a [job](#long-jobs), shows a "still working" card with Stop ([Background plugins and time](#background-plugins-and-time)). Time HikariSub spends answering the plugin (an API call, a setting) doesn't count toward the 10 seconds.
 - **The sandbox.** Every plugin's helper, Full trust or not, starts in an operating-system sandbox, `hikari_sandbox` ([ADR 0029](adr/0029-the-ai-sidecar-runs-in-an-os-sandbox.md)): Landlock and seccomp on Linux, an AppContainer on Windows. Its profile is `HikariSub.Plugin.<the first 32 hex digits of the id's SHA-256>`: the helper's folder to read and execute, the plugin's package folder to read, the folder with HikariSub's compiled copy of the plugin to read and write, nothing else, and no network. The helper needs no more, because HikariSub itself opens the files a plugin was granted (`hikari.files`) and makes its requests (`hikari.net.fetch`).
@@ -183,7 +183,7 @@ The helper framing ([`helper_protocol.h`](../src/backends/include/hikari/backend
 | `hikari.document.list()`, `hikari.document.read(document)`, `hikari.document.edit(name, fn, options)`, `hikari.document.group(name, fn)` | The open Documents, a snapshot of one, one edit applied as one undo step, and the steps `fn` makes as one undo step. See [Documents and selections](#documents-and-selections) and [Undo groups](#macros-keyframes-and-frames). |
 | `hikari.selection.get(document)`, `hikari.selection.set(selected, active, document)` | The selected Lines and the active Line, as `selection.get` and `selection.set` give and take them. |
 | `hikari.panels.render(panel, tree)`, `hikari.panels.show(panel)`, `hikari.panels.on(panel, fn)` | Draws a panel from `contributes.panels`, opens it, and calls `fn(event)` for its events. See [Panels and dialogs](#panels-and-dialogs). |
-| `hikari.panels.post(panel, data)` | Sends `data` to a [QML panel](#qml-panels)'s `api.received`. It returns `true` when the panel is loaded, and `false` otherwise. |
+| `hikari.panels.post(panel, data)` | Sends `data` to a [web view panel](#web-view-panels)'s `hikari.onMessage`. It returns `true` when the page is loaded, and `false` otherwise. |
 | `hikari.files.open(place, path)`, `hikari.files.entries(place, path)`, `hikari.files.pick(options)`, `hikari.files.folder(id)`, `hikari.files.list()`, `hikari.files.read(file, encoding)`, `hikari.files.write(file, data, encoding)` | Files in the plugin's own folders, in folders the user chose, and that the user picked or dropped. See [Files](#files). |
 | `hikari.net.fetch(request)` | An HTTPS request that HikariSub makes to a host from the manifest. See [Network](#network). |
 | `hikari.job.begin{title}`, `hikari.job.progress(fraction, text)`, `hikari.job.cancelled()` | Turns the running command, a background plugin's timer callback, or a click in the plugin's own panel or dialog, into a job with a progress card and Cancel. See [Long jobs](#long-jobs). |
@@ -301,54 +301,39 @@ A dialog spec is `{title, body, buttons, width, height}`, with 1 to 4 buttons `{
 
 A layout can keep a place for a panel whose plugin is missing, turned off or stopped. The panel keeps the title the layout saved and shows why, with the one action that helps: Open Plugins… when the plugin isn't installed, Turn on when it is off, and Start again with Details when it stopped. When the plugin comes back, its panel fills the place. Closing a placeholder for a plugin that isn't installed, or View › Panels › <panel> › Remove from the layout, forgets the place.
 
-### QML panels
+### Web view panels
 
-A Full trust plugin may draw a panel itself, in QML, by naming a package file in the panel's `qml` field. Everything above about docking, the dock id, View › Panels, the first `area` and the placeholders still holds. Restricted plugins keep the widget tree.
+A Full trust plugin may draw a panel itself, as a web page, by naming a package file in the panel's `entry` field. Everything above about docking, the dock id, View › Panels, the first `area` and the placeholders still holds. Restricted plugins keep the widget tree. HikariSub has no QML panels any more.
 
-```qml
-import QtQuick
-import QtQuick.Controls
-import Hikari.Plugin
-
-Column {
-    required property var api
-    implicitWidth: 240
-    Label { text: qsTr("Count: %1").arg(api.settings.count) }
-    IconButton {
-        name: "restart"
-        text: qsTr("Count lines")
-        onClicked: api.call("lines.list", {}).then(result => api.send({ lines: result.lines.length }))
-    }
-    Connections {
-        target: api
-        function onReceived(data) { console.log(data.echo) }
-    }
-}
+```html
+<!doctype html>
+<body>
+  <p id="lines"></p>
+  <button id="count">Count lines</button>
+  <script src="panel.js"></script>
+</body>
 ```
 
-- **Loading.** The file loads when the panel is first shown, not when HikariSub starts, so a closed panel costs nothing. Its root item fills the panel. Its `Layout.minimumWidth` and `Layout.minimumHeight`, or else its implicit size, set the panel's smallest size, from 160 × 80 up to 320 × 120 px. The panel is destroyed when its plugin stops, is turned off, uninstalled or updated. An update loads the new version in its place.
-- **`api`.** The root item declares `required property var api`, the only supported way into HikariSub:
-  - `api.call(operation, params)` returns a Promise of a [Hikari API](api.md) result, called as the plugin with the same permissions as `hikari.call`. It rejects with an `Error` whose `code` is the API's error code.
-  - `api.send(data)` gives the plugin's `hikari.panels.on` handler the event `{kind = "message", data}`, and `api.received(data)` is the signal for each `hikari.panels.post`. Logic and state belong in the helper, and the panel is its view.
-  - `api.settings` holds the plugin's settings by id and follows every change. `api.setSetting(id, value)` keeps one, and throws when the setting's type, options or bounds refuse the value.
-  - `api.theme` is the current palette (`text`, `muted`, `accent`, `panel`, `field`, `line`, `warning`, `danger`), and `api.locale` HikariSub's language (`"en"`, `"ko"`, …).
-  - HikariSub's own objects, documents as live objects, file dialogs and the network aren't in `api`. A panel gets files and the network through its helper, with `hikari.files` and `hikari.net.fetch`.
-- **The engine.** The panel runs in HikariSub's own QML engine, in a context of its own. HikariSub refuses remote URLs there too, so no image, XHR or import comes from the network.
-- **Imports.** A panel may import `QtQuick`, `QtQuick.Controls`, `QtQuick.Layouts` and `Hikari.Plugin`, and paths inside its package (`import "parts"`, `.import "util.js" as Util`, `import … from "./a.mjs"`). Any other module, `Hikari.Ui` included, and any absolute path, URL or path that climbs out of the package is refused, both at install and at each load. This keeps plugins on an API HikariSub supports. It isn't a security boundary: Full trust code can do anything HikariSub can.
-- **When it can't load.** A missing file, a syntax error, a refused import or a component error shows in the panel: "The panel couldn’t load.", the first error with its package path and line, Copy, and Load again. The whole error goes to the Log panel under the plugin's name. The helper and the plugin's other panels keep running.
-- **Warnings.** Exceptions and binding errors in the package's files go to the Log panel under the plugin's name, at most 20 a minute; the rest are left out. The panel stays up.
-- **Crashes and hangs.** A QML panel runs on HikariSub's UI thread, so a crash or an endless loop in it ends or freezes HikariSub. HikariSub keeps `plugin-panels.json` beside `plugins.json`, naming the plugins whose QML panels are loaded. When HikariSub didn't close cleanly with one loaded, the next start logs that it closed while the plugin's panel was open. That plugin's QML panels then say "HikariSub closed while <plugin>’s panel was open." and stay closed until the user chooses Load again in one of them, even across later starts.
+```js
+hikari.onMessage(data => { document.getElementById('lines').textContent = data.text })
+document.getElementById('count').addEventListener('click', async () => {
+  const { lines } = await hikari.call('lines.list', {})
+  hikari.postMessage({ lines: lines.length })
+})
+```
 
-### The `Hikari.Plugin` module
-
-`import Hikari.Plugin` gives QML panels HikariSub's look, and its types are a supported API:
-
-| Type | Properties |
-| --- | --- |
-| `Icon` | `name`, one of HikariSub's icon roles (`plugins`, `restart`, `edit-copy`, …), `size` in px (16 by default), and `color`. It follows the theme and right-to-left mirroring. |
-| `IconButton` | `name` as for `Icon`, and `text`, its tooltip and accessible name. It shows only the icon. |
-
-`QtQuick.Controls` already takes HikariSub's style, so a panel's buttons, fields and lists match the app.
+- **Loading.** The page loads when the panel is first shown, not when HikariSub starts, so a closed panel costs nothing. It closes when its plugin stops, is turned off, uninstalled or updated. An update loads the new version in its place.
+- **`hikari`.** Every page has this object, the only way into HikariSub:
+  - `hikari.call(operation, params)` returns a Promise of a [Hikari API](api.md) result, called as the plugin with the same permissions. It rejects with an `Error` whose `code` is the API's error code. The [plugin services](api.md#plugin-services) aren't operations, so a page can't reach them: files, dialogs and the network go through the plugin's code.
+  - `hikari.postMessage(data)` gives the plugin's panel handler the event `{kind: "message", panel, data}`. `hikari.onMessage(handler)` hears each `panels.post` of the plugin, which answers `{delivered}`: whether the panel's page was loaded. Logic and state belong in the plugin, and the page is its view.
+  - `hikari.settings` holds the plugin's settings by id, and `hikari.onSettings(handler)` hears every change. `hikari.setSetting(id, value)` keeps one, and its Promise rejects when the setting's type, options or bounds refuse the value.
+  - `hikari.theme` is the current palette (`dark`, `background`, `surface`, `text`, `muted`, `accent`, `border`, `field`, `warning`, `danger`), and `hikari.locale` HikariSub's language. `hikari.onTheme` and `hikari.onLocale` hear a change. The page's root element has the colours as CSS variables too: `--hikari-bg`, `--hikari-surface`, `--hikari-text`, `--hikari-muted`, `--hikari-accent`, `--hikari-border`, `--hikari-field`, `--hikari-warning` and `--hikari-danger`.
+  - Each `on…` function returns a function that stops listening.
+- **Limits.** A page loads only files of its own package, up to 16 MiB each, and scripts only from files: inline scripts, other sites, downloads, new windows and devices are refused. Where the system's web view can't apply these limits, the panel shows an error instead of the page.
+- **Where it works.** On Windows with WebView2, and on Linux under X11 with WebKitGTK. Under native Wayland the panel offers to restart HikariSub on XWayland.
+- **When it can't load.** The panel says so with the reason, Copy and Load again. The Log panel gets the error under the plugin's name. The plugin's code and its other panels keep running.
+- **Warnings.** Script errors and `console.warn` go to the Log panel under the plugin's name, at most 20 a minute; the rest are left out.
+- **Crashes.** HikariSub keeps `plugin-panels.json` in the user folder, naming the plugins whose pages are loaded. When HikariSub didn't close cleanly with one loaded, that plugin's web view panels say "HikariSub closed while <plugin>’s panel was open." and stay closed until the user chooses Load again in one of them, even across later starts.
 
 ## Files
 
@@ -524,7 +509,7 @@ Beyond the schema, HikariSub refuses a manifest where:
 - **A kind is broken.**
   - A data-only package or a program package holds something that needs code: `commands`, `panels`, `menus`, `statusItems`, `keybindings`, `providers`, `aiTools`, `formats`, `permissions.background` or `permissions.presence`.
   - A data-only package has `settings` or `permissions`.
-  - A program plugin or a program package is `unrestricted`. `tier` concerns only a Lua `main`: programs always run sandboxed, and only a Full trust Lua plugin ships QML panels.
+  - A program plugin or a program package is `unrestricted`. `tier` concerns only a Lua `main`: programs always run sandboxed, and only a Full trust plugin ships web view panels.
   - A program package has `settings` without a language server or MCP server that reads them.
 - **A permission is missing.**
   - `programs` isn't empty without `permissions.programs`.
@@ -626,7 +611,7 @@ A new download URL or hash for an existing program is not more, since the signed
 
 Other colours are refused, so the icons follow the theme and high contrast. A role that a later HikariSub adds shows the built-in icon until the theme covers it, and the plugin manager says how many roles the theme covers. Registry review checks the icons against the [icon grid](ux/icons.md).
 
-**Own icons** (#1222). `contributes.icons` is a list of `{id, path}` SVGs with the same rules. `own:<id>` names one wherever an icon is asked for: a command's, panel's or status item's `icon`, a widget's `icon`, and `Icon { name: "own:<id>" }` in a QML panel. Without an icon, a command shows the plugin's own `icon` in menus, or the `plugins` role.
+**Own icons** (#1222). `contributes.icons` is a list of `{id, path}` SVGs with the same rules. `own:<id>` names one wherever an icon is asked for: a command's, panel's, status item's or widget's `icon`. Without an icon, a command shows the plugin's own `icon` in menus, or the `plugins` role.
 
 ### Content packs
 

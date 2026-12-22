@@ -3,6 +3,7 @@ pub(crate) mod formats;
 mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
+mod web_pages;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ use hikari_shell::{
     request_panel,
 };
 use hikari_webview_panel::register_webview_panel;
+
+pub(crate) use web_pages::panel_log;
 
 use crate::audio_wiring::has_audio;
 use crate::shell_messages;
@@ -83,6 +86,7 @@ pub(crate) fn install(
     plugin_programs::install(user_folder.map(Path::to_path_buf), transport, cx);
     content::install(cx);
     formats::install(cx);
+    web_pages::install(cx);
 }
 
 fn window_facts(cx: &App) -> ConditionFacts {

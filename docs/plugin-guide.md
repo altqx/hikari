@@ -275,7 +275,7 @@ A plugin gets only what its manifest asks for. The user sees each request in the
 - **Files.** A plugin has its own data and cache folders, and the `project` place: the folder of the Project the user works in, once the user trusts it. It can open files that the user picks or drops on its panel, and folders that it names in `permissions.files`, after the user chooses them. It gets handles, never paths. See [Files](plugins.md#files).
 - **Network.** HikariSub makes each request for the plugin, over HTTPS, and only to the hosts in `permissions.network`. See [Network](plugins.md#network).
 - **Restricted, the default tier.** The plugin's Lua has no `io`, `os`, `ffi` or `debug`. Its helper runs in the operating system's sandbox where one is available.
-- **Full trust.** `"tier": "unrestricted"` gives the full LuaJIT libraries and [QML panels](plugins.md#qml-panels). The helper still runs in the sandbox. The user must agree to it in the install question. Ask for it only when the restricted tier can't do the job.
+- **Full trust.** `"tier": "unrestricted"` gives the full LuaJIT libraries and [web view panels](plugins.md#web-view-panels). The helper still runs in the sandbox. The user must agree to it in the install question. Ask for it only when the restricted tier can't do the job.
 
 A call that needs a permission the plugin doesn't have fails with the error `not_granted`. [The Hikari API](api.md#calls-callers-and-errors) lists every error code.
 
@@ -325,7 +325,7 @@ Your editor can check your calls and complete them. [docs/types/](types/) has tw
 
 ## Next
 
-- **[Plugins](plugins.md).** Dialogs, events, files, the network, QML panels and the plugin manager.
+- **[Plugins](plugins.md).** Dialogs, events, files, the network, web view panels and the plugin manager.
 - **[Hikari API reference](api-reference.md).** Every operation, event and type, with its parameters and results. It is generated from HikariSub itself, so it matches the API version that HikariSub reports in `hikari.api_version`.
 - **[Line tools](examples/line-tools/).** A larger example with a chart, a list, a menu and a dialog.
 - **[Zigzag](examples/zigzag/).** A plugin that adds one node-effects node.
