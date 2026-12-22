@@ -1592,7 +1592,7 @@ impl GridView {
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
 
-    fn active_has_aegisub_folds(cx: &App) -> bool {
+    pub(crate) fn active_has_aegisub_folds(cx: &App) -> bool {
         Self::active_session(cx).is_some_and(|session| {
             hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
         })
@@ -3246,7 +3246,7 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
-                    if event.timeline_changed || event.clock_changed {
+                    if event.timeline_changed || event.frame_changed || event.clock_changed {
                         this.follow_shown_frame(&media, cx);
                     }
                 }),

@@ -7,6 +7,7 @@ use crate::sources::{current_chapter, next_chapter, previous_chapter};
 use crate::subtitle_render::{
     SubtitleDirtyRect, SubtitleRendererPort, dirty_rect_unite, render_overlay,
 };
+use crate::timing::LegacyTimebase;
 use crate::view_model::SourceGeometry;
 use hikari_seams::{PlaybackClock, Timecodes, VideoMetadata};
 use std::collections::VecDeque;
@@ -709,6 +710,7 @@ impl VideoSession {
     }
 
     pub fn set_renderer(&mut self, renderer: Box<dyn SubtitleRendererPort>) {
+        self.ring.clear(&mut self.pool);
         self.renderer = Some(renderer);
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
@@ -885,6 +887,13 @@ impl VideoSession {
         self.replaced_timecodes.as_ref()
     }
 
+    /// The frame times in effect: replaced timecodes if any, else the video's own (first frame's PTS kept).
+    pub fn timecodes(&self) -> Option<&Timecodes> {
+        self.replaced_timecodes
+            .as_ref()
+            .or_else(|| self.decoder.as_ref().map(|d| d.timecodes()))
+    }
+
     fn timecode_ms_for(tc: &Timecodes, frame: i64) -> Option<i64> {
         if frame < 0 {
             return None;
@@ -949,6 +958,11 @@ impl VideoSession {
     pub fn set_screen_view(&mut self, screen: Option<ScreenView>) {
         self.screen = screen;
         self.rerender_current_overlay();
+    }
+
+    /// The fonts handed to the subtitle renderer besides the installed ones.
+    pub fn fonts(&self) -> &[FontLease] {
+        &self.fonts
     }
 
     pub fn set_fonts(&mut self, fonts: Vec<FontLease>) {
@@ -1016,7 +1030,6 @@ impl VideoSession {
             };
             let generation = renderer.prepare(snap).map_err(|e| format!("{e:?}"))?;
             self.subtitle_generation = generation;
-            self.ring.clear(&mut self.pool);
             Ok(generation)
         } else {
             self.subtitle_generation = self.subtitle_generation.wrapping_add(1);
@@ -1085,6 +1098,13 @@ impl VideoSession {
         self.clock.set_rate(rate, now);
     }
 
+    /// Re-anchors playback on the audio output's position, so video follows the sound.
+    pub fn sync_audio_master_us(&mut self, audio_pts_us: i64, now: Instant) {
+        if self.clock.is_playing() {
+            self.clock.sync_audio_master_us(audio_pts_us, now);
+        }
+    }
+
     pub fn set_loop_range_us(&mut self, range: Option<(i64, i64)>) {
         self.clock
             .set_loop_range_us(range.map(|(s, e)| hikari_seams::PlaybackRangeUs::new(s, e)));
@@ -1114,6 +1134,37 @@ impl VideoSession {
             None
         });
         self.play(now)
+    }
+
+    /// First frame shown at or after `start_ms` (a line's first frame).
+    pub fn frame_at_or_after_ms(&self, start_ms: i64) -> Option<i64> {
+        let tc = self
+            .replaced_timecodes
+            .as_ref()
+            .or_else(|| self.decoder.as_ref().map(|d| d.timecodes()))?;
+        tc.frame_at_ms_for(start_ms, false)
+    }
+
+    /// Frame starts as the legacy whole-millisecond timebase the timing commands use.
+    pub fn legacy_timebase(&self) -> LegacyTimebase {
+        let (starts, fps) = self.legacy_timebase_parts();
+        LegacyTimebase::new(starts, fps)
+    }
+
+    /// Frame start times (ms) and the nominal frame rate behind [`Self::legacy_timebase`].
+    pub fn legacy_timebase_parts(&self) -> (Vec<i32>, f64) {
+        let starts = (0..self.frame_count())
+            .filter_map(|frame| self.subtitle_time_us(frame))
+            .map(|us| i32::try_from(us / 1_000).unwrap_or(i32::MAX))
+            .collect();
+        let fps = self.metadata().map_or(0.0, |m| {
+            if m.duration_ms > 0 {
+                m.frame_count as f64 * 1_000.0 / m.duration_ms as f64
+            } else {
+                0.0
+            }
+        });
+        (starts, fps)
     }
 
     pub fn frame_before_end_ms(&self, end_ms: i64) -> Option<i64> {
@@ -1346,14 +1397,19 @@ impl VideoSession {
         let Some(decision) = decision else {
             return Ok(None);
         };
-        if decision.frame_changed || self.current_presented.is_none() {
+        let shown = self.current_presented.as_ref().map(|p| p.frame.index);
+        if shown.is_none() || (decision.frame_changed && shown != Some(decision.target_frame)) {
             if let Some(slot) = self
                 .ring
                 .take_for_frame(decision.target_frame, &mut self.pool)
                 && slot.frame.index == decision.target_frame
-                && slot.subtitle_generation == self.subtitle_generation
             {
-                self.install_presented(slot.frame, slot.overlay);
+                let overlay = if slot.subtitle_generation == self.subtitle_generation {
+                    slot.overlay
+                } else {
+                    self.frame_overlay(&slot.frame)
+                };
+                self.install_presented(slot.frame, overlay);
             } else {
                 let _ = self.present_frame(decision.target_frame)?;
             }
@@ -1368,18 +1424,19 @@ impl VideoSession {
         &mut self,
         frame_index: i64,
     ) -> Result<(VideoFrame, Option<OverlayFrame>), VideoDecodeError> {
-        let sub_us = self.subtitle_time_us(frame_index);
         let dec = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
         let frame = dec.decode_frame(frame_index, &mut self.pool)?;
-        let overlay = if self.subtitles_enabled
-            && let Some(renderer) = self.renderer.as_mut()
-        {
-            let size = overlay_size_for(frame.width as i32, frame.height as i32, self.screen);
-            render_overlay(renderer.as_mut(), sub_us.unwrap_or(frame.pts_us), size).ok()
-        } else {
-            None
-        };
+        let overlay = self.frame_overlay(&frame);
         Ok((frame, overlay))
+    }
+
+    fn frame_overlay(&mut self, frame: &VideoFrame) -> Option<OverlayFrame> {
+        if !self.subtitles_enabled {
+            return None;
+        }
+        let time_us = self.subtitle_time_us(frame.index).unwrap_or(frame.pts_us);
+        let size = overlay_size_for(frame.width as i32, frame.height as i32, self.screen);
+        render_overlay(self.renderer.as_mut()?.as_mut(), time_us, size).ok()
     }
 
     fn present_frame(&mut self, frame_index: i64) -> Result<&PresentedFrame, VideoDecodeError> {
