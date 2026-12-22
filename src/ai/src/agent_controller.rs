@@ -17,6 +17,7 @@ use crate::cited_answer::{
     CitationSpan, SearchSuggestionsViewModel, cited_answer_html, search_suggestions_view, site_of,
 };
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
+use crate::instructions::agent_instructions;
 use crate::model_picker::{
     ModelPickerGroup, ModelPickerModel, ModelPickerRequest, ModelPickerRow,
     filter_model_picker_rows, model_picker_items,
@@ -1462,6 +1463,7 @@ impl AgentController {
         let host_now = Arc::clone(&self.host);
         let host_today = Arc::clone(&self.host);
         let user_folder = self.user_folder.clone();
+        let instructions_folder = self.user_folder.clone();
 
         AgentWiring {
             requests: Some(Arc::new(move || {
@@ -1523,7 +1525,9 @@ impl AgentController {
                 host_proj.project_folder().unwrap_or_default()
             })),
             agent_refusal: Some(Arc::new(move |agent| ai_refusal.agent_refusal(agent))),
-            instructions: None,
+            instructions: Some(Arc::new(move |project| {
+                agent_instructions(instructions_folder.as_deref(), project)
+            })),
             script_needs: Some(Arc::new(move |script| host_needs.script_needs(script))),
             agents: Some(Arc::new(move || {
                 let mut out = Vec::new();
