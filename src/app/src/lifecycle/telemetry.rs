@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Global, Subscription, Window};
@@ -17,8 +17,6 @@ use hikari_telemetry::{
     do_not_track,
 };
 use serde_json::{Map, Value};
-
-use crate::update_transport::https_agent;
 
 const USAGE_DATA: &str = "privacy.usageData";
 const SAVE_DELAY: Duration = Duration::from_secs(5);
@@ -88,16 +86,28 @@ pub(crate) struct HttpBatchTransport {
 
 impl BatchTransport for HttpBatchTransport {
     fn post(&mut self, request: BatchRequest) -> BatchResponse {
-        post(&self.agent, request)
+        let agent = self.agent.clone();
+        let (answer, answered) = mpsc::channel();
+        std::thread::spawn(move || answer.send(post(&agent, request)));
+        answered
+            .recv_timeout(QUIT_TIMEOUT)
+            .unwrap_or(BatchResponse::TransportError)
     }
 }
 
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::new_with_config(hikari_net_sys::client_config(|config| {
+        config.timeout_global(Some(timeout))
+    }))
+}
+
 fn post(agent: &ureq::Agent, request: BatchRequest) -> BatchResponse {
-    agent
-        .post(request.endpoint.as_str())
+    ureq::http::Request::post(request.endpoint.as_str())
         .header("Content-Type", "application/json")
         .header("User-Agent", &request.user_agent)
-        .send(&request.body[..])
+        .body(request.body)
+        .ok()
+        .and_then(|request| hikari_net_sys::send(agent, request).ok())
         .map_or(BatchResponse::TransportError, |response| {
             BatchResponse::Status(response.status().as_u16())
         })
@@ -186,7 +196,7 @@ pub(crate) fn install(version: &str, cx: &mut App) {
         Rc::clone(&settings),
         config,
         HttpBatchTransport {
-            agent: https_agent(Some(QUIT_TIMEOUT)),
+            agent: agent(QUIT_TIMEOUT),
         },
     );
     let subscription = cx
@@ -201,7 +211,7 @@ pub(crate) fn install(version: &str, cx: &mut App) {
         storage,
         settings,
         analytics: Rc::new(RefCell::new(analytics)),
-        agent: https_agent(Some(SEND_TIMEOUT)),
+        agent: agent(SEND_TIMEOUT),
         settled: Arc::new((Mutex::new(Vec::new()), Condvar::new())),
         save_due: false,
         facts: None,
