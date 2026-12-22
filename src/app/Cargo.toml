@@ -62,6 +62,7 @@ hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
+hikari-grid-core.workspace = true
 hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
 hikari-onboarding = { path = "../onboarding" }
