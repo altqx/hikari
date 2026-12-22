@@ -22,6 +22,7 @@ use hikari_tools_ui::{
 };
 use serde_json::json;
 
+use crate::layout_modes::{bind_layout_modes, choose_mode_of};
 use crate::panels::{PRESET_TIMING, close_panel, in_main_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
@@ -36,6 +37,7 @@ impl Global for AssistantHosts {}
 /// Lets the assistant commands ask questions in the main window, and keeps the
 /// Original panel shown while the active file is in Translation mode.
 pub fn bind_assistant_hosts(dialogs: &Entity<DialogHost>, cx: &mut App) {
+    bind_layout_modes(cx);
     let original_sync = cx.new(OriginalSync::new);
     cx.set_global(AssistantHosts {
         dialogs: dialogs.downgrade(),
@@ -164,6 +166,7 @@ pub(crate) fn arrangement_swapped(cx: &mut App) {
 }
 
 pub(crate) fn layout_chosen(preset: &str, cx: &mut App) {
+    choose_mode_of(preset, cx);
     if preset == PRESET_TIMING {
         apply_timing_layout_preset(cx);
     }

@@ -17,6 +17,7 @@ use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_repl
 use serde_json::{Value, json};
 
 use crate::assistant_wiring::layout_chosen;
+use crate::layout_modes::choose_mode_of;
 
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
@@ -251,7 +252,11 @@ pub(super) fn register(cx: &mut App) {
             if let Some(name) = args.get("name").and_then(Value::as_str) {
                 let name = name.to_owned();
                 in_main_window(cx, move |_, window, cx| {
-                    apply_saved_layout(&name, window, cx);
+                    if apply_saved_layout(&name, window, cx)
+                        && let Some(preset) = current_preset(cx)
+                    {
+                        choose_mode_of(&preset, cx);
+                    }
                 });
             }
             ok()

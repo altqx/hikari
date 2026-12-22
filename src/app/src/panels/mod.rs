@@ -8,6 +8,7 @@ mod menu;
 mod saved;
 mod side_bars;
 mod status;
+mod timing_tools;
 mod view_menu;
 
 use std::collections::HashMap;
@@ -44,8 +45,8 @@ use hikari_theme::{BuiltinTheme, ThemeMetrics};
 
 use crate::assistant_wiring::arrangement_swapped;
 use hosted::HostedRegistration;
-pub(crate) use layout::PRESET_TIMING;
-use layout::{Area, NODE_EFFECTS, PRESET_EDITING, preset_layout, preset_panels};
+use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
+pub(crate) use layout::{PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,
@@ -1073,6 +1074,9 @@ pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
     };
     drop_node_effects(&dock, cx);
     install_tree(&dock, preset, window, cx);
+    if preset == PRESET_TIMING {
+        timing_tools::show_timing_tools(&dock, window, cx);
+    }
     let panels = cx.global_mut::<Panels>();
     panels.preset = preset.to_owned();
     panels.saved_layout = None;
