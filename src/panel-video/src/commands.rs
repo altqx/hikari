@@ -138,6 +138,18 @@ pub fn register_video_commands(cx: &mut App) {
             });
         }
 
+        for (id, up) in [("VIDEO_VOLUME_PLUS", true), ("VIDEO_VOLUME_MINUS", false)] {
+            reg.register_handler(id, move |_args, _window, cx| {
+                with_active_video(id, cx, |view, cx| {
+                    let volume = view.update(cx, |v, cx| {
+                        v.step_volume_key(up, cx);
+                        v.volume_steps()
+                    });
+                    Ok(json!({ "volume": volume }))
+                })
+            });
+        }
+
         reg.register_handler("VIDEO_FULL_SCREEN", |_args, window, cx| {
             with_active_video("VIDEO_FULL_SCREEN", cx, |view, cx| {
                 let fullscreen = view.update(cx, |v, cx| {

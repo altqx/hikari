@@ -137,6 +137,16 @@ impl ZoomPreset {
     }
 }
 
+fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
+    match ev.delta {
+        ScrollDelta::Lines(delta) => (
+            f64::from(delta.x) / WHEEL_LINES_PER_NOTCH,
+            f64::from(delta.y) / WHEEL_LINES_PER_NOTCH,
+        ),
+        ScrollDelta::Pixels(delta) => (f64::from(delta.x) / 40.0, f64::from(delta.y) / 40.0),
+    }
+}
+
 pub(crate) fn set_integer(id: &'static str, value: i64, cx: &mut App) {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |settings, cx| {
@@ -1019,20 +1029,28 @@ impl VideoPanelView {
     }
 
     pub fn step_volume_key(&mut self, up: bool, cx: &mut Context<Self>) -> bool {
-        let Some(next) = video_volume_key_step(self.volume_steps, up) else {
+        if !self.has_video(cx) {
             return false;
-        };
-        self.volume_steps = next;
-        self.set_volume(video_volume_gain(next) as f32, cx);
-        true
+        }
+        let next = video_volume_key_step(self.volume_steps, up);
+        self.change_volume(next, cx)
     }
 
     pub fn step_volume_wheel(&mut self, steps: i32, cx: &mut Context<Self>) -> bool {
-        let Some(next) = video_volume_wheel_step(self.volume_steps, steps) else {
+        if steps == 0 || !self.has_video(cx) {
+            return false;
+        }
+        let next = video_volume_wheel_step(self.volume_steps, steps);
+        self.change_volume(next, cx)
+    }
+
+    fn change_volume(&mut self, steps: Option<i32>, cx: &mut Context<Self>) -> bool {
+        let Some(steps) = steps else {
             return false;
         };
-        self.volume_steps = next;
-        self.set_volume(video_volume_gain(next) as f32, cx);
+        self.volume_steps = steps;
+        self.set_volume(video_volume_gain(steps) as f32, cx);
+        set_integer(ids::VIDEO_VOLUME, i64::from(steps), cx);
         true
     }
 
@@ -2038,6 +2056,12 @@ impl VideoPanelView {
             "VIDEO_5_SECONDS_BACKWARD" => self.seek_delta_ms(-5_000, cx),
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
+            "VIDEO_VOLUME_PLUS" => {
+                self.step_volume_key(true, cx);
+            }
+            "VIDEO_VOLUME_MINUS" => {
+                self.step_volume_key(false, cx);
+            }
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
             "video.menu.openEditor" => {
                 self.leave_fullscreen_for(FullscreenLeave::OpenEditor, window, cx);
@@ -2682,18 +2706,25 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
-        let (nx, ny) = match ev.delta {
-            ScrollDelta::Lines(delta) => (
-                f64::from(delta.x) / WHEEL_LINES_PER_NOTCH,
-                f64::from(delta.y) / WHEEL_LINES_PER_NOTCH,
-            ),
-            ScrollDelta::Pixels(delta) => (f64::from(delta.x) / 40.0, f64::from(delta.y) / 40.0),
-        };
+        let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
             self.zoom_by_step(ny, cx);
             return;
         }
         let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
+    }
+
+    /// The wheel over the controls below the picture, docked or in the full screen strip.
+    fn handle_controls_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let notches = wheel_notches(ev).1.round();
+        if notches == 0.0 || !self.has_video(cx) {
+            return;
+        }
+        if self.is_zoom_mode(cx) {
+            self.zoom_by_step(notches, cx);
+        } else if self.fullscreen || !ev.modifiers.control {
+            self.step_volume_wheel(notches as i32, cx);
+        }
     }
 
     pub fn handle_key_down(
@@ -3230,6 +3261,7 @@ impl VideoPanelView {
             .gap(px(CONTROLS_SPACING))
             .w_full()
             .flex_shrink_0()
+            .on_scroll(cx.listener(Self::handle_controls_wheel))
             .children(tool_chrome.map(|chrome| chrome.bar))
             .child(seek)
             .child(transport)
@@ -3627,13 +3659,8 @@ impl VideoPanelView {
             return;
         }
         self.apply_slider_drag(x, cx);
-        if self.slider_drag.take() == Some(SliderDrag::Volume)
-            && let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
-        {
-            let steps = i64::from(self.volume_steps);
-            handle.update(cx, |settings, cx| {
-                let _ = settings.set(ids::VIDEO_VOLUME, SettingValue::Int(steps), cx);
-            });
+        if self.slider_drag.take() == Some(SliderDrag::Volume) {
+            set_integer(ids::VIDEO_VOLUME, i64::from(self.volume_steps), cx);
         }
         cx.notify();
     }
@@ -3784,7 +3811,7 @@ mod tests {
         AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         PlatformInput, TestAppContext, VisualTestContext,
     };
-    use hikari_settings::{Defaults, SettingValue, ids};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
         SettingsEntity, SettingsHandle, install_shell_globals,
@@ -4074,6 +4101,14 @@ mod tests {
                 .as_slice(),
             &[video_volume_gain(-40) as f32]
         );
+        view.update(vcx, |v, cx| {
+            v.toggle_mute(cx);
+            assert!(v.execute_video_action("VIDEO_VOLUME_PLUS", None, cx));
+            assert!(!v.is_muted());
+        });
+        settings.read_with(vcx, |s, _| {
+            assert_eq!(s.integer(ids::VIDEO_VOLUME, WindowId(0)), -38);
+        });
 
         view.update(vcx, |v, cx| {
             v.seek_to_ms(2_001, cx);

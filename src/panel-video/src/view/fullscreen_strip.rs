@@ -54,6 +54,7 @@ impl VideoPanelView {
             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                 this.set_fullscreen_pointer_over_bar(*hovered, cx);
             }))
+            .on_scroll(cx.listener(Self::handle_controls_wheel))
             .child(times)
             .child(controls);
         strip = if over_video {
@@ -402,11 +403,8 @@ impl VideoPanelView {
                 }),
             )
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
-                let notches = match ev.delta {
-                    ScrollDelta::Lines(delta) => delta.y,
-                    ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,
-                };
-                this.step_volume_wheel(notches.round() as i32, cx);
+                cx.stop_propagation();
+                this.step_volume_wheel(wheel_notches(ev).1.round() as i32, cx);
             }))
     }
 
