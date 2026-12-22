@@ -290,8 +290,9 @@ const POP_LATEST_STASH: &str = "source_control.pop_latest_stash";
 const DISCARD_ALL: &str = "source_control.discard_all";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
+const REFRESH: &str = "source_control.refresh";
 
-const COMMANDS: [(&str, Run); 9] = [
+const COMMANDS: [(&str, Run); 10] = [
     (AMEND, |it, window, cx| it.amend(window, cx)),
     (UNDO_COMMIT, |it, window, cx| {
         it.undo_last_commit(window, cx)
@@ -307,6 +308,7 @@ const COMMANDS: [(&str, Run); 9] = [
     (DISCARD_ALL, |it, window, cx| it.discard_all(window, cx)),
     (NEW_BRANCH, |it, window, cx| it.new_branch(None, window, cx)),
     (SHOW_IN_FOLDER, |it, _, cx| it.show_in_folder(cx)),
+    (REFRESH, |it, _, cx| it.refresh(cx)),
 ];
 
 /// Registers the panel's commands and the rows of its ⋯ menu.
@@ -420,6 +422,7 @@ fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
             can_change(repo) && !repo.groups.changes.is_empty(),
         ),
         MenuItem::Separator,
+        row(REFRESH, "source-control-refresh", "refresh", true),
         row(
             SHOW_IN_FOLDER,
             "source-control-show-in-folder",

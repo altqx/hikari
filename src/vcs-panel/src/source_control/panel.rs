@@ -116,6 +116,12 @@ impl SourceControlPanelView {
                 |this, _, _: &LocaleChanged, window, cx| this.sync(window, cx),
             ));
         }
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            let repo = this.source_control.read(cx).current(this.shell);
+            if repo.is_some_and(|repo| repo.is_unwatched) && window.is_window_active() {
+                this.refresh(cx);
+            }
+        }));
         let mut this = Self {
             source_control,
             shell,
@@ -567,11 +573,12 @@ impl SourceControlPanelView {
 
     fn notice_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let repo = self.source_control.read(cx).current(self.shell)?;
-        let notice = repo.side_bar()?.notice()?;
+        let Some(notice) = repo.side_bar()?.notice() else {
+            return self.cannot_watch_bar(window, cx);
+        };
         let is_busy = repo.is_busy;
         let root = repo.root.clone();
         let into = repo.head().unwrap_or_default();
-        let c = ControlColours::active(cx);
         let (icon, text, button) = match notice {
             SideBarNotice::Untrusted => (
                 "untrusted",
@@ -611,23 +618,22 @@ impl SourceControlPanelView {
                 )
             }
         };
-        let text = div()
-            .flex()
-            .flex_row_for(direction(cx))
-            .gap(px(ROW_GAP))
-            .children(icon_element(icon, ICON, c.warning, false, window, cx))
-            .child(div().flex_1().min_w_0().child(text));
-        Some(
-            column()
-                .gap(px(GAP))
-                .p(px(GAP))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(rgba(c.raised))
-                .border_1()
-                .border_color(rgba(c.line))
-                .child(text)
-                .child(buttons(cx).child(button)),
-        )
+        Some(bar(icon, text, button, window, cx))
+    }
+
+    fn cannot_watch_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let repo = self.source_control.read(cx).current(self.shell)?;
+        if !repo.is_unwatched {
+            return None;
+        }
+        let refresh = Button::new("refresh", tr(cx, "source-control-refresh"))
+            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+        let text = tr(cx, "source-control-cannot-watch");
+        Some(bar("notice-warning", text, refresh, window, cx))
+    }
+
+    fn refresh(&self, cx: &App) {
+        self.source_control.read(cx).refresh(self.shell);
     }
 
     fn commit_box(&self, cx: &mut Context<Self>) -> Div {
@@ -1003,6 +1009,25 @@ fn row_buttons(index: usize, cx: &App) -> Div {
         .bg(rgba(c.raised))
         .invisible()
         .group_hover(row_group(index), |s| s.visible())
+}
+
+fn bar(icon: &str, text: SharedString, button: Button, window: &Window, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    let text = div()
+        .flex()
+        .flex_row_for(direction(cx))
+        .gap(px(ROW_GAP))
+        .children(icon_element(icon, ICON, c.warning, false, window, cx))
+        .child(div().flex_1().min_w_0().child(text));
+    column()
+        .gap(px(GAP))
+        .p(px(GAP))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .bg(rgba(c.raised))
+        .border_1()
+        .border_color(rgba(c.line))
+        .child(text)
+        .child(buttons(cx).child(button))
 }
 
 fn buttons(cx: &App) -> Div {
