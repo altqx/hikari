@@ -569,6 +569,8 @@ pub struct FontCatalogsEntity {
     worker: FontWorker,
     session_fonts: SessionFonts,
     faces: Vec<SystemFace>,
+    system_watch: Option<FolderWatch>,
+    system_loading: Option<Task<()>>,
     external_watch: Option<FolderWatch>,
     external_loading: Option<Task<()>>,
     external_rescan: bool,
@@ -651,6 +653,8 @@ impl FontCatalogsEntity {
             worker,
             session_fonts: SessionFonts::new(),
             faces: Vec::new(),
+            system_watch: None,
+            system_loading: None,
             external_watch: None,
             external_loading: None,
             external_rescan: false,
@@ -1510,6 +1514,9 @@ impl FontCatalogsEntity {
             self.sync_document_attachments(None, cx);
             return;
         };
+        if self.system_loading.is_none() {
+            self.watch_system_fonts(false, cx);
+        }
         let parts = session_entity.read(cx).parts().clone();
         self.sync_document_attachments(Some(&parts), cx);
         self.active_doc_sub = Some(cx.observe(&session_entity, |this, session_entity, cx| {
@@ -1610,6 +1617,33 @@ impl FontCatalogsEntity {
         }
         self.publish_media_font_environment(cx);
         self.refresh_fonts_inner(true, cx);
+    }
+
+    /// Watches the folders of the installed fonts, listed again first when they have `changed`.
+    fn watch_system_fonts(&mut self, changed: bool, cx: &mut Context<Self>) {
+        let service = Arc::clone(&self.service);
+        self.system_loading = Some(cx.spawn(async move |this, cx| {
+            let folders = cx
+                .background_executor()
+                .spawn(async move {
+                    if changed {
+                        service.refresh();
+                    }
+                    let folders = service.font_directories().into_iter().map(PathBuf::from);
+                    folders.filter(|folder| folder.is_dir()).collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !FolderWatch::covers(&this.system_watch, &folders) {
+                    this.system_watch = FolderWatch::new(folders, cx, |this, cx| {
+                        this.watch_system_fonts(true, cx);
+                    });
+                }
+                if changed {
+                    this.refresh_fonts_inner(false, cx);
+                }
+            });
+        }));
     }
 
     fn watch_external_directory(&mut self, folder: &str, cx: &mut Context<Self>) {

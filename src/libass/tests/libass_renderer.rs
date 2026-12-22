@@ -1,12 +1,13 @@
 #![cfg(feature = "vcpkg")]
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_fonts::reload_subtitle_fonts;
 use hikari_libass::renderer::{LibassRenderer, library_version};
 use hikari_libass::sys;
 use hikari_subtitle::{SectionKind, encode_ass_attachment};
 use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderError, RenderSnapshot,
-    blend_ass_bitmap_plain, overlay_bounds, reload_subtitle_fonts,
+    blend_ass_bitmap_plain, overlay_bounds,
 };
 use hikari_video::selection::SubtitleRendererSelection;
 use hikari_video::subtitle_render::{

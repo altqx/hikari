@@ -98,7 +98,6 @@ unsafe extern "C" {
     fn FcFontSetDestroy(s: *mut FcFontSet);
     fn FcCharSetHasChar(fcs: *const FcCharSet, ucs4: FcChar32) -> FcBool;
     fn FcWeightToOpenTypeDouble(fc_weight: c_double) -> c_double;
-    fn FcConfigGetCurrent() -> *mut FcConfig;
     fn FcConfigGetFontDirs(config: *mut FcConfig) -> *mut FcStrList;
     fn FcStrListNext(list: *mut FcStrList) -> *mut FcChar8;
     fn FcStrListDone(list: *mut FcStrList);
@@ -318,8 +317,8 @@ pub fn font_directories() -> Vec<String> {
     if unsafe { FcInit() } == 0 {
         return out;
     }
-    // SAFETY: FcConfigGetCurrent returns the active config (or null); FcConfigGetFontDirs handles it.
-    let list = unsafe { FcConfigGetFontDirs(FcConfigGetCurrent()) };
+    // SAFETY: a null config stands for the current one, which fontconfig then keeps alive itself.
+    let list = unsafe { FcConfigGetFontDirs(std::ptr::null_mut()) };
     if list.is_null() {
         return out;
     }

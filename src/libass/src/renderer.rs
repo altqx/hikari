@@ -2,10 +2,11 @@ use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands, overlay_poo
 use crate::sys::{
     self, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer, ASS_Track,
 };
+use hikari_fonts::subtitle_fonts_generation;
 use hikari_seams::{ServiceError, SubtitleRenderer, SubtitleRendererFactory};
 use hikari_video::overlay::{
     FontLease, OverlayBuffers, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderCost,
-    RenderError, RenderSnapshot, subtitle_fonts_reloads,
+    RenderError, RenderSnapshot,
 };
 use hikari_video::subtitle_render::{
     FontDiagnostic, SubtitleAtlas, SubtitleAtlasQuad, SubtitleAtlasStatus, SubtitleDirtyRect,
@@ -307,7 +308,7 @@ impl FontKey {
             leases,
             default_family: snapshot.default_family.clone(),
             system_fonts: snapshot.system_fonts,
-            reloads: subtitle_fonts_reloads(),
+            reloads: subtitle_fonts_generation(),
             fonts_dir: fonts_dir.cloned(),
         }
     }
