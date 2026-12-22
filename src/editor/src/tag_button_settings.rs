@@ -110,11 +110,12 @@ impl TagButtonSettingsView {
             return;
         }
         let current = self.list.read(cx).current_index();
-        match event.keystroke.key.as_str() {
-            "up" => self.select(current.map_or(0, |at| at.saturating_sub(1)), cx),
-            "down" => self.select(current.map_or(0, |at| (at + 1).min(count - 1)), cx),
+        let next = match (event.keystroke.key.as_str(), current) {
+            ("up", Some(at)) => at.saturating_sub(1),
+            ("down", at) => at.map_or(0, |at| (at + 1).min(count - 1)),
             _ => return,
-        }
+        };
+        self.select(next, cx);
         cx.stop_propagation();
     }
 
