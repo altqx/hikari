@@ -333,11 +333,8 @@ fn with_held_shift(ks: &Keystroke, shift_held: bool) -> Cow<'_, Keystroke> {
 
 /// The key press now being handled, as stored shortcuts name it. Use it before [`capture_hotkey`]
 /// and [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
-pub fn pressed_keystroke<'a>(ks: &'a Keystroke, cx: &App) -> Cow<'a, Keystroke> {
-    let shift_held = cx
-        .try_global::<KeymapHandle>()
-        .is_some_and(|keymap| keymap.0.read(cx).keymap.shift_held);
-    with_held_shift(ks, shift_held)
+pub fn pressed_keystroke<'a>(ks: &'a Keystroke, window: &Window) -> Cow<'a, Keystroke> {
+    with_held_shift(ks, window.modifiers().shift)
 }
 
 /// The character a number pad key types, from its GPUI name (`"numpad5"`, `"numpad+"`).
