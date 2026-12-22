@@ -273,6 +273,56 @@ fn ai_key_names_change_without_touching_the_rest_of_project_toml() {
 }
 
 #[test]
+fn a_full_rewrite_keeps_every_unknown_key() {
+    let root = TempProject::new("full_rewrite");
+    let before = "version = 1\n\
+        ai.keys.openai.env = \"TEAM_OPENAI\"\n\
+        \"odd key\" = 1979-05-27T07:32:00Z\n\
+        mixed = [ 1.5, { a = 1 }, [] ]\n\
+        \n\
+        [empty]\n\
+        \n\
+        [[steps]]\n\
+        name = \"one\"\n\
+        \n\
+        [steps.nested]\n\
+        deep = [ { b = \"q\\\"\" } ]\n\
+        \n\
+        [[steps]]\n\
+        \n\
+        [[outer.inner]]\n\
+        x = 0x1\n";
+    let file = root.write(".hikari/project.toml", before);
+    let value: toml::Value =
+        toml::Table::from_iter([(String::from("env"), "TEAM_GEMINI".into())]).into();
+    let mut expected: toml::Table = before.parse().unwrap();
+    let keys = expected["ai"]["keys"].as_table_mut().unwrap();
+    keys.insert(String::from("gemini"), value.clone());
+
+    let path = ["ai", "keys", "gemini"].map(String::from);
+    assert!(patch_toml_path(before, &path, Some(&value)).is_none());
+    let name = KeyName {
+        env: String::from("TEAM_GEMINI"),
+        entry: String::new(),
+    };
+    assert!(ProjectFile::open(root.path()).set_ai_key_name("gemini", &name));
+    assert_eq!(read_all(&file).parse::<toml::Table>().unwrap(), expected);
+}
+
+#[test]
+fn a_value_where_a_table_belongs_is_never_overwritten() {
+    let root = TempProject::new("value_in_the_way");
+    let before = "version = 1\nai = \"from another tool\"\n";
+    let file = root.write(".hikari/project.toml", before);
+    let name = KeyName {
+        env: String::from("TEAM_GEMINI"),
+        entry: String::new(),
+    };
+    assert!(!ProjectFile::open(root.path()).set_ai_key_name("gemini", &name));
+    assert_eq!(read_all(&file), before);
+}
+
+#[test]
 fn plugin_settings_are_written_to_the_shared_file() {
     let root = TempProject::new("plugin_shared");
     let local = "version = 1\n[plugins.\"com.example.kf\"]\nsize = 30\n";

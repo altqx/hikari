@@ -245,10 +245,6 @@ pub fn toml_from_setting(value: &SettingValue) -> toml::Value {
     }
 }
 
-pub fn put_toml(table: &mut toml::Table, key: &str, value: &SettingValue) {
-    table.insert(key.to_owned(), toml_from_setting(value));
-}
-
 pub fn toml_parent<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Table> {
     let parts = id_segments(id);
     let mut table = root;
@@ -258,35 +254,27 @@ pub fn toml_parent<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Tabl
     Some(table)
 }
 
-pub fn toml_parent_mut<'a>(root: &'a mut toml::Table, id: &str) -> &'a mut toml::Table {
-    let parts = id_segments(id);
-    table_at_mut(root, &parts[..parts.len().saturating_sub(1)])
-}
-
-fn table_at_mut<'a>(root: &'a mut toml::Table, parts: &[&str]) -> &'a mut toml::Table {
+fn table_at_mut<'a>(root: &'a mut toml::Table, parts: &[&str]) -> Option<&'a mut toml::Table> {
     let mut table = root;
     for part in parts {
-        let needs_table = !matches!(table.get(*part), Some(toml::Value::Table(_)));
-        if needs_table {
-            table.insert((*part).to_owned(), toml::Value::Table(toml::Table::new()));
-        }
         table = table
-            .get_mut(*part)
-            .and_then(toml::Value::as_table_mut)
-            .expect("inserted table");
+            .entry(*part)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()?;
     }
-    table
+    Some(table)
+}
+
+fn set_toml_at(root: &mut toml::Table, parts: &[&str], value: &toml::Value) -> Option<()> {
+    let (leaf, parents) = parts.split_last()?;
+    table_at_mut(root, parents)?.insert((*leaf).to_owned(), value.clone());
+    Some(())
 }
 
 pub fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
     let parts = id_segments(id);
     let parent = toml_parent(root, id)?;
     parent.get(*parts.last()?)
-}
-
-pub fn erase_toml(root: &mut toml::Table, id: &str) {
-    let parts = id_segments(id);
-    erase_toml_parts(root, &parts);
 }
 
 fn erase_toml_parts(table: &mut toml::Table, parts: &[&str]) -> bool {
@@ -573,7 +561,7 @@ fn patch_line(text: &str, path: &[String], value: Option<&toml::Value>) -> Optio
     (node_at(&parsed, path).map(format_toml_value) == formatted).then_some(out)
 }
 
-fn path_of(id: &str) -> Vec<String> {
+pub(crate) fn path_of(id: &str) -> Vec<String> {
     id_segments(id).into_iter().map(str::to_owned).collect()
 }
 
@@ -595,6 +583,29 @@ pub fn patch_toml_path(text: &str, path: &[String], value: Option<&toml::Value>)
         .or_else(|| patch_section(text, path, value))
 }
 
+/// Returns the file `text` with `path` set to `value`, or removed when `None`. Changes it in place
+/// when the layout allows, else writes it again without its comments. Returns `None` when the file
+/// can't be read, or when another value stands where `path` needs a table.
+pub fn edit_toml_file(
+    text: &str,
+    version: i64,
+    path: &[String],
+    value: Option<&toml::Value>,
+) -> Option<String> {
+    if let Some(patched) = patch_toml_path(text, path, value) {
+        return Some(patched);
+    }
+    let mut table = parse_toml_file(text, version).ok()?;
+    let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+    match value {
+        Some(value) => set_toml_at(&mut table, &parts, value)?,
+        None => {
+            erase_toml_parts(&mut table, &parts);
+        }
+    }
+    Some(format_toml_file(&table, version))
+}
+
 fn patch_inside_inline_table(
     text: &str,
     path: &[String],
@@ -612,10 +623,7 @@ fn patch_inside_inline_table(
         .map(String::as_str)
         .collect();
     match value {
-        Some(value) => {
-            let (leaf, parents) = inner.split_last()?;
-            table_at_mut(&mut inline, parents).insert((*leaf).to_owned(), value.clone());
-        }
+        Some(value) => set_toml_at(&mut inline, &inner, value)?,
         None => {
             erase_toml_parts(&mut inline, &inner);
         }

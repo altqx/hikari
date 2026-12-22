@@ -1,8 +1,5 @@
-use crate::toml_file::{
-    format_key_segment, format_toml_file, parse_toml_file, patch_toml_setting, put_toml,
-    toml_parent_mut,
-};
-use hikari_settings::{ParseFailure, SettingValue, read_owned_file, write_file_atomically};
+use crate::toml_file::{edit_toml_file, format_key_segment, parse_toml_file};
+use hikari_settings::{ParseFailure, read_owned_file, write_file_atomically};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -91,19 +88,12 @@ impl ProjectCredentials {
         let Some(bytes) = read_owned_file(&path) else {
             return false;
         };
-        let id = format!("keys.{entry}");
-        let value = SettingValue::Text(key.to_owned());
-        let patched = match patch_toml_setting(&bytes, &id, Some(&value)) {
-            Some(p) => p,
-            None => {
-                let Ok(mut table) = parse_toml_file(&bytes, Self::VERSION) else {
-                    return false;
-                };
-                put_toml(toml_parent_mut(&mut table, &id), entry, &value);
-                format_toml_file(&table, Self::VERSION)
-            }
+        let id = ["keys", entry].map(str::to_owned);
+        let value = toml::Value::String(key.to_owned());
+        let Some(edited) = edit_toml_file(&bytes, Self::VERSION, &id, Some(&value)) else {
+            return false;
         };
-        write_private_atomically(&path, patched.as_bytes()).is_ok()
+        write_private_atomically(&path, edited.as_bytes()).is_ok()
     }
 
     fn ignore_in_git(&self) -> bool {

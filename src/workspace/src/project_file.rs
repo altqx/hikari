@@ -1,7 +1,7 @@
 use crate::project_keys::{KeyName, ProjectKeyNames};
 use crate::toml_file::{
-    erase_toml, format_toml_file, from_toml, id_segments, parse_toml_file, patch_toml_node,
-    patch_toml_path, patch_toml_setting, put_toml, toml_node, toml_parent_mut, toml_value_to_json,
+    edit_toml_file, format_toml_file, from_toml, parse_toml_file, patch_toml_setting, path_of,
+    toml_from_setting, toml_node, toml_value_to_json,
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
@@ -9,7 +9,6 @@ use hikari_settings::{
     write_file_atomically,
 };
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const CREDENTIAL_WORDS: &[&str] = &[
@@ -209,63 +208,8 @@ impl ProjectFile {
         setting: &str,
         value: Option<&toml::Value>,
     ) -> bool {
-        if !self.writable {
-            return false;
-        }
-        let file = self.path(ProjectFileKind::Shared);
-        let bytes = read_owned_file(&file);
-        if bytes.is_none() && value.is_none() {
-            return true;
-        }
-        let text = with_current_export_format(
-            bytes.unwrap_or_else(|| format_toml_file(&toml::Table::new(), Self::VERSION)),
-        );
-        let path = vec![
-            String::from("plugins"),
-            plugin.to_owned(),
-            setting.to_owned(),
-        ];
-        let patched = match patch_toml_path(&text, &path, value) {
-            Some(p) => p,
-            None => {
-                let Ok(mut table) = parse_toml_file(&text, Self::VERSION) else {
-                    return false;
-                };
-                if !matches!(table.get("plugins"), Some(toml::Value::Table(_))) {
-                    table.insert(
-                        String::from("plugins"),
-                        toml::Value::Table(toml::Table::new()),
-                    );
-                }
-                let plugins = table
-                    .get_mut("plugins")
-                    .and_then(toml::Value::as_table_mut)
-                    .expect("plugins table");
-                if !matches!(plugins.get(plugin), Some(toml::Value::Table(_))) {
-                    plugins.insert(plugin.to_owned(), toml::Value::Table(toml::Table::new()));
-                }
-                let own = plugins
-                    .get_mut(plugin)
-                    .and_then(toml::Value::as_table_mut)
-                    .expect("plugin table");
-                if let Some(val) = value {
-                    own.insert(setting.to_owned(), val.clone());
-                } else {
-                    own.remove(setting);
-                }
-                format_toml_file(&table, Self::VERSION)
-            }
-        };
-        if fs::create_dir_all(self.root.join(".hikari")).is_err() {
-            return false;
-        }
-        if write_file_atomically(&file, patched.as_bytes(), None).is_err() {
-            return false;
-        }
-        if let Ok(parsed) = parse_toml_file(&patched, Self::VERSION) {
-            self.tables[ProjectFileKind::Shared.index()] = parsed;
-        }
-        true
+        let path = ["plugins", plugin, setting].map(str::to_owned);
+        self.store_path(&path, value)
     }
 
     /// `[export]` as a JSON object, `project.local.toml`'s keys over `project.toml`'s; empty
@@ -431,6 +375,10 @@ impl ProjectFile {
     }
 
     fn store_node(&mut self, id: &str, value: Option<&toml::Value>) -> bool {
+        self.store_path(&path_of(id), value)
+    }
+
+    fn store_path(&mut self, path: &[String], value: Option<&toml::Value>) -> bool {
         if !self.writable {
             return false;
         }
@@ -442,29 +390,13 @@ impl ProjectFile {
         let text = with_current_export_format(
             bytes.unwrap_or_else(|| format_toml_file(&toml::Table::new(), Self::VERSION)),
         );
-        let patched = match patch_toml_node(&text, id, value) {
-            Some(p) => p,
-            None => {
-                let Ok(mut table) = parse_toml_file(&text, Self::VERSION) else {
-                    return false;
-                };
-                if let Some(val) = value {
-                    if let Some(leaf) = id_segments(id).last() {
-                        toml_parent_mut(&mut table, id).insert((*leaf).to_owned(), val.clone());
-                    }
-                } else {
-                    erase_toml(&mut table, id);
-                }
-                format_toml_file(&table, Self::VERSION)
-            }
+        let Some(edited) = edit_toml_file(&text, Self::VERSION, path, value) else {
+            return false;
         };
-        if fs::create_dir_all(self.root.join(".hikari")).is_err() {
+        if write_file_atomically(&file, edited.as_bytes(), None).is_err() {
             return false;
         }
-        if write_file_atomically(&file, patched.as_bytes(), None).is_err() {
-            return false;
-        }
-        if let Ok(parsed) = parse_toml_file(&patched, Self::VERSION) {
+        if let Ok(parsed) = parse_toml_file(&edited, Self::VERSION) {
             self.tables[ProjectFileKind::Shared.index()] = parsed;
         }
         true
@@ -481,41 +413,8 @@ impl ProjectFile {
         {
             return;
         }
-        let file = self.path(ProjectFileKind::Shared);
-        let bytes = read_owned_file(&file);
-        if bytes.is_none() && value.is_none() {
-            self.write_failed = false;
-            return;
-        }
-        let text = with_current_export_format(
-            bytes.unwrap_or_else(|| format_toml_file(&toml::Table::new(), Self::VERSION)),
-        );
-        let patched = match patch_toml_setting(&text, setting.id, value.as_ref()) {
-            Some(p) => p,
-            None => {
-                let Ok(mut table) = parse_toml_file(&text, Self::VERSION) else {
-                    return;
-                };
-                if let Some(val) = &value {
-                    if let Some(leaf) = id_segments(setting.id).last() {
-                        put_toml(toml_parent_mut(&mut table, setting.id), leaf, val);
-                    }
-                } else {
-                    erase_toml(&mut table, setting.id);
-                }
-                format_toml_file(&table, Self::VERSION)
-            }
-        };
-        if fs::create_dir_all(self.root.join(".hikari")).is_err() {
-            return;
-        }
-        if write_file_atomically(&file, patched.as_bytes(), None).is_err() {
-            return;
-        }
-        if let Ok(parsed) = parse_toml_file(&patched, Self::VERSION) {
-            self.tables[ProjectFileKind::Shared.index()] = parsed;
-        }
-        self.write_failed = false;
+        let value = value.as_ref().map(toml_from_setting);
+        self.write_failed = !self.store_node(setting.id, value.as_ref());
     }
 }
 
