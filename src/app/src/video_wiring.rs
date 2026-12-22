@@ -48,6 +48,7 @@ impl Global for LiveVideoHandle {}
 /// Owns shell subscriptions syncing active subtitle document edits into [`LiveVideoFrameSource`].
 pub struct VideoSubtitleSyncGuard {
     dedupe: Arc<Mutex<SyncDedupe>>,
+    shown_edits: Option<Subscription>,
     #[allow(dead_code)]
     subscriptions: Vec<Subscription>,
 }
@@ -270,17 +271,18 @@ pub fn install_video_wiring(
 
     let dedupe = Arc::new(Mutex::new(SyncDedupe::default()));
     let mut subscriptions = Vec::new();
+    let mut shown_edits = None;
 
     if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         let dedupe_ws = Arc::clone(&dedupe);
         let source_ws = Arc::clone(&source);
         let shown = ws_entity.read(cx).active_session_entity();
-        let edits = RefCell::new(follow_edits(shown, &dedupe, &source, cx));
+        shown_edits = follow_edits(shown, &dedupe, &source, cx);
         subscriptions.push(cx.subscribe(
             &ws_entity,
             move |_ws, event: &ActiveDocumentChanged, cx| {
-                *edits.borrow_mut() =
-                    follow_edits(event.session.clone(), &dedupe_ws, &source_ws, cx);
+                let edits = follow_edits(event.session.clone(), &dedupe_ws, &source_ws, cx);
+                cx.global_mut::<VideoSubtitleSyncGuard>().shown_edits = edits;
                 sync_active_subtitles(&dedupe_ws, &source_ws, false, cx);
             },
         ));
@@ -317,6 +319,7 @@ pub fn install_video_wiring(
     sync_active_subtitles(&dedupe, &source, false, cx);
     cx.set_global(VideoSubtitleSyncGuard {
         dedupe,
+        shown_edits,
         subscriptions,
     });
 }
