@@ -9,6 +9,7 @@ use hikari_automation_ui::PANEL_TEMPLATE_EDITOR;
 use hikari_document::DocumentId;
 use hikari_fonts_ui::{CollectorStage, FontCollectorHandle};
 use hikari_node_panel::NodeEffectsHandle;
+use hikari_panel_video::active_video_panel;
 use hikari_presence::{
     Activity, DiscordPresence, LocalSocketTransport, PresenceConfig, PresenceOptions,
     PresenceTexts, ProjectChoice, TabState, WorkspaceState,
@@ -19,6 +20,8 @@ use hikari_shell::{
 };
 use hikari_tools::qc_notes::document_qc_notes;
 use hikari_tools_ui::{PROBLEMS_PANEL_NAME, STYLE_MANAGER_PANEL_NAME};
+
+use crate::panels::{PRESET_TYPESETTING, base_preset};
 
 const REFRESH: Duration = Duration::from_secs(1);
 const REVIEWING_AFTER_NOTE_MS: i64 = 5 * 60 * 1000;
@@ -167,9 +170,21 @@ fn workspace_state(shell: Option<AnyWindowHandle>, cx: &mut App) -> WorkspaceSta
         .map_or(WindowId(0), |(shell, projects)| {
             projects.0.read(cx).settings_window(shell.window_id())
         });
+    let video = active_video_panel(cx);
+    let video = video.as_ref().map(|video| video.read(cx));
+    let typesetting = video.is_some_and(|video| video.is_typesetting_fullscreen());
+    let watching = !typesetting && video.is_some_and(|video| video.is_fullscreen());
+    let mut going = activities(shell, cx);
+    if watching {
+        going.insert(Activity::Watching);
+    }
     WorkspaceState {
-        mode: "Editing".to_owned(),
-        going: activities(shell, cx),
+        mode: if typesetting {
+            PRESET_TYPESETTING.to_owned()
+        } else {
+            base_preset(cx)
+        },
+        going,
         tab: tab(window, cx),
         project: cx
             .try_global::<SettingsHandle>()
