@@ -13,16 +13,15 @@ use hikari_plugins_ui::{
 };
 use hikari_seams::SandboxLauncher as _;
 use hikari_shell::{
-    DialogSpec, I18nHandle, PanelRegistrationStore, WorkspaceHandle, shell_window_of,
+    DialogSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle, request_panel,
+    shell_window_of,
 };
 use hikari_webview_panel::register_webview_panel;
 
 use crate::ShellWindow;
 
-/// Shows `panel_name` in the active main window's dock, building its view on first use.
-pub(crate) fn show_panel(panel_name: &str, cx: &mut App) {
-    let name = panel_name.to_owned();
-    cx.defer(move |cx| show_panel_now(&name, cx));
+fn show_panel(panel_name: &str, cx: &mut App) {
+    request_panel(panel_name, PanelAction::Show, cx);
 }
 
 fn active_shell(cx: &App) -> Option<WindowHandle<ShellWindow>> {
@@ -39,31 +38,6 @@ fn active_shell(cx: &App) -> Option<WindowHandle<ShellWindow>> {
         .find(|shell| shell_window_of(shell.window_id(), cx) == active)
         .or(shells.first())
         .copied()
-}
-
-fn show_panel_now(panel_name: &str, cx: &mut App) {
-    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let Some(shell) = active_shell(cx) else {
-        return;
-    };
-    let _ = shell.update(cx, |shell, window, cx| {
-        let dock = shell.dock.clone();
-        if dock.read(cx).catalog().get(panel_name).is_none() {
-            let factory = cx
-                .try_global::<PanelRegistrationStore>()
-                .and_then(|store| store.get(panel_name).cloned());
-            let Some(factory) = factory else {
-                return;
-            };
-            let entry = factory.build_entry(&i18n, window, cx);
-            dock.read(cx).catalog().insert(entry);
-        }
-        dock.update(cx, |dock, cx| {
-            let _ = dock.show_panel(panel_name, window, cx);
-        });
-    });
 }
 
 fn ask(spec: DialogSpec, cx: &mut App) {
