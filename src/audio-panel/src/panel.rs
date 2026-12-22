@@ -60,7 +60,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
-    use gpui::AppContext;
+    use gpui::{AppContext, Context};
     use hikari_ass::load_ass;
     use hikari_audio_core::{
         AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, KaraokeMousePort,
@@ -903,16 +903,22 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
 
                     assert!(panel.dispatch_audio_action("AUDIO_LEAD_IN", cx));
                     assert!(panel.dispatch_audio_action("AUDIO_LEAD_OUT", cx));
-                    assert!(panel.play_mode(PlayMode::Selection, cx));
+                    let mut played = |mode, cx: &mut Context<AudioPanelView>| {
+                        assert!(panel.play_mode(mode, cx));
+                        panel.last_play_range().map(|r| (r.start, r.count))
+                    };
+                    assert_eq!(played(PlayMode::Line, cx), Some((650 * 48, 2800 * 48)));
                     assert_eq!(
-                        panel.last_play_range().map(|r| (r.start, r.count)),
-                        Some((650 * 48, 2800 * 48))
+                        played(PlayMode::Selection, cx),
+                        Some((1000 * 48, 1500 * 48))
                     );
 
                     panel.stop_playback(cx);
                     assert!(panel.step_active_line(1, cx));
+                    assert_eq!(panel.karaoke().current(), 2);
+                    assert!(panel.step_active_line(1, cx));
                     assert!(!panel.shared().clock.lock().unwrap().is_playing());
-                    assert!(panel.play_mode(PlayMode::Selection, cx));
+                    assert!(panel.play_mode(PlayMode::Line, cx));
                     assert_eq!(panel.last_play_range().map(|r| r.count), Some(2400 * 48));
 
                     assert!(panel.is_linked());
