@@ -1,4 +1,4 @@
-use gpui::{App, Styled};
+use gpui::{App, Pixels, Styled};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -84,6 +84,14 @@ pub trait LocaleDirectionExt: Styled + Sized {
         match dir {
             LayoutDirection::Ltr => self.justify_end(),
             LayoutDirection::Rtl => self.justify_start(),
+        }
+    }
+
+    /// Places an absolute element `inset` from the side a line ends.
+    fn end_for(self, dir: LayoutDirection, inset: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.right(inset),
+            LayoutDirection::Rtl => self.left(inset),
         }
     }
 }

@@ -61,6 +61,12 @@ pub struct CheckBox {
 pub type RadioButton = CheckBox;
 
 impl CheckBox {
+    /// The width a box labelled `label` takes on one line, for grids that share spare width by it.
+    pub fn natural_width(label: &SharedString, window: &Window) -> f32 {
+        let label = text_width(label, FontWeight::NORMAL, window).ceil();
+        6.0 + INDICATOR + LABEL_SPACING + label + 6.0
+    }
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -487,25 +493,8 @@ impl RenderOnce for SegmentedButtons {
 /// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
 /// icon and its 6 px spacing.
 fn segment_width(segment: &Segment, window: &Window) -> f32 {
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let width = |weight: FontWeight| {
-        let mut font = style.font();
-        font.weight = weight;
-        let run = TextRun {
-            len: segment.text.len(),
-            font,
-            ..Default::default()
-        };
-        f32::from(
-            window
-                .text_system()
-                .shape_line(segment.text.clone(), size, &[run], None)
-                .width,
-        )
-    };
-    let label = width(FontWeight::NORMAL)
-        .max(width(FontWeight::SEMIBOLD))
+    let label = text_width(&segment.text, FontWeight::NORMAL, window)
+        .max(text_width(&segment.text, FontWeight::SEMIBOLD, window))
         .ceil();
     let icon = if segment.icon.is_some() {
         16.0 + 6.0
@@ -513,6 +502,22 @@ fn segment_width(segment: &Segment, window: &Window) -> f32 {
         0.0
     };
     label + 20.0 + icon
+}
+
+fn text_width(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let mut font = style.font();
+    font.weight = weight;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.clone(), size, &[run], None);
+    f32::from(line.width)
 }
 
 /// One tab of a [`TabBar`].

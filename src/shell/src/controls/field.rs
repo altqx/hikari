@@ -20,8 +20,8 @@ use crate::text_menu::TextMenu;
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
-    offset_shadow, over, paint_chevron, rgba,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, button_outline, focus_outline,
+    highlighted_outline, label_height, offset_shadow, over, paint_chevron, rgba,
 };
 use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
@@ -783,6 +783,10 @@ impl RenderOnce for ComboBox {
         .a11y_combobox(self.label.clone(), current_text.clone(), open)
         .min_w(px(self.min_width))
         .bg(rgba(c.raised))
+        .when(
+            focus.as_ref().is_some_and(|f| f.is_focused(window)),
+            |face| face.child(combo_glow(&c)),
+        )
         .text_color(rgba(ink))
         .child(
             div()
@@ -907,6 +911,16 @@ impl RenderOnce for ComboBox {
     }
 }
 
+/// The faint line Fusion draws just inside the border of a focused combo.
+fn combo_glow(colours: &ControlColours) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(1.7))
+        .border_1()
+        .border_color(rgba(highlighted_outline(colours.accent).with_alpha(40)))
+}
+
 /// qt-final's editable `ComboBox`: a field-coloured [`TextField`]-like box with the same
 /// chevron, whose list replaces the text with the picked row. Typing closes the list.
 #[derive(IntoElement)]
@@ -915,6 +929,7 @@ pub struct EditableComboBox {
     state: Entity<InputState>,
     items: Vec<SharedString>,
     label: Option<SharedString>,
+    description: Option<SharedString>,
     disabled: bool,
     font: Option<(SharedString, f32)>,
     height: Option<f32>,
@@ -937,6 +952,7 @@ impl EditableComboBox {
             state: state.clone(),
             items,
             label: None,
+            description: None,
             disabled: false,
             font: None,
             height: None,
@@ -946,6 +962,12 @@ impl EditableComboBox {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Qt's `Accessible.description`, such as what is wrong with the typed text.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -992,11 +1014,11 @@ impl RenderOnce for EditableComboBox {
             .position(|item| item.trim() == text.trim());
         let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = enabled && (open || focus.is_focused(window)) && !menu.is_open(cx);
+        let typing = enabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: !enabled,
-            editing,
-            keyboard_focus: editing && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            editing: open || typing,
+            keyboard_focus: typing && tab_focused(&focus, window, cx),
             error: false,
             hover_fill: None,
         };
@@ -1015,6 +1037,9 @@ impl RenderOnce for EditableComboBox {
         }
         if let Some(label) = self.label.clone() {
             input = input.aria_label(label);
+        }
+        if let Some(description) = self.description {
+            input = input.aria_description(description);
         }
         let chevron = rgba(if enabled { c.muted } else { c.disabled });
         let recorder = popup.clone();
@@ -1038,13 +1063,7 @@ impl RenderOnce for EditableComboBox {
             .absolute()
             .top_0()
             .bottom_0();
-        let mut opener = if dir.is_rtl() {
-            opener.left_0()
-        } else {
-            opener.right_0()
-        }
-        .w(px(26.0))
-        .child(
+        let mut opener = opener.end_for(dir, px(-1.0)).w(px(27.0)).child(
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -1084,6 +1103,25 @@ impl RenderOnce for EditableComboBox {
             .a11y_combobox(self.label.unwrap_or_default(), text.clone(), open)
             .role(accesskit::Role::EditableComboBox)
             .child(face_bounds)
+            .child(
+                div()
+                    .absolute()
+                    .end_for(dir.flipped(), px(8.0))
+                    .end_for(dir, px(27.0))
+                    .top_0()
+                    .h(px(1.0))
+                    .bg(rgba(Colour::from_rgba(0, 0, 0, 18))),
+            )
+            .when(typing, |face| face.child(combo_glow(&c)))
+            .child(
+                div()
+                    .absolute()
+                    .end_for(dir, px(25.0))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(1.0))
+                    .bg(rgba(button_outline(&c, typing, enabled))),
+            )
             .child(input)
             .child(opener);
         if enabled {
@@ -1666,7 +1704,7 @@ impl Render for SpinBox {
             error: false,
             hover_fill: None,
         };
-        let input = Input::new(&self.input)
+        let mut input = Input::new(&self.input)
             .appearance(false)
             .disabled(self.disabled)
             .dims_disabled(false)
@@ -1677,6 +1715,9 @@ impl Render for SpinBox {
             .text_size(px(BODY_TEXT))
             .text_center()
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        if let Some(label) = self.aria_label.clone() {
+            input = input.aria_label(label);
+        }
         let shown = |value| shown_number(value, self.decimals);
         let mut frame = padded_for(field_frame(look, &c), program_direction(cx), 8.0, 20.0)
             .id("hikari-spin-box")

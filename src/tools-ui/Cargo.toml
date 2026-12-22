@@ -16,12 +16,15 @@ gpui.workspace = true
 gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-ass.workspace = true
+hikari-audio-core.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-export = { path = "../export" }
+hikari-grid-core.workspace = true
 hikari-i18n.workspace = true
 hikari-line-measures.workspace = true
+hikari-matroska = { path = "../matroska" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
