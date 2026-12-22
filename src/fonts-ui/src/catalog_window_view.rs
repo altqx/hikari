@@ -471,6 +471,7 @@ impl FontCatalogWindowView {
             directories: false,
             multiple: false,
             prompt: None,
+            ..Default::default()
         });
         let state = self.state.clone();
         cx.spawn(async move |_, cx| {
