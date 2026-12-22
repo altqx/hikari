@@ -3231,12 +3231,7 @@ impl GridPanelView {
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
-            if let Some(session) = this.active_session.clone() {
-                let sel = this.grid.read(cx).model.selection().clone();
-                session.update(cx, |s, cx| {
-                    s.set_selection(sel, cx);
-                });
-            }
+            this.publish_selection(cx);
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridFilterChanged, cx| {
@@ -3244,13 +3239,8 @@ impl GridPanelView {
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
-            if let Some(session) = this.active_session.clone() {
-                let sel = this.grid.read(cx).model.selection().clone();
-                session.update(cx, |s, cx| {
-                    s.set_selection(sel, cx);
-                });
-            }
-            if event.double_click
+            if this.publish_selection(cx)
+                && event.double_click
                 && let Some(focus) = cx.try_global::<EditorFocusHandle>().map(|h| h.0.clone())
             {
                 let field = if event.in_end_column {
@@ -3651,6 +3641,20 @@ impl GridPanelView {
             }
             _ => {}
         }
+    }
+
+    fn publish_selection(&self, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.active_session.clone() else {
+            return false;
+        };
+        let wanted = self.grid.read(cx).model.selection().clone();
+        let moved = session.update(cx, |session, cx| session.set_selection(wanted, cx));
+        if !moved {
+            let kept = session.read(cx).selection().clone();
+            self.grid
+                .update(cx, |grid, cx| grid.set_selection(kept, None, cx));
+        }
+        moved
     }
 
     fn leave_filter(&mut self, to_first_line: bool, window: &mut Window, cx: &mut Context<Self>) {

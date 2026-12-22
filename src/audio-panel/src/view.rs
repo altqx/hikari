@@ -1231,13 +1231,7 @@ impl AudioPanelView {
         let target = legacy_key_from_position(&spans, active, delta);
         let selected = self.write_session(cx, |session| {
             let id = session.document().lines().nth(target.max(0) as usize)?.id;
-            session.set_selection(Selection {
-                active: Some(id),
-                anchor: Some(id),
-                extent: Some(id),
-                selected: BTreeSet::from([id]),
-            });
-            Some(())
+            session.move_selection(Selection::single(id)).then_some(())
         });
         if selected.flatten().is_none() {
             return false;

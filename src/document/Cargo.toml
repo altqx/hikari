@@ -14,6 +14,7 @@ layer = "L0"
 hikari-ass.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
+hikari-file-port = { path = "../file-port" }
 
 [dev-dependencies]
 hikari-perf = { path = "../perf" }

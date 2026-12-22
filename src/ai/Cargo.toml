@@ -32,6 +32,9 @@ sha2.workspace = true
 url.workspace = true
 wait-timeout.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["net"] }
+
 [dev-dependencies]
 hikari-ass.workspace = true
 hikari-perf.workspace = true
