@@ -126,6 +126,32 @@ fn plugins(cx: &App) -> Vec<(String, SharedString)> {
         .unwrap_or_default()
 }
 
+pub(crate) fn is_installed(cx: &App) -> bool {
+    cx.has_global::<Presence>()
+}
+
+pub(crate) fn set_plugin_text(plugin: &str, text: &str, cx: &mut App) {
+    if is_installed(cx) {
+        cx.global_mut::<Presence>()
+            .discord
+            .set_plugin_text(plugin, text);
+    }
+}
+
+fn enabled_plugins(cx: &App) -> BTreeSet<String> {
+    cx.try_global::<PluginRuntimeGlobal>()
+        .map(|runtime| {
+            runtime.with_state(|state| {
+                let plugins = state.plugins.values();
+                plugins
+                    .filter(|p| p.enabled)
+                    .map(|p| p.id.clone())
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
 fn keep_refreshing(cx: &mut App) {
     if !refresh(cx) || std::mem::replace(&mut cx.global_mut::<Presence>().refreshing, true) {
         return;
@@ -165,6 +191,7 @@ fn refresh(cx: &mut App) -> bool {
     let notes = active_notes(cx);
     let pointers = pointers(cx);
     let background = cx.active_window().is_none();
+    let plugins = enabled_plugins(cx);
 
     let presence = cx.global_mut::<Presence>();
     let note_added = matches!(
@@ -182,6 +209,7 @@ fn refresh(cx: &mut App) -> bool {
     discord.set_options(options);
     discord.set_workspace(state);
     discord.set_in_background(background);
+    discord.keep_plugin_texts(&plugins);
     if input {
         discord.note_input();
     }

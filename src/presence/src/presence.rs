@@ -212,8 +212,11 @@ impl<T: IpcTransport> DiscordPresence<T> {
     }
 
     pub fn keep_plugin_texts(&mut self, running: &BTreeSet<String>) {
+        let before = self.plugin_texts.len();
         self.plugin_texts.retain(|id, _| running.contains(id));
-        self.schedule_update();
+        if self.plugin_texts.len() != before {
+            self.schedule_update();
+        }
     }
 
     /// Current composed activity payload; empty while presence is turned off.
