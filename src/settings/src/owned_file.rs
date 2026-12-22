@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub const MAX_OWNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const FOLDER_LOCK_NAME: &str = ".settings.lock";
@@ -254,6 +254,34 @@ pub fn write_file_atomically(
         let _ = fs::remove_file(&temporary);
     }
     write_res
+}
+
+/// [`write_file_atomically`] for a file of the project at `root`. Refuses a `path` that leaves the
+/// project, by its own parts or through a linked folder on the way, before creating anything there.
+pub fn write_in_project(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let outside = || {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing to write outside the project",
+        )
+    };
+    let inside = path.strip_prefix(root).map_err(|_| outside())?;
+    let name = inside.file_name().ok_or_else(outside)?;
+    let real_root = fs::canonicalize(root)?;
+    let mut folder = real_root.clone();
+    for part in inside.parent().into_iter().flat_map(Path::components) {
+        let Component::Normal(part) = part else {
+            return Err(outside());
+        };
+        folder.push(part);
+        if fs::symlink_metadata(&folder).is_ok() {
+            folder = fs::canonicalize(&folder)?;
+            if !folder.starts_with(&real_root) {
+                return Err(outside());
+            }
+        }
+    }
+    write_file_atomically(&folder.join(name), bytes, None)
 }
 
 /// Loads `path` through `parse`; if parsing or reading fails, moves the file aside to `<path>.broken`.
