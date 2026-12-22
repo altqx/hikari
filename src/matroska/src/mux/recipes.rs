@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::mux::error::refuse_redirected_messages;
 use crate::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MkvToolNixVersion, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
@@ -398,6 +399,7 @@ pub fn build_mkvmerge_options(
         options.push("--track-order", order.join(","));
     }
     options.0.extend(plan.additional_options.iter().cloned());
+    refuse_redirected_messages(&options.0)?;
     Ok(options.0)
 }
 
