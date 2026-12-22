@@ -964,8 +964,8 @@ fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Windo
 }
 
 fn set_center(dock: &Entity<DockWorkspace>, tree: DockLayout, window: &mut Window, cx: &mut App) {
-    let area = dock.update(cx, |dock, _| {
-        dock.forget_places();
+    let area = dock.update(cx, |dock, cx| {
+        dock.clear_floats_and_places(cx);
         dock.dock_area().clone()
     });
     area.update(cx, |area, cx| {

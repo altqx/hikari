@@ -678,9 +678,6 @@ impl DockWorkspace {
 
         self.places = target.places.clone();
         self.closed_floating = target.closed_floating.clone();
-        self.floating_host.update(cx, |host, _| {
-            host.set_past_bounds(target.float_bounds.clone());
-        });
         self.tabs.set_active_arrangement(target.clone());
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
@@ -689,6 +686,9 @@ impl DockWorkspace {
         }
         let restore_floating =
             FloatingHost::restore_floating(self.floating_host.clone(), floating, available, cx);
+        self.floating_host.update(cx, |host, _| {
+            host.set_past_bounds(target.float_bounds);
+        });
         cx.notify();
         cx.spawn(async move |_, _| {
             restore_floating.await?;
@@ -730,10 +730,15 @@ impl DockWorkspace {
         self.dock_at_first_place = Some(dock);
     }
 
-    /// Forgets where panels were docked, for a layout that replaces the one they were in.
-    pub fn forget_places(&mut self) {
+    /// Closes the floating windows and forgets where panels were, for a layout that replaces the
+    /// one they were in.
+    pub fn clear_floats_and_places(&mut self, cx: &mut Context<Self>) {
         self.places.clear();
         self.closed_floating.clear();
+        self.floating_host.update(cx, |host, cx| {
+            host.close_all_without_docking(cx);
+            host.set_past_bounds(BTreeMap::new());
+        });
     }
 
     fn remember_place(&mut self, panel_name: &str, cx: &App) {
@@ -2668,6 +2673,7 @@ mod tests {
             ws
         });
         let mut saved = vcx.update(|_, cx| DockWorkspace::capture_envelope(&ws, cx));
+        let without_floats = saved.to_json().expect("layout json");
         saved.floating.push(crate::FloatingPanelState {
             panel_name: "Log".into(),
             last_placement: DockPlacement::Center,
@@ -2686,6 +2692,21 @@ mod tests {
         assert_eq!(
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_names()),
             ["Log"]
+        );
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.closed_floating.insert("Log".into());
+                ws.restore_layout_json(&without_floats, false, None, window, cx)
+                    .detach();
+            });
+        });
+        vcx.run_until_parked();
+        let after = vcx.update(|_, cx| DockWorkspace::capture_envelope(&ws, cx));
+        assert!(after.floating_windows.is_empty());
+        assert!(
+            after.float_bounds.is_empty() && after.closed_floating.is_empty(),
+            "the replaced layout's floats don't reach the next one"
         );
     }
 
