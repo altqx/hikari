@@ -106,7 +106,7 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
     if count == 0 {
         return Ok(Value::Null);
     }
-    let message = {
+    let (message, detail) = {
         let i18n = cx.global::<I18nHandle>().0.read(cx);
         let prompt = if count == 1 {
             i18n.get("tabs-close-the-tab").into_owned()
@@ -115,10 +115,14 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
             args.set("count", count as i64);
             i18n.format("tabs-close-all-tabs-6e2e37c9", &args)
         };
-        format!("{prompt}\n{}", i18n.get("tabs-you-are-asked-about-unsaved"))
+        (
+            prompt,
+            i18n.get("tabs-you-are-asked-about-unsaved").into_owned(),
+        )
     };
     let spec = DialogSpec::new("closeAllTabs", "tabs-close-all-tabs-78c4326d")
         .message(message)
+        .detail(detail)
         .buttons(vec![
             DialogButton {
                 id: Cow::Borrowed("close"),

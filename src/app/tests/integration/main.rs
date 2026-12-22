@@ -5,3 +5,4 @@ mod shell_workflows;
 mod sidebar_middle_tests;
 mod startup;
 mod tabs_workflows;
+mod visual_tools;

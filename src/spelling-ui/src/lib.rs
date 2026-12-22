@@ -2,20 +2,21 @@
 
 pub mod controller;
 pub mod grammar;
+mod grammar_walk;
 pub mod panel;
 pub mod settings_page;
 pub mod windows;
 
 pub use controller::{
-    AddedWordAction, EditorCheckMenuSpec, EditorSpellContext, SPELL_CHECK_COMMAND_ID,
-    SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
-    SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
+    SPELL_CHECK_COMMAND_ID, SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle,
+    SpellingUiEvent, SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
 };
 pub use grammar::{
-    GRAMMAR_MAX_LINE_UTF16, GrammarBackend, GrammarDialect, GrammarFindingView, GrammarGroupInfo,
-    GrammarRuleToast, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
+    GRAMMAR_MAX_LINE_UTF16, GrammarAnswer, GrammarBackend, GrammarCheck, GrammarDialect,
+    GrammarGroupInfo, GrammarProblem, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
     GrammarWalkViewState, HarperGrammarBackend, grammar_groups_metadata,
 };
+pub use grammar_walk::GrammarWalkFinding;
 pub use panel::{
     AddedWordsDialogState, CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel,
     SpellCheckerPanelRegistration, open_spellchecker, register_spellchecker_panel,
