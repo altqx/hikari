@@ -12,11 +12,11 @@ use hikari_dock::{
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, LinkButton, ScrollBar, SpinBox, SpinBoxEvent, ToolButton,
-    rgba,
+    number_format, rgba,
 };
 use hikari_shell::{
     I18nEntity, LocaleChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
-    ProjectsHandle, UiFont, WorkspaceHandle, active_settings_window, active_theme, colour_to_rgba,
+    ProjectsHandle, UiFont, WorkspaceHandle, active_settings_window,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings, shift_rule};
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
@@ -30,7 +30,7 @@ use crate::shift_times_state::{
     ShiftTimesStateEntity, has_exact_timebase, has_keyframes, preview_shift, run_shift,
     shift_times_state,
 };
-use crate::timing_assistant::{TimingAssistantEvent, TimingAssistantView, time_text};
+use crate::timing_assistant::{TimingAssistantEvent, TimingAssistantView, text_width, time_text};
 
 pub const TIMING_POSTPROCESSOR_PANEL_NAME: &str = "Postprocessor";
 
@@ -216,7 +216,13 @@ impl TimingPostprocessorPanel {
         });
         let assistant = cx.new(|cx| TimingAssistantView::new(i18n.clone(), cx));
         let mut subs = vec![
-            cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| this.schedule(cx)),
+            cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                for spin in &this.boxes {
+                    let unit = number_format(this.i18n.read(cx).runtime(), "time-shift-ms");
+                    spin.update(cx, |spin, cx| spin.set_format(unit, window, cx));
+                }
+                this.schedule(cx);
+            }),
             cx.subscribe_in(
                 &assistant,
                 window,
@@ -242,10 +248,11 @@ impl TimingPostprocessorPanel {
         let mut boxes = Vec::with_capacity(MS_FIELDS.len());
         for field in &MS_FIELDS {
             let ms = (field.get)(state.read(cx).state().settings());
+            let unit = number_format(i18n.read(cx).runtime(), "time-shift-ms");
             let spin = cx.new(|cx| {
                 let mut spin = SpinBox::new(i64::from(ms), 0, MAX_MS, window, cx);
                 spin.set_step(MS_STEP);
-                spin.set_format(|ms, cx| text_with("time-shift-ms", ms, cx), window, cx);
+                spin.set_format(unit, window, cx);
                 spin
             });
             subs.push(
@@ -471,18 +478,23 @@ impl TimingPostprocessorPanel {
             )
     }
 
-    fn sentence(&self, rule: Rule, key: &str, cx: &App) -> gpui::Div {
+    fn sentence(&self, rule: Rule, key: &str, window: &Window, cx: &App) -> gpui::Div {
         let c = ControlColours::active(cx);
         let ink = if self.rule_on(rule, cx) {
             c.text
         } else {
             c.disabled
         };
+        let label = text(key, cx);
+        let widest_word = label
+            .split_whitespace()
+            .map(|word| text_width(window, word, false, cx))
+            .fold(px(0.0), gpui::Pixels::max);
         div()
             .flex_1()
             .min_w_0()
             .text_color(rgba(ink))
-            .child(text(key, cx))
+            .child(div().min_w(widest_word).child(label))
     }
 
     fn ms_box(&self, index: usize) -> gpui::Div {
@@ -492,7 +504,7 @@ impl TimingPostprocessorPanel {
             .child(self.boxes[index].clone())
     }
 
-    fn ms_rows(&self, rule: Rule, cx: &App) -> gpui::Div {
+    fn ms_rows(&self, rule: Rule, window: &Window, cx: &App) -> gpui::Div {
         let rows = MS_FIELDS
             .iter()
             .enumerate()
@@ -506,19 +518,19 @@ impl TimingPostprocessorPanel {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(self.sentence(rule, field.label, cx))
+                    .child(self.sentence(rule, field.label, window, cx))
                     .child(self.ms_box(index))
             }))
     }
 
-    fn gaps_body(&self, cx: &App) -> gpui::Div {
+    fn gaps_body(&self, window: &Window, cx: &App) -> gpui::Div {
         let c = ControlColours::active(cx);
         let settings = self.settings(cx);
         let nothing_to_close = self.rule_on(Rule::CloseGaps, cx)
             && settings.threshold_start == 0
             && settings.threshold_end == 0
             && settings.max_overlap == 0;
-        self.ms_rows(Rule::CloseGaps, cx)
+        self.ms_rows(Rule::CloseGaps, window, cx)
             .children(nothing_to_close.then(|| {
                 div()
                     .text_color(rgba(c.warning))
@@ -526,18 +538,14 @@ impl TimingPostprocessorPanel {
             }))
     }
 
-    fn snap_body(&self, cx: &App) -> gpui::Div {
+    fn snap_body(&self, window: &Window, cx: &App) -> gpui::Div {
         const FIRST_BOX: usize = 5;
         let c = ControlColours::active(cx);
         let heading = |key: &str| {
             div()
                 .w(px(MS_WIDTH))
                 .flex_shrink_0()
-                .text_color(rgba(if self.rule_on(Rule::SnapToKeyframes, cx) {
-                    c.muted
-                } else {
-                    c.disabled
-                }))
+                .text_color(rgba(c.muted))
                 .child(text(key, cx))
         };
         let row = |label: &str, before: usize| {
@@ -545,7 +553,7 @@ impl TimingPostprocessorPanel {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(self.sentence(Rule::SnapToKeyframes, label, cx))
+                .child(self.sentence(Rule::SnapToKeyframes, label, window, cx))
                 .child(self.ms_box(before))
                 .child(self.ms_box(before + 1))
         };
@@ -615,7 +623,7 @@ impl TimingPostprocessorPanel {
             .collect()
     }
 
-    fn form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn form(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = ControlColours::active(cx);
         let need_video = (!self.exact).then(|| {
             shift_need(
@@ -649,10 +657,10 @@ impl TimingPostprocessorPanel {
                     .child(text("time-shift-lines", cx)),
             )
             .child(div().flex_1().min_w_0().child(self.lines.clone()));
-        let lead_in = self.ms_rows(Rule::LeadIn, cx);
-        let lead_out = self.ms_rows(Rule::LeadOut, cx);
-        let gaps = self.gaps_body(cx);
-        let snap = self.snap_body(cx);
+        let lead_in = self.ms_rows(Rule::LeadIn, window, cx);
+        let lead_out = self.ms_rows(Rule::LeadOut, window, cx);
+        let gaps = self.gaps_body(window, cx);
+        let snap = self.snap_body(window, cx);
         let content = div()
             .p(px(MARGIN))
             .flex()
@@ -786,11 +794,11 @@ impl Panel for TimingPostprocessorPanel {
 }
 
 impl Render for TimingPostprocessorPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_when_shown(cx);
         let c = ControlColours::active(cx);
         let page = match self.page {
-            Page::Rules => self.form(cx).into_any_element(),
+            Page::Rules => self.form(window, cx).into_any_element(),
             Page::Changes => div()
                 .flex_1()
                 .min_h_0()
@@ -822,7 +830,6 @@ impl Render for TimingPostprocessorPanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colour_to_rgba(active_theme(cx).roles.background()))
             .text_color(rgba(c.text))
             .child(page)
             .child(self.footer(cx))

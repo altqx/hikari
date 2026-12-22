@@ -747,7 +747,7 @@ impl Render for ShiftLines {
             .gap(px(4.0))
             .child(combo)
             .children(chosen)
-            .child(self.styles.clone())
+            .child(div().absolute().child(self.styles.clone()))
     }
 }
 

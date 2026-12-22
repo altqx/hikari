@@ -36,7 +36,7 @@ const NUDGE_STEP_MS: i32 = 10;
 const NARROW_WIDTH_PX: f32 = 560.0;
 const CHANGE_FIELD_WIDTH_PX: f32 = 110.0;
 
-fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
+pub(crate) fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
     let style = window.text_style();
     let mut run = style.to_run(text.len());
     if mono {
