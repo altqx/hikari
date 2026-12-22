@@ -1,4 +1,5 @@
 use crate::line::Line;
+use crate::native::NativeSource;
 use crate::records::{ExtradataEntry, Record, SectionKind, Sections, SubtitleFormat, TextEncoding};
 use crate::time::FrameRate;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub struct DocumentParts<L: Clone = Line> {
     /// The id the next new Line gets.
     pub next_line_id: u64,
     pub frame_rate: Option<FrameRate>,
+    pub native: Option<NativeSource>,
 }
 
 impl<L: Clone> DocumentParts<L> {
