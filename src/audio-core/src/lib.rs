@@ -127,8 +127,8 @@ pub use tap_calibration_controller::{
 };
 pub use timebase::{AudioVideoFrame, LegacyTimebase, audio_video_frame};
 pub use timing::{
-    AudioAdjacent, AudioCommitOutcome, AudioCommitRequest, AudioKaraokeMouse, AudioMouse,
-    AudioMouseButton, AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTiming,
+    AudioAdjacent, AudioCommitOutcome, AudioCommitRequest, AudioFieldTime, AudioKaraokeMouse,
+    AudioMouse, AudioMouseButton, AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTiming,
     AudioTimingOptions, AudioTimingSelection, KaraokeMousePort, KeepSyllablesFn, MicroDvdTime,
     commit_audio_times, committed_audio_time, field_precision_time, legacy_add_lead,
     legacy_boundary_snap, legacy_field_time, legacy_key_from_position_or_none, legacy_zero_it,

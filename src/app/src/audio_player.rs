@@ -170,6 +170,10 @@ impl AudioOutputControl for AudioControl {
         self.send(AudioBoxPlayer::stop);
     }
 
+    fn set_end(&self, end_sample: i64) {
+        self.send(move |player| player.set_end_position(end_sample));
+    }
+
     fn set_volume(&self, volume: f64) {
         self.send(move |player| player.set_volume(volume));
     }

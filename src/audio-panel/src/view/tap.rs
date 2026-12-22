@@ -383,7 +383,6 @@ impl AudioPanelView {
                 clock.set_loop_range_ms(None);
                 clock.play_ms(start, now);
             }
-            self.sync_video_to_ms(start);
             self.tap.was_playing = true;
             self.tap.play_end_ms = (audio.sample_rate() > 0).then(|| {
                 ((range.start + range.count).saturating_mul(1000) / i64::from(audio.sample_rate()))

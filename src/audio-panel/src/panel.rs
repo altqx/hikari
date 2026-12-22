@@ -62,7 +62,10 @@ mod tests {
 
     use gpui::AppContext;
     use hikari_ass::load_ass;
-    use hikari_audio_core::{AudioMouseButton, AudioMouseType, DisplayAudio, ram_audio_store};
+    use hikari_audio_core::{
+        AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, KaraokeMousePort,
+        ram_audio_store,
+    };
     use hikari_document::{DocumentSession, Selection, SubtitleDocument};
     use hikari_shell::{I18nEntity, PanelCatalog, PanelRegistrationStore, install_shell_globals};
     use hikari_test_support::{run_headless, viewport};
@@ -358,24 +361,17 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
                 entity.update(cx, |panel, cx| {
                     assert_eq!(panel.karaoke().count(), 2);
-                    panel.handle_canvas_mouse(
-                        AudioMouseType::Press,
-                        AudioMouseButton::Left,
-                        120.0,
-                        80.0,
-                        false,
-                        false,
-                        cx,
-                    );
-                    panel.handle_canvas_mouse(
-                        AudioMouseType::Release,
-                        AudioMouseButton::Left,
-                        120.0,
-                        80.0,
-                        false,
-                        false,
-                        cx,
-                    );
+                    for kind in [AudioMouseType::Press, AudioMouseType::Release] {
+                        let click = AudioMouse {
+                            kind,
+                            button: AudioMouseButton::Left,
+                            x: 120,
+                            y: 80,
+                            left_held: kind == AudioMouseType::Press,
+                            ..AudioMouse::default()
+                        };
+                        panel.handle_canvas_mouse(click, cx);
+                    }
                     panel.set_selection_ms(1200, 2800, cx);
                     assert!(panel.commit_current_timing(cx));
                 });
@@ -387,6 +383,145 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
             Ok(())
         })
         .expect("headless karaoke mode");
+    }
+
+    struct RecordedVideo(std::cell::RefCell<Vec<String>>, std::cell::Cell<bool>);
+
+    impl crate::AudioPanelVideo for RecordedVideo {
+        fn show_ms(&self, ms: i32, _: &mut gpui::App) {
+            self.0.borrow_mut().push(format!("show {ms}"));
+        }
+        fn follow_ms(&self, _: i32, _: &mut gpui::App) {}
+        fn is_playing(&self, _: &gpui::App) -> bool {
+            self.1.get()
+        }
+        fn pause(&self, _: &mut gpui::App) {
+            self.1.set(false);
+            self.0.borrow_mut().push("pause".to_owned());
+        }
+    }
+
+    #[test]
+    fn waveform_mouse_moves_the_video_the_next_line_and_splits_syllables() {
+        run_headless(|session| async move {
+            let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k200}karaoke
+Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
+";
+            let mut doc = DocumentSession::new(
+                SubtitleDocument::new(load_ass(script.as_bytes()).document),
+                false,
+            );
+            let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
+            doc.set_selection(Selection {
+                active: Some(ids[0]),
+                anchor: Some(ids[0]),
+                extent: Some(ids[0]),
+                selected: std::collections::BTreeSet::from([ids[0]]),
+            });
+            let doc = Arc::new(Mutex::new(doc));
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(Arc::clone(&doc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.select_active_line(cx);
+                        view
+                    })
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let video = std::rc::Rc::new(RecordedVideo(
+                    std::cell::RefCell::default(),
+                    std::cell::Cell::new(true),
+                ));
+                cx.set_global(crate::AudioPanelVideoHandle(video.clone()));
+                entity.update(cx, |panel, cx| {
+                    let x_at = |panel: &AudioPanelView, ms| panel.view_state().x_at_ms(ms) as i32;
+                    let press = |button, x, y| AudioMouse {
+                        kind: AudioMouseType::Press,
+                        button,
+                        x,
+                        y,
+                        ..AudioMouse::default()
+                    };
+
+                    let x = x_at(panel, 2000);
+                    let shown = panel.view_state().ms_at_x(i64::from(x));
+                    panel.handle_canvas_mouse(press(AudioMouseButton::Middle, x, 60), cx);
+                    panel.handle_canvas_mouse(
+                        AudioMouse {
+                            kind: AudioMouseType::DoubleClick,
+                            ..press(AudioMouseButton::Middle, x, 60)
+                        },
+                        cx,
+                    );
+                    assert_eq!(
+                        *video.0.borrow(),
+                        [format!("show {shown}"), "pause".to_owned()]
+                    );
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((48_000, 2 * 48_000))
+                    );
+                    panel.stop_playback(cx);
+
+                    let (from, to) = (x_at(panel, 3000), x_at(panel, 2500));
+                    let alt = |kind, x| AudioMouse {
+                        kind,
+                        alt: true,
+                        left_held: kind != AudioMouseType::Release,
+                        ..press(AudioMouseButton::Left, x, 60)
+                    };
+                    panel.handle_canvas_mouse(alt(AudioMouseType::Press, from), cx);
+                    panel.handle_canvas_mouse(alt(AudioMouseType::Move, to), cx);
+                    panel.handle_canvas_mouse(alt(AudioMouseType::Release, to), cx);
+                    {
+                        let doc = doc.lock().unwrap();
+                        let next = doc.document().line(ids[1]).unwrap();
+                        let end = i64::from(panel.selection_end_ms());
+                        assert!((2400..2600).contains(&end), "dragged the end to {end}");
+                        assert_eq!(next.start.value.microseconds() / 1000, end);
+                    }
+
+                    panel.set_auto_commit(false);
+                    panel.set_karaoke_mode(true, cx);
+                    let split_x = (x_at(panel, 1000)..x_at(panel, 2500))
+                        .find(|&x| {
+                            let hover = AudioMouse {
+                                x,
+                                y: 10,
+                                ..AudioMouse::default()
+                            };
+                            panel.handle_canvas_mouse(hover, cx).split_target
+                                && panel.karaoke().character() == 2
+                        })
+                        .expect("a split point between the letters");
+                    panel.handle_canvas_mouse(press(AudioMouseButton::Left, split_x, 10), cx);
+                    assert_eq!(panel.karaoke().count(), 2);
+                    let doc = doc.lock().unwrap();
+                    let written = String::from_utf8_lossy(doc.draft_text().unwrap()).into_owned();
+                    assert!(written.contains("}ka{\\k"), "{written}");
+                    assert_eq!(
+                        doc.document().line(ids[0]).unwrap().text,
+                        b"{\\k200}karaoke"
+                    );
+                });
+            })?;
+            Ok(())
+        })
+        .expect("headless waveform mouse");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -93,6 +94,26 @@ fn shape_font(font: AudioShapeFont) -> (f32, FontWeight) {
         AudioShapeFont::Syllable => (12.0, FontWeight::NORMAL),
         AudioShapeFont::CurrentSyllable => (12.0, FontWeight::SEMIBOLD),
     }
+}
+
+pub(crate) type TextWidth = Rc<dyn Fn(AudioShapeFont, &str) -> i32>;
+
+pub(crate) fn audio_text_width(window: &Window) -> TextWidth {
+    let text_system = Arc::clone(window.text_system());
+    let base = window.text_style().font();
+    Rc::new(move |role, text| {
+        let (size, weight) = shape_font(role);
+        let mut font = base.clone();
+        font.weight = weight;
+        let run = TextRun {
+            len: text.len(),
+            font,
+            ..TextRun::default()
+        };
+        let text = SharedString::from(text.to_owned());
+        let line = text_system.shape_line(text, px(size), &[run], None);
+        f32::from(line.width).round() as i32
+    })
 }
 
 fn paint_text(window: &mut Window, cx: &mut App, origin: Point<Pixels>, shape: &AudioShape) {
