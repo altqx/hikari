@@ -138,7 +138,18 @@ impl FontCatalogWindowView {
             ),
         ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subs.push(
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    for (field, text) in [
+                        (&this.search, "fonts-search-fonts"),
+                        (&this.name, "fonts-catalogue-name"),
+                    ] {
+                        let text = tr(cx, text);
+                        field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
+                    }
+                    cx.notify();
+                }),
+            );
         }
         let mut view = Self {
             state,

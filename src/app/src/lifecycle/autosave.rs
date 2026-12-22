@@ -29,8 +29,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    show_status_message,
+    LocaleChanged, SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged,
+    WorkspaceHandle, show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
@@ -655,13 +655,9 @@ fn date_start_ms(date: CalendarDate, now: i64) -> i64 {
     )
 }
 
-fn date_picker(name: SharedString, window: &mut Window, cx: &mut App) -> Entity<DatePicker> {
+fn date_picker(window: &mut Window, cx: &mut App) -> Entity<DatePicker> {
     let i18n = cx.global::<I18nHandle>().0.clone();
-    cx.new(|cx| {
-        let mut picker = DatePicker::new(i18n, month_ago(), window, cx);
-        picker.set_accessible_name(name);
-        picker
-    })
+    cx.new(|cx| DatePicker::new(i18n, month_ago(), window, cx))
 }
 
 impl AutosavesWindow {
@@ -699,18 +695,11 @@ impl AutosavesWindow {
         let smallest_width = help_width(cx);
         let shrink = if entries.is_empty() { 0.0 } else { 108.0 };
         open_hosted(DIALOG, cx, move |window, cx| {
-            let placeholder = tr(cx, "session-search-autosaves");
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-            let before = date_picker(tr(cx, "session-saved-before"), window, cx);
-            let older = date_picker(tr(cx, "session-delete-autosaves-saved-before"), window, cx);
-            let shortcuts = vec![
-                DateShortcut::days(tr(cx, "session-a-week-ago"), 7),
-                DateShortcut::months(tr(cx, "session-a-month-ago"), 1),
-                // MUST KILL: days: -1 (tomorrow) is the "Everything" shortcut, as in qt-final.
-                DateShortcut::days(tr(cx, "session-everything"), -1),
-            ];
-            older.update(cx, |picker, _| picker.set_shortcuts(shortcuts));
+            let search = cx.new(|cx| InputState::new(window, cx));
+            let before = date_picker(window, cx);
+            let older = date_picker(window, cx);
             let initial = search.read(cx).focus_handle(cx);
+            let i18n = cx.global::<I18nHandle>().0.clone();
             notify_open_autosave(notice, cx);
             let view = cx.new(|cx| {
                 let subscriptions = vec![
@@ -721,6 +710,11 @@ impl AutosavesWindow {
                     }),
                     cx.subscribe(&before, |_, _, _: &DatePickerEvent, cx| cx.notify()),
                     cx.subscribe(&older, |_, _, _: &DatePickerEvent, cx| cx.notify()),
+                    cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                        this.translate_fields(window, cx);
+                        window.set_window_title(&this.title(cx));
+                        cx.notify();
+                    }),
                 ];
                 let mut this = Self {
                     default: cx.focus_handle().tab_stop(true),
@@ -737,6 +731,7 @@ impl AutosavesWindow {
                     now: now_ms(),
                     _subscriptions: subscriptions,
                 };
+                this.translate_fields(window, cx);
                 if deleting {
                     this.open_delete_older(window, cx);
                 }
@@ -751,6 +746,26 @@ impl AutosavesWindow {
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| close(DIALOG, cx)));
             (view, spec)
+        });
+    }
+
+    fn translate_fields(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = tr(cx, "session-search-autosaves");
+        let before = tr(cx, "session-saved-before");
+        let older = tr(cx, "session-delete-autosaves-saved-before");
+        let shortcuts = vec![
+            DateShortcut::days(tr(cx, "session-a-week-ago"), 7),
+            DateShortcut::months(tr(cx, "session-a-month-ago"), 1),
+            // MUST KILL: days: -1 (tomorrow) is the "Everything" shortcut, as in qt-final.
+            DateShortcut::days(tr(cx, "session-everything"), -1),
+        ];
+        self.search
+            .update(cx, |field, cx| field.set_placeholder(search, window, cx));
+        self.before
+            .update(cx, |picker, _| picker.set_accessible_name(before));
+        self.older.update(cx, |picker, _| {
+            picker.set_accessible_name(older);
+            picker.set_shortcuts(shortcuts);
         });
     }
 

@@ -658,7 +658,14 @@ impl FontPickerView {
             ),
         ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subs.push(
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    let text = crate::collector_view::tr(cx, "fonts-search-fonts");
+                    this.search
+                        .update(cx, |field, cx| field.set_placeholder(text, window, cx));
+                    cx.notify();
+                }),
+            );
         }
         let catalogs = state.read(cx).catalogs().clone();
         subs.push(cx.observe(&catalogs, |_, _, cx| cx.notify()));
