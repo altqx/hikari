@@ -9,6 +9,7 @@ use gpui::{
 };
 use hikari_a11y::{capture_tree_from_window, core::A11yTreeSnapshot};
 use hikari_i18n::I18n;
+use hikari_shell::controls::{ComboBox, Slider, SpinBox};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogHost, DialogSpec, I18nEntity, Keymap, MenuBarHost, MenuBarModel,
@@ -434,4 +435,70 @@ fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppC
     }
 
     assert_eq!(*disabled_invoked.lock().unwrap(), 0);
+}
+
+struct ValueControls {
+    spin: Entity<SpinBox>,
+}
+
+impl Render for ValueControls {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(self.spin.clone())
+            .child(
+                ComboBox::new("combo", vec!["One".into(), "Two".into()], Some(0))
+                    .aria_label("Kind"),
+            )
+            .child(
+                Slider::new("slider", 3.0, 0.0, 10.0)
+                    .aria_label("Level")
+                    .step(1.0)
+                    .on_change(|_, _, _| {}),
+            )
+    }
+}
+
+#[gpui::test]
+fn screen_readers_can_change_spin_boxes_combo_boxes_and_sliders(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        gpui_component::init(cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| ValueControls {
+        spin: cx.new(|cx| {
+            let mut spin = SpinBox::new(250, 0, 1000, window, cx);
+            spin.set_decimals(2, window, cx);
+            spin.set_aria_label("Length", cx);
+            spin
+        }),
+    });
+    activate_a11y(cx);
+    let tree = capture_tree(cx);
+
+    let spin = tree
+        .find_by_role_and_name("SpinButton", "Length")
+        .expect("spin box");
+    assert_eq!(
+        (
+            spin.data().numeric_value,
+            spin.data().max_numeric_value,
+            spin.data().numeric_value_step,
+        ),
+        (Some(2.5), Some(10.0), Some(0.01))
+    );
+    for (role, name, actions) in [
+        (
+            "SpinButton",
+            "Length",
+            ["Increment", "Decrement", "SetValue"],
+        ),
+        ("Slider", "Level", ["Increment", "Decrement", "SetValue"]),
+        ("ComboBox", "Kind", ["Expand", "Collapse", "Click"]),
+    ] {
+        let node = tree.find_by_role_and_name(role, name).expect(role);
+        for action in actions {
+            assert!(node.supports_action(action), "{role}: {action}");
+        }
+    }
 }

@@ -5115,6 +5115,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
  "hikari-file-port",
+ "hikari-hss",
  "hikari-net-sys",
  "hikari-seams",
  "hikari-subtitle",
