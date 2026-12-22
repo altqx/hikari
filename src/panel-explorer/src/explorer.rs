@@ -21,10 +21,11 @@ use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWin
 use hikari_shell::controls::{Button, CONTROL_HEIGHT, TextField, ToolButton, theme_icon};
 use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
-    DialogButtonRole, DialogSpec, HotkeyWindow, I18nEntity, I18nHandle, LayoutDirection,
-    LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor, PanelRegistration,
-    ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, active_theme,
-    colour_to_rgba, register_panel_menu, show_context_menu, show_dialog, window_project,
+    DialogButtonRole, DialogSpec, EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
+    PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, register_panel_menu,
+    show_context_menu, show_dialog, window_project,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -1860,8 +1861,8 @@ impl Render for ExplorerPanelView {
         if let Some(field) = self.name_field.as_ref().filter(|_| creating) {
             root = root.child(
                 div()
-                    .mx(px(8.0))
-                    .mt(px(8.0))
+                    .mx(panel_padding_px())
+                    .mt(panel_padding_px())
                     .flex()
                     .flex_row_for(dir)
                     .items_center()
@@ -1878,7 +1879,7 @@ impl Render for ExplorerPanelView {
         if let Some(problem) = self.controller.problem() {
             root = root.child(
                 div()
-                    .mx(px(8.0))
+                    .mx(panel_padding_px())
                     .mt(px(4.0))
                     .text_color(colour_to_rgba(roles.danger()))
                     .child(SharedString::from(problem.to_owned())),
@@ -1893,21 +1894,9 @@ impl Render for ExplorerPanelView {
             } else {
                 self.tr("explorer-open-a-folder-as-a")
             };
-            let mut empty = div()
-                .id("explorerEmpty")
-                .m(px(8.0))
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .w_full()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(message),
-                );
+            let mut empty = EmptyStateView::new(message).with_icon("explorer");
             if !has_project {
-                empty = empty.child(
+                empty = empty.with_button(
                     Button::new("explorerOpenFolder", self.tr("explorer-open-folder"))
                         .icon("open-project")
                         .on_click(|_, window, cx| {
@@ -1920,7 +1909,7 @@ impl Render for ExplorerPanelView {
                         }),
                 );
             } else if !self.controller.model().all_files() {
-                empty = empty.child(
+                empty = empty.with_button(
                     Button::new("explorerEmptyAllFiles", self.tr("explorer-show-all-files"))
                         .icon("show-all-files")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -1928,7 +1917,7 @@ impl Render for ExplorerPanelView {
                         })),
                 );
             }
-            root = root.child(empty);
+            root = root.child(div().id("explorerEmpty").flex_1().min_h_0().child(empty));
         } else {
             let elements: Vec<AnyElement> = rows
                 .iter()

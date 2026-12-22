@@ -10,14 +10,13 @@ use hikari_shell::controls::Button;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
     LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use std::borrow::Cow;
 
 pub const PANEL_HISTORY: &str = "History";
 
-const MARGIN: f32 = 12.0;
 const SPACING: f32 = 8.0;
 const ROW_HEIGHT: f32 = 26.0;
 const INDEX_WIDTH: f32 = 22.0;
@@ -393,7 +392,7 @@ impl Render for HistoryPanelView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
-            .p(px(MARGIN))
+            .p(panel_padding_px())
             .type_role(TypeRole::BODY, cx)
             .flex()
             .flex_col()

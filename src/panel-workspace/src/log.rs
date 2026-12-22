@@ -13,8 +13,9 @@ use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_shell::controls::{Button, TextField, ToolButton, tinted_icon};
 use hikari_shell::{
-    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogPost,
-    PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
+    EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 
@@ -790,7 +791,6 @@ impl Render for LogPanelView {
         self.show_filter(window, cx);
         let dir = self.layout_direction(cx);
         let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
 
         let (infos, warnings, errors) = {
             let log = self.log.lock();
@@ -821,7 +821,7 @@ impl Render for LogPanelView {
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .m(px(6.0));
+            .m(panel_padding_px());
         for (id, severity, count, name) in toggles {
             let name = self.tr(name, cx);
             let checked = self.log.lock().shows_severity(severity);
@@ -875,10 +875,7 @@ impl Render for LogPanelView {
             div()
                 .id("logEntries")
                 .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().text_color(muted).child(empty))
+                .child(EmptyStateView::new(empty))
                 .into_any_element()
         } else {
             list(
