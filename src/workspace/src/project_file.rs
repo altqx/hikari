@@ -240,11 +240,10 @@ impl ProjectFile {
     /// Replaces `project.toml`'s `[mux.preset."<name>"]`, or the keys of `[mux]` itself without a
     /// name.
     pub fn set_mux_preset(&mut self, name: Option<&str>, preset: &toml::Table) -> bool {
-        let mut place = vec![String::from("mux")];
-        place.extend(
-            name.into_iter()
-                .flat_map(|name| ["preset".into(), name.into()]),
-        );
+        let mut place = vec!["mux".to_owned()];
+        if let Some(name) = name {
+            place.extend(["preset".to_owned(), name.to_owned()]);
+        }
         let old = place
             .iter()
             .try_fold(
