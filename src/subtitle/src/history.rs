@@ -64,6 +64,7 @@ pub struct History<L: Clone> {
     steps: VecDeque<Step<L>>,
     cursor: usize,
     next_content: u64,
+    next_line_id: u64,
     budget: usize,
     history_bytes: usize,
     dropped: usize,
@@ -169,6 +170,7 @@ fn active_row<L: LinePayload>(document: &Document<L>, selection: &StepSelection)
 impl<L: LinePayload> History<L> {
     /// Step 0 is the opened Document, named `name`.
     pub fn new(document: Document<L>, name: Vec<u8>) -> Self {
+        let next_line_id = document.parts().next_line_id;
         let mut steps = VecDeque::new();
         steps.push_back(Step {
             document,
@@ -184,6 +186,7 @@ impl<L: LinePayload> History<L> {
             steps,
             cursor: 0,
             next_content: 2,
+            next_line_id,
             budget: BYTE_BUDGET,
             history_bytes: 0,
             dropped: 0,
@@ -213,6 +216,14 @@ impl<L: LinePayload> History<L> {
 
     pub fn document(&self) -> &Document<L> {
         &self.current().document
+    }
+
+    /// The current step's Document to edit and [`push`](Self::push). A Line added to it never gets the [`LineId`] an
+    /// undone one had.
+    pub fn document_to_edit(&self) -> Document<L> {
+        let mut document = self.document().clone();
+        document.reserve_line_ids(self.next_line_id);
+        document
     }
 
     /// The current step's Document, changed in place with no new step, as Script Info amendments are.
@@ -267,6 +278,7 @@ impl<L: LinePayload> History<L> {
         selection: StepSelection,
         amending: Option<u64>,
     ) {
+        self.next_line_id = self.next_line_id.max(document.parts().next_line_id);
         let touched = document.take_touched();
         if amending == Some(self.current().content)
             && self.cursor > 0
@@ -326,21 +338,13 @@ impl<L: LinePayload> History<L> {
         self.dropped += 1;
     }
 
-    /// A Line added after an undo never gets the [`LineId`] an undone one had.
-    fn move_to(&mut self, step: usize) {
-        self.cursor = step;
-        let next = self.steps.iter().map(|s| s.document.parts().next_line_id);
-        let next = next.max().unwrap_or_default();
-        self.document_mut().reserve_line_ids(next);
-    }
-
     /// The selection the step being undone was recorded with.
     pub fn undo(&mut self) -> Option<StepSelection> {
         if self.cursor == 0 {
             return None;
         }
         let selection = self.steps[self.cursor].selection.clone();
-        self.move_to(self.cursor - 1);
+        self.cursor -= 1;
         Some(selection)
     }
 
@@ -348,7 +352,7 @@ impl<L: LinePayload> History<L> {
         if self.cursor + 1 >= self.steps.len() {
             return None;
         }
-        self.move_to(self.cursor + 1);
+        self.cursor += 1;
         Some(self.steps[self.cursor].selection.clone())
     }
 
@@ -365,7 +369,7 @@ impl<L: LinePayload> History<L> {
         } else {
             self.steps[step].selection.clone()
         };
-        self.move_to(step);
+        self.cursor = step;
         Jump::Moved(selection)
     }
 
