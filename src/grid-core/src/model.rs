@@ -361,6 +361,16 @@ pub struct GeneratedRun {
     pub effects: String,
 }
 
+fn select_like(selection: &mut Selection, first: LineId, rest: &[LineId]) {
+    if selection.selected.contains(&first) {
+        selection.selected.extend(rest);
+    } else {
+        for id in rest {
+            selection.selected.remove(id);
+        }
+    }
+}
+
 fn is_graph_name(bytes: &[u8]) -> bool {
     !bytes.is_empty()
         && bytes
@@ -969,6 +979,67 @@ impl LineTableModel {
             .filter(|run| self.run_folded(run.first))
             .map(|run| run.first)
             .collect()
+    }
+
+    pub fn any_run_folded(&self) -> bool {
+        self.fold_generated && self.runs.iter().any(|run| self.run_folded(run.first))
+    }
+
+    /// `selection` as a click makes it: a folded run is selected as a whole, by its first line.
+    pub fn with_folded_runs(&self, mut selection: Selection) -> Selection {
+        for row in self.folded_runs() {
+            let lines = self.run_lines(row);
+            let (first, rest) = (lines[0], &lines[1..]);
+            if selection.active.is_none_or(|id| !rest.contains(&id)) {
+                select_like(&mut selection, first, rest);
+            }
+        }
+        selection
+    }
+
+    /// `selection` as folding makes it: an active line inside a run gives way to the run's first line. Covers the
+    /// run starting at `first`, or every folded run.
+    pub fn folded_whole(&self, mut selection: Selection, first: Option<LineId>) -> Selection {
+        let rows = match first {
+            Some(id) => self.row_of(id).into_iter().collect(),
+            None => self.folded_runs(),
+        };
+        for row in rows {
+            let lines = self.run_lines(row);
+            let Some((&first, rest)) = lines.split_first() else {
+                continue;
+            };
+            if selection.active.is_some_and(|id| lines.contains(&id)) {
+                selection.active = Some(first);
+                selection.selected.insert(first);
+            }
+            select_like(&mut selection, first, rest);
+        }
+        selection
+    }
+
+    /// Unfolds the runs that hide the active line or only part of the selection. True when there were any.
+    pub fn unfold_partly_selected(&mut self) -> bool {
+        let partly_selected: Vec<LineId> = self
+            .folded_runs()
+            .into_iter()
+            .filter_map(|row| {
+                let lines = self.run_lines(row);
+                let active_inside = self
+                    .selection
+                    .active
+                    .is_some_and(|id| lines[1..].contains(&id));
+                let picked = lines
+                    .iter()
+                    .filter(|&id| self.selection.selected.contains(id))
+                    .count();
+                (active_inside || (picked > 0 && picked < lines.len())).then_some(lines[0])
+            })
+            .collect();
+        for &first in &partly_selected {
+            self.set_run_folded(first, false);
+        }
+        !partly_selected.is_empty()
     }
 
     fn compute_state(&self, line: &Line) -> u32 {
@@ -1740,6 +1811,18 @@ impl LineTableModel {
         self.spell_marks_at(row)
             .into_iter()
             .find(|&(s, e)| s <= end && e >= start)
+    }
+
+    pub fn has_qc_notes(&self) -> bool {
+        self.qc_marks
+            .iter()
+            .any(|(&id, notes)| !notes.is_empty() && self.row_of(id).is_some())
+    }
+
+    pub fn has_row_marks(&self) -> bool {
+        self.row_marks
+            .iter()
+            .any(|(&id, marks)| !marks.is_empty() && self.row_of(id).is_some())
     }
 
     pub fn qc_notes_at(&self, row: usize) -> &[String] {

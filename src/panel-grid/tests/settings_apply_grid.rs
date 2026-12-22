@@ -761,37 +761,98 @@ fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn the_move_hotkey_shows_the_new_order_and_keeps_the_moved_line_active(cx: &mut TestAppContext) {
-    let session = cx.update(|cx| {
-        gpui_component::init(cx);
-        install_shell_globals(cx);
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        cx.set_global(WorkspaceHandle(workspace.clone()));
-        workspace.update(cx, |w, cx| w.create_unsaved(many_lines_doc(4), cx));
-        workspace.read(cx).active_session_entity().expect("active")
-    });
-    let (panel, cx) = cx.add_window_view(|_, cx| {
+fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext) {
+    let (session, grid, _panel) = cx.update(|cx| {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Dialogue: 0,0:00:00.00,0:00:01.00,Default,[hidden],0,0,0,,hidden\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n\
+                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,group\n\
+                     Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_closed],0,0,0,,member\n\
+                     Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,fx,gen one\n\
+                     Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,fx,gen two\n\
+                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,last\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        GridPanelView::new(&i18n, cx)
-    });
-    let ids: Vec<LineId> =
-        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
-    cx.update(|window, cx| {
-        session.update(cx, |s, cx| s.set_selection(Selection::single(ids[1]), cx));
-        let grid = panel.read(cx).grid().read(cx).focus_handle(cx);
-        window.focus(&grid, cx);
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let grid = panel.read(cx).grid().clone();
+        grid.update(cx, |grid, cx| {
+            grid.set_size(900.0, 400.0);
+            grid.set_fold_generated(true, cx);
+        });
+        (session, grid, panel)
     });
     cx.run_until_parked();
-    let shown = |cx: &gpui::VisualTestContext| {
+
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    let shown = |cx: &mut TestAppContext| -> Vec<usize> {
         cx.read(|cx| {
-            let model = &panel.read(cx).grid().read(cx).model;
-            let rows: Vec<_> = (0..4).filter_map(|row| model.line_at(row)).collect();
-            (rows, session.read(cx).selection().active)
+            let grid = grid.read(cx);
+            (0..grid.row_count())
+                .map(|row| grid.model.row_of(grid.line_at_row(row).unwrap()).unwrap())
+                .collect()
         })
     };
-    cx.simulate_keystrokes("alt-down");
-    let moved_down = vec![ids[0], ids[2], ids[1], ids[3]];
-    assert_eq!(shown(cx), (moved_down, Some(ids[1])));
-    cx.simulate_keystrokes("alt-up");
-    assert_eq!(shown(cx), (ids.clone(), Some(ids[1])));
+    let selection = |cx: &mut TestAppContext| -> (Option<usize>, Vec<usize>) {
+        cx.read(|cx| {
+            let selection = session.read(cx).selection();
+            let row = |id: &LineId| ids.iter().position(|other| other == id).unwrap();
+            (
+                selection.active.as_ref().map(row),
+                selection.selected.iter().map(row).collect(),
+            )
+        })
+    };
+    let press = |x: f32, y: f32, shift: bool, cx: &mut TestAppContext| {
+        grid.update(cx, |grid, cx| {
+            let modifiers = gpui::Modifiers {
+                shift,
+                ..Default::default()
+            };
+            grid.handle_press_at(x, y, modifiers, false, cx);
+        });
+        cx.run_until_parked();
+    };
+    let row_y = |row: usize| DEFAULT_ROW_HEIGHT * (row as f32 + 1.5);
+    let mark_x = 5.0;
+    let start_x = 90.0;
+
+    assert_eq!(shown(cx), [1, 2, 4, 6]);
+    press(mark_x, DEFAULT_ROW_HEIGHT + 2.0, false, cx);
+    assert_eq!(shown(cx), [0, 1, 2, 4, 6]);
+    press(mark_x, DEFAULT_ROW_HEIGHT + 2.0, false, cx);
+    assert_eq!(shown(cx), [1, 2, 4, 6]);
+
+    press(start_x, row_y(1), false, cx);
+    assert_eq!(shown(cx), [1, 2, 3, 4, 6]);
+
+    press(start_x, row_y(0), false, cx);
+    press(start_x, row_y(4), true, cx);
+    assert_eq!(selection(cx).1, [1, 2, 3, 4, 5, 6]);
+
+    let arrow_x = cx.read(|cx| {
+        let layout = &grid.read(cx).layout;
+        layout.column_x(layout.text_column_index().unwrap()) + 8.0
+    });
+    press(arrow_x, row_y(3), false, cx);
+    assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
+    press(start_x, row_y(4), false, cx);
+    assert_eq!(selection(cx), (Some(5), vec![5]));
+    press(arrow_x, row_y(3), false, cx);
+    assert_eq!(shown(cx), [1, 2, 3, 4, 6]);
+    assert_eq!(selection(cx), (Some(4), vec![4, 5]));
+
+    session.update(cx, |s, cx| s.set_selection(Selection::single(ids[5]), cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
 }
