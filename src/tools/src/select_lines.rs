@@ -548,7 +548,7 @@ pub fn select_lines(
                 true
             },
         );
-        session.run(command)?;
+        session.run_keeping_marks(command)?;
         if moves {
             selection.selected = moved_set;
         } else if removes {

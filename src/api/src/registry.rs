@@ -1,13 +1,16 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use hikari_document::DocumentId;
+use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_plugin_protocol::PluginRpcError;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::events::{ApiEvent, EventBus, EventCallback};
-use crate::host::{ApiHost, DialogAnswer, DialogControlInfo};
+use crate::host::{
+    ApiHost, DialogAnswer, DialogControlInfo, PanelState, ProjectHost, ProjectState,
+};
 use crate::operations::dispatch_operation;
 use crate::reference::FROZEN_REFERENCE_JSON;
 use crate::schema::{check_schema, validate};
@@ -56,7 +59,7 @@ impl ApiError {
         Self {
             code: code.into(),
             message: message.into(),
-            data: Value::Object(Map::new()),
+            data: Value::Null,
         }
     }
 
@@ -99,6 +102,11 @@ pub fn fail(code: &str, message: impl Into<String>) -> ApiResult {
 }
 
 #[inline]
+pub(crate) fn err_with(code: &str, message: impl Into<String>, data: Value) -> Box<ApiError> {
+    Box::new(ApiError::with_data(code, message, data))
+}
+
+#[inline]
 pub fn fail_with(code: &str, message: impl Into<String>, data: Value) -> ApiResult {
     Err(Box::new(ApiError::with_data(code, message, data)))
 }
@@ -129,13 +137,6 @@ impl Caller {
     pub fn plugin_id(&self) -> Option<&str> {
         self.id.strip_prefix("plugin:")
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OwnedMark {
-    pub line: u64,
-    pub colour: String,
-    pub tooltip: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -656,12 +657,35 @@ impl Drop for WriteGuard {
     }
 }
 
+struct SeenDocument {
+    revision: u64,
+    selection: Selection,
+}
+
+/// What subscribers were last told, so that each change is announced once.
+#[derive(Default)]
+struct Seen {
+    documents: Vec<DocumentId>,
+    editing_target: Option<DocumentId>,
+    project: Option<ProjectState>,
+    sessions: HashMap<DocumentId, SeenDocument>,
+}
+
+impl SeenDocument {
+    fn of(session: &DocumentSession) -> Self {
+        Self {
+            revision: session.revision(),
+            selection: session.selection().clone(),
+        }
+    }
+}
+
 pub struct Api {
     registry: &'static Registry,
     grants: HashMap<String, CallerGrants>,
     next_grant: u64,
     groups: UndoGroups,
-    marks_by_owner: HashMap<(String, u64), Vec<OwnedMark>>,
+    seen: Seen,
     events: EventBus,
     writing: Arc<AtomicBool>,
     writing_caller: Option<String>,
@@ -680,7 +704,7 @@ impl Api {
             grants: HashMap::new(),
             next_grant: 1,
             groups: UndoGroups::new(),
-            marks_by_owner: HashMap::new(),
+            seen: Seen::default(),
             events: EventBus::new(),
             writing: Arc::new(AtomicBool::new(false)),
             writing_caller: None,
@@ -702,7 +726,7 @@ impl Api {
             grants: HashMap::new(),
             next_grant: 1,
             groups: UndoGroups::new(),
-            marks_by_owner: HashMap::new(),
+            seen: Seen::default(),
             events: self.events.clone(),
             writing: Arc::clone(&self.writing),
             writing_caller: None,
@@ -720,7 +744,7 @@ impl Api {
         let Some(op) = self.registry.find(operation_name) else {
             return fail_with(
                 errors::UNKNOWN_OPERATION,
-                format!("No API operation is named \"{operation_name}\"."),
+                format!("No operation is named \"{operation_name}\"."),
                 serde_json::json!({ "operation": operation_name }),
             );
         };
@@ -732,17 +756,14 @@ impl Api {
             if !(given.as_object().is_some_and(Map::is_empty) && op.fast_empty_params)
                 && let Some(failure) = validate(&op.params, given, self.registry.defs())
             {
+                let place = if failure.path.is_empty() {
+                    "object"
+                } else {
+                    &failure.path
+                };
                 return fail_with(
                     errors::INVALID_PARAMS,
-                    format!(
-                        "{}: {}",
-                        if failure.path.is_empty() {
-                            "params"
-                        } else {
-                            &failure.path
-                        },
-                        failure.message
-                    ),
+                    format!("Parameter {place}: {}.", failure.message),
                     serde_json::json!({ "pointer": failure.path }),
                 );
             }
@@ -757,9 +778,10 @@ impl Api {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return fail(
+            return fail_with(
                 errors::BUSY,
                 "Another write is applying; try again after it.",
+                json!({}),
             );
         }
         let _guard = WriteGuard(Arc::clone(&self.writing));
@@ -861,14 +883,6 @@ impl Api {
         &mut self.groups
     }
 
-    pub(crate) fn marks_ref(&self) -> &HashMap<(String, u64), Vec<OwnedMark>> {
-        &self.marks_by_owner
-    }
-
-    pub(crate) fn marks_mut(&mut self) -> &mut HashMap<(String, u64), Vec<OwnedMark>> {
-        &mut self.marks_by_owner
-    }
-
     pub fn macro_ran(
         &mut self,
         host: &ApiHost<'_>,
@@ -941,46 +955,81 @@ impl Api {
         self.events.unsubscribe_caller(caller_id);
     }
 
+    /// Announces every change of the open Documents, the active one, their selections and the
+    /// Project since the last announcement.
+    pub fn observe(&mut self, host: &mut ApiHost<'_>) {
+        let Some(docs) = host.documents.as_deref() else {
+            return;
+        };
+        let open: Vec<DocumentId> = docs.documents().into_iter().map(|d| d.id).collect();
+        let target = docs.editing_target();
+        let moved = open != self.seen.documents || target != self.seen.editing_target;
+        self.seen.sessions.retain(|id, _| open.contains(id));
+        let mut changed = Vec::new();
+        for &id in &open {
+            let Some(session) = docs.session(id) else {
+                continue;
+            };
+            match self.seen.sessions.entry(id) {
+                Entry::Vacant(slot) => {
+                    slot.insert(SeenDocument::of(session));
+                }
+                Entry::Occupied(slot) => {
+                    let seen = slot.get();
+                    changed.push((
+                        id,
+                        seen.revision != session.revision(),
+                        seen.selection != *session.selection(),
+                    ));
+                }
+            }
+        }
+        self.seen.documents = open;
+        self.seen.editing_target = target;
+        if moved {
+            self.documents_changed(host);
+        }
+        let project = host.project.and_then(ProjectHost::project);
+        if project != self.seen.project {
+            self.seen.project = project;
+            self.project_changed(host);
+        }
+        for (id, content, selection) in changed {
+            if content {
+                self.document_changed(host, id);
+            }
+            if selection {
+                self.selection_changed(host, id);
+            }
+        }
+    }
+
     pub fn document_changed(&mut self, host: &mut ApiHost<'_>, document: DocumentId) {
-        let editing_target = host
-            .documents
-            .as_deref()
-            .and_then(|d| d.editing_target())
-            .map(|d| d.0);
-        if let Some(docs) = host.documents.as_deref_mut() {
-            self.groups
-                .changed(document, self.writing_caller.as_deref(), docs);
+        let Some(docs) = host.documents.as_deref_mut() else {
+            return;
+        };
+        if docs.session(document).is_none() {
+            return;
         }
-
-        let mut changed_sources = Vec::new();
-        if let (Some(docs), Some(problems)) =
-            (host.documents.as_deref(), host.problems.as_deref_mut())
-            && let Some(session) = docs.session(document)
-        {
-            changed_sources = problems.refresh(document, session.document());
-        }
-
-        if self.events.has_listener("document.changed")
-            && let Some(docs) = host.documents.as_deref()
-            && let Some(session) = docs.session(document)
-        {
-            let revision = session.revision();
+        self.groups
+            .changed(document, self.writing_caller.as_deref(), docs);
+        let editing_target = docs.editing_target().map(|d| d.0);
+        let Some(session) = docs.session(document) else {
+            return;
+        };
+        self.seen
+            .sessions
+            .entry(document)
+            .and_modify(|seen| seen.revision = session.revision())
+            .or_insert_with(|| SeenDocument::of(session));
+        if self.events.has_listener("document.changed") {
             let step_bytes = session.step_name(session.history_cursor()).unwrap_or(&[]);
             let step = String::from_utf8_lossy(step_bytes).into_owned();
-            let event = ApiEvent::document_changed(document.0, revision, step);
+            let event = ApiEvent::document_changed(document.0, session.revision(), step);
             self.events.emit(&event, editing_target);
         }
-
-        if !changed_sources.is_empty() && self.events.has_listener("problems.changed") {
-            let event = ApiEvent::new(
-                "problems.changed",
-                Some(document.0),
-                serde_json::json!({
-                    "document": document.0,
-                    "sources": changed_sources,
-                }),
-            );
-            self.events.emit(&event, editing_target);
+        if let Some(problems) = host.problems.as_deref_mut() {
+            problems.refresh(document.0, session.document());
         }
     }
 
@@ -1005,15 +1054,18 @@ impl Api {
     }
 
     pub fn selection_changed(&mut self, host: &ApiHost<'_>, document: DocumentId) {
-        if !self.events.has_listener("selection.changed") {
-            return;
-        }
         let Some(docs) = host.documents.as_deref() else {
             return;
         };
         let Some(session) = docs.session(document) else {
             return;
         };
+        if let Some(seen) = self.seen.sessions.get_mut(&document) {
+            seen.selection = session.selection().clone();
+        }
+        if !self.events.has_listener("selection.changed") {
+            return;
+        }
         let sel = session.selection();
         let selected: Vec<u64> = session
             .document()
@@ -1070,16 +1122,17 @@ impl Api {
     }
 
     pub fn command_ran(&mut self, command: &str, ok: bool) {
-        if !self.events.has_listener("command.ran") {
+        self.events.command_ran(command, ok);
+    }
+
+    fn project_changed(&mut self, host: &ApiHost<'_>) {
+        if !self.events.has_listener("project.changed") {
             return;
         }
         let event = ApiEvent::new(
-            "command.ran",
+            "project.changed",
             None,
-            serde_json::json!({
-                "command": command,
-                "ok": ok,
-            }),
+            serde_json::json!({ "project": project_json(host) }),
         );
         self.events.emit(&event, None);
     }
@@ -1093,17 +1146,7 @@ impl Api {
         };
         for state in panels.panels() {
             if state.id == panel {
-                let event = ApiEvent::new(
-                    "panel.changed",
-                    None,
-                    serde_json::json!({
-                        "panel": state.id,
-                        "title": state.title,
-                        "open": state.open,
-                        "floating": state.floating,
-                        "focused": state.focused,
-                    }),
-                );
+                let event = ApiEvent::new("panel.changed", None, panel_json(&state));
                 self.events.emit(&event, None);
             }
         }
@@ -1178,6 +1221,25 @@ impl Api {
     }
 }
 
+pub(crate) fn project_json(host: &ApiHost<'_>) -> Value {
+    match host.project.and_then(ProjectHost::project) {
+        Some(project) => {
+            serde_json::json!({ "name": project.name, "trusted": project.trusted })
+        }
+        None => Value::Null,
+    }
+}
+
+pub(crate) fn panel_json(panel: &PanelState) -> Value {
+    serde_json::json!({
+        "panel": panel.id,
+        "title": panel.title,
+        "open": panel.open,
+        "floating": panel.floating,
+        "focused": panel.focused,
+    })
+}
+
 pub(crate) fn dialog_control_to_json(ctrl: &DialogControlInfo) -> Value {
     let mut obj = Map::new();
     obj.insert("name".to_owned(), Value::from(ctrl.name.as_str()));
@@ -1188,7 +1250,7 @@ pub(crate) fn dialog_control_to_json(ctrl: &DialogControlInfo) -> Value {
     if !ctrl.hint.is_empty() {
         obj.insert("hint".to_owned(), Value::from(ctrl.hint.as_str()));
     }
-    if !ctrl.items.is_empty() {
+    if ctrl.kind == "dropdown" {
         obj.insert(
             "items".to_owned(),
             Value::Array(ctrl.items.iter().map(|s| Value::from(s.as_str())).collect()),
@@ -1207,21 +1269,19 @@ pub(crate) fn dialog_control_to_json(ctrl: &DialogControlInfo) -> Value {
 }
 
 pub(crate) fn dialog_answer_to_json(ans: &DialogAnswer) -> Value {
-    let mut obj = Map::new();
-    if !ans.key.is_empty() {
-        obj.insert("key".to_owned(), Value::from(ans.key.as_str()));
-    }
-    obj.insert("values".to_owned(), Value::Object(ans.values.clone()));
-    if !ans.button.is_empty() {
-        obj.insert("button".to_owned(), Value::from(ans.button.as_str()));
-    }
-    if !ans.controls.is_empty() {
-        obj.insert(
-            "controls".to_owned(),
-            Value::Array(ans.controls.iter().map(dialog_control_to_json).collect()),
-        );
-    }
-    Value::Object(obj)
+    let values: Map<String, Value> = ans
+        .values
+        .iter()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    let controls: Vec<Value> = ans.controls.iter().map(dialog_control_to_json).collect();
+    serde_json::json!({
+        "key": ans.key,
+        "values": values,
+        "button": ans.button,
+        "controls": controls,
+    })
 }
 
 fn is_windows_drive(s: &str) -> bool {

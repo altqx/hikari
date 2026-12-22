@@ -278,7 +278,7 @@ pub fn default_menu_bar() -> MenuBarModel {
             "video",
             "main-window-video",
             vec![
-                MenuItem::command("GLOBAL_OPEN_VIDEO", "main-window-open-video-35879ba2"),
+                MenuItem::command("GLOBAL_OPEN_VIDEO", "main-window-open-video-b48333f4"),
                 MenuItem::submenu(
                     "video-recently-opened-videos",
                     "main-window-recently-opened-videos",
@@ -502,12 +502,10 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "GLOBAL_AUTOMATION_REPEAT_LAST_RUN",
                     "main-window-repeat-last-run",
                 ),
-                MenuItem::label_only("main-window-cancel-macro"),
+                MenuItem::command("GLOBAL_AUTOMATION_CANCEL_MACRO", "main-window-cancel-macro"),
                 MenuItem::Separator,
-                MenuItem::label_only("main-window-show-panel"),
+                MenuItem::command("GLOBAL_AUTOMATION_SHOW_PANEL", "main-window-show-panel"),
                 MenuItem::command("GLOBAL_PLUGINS", "main-window-pl-ugins"),
-                MenuItem::Separator,
-                MenuItem::Separator,
             ],
         ),
         TopMenu::new(

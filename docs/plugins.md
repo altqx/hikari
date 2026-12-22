@@ -110,6 +110,7 @@ The marketplace website's Install in HikariSub opens `hikarisub://plugin/install
 | `<cache>/plugins/<id>/` | The plugin's cache, cleared on every install and on uninstall. |
 | `<user folder>/plugins/.previous/<id>/` | The version the last update replaced, for Roll back. |
 | `<user folder>/plugin-programs/<id>/<sha256>/` | Its [downloaded programs](#programs), one folder per download. |
+| `<user folder>/cache/plugin-code/<id>/` | HikariSub's compiled copy of its code. Neither the plugin nor its programs can write here. |
 | `<user folder>/plugins.json` | Per id: `version`, `enabled`, the pinned `key`, the remembered folder `grants`, the `settings` a plugin or the user changed, `source`, and `installed`, its place in install order (kept across updates, which decides which plugin's [format](#formats) reads a file first); for [updates](#updates-roll-back-and-revocation), `autoUpdate` (only when off), `skip`, `previous`, `held` and `revoked` (`reason`, `lastGood`). |
 | `<user folder>/marketplace.json` | `serial`: the highest marketplace index serial accepted. |
 
@@ -146,7 +147,7 @@ Automation > Plugins… (`GLOBAL_PLUGINS`, 5231) opens the dockable **Plugins** 
 - **Errors.** A plugin that didn't start, crashed or was stopped shows the error and its traceback, with Start again and Copy.
 - **Actions.** Install from file… for a new plugin, then per plugin Update to <version> (a marketplace install with a newer listed version), Update from file…, Open data folder and Uninstall…. Update from file… refuses a package with a different id.
 - **Move to the marketplace.** A file install whose id the marketplace lists, signed with the listing's author key and not newer than the listed version, offers "Move to the marketplace", which installs the listed version as a marketplace install, or "Not now".
-- **Marketplace.** Search matches name, summary and author, and the box narrows to one category. A listing shows the newest version this HikariSub can run, its description, screenshots, permissions, what it needs ("HikariSub <version> or later"), licence, last update and source. Install or Update to <version> downloads it and opens the install question, which says it was signed by the author and checked against the marketplace. A plugin with full access warns that it gets full access to the computer and asks for Install with full access.
+- **Marketplace.** Search matches name, summary and author, and the box narrows to one category. A listing shows the newest version this HikariSub can run, its description, screenshots, permissions, what it needs ("HikariSub <version> or later"), licence, last update and source. Install or Update to <version> downloads it and opens the install question, which says it was signed by the author and checked against the marketplace. A Full trust plugin shows a warning that names what Full trust adds, and asks for Install with full trust.
 - **From an agent.** An Agent thread can scaffold a plugin into `<user folder>/ai/plugins/` and ask to install it, or a `.hikariplugin` the user gave it. Every install asks in the Agent panel with the same facts as the install question, whatever the thread's mode ([AI-written plugins](ai-agent.md#ai-written-plugins)).
 
 ## Running a plugin
@@ -157,9 +158,9 @@ Each enabled plugin runs in its own `hikari-plugin-helper` process, started when
 - **Unrestricted.** The full LuaJIT libraries, with `package.path` pointed at the package's `lua/` folder and `package.cpath` at its `lib/`. Installing one shows the full-trust warning. Only these plugins can ship [QML panels](#qml-panels), and the warning then adds "Shows its own panels inside HikariSub".
 - **Memory.** A counting allocator caps the state at 2 GB. A command or event that hits the cap fails with "the plugin ran out of memory: it may hold 2 GB", and the plugin keeps running.
 - **Time.** The load, each command, each event and each timer callback runs one at a time, with no time limit. One that runs longer than 10 seconds, and isn't a [job](#long-jobs), shows a "still working" card with Stop ([Background plugins and time](#background-plugins-and-time)). Time HikariSub spends answering the plugin (an API call, a setting) doesn't count toward the 10 seconds.
-- **The sandbox.** A restricted plugin's helper starts in an operating-system sandbox, `hikari_sandbox` ([ADR 0029](adr/0029-the-ai-sidecar-runs-in-an-os-sandbox.md)): Landlock and seccomp on Linux, an AppContainer on Windows. Its profile is `HikariSub.Plugin.<the first 32 hex digits of the id's SHA-256>`: the helper's folder to read and execute, the plugin's package folder to read, nothing else, and no network. The helper needs no more, because HikariSub itself opens the files a plugin was granted (`hikari.files`) and makes its requests (`hikari.net.fetch`).
-- **Full trust plugins run outside the sandbox,** with the same access as HikariSub.
-- **Where the sandbox can't apply,** for example on a kernel without Landlock or seccomp, restricted plugins still run under the limits above. HikariSub logs what is missing under `hikari.plugins.sandbox`, and the plugin's details say "HikariSub keeps it to these permissions, but it isn’t sandboxed on this system."
+- **The sandbox.** Every plugin's helper, Full trust or not, starts in an operating-system sandbox, `hikari_sandbox` ([ADR 0029](adr/0029-the-ai-sidecar-runs-in-an-os-sandbox.md)): Landlock and seccomp on Linux, an AppContainer on Windows. Its profile is `HikariSub.Plugin.<the first 32 hex digits of the id's SHA-256>`: the helper's folder to read and execute, the plugin's package folder to read, the folder with HikariSub's compiled copy of the plugin to read and write, nothing else, and no network. The helper needs no more, because HikariSub itself opens the files a plugin was granted (`hikari.files`) and makes its requests (`hikari.net.fetch`).
+- **Where the system lacks the sandbox,** for example on a kernel without Landlock or seccomp, the plugin still runs, kept to its permissions by WebAssembly and HikariSub. The Log says what is missing, and the plugin's details say "HikariSub keeps it to these permissions, but it isn’t sandboxed on this system." The plugin's [programs](#programs) don't start there.
+- **Where the system has the sandbox but it can't be set up** for a plugin, the plugin doesn't start. A notice and the plugin's details say why.
 
 ### The helper protocol
 
@@ -454,7 +455,7 @@ A request is a URL, or `{url, method, headers, body, encoding}`. `method` is `GE
 
 HikariSub refuses the request, with the error `refused` and its `reason`, or `not_granted`:
 
-- **`network_off`.** Settings › Updates and privacy › Let plugins connect to the internet is off. It turns off `hikari.net.fetch` for every plugin at once. A Full trust plugin can still open its own connections, because it runs outside the sandbox.
+- **`network_off`.** Settings › Updates and privacy › Let plugins connect to the internet is off. It turns off `hikari.net.fetch` for every plugin at once. A plugin's helper has no network of its own, Full trust or not. [Programs](#programs) says what the setting does to a plugin's programs.
 - **`not_https`.** The URL isn't `https://`. **`port`.** It names a port other than 443.
 - **`not_granted`**, with `host`. The host isn't one of the manifest's `permissions.network.hosts`, matched exactly. The plugin manager shows those hosts, and so does the install.
 - **`too_large`**, **`not_text`** (an answer that isn't UTF-8, without `encoding = "base64"`), **`failed`** and **`timeout`** (30 seconds).

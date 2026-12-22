@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_tools::export_steps::{
-    ExportRecipe, ExportScriptInfo, ExportStep, ExportStepProblem, ExportStepValue,
+    ExportFilterError, ExportFilterOutput, ExportFilterRunner, ExportRecipe, ExportScriptInfo,
+    ExportStep, ExportStepProblem, ExportStepSettings, ExportStepState, ExportStepValue,
     ExportStepsContext, FrameRateChange, ScriptFilterInfo, ScriptReadyState, available_steps,
     constant_frame_times, default_settings, export_filter_names, export_filters_line,
     fix_unknown_styles, new_step_list, recipe_from_export_filters, run_export_steps,
@@ -298,4 +300,61 @@ fn transform_frame_rate_needs_timecodes_for_a_variable_output() {
     );
     assert!(result.failed);
     assert_eq!(result.steps[0].problem, ExportStepProblem::BadFrameRate);
+}
+
+struct AcceptsEveryScript(Mutex<Vec<(String, String)>>);
+
+impl ExportFilterRunner for AcceptsEveryScript {
+    fn is_available(&self, _: &str, _: &str) -> bool {
+        true
+    }
+
+    fn run_filter(
+        &self,
+        script_file: &str,
+        filter_name: &str,
+        document: &SubtitleDocument,
+        _: &ExportStepSettings,
+        _: &AtomicBool,
+    ) -> Result<ExportFilterOutput, ExportFilterError> {
+        let ran = (script_file.to_owned(), filter_name.to_owned());
+        self.0.lock().expect("runs").push(ran);
+        Ok(ExportFilterOutput {
+            document: document.clone(),
+            lines_changed: 0,
+            warnings: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn a_file_names_filters_of_loaded_scripts_and_never_a_script_to_run() {
+    let garbage = "Export Filters: Glow|/tmp/other.lua|other.lua/Run|lua:/tmp/other.lua/Run|C:\\other.lua/Run|os.exit()";
+    let document = document_with("", garbage);
+    let available = available_steps(&[script(
+        "/user/automation/autoload/glow.lua",
+        vec![("Glow", 10, false)],
+        ScriptReadyState::Ready,
+    )]);
+    let recipe = recipe_from_export_filters(&export_filter_names(&document), &available);
+    assert_eq!(recipe.steps.len(), 6);
+
+    let runner = AcceptsEveryScript(Mutex::default());
+    let context = ExportStepsContext {
+        filters: Some(&runner),
+        ..ExportStepsContext::default()
+    };
+    let result = run_export_steps(
+        document,
+        &recipe,
+        &available,
+        context,
+        &AtomicBool::new(false),
+    );
+
+    let ran = runner.0.into_inner().expect("runs");
+    assert_eq!(ran, [("glow.lua".to_owned(), "Glow".to_owned())]);
+    for step in &result.steps[1..] {
+        assert_eq!(step.state, ExportStepState::Skipped, "{}", step.id);
+    }
 }

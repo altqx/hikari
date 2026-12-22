@@ -25,6 +25,8 @@ pub struct PluginFolders {
     pub plugins: PathBuf,
     pub data: PathBuf,
     pub cache: PathBuf,
+    /// HikariSub's compiled copies of plugin code; no plugin or program may write there.
+    pub compiled: PathBuf,
     pub registry: PathBuf,
 }
 
@@ -327,6 +329,16 @@ impl Installer {
         self.folders.cache.join(self.key_of(id))
     }
 
+    pub fn compiled_folder(&self, id: &str) -> PathBuf {
+        self.folders.compiled.join(self.key_of(id))
+    }
+
+    fn clear_caches(&self, key: &str) {
+        for folder in [&self.folders.cache, &self.folders.compiled] {
+            let _ = remove_path_all(&folder.join(key));
+        }
+    }
+
     pub fn secret_prefix(&self, id: &str) -> String {
         let prefix = if self.key_of(id).starts_with('.') {
             "plugin-dev/"
@@ -475,7 +487,7 @@ impl Installer {
             entry.enabled = existing.enabled;
             keep_choices(&mut entry, existing, manifest);
         } else {
-            let _ = remove_path_all(&self.folders.cache.join(&key));
+            self.clear_caches(&key);
         }
         let data_dir = self.folders.data.join(&key);
         fs::create_dir_all(&data_dir)
@@ -536,7 +548,7 @@ impl Installer {
         if existing.is_none() {
             let _ = remove_path_all(&previous);
         }
-        let _ = remove_path_all(&self.folders.cache.join(&manifest.id));
+        self.clear_caches(&manifest.id);
         let data_dir = self.folders.data.join(&manifest.id);
         fs::create_dir_all(&data_dir)
             .map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
@@ -600,7 +612,7 @@ impl Installer {
             let _ = fs::rename(&swapping, &previous);
             return Err(err);
         }
-        let _ = remove_path_all(&self.folders.cache.join(id));
+        self.clear_caches(id);
         let left = entry.version.clone();
         std::mem::swap(&mut entry.version, &mut entry.previous);
         entry.skip = if skip_left {
@@ -712,7 +724,7 @@ impl Installer {
             .remove(&key)
             .ok_or_else(|| format!("not installed: {id}"))?;
         if entry.source == Source::Dev {
-            let _ = remove_path_all(&self.folders.cache.join(&key));
+            self.clear_caches(&key);
             if remove_data {
                 let _ = remove_path_all(&self.folders.data.join(&key));
             }
@@ -724,7 +736,7 @@ impl Installer {
             remove_path_all(&folder)
                 .map_err(|e| format!("cannot remove {}: {e}", folder.display()))?;
         }
-        let _ = remove_path_all(&self.folders.cache.join(id));
+        self.clear_caches(id);
         let _ = remove_path_all(&self.previous_folder(id));
         if remove_data {
             let data = self.folders.data.join(id);

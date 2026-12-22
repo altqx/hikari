@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
+use hikari_ai::AiApiHost;
 use hikari_ai::agent_controller::AgentWorkspaceHost;
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
@@ -19,14 +20,16 @@ struct WorkspaceSnapshot {
 pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
     urls: UnboundedSender<String>,
+    api: Arc<dyn AiApiHost>,
 }
 
 impl AppAgentWorkspaceHost {
-    pub(crate) fn new() -> (Arc<Self>, UnboundedReceiver<String>) {
+    pub(crate) fn new(api: Arc<dyn AiApiHost>) -> (Arc<Self>, UnboundedReceiver<String>) {
         let (urls, rx) = unbounded();
         let host = Arc::new(Self {
             snapshot: RwLock::new(WorkspaceSnapshot::default()),
             urls,
+            api,
         });
         (host, rx)
     }
@@ -69,6 +72,10 @@ impl AppAgentWorkspaceHost {
 }
 
 impl AgentWorkspaceHost for AppAgentWorkspaceHost {
+    fn api(&self) -> Option<Arc<dyn AiApiHost>> {
+        Some(Arc::clone(&self.api))
+    }
+
     fn editing_target(&self) -> Option<u64> {
         self.snapshot.read().ok()?.editing_target
     }

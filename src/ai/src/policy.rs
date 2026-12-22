@@ -1,3 +1,5 @@
+use hikari_settings::find_setting;
+use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -157,92 +159,79 @@ const RISKY_COMMANDS: &[RiskyName] = &[
     },
 ];
 
-const RISKY_SETTINGS: &[RiskyName] = &[
-    RiskyName {
-        name: "automation.scriptEditor",
-        risk: Risk::Programs,
-        reason: "It changes the program that opens Automation scripts.",
-    },
-    RiskyName {
-        name: "automation.lastScript",
-        risk: Risk::Programs,
-        reason: "It changes the script that Run last script runs.",
-    },
-    RiskyName {
-        name: "automation.disabledAutoload",
-        risk: Risk::Programs,
-        reason: "It turns Autoload scripts on or off.",
-    },
-    RiskyName {
-        name: "updater.autoInstall",
-        risk: Risk::Programs,
-        reason: "It lets HikariSub install its updates without asking.",
-    },
-    RiskyName {
-        name: "plugins.autoUpdate",
-        risk: Risk::Plugins,
-        reason: "It lets plugins install their updates without asking.",
-    },
-    RiskyName {
-        name: "plugins.network",
-        risk: Risk::Plugins,
-        reason: "It lets plugins reach the network.",
-    },
-    RiskyName {
-        name: "automation.trustedFolders",
-        risk: Risk::Plugins,
-        reason: "It trusts the Automation scripts in more folders.",
-    },
-];
+/// The setting a call would change although only the user may.
+pub fn user_only_setting<'a>(operation: &str, params: &'a Value) -> Option<&'a str> {
+    if operation != "settings.set" {
+        return None;
+    }
+    let setting = string_at(params, "setting");
+    let id = RENAMED_SETTINGS
+        .iter()
+        .find(|renamed| renamed.from == setting)
+        .map_or(setting, |renamed| renamed.to);
+    find_setting(id)?.guard().map(|_| setting)
+}
 
-const RISKY_SETTING_PREFIXES: &[RiskyName] = &[
-    RiskyName {
-        name: "privacy.",
-        risk: Risk::Network,
-        reason: "It changes what HikariSub sends over the network.",
-    },
-    RiskyName {
-        name: "ai.",
-        risk: Risk::AiSettings,
-        reason: "It changes an AI setting.",
-    },
-];
-
-pub const WRITE_OPERATIONS: &[&str] = &[
-    "automation.run",
-    "automation.run_macro",
-    "commands.run",
-    "document.apply",
-    "document.group_begin",
-    "document.group_end",
-    "effects.apply",
-    "effects.save",
-    "files.write",
-    "karaoke.align",
-    "karaoke.apply_template",
-    "marks.clear",
-    "marks.set",
-    "panels.close",
-    "panels.focus",
-    "panels.open",
-    "plugins.install",
-    "plugins.run",
-    "plugins.scaffold",
-    "presence.set_text",
-    "problems.clear",
-    "problems.fix",
-    "problems.set",
-    "programs.run",
-    "programs.send",
-    "programs.start",
-    "programs.stop",
-    "selection.set",
-    "settings.open",
-    "settings.set",
-    "status_items.set",
-    "translation.project_write",
-    "typeset.apply",
-    "video.set_keyframes",
+pub const READ_OPERATIONS: &[&str] = &[
+    "api.version",
+    "audio.info",
+    "audio.peaks",
+    "automation.macros",
+    "commands.list",
+    "documents.get",
+    "documents.list",
+    "effects.edit",
+    "effects.graph",
+    "effects.graphs",
+    "effects.preview",
+    "files.list",
+    "files.read",
+    "formats.list",
+    "info.list",
+    "karaoke.check",
+    "karaoke.furigana",
+    "karaoke.kanji",
+    "karaoke.onsets",
+    "karaoke.snap",
+    "karaoke.split",
+    "karaoke.syllables",
+    "karaoke.template_preview",
+    "karaoke.time",
+    "lines.find",
+    "lines.get",
+    "lines.list",
+    "marks.list",
+    "nodes.catalogue",
+    "nodes.validate",
+    "panels.list",
+    "plugins.list",
+    "plugins.manifest",
+    "plugins.review",
+    "problems.list",
+    "project.info",
+    "selection.get",
+    "settings.get",
+    "settings.list",
+    "skills.list",
+    "skills.read",
+    "styles.list",
+    "translation.project",
+    "typeset.check",
+    "typeset.clip",
+    "typeset.drawing",
+    "typeset.hydra",
+    "typeset.perspective",
+    "typeset.shift",
+    "vcs.refs",
+    "vcs.show",
+    "video.colours",
+    "video.frame",
+    "video.frame_at_time",
+    "video.frames",
+    "video.info",
+    "video.ink_bounds",
+    "video.keyframes",
+    "video.time_of_frame",
 ];
 
 pub const VIEW_WRITES: &[&str] = &[
@@ -436,23 +425,22 @@ where
         }
         return RiskCheck::default();
     }
-    let check = named(RISKY_SETTINGS, setting);
-    if check.risk != Risk::None {
-        return check;
-    }
-    for prefix in RISKY_SETTING_PREFIXES {
-        if setting.starts_with(prefix.name) {
-            return RiskCheck {
-                risk: prefix.risk,
-                reason: prefix.reason.to_owned(),
-            };
-        }
+    if setting.starts_with("ai.") {
+        return RiskCheck {
+            risk: Risk::AiSettings,
+            reason: "It changes an AI setting.".to_owned(),
+        };
     }
     RiskCheck::default()
 }
 
+/// Whether an agent's call may change something; an operation unknown here counts as one that does.
+pub fn is_change(operation: &str) -> bool {
+    !READ_OPERATIONS.contains(&operation)
+}
+
 pub fn asks_permission(operation: &str) -> bool {
-    WRITE_OPERATIONS.contains(&operation) && !VIEW_WRITES.contains(&operation)
+    is_change(operation) && !VIEW_WRITES.contains(&operation)
 }
 
 pub fn decide(mode: AgentMode, operation: &str, is_always_ask: bool, allowed: bool) -> Decision {
@@ -587,6 +575,7 @@ pub fn judge_verdict(answer: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_settings::SETTING_DEFINITIONS;
 
     const SAFE: &[&str] = &["/home/u/subs", "/home/u/.local/share/HikariSub"];
 
@@ -617,6 +606,22 @@ mod tests {
 
     fn setting_risk(setting: &str, value: Value) -> Risk {
         risk_of("settings.set", json!({"setting": setting, "value": value}))
+    }
+
+    #[test]
+    fn agent_policy_every_operation_that_writes_is_a_change_and_so_is_an_unknown_one() {
+        let reference: Value =
+            serde_json::from_str(include_str!("../../api/data/reference-v1.json")).unwrap();
+        let operations = reference["operations"].as_array().unwrap();
+        let known: Vec<&str> = operations.iter().map(|op| string_at(op, "name")).collect();
+        for op in operations {
+            let name = string_at(op, "name");
+            assert_eq!(is_change(name), string_at(op, "access") != "read", "{name}");
+        }
+        for listed in READ_OPERATIONS.iter().chain(VIEW_WRITES) {
+            assert!(known.contains(listed), "{listed}");
+        }
+        assert!(asks_permission("documents.replace_everything"));
     }
 
     #[test]
@@ -750,18 +755,6 @@ mod tests {
         ] {
             assert_eq!(command_risk(cmd), Risk::Programs, "{cmd}");
         }
-        for setting in [
-            "automation.scriptEditor",
-            "automation.lastScript",
-            "automation.disabledAutoload",
-            "updater.autoInstall",
-        ] {
-            assert_eq!(
-                setting_risk(setting, json!(true)),
-                Risk::Programs,
-                "{setting}"
-            );
-        }
         for prog in ["whisperx", "mfa"] {
             assert_eq!(
                 risk_of("karaoke.align", json!({"program": prog})),
@@ -779,35 +772,29 @@ mod tests {
     }
 
     #[test]
-    fn agent_policy_installing_or_trusting_plugins_and_scripts_asks() {
-        for setting in [
-            "plugins.autoUpdate",
-            "plugins.network",
-            "automation.trustedFolders",
-        ] {
+    fn agent_policy_settings_kept_for_the_user_are_refused() {
+        let kept = |id: &str| {
+            user_only_setting("settings.set", &json!({"setting": id, "value": true})).is_some()
+        };
+        for setting in SETTING_DEFINITIONS {
             assert_eq!(
-                setting_risk(setting, json!(true)),
-                Risk::Plugins,
-                "{setting}"
+                kept(setting.id),
+                setting.guard().is_some(),
+                "{}",
+                setting.id
             );
         }
-        assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
+        assert!(kept("trust.folders"));
+        assert!(kept("automation.trustedFolders"));
     }
 
     #[test]
-    fn agent_policy_sending_to_network_and_ai_settings_ask() {
-        for setting in [
-            "privacy.alwaysSendCrashReports",
-            "privacy.usageData",
-            "privacy.discordFileName",
-        ] {
-            assert_eq!(
-                setting_risk(setting, json!(true)),
-                Risk::Network,
-                "{setting}"
-            );
-        }
-        assert_eq!(setting_risk("ai.off", json!(true)), Risk::AiSettings);
+    fn agent_policy_ai_settings_ask() {
+        assert_eq!(
+            setting_risk("ai.promptCaching", json!(true)),
+            Risk::AiSettings
+        );
         assert_eq!(setting_risk("video.zoom", json!(1)), Risk::None);
+        assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
     }
 }
