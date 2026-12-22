@@ -34,7 +34,7 @@ pub struct NodeLibraryDialog {
 
 /// Opens the Manage library dialog over `window`, which must render a [`hikari_shell::DialogHost`].
 pub fn open_library_dialog(window: &mut Window, cx: &mut App) {
-    let effects = NodeEffects::global(cx);
+    let effects = NodeEffects::of(window, cx);
     let view = cx.new(|cx| NodeLibraryDialog::new(effects, cx));
     let mut spec = DialogWindowSpec::new(
         "nodeLibrary",

@@ -5,7 +5,7 @@ use gpui::{
     FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px, size,
 };
-use hikari_shell::{CommandRegistry, MediaSessionHandle};
+use hikari_shell::CommandRegistry;
 
 use crate::controller::ProblemItem;
 use crate::graph_menus::{library_entries, pick_graph_source, preset_entries};
@@ -44,7 +44,7 @@ pub struct NodeModeBarView {
 
 impl NodeModeBarView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         let focus = cx.focus_handle();
         let subscriptions = vec![
             cx.observe(&effects, |this, _, cx| {
@@ -213,9 +213,11 @@ impl NodeModeBarView {
             .enabled(c.can_apply_selected())
             .entry(),
         );
-        let has_video = cx
-            .try_global::<MediaSessionHandle>()
-            .is_some_and(|m| m.0.read(cx).timeline().video_path().is_some());
+        let has_video = self
+            .effects
+            .read(cx)
+            .media(cx)
+            .is_some_and(|media| media.read(cx).timeline().video_path().is_some());
         out.push(
             MenuItem::new(
                 "apply:playhead",
@@ -262,9 +264,10 @@ impl NodeModeBarView {
                 });
             }
             "apply:playhead" => {
-                let ms = cx
-                    .try_global::<MediaSessionHandle>()
-                    .map_or(-1, |m| m.0.read(cx).position_ms(Instant::now()));
+                let ms = effects
+                    .read(cx)
+                    .media(cx)
+                    .map_or(-1, |media| media.read(cx).position_ms(Instant::now()));
                 if ms >= 0 {
                     effects.update(cx, |e, cx| {
                         e.edit(cx, |c, s| c.apply_at(ms, s));

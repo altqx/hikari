@@ -391,7 +391,7 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(id, |cx| {
                 if in_node_effects(cx) {
                     CommandAvailability::Enabled
-                } else if !NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).can_enter()) {
+                } else if !NodeEffects::active(cx).is_some_and(|e| e.read(cx).can_enter()) {
                     CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
                 } else {
                     locked_reason(cx)

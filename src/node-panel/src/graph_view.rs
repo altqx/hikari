@@ -163,7 +163,7 @@ impl EventEmitter<PanelEvent> for NodeGraphView {}
 
 impl NodeGraphView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         let mut subscriptions = vec![cx.subscribe_in(
             &effects,
             window,

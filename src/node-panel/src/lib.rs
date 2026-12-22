@@ -46,8 +46,8 @@ pub use mode_bar::NodeModeBarView;
 pub use panels::{NodeGraphRegistration, NodeInspectorRegistration, NodeSourcesRegistration};
 pub use sources_view::{NodeSourcesView, PANEL_NODE_SOURCES};
 pub use state::{
-    COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent, NodeEffectsHandle,
-    register_node_effects_command,
+    COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent, register_node_effects_command,
+    set_up_node_effects,
 };
 pub use video_badge::install_video_node_cover;
 

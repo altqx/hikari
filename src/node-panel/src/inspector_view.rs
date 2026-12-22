@@ -260,7 +260,7 @@ fn wired(f: &FormFieldRow) -> bool {
 
 impl NodeInspectorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         let focus = cx.focus_handle();
         let subscriptions = vec![
             cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {

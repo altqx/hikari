@@ -55,8 +55,8 @@ pub struct NodeSourcesView {
 impl EventEmitter<PanelEvent> for NodeSourcesView {}
 
 impl NodeSourcesView {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let effects = NodeEffects::global(cx);
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let effects = NodeEffects::of(window, cx);
         let mut subscriptions =
             vec![
                 cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {

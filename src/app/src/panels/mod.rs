@@ -1070,7 +1070,7 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
     if let Some(preset) = arrangement.preset() {
         cx.global_mut::<Panels>().preset = preset;
     }
-    if let Some((_, before)) = drop_node_effects(&dock, cx) {
+    if let Some((_, before)) = drop_node_effects(&dock, window, cx) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = before.left.open;
         restored.right.open = before.right.open;
@@ -1101,7 +1101,7 @@ fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
     let Some(dock) = dock(cx) else {
         return;
     };
-    drop_node_effects(&dock, cx);
+    drop_node_effects(&dock, window, cx);
     install_tree(&dock, preset, window, cx);
     if preset == PRESET_TIMING {
         timing_tools::show_timing_tools(&dock, window, cx);
@@ -1122,7 +1122,7 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
         return;
     }
     if on {
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         if !effects.read(cx).can_enter() {
             return;
         }
@@ -1141,7 +1141,7 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
             let handle = entry.focus_handle(cx);
             window.focus(&handle, cx);
         }
-    } else if let Some((before, sidebars)) = drop_node_effects(&dock, cx) {
+    } else if let Some((before, sidebars)) = drop_node_effects(&dock, window, cx) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = sidebars.left.open;
         restored.right.open = sidebars.right.open;
@@ -1186,6 +1186,7 @@ fn enter_node_effects_tree(dock: &Entity<DockWorkspace>, window: &mut Window, cx
 
 fn drop_node_effects(
     dock: &Entity<DockWorkspace>,
+    window: &Window,
     cx: &mut App,
 ) -> Option<(String, SideBarFrameState)> {
     if !in_node_effects(cx) {
@@ -1193,7 +1194,7 @@ fn drop_node_effects(
     }
     write_node_effects_file(dock, cx);
     let before = cx.global_mut::<Panels>().before_node_effects.take();
-    if let Some(effects) = NodeEffects::try_global(cx) {
+    if let Some(effects) = NodeEffects::try_of(window, cx) {
         effects.update(cx, |effects, cx| effects.set_mode(false, cx));
     }
     before
