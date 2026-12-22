@@ -235,7 +235,7 @@ impl VideoPanelView {
             .justify_end()
             .gap(px(2.0));
         if has_video {
-            trailing = trailing.child(self.render_zoom_readout(pal, cx));
+            trailing = trailing.child(self.render_zoom_readout(pal, STRIP_INK, cx));
         }
         trailing = trailing
             .child(self.strip_typeset_button(window, cx))

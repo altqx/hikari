@@ -3083,7 +3083,7 @@ impl VideoPanelView {
                 .child(readout),
         );
         if has_video {
-            transport = transport.child(self.render_zoom_readout(pal, cx));
+            transport = transport.child(self.render_zoom_readout(pal, pal.text, cx));
         }
         transport = transport.child(self.render_volume(pal, has_video, window, cx));
 
@@ -3299,6 +3299,7 @@ impl VideoPanelView {
     fn render_zoom_readout(
         &mut self,
         pal: &TransportPalette,
+        ink: hikari_theme::Colour,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let label = self.zoom_label(cx);
@@ -3312,6 +3313,7 @@ impl VideoPanelView {
             .flex()
             .items_center()
             .rounded(px(2.0))
+            .text_color(colour_to_rgba(ink))
             .hover(move |s| s.bg(hover))
             .a11y_button(label.clone())
             .child(label)
