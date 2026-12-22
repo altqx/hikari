@@ -38,7 +38,11 @@ fn is_floating(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
 
 /// qt-final's `addHistory`: History beside the Timing postprocessor, unless it has a place already.
 fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
-    if dock.read(cx).is_locked(cx) || has_place(dock, ids::HISTORY, cx) {
+    let workspace = dock.read(cx);
+    if workspace.is_locked(cx)
+        || workspace.remembers_place(ids::HISTORY)
+        || has_place(dock, ids::HISTORY, cx)
+    {
         return;
     }
     let Ok(history) = dock.update(cx, |dock, cx| dock.ensure_entry(ids::HISTORY, window, cx))

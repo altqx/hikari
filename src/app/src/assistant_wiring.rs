@@ -149,7 +149,8 @@ fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut Ap
             .contains_panel(ORIGINAL_PANEL_NAME)
             .is_some()
             || find_panel_placement(workspace.dock_area().read(cx), original.panel_id(cx))
-                .is_some();
+                .is_some()
+            || workspace.remembers_place(ORIGINAL_PANEL_NAME);
         if !has_place {
             add_original_above_editor(dock, &original, window, cx);
         }

@@ -743,6 +743,11 @@ impl DockWorkspace {
         });
     }
 
+    /// Whether a closed panel goes back to where it was docked when it is shown again.
+    pub fn remembers_place(&self, panel_name: &str) -> bool {
+        self.places.contains_key(panel_name)
+    }
+
     fn remember_place(&mut self, panel_name: &str, cx: &App) {
         let docked = self.dock_area.read(cx).dump(cx);
         if let Some(place) = PanelPlace::of(&docked, panel_name) {
