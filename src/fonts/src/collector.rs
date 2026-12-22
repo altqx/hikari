@@ -117,7 +117,7 @@ pub enum UsedFaceStatus {
 }
 
 /// Per-face summary shown in the Font Collector review list.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsedFace {
     pub family: String,
     pub bold: i32,
@@ -128,6 +128,22 @@ pub struct UsedFace {
     pub first_use: (i32, i32),
     pub simulated_bold: bool,
     pub simulated_italic: bool,
+}
+
+impl Default for UsedFace {
+    fn default() -> Self {
+        Self {
+            family: String::new(),
+            bold: 400,
+            italic: false,
+            status: UsedFaceStatus::default(),
+            file: String::new(),
+            lines: 0,
+            first_use: (-1, -1),
+            simulated_bold: false,
+            simulated_italic: false,
+        }
+    }
 }
 
 /// Result of scanning subtitle styles and dialogue lines for font usage.

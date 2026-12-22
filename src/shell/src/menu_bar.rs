@@ -15,7 +15,6 @@ use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFontStyled as _};
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::CommandRegistry;
 use crate::dynamic_menu::fill_open_submenus;
-use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_help::set_menu_help;
@@ -699,12 +698,7 @@ impl MenuBarHost {
                 MenuKeyOutcome::Activate(item) => {
                     self.activate_item(item, Modifiers::default(), window, cx)
                 }
-                MenuKeyOutcome::Dismiss => {
-                    self.close(cx);
-                    if self.keyboard_title.is_some() {
-                        self.keyboard_title = Some(open);
-                    }
-                }
+                MenuKeyOutcome::Dismiss | MenuKeyOutcome::PastFirstRow => self.dismiss(cx),
                 MenuKeyOutcome::NextMenu => self.move_menu(1, cx),
                 MenuKeyOutcome::PreviousMenu => self.move_menu(-1, cx),
                 MenuKeyOutcome::Unhandled => return false,
@@ -770,14 +764,7 @@ impl MenuBarHost {
     ) {
         if shift_held {
             self.dismiss(cx);
-            let _ = open_shortcut_gesture(
-                &command_id,
-                None,
-                true,
-                HotkeyCaptureMode::Compact,
-                Some(window),
-                cx,
-            );
+            let _ = open_shortcut_gesture(&command_id, window, cx);
             return;
         }
         self.trigger_command(command_id, window, cx);
@@ -930,7 +917,12 @@ impl Render for MenuBarHost {
         register_menu_bar(win_id, cx.entity().downgrade(), cx);
         let focus_handle = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         if window.focused(cx).is_none() {
-            window.focus(&focus_handle, cx);
+            let focus = focus_handle.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    window.focus(&focus, cx);
+                }
+            });
         }
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {

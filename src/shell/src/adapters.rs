@@ -17,7 +17,7 @@ use hikari_document::{
 use hikari_i18n::{FluentArgs, I18n, Pseudo};
 use hikari_settings::{
     AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
-    SETTING_DEFINITIONS, SetError, SettingValue, WindowId, find_setting, ids,
+    SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting, ids,
 };
 use hikari_task_pool::TaskPool;
 
@@ -44,6 +44,7 @@ enum SettingsBackend {
 /// Thin GPUI [`gpui::Entity`] adapter over `hikari-settings` (`FileStore` or in-memory `Hub`).
 pub struct SettingsEntity {
     backend: SettingsBackend,
+    file_problem_line: Option<usize>,
 }
 
 impl EventEmitter<SettingsChanged> for SettingsEntity {}
@@ -52,12 +53,14 @@ impl SettingsEntity {
     pub fn open_folder(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
         Self {
             backend: SettingsBackend::File(Box::new(FileStore::open(folder, defaults))),
+            file_problem_line: None,
         }
     }
 
     pub fn from_file_store(store: FileStore) -> Self {
         Self {
             backend: SettingsBackend::File(Box::new(store)),
+            file_problem_line: None,
         }
     }
 
@@ -68,6 +71,7 @@ impl SettingsEntity {
                 hotkey_overrides: Vec::new(),
                 automation_hotkeys: Vec::new(),
             },
+            file_problem_line: None,
         }
     }
 
@@ -223,6 +227,11 @@ impl SettingsEntity {
             SettingsBackend::File(store) => store.reload_settings(),
             SettingsBackend::Memory { .. } => Reloaded::default(),
         };
+        let problem_line = reloaded.failure.as_ref().map(|failure| failure.line);
+        if problem_line != self.file_problem_line {
+            self.file_problem_line = problem_line;
+            cx.notify();
+        }
         if !reloaded.changed.is_empty() {
             cx.emit(SettingsChanged {
                 changed_ids: reloaded.changed.clone(),
@@ -231,6 +240,17 @@ impl SettingsEntity {
             cx.notify();
         }
         reloaded
+    }
+
+    /// Line of the parse error that stopped the last reload of `settings.toml`, if it failed.
+    pub fn file_problem_line(&self) -> Option<usize> {
+        self.file_problem_line
+    }
+
+    /// Path of `settings.toml`, or `None` for in-memory settings.
+    pub fn settings_file_path(&self) -> Option<PathBuf> {
+        self.file_store()
+            .map(|store| store.files().path(SettingsFile::Settings))
     }
 
     pub fn flush(&mut self) -> bool {

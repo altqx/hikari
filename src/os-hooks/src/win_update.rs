@@ -8,9 +8,9 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 /// Named kernel mutex held by the Windows installer while setup is running.
-pub const SETUP_MUTEX_NAME: &str = r"Global\HikariSub-Setup-Running";
+pub const SETUP_MUTEX_NAME: &str = r"Global\io.github.altqx.HikariSub.Installing";
 /// Named kernel event signaled when a user tries to start HikariSub during setup.
-pub const START_AFTER_SETUP_EVENT: &str = r"Global\HikariSub-Start-After-Setup";
+pub const START_AFTER_SETUP_EVENT: &str = r"Global\io.github.altqx.HikariSub.StartAfterUpdate";
 /// Named mutex the installer waits on while any HikariSub runs.
 pub const RUNNING_MUTEX_NAME: &str = r"Global\io.github.altqx.HikariSub.Running";
 /// Protected SDDL granting full access only to SYSTEM, Administrators, and Owner.

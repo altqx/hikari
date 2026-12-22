@@ -13,7 +13,8 @@ const MIN_ROLE_POINTS: f32 = 8.0;
 /// How a [`TypeRole`] derives its pixel size from the program font, one variant per qt-final idiom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RoleScale {
-    /// `TypeRoles.sized(font, reference)`: program points × reference / 13, at least 8 pt.
+    /// `TypeRoles.sized(font, reference)`: program points × reference / 13, at least 8 pt, which Qt
+    /// rounds to half points before the whole pixel.
     Reference(f32),
     /// `Math.round(Qt.application.font.pixelSize * factor)`.
     PixelFactor(f32),
@@ -29,6 +30,8 @@ pub struct TypeRole {
 }
 
 impl TypeRole {
+    /// `DialogWindow.fontAt(14, Font.DemiBold)`: the text a dialog asks or states first.
+    pub const DIALOG_TITLE: Self = Self::new(14.0, FontWeight::SEMIBOLD);
     pub const BODY: Self = Self::new(13.0, FontWeight::NORMAL);
     pub const BODY_STRONG: Self = Self::new(13.0, FontWeight::SEMIBOLD);
     pub const SMALL: Self = Self::new(12.0, FontWeight::NORMAL);
@@ -141,7 +144,8 @@ impl UiFont {
         let body = f32::from(self.size);
         px(match role.scale {
             RoleScale::Reference(reference) => {
-                points_to_px((self.points * reference / BODY_REFERENCE).max(MIN_ROLE_POINTS))
+                let points = self.points * reference / BODY_REFERENCE;
+                points_to_px((points.max(MIN_ROLE_POINTS) * 2.0).round() / 2.0)
             }
             RoleScale::PixelFactor(factor) => (body * factor).round(),
             RoleScale::PixelsLess { by, min } => (body - by).max(min),
@@ -227,12 +231,18 @@ mod tests {
     #[test]
     fn role_sizes_follow_each_qt_final_rule_across_program_sizes() {
         let menu_less = TypeRole::pixels_less(1.0, 10.0, FontWeight::NORMAL);
+        let bold = |reference| TypeRole::new(reference, FontWeight::BOLD);
         let cases = [
             (10.0, TypeRole::BODY, 13.0),
             (10.0, TypeRole::SMALL, 12.0),
             (10.0, TypeRole::TINY, 11.0),
             (10.0, TypeRole::NOTE_BOLD, 11.0),
             (10.0, menu_less, 12.0),
+            (10.0, TypeRole::DIALOG_TITLE, 15.0),
+            (10.0, bold(18.0), 19.0),
+            (10.0, bold(20.0), 21.0),
+            (16.0, bold(18.0), 29.0),
+            (17.0, bold(13.5), 23.0),
             (14.0, TypeRole::SMALL, 17.0),
             (14.0, TypeRole::NOTE, 16.0),
             (14.0, menu_less, 18.0),

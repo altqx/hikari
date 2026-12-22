@@ -2945,7 +2945,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.8#ab0ccb70890d54ab91ca47e2574afc9029434db0"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3016,7 +3016,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.3#ae5b4e91ee23442d00aaa7c733d988bbcff48c6a"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3057,7 +3057,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.3#ae5b4e91ee23442d00aaa7c733d988bbcff48c6a"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3104,7 +3104,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.3#ae5b4e91ee23442d00aaa7c733d988bbcff48c6a"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3115,7 +3115,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.3#ae5b4e91ee23442d00aaa7c733d988bbcff48c6a"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3261,7 +3261,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.8#ab0ccb70890d54ab91ca47e2574afc9029434db0"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3375,7 +3375,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.8#ab0ccb70890d54ab91ca47e2574afc9029434db0"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3412,7 +3412,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.8#ab0ccb70890d54ab91ca47e2574afc9029434db0"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3429,7 +3429,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.8#ab0ccb70890d54ab91ca47e2574afc9029434db0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3733,6 +3733,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-thread-store",
  "httparse",
+ "jiff 1.1.1",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -3747,6 +3748,7 @@ dependencies = [
 name = "hikari-ai-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "hikari-a11y",
  "hikari-ai",
@@ -3761,6 +3763,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde_json",
 ]
 
@@ -3816,10 +3819,14 @@ dependencies = [
  "hikari-libass",
  "hikari-mecab",
  "hikari-minisign",
+ "hikari-mkv-panel",
  "hikari-node-panel",
+ "hikari-onboarding",
  "hikari-os-hooks",
  "hikari-package-info",
+ "hikari-panel-explorer",
  "hikari-panel-grid",
+ "hikari-panel-home",
  "hikari-panel-tabs",
  "hikari-panel-video",
  "hikari-panel-workspace",
@@ -3837,10 +3844,12 @@ dependencies = [
  "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
+ "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
  "hikari-tools-ui",
  "hikari-updates",
+ "hikari-vcs-panel",
  "hikari-video",
  "hikari-visual-overlay",
  "hikari-visual-tools",
@@ -3853,11 +3862,13 @@ dependencies = [
  "icu_calendar",
  "icu_datetime",
  "icu_locale_core",
+ "image",
  "raw-window-handle",
  "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1_smol",
+ "smallvec",
  "sys-locale",
  "ureq",
  "url",
@@ -4126,6 +4137,7 @@ name = "hikari-fonts-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-document",
  "hikari-editor-core",
@@ -4139,6 +4151,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -4533,6 +4546,7 @@ dependencies = [
  "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
+ "hikari-video",
  "hikari-workspace",
  "serde_json",
 ]
@@ -4547,10 +4561,14 @@ dependencies = [
  "hikari-i18n",
  "hikari-onboarding",
  "hikari-settings",
+ "hikari-settings-import",
+ "hikari-shell",
  "hikari-telemetry",
  "hikari-test-support",
  "hikari-theme",
  "hikari-updates",
+ "hikari-workspace",
+ "jiff 1.1.1",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -4784,6 +4802,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-video",
  "serde_json",
 ]
 
@@ -4798,6 +4817,7 @@ dependencies = [
 name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "gpui_platform",
@@ -4806,6 +4826,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-fonts",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-perf",
@@ -4816,6 +4837,7 @@ dependencies = [
  "hikari-theme",
  "hikari-workspace",
  "jiff 1.1.1",
+ "notify",
  "serde",
  "serde_json",
 ]
@@ -4837,6 +4859,7 @@ name = "hikari-spelling-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -4930,6 +4953,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-tool-process"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
@@ -4995,6 +5025,7 @@ dependencies = [
  "hikari-ass",
  "hikari-seams",
  "hikari-subtitle",
+ "hikari-tool-process",
  "serde",
  "serde_json",
 ]
