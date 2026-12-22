@@ -19,8 +19,35 @@ pub struct ModelPickerGroup {
     pub failure: Option<String>,
 }
 
+/// The words of the picker's own rows; English unless the app gives its language's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelPickerTexts {
+    pub recent: String,
+    pub agent_default: String,
+    pub loading: String,
+    pub failed: String,
+    pub retry: String,
+    pub settings: String,
+    pub current: String,
+}
+
+impl Default for ModelPickerTexts {
+    fn default() -> Self {
+        Self {
+            recent: "Recent".to_owned(),
+            agent_default: "Agent default".to_owned(),
+            loading: "Loading models…".to_owned(),
+            failed: "Couldn’t load models".to_owned(),
+            retry: "Try again".to_owned(),
+            settings: "Settings › AI…".to_owned(),
+            current: "current model".to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelPickerRequest {
+    pub texts: ModelPickerTexts,
     pub groups: Vec<ModelPickerGroup>,
     pub recent: Vec<String>,
     pub current: String,
@@ -58,7 +85,6 @@ pub struct ModelPickerRow {
 }
 
 const NO_REASON: &str = " ";
-const AGENT_DEFAULT_TEXT: &str = "Agent default";
 
 fn fuzzy_matches(needle: &str, haystack: &str) -> bool {
     let query: Vec<char> = needle
@@ -130,7 +156,7 @@ impl<'a> Builder<'a> {
             action: None,
             key: None,
             icon: is_current.then(|| "karaoke-check".to_owned()),
-            tooltip: is_current.then(|| "current model".to_owned()),
+            tooltip: is_current.then(|| self.request.texts.current.clone()),
             disabled: None,
             group: self.group.clone(),
             always_show,
@@ -189,13 +215,13 @@ fn add_recent(request: &ModelPickerRequest, builder: &mut Builder<'_>) {
             continue;
         }
         if let Some(ref agent_default) = group.agent_default {
-            offered.push((agent_default, AGENT_DEFAULT_TEXT));
+            offered.push((agent_default, request.texts.agent_default.as_str()));
         }
         for model in &group.models {
             offered.push((model, model.name.as_str()));
         }
     }
-    builder.group("Recent");
+    builder.group(request.texts.recent.as_str());
     for value in &request.recent {
         if let Some((model, label)) = offered.iter().find(|(m, _)| m.value == *value) {
             builder.model(
@@ -225,7 +251,7 @@ fn add_group(request: &ModelPickerRequest, group: &ModelPickerGroup, builder: &m
     if let Some(ref agent_default) = group.agent_default {
         builder.model(
             agent_default.value.clone(),
-            AGENT_DEFAULT_TEXT,
+            request.texts.agent_default.as_str(),
             String::new(),
             agent_default.value.clone(),
             always_show,
@@ -243,7 +269,7 @@ fn add_group(request: &ModelPickerRequest, group: &ModelPickerGroup, builder: &m
     if group.loading && group.models.is_empty() {
         builder.disabled(
             format!("loading\t{}", group.key),
-            "Loading models…",
+            request.texts.loading.as_str(),
             NO_REASON,
         );
     }
@@ -252,12 +278,12 @@ fn add_group(request: &ModelPickerRequest, group: &ModelPickerGroup, builder: &m
     {
         builder.disabled(
             format!("failed\t{}", group.key),
-            "Couldn’t load models",
+            request.texts.failed.as_str(),
             failure.clone(),
         );
         builder.action(
             format!("retry\t{}", group.key),
-            "Try again",
+            request.texts.retry.as_str(),
             "retry",
             group.key.clone(),
             Some("refresh"),
@@ -281,7 +307,7 @@ pub fn model_picker_items(request: &ModelPickerRequest) -> Vec<ModelPickerItem> 
         builder.group(String::new());
         builder.action(
             "settings",
-            "Settings › AI…",
+            request.texts.settings.as_str(),
             "settings",
             "ai",
             Some("settings"),
@@ -375,6 +401,7 @@ mod tests {
             ..ModelPickerGroup::default()
         };
         ModelPickerRequest {
+            texts: ModelPickerTexts::default(),
             groups: vec![claude, anthropic, open_router],
             recent: Vec::new(),
             current: "anthropic\tsonnet-4".to_owned(),

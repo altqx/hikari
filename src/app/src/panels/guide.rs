@@ -1,0 +1,54 @@
+use gpui::{App, Window};
+use hikari_dock::DockWorkspace;
+use hikari_spelling_ui::{CheckPanelMode, SpellCheckerPanel};
+
+use super::saved::qt_panel_name;
+use super::{dock, ids};
+
+const GRAMMAR_PAGE: &str = "Spellchecker.grammar";
+
+pub(crate) fn focused_guide_page(window: &Window, cx: &App) -> Option<String> {
+    let dock = dock(cx)?;
+    let dock = dock.read(cx);
+    let panel = dock.focused_panel_or_header(window, cx)?;
+    Some(guide_page_id(&panel, checks_grammar(dock, cx)).to_owned())
+}
+
+fn guide_page_id(panel: &str, checks_grammar: bool) -> &str {
+    if panel == ids::SPELLCHECKER && checks_grammar {
+        GRAMMAR_PAGE
+    } else {
+        qt_panel_name(panel)
+    }
+}
+
+fn checks_grammar(dock: &DockWorkspace, cx: &App) -> bool {
+    dock.catalog()
+        .get(ids::SPELLCHECKER)
+        .and_then(|entry| entry.any_view().downcast::<SpellCheckerPanel>().ok())
+        .is_some_and(|panel| panel.read(cx).mode() == CheckPanelMode::Grammar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::PANEL_ORDER;
+    use super::*;
+    use hikari_shell::{GuideSurface, guide_links};
+
+    #[test]
+    fn every_panel_page_of_the_guide_opens_from_its_panel() {
+        let reachable: Vec<&str> = PANEL_ORDER
+            .iter()
+            .map(|panel| guide_page_id(panel, false))
+            .chain([guide_page_id(ids::SPELLCHECKER, true)])
+            .collect();
+        let unreachable: Vec<&str> = guide_links()
+            .iter()
+            .filter(|link| link.kind == GuideSurface::Panel && !link.id.starts_with("Video."))
+            .map(|link| link.id)
+            .filter(|id| !reachable.contains(id))
+            .collect();
+        assert_eq!(unreachable, Vec::<&str>::new());
+        assert_eq!(guide_page_id(ids::GRID, true), "Grid");
+    }
+}

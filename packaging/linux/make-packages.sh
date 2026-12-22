@@ -70,7 +70,9 @@ for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LI
     Dictionary/unidic-lite/sys.dic Dictionary/unidic-lite/matrix.bin Dictionary/unidic-lite/char.bin \
     Dictionary/unidic-lite/unk.dic Dictionary/unidic-lite/dicrc Dictionary/unidic-lite/mecabrc \
     Dictionary/unidic-lite/BSD licenses/mecab/LICENSE licenses/unidic/LICENSE licenses/harper/LICENSE \
-    licenses/harper/THIRD-PARTY.txt; do
+    licenses/harper/THIRD-PARTY.txt licenses/rust/THIRD-PARTY.txt licenses/rust/COPYRIGHT-library.html \
+    licenses/ill-clipper2/LICENSE licenses/dependency-control/LICENSE licenses/subinspector/LICENSE \
+    licenses/luabins/LICENSE licenses/lpeg/LICENSE; do
     [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
 done
 for name in en_US pl th_TH ko_KR ta_IN; do

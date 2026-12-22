@@ -26,6 +26,7 @@ use hikari_shell::{
 };
 use serde_json::json;
 
+use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{
@@ -119,6 +120,7 @@ pub struct SettingsPanelView {
     pub(crate) discord: Option<crate::discord_page::DiscordViews>,
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
     pub(crate) content_scroll: ScrollHandle,
+    pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
@@ -204,6 +206,7 @@ impl SettingsPanelView {
             discord: None,
             style_choices: None,
             content_scroll: ScrollHandle::new(),
+            project_keys: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
@@ -532,6 +535,7 @@ impl SettingsPanelView {
             &self.expanded_pages,
             self.search_result.as_ref(),
             &crate::project_pages::extra_project_pages(cx),
+            &|page| self.project_section_keys(page, cx),
         )
     }
 
