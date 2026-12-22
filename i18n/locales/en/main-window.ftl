@@ -1127,8 +1127,6 @@ main-window-lines =
        *[other] { $count } lines
     }
 
-main-window-menu-bar = Menu bar
-
 main-window-context-menu = Context menu
 
 main-window-month-january = January

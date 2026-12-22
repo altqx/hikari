@@ -567,3 +567,132 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
         items,
     }
 }
+
+const MENU_ROW_IDS: [(&str, &str); 17] = [
+    ("videoMenuCopyCoords", "VIDEO_COPY_COORDS"),
+    ("videoMenuPlayPause", "VIDEO_PLAY_PAUSE"),
+    ("videoMenuStop", "VIDEO_STOP"),
+    ("videoMenuFullScreen", "VIDEO_FULL_SCREEN"),
+    ("videoMenuOpenEditor", "video.menu.openEditor"),
+    ("videoMenuOpenVideo", "GLOBAL_OPEN_VIDEO"),
+    ("videoMenuOpenSubtitles", "GLOBAL_OPEN_SUBS"),
+    ("videoMenuProgressBar", "VIDEO_HIDE_PROGRESS_BAR"),
+    ("videoMenuRenderCost", "GLOBAL_VIDEO_RENDER_COST"),
+    ("videoMenuAspectRatio", "VIDEO_ASPECT_RATIO"),
+    ("videoMenuResetZoom", "GLOBAL_RESET_VIDEO_ZOOM"),
+    ("videoMenuSaveFrame", "VIDEO_SAVE_FRAME_TO_PNG"),
+    ("videoMenuCopyFrame", "VIDEO_COPY_FRAME_TO_CLIPBOARD"),
+    ("videoMenuSaveSubbedFrame", "VIDEO_SAVE_SUBBED_FRAME_TO_PNG"),
+    (
+        "videoMenuCopySubbedFrame",
+        "VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD",
+    ),
+    ("videoMenuSaveSubtitles", "VIDEO_SAVE_SUBTITLES_TO_PNG"),
+    (
+        "videoMenuCopySubtitles",
+        "VIDEO_COPY_SUBTITLES_TO_CLIPBOARD",
+    ),
+];
+
+fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::MenuItem> {
+    let item = model.item(id)?;
+    if !item.visible {
+        return None;
+    }
+    let command = MENU_ROW_IDS.iter().find(|(row, _)| *row == id)?.1;
+    let mut row = hikari_shell::LiteralMenuItem::new(command, item.text.clone())
+        .shortcut(item.keys_text.clone())
+        .enabled(item.enabled);
+    if item.checkable {
+        row = row.checked(item.checked);
+    }
+    Some(row.into())
+}
+
+/// The `qt-final` Video panel menu (`tests/ui/context_menus.txt`, section "Video"), rows hidden
+/// in the docked panel left out.
+pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikari_shell::MenuItem> {
+    use hikari_shell::{LiteralMenuItem, MenuItem as M};
+    let row = |id: &str| model_row(model, id);
+    let command = |command: &'static str, ftl: &str| -> M {
+        LiteralMenuItem::new(command, i18n.get(ftl).into_owned())
+            .enabled(true)
+            .into()
+    };
+    let mut items: Vec<M> = Vec::new();
+    items.extend(row("videoMenuCopyCoords"));
+    items.extend(row("videoMenuPlayPause"));
+    items.extend(row("videoMenuStop"));
+    items.push(M::command("VIDEO_PREVIOUS_FILE", "video-previous-file"));
+    items.push(M::command("VIDEO_NEXT_FILE", "video-next-file"));
+    items.push(M::command("GLOBAL_JUMP_TO", "video-jump-to"));
+    items.extend(row("videoMenuFullScreen"));
+    items.extend(row("videoMenuOpenEditor"));
+    items.push(M::Separator);
+    items.extend(row("videoMenuOpenVideo"));
+    items.extend(row("videoMenuOpenSubtitles"));
+    items.push(M::Separator);
+    if model.show_export_frame {
+        let export: Vec<M> = [
+            "videoMenuSaveFrame",
+            "videoMenuCopyFrame",
+            "",
+            "videoMenuSaveSubbedFrame",
+            "videoMenuCopySubbedFrame",
+            "",
+            "videoMenuSaveSubtitles",
+            "videoMenuCopySubtitles",
+        ]
+        .iter()
+        .filter_map(|id| {
+            if id.is_empty() {
+                Some(M::Separator)
+            } else {
+                row(id)
+            }
+        })
+        .collect();
+        items.push(M::submenu(
+            "video-export-frame",
+            "video-export-frame",
+            export,
+        ));
+    }
+    items.push(M::Separator);
+    items.extend(row("videoMenuProgressBar"));
+    items.extend(row("videoMenuRenderCost"));
+    items.extend(row("videoMenuAspectRatio"));
+    items.extend(row("videoMenuResetZoom"));
+    if model.show_filters {
+        let filters = model
+            .filters
+            .iter()
+            .map(|f| {
+                LiteralMenuItem::new("", f.name.clone())
+                    .enabled(false)
+                    .into()
+            })
+            .collect();
+        items.push(M::submenu("video-filters", "video-filters", filters));
+    }
+    items.push(M::submenu(
+        "video-zoom-level",
+        "video-zoom-level",
+        vec![
+            command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
+            command("GLOBAL_VIDEO_ZOOM_50", "main-window-zoom-50"),
+            command("GLOBAL_VIDEO_ZOOM_100", "main-window-zoom-100"),
+            command("GLOBAL_VIDEO_ZOOM_200", "main-window-zoom-200"),
+            command(
+                "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
+                "main-window-1-1-device-pixels",
+            ),
+            M::Separator,
+            command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
+            command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
+        ],
+    ));
+    items.push(M::Separator);
+    items.push(M::command("VIDEO_DELETE_FILE", "video-unload-video"));
+    items
+}

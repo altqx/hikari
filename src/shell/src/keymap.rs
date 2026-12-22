@@ -29,7 +29,7 @@ pub use hikari_hotkeys::{
     audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
     hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
     is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_legacy_script_hotkeys,
-    portable_keys,
+    portable_keys, shown_keys,
 };
 
 /// Returns the localized display label for a built-in hotkey action ID.
@@ -549,7 +549,7 @@ impl Keymap {
         action: &str,
         preferred: Option<HotkeyWindow>,
     ) -> Option<String> {
-        self.shortcut_for(action, preferred).map(display_shortcut)
+        self.shortcut_for(action, preferred).map(shown_keys)
     }
 
     pub fn conflicts_for(&self, accel: &str) -> Vec<(HotkeyWindow, String)> {
@@ -1381,13 +1381,51 @@ pub fn open_shortcut_gesture(
     let Some(command_id) = hotkey_id_of(command_symbol) else {
         return false;
     };
+    let default_window = preferred_window.unwrap_or_else(|| hotkey_window_of(command_id));
+    open_hotkey_capture(command_id, default_window, offer_windows, mode, window, cx)
+}
+
+/// Shift+click (primary) or Ctrl+click (`second`: the paired hotkey `id - 10`) on a panel button, as qt-final's
+/// `hotkeyGesture` with a mapped command: opens shortcut capture for that hotkey in `hotkey_window`.
+/// Returns `false` when the symbol, or its second hotkey, is unknown.
+pub fn open_button_shortcut_gesture(
+    command_symbol: &str,
+    hotkey_window: HotkeyWindow,
+    second: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(id) = hotkey_id_of(command_symbol) else {
+        return false;
+    };
+    let id = if second { id - 10 } else { id };
+    if hotkey_name(id).is_none() {
+        return false;
+    }
+    open_hotkey_capture(
+        id,
+        hotkey_window,
+        false,
+        HotkeyCaptureMode::Compact,
+        Some(window),
+        cx,
+    )
+}
+
+fn open_hotkey_capture(
+    command_id: i32,
+    default_window: HotkeyWindow,
+    offer_windows: bool,
+    mode: HotkeyCaptureMode,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> bool {
     let Some(capture) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone()) else {
         return false;
     };
     let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    let default_window = preferred_window.unwrap_or_else(|| hotkey_window_of(command_id));
     capture.update(cx, |popup, cx| {
         popup.capture_for_command(
             command_id,

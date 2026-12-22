@@ -15,7 +15,7 @@ use hikari_shell::{
     hotkey_window_of, is_ai_command, is_app_link, is_question, is_retired_hotkey, launch_files,
     legacy_name_of, lyrics_filters, main_default_hotkeys, parse_accel, parse_app_link,
     parse_crash_record, parse_file_url, parse_legacy_script_hotkeys, parse_mnemonic, portable_keys,
-    same_dialog, subtitles_filters, text_field_owns_key, text_filters,
+    same_dialog, shown_keys, subtitles_filters, text_field_owns_key, text_filters,
 };
 
 #[test]
@@ -67,6 +67,20 @@ fn accel_parsing_formatting_and_text_field_rules() {
     assert_eq!(display_shortcut("Ctrl-Shift-O"), "Ctrl+Shift+O");
     assert_eq!(display_shortcut("Num +"), "Num++");
     assert_eq!(display_shortcut("Num 5"), "Num+5");
+    for (stored, shown) in [
+        ("Alt-Delete", "Alt+Delete"),
+        ("Shift-Insert", "Shift+Insert"),
+        ("Ctrl-PgUp", "Ctrl+PgUp"),
+        ("Ctrl-PgDn", "Ctrl+PgDn"),
+        ("Ctrl-Shift-Backspace", "Ctrl+Shift+Backspace"),
+        ("Alt-Ctrl-Left", "Alt+Ctrl+Left"),
+        ("Ctrl-Num +", "Ctrl+Num +"),
+        ("Ctrl--", "Ctrl+-"),
+        ("Num -", "Num -"),
+        ("F1", "F1"),
+    ] {
+        assert_eq!(shown_keys(stored), shown, "{stored}");
+    }
     assert_eq!(accel_of_portable("Ctrl+Shift+O"), "Ctrl-Shift-O");
     assert_eq!(accel_of_portable("Num++"), "Num +");
     assert_eq!(accel_of_portable("Ctrl+PgDown"), "Ctrl-PgDn");

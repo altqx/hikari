@@ -1,0 +1,679 @@
+use std::collections::HashMap;
+
+use gpui::{App, AppContext as _, Entity, Global, SharedString, WindowId};
+use hikari_i18n::{FluentArgs, I18n};
+
+const MENU_HELP: &[(&str, &str, &str)] = &[
+    ("GLOBAL_ABOUT", "main-window-shows-program-info", ""),
+    (
+        "GLOBAL_ADD_LEAD_IN",
+        "main-window-starts-each-selected-line-earlier",
+        "",
+    ),
+    (
+        "GLOBAL_ADD_LEAD_OUT",
+        "main-window-ends-each-selected-line-later",
+        "",
+    ),
+    (
+        "GLOBAL_ALIGN_TO_VIDEO",
+        "main-window-times-the-active-line-to",
+        "",
+    ),
+    ("GLOBAL_ANSI", "main-window-opens-a-form-for-a", ""),
+    (
+        "GLOBAL_APPLY_MOTION_DATA",
+        "main-window-applies-after-effects-motion-data",
+        "",
+    ),
+    (
+        "GLOBAL_AUDIO_FROM_VIDEO",
+        "main-window-opens-audio-from-video",
+        "",
+    ),
+    (
+        "GLOBAL_AUTOMATION_LOAD_SCRIPT",
+        "main-window-loads-an-automation-script-from",
+        "",
+    ),
+    (
+        "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD",
+        "main-window-loads-the-autoload-folder-s",
+        "",
+    ),
+    (
+        "GLOBAL_AUTOMATION_REPEAT_LAST_RUN",
+        "main-window-runs-the-last-macro-again-998cd3b0",
+        "",
+    ),
+    (
+        "GLOBAL_AUTOMATION_RERUN_LAST_MACRO",
+        "main-window-runs-the-last-macro-again-40f8b24c",
+        "",
+    ),
+    (
+        "GLOBAL_BLUR_AND_GLOW_LAYERS",
+        "main-window-builds-glow-border-and-shadow",
+        "",
+    ),
+    (
+        "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT",
+        "main-window-builds-the-layers-again-with",
+        "",
+    ),
+    (
+        "GLOBAL_CENTER_TIMES_IN_FRAMES",
+        "main-window-moves-the-selected-lines-start",
+        "",
+    ),
+    (
+        "GLOBAL_CHECK_FOR_UPDATES",
+        "main-window-checks-whether-a-newer-version",
+        "",
+    ),
+    (
+        "GLOBAL_CHECK_KARAOKE",
+        "main-window-checks-the-karaoke-syllables-of",
+        "",
+    ),
+    ("GLOBAL_CLOSE_AUDIO", "main-window-closes-the-audio", ""),
+    (
+        "GLOBAL_CLOSE_KEYFRAMES",
+        "main-window-closes-the-open-keyframes-file",
+        "",
+    ),
+    (
+        "GLOBAL_CLOSE_PAGE",
+        "main-window-closes-the-current-tab",
+        "",
+    ),
+    (
+        "GLOBAL_CLOSE_PROJECT",
+        "main-window-closes-this-window-s-tabs",
+        "",
+    ),
+    (
+        "GLOBAL_CLOSE_TIMECODES",
+        "main-window-closes-the-open-timecodes-file",
+        "",
+    ),
+    (
+        "GLOBAL_CLOSE_WINDOW",
+        "main-window-closes-this-window-closing-the",
+        "",
+    ),
+    (
+        "GLOBAL_COMMAND_PALETTE",
+        "main-window-finds-and-runs-any-command",
+        "",
+    ),
+    (
+        "GLOBAL_COPY_MOTION_DATA",
+        "main-window-copies-the-selected-frame-by",
+        "",
+    ),
+    (
+        "GLOBAL_COPY_POWER_PIN_TRACK",
+        "main-window-copies-the-selected-lines-perspective",
+        "",
+    ),
+    (
+        "GLOBAL_DELETE_TEMPORARY_FILES",
+        "main-window-deletes-autosaves-older-than-a",
+        "",
+    ),
+    (
+        "GLOBAL_EDITOR_HIDE_TAGS",
+        "main-window-shows-or-hides-tags-in",
+        "",
+    ),
+    (
+        "GLOBAL_END_EARLIER_SHIFT_FOLLOWING",
+        "main-window-moves-the-end-of-each-d6ed0148",
+        "",
+    ),
+    (
+        "GLOBAL_END_FRAME_EARLIER",
+        "main-window-moves-the-end-of-each-61f80f82",
+        "",
+    ),
+    (
+        "GLOBAL_END_FRAME_LATER",
+        "main-window-moves-the-end-of-each-6af92ded",
+        "",
+    ),
+    (
+        "GLOBAL_END_LATER_SHIFT_FOLLOWING",
+        "main-window-moves-the-end-of-each-ea5f5cca",
+        "",
+    ),
+    (
+        "GLOBAL_EXPORT_SUBS_AS",
+        "main-window-writes-a-copy-of-the",
+        "",
+    ),
+    (
+        "GLOBAL_EXTEND_NEXT_TO_END",
+        "main-window-starts-the-line-after-the",
+        "",
+    ),
+    (
+        "GLOBAL_EXTEND_PREVIOUS_TO_START",
+        "main-window-ends-the-line-before-the",
+        "",
+    ),
+    (
+        "GLOBAL_EXTEND_TRACKED_LINES",
+        "main-window-fits-the-selected-frame-by",
+        "",
+    ),
+    (
+        "GLOBAL_EXTRAPOLATE_MOVE",
+        "main-window-carries-each-selected-line-s",
+        "\\move",
+    ),
+    (
+        "GLOBAL_FIND_FADE",
+        "main-window-finds-where-the-active-line",
+        "\\fad",
+    ),
+    ("GLOBAL_FIND_NEXT", "main-window-selects-the-next-match", ""),
+    (
+        "GLOBAL_FIND_PREVIOUS",
+        "main-window-selects-the-previous-match",
+        "",
+    ),
+    (
+        "GLOBAL_FIND_REPLACE",
+        "main-window-opens-the-find-panel-with",
+        "",
+    ),
+    (
+        "GLOBAL_FULL_SCREEN_TYPESETTING",
+        "video-opens-the-video-full-screen",
+        "",
+    ),
+    (
+        "GLOBAL_GETTING_STARTED",
+        "main-window-walks-through-the-settings-most",
+        "",
+    ),
+    (
+        "GLOBAL_GRID_MARK_CURRENT_FRAME",
+        "main-window-tints-the-lines-in-the",
+        "",
+    ),
+    ("GLOBAL_HELP", "main-window-opens-the-user-guide-in", ""),
+    ("GLOBAL_HELPERS", "main-window-shows-credits", ""),
+    (
+        "GLOBAL_HISTORY",
+        "main-window-shows-the-list-of-changes",
+        "",
+    ),
+    (
+        "GLOBAL_IMPORT_LYRICS",
+        "main-window-turns-a-lyrics-file-into",
+        "",
+    ),
+    (
+        "GLOBAL_IMPORT_TEXT",
+        "main-window-turns-a-plain-text-file",
+        "",
+    ),
+    (
+        "GLOBAL_INSERT_HARD_SPACE",
+        "main-window-inserts-a-hard-space-at",
+        "\\h",
+    ),
+    (
+        "GLOBAL_INTERPOLATE_LINES",
+        "grid-fills-the-lines-between-the",
+        "",
+    ),
+    (
+        "GLOBAL_JOIN_PREVIOUS_AUDIO_SELECTION",
+        "main-window-gives-the-active-line-the",
+        "",
+    ),
+    ("GLOBAL_JUMP_TO", "main-window-types-a-time-or-a", ""),
+    (
+        "GLOBAL_KANJI_TIMER",
+        "main-window-copies-the-karaoke-timing-of",
+        "",
+    ),
+    ("GLOBAL_KEEP_AI_CHANGE", "review-keeps-the-ai-s-change", ""),
+    (
+        "GLOBAL_KEEP_ALL_AI_CHANGES",
+        "review-keeps-every-waiting-ai-change",
+        "",
+    ),
+    (
+        "GLOBAL_LOAD_EXTERNAL_SESSION",
+        "main-window-loads-session-from-saved-session",
+        "",
+    ),
+    (
+        "GLOBAL_LOAD_LAST_SESSION",
+        "main-window-loads-previously-loaded-files",
+        "",
+    ),
+    ("GLOBAL_NEXT_AI_CHANGE", "review-goes-to-the-next-line", ""),
+    (
+        "GLOBAL_NEXT_FRAME",
+        "main-window-goes-one-frame-forward",
+        "",
+    ),
+    (
+        "GLOBAL_NEXT_SUBTITLE_BOUNDARY",
+        "main-window-moves-the-video-to-the-1a9254f3",
+        "",
+    ),
+    (
+        "GLOBAL_NODE_EFFECTS",
+        "node-effects-edits-this-file-s-node",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_ASS_PROPERTIES",
+        "main-window-opens-script-properties",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_ATTACHMENTS",
+        "attachments-lists-the-fonts-and-graphics",
+        "",
+    ),
+    ("GLOBAL_OPEN_AUDIO", "main-window-opens-an-audio-file", ""),
+    (
+        "GLOBAL_OPEN_AUTO_SAVE",
+        "main-window-opens-the-selected-autosave-from",
+        "",
+    ),
+    ("GLOBAL_OPEN_FOLDER", "main-window-opens-a-folder-as-a", ""),
+    (
+        "GLOBAL_OPEN_FONT_COLLECTOR",
+        "main-window-collects-the-fonts-the-document",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_KEYFRAMES",
+        "main-window-opens-a-keyframes-file",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_SELECT_LINES",
+        "main-window-selects-lines-by-expressions",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_SPELLCHECKER",
+        "main-window-opens-the-spellchecker-panel",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_STYLE_MANAGER",
+        "main-window-opens-style-manager-for-the",
+        "",
+    ),
+    ("GLOBAL_OPEN_SUBS", "main-window-opens-a-subtitle-file", ""),
+    (
+        "GLOBAL_OPEN_SUBS_RESAMPLE",
+        "main-window-resamples-the-document-to-a",
+        "",
+    ),
+    (
+        "GLOBAL_OPEN_TIMECODES",
+        "main-window-opens-a-vfr-timecodes-v1",
+        "",
+    ),
+    ("GLOBAL_OPEN_VIDEO", "main-window-opens-a-video-file", ""),
+    (
+        "GLOBAL_PERSPECTIVE_TRACKING",
+        "main-window-applies-power-pin-tracking-data",
+        "",
+    ),
+    (
+        "GLOBAL_PLAY_PAUSE",
+        "main-window-plays-or-pauses-the-video",
+        "",
+    ),
+    (
+        "GLOBAL_PLUGINS",
+        "main-window-installs-turns-on-and-off",
+        "",
+    ),
+    (
+        "GLOBAL_PREVIOUS_AI_CHANGE",
+        "review-goes-to-the-previous-line",
+        "",
+    ),
+    (
+        "GLOBAL_PREVIOUS_FRAME",
+        "main-window-goes-one-frame-back",
+        "",
+    ),
+    (
+        "GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY",
+        "main-window-moves-the-video-to-the-c61602d4",
+        "",
+    ),
+    (
+        "GLOBAL_QUICK_OPEN",
+        "main-window-finds-a-recent-or-project",
+        "",
+    ),
+    ("GLOBAL_QUIT", "main-window-exits-the-program", ""),
+    (
+        "GLOBAL_REDO",
+        "main-window-redoes-the-last-undone-change",
+        "",
+    ),
+    (
+        "GLOBAL_REMOVE_LEAD_IN",
+        "main-window-starts-each-selected-line-later",
+        "",
+    ),
+    (
+        "GLOBAL_REMOVE_LEAD_OUT",
+        "main-window-ends-each-selected-line-earlier",
+        "",
+    ),
+    (
+        "GLOBAL_REMOVE_SUBS",
+        "main-window-empties-the-editor-and-starts",
+        "",
+    ),
+    (
+        "GLOBAL_REOPEN_WITH_ENCODING",
+        "main-window-reads-the-file-again-in",
+        "",
+    ),
+    (
+        "GLOBAL_REVERT_MOTION_DATA",
+        "main-window-puts-the-tracked-lines-of",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_ALL_SUBS",
+        "main-window-saves-every-open-document",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_EXTERNAL_SESSION",
+        "main-window-saves-session-to-file",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_KEYFRAMES",
+        "main-window-saves-the-video-s-keyframes",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_SELECTED_AUDIO",
+        "main-window-saves-the-audio-from-the",
+        "",
+    ),
+    ("GLOBAL_SAVE_SUBS", "main-window-saves-the-document", ""),
+    (
+        "GLOBAL_SAVE_SUBS_AS",
+        "main-window-saves-the-document-under-a",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_TIMECODES",
+        "main-window-saves-the-timecodes-as-a",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_TRANSLATION",
+        "main-window-saves-the-translation-as-a",
+        "",
+    ),
+    (
+        "GLOBAL_SAVE_WITH_VIDEO_NAME",
+        "main-window-names-new-files-after-the",
+        "",
+    ),
+    ("GLOBAL_SEARCH", "main-window-opens-the-find-panel", ""),
+    ("GLOBAL_SETTINGS", "main-window-opens-settings", ""),
+    (
+        "GLOBAL_SET_END_TIME",
+        "main-window-sets-the-selected-lines-end",
+        "",
+    ),
+    (
+        "GLOBAL_SET_START_TIME",
+        "main-window-sets-the-selected-lines-start",
+        "",
+    ),
+    (
+        "GLOBAL_SET_VIDEO_AT_END_TIME",
+        "main-window-moves-video-to-end-time",
+        "",
+    ),
+    (
+        "GLOBAL_SET_VIDEO_AT_START_TIME",
+        "main-window-moves-video-to-start-time",
+        "",
+    ),
+    (
+        "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_END",
+        "main-window-shifts-the-active-line-and-0c2b0296",
+        "",
+    ),
+    (
+        "GLOBAL_SHIFT_FOLLOWING_FRAMES_TO_VIDEO_START",
+        "main-window-shifts-the-active-line-and-66da48db",
+        "",
+    ),
+    (
+        "GLOBAL_SHIFT_FRAMES_TO_VIDEO_END",
+        "main-window-shifts-the-selected-lines-by-5e023479",
+        "",
+    ),
+    (
+        "GLOBAL_SHIFT_FRAMES_TO_VIDEO_START",
+        "main-window-shifts-the-selected-lines-by-a7cc1f8e",
+        "",
+    ),
+    ("GLOBAL_SHOW_AI_REVIEW", "review-shows-the-review-panel", ""),
+    (
+        "GLOBAL_SHOW_EXPLORER",
+        "explorer-files-in-the-project-folder",
+        "",
+    ),
+    (
+        "GLOBAL_SHOW_QC_NOTES",
+        "main-window-notes-from-a-qc-pass",
+        "",
+    ),
+    (
+        "GLOBAL_SHOW_SHIFT_TIMES",
+        "main-window-shows-the-shift-times-panel",
+        "",
+    ),
+    (
+        "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
+        "main-window-moves-line-times-by-the",
+        "",
+    ),
+    (
+        "GLOBAL_SNAP_END_TO_NEXT_KEYFRAME",
+        "main-window-moves-the-end-of-each-1c08a476",
+        "",
+    ),
+    (
+        "GLOBAL_SNAP_END_TO_PREVIOUS_KEYFRAME",
+        "main-window-moves-the-end-of-each-085d1bec",
+        "",
+    ),
+    (
+        "GLOBAL_SNAP_START_TO_NEXT_KEYFRAME",
+        "main-window-moves-the-start-of-each-6d74c2fe",
+        "",
+    ),
+    (
+        "GLOBAL_SNAP_START_TO_PREVIOUS_KEYFRAME",
+        "main-window-moves-the-start-of-each-7ee4d3b2",
+        "",
+    ),
+    (
+        "GLOBAL_SNAP_TO_SCENE",
+        "main-window-sets-each-selected-line-to",
+        "",
+    ),
+    (
+        "GLOBAL_START_FRAME_EARLIER",
+        "main-window-moves-the-start-of-each-161ece36",
+        "",
+    ),
+    (
+        "GLOBAL_START_FRAME_LATER",
+        "main-window-moves-the-start-of-each-84d8791f",
+        "",
+    ),
+    (
+        "GLOBAL_SWAP_SIDE_BARS",
+        "workspace-swaps-the-panels-of-the",
+        "",
+    ),
+    (
+        "GLOBAL_TIMING_ASSISTANT",
+        "main-window-steps-through-the-lines-one",
+        "",
+    ),
+    (
+        "GLOBAL_TIMING_ASSISTANT_ACCEPT",
+        "main-window-applies-the-timing-assistant-s",
+        "",
+    ),
+    (
+        "GLOBAL_TOGGLE_LEFT_SIDE_BAR",
+        "workspace-shows-or-hides-the-side-21aec39a",
+        "",
+    ),
+    (
+        "GLOBAL_TOGGLE_RIGHT_SIDE_BAR",
+        "workspace-shows-or-hides-the-side-f11bd2d5",
+        "",
+    ),
+    (
+        "GLOBAL_TRACK_COLOUR",
+        "main-window-follows-a-picked-point-s",
+        "",
+    ),
+    (
+        "GLOBAL_TYPESETTING_GRAPH",
+        "node-effects-opens-node-effects-with-the",
+        "",
+    ),
+    ("GLOBAL_UNDO", "main-window-undoes-the-last-change", ""),
+    ("GLOBAL_UNDO_AI_CHANGE", "review-undoes-the-ai-s-change", ""),
+    (
+        "GLOBAL_UNDO_ALL_AI_CHANGES",
+        "review-undoes-every-waiting-ai-change",
+        "",
+    ),
+    (
+        "GLOBAL_UNDO_TO_LAST_SAVE",
+        "main-window-undoes-every-change-since-the",
+        "",
+    ),
+    (
+        "GRID_SUBS_FROM_MKV",
+        "main-window-imports-a-subtitle-track-from",
+        "",
+    ),
+    (
+        "main-window-last-session",
+        "main-window-loads-or-saves-the-open",
+        "",
+    ),
+    (
+        "main-window-panels",
+        "main-window-shows-floats-or-closes-each",
+        "",
+    ),
+    (
+        "main-window-recently-opened-subtitles",
+        "main-window-lists-the-subtitle-files-opened",
+        "",
+    ),
+    (
+        "main-window-set-fp-s",
+        "main-window-changes-the-frame-rate-of",
+        "",
+    ),
+    (
+        "main-window-sor-t-all-lines",
+        "main-window-sorts-every-line-in-the",
+        "",
+    ),
+    (
+        "main-window-sort-s-elected-lines",
+        "main-window-sorts-the-selected-lines",
+        "",
+    ),
+    (
+        "main-window-tags-in-the-grid",
+        "main-window-shows-replaces-or-hides-tags",
+        "",
+    ),
+];
+
+/// The status-bar help text for a menu row, keyed by command id or submenu Fluent id.
+pub fn menu_help_text(key: &str, i18n: &I18n) -> Option<SharedString> {
+    let idx = MENU_HELP.binary_search_by(|(k, _, _)| (*k).cmp(key)).ok()?;
+    let (_, ftl, arg) = MENU_HELP[idx];
+    let text = if arg.is_empty() {
+        i18n.get(ftl).into_owned()
+    } else {
+        let mut args = FluentArgs::new();
+        args.set("arg1", arg);
+        i18n.format(ftl, &args)
+    };
+    Some(SharedString::from(text))
+}
+
+/// The `qt-final` StatusHelp: help for the menu row under the pointer, per window. The status
+/// bar observes [`menu_help`] and shows [`MenuHelp::text_for`] while it is `Some`.
+#[derive(Default)]
+pub struct MenuHelp {
+    shown: HashMap<WindowId, SharedString>,
+}
+
+impl MenuHelp {
+    pub fn text_for(&self, window: WindowId) -> Option<&SharedString> {
+        self.shown.get(&window)
+    }
+}
+
+struct MenuHelpHandle(Entity<MenuHelp>);
+
+impl Global for MenuHelpHandle {}
+
+pub fn menu_help(cx: &mut App) -> Entity<MenuHelp> {
+    if let Some(handle) = cx.try_global::<MenuHelpHandle>() {
+        return handle.0.clone();
+    }
+    let entity = cx.new(|_| MenuHelp::default());
+    cx.set_global(MenuHelpHandle(entity.clone()));
+    entity
+}
+
+pub(crate) fn set_menu_help(window: WindowId, text: Option<SharedString>, cx: &mut App) {
+    let unchanged = cx
+        .try_global::<MenuHelpHandle>()
+        .map(|h| h.0.read(cx).shown.get(&window) == text.as_ref())
+        .unwrap_or(text.is_none());
+    if unchanged {
+        return;
+    }
+    menu_help(cx).update(cx, |help, cx| {
+        match text {
+            Some(text) => help.shown.insert(window, text),
+            None => help.shown.remove(&window),
+        };
+        cx.notify();
+    });
+}

@@ -121,9 +121,8 @@ impl RenderOnce for FieldError {
     }
 }
 
-/// Where a dialog button sits in Qt's Windows button-box layout, which the Qt app used on
-/// X11 and Windows: accept, destructive, action, then reject.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A dialog button's `DialogButtonBox` role, which decides where it sits in the footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FooterRole {
     Accept,
     Destructive,
@@ -131,10 +130,56 @@ pub enum FooterRole {
     Reject,
 }
 
-/// Indices of `roles` in the order Qt's `DialogButtonBox` lays them out.
+/// Qt's `QPlatformDialogHelper::ButtonLayout`, which qt-final's `DialogButtonBox` took from the
+/// platform theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterLayout {
+    /// Windows, and Linux desktops Qt has no theme for (Hyprland, a bare X server).
+    Windows,
+    /// macOS and GNOME-family desktops: reject before accept, accept rightmost.
+    Gnome,
+    Kde,
+}
+
+impl FooterLayout {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            return Self::Gnome;
+        }
+        if cfg!(target_os = "windows") {
+            return Self::Windows;
+        }
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let mut desktops = desktops.split(':').map(str::to_ascii_lowercase);
+        let first_match = desktops.find_map(|d| match d.as_str() {
+            "kde" => Some(Self::Kde),
+            "gnome" | "unity" | "x-cinnamon" | "mate" | "xfce" | "lxde" | "budgie" | "pantheon" => {
+                Some(Self::Gnome)
+            }
+            _ => None,
+        });
+        first_match.unwrap_or(Self::Windows)
+    }
+
+    fn rank(self, role: FooterRole) -> usize {
+        use FooterRole::{Accept, Action, Destructive, Reject};
+        let order = match self {
+            Self::Windows => [Accept, Destructive, Action, Reject],
+            Self::Gnome => [Action, Destructive, Reject, Accept],
+            Self::Kde => [Action, Accept, Destructive, Reject],
+        };
+        order.iter().position(|r| *r == role).unwrap_or(0)
+    }
+}
+
+/// Indices of `roles` in the order Qt's `DialogButtonBox` lays them out on this platform.
 pub fn footer_order(roles: &[FooterRole]) -> Vec<usize> {
+    footer_order_in(FooterLayout::current(), roles)
+}
+
+pub fn footer_order_in(layout: FooterLayout, roles: &[FooterRole]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..roles.len()).collect();
-    order.sort_by_key(|&i| roles[i]);
+    order.sort_by_key(|&i| layout.rank(roles[i]));
     order
 }
 
@@ -341,7 +386,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dialog_buttons_take_qts_windows_layout_order() {
+    fn dialog_buttons_take_qts_platform_layout_order() {
         let roles = [
             FooterRole::Reject,
             FooterRole::Action,
@@ -349,6 +394,17 @@ mod tests {
             FooterRole::Destructive,
             FooterRole::Reject,
         ];
-        assert_eq!(footer_order(&roles), vec![2, 3, 1, 0, 4]);
+        assert_eq!(
+            footer_order_in(FooterLayout::Windows, &roles),
+            vec![2, 3, 1, 0, 4]
+        );
+        assert_eq!(
+            footer_order_in(FooterLayout::Gnome, &roles),
+            vec![1, 3, 0, 4, 2]
+        );
+        assert_eq!(
+            footer_order_in(FooterLayout::Kde, &roles),
+            vec![1, 2, 3, 0, 4]
+        );
     }
 }
