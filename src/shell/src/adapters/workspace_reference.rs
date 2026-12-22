@@ -32,13 +32,19 @@ impl WorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> Result<DocumentId, LoadError> {
         let id = self.take_document_id();
+        let (destination, imported_from) = if staged.is_import() {
+            (None, Some(staged.path))
+        } else {
+            (Some(staged.path), None)
+        };
         let entity =
             cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(staged.loaded)));
         self.sessions.insert(id, entity);
         self.meta.insert(
             id,
             DocumentMeta {
-                destination: Some(staged.path),
+                destination,
+                imported_from,
                 known_bytes: Some(staged.file_bytes),
                 generation: 1,
                 last_save: None,
