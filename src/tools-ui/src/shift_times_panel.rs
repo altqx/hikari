@@ -2,9 +2,8 @@ use std::collections::BTreeSet;
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, px, size, svg,
+    Focusable, Global, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -14,18 +13,15 @@ use hikari_settings::{SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba, empty_state_icon_asset_path, panel_padding_px,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::decode_styles;
-use hikari_theme::ThemeMetrics;
 use hikari_tools::shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,
     apply_shift_profile, plan_shift, shift_profile_name, shift_profile_text, shift_times,
 };
 use hikari_tools::timebase::LegacyTimebase;
 use serde_json::json;
-
-use crate::timing_assistant::{TimingAssistantEvent, TimingAssistantView};
 
 const BIT_FORWARD: i64 = 1;
 const BIT_FROM_START_TIME: i64 = 2;
@@ -395,37 +391,14 @@ pub struct ShiftTimesPanelView {
     postprocessor_mode: bool,
     open: bool,
     styles_popup: ShiftStylesPopupState,
-    assistant: Entity<TimingAssistantView>,
-    assistant_mode: bool,
     _i18n_sub: Subscription,
-    _assistant_sub: Subscription,
-}
-
-struct ShiftTimesPanelHandle(WeakEntity<ShiftTimesPanelView>);
-
-impl Global for ShiftTimesPanelHandle {}
-
-/// Turns the built Shift Times panel to its Timing assistant page and focuses it.
-pub fn open_timing_assistant(window: &mut Window, cx: &mut App) -> bool {
-    let Some(panel) = cx
-        .try_global::<ShiftTimesPanelHandle>()
-        .and_then(|h| h.0.upgrade())
-    else {
-        return false;
-    };
-    panel.update(cx, |p, cx| p.open_assistant(window, cx));
-    true
 }
 
 impl EventEmitter<PanelEvent> for ShiftTimesPanelView {}
 
 impl Focusable for ShiftTimesPanelView {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.assistant_mode {
-            self.assistant.focus_handle(cx)
-        } else {
-            self.focus_handle.clone()
-        }
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -443,11 +416,6 @@ impl ShiftTimesPanelView {
             ..ShiftTimesStateGlobal::default()
         });
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
-        let assistant = cx.new(|cx| TimingAssistantView::new(i18n.clone(), cx));
-        let _assistant_sub = cx.subscribe(&assistant, |this, _, ev, cx| match ev {
-            TimingAssistantEvent::Back => this.back_to_rules(cx),
-        });
-        cx.set_global(ShiftTimesPanelHandle(cx.entity().downgrade()));
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -457,34 +425,8 @@ impl ShiftTimesPanelView {
             postprocessor_mode: false,
             open: false,
             styles_popup: ShiftStylesPopupState::default(),
-            assistant,
-            assistant_mode: false,
             _i18n_sub,
-            _assistant_sub,
         }
-    }
-
-    pub fn is_assistant_open(&self) -> bool {
-        self.assistant_mode
-    }
-
-    pub fn assistant(&self) -> &Entity<TimingAssistantView> {
-        &self.assistant
-    }
-
-    pub fn open_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.postprocessor_mode = true;
-        self.assistant_mode = true;
-        self.open = true;
-        self.assistant
-            .update(cx, |a, cx| a.restart(Some(window), cx));
-        cx.notify();
-    }
-
-    fn back_to_rules(&mut self, cx: &mut Context<Self>) {
-        self.assistant_mode = false;
-        self.assistant.update(cx, |a, cx| a.set_active(false, cx));
-        cx.notify();
     }
 
     pub fn is_open(&self) -> bool {
@@ -806,7 +748,6 @@ impl BasePanel for ShiftTimesPanelView {
         let mut state = PanelState::new(SHIFT_TIMES_PANEL_NAME);
         state.info = PanelInfo::panel(json!({
             "postprocessor": self.postprocessor_mode,
-            "assistant": self.assistant_mode,
         }));
         state
     }
@@ -823,85 +764,8 @@ impl Panel for ShiftTimesPanelView {
     }
 }
 
-impl ShiftTimesPanelView {
-    fn render_assistant_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let roles = active_theme(cx).roles;
-        let (back, title) = {
-            let i18n = self.i18n.read(cx);
-            (
-                SharedString::from(i18n.get("time-shift-back").into_owned()),
-                i18n.get("time-shift-timing-assistant").into_owned(),
-            )
-        };
-        let mut back_button = div()
-            .id("timing-assistant-back")
-            .size(px(ThemeMetrics::CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .cursor_pointer()
-            .hover(move |s| s.bg(colour_to_rgba(roles.hover())))
-            .tooltip(move |_, cx| {
-                let back = back.clone();
-                cx.new(|_| crate::timing_assistant::TooltipText(back))
-                    .into()
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.back_to_rules(cx)),
-            );
-        if let Some(path) = empty_state_icon_asset_path("chevron-left") {
-            back_button = back_button.child(
-                svg()
-                    .path(path)
-                    .size(px(16.0))
-                    .text_color(colour_to_rgba(roles.text())),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .pt(px(8.0))
-                    .pl(px(8.0))
-                    .pr(px(12.0))
-                    .child(back_button)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(title),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .m(px(12.0))
-                    .child(self.assistant.clone()),
-            )
-            .into_any_element()
-    }
-}
-
 impl Render for ShiftTimesPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.assistant_mode {
-            return self.render_assistant_page(cx);
-        }
         let dir = self.i18n.read(cx).direction();
         let roles = active_theme(cx).roles;
         div()

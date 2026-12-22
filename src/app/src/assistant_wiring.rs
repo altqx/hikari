@@ -12,7 +12,7 @@ use hikari_shell::{
     I18nHandle, PanelRegistrationStore, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools_ui::{
-    ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID,
+    ORIGINAL_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID, TIMING_POSTPROCESSOR_PANEL_NAME,
     TRANSLATION_MODE_COMMAND_ID, open_timing_assistant, translation_mode_on,
     turn_off_translation_mode_now, turn_on_translation_mode,
 };
@@ -284,9 +284,9 @@ pub fn register_assistant_commands(cx: &mut App) {
             let window = window.ok_or_else(|| {
                 CommandError::WindowRequired(TIMING_ASSISTANT_COMMAND_ID.to_owned())
             })?;
-            let shown = show_panel(SHIFT_TIMES_PANEL_NAME, window, cx);
+            let shown = show_panel(TIMING_POSTPROCESSOR_PANEL_NAME, window, cx);
             let opened = open_timing_assistant(window, cx);
-            Ok(json!({ "panel": SHIFT_TIMES_PANEL_NAME, "shown": shown, "opened": opened }))
+            Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME, "shown": shown, "opened": opened }))
         });
         reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
