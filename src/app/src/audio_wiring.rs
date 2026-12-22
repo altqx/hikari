@@ -10,23 +10,26 @@ use gpui::{
 };
 use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
-    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, ShownVideo, register_audio_panel,
+    AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelVideo, AudioPanelVideoHandle,
+    ShownVideo, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
+use hikari_document::DocumentTime;
 use hikari_ffms2::IndexFileOf;
 use hikari_panel_video::VideoPanelView;
-use hikari_seams::{AudioMetadata, AudioPeaksPort};
+use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    PanelRegistrationStore, active_shell_window, panel_window, shell_window_of, window_value,
-    windows_with_value,
+    PanelRegistrationStore, active_shell_window, media_session_in, panel_window, shell_window_of,
+    window_value, windows_with_value,
 };
 use serde_json::{Value, json};
 
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::window_media::{
-    for_window, main_window, media_window, set_window_state, window_audio_panel, window_session,
-    window_state, window_state_mut, window_video_panel,
+    for_window, main_window, media_window, set_window_state, video_panel_of, window_audio_panel,
+    window_session, window_state, window_state_mut, window_video_panel,
 };
 
 const MAX_WAV_BYTES: u64 = 256 << 20;
@@ -93,6 +96,8 @@ pub fn install_audio_wiring(
 
 pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
     set_window_state(shared.clone(), cx);
+    let video = WindowVideo(media_window(cx));
+    set_window_state(AudioPanelVideoHandle(Rc::new(video)), cx);
     set_window_state(
         AppAudioHandle {
             shared,
@@ -119,6 +124,57 @@ fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
         && let Some(services) = cx.try_global::<AudioServices>()
     {
         services.peaks.set_audio(audio);
+    }
+}
+
+/// The Video panel of a shell window, as that window's Audio panel moves and pauses it.
+struct WindowVideo(WindowId);
+
+impl WindowVideo {
+    fn show_frame(&self, cx: &mut App, frame: impl FnOnce(&MediaTimeline, i64) -> Option<i64>) {
+        let Some(video) = video_panel_of(self.0, cx) else {
+            return;
+        };
+        let target = media_session_in(self.0, cx).and_then(|media| {
+            let timeline = media.read(cx).timeline();
+            let last = timeline.frame_timeline()?.frame_count()? - 1;
+            Some(frame(timeline, last)?.min(last).max(0))
+        });
+        if let Some(target) = target
+            && video.read(cx).current_frame() != target
+        {
+            video.update(cx, |video, cx| video.seek_to_frame(target, cx));
+        }
+    }
+}
+
+impl AudioPanelVideo for WindowVideo {
+    fn show_ms(&self, ms: i32, cx: &mut App) {
+        self.show_frame(cx, |timeline, last| {
+            let at = DocumentTime::from_microseconds(i64::from(ms.max(0)) * 1000);
+            let frame = timeline.frame_timeline()?.frame_at_or_after(at);
+            Some(frame.map_or(last, |frame| frame.value()))
+        });
+    }
+
+    fn follow_ms(&self, ms: i32, cx: &mut App) {
+        if !self.is_playing(cx) {
+            self.show_frame(cx, |timeline, _| timeline.frame_at_ms(i64::from(ms)));
+        }
+    }
+
+    fn is_playing(&self, cx: &App) -> bool {
+        video_panel_of(self.0, cx).is_some_and(|video| video.read(cx).is_playing())
+    }
+
+    fn pause(&self, cx: &mut App) {
+        if let Some(video) = video_panel_of(self.0, cx) {
+            video.update(cx, |video, cx| {
+                if video.is_playing() {
+                    video.toggle_play_pause_opt(None, cx);
+                }
+            });
+        }
     }
 }
 

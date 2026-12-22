@@ -37,6 +37,7 @@ pub struct VideoContextMenuModel {
     pub opened: bool,
     pub playing: bool,
     pub show_export_frame: bool,
+    pub show_chapters: bool,
     pub show_recent: bool,
     /// The full screen bar's settings, only in full screen.
     pub fullscreen_bar: Option<(FullscreenBarPosition, FullscreenBarMode)>,
@@ -61,6 +62,7 @@ impl VideoContextMenuModel {
 pub struct VideoContextMenuInputs<'a> {
     pub opened: bool,
     pub has_video: bool,
+    pub has_chapters: bool,
     pub is_playing: bool,
     pub is_zoomed: bool,
     pub is_fullscreen: bool,
@@ -290,6 +292,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
         opened: inputs.opened,
         playing: inputs.is_playing,
         show_export_frame: inputs.has_video,
+        show_chapters: inputs.has_chapters,
         show_recent: inputs.is_fullscreen && has_recent,
         fullscreen_bar: inputs.is_fullscreen.then_some(inputs.fullscreen_bar),
         fullscreen_bar_keys: keys("VIDEO_FULLSCREEN_BAR", Some(HotkeyWindow::Video)),
@@ -492,6 +495,9 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
             "media-play"
         });
     }
+    if id == "videoMenuOpenEditor" {
+        row = row.icon("editor");
+    }
     Some(row.into())
 }
 
@@ -549,6 +555,9 @@ pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikar
             "video-export-frame",
             export,
         ));
+    }
+    if model.show_chapters {
+        items.push(M::submenu("video-chapters", "video-chapters", Vec::new()));
     }
     items.push(M::Separator);
     items.extend(row("videoMenuProgressBar"));

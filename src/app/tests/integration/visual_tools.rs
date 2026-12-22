@@ -6,7 +6,7 @@ use gpui::{
 };
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
-use hikari_panel_video::VideoPanelView;
+use hikari_panel_video::{AspectChoice, VideoPanelView};
 use hikari_seams::{Point2D, ServiceRegistry};
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -131,6 +131,23 @@ fn tools_write_positions_in_the_documents_own_script_size(cx: &mut TestAppContex
     assert!(
         (x - 480.0).abs() < 4.0 && (y - 270.0).abs() < 4.0,
         "a quarter into 1920x1080, not ({x},{y})"
+    );
+
+    panel.update(vcx, |p, cx| {
+        p.set_zoom(1.5, cx);
+        p.set_aspect_choice(AspectChoice::Standard4x3, cx);
+    });
+    vcx.run_until_parked();
+    drag(
+        vcx,
+        &panel,
+        Point2D::new(0.25, 0.25),
+        Point2D::new(0.5, 0.5),
+    );
+    let (x, y) = pos_of(vcx, &hd_session);
+    assert!(
+        (x - 960.0).abs() < 4.0 && (y - 540.0).abs() < 4.0,
+        "the middle of the zoomed picture, not ({x},{y})"
     );
 
     let script_size = |vcx: &mut VisualTestContext| {
