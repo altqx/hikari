@@ -45,8 +45,7 @@ pub struct PluginDetailsViewModel {
     pub official: bool,
     pub is_dev: bool,
     pub built_in_since: Option<String>,
-    pub has_settings_link: bool,
-    pub settings_target_section: String,
+    pub settings_link: Option<String>,
     pub permissions_count: usize,
     pub commands_count: usize,
     pub panels_count: usize,
@@ -164,8 +163,7 @@ impl PluginsPanelController {
                     official: true,
                     is_dev: false,
                     built_in_since: Some(r.built_in_since.clone()),
-                    has_settings_link: false,
-                    settings_target_section: String::new(),
+                    settings_link: None,
                     permissions_count: 0,
                     commands_count: 0,
                     panels_count: 0,
@@ -205,8 +203,11 @@ fn details_from_snapshot(p: &ManagedPluginSnapshot) -> PluginDetailsViewModel {
         official: p.official,
         is_dev: p.is_dev,
         built_in_since: None,
-        has_settings_link: !p.manifest.settings.is_empty(),
-        settings_target_section: format!("plugins.{}", p.id),
+        settings_link: p
+            .manifest
+            .settings
+            .first()
+            .map(|setting| format!("hikarisub://settings/plugin.{}.{}", p.id, setting.id)),
         permissions_count: perms,
         commands_count: p.manifest.commands.len(),
         panels_count: p.manifest.panels.len(),

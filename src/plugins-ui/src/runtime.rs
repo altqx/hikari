@@ -236,7 +236,6 @@ pub struct PluginRuntimeState {
     pub project_cues: ProjectPluginCues,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
     pub network_enabled: bool,
-    pub pending_settings_open: Option<String>,
     being_replaced: BTreeSet<String>,
 }
 
@@ -256,7 +255,6 @@ impl PluginRuntimeState {
             project_cues: ProjectPluginCues::default(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
             network_enabled: false,
-            pending_settings_open: None,
             being_replaced: BTreeSet::new(),
         }
     }

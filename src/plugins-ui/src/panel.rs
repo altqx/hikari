@@ -34,10 +34,14 @@ use crate::wiring::{
 };
 
 pub const PANEL_PLUGINS: &str = "Plugins";
-pub const CMD_OPEN_PLUGIN_SETTINGS: &str = "PLUGINS_OPEN_SETTINGS";
 
 thread_local! {
     static BUNDLED_I18N: I18n = I18n::bundled();
+}
+
+fn open_setting(link: &str, window: &mut Window, cx: &mut App) {
+    let link = json!({ "link": link });
+    let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, Some(window), cx);
 }
 
 fn run_command(command: &str, window: &mut Window, cx: &mut App) {
@@ -343,13 +347,7 @@ impl PluginsPanelView {
                 .icon("settings")
                 .on_click(move |_, window, cx| {
                     settings(window, cx);
-                    let section = json!({ "section": "updates.plugins" });
-                    let _ = CommandRegistry::dispatch_global(
-                        CMD_OPEN_PLUGIN_SETTINGS,
-                        &section,
-                        Some(window),
-                        cx,
-                    );
+                    open_setting("hikarisub://settings/plugins.checkUpdates", window, cx);
                 }),
             );
         Some(popover.into_any_element())
@@ -496,19 +494,10 @@ impl PluginsPanelView {
             cx.refresh_windows();
         }));
 
-        if details.has_settings_link {
-            let section = details.settings_target_section.clone();
+        if let Some(link) = details.settings_link.clone() {
             let settings = button("plugins-detail-settings-link", "plugins-settings-ellipsis");
             actions = actions.child(settings.on_click(move |_, window, cx| {
-                if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-                    rt.with_state_mut(|st, _| st.pending_settings_open = Some(section.clone()));
-                }
-                let _ = CommandRegistry::dispatch_global(
-                    CMD_OPEN_PLUGIN_SETTINGS,
-                    &json!({ "section": section }),
-                    Some(window),
-                    cx,
-                );
+                open_setting(&link, window, cx);
             }));
         }
 

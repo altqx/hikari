@@ -32,9 +32,7 @@ pub use installing::{
 };
 pub use manifest_text::{package_read_text, refusal_text};
 pub use market::{MarketplaceHandle, follow_install_link, install_marketplace, start_marketplace};
-pub use panel::{
-    CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
-};
+pub use panel::{PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView};
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
     end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,

@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
-use hikari_plugin_protocol::manifest::{Setting, SettingType};
+use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType};
 use hikari_plugin_protocol::project_plugins::projectable;
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_shell::controls::{
@@ -1085,6 +1085,31 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
         cx: &mut App,
     ) -> AnyView {
         cx.new(|cx| PluginsSettingsPageView::new(state, cx)).into()
+    }
+
+    fn live_sections(&self, cx: &App) -> Option<Vec<SettingsSectionMeta>> {
+        let rt = cx.try_global::<PluginRuntimeGlobal>()?;
+        let mut plugins: Vec<_> = rt.with_state(|st| {
+            st.plugins
+                .values()
+                .filter(|plugin| !plugin.manifest.settings.is_empty())
+                .map(|plugin| (plugin.name.clone(), plugin.manifest.clone()))
+                .collect()
+        });
+        plugins.sort_by_key(|(name, _)| name.to_lowercase());
+        let section = |(name, manifest): (String, Manifest)| SettingsSectionMeta {
+            id: format!("plugins.{}", manifest.id).into(),
+            title_ftl: "plugins-plugins".into(),
+            literal_title: Some(name.into()),
+            keywords_ftl: None,
+            project: manifest.settings.iter().any(projectable),
+            setting_ids: manifest
+                .settings
+                .iter()
+                .map(|setting| format!("plugin.{}.{}", manifest.id, setting.id).into())
+                .collect(),
+        };
+        Some(plugins.into_iter().map(section).collect())
     }
 
     fn has_project_content(&self, cx: &App) -> bool {
