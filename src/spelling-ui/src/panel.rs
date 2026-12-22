@@ -21,15 +21,17 @@ use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, panel_padding_px, set_current_misspell,
+    shell_window_of,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;
 
 use crate::controller::{
-    SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingUiEvent, SpellingWalkViewState, WalkOp,
-    dictionary_display_name,
+    SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
+    SpellingWalkViewState, WalkOp, dictionary_display_name,
 };
 use crate::grammar::{GrammarServiceEntity, GrammarUiEvent, GrammarWalkViewState};
+use crate::windows::window_spelling_service;
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
@@ -319,14 +321,22 @@ impl SpellCheckerPanel {
             return;
         };
         let doc_id = doc.0;
+        let words_of = match op {
+            WalkOp::AddWord(tier) => Some(tier),
+            _ => None,
+        };
         let (step, changed) = self.spelling.update(cx, |sp, sp_cx| {
             session.update(sp_cx, |entity, entity_cx| {
                 entity.update_session(entity_cx, |s| sp.run_walk_op(doc_id, s, op))
             })
         });
         if changed {
-            self.spelling
-                .update(cx, |_, cx| cx.emit(SpellingUiEvent::SpellingChanged));
+            self.spelling.update(cx, |_, cx| {
+                if let Some(tier) = words_of {
+                    cx.emit(SpellingUiEvent::WordsChanged(tier));
+                }
+                cx.emit(SpellingUiEvent::SpellingChanged)
+            });
         }
         let step = step.unwrap_or_default();
         if step.unchanged {
@@ -934,11 +944,16 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let i18n_entity = i18n.clone();
-        let spelling = self.spelling.clone();
+        let spelling = match shell_window_of(window.window_handle().window_id(), cx) {
+            Some(shell) if cx.has_global::<SpellingServiceHandle>() => {
+                window_spelling_service(shell, cx)
+            }
+            _ => self.spelling.clone(),
+        };
         let grammar = self.grammar.clone();
         let view = cx.new(|cx| SpellCheckerPanel::new(i18n_entity, spelling, grammar, cx));
         cx.set_global(OpenSpellchecker {

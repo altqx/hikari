@@ -29,6 +29,8 @@ pub const SPELL_CHECK_COMMAND_ID: &str = "GLOBAL_OPEN_SPELLCHECKER";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellingUiEvent {
     SpellingChanged,
+    /// Words were added to or removed from a dictionary other windows may be using.
+    WordsChanged(WordTier),
     SpellCheckerRestarted,
     DictionaryMissingLogged(String),
 }
@@ -285,8 +287,18 @@ impl SeamsSpellChecker for SpellingServiceAdapter {
     }
 }
 
+/// What every window's [`SpellingServiceEntity`] is built from.
+#[derive(Clone)]
+pub(crate) struct SpellingParts {
+    settings: Entity<SettingsEntity>,
+    folders: Vec<PathBuf>,
+    loader: Option<SpellingBackendLoader>,
+    pool: Arc<TaskPool>,
+}
+
 /// Live GPUI spelling service coordinating `hikari-spelling`, `SettingsEntity` (`#1793`), and `SpellCheckWalk`.
 pub struct SpellingServiceEntity {
+    parts: SpellingParts,
     settings: Entity<SettingsEntity>,
     window: WindowId,
     shared: SharedSpellChecker,
@@ -317,15 +329,40 @@ impl SpellingServiceEntity {
         pool: Arc<TaskPool>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let parts = SpellingParts {
+            settings,
+            folders,
+            loader,
+            pool,
+        };
+        Self::for_window(parts, WindowId(0), cx)
+    }
+
+    pub(crate) fn parts(&self) -> SpellingParts {
+        self.parts.clone()
+    }
+
+    /// The service of one shell window, which reads that window's settings.
+    pub(crate) fn for_window(
+        parts: SpellingParts,
+        window: WindowId,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let SpellingParts {
+            settings,
+            folders,
+            loader,
+            pool,
+        } = parts.clone();
         let has_backend = loader.is_some();
         let spelling_text = legacy_spelling_text(true);
         let mut checker = SpellChecker::new(folders, loader).with_task_pool(Arc::clone(&pool));
         let (enabled, language, double_click) = {
             let s = settings.read(cx);
             (
-                s.boolean(ids::EDITOR_SPELLCHECKER, WindowId(0)),
-                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, WindowId(0)),
-                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, WindowId(0)),
+                s.boolean(ids::EDITOR_SPELLCHECKER, window),
+                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, window),
+                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, window),
             )
         };
         let _ = checker.set_enabled(enabled);
@@ -333,8 +370,9 @@ impl SpellingServiceEntity {
         let enabled_flag = Arc::new(Mutex::new(enabled));
         let sub = cx.subscribe(&settings, Self::on_settings_changed);
         let mut entity = Self {
+            parts,
             settings,
-            window: WindowId(0),
+            window,
             shared,
             spelling_text: spelling_text.clone(),
             has_backend,
@@ -440,6 +478,11 @@ impl SpellingServiceEntity {
             .unwrap_or_default();
         self.project_root = root;
         self.shared.with_lock(|c| c.set_project_words(file));
+        self.reload_words(cx);
+    }
+
+    /// Loads the dictionaries again, with the words other windows have added or removed since.
+    pub(crate) fn reload_words(&mut self, cx: &mut Context<Self>) {
         if self.last_enabled && self.has_backend {
             let language = self.last_language.clone();
             self.restart_dictionary(&language, cx);
@@ -452,51 +495,6 @@ impl SpellingServiceEntity {
 
     pub fn project_root(&self) -> Option<&Path> {
         self.project_root.as_deref()
-    }
-
-    pub fn set_active_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
-        if self.window == window {
-            return;
-        }
-        self.window = window;
-        let (enabled, language, double_click) = {
-            let s = self.settings.read(cx);
-            (
-                s.boolean(ids::EDITOR_SPELLCHECKER, window),
-                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, window),
-                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, window),
-            )
-        };
-        let mut changed = false;
-        if enabled != self.last_enabled {
-            self.last_enabled = enabled;
-            if let Ok(mut g) = self.enabled_flag.lock() {
-                *g = enabled;
-            }
-            self.shared.with_lock(|c| {
-                let _ = c.set_enabled(enabled);
-            });
-            changed = true;
-        }
-        if language != self.last_language {
-            self.last_language = language.clone();
-            if self.has_backend && self.last_enabled {
-                let _ = self.shared.with_lock(|c| c.initialize(&language));
-            } else {
-                self.shared.with_lock(|c| {
-                    let _ = c.set_language(&language);
-                });
-            }
-            changed = true;
-        }
-        if double_click != self.last_double_click {
-            self.last_double_click = double_click;
-            changed = true;
-        }
-        if changed {
-            cx.emit(SpellingUiEvent::SpellingChanged);
-            cx.notify();
-        }
     }
 
     pub fn set_spelling_on(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -841,6 +839,7 @@ impl SpellingServiceEntity {
     pub fn add_word(&mut self, word: &str, tier: WordTier, cx: &mut Context<Self>) -> bool {
         let added = self.shared.with_lock(|c| c.add_word(word, tier));
         if added {
+            cx.emit(SpellingUiEvent::WordsChanged(tier));
             cx.emit(SpellingUiEvent::SpellingChanged);
             cx.notify();
         }
@@ -850,6 +849,7 @@ impl SpellingServiceEntity {
     pub fn remove_words(&mut self, words: &[String], cx: &mut Context<Self>) -> bool {
         let removed = self.shared.with_lock(|c| c.remove_words(words));
         if removed {
+            cx.emit(SpellingUiEvent::WordsChanged(WordTier::Mine));
             cx.emit(SpellingUiEvent::SpellingChanged);
             cx.notify();
         }
@@ -1352,56 +1352,4 @@ pub fn dictionary_display_name(symbol: &str, i18n: &I18n) -> String {
     args.set("arg1", language);
     args.set("arg2", region.to_owned());
     i18n.format("spelling-text-57cffe9a", &args)
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui::{AppContext as _, TestAppContext};
-    use hikari_settings::Defaults;
-    use hikari_spelling::fake::FakeSpelling;
-
-    use super::*;
-
-    #[gpui::test]
-    fn words_of_a_project_are_accepted_only_while_it_is_the_active_one(cx: &mut TestAppContext) {
-        let folder = std::env::temp_dir().join(format!("hk-spell-project-{}", std::process::id()));
-        let dictionaries = folder.join("dictionaries");
-        let project = folder.join("project");
-        std::fs::create_dir_all(&dictionaries).unwrap();
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(dictionaries.join("en_US.aff"), "SET UTF-8\n").unwrap();
-        std::fs::write(dictionaries.join("en_US.dic"), "1\nfine\n").unwrap();
-
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        settings
-            .update(cx, |s, cx| s.set(ids::EDITOR_SPELLCHECKER, true, cx))
-            .unwrap();
-        let service = cx.new(|cx| {
-            SpellingServiceEntity::new(
-                settings,
-                vec![dictionaries],
-                Some(FakeSpelling::loader(None)),
-                Arc::new(TaskPool::new(1)),
-                cx,
-            )
-        });
-        let accepts = |cx: &mut TestAppContext, word: &str| {
-            service.read_with(cx, |s, _| {
-                s.shared().with_lock(|c| c.check_word(word, true))
-            })
-        };
-
-        service.update(cx, |s, cx| s.set_project_root(Some(project.clone()), cx));
-        assert!(!accepts(cx, "Hikaru"));
-        assert!(service.update(cx, |s, cx| s.add_word("Hikaru", WordTier::Project, cx)));
-        assert!(accepts(cx, "Hikaru"));
-
-        service.update(cx, |s, cx| s.set_project_root(None, cx));
-        assert!(!accepts(cx, "Hikaru"));
-        assert!(!service.read_with(cx, |s, _| s.added_words().contains(&"Hikaru".to_owned())));
-
-        service.update(cx, |s, cx| s.set_project_root(Some(project), cx));
-        assert!(accepts(cx, "Hikaru"));
-        let _ = std::fs::remove_dir_all(&folder);
-    }
 }

@@ -1,0 +1,270 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{App, AppContext as _, Entity, Global};
+use hikari_seams::SpellWordTier;
+use hikari_settings::WindowId;
+use hikari_shell::{
+    ActiveDocumentChanged, ProjectChanged, ProjectsHandle, WindowSpelling, WorkspaceHandle,
+    is_shell_window_open, spelling_changed, window_project,
+};
+use hikari_spelling::WordTier;
+
+use crate::controller::{SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent};
+use crate::grammar::GrammarServiceEntity;
+
+const FIRST_WINDOW: WindowId = WindowId(0);
+
+#[derive(Default)]
+struct WindowServices(HashMap<WindowId, Entity<SpellingServiceEntity>>);
+
+impl Global for WindowServices {}
+
+/// The spelling service of a shell window: it checks with that window's settings and project.
+pub fn window_spelling_service(window: WindowId, cx: &mut App) -> Entity<SpellingServiceEntity> {
+    let first = cx.global::<SpellingServiceHandle>().0.clone();
+    if window == FIRST_WINDOW {
+        return first;
+    }
+    if let Some(known) = cx.default_global::<WindowServices>().0.get(&window) {
+        return known.clone();
+    }
+    let parts = first.read(cx).parts();
+    let service = cx.new(|cx| SpellingServiceEntity::for_window(parts, window, cx));
+    if let Some(project) = window_project(window, cx) {
+        service.update(cx, |s, cx| s.set_project_root(Some(project.root), cx));
+    }
+    watch(&service, cx);
+    cx.default_global::<WindowServices>()
+        .0
+        .insert(window, service.clone());
+    service
+}
+
+fn open_services(cx: &mut App) -> Vec<Entity<SpellingServiceEntity>> {
+    let first = cx.global::<SpellingServiceHandle>().0.clone();
+    let others = cx.default_global::<WindowServices>().0.values().cloned();
+    std::iter::once(first).chain(others).collect()
+}
+
+fn watch(service: &Entity<SpellingServiceEntity>, cx: &mut App) {
+    cx.subscribe(
+        service,
+        |service, event: &SpellingUiEvent, cx| match event {
+            SpellingUiEvent::WordsChanged(tier) => reload_other_windows(&service, *tier, cx),
+            SpellingUiEvent::SpellingChanged => spelling_changed(cx),
+            _ => {}
+        },
+    )
+    .detach();
+}
+
+fn reload_other_windows(changed: &Entity<SpellingServiceEntity>, tier: WordTier, cx: &mut App) {
+    let root = changed.read(cx).project_root().map(ToOwned::to_owned);
+    for service in open_services(cx) {
+        let uses_the_words =
+            tier == WordTier::Mine || service.read(cx).project_root() == root.as_deref();
+        if service != *changed && uses_the_words {
+            service.update(cx, |s, cx| s.reload_words(cx));
+        }
+    }
+}
+
+fn active_window(cx: &App) -> WindowId {
+    cx.try_global::<WorkspaceHandle>()
+        .map_or(FIRST_WINDOW, |h| h.0.read(cx).active_window())
+}
+
+fn grammar_follows(grammar: &Entity<GrammarServiceEntity>, window: WindowId, cx: &mut App) {
+    let spelling = window_spelling_service(window, cx);
+    let root = window_project(window, cx).map(|p| p.root);
+    grammar.update(cx, |g, cx| {
+        g.follow_window(window, Some(spelling), root, cx)
+    });
+}
+
+/// Gives each shell window its own spelling, and grammar that of the active one.
+pub(crate) fn install_window_spelling(
+    first: &Entity<SpellingServiceEntity>,
+    grammar: &Entity<GrammarServiceEntity>,
+    cx: &mut App,
+) {
+    if !cx.has_global::<SpellingServiceHandle>() || cx.has_global::<WindowSpelling>() {
+        return;
+    }
+    watch(first, cx);
+    cx.set_global(WindowSpelling::new(
+        Rc::new(|window, cx| {
+            window_spelling_service(window, cx)
+                .read(cx)
+                .service_adapter()
+        }),
+        Rc::new(|window, word, tier, cx| {
+            let tier = match tier {
+                SpellWordTier::User => WordTier::Mine,
+                SpellWordTier::Project => WordTier::Project,
+            };
+            window_spelling_service(window, cx).update(cx, |s, cx| s.add_word(word, tier, cx))
+        }),
+    ));
+    if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+        let grammar = grammar.clone();
+        cx.subscribe(&projects, move |_, event: &ProjectChanged, cx| {
+            let root = window_project(event.window, cx).map(|p| p.root);
+            window_spelling_service(event.window, cx)
+                .update(cx, |s, cx| s.set_project_root(root, cx));
+            if event.window == active_window(cx) {
+                grammar_follows(&grammar, event.window, cx);
+            }
+        })
+        .detach();
+    }
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        let grammar = grammar.clone();
+        cx.subscribe(&workspace, move |_, _: &ActiveDocumentChanged, cx| {
+            let window = active_window(cx);
+            if grammar.read(cx).window() != window {
+                grammar_follows(&grammar, window, cx);
+            }
+        })
+        .detach();
+    }
+    cx.on_window_closed(|cx, _| {
+        cx.defer(|cx| {
+            let mut services = std::mem::take(&mut cx.default_global::<WindowServices>().0);
+            services.retain(|&window, _| is_shell_window_open(window, cx));
+            cx.default_global::<WindowServices>().0 = services;
+        });
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use hikari_settings::{Defaults, ids};
+    use hikari_shell::{
+        OpenProject, ProjectsEntity, SettingsEntity, WorkspaceEntity, add_spelling_word,
+        window_spell_checker,
+    };
+    use hikari_spelling::fake::FakeSpelling;
+    use hikari_task_pool::TaskPool;
+
+    use super::*;
+    use crate::grammar::HarperGrammarBackend;
+
+    const SECOND_WINDOW: WindowId = WindowId(1);
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("hk-window-spelling-{}", std::process::id()));
+            for part in ["dictionaries", "a/.hikari", "b"] {
+                std::fs::create_dir_all(path.join(part)).unwrap();
+            }
+            std::fs::write(path.join("dictionaries/en_US.aff"), "SET UTF-8\n").unwrap();
+            std::fs::write(path.join("dictionaries/en_US.dic"), "1\nfine\n").unwrap();
+            Self(path)
+        }
+
+        fn write_words(&self, words: &str) {
+            std::fs::write(self.0.join("a/.hikari/dictionary.txt"), words).unwrap();
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn install(folder: &Path, cx: &mut App) {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings
+            .update(cx, |s, cx| s.set(ids::EDITOR_SPELLCHECKER, true, cx))
+            .unwrap();
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace));
+        let projects = cx.new(|_| ProjectsEntity::new());
+        cx.set_global(ProjectsHandle(projects));
+        let first = cx.new(|cx| {
+            SpellingServiceEntity::new(
+                settings.clone(),
+                vec![folder.join("dictionaries")],
+                Some(FakeSpelling::loader(None)),
+                Arc::new(TaskPool::new(1)),
+                cx,
+            )
+        });
+        cx.set_global(SpellingServiceHandle(first.clone()));
+        let backend = Arc::new(HarperGrammarBackend::new(PathBuf::new(), folder.into()));
+        let grammar = cx
+            .new(|cx| GrammarServiceEntity::new(settings, None, None, folder.into(), backend, cx));
+        install_window_spelling(&first, &grammar, cx);
+    }
+
+    fn set_project(
+        window: WindowId,
+        root: Option<PathBuf>,
+        trusted: bool,
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let project = root.map(|root| OpenProject {
+                root,
+                name: "p".into(),
+                trusted,
+            });
+            let projects = cx.global::<ProjectsHandle>().0.clone();
+            projects.update(cx, |p, cx| p.set_project(window, project, cx));
+        });
+    }
+
+    fn accepts(window: WindowId, word: &str, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| window_spell_checker(window, cx).check_word(word))
+    }
+
+    #[gpui::test]
+    fn each_window_checks_with_its_own_project_and_the_shared_user_words(cx: &mut TestAppContext) {
+        let folder = Folder::new();
+        folder.write_words("Hikaru\n");
+        let (a, b) = (folder.0.join("a"), folder.0.join("b"));
+        cx.update(|cx| install(&folder.0, cx));
+        assert!(!accepts(FIRST_WINDOW, "Hikaru", cx));
+
+        set_project(FIRST_WINDOW, Some(a.clone()), false, cx);
+        set_project(SECOND_WINDOW, Some(b), false, cx);
+        assert!(accepts(FIRST_WINDOW, "Hikaru", cx));
+        assert!(!accepts(SECOND_WINDOW, "Hikaru", cx));
+
+        let changes = Rc::new(Cell::new(0));
+        let seen = changes.clone();
+        let _marks =
+            cx.update(|cx| cx.observe_global::<WindowSpelling>(move |_| seen.set(seen.get() + 1)));
+        let mut add = |window, word: &str, tier| {
+            assert!(cx.update(|cx| add_spelling_word(window, word, tier, cx)));
+            cx.run_until_parked();
+        };
+        add(SECOND_WINDOW, "Akira", SpellWordTier::Project);
+        add(SECOND_WINDOW, "Mizuki", SpellWordTier::User);
+        assert!(changes.get() > 0);
+        assert!(accepts(SECOND_WINDOW, "Akira", cx));
+        assert!(!accepts(FIRST_WINDOW, "Akira", cx));
+        assert!(accepts(FIRST_WINDOW, "Mizuki", cx));
+
+        folder.write_words("Hikaru\nSetsuna\n");
+        assert!(!accepts(FIRST_WINDOW, "Setsuna", cx));
+        set_project(FIRST_WINDOW, Some(a), true, cx);
+        assert!(accepts(FIRST_WINDOW, "Setsuna", cx));
+
+        set_project(FIRST_WINDOW, None, false, cx);
+        assert!(!accepts(FIRST_WINDOW, "Hikaru", cx));
+        assert!(accepts(FIRST_WINDOW, "Mizuki", cx));
+    }
+}
