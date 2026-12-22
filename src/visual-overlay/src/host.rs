@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use hikari_shell::{
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, BatchPicker, Family, Gesture, HandleColours, LegacyTimebase, PointerShape,
-    ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
+    PreviewLines, ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
 };
 
 use crate::preset_lists::PresetList;
@@ -48,6 +49,7 @@ pub(crate) struct VisualHostState {
     pub dirty_overlay: bool,
     pub dirty_preview: bool,
     pub preview_active: bool,
+    preview_lines: Rc<RefCell<PreviewLines>>,
     pub bells: u64,
     pub pending_notices: Vec<ToolNotice>,
     pub freehand_smoothing: BTreeMap<Family, i32>,
@@ -79,6 +81,7 @@ impl VisualHostState {
             dirty_overlay: true,
             dirty_preview: false,
             preview_active: false,
+            preview_lines: Rc::default(),
             bells: 0,
             pending_notices: Vec::new(),
             freehand_smoothing: BTreeMap::new(),
@@ -230,15 +233,19 @@ impl<'a> VisualHostBridge<'a> {
             .filter(|_| gesture.is_some() || has_tool_preview);
         let Some(session) = session else {
             if std::mem::take(&mut self.state.preview_active) {
+                self.state.preview_lines.take();
                 hide_from_video(source, self.cx);
             }
             return;
         };
         self.state.preview_active = true;
         let (time_ms, playing) = (self.state.video_time_ms, self.state.playing);
+        let kept = Rc::clone(&self.state.preview_lines);
         let change: VideoChange = Rc::new(move |document, _| {
             let mut shown = match &gesture {
-                Some(gesture) => gesture.preview(document, time_ms, playing),
+                Some(gesture) => {
+                    gesture.preview(document, time_ms, playing, &mut kept.borrow_mut())
+                }
                 None => document.clone(),
             };
             if !hidden_lines.is_empty() {
