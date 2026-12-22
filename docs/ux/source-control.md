@@ -99,7 +99,7 @@ One file's diff between two sides. **Open changes** compares the working tree wi
   `LineId` is per session and isn't saved, so it can't be used.
 - **Raw text** (a `seg` at the trailing end of the tab's toolbar, **Lines | Raw text**) shows the plain text diff of the file instead, with the line numbers.
 - **Toolbar.** The two sides ("Working tree ↔ Index"), **Previous change** and **Next change**, **Lines | Raw text**, and **Side by side | Inline** for Raw text only. For a working tree file it adds **Stage**, or **Unstage**, and **Discard…**.
-- **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`.
+- **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`. Only the chosen Lines or hunks change: comments, blank lines, line endings and the BOM stay as they are. If the file changed since the tab showed it, nothing is written and the tab loads it again. When the two sides order their event fields differently, a Line can't be staged on its own.
 - **Any other text file** opens in Raw text only. **A binary file** shows "Binary file · 12.4 MB → 12.6 MB" with no diff (Q834).
 - **Double-click a row** to open the Document at that Line, when the right side is the working tree.
 

@@ -3,7 +3,9 @@ use std::hash::{Hash, Hasher};
 
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_seams::{RowMark, RowMarkKind, RowMarksStore};
-use hikari_subtitle::{DocumentParts, LineFields, LineId, Record, SectionKind, SharedLine};
+use hikari_subtitle::{
+    DocumentParts, LineFields, LineId, Record, SectionKind, SharedLine, SourceSpan,
+};
 use serde::{Deserialize, Serialize};
 
 /// Canonical snapshot of one ASS event line for per-Line diffing, merging, and history tracing.
@@ -232,6 +234,8 @@ pub(crate) struct ParsedAss {
     pub property_sections: BTreeMap<String, Vec<(String, String, String)>>,
     pub style_sections: BTreeMap<String, ParsedStyleSection>,
     pub lines: Vec<AssLineSnapshot>,
+    pub line_spans: Vec<SourceSpan>,
+    pub events_format_end: Option<usize>,
     pub events_header: String,
     pub events_format: Option<String>,
     pub events_prefix: Vec<String>,
@@ -243,6 +247,18 @@ pub(crate) struct ParsedStyleSection {
     pub format_fields: Vec<String>,
     pub format_raw: Option<String>,
     pub styles: Vec<(String, Vec<String>, String)>,
+}
+
+impl ParsedAss {
+    /// Whether nothing, such as a comment, stands between `line` and the Line or field order
+    /// before it.
+    fn follows_a_line(&self, line: usize) -> bool {
+        let before = match line.checked_sub(1) {
+            Some(before) => Some(self.line_spans[before].full_end()),
+            None => self.events_format_end,
+        };
+        before == Some(self.line_spans[line].offset)
+    }
 }
 
 pub(crate) fn parse_ass_for_diff(bytes: &[u8]) -> ParsedAss {
@@ -294,6 +310,8 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
     let mut property_sections: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
     let mut style_sections: BTreeMap<String, ParsedStyleSection> = BTreeMap::new();
     let mut lines = Vec::new();
+    let mut line_spans = Vec::new();
+    let mut events_format_end = None;
     let mut events_header = "[Events]".to_owned();
     let mut events_format: Option<String> = None;
     let mut events_prefix = Vec::new();
@@ -314,9 +332,11 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                             let raw =
                                 raw_span_string(&doc.source, fmt.span.offset, fmt.span.length);
                             events_format = Some(raw);
+                            events_format_end = Some(fmt.span.full_end());
                         }
                         Record::Line(line) => {
                             lines.push(line_snapshot_from_doc(&doc.source, line));
+                            line_spans.push(line.view().span);
                         }
                         Record::Opaque(op) if lines.is_empty() => {
                             let raw = raw_span_string(&doc.source, op.span.offset, op.span.length);
@@ -387,6 +407,8 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
         property_sections,
         style_sections,
         lines,
+        line_spans,
+        events_format_end,
         events_header,
         events_format,
         events_prefix,
@@ -1055,113 +1077,115 @@ pub fn diff_ass_text(old: &str, new: &str) -> Vec<TextDiffSpan> {
     spans
 }
 
-/// Builds a patched `.ass` blob applying only `selected_row_indices` from `diff_ass(base, target)`.
+/// `old` with the chosen rows of `diff_ass(old, new)` as `new` has them. Every other byte stays.
 ///
-/// Used by per-Line staging (`Stage this Line`) and per-Line discard without calling `git apply`.
-pub fn build_patched_ass(
-    base_bytes: &[u8],
-    target_bytes: &[u8],
-    selected_row_indices: &[usize],
-) -> Vec<u8> {
-    let base = parse_ass_for_diff(base_bytes);
-    let target = parse_ass_for_diff(target_bytes);
-    let diff = diff_parsed_ass(&base, &target);
-
-    let mut selected = vec![false; diff.lines.len()];
-    for &idx in selected_row_indices {
-        if idx < selected.len() {
-            selected[idx] = true;
-        }
-    }
-
-    let mut out_lines: Vec<String> = Vec::with_capacity(diff.lines.len());
-    for (idx, row) in diff.lines.iter().enumerate() {
-        match row.kind {
-            LineDiffKind::Unchanged => {
-                if let Some(old) = &row.old_line {
-                    out_lines.push(old.raw.clone());
-                }
-            }
-            LineDiffKind::Added => {
-                if selected[idx]
-                    && let Some(new) = &row.new_line
-                {
-                    out_lines.push(new.raw.clone());
-                }
-            }
-            LineDiffKind::Removed => {
-                if !selected[idx]
-                    && let Some(old) = &row.old_line
-                {
-                    out_lines.push(old.raw.clone());
-                }
-            }
-            LineDiffKind::Changed => {
-                if selected[idx] {
-                    if let Some(new) = &row.new_line {
-                        out_lines.push(new.raw.clone());
-                    }
-                } else if let Some(old) = &row.old_line {
-                    out_lines.push(old.raw.clone());
-                }
-            }
-        }
-    }
-
-    render_ass_with_new_events(&base, &out_lines)
+/// `None` when the two files order their event fields differently, so that a Line of one can't
+/// stand in the other.
+pub fn apply_rows(old: &[u8], new: &[u8], chosen: &[usize]) -> Option<Vec<u8>> {
+    let (old_ass, new_ass) = (parse_ass_for_diff(old), parse_ass_for_diff(new));
+    let rows = diff_lines_q875(&old_ass.lines, &new_ass.lines);
+    let moves = chosen_rows(&rows, chosen, |row| (row.old_index, row.new_index));
+    copy_lines((new, &new_ass), (old, &old_ass), moves)
 }
 
-pub(crate) fn render_ass_with_new_events(base: &ParsedAss, event_raw_lines: &[String]) -> Vec<u8> {
-    let eol = base.eol;
-    let mut out = String::new();
+/// `new` with the chosen rows of `diff_ass(old, new)` back as `old` has them. The same as
+/// [`apply_rows`] otherwise.
+pub fn revert_rows(old: &[u8], new: &[u8], chosen: &[usize]) -> Option<Vec<u8>> {
+    let (old_ass, new_ass) = (parse_ass_for_diff(old), parse_ass_for_diff(new));
+    let rows = diff_lines_q875(&old_ass.lines, &new_ass.lines);
+    let moves = chosen_rows(&rows, chosen, |row| (row.new_index, row.old_index));
+    copy_lines((old, &old_ass), (new, &new_ass), moves)
+}
 
-    for (sec_name, props) in &base.property_sections {
-        if !sec_name.is_empty() {
-            out.push_str(sec_name);
-            out.push_str(eol);
-        }
-        for (_, _, raw) in props {
-            out.push_str(raw);
-            out.push_str(eol);
-        }
-        out.push_str(eol);
-    }
+struct LineMove {
+    is_chosen: bool,
+    replaces: Option<usize>,
+    with: Option<usize>,
+}
 
-    for (sec_name, sec) in &base.style_sections {
-        if !sec_name.is_empty() {
-            out.push_str(sec_name);
-            out.push_str(eol);
+fn chosen_rows(
+    rows: &[LineDiffRow],
+    chosen: &[usize],
+    sides: impl Fn(&LineDiffRow) -> (Option<usize>, Option<usize>),
+) -> Vec<LineMove> {
+    let rows = rows.iter().enumerate();
+    rows.map(|(index, row)| {
+        let (replaces, with) = sides(row);
+        LineMove {
+            is_chosen: row.kind != LineDiffKind::Unchanged && chosen.contains(&index),
+            replaces,
+            with,
         }
-        if let Some(fmt) = &sec.format_raw {
-            out.push_str(fmt);
-            out.push_str(eol);
-        }
-        for (_, _, raw) in &sec.styles {
-            out.push_str(raw);
-            out.push_str(eol);
-        }
-        out.push_str(eol);
-    }
+    })
+    .collect()
+}
 
-    out.push_str(&base.events_header);
-    out.push_str(eol);
-    if let Some(fmt) = &base.events_format {
-        out.push_str(fmt);
-        out.push_str(eol);
+fn field_order(ass: &ParsedAss) -> Option<String> {
+    let format = ass.events_format.as_ref()?;
+    let format = format.split_whitespace().collect::<String>();
+    Some(format.to_ascii_lowercase())
+}
+
+fn copy_lines(
+    (source, source_ass): (&[u8], &ParsedAss),
+    (target, target_ass): (&[u8], &ParsedAss),
+    moves: Vec<LineMove>,
+) -> Option<Vec<u8>> {
+    if field_order(source_ass) != field_order(target_ass) {
+        return None;
     }
-    for extra in &base.events_prefix {
-        out.push_str(extra);
-        out.push_str(eol);
+    let eol = target_ass.eol.as_bytes();
+    let first_line = target_ass.line_spans.first().map(|span| span.offset);
+    let mut insert_at = match (target_ass.events_format_end, first_line) {
+        (Some(format), Some(line)) => format.min(line),
+        (format, line) => format.or(line)?,
+    };
+    let mut next_line = 0;
+    let mut out = Vec::with_capacity(target.len());
+    let mut copied = 0;
+    for LineMove {
+        is_chosen,
+        replaces,
+        with,
+    } in moves
+    {
+        let replaces = replaces.map(|line| target_ass.line_spans[line]);
+        let follows_a_line = with.is_some_and(|line| source_ass.follows_a_line(line));
+        let with = with.map(|line| {
+            let span = source_ass.line_spans[line];
+            &source[span.offset..span.end()]
+        });
+        match (replaces, with) {
+            (Some(span), Some(line)) if is_chosen => {
+                out.extend_from_slice(&target[copied..span.offset]);
+                out.extend_from_slice(line);
+                copied = span.end();
+            }
+            (Some(span), None) if is_chosen => {
+                out.extend_from_slice(&target[copied..span.offset]);
+                copied = span.full_end();
+            }
+            (None, Some(line)) if is_chosen => {
+                if !follows_a_line && let Some(next) = target_ass.line_spans.get(next_line) {
+                    insert_at = next.offset;
+                }
+                out.extend_from_slice(&target[copied..insert_at]);
+                copied = insert_at;
+                if !out.ends_with(b"\n") {
+                    out.extend_from_slice(eol);
+                }
+                out.extend_from_slice(line);
+                out.extend_from_slice(eol);
+            }
+            _ => {}
+        }
+        if let Some(span) = replaces {
+            insert_at = span.full_end();
+            next_line += 1;
+        }
     }
-    for line in event_raw_lines {
-        out.push_str(line);
-        out.push_str(eol);
-    }
-    for trailing in &base.trailing_sections {
-        out.push_str(eol);
-        out.push_str(trailing);
-    }
-    out.into_bytes()
+    out.extend_from_slice(&target[copied..]);
+    Some(out)
 }
 
 /// Source key used when publishing VCS row marks into [`hikari_seams::RowMarksStore`].

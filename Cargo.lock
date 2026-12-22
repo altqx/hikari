@@ -5052,11 +5052,13 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-file-port",
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
  "serde",
  "serde_json",
+ "similar",
 ]
 
 [[package]]

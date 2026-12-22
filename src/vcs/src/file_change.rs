@@ -1,0 +1,344 @@
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use hikari_file_port::{PermitId, WriteOptions, WriteOutcome, write_atomic};
+
+use crate::ass_diff::{apply_rows, revert_rows};
+use crate::engine::{GitEngine, TimeLimit, check_output, svec, validate_ref_syntax};
+use crate::error::{VcsFailure, VcsProblem};
+use crate::text_diff::{TextHunk, apply_hunks, revert_hunks};
+use crate::types::TrustMode;
+
+/// Git looks this far into a file for a NUL byte to tell binary files from text.
+const BINARY_CHECK: usize = 8000;
+const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
+const REGULAR_FILES: [&str; 2] = ["100644", "100755"];
+
+/// Which two sides of a file to compare, the older one first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Compared {
+    /// What is staged, and the file on disk.
+    WorkingTree,
+    /// The last commit, and what is staged.
+    Staged,
+    /// A commit's first parent, and the commit.
+    Commit(String),
+    Between {
+        base: String,
+        head: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileVersion {
+    /// The file isn't on this side.
+    Missing,
+    Text(Vec<u8>),
+    Binary {
+        size: u64,
+    },
+    TooLarge {
+        size: u64,
+    },
+}
+
+/// One file as it is on the two sides of a comparison.
+///
+/// For the working tree, both sides have the line endings and filters of files on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    /// Its name on the older side, when that is another one.
+    pub old_path: Option<String>,
+    pub compared: Compared,
+    pub old: FileVersion,
+    pub new: FileVersion,
+}
+
+/// A part of a [`FileChange`] to stage, unstage or discard.
+#[derive(Debug, Clone, Copy)]
+pub enum ChangedPart<'a> {
+    /// Rows of [`crate::diff_ass`] of the two sides.
+    Lines(&'a [usize]),
+    /// Hunks of [`crate::diff_text`] of the two sides.
+    Hunks(&'a [TextHunk]),
+}
+
+struct StoredFile {
+    id: String,
+    size: u64,
+}
+
+impl GitEngine {
+    pub fn file_change(
+        &self,
+        repo: &Path,
+        path: &str,
+        old_path: Option<&str>,
+        compared: Compared,
+    ) -> Result<FileChange, VcsFailure> {
+        let was_at = old_path.unwrap_or(path);
+        let (old, new) = match &compared {
+            Compared::WorkingTree => {
+                let [stored] = self.find_stored(repo, [format!(":0:{was_at}")])?;
+                let old = self.stored_as_on_disk(repo, was_at, stored)?;
+                (old, self.on_disk(&repo.join(path))?)
+            }
+            Compared::Staged => {
+                self.stored_sides(repo, format!("HEAD:{was_at}"), format!(":0:{path}"))?
+            }
+            Compared::Commit(commit) => {
+                validate_ref_syntax(commit)?;
+                let (old, new) = (format!("{commit}^1:{was_at}"), format!("{commit}:{path}"));
+                self.stored_sides(repo, old, new)?
+            }
+            Compared::Between { base, head } => {
+                validate_ref_syntax(base)?;
+                validate_ref_syntax(head)?;
+                self.stored_sides(repo, format!("{base}:{was_at}"), format!("{head}:{path}"))?
+            }
+        };
+        Ok(FileChange {
+            path: path.to_owned(),
+            old_path: old_path.map(str::to_owned),
+            compared,
+            old,
+            new,
+        })
+    }
+
+    /// Stages a part of a [`Compared::WorkingTree`] change. Like [`GitEngine::unstage_part`] and
+    /// [`GitEngine::discard_part`], it refuses with [`VcsProblem::ChangedMeanwhile`] when the
+    /// file isn't as `change` shows it any more.
+    pub fn stage_part(
+        &self,
+        repo: &Path,
+        change: &FileChange,
+        part: ChangedPart<'_>,
+    ) -> Result<(), VcsFailure> {
+        let (old, new) = self.sides_for(repo, change, &Compared::WorkingTree)?;
+        let contents = match part {
+            ChangedPart::Lines(rows) => apply_rows(old, new, rows),
+            ChangedPart::Hunks(hunks) => apply_hunks(old, new, hunks),
+        };
+        let mode = self.staged_mode(repo, &change.path)?;
+        let filtered = format!("--path={}", change.path);
+        let id = self.store(repo, &[&filtered], &contents.ok_or_else(not_in_parts)?)?;
+        self.set_staged(repo, &change.path, &mode, &id)
+    }
+
+    /// Takes a part of a [`Compared::Staged`] change out of what is staged.
+    pub fn unstage_part(
+        &self,
+        repo: &Path,
+        change: &FileChange,
+        part: ChangedPart<'_>,
+    ) -> Result<(), VcsFailure> {
+        let (old, new) = self.sides_for(repo, change, &Compared::Staged)?;
+        let contents = part.reverted(old, new).ok_or_else(not_in_parts)?;
+        let mode = self.staged_mode(repo, &change.path)?;
+        let id = self.store(repo, &["--no-filters"], &contents)?;
+        self.set_staged(repo, &change.path, &mode, &id)
+    }
+
+    /// Puts a part of a [`Compared::WorkingTree`] change on disk back to what is staged.
+    pub fn discard_part(
+        &self,
+        repo: &Path,
+        change: &FileChange,
+        part: ChangedPart<'_>,
+    ) -> Result<(), VcsFailure> {
+        static NEXT_PERMIT: AtomicU64 = AtomicU64::new(1 << 62);
+        let (old, new) = self.sides_for(repo, change, &Compared::WorkingTree)?;
+        let contents = part.reverted(old, new).ok_or_else(not_in_parts)?;
+        let written = write_atomic(
+            PermitId(NEXT_PERMIT.fetch_add(1, Ordering::Relaxed)),
+            &repo.join(&change.path),
+            &contents,
+            &AtomicBool::new(false),
+            &WriteOptions::default(),
+        );
+        if written != WriteOutcome::Written {
+            let message = format!("{} couldn't be written.", change.path);
+            return Err(VcsFailure::new(VcsProblem::Failed, message));
+        }
+        Ok(())
+    }
+
+    fn sides_for<'a>(
+        &self,
+        repo: &Path,
+        change: &'a FileChange,
+        compared: &Compared,
+    ) -> Result<(&'a [u8], &'a [u8]), VcsFailure> {
+        self.require_trust()?;
+        let (FileVersion::Text(old), FileVersion::Text(new)) = (&change.old, &change.new) else {
+            return Err(not_in_parts());
+        };
+        if change.compared != *compared {
+            return Err(not_in_parts());
+        }
+        let old_path = change.old_path.as_deref();
+        let now = self.file_change(repo, &change.path, old_path, compared.clone())?;
+        if now != *change {
+            return Err(VcsFailure::new(
+                VcsProblem::ChangedMeanwhile,
+                format!("{} changed in the meantime.", change.path),
+            ));
+        }
+        Ok((old, new))
+    }
+
+    fn stored_sides(
+        &self,
+        repo: &Path,
+        old: String,
+        new: String,
+    ) -> Result<(FileVersion, FileVersion), VcsFailure> {
+        let [old, new] = self.find_stored(repo, [old, new])?;
+        Ok((self.stored(repo, old)?, self.stored(repo, new)?))
+    }
+
+    /// Looks files up by names such as `HEAD:ep01.ass`.
+    fn find_stored<const N: usize>(
+        &self,
+        repo: &Path,
+        names: [String; N],
+    ) -> Result<[Option<StoredFile>; N], VcsFailure> {
+        if names.iter().any(|name| name.contains('\n')) {
+            let message = "A file name with a line break can't be compared.";
+            return Err(VcsFailure::new(VcsProblem::Failed, message));
+        }
+        let args = svec(&[
+            "cat-file",
+            "--batch-check=%(objecttype) %(objectname) %(objectsize)",
+        ]);
+        let stdin = names.join("\n") + "\n";
+        let out = self.run_untrusted(repo, &args, self.list_bytes(), stdin.as_bytes())?;
+        check_output(&out, repo)?;
+        let answers = String::from_utf8_lossy(&out.stdout);
+        let mut found = answers.lines().map(|answer| {
+            let mut fields = answer.strip_prefix("blob ")?.split(' ');
+            Some(StoredFile {
+                id: fields.next()?.to_owned(),
+                size: fields.next()?.parse().ok()?,
+            })
+        });
+        Ok(std::array::from_fn(|_| found.next().flatten()))
+    }
+
+    fn stored(&self, repo: &Path, file: Option<StoredFile>) -> Result<FileVersion, VcsFailure> {
+        let Some(StoredFile { id, size }) = file else {
+            return Ok(FileVersion::Missing);
+        };
+        if size > self.file_bytes() as u64 {
+            return Ok(FileVersion::TooLarge { size });
+        }
+        let args = svec(&["cat-file", "blob", &id]);
+        let out = self.run_untrusted(repo, &args, self.file_bytes(), b"")?;
+        check_output(&out, repo)?;
+        Ok(match lfs_size(&out.stdout) {
+            Some(size) => FileVersion::Binary { size },
+            None => version_of(out.stdout),
+        })
+    }
+
+    fn stored_as_on_disk(
+        &self,
+        repo: &Path,
+        path: &str,
+        file: Option<StoredFile>,
+    ) -> Result<FileVersion, VcsFailure> {
+        let id = file.as_ref().map(|file| file.id.clone());
+        let stored = self.stored(repo, file)?;
+        let (Some(id), FileVersion::Text(_)) = (id, &stored) else {
+            return Ok(stored);
+        };
+        let args = svec(&["cat-file", "--filters", &format!("--path={path}"), &id]);
+        let most = self.file_bytes();
+        let out = if self.trust() == TrustMode::Trusted {
+            self.run_trusted_up_to(repo, &args, b"", TimeLimit::Read, most)?
+        } else {
+            self.run_untrusted_on_files(repo, &args, most)?
+        };
+        check_output(&out, repo)?;
+        Ok(version_of(out.stdout))
+    }
+
+    fn on_disk(&self, path: &Path) -> Result<FileVersion, VcsFailure> {
+        let unreadable = |e: std::io::Error| {
+            let message = format!("{} couldn't be read: {e}", path.display());
+            VcsFailure::new(VcsProblem::NoFile, message)
+        };
+        let about = match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(FileVersion::Missing),
+            about => about.map_err(unreadable)?,
+        };
+        if !about.is_file() {
+            let message = format!("{} isn't a file.", path.display());
+            return Err(VcsFailure::new(VcsProblem::NotText, message));
+        }
+        if about.len() > self.file_bytes() as u64 {
+            return Ok(FileVersion::TooLarge { size: about.len() });
+        }
+        Ok(version_of(fs::read(path).map_err(unreadable)?))
+    }
+
+    fn staged_mode(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
+        let args = svec(&["--literal-pathspecs", "ls-files", "-s", "-z", "--", path]);
+        let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
+        check_output(&out, repo)?;
+        let listed = String::from_utf8_lossy(&out.stdout);
+        let mode = listed.split(' ').next().unwrap_or("");
+        if REGULAR_FILES.contains(&mode) {
+            Ok(mode.to_owned())
+        } else {
+            Err(not_in_parts())
+        }
+    }
+
+    fn store(&self, repo: &Path, how: &[&str], contents: &[u8]) -> Result<String, VcsFailure> {
+        let mut args = svec(&["hash-object", "-w", "--stdin"]);
+        args.extend(svec(how));
+        let out = self.run_trusted(repo, &args, contents, TimeLimit::Write)?;
+        check_output(&out, repo)?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
+    fn set_staged(&self, repo: &Path, path: &str, mode: &str, id: &str) -> Result<(), VcsFailure> {
+        let entry = format!("{mode},{id},{path}");
+        self.write(repo, &svec(&["update-index", "--cacheinfo", &entry]))
+    }
+}
+
+impl ChangedPart<'_> {
+    fn reverted(self, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            Self::Lines(rows) => revert_rows(old, new, rows),
+            Self::Hunks(hunks) => revert_hunks(old, new, hunks),
+        }
+    }
+}
+
+fn not_in_parts() -> VcsFailure {
+    let message = "This change can't be split into parts.";
+    VcsFailure::new(VcsProblem::NotInParts, message)
+}
+
+fn version_of(bytes: Vec<u8>) -> FileVersion {
+    let is_utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    if !is_utf16 && bytes[..bytes.len().min(BINARY_CHECK)].contains(&0) {
+        return FileVersion::Binary {
+            size: bytes.len() as u64,
+        };
+    }
+    FileVersion::Text(bytes)
+}
+
+fn lfs_size(pointer: &[u8]) -> Option<u64> {
+    let fields = std::str::from_utf8(pointer.strip_prefix(LFS_POINTER)?).ok()?;
+    let size = fields.lines().find_map(|line| line.strip_prefix("size "))?;
+    size.parse().ok()
+}
