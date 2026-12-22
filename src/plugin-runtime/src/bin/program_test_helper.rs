@@ -75,6 +75,8 @@ fn main() -> ExitCode {
         "lines" => {
             let stdin = io::stdin();
             let mut out = io::stdout().lock();
+            let _ = write!(out, "ready> ");
+            let _ = out.flush();
             for line in stdin.lock().lines().map_while(Result::ok) {
                 if writeln!(out, "got {line}").is_err() {
                     break;

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -168,6 +168,26 @@ impl StderrLimiter {
     }
 }
 
+#[derive(Clone)]
+struct PluginLog {
+    limiter: Arc<Mutex<StderrLimiter>>,
+    sink: StderrLogFn,
+}
+
+impl PluginLog {
+    fn line(&self, plugin_id: &str, line: &str) {
+        let line = line.trim();
+        let allowed = !line.is_empty()
+            && self
+                .limiter
+                .lock()
+                .is_ok_and(|mut limiter| limiter.allow(plugin_id, Instant::now()));
+        if allowed {
+            (self.sink)(plugin_id, line);
+        }
+    }
+}
+
 type SharedChild = Arc<Mutex<Box<dyn ProcessHandle>>>;
 
 struct RunningProcess {
@@ -215,9 +235,8 @@ pub struct PluginPrograms {
     lookup: PluginLookupFn,
     download_resolver: DownloadResolveFn,
     confinement: ProgramConfinement,
-    stderr_log: StderrLogFn,
+    log: PluginLog,
     event_sink: EventSinkFn,
-    limiter: Arc<Mutex<StderrLimiter>>,
     started: Arc<Mutex<StartedTable>>,
 }
 
@@ -233,9 +252,11 @@ impl PluginPrograms {
             lookup: Arc::new(lookup),
             download_resolver: Arc::new(download_resolver),
             confinement,
-            stderr_log: Arc::new(stderr_log),
+            log: PluginLog {
+                limiter: Arc::new(Mutex::new(StderrLimiter::new())),
+                sink: Arc::new(stderr_log),
+            },
             event_sink: Arc::new(event_sink),
-            limiter: Arc::new(Mutex::new(StderrLimiter::new())),
             started: Arc::new(Mutex::new(StartedTable::default())),
         }
     }
@@ -381,14 +402,42 @@ impl PluginPrograms {
 
     /// Logs one line of a program or language server, at most `MAX_STDERR_LINES_PER_MINUTE` per plugin.
     pub fn log_line(&self, plugin_id: &str, line: &str) {
-        let allowed = self
-            .limiter
-            .lock()
-            .map(|mut lim| lim.allow(plugin_id, Instant::now()))
-            .unwrap_or(false);
-        if allowed {
-            (self.stderr_log)(plugin_id, line);
-        }
+        self.log.line(plugin_id, line);
+    }
+
+    fn tell_output(
+        &self,
+        plugin_id: &str,
+        process: &str,
+        stream: &'static str,
+        encoding: ProgramEncoding,
+        pipe: impl Read + Send + 'static,
+    ) -> thread::JoinHandle<()> {
+        let (plugin_id, process) = (plugin_id.to_owned(), process.to_owned());
+        let (sink, log) = (Arc::clone(&self.event_sink), self.log.clone());
+        thread::spawn(move || {
+            let mut characters = Utf8Pieces::default();
+            let mut lines = LogLines::default();
+            read_pieces(pipe, |piece| {
+                if stream == "stderr" {
+                    lines.push(piece, |line| log.line(&plugin_id, line));
+                }
+                let data = match encoding {
+                    ProgramEncoding::Utf8 => characters.push(piece),
+                    ProgramEncoding::Base64 => b64_encode(piece),
+                };
+                if !data.is_empty() {
+                    sink(ProgramEvent::Output {
+                        plugin_id: plugin_id.clone(),
+                        process: process.clone(),
+                        stream,
+                        data,
+                        encoding,
+                    });
+                }
+            });
+            lines.finish(|line| log.line(&plugin_id, line));
+        })
     }
 
     /// Starts a declared program as a long-lived server.
@@ -574,67 +623,8 @@ impl PluginPrograms {
             );
         }
 
-        let encoding = req.encoding;
-        let sink_out = Arc::clone(&self.event_sink);
-        let pid_out = plugin_id.to_owned();
-        let proc_out = proc_id.clone();
-        let out_thread = thread::spawn(move || {
-            let mut reader = BufReader::new(stdout_pipe);
-            let mut buf = Vec::new();
-            loop {
-                let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
-                if n == 0 {
-                    break;
-                }
-                let data = match encoding {
-                    ProgramEncoding::Utf8 => String::from_utf8_lossy(&buf).into_owned(),
-                    ProgramEncoding::Base64 => b64_encode(&buf),
-                };
-                (sink_out)(ProgramEvent::Output {
-                    plugin_id: pid_out.clone(),
-                    process: proc_out.clone(),
-                    stream: "stdout",
-                    data,
-                    encoding,
-                });
-            }
-        });
-
-        let sink_err = Arc::clone(&self.event_sink);
-        let limiter_err = Arc::clone(&self.limiter);
-        let log_err = Arc::clone(&self.stderr_log);
-        let pid_err = plugin_id.to_owned();
-        let proc_err = proc_id.clone();
-        let err_thread = thread::spawn(move || {
-            let mut reader = BufReader::new(stderr_pipe);
-            let mut buf = Vec::new();
-            loop {
-                let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
-                if n == 0 {
-                    break;
-                }
-                let text = String::from_utf8_lossy(&buf);
-                let trimmed = text.trim_end_matches(['\r', '\n']);
-                let allowed = limiter_err
-                    .lock()
-                    .map(|mut lim| lim.allow(&pid_err, Instant::now()))
-                    .unwrap_or(false);
-                if allowed {
-                    (log_err)(&pid_err, trimmed);
-                }
-                let data = match encoding {
-                    ProgramEncoding::Utf8 => text.into_owned(),
-                    ProgramEncoding::Base64 => b64_encode(&buf),
-                };
-                (sink_err)(ProgramEvent::Output {
-                    plugin_id: pid_err.clone(),
-                    process: proc_err.clone(),
-                    stream: "stderr",
-                    data,
-                    encoding,
-                });
-            }
-        });
+        let out_thread = self.tell_output(plugin_id, &proc_id, "stdout", req.encoding, stdout_pipe);
+        let err_thread = self.tell_output(plugin_id, &proc_id, "stderr", req.encoding, stderr_pipe);
 
         let weak_table: Weak<Mutex<StartedTable>> = Arc::downgrade(&self.started);
         let sink_exit = Arc::clone(&self.event_sink);
@@ -822,27 +812,52 @@ impl Drop for PluginPrograms {
     }
 }
 
-fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>, max_bytes: usize) -> usize {
-    out.clear();
-    while out.len() < max_bytes {
-        let Ok(avail) = reader.fill_buf() else {
-            break;
-        };
-        if avail.is_empty() {
-            break;
-        }
-        let room = max_bytes - out.len();
-        let scan = &avail[..avail.len().min(room)];
-        if let Some(nl) = scan.iter().position(|&b| b == b'\n') {
-            out.extend_from_slice(&scan[..=nl]);
-            reader.consume(nl + 1);
-            break;
-        }
-        let take = scan.len();
-        out.extend_from_slice(scan);
-        reader.consume(take);
+/// Decodes UTF-8 that arrives in pieces: a character cut in two waits for its rest.
+#[derive(Default)]
+struct Utf8Pieces(Vec<u8>);
+
+impl Utf8Pieces {
+    fn push(&mut self, piece: &[u8]) -> String {
+        self.0.extend_from_slice(piece);
+        let last = self.0.utf8_chunks().last();
+        let cut = last.map_or(&[][..], |chunk| chunk.invalid());
+        let waits = str::from_utf8(cut).is_err_and(|error| error.error_len().is_none());
+        let whole = self.0.len() - if waits { cut.len() } else { 0 };
+        let text = String::from_utf8_lossy(&self.0[..whole]).into_owned();
+        self.0.drain(..whole);
+        text
     }
-    out.len()
+}
+
+#[derive(Default)]
+struct LogLines(Vec<u8>);
+
+impl LogLines {
+    fn push(&mut self, piece: &[u8], mut log: impl FnMut(&str)) {
+        for part in piece.split_inclusive(|&byte| byte == b'\n') {
+            self.0.extend_from_slice(part);
+            if part.ends_with(b"\n") || self.0.len() >= MAX_EVENT_CHUNK_BYTES {
+                log(&String::from_utf8_lossy(&self.0));
+                self.0.clear();
+            }
+        }
+    }
+
+    fn finish(self, log: impl FnOnce(&str)) {
+        log(&String::from_utf8_lossy(&self.0));
+    }
+}
+
+fn read_pieces(mut pipe: impl Read, mut hear: impl FnMut(&[u8])) {
+    let mut piece = vec![0; MAX_EVENT_CHUNK_BYTES];
+    loop {
+        match pipe.read(&mut piece) {
+            Ok(0) => return,
+            Ok(n) => hear(&piece[..n]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
 }
 
 fn read_bounded_stream(mut pipe: impl Read, overflow: &AtomicBool) -> (Vec<u8>, bool) {
@@ -944,4 +959,25 @@ fn expand_tokens(
     }
     out.push_str(rest);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_in_pieces_keeps_its_characters_and_log_lines_whole() {
+        let mut characters = Utf8Pieces::default();
+        let pieces: [&[u8]; 4] = [b"name? \xe6\x97", b"\xa5\xf0\x9f", b"\x98\x80\xff!", b"\n"];
+        let heard = pieces.map(|piece| characters.push(piece));
+        assert_eq!(heard, ["name? ", "日", "😀\u{fffd}!", "\n"]);
+
+        let mut lines = LogLines::default();
+        let mut logged = Vec::new();
+        for piece in [&b"one\r\ntw\xe6"[..], b"\x97\xa5\nlast"] {
+            lines.push(piece, |line| logged.push(line.trim_end().to_owned()));
+        }
+        lines.finish(|line| logged.push(line.to_owned()));
+        assert_eq!(logged, ["one", "tw日", "last"]);
+    }
 }

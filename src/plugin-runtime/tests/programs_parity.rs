@@ -476,21 +476,22 @@ fn a_started_program_talks_through_events() {
             },
         )
         .expect("starts lines");
+    let heard = |events: &[ProgramEvent]| -> String {
+        let stdout = events.iter().filter_map(|event| match event {
+            ProgramEvent::Output {
+                stream: "stdout",
+                data,
+                ..
+            } => Some(data.as_str()),
+            _ => None,
+        });
+        stdout.collect::<String>().replace("\r\n", "\n")
+    };
+    f.wait_for_events(|events| heard(events) == "ready> ");
     f.programs
         .send(&ProgramsFixture::caller(), &proc_id, Some("one\n"), false)
         .expect("send line");
-    f.wait_for_events(|evs| {
-        evs.iter().any(|e| {
-            matches!(
-                e,
-                ProgramEvent::Output {
-                    stream: "stdout",
-                    data,
-                    ..
-                } if data.replace("\r\n", "\n") == "got one\n"
-            )
-        })
-    });
+    f.wait_for_events(|events| heard(events) == "ready> got one\n");
 
     f.programs
         .send(&ProgramsFixture::caller(), &proc_id, None, true)
