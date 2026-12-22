@@ -12,6 +12,7 @@ use hikari_shell::controls::{ControlColours, LinkButton, rgba};
 use hikari_shell::{SettingsPageId, SettingsTab};
 
 use crate::panel::SettingsPanelView;
+use crate::qt_page::{HEADING_TEXT, line_of};
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 const CONTENT_X: f32 = 24.0;
@@ -247,8 +248,8 @@ impl SettingsPanelView {
         };
         let heading = div()
             .mt(px(gap + HEADING_TOP))
-            .text_size(px(20.0))
-            .line_height(px(26.0))
+            .text_size(px(HEADING_TEXT))
+            .line_height(line_of(HEADING_TEXT, cx))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgba(c.text))
             .child(title);

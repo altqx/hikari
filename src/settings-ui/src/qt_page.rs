@@ -18,6 +18,7 @@ use hikari_shell::controls::{
     paint_chevron, rgba, spin_box_height, tab_focused,
 };
 use hikari_shell::{SettingsTab, active_theme, with_text_menu};
+use hikari_theme::UiFont;
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -36,7 +37,9 @@ const TREE_CHILD_INDENT: f32 = 12.0;
 const PLUGINS_PAGE: &str = "plugins";
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
-pub(crate) const NOTE_LINE: f32 = 17.0;
+pub(crate) const NOTE_TEXT: f32 = 12.0;
+pub(crate) const HEADING_TEXT: f32 = 20.0;
+pub(crate) const FIELD_TEXT_INSET: f32 = 7.0;
 pub(crate) const TEXT_FIELD_WIDTH: f32 = 260.0;
 const NUMBER_WIDTH: f32 = 120.0;
 
@@ -203,6 +206,9 @@ impl SettingsPanelView {
                     values: Some(values),
                 };
             }
+        }
+        if row.id == ids::TRANSLATION_GLOSSARY {
+            return RowControl::Value;
         }
         match (binding.map(|b| b.control), &row.value) {
             (Some(OptionsControl::Language), _) => {
@@ -741,7 +747,7 @@ impl SettingsPanelView {
                 field_frame(FieldLook::default(), &c)
                     .flex_1()
                     .min_w_0()
-                    .px(px(8.0))
+                    .px(px(FIELD_TEXT_INSET))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(text)
@@ -885,6 +891,13 @@ pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels, cx: &App)
         .selection_colors(rgba(c.accent), rgba(c.on_accent))
         .with_size(Size::Size(font_px / 0.875))
         .h(px(22.0))
+        .px(px(FIELD_TEXT_INSET))
+}
+
+/// The line height qt-final's fonts give text of `size`.
+pub(crate) fn line_of(size: f32, cx: &App) -> Pixels {
+    let font = UiFont::current(cx);
+    px((f32::from(font.line_height) * size / f32::from(font.size)).ceil())
 }
 
 /// The frame of a text field, with its look and its text menu.
