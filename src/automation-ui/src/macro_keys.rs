@@ -118,7 +118,8 @@ pub(crate) fn sync(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                 let ordinal = usize::try_from(identity.ordinal).unwrap_or_default();
                 let (path, guarded) = (identity.script_path.clone(), identity.script_path.clone());
                 registry.register_handler(id, move |_, _, cx| {
-                    let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&path, ordinal, cx));
+                    let ran =
+                        runtime(cx)?.update(cx, |rt, cx| rt.run_from_shortcut(&path, ordinal, cx));
                     Ok(json!({ "ran": ran }))
                 });
                 registry.set_api_guard(id, script_guard(move |_| Some(guarded.clone())));

@@ -50,7 +50,7 @@ mod runs;
 mod services;
 
 pub use editor::edit_script;
-pub(crate) use editor::show_unapproved;
+pub(crate) use editor::{edit_in_set_editor, show_unapproved};
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
 use packages::ActiveTask;
@@ -143,11 +143,38 @@ pub enum AutomationRuntimeEvent {
     Ask,
     RunFinished(Rc<FinishedRun>),
     Installed(&'static RecommendedScriptSpec),
-    Notice {
-        error: bool,
-        message: String,
-    },
+    Notice(MacroNotice),
 }
+
+/// Something the user is told: an error in a message box, anything else in a passing notice.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MacroNotice {
+    pub error: bool,
+    pub title: String,
+    pub text: String,
+    pub details: Option<String>,
+    /// A script to open in the editor.
+    pub edit: Option<String>,
+}
+
+/// How the user started a macro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunOrigin {
+    Menu,
+    Shortcut,
+    LastScript,
+}
+
+impl RunOrigin {
+    fn notice_title(self) -> &'static str {
+        match self {
+            Self::LastScript => LAST_SCRIPT_TITLE,
+            Self::Menu | Self::Shortcut => "automation-automation",
+        }
+    }
+}
+
+const LAST_SCRIPT_TITLE: &str = "main-window-run-the-last-loaded-script";
 
 struct ActiveRun {
     session: WeakEntity<DocumentSessionEntity>,
@@ -155,6 +182,7 @@ struct ActiveRun {
     path: String,
     ordinal: usize,
     macro_name: String,
+    origin: RunOrigin,
     document: Option<DocumentId>,
     log: String,
     answers: Option<GivenAnswers>,
@@ -478,7 +506,17 @@ impl AutomationRuntime {
 
     /// Starts `ordinal` of `path` on the active document; its edits apply when the helper finishes.
     pub fn run(&mut self, path: &str, ordinal: usize, cx: &mut Context<Self>) -> bool {
-        self.start(path, ordinal, false, cx)
+        self.start(path, ordinal, RunOrigin::Menu, false, cx)
+    }
+
+    /// [`run`](Self::run) for a shortcut, which can't show beforehand that the macro refuses this document.
+    pub(crate) fn run_from_shortcut(
+        &mut self,
+        path: &str,
+        ordinal: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.start(path, ordinal, RunOrigin::Shortcut, false, cx)
     }
 
     pub fn can_repeat(&self) -> bool {
@@ -516,7 +554,7 @@ impl AutomationRuntime {
             cx.emit(AutomationRuntimeEvent::Changed);
             return false;
         };
-        if !self.start(&last.script_path, ordinal, true, cx) {
+        if !self.start(&last.script_path, ordinal, RunOrigin::Menu, true, cx) {
             return false;
         }
         self.progress.log_output(

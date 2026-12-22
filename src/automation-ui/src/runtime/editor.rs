@@ -40,6 +40,17 @@ fn script_editor(cx: &App) -> Option<String> {
     (!editor.is_empty()).then(|| editor.to_owned())
 }
 
+/// Opens `path` in the editor that is set, or gives it back when there is none to open it in.
+pub(crate) fn edit_in_set_editor(path: String, cx: &mut App) -> Option<String> {
+    match script_editor(cx) {
+        Some(editor) => {
+            start_editor(&editor, &path, cx);
+            None
+        }
+        None => Some(path),
+    }
+}
+
 fn start_editor(editor: &str, path: &str, cx: &mut App) {
     if Command::new(editor).arg(path).spawn().is_ok() {
         return;

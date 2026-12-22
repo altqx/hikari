@@ -17,8 +17,8 @@ use hikari_shell::{CommandCaller, DocumentSessionEntity, WorkspaceHandle};
 use super::requested::{FinishedRun, MacroOutcome, add_to_log};
 use super::services::{show_status, status_shown};
 use super::{
-    ActiveRun, AutomationRuntime, AutomationRuntimeEvent, active_project_root, active_session,
-    limit_megabytes, megabytes, tr, tr_args,
+    ActiveRun, AutomationRuntime, AutomationRuntimeEvent, MacroNotice, RunOrigin,
+    active_project_root, active_session, limit_megabytes, megabytes, tr, tr_args,
 };
 use crate::progress::MacroFinishKind;
 
@@ -61,6 +61,7 @@ impl AutomationRuntime {
         &mut self,
         path: &str,
         ordinal: usize,
+        origin: RunOrigin,
         replaying: bool,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -92,6 +93,7 @@ impl AutomationRuntime {
             path: path.to_owned(),
             ordinal,
             macro_name,
+            origin,
             document: cx
                 .try_global::<WorkspaceHandle>()
                 .and_then(|workspace| workspace.0.read(cx).active_document()),
@@ -143,10 +145,13 @@ impl AutomationRuntime {
                 ("arg3", limit_megabytes()),
             ],
         );
-        cx.emit(AutomationRuntimeEvent::Notice {
+        cx.emit(AutomationRuntimeEvent::Notice(MacroNotice {
             error: true,
-            message: self.last_message.clone(),
-        });
+            title: tr(cx, run.origin.notice_title()),
+            text: self.last_message.clone(),
+            details: Some(tr(cx, "automation-run-the-macro-on-a")),
+            edit: None,
+        }));
         true
     }
 
@@ -233,7 +238,23 @@ impl AutomationRuntime {
             RunOutcome::Failed => (MacroFinishKind::Failed, message),
             RunOutcome::Cancelled if run.declined => (MacroFinishKind::Declined, String::new()),
             RunOutcome::Cancelled => (MacroFinishKind::Cancelled, String::new()),
-            RunOutcome::NotValid => (MacroFinishKind::ValidationRefused, message),
+            RunOutcome::NotValid => {
+                if run.origin != RunOrigin::Menu {
+                    let name = script_file_name(&run.active).to_owned();
+                    cx.emit(AutomationRuntimeEvent::Notice(MacroNotice {
+                        error: true,
+                        title: tr(cx, run.origin.notice_title()),
+                        text: tr_args(
+                            cx,
+                            "automation-validation-lua-script-failed",
+                            &[("arg1", name)],
+                        ),
+                        details: Some(message.clone()).filter(|why| !why.is_empty()),
+                        edit: None,
+                    }));
+                }
+                (MacroFinishKind::ValidationRefused, message)
+            }
             RunOutcome::HelperLost => (
                 MacroFinishKind::Lost,
                 tr(cx, "automation-the-script-s-helper-ended"),

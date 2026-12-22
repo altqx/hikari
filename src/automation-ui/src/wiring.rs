@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Modifiers, SharedString,
@@ -30,7 +29,8 @@ use crate::panel::{AutomationPanelController, MacroMenuNode, PANEL_AUTOMATION};
 use crate::progress_card::ProgressCard;
 use crate::runtime::{
     AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
-    AutomationRuntimeHandle, ScriptAnswer, ScriptQuestion, show_unapproved,
+    AutomationRuntimeHandle, MacroNotice, ScriptAnswer, ScriptQuestion, edit_in_set_editor,
+    edit_script, show_unapproved,
 };
 
 pub const COMMAND_LOAD_LAST_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT";
@@ -72,19 +72,10 @@ pub fn register_automation_runtime(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
             match event {
-                AutomationRuntimeEvent::Notice { error, message } => {
-                    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
-                        let level = if *error {
-                            ToastLevel::Error
-                        } else {
-                            ToastLevel::Info
-                        };
-                        let text = message.clone();
-                        toasts.update(cx, |host, cx| {
-                            host.push(level, text, Some(Duration::from_secs(8)), cx);
-                        });
-                    }
-                }
+                AutomationRuntimeEvent::Notice(notice) => cx.defer({
+                    let notice = notice.clone();
+                    move |cx| show_notice(notice, cx)
+                }),
                 AutomationRuntimeEvent::Ask => cx.defer({
                     let runtime = runtime.clone();
                     move |cx| show_question(&runtime, cx)
@@ -130,6 +121,42 @@ pub fn register_automation_runtime(
         autoload.update(cx, |rt, cx| rt.autoload(cx));
     });
     runtime
+}
+
+fn show_notice(notice: MacroNotice, cx: &mut App) {
+    if !notice.error {
+        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+            toasts.update(cx, |host, cx| {
+                host.push_notice(ToastLevel::Info, notice.title, notice.text, cx);
+            });
+        }
+        return;
+    }
+    let edit_after = notice.edit.and_then(|path| edit_in_set_editor(path, cx));
+    let ok = tr(cx, "automation-ok", &[]);
+    let spec = MessageBoxSpec {
+        title: notice.title,
+        text: notice.text,
+        severity: NoticeSeverity::Error,
+        details: notice.details,
+        choices: vec![MessageChoice::new(
+            "ok",
+            ok,
+            MessageChoiceRole::Accept,
+            true,
+        )],
+        ..MessageBoxSpec::default()
+    };
+    let Some(window) = cx.active_window().or_else(|| shell_window(WindowId(0), cx)) else {
+        return;
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        ask_message(spec, window, cx, move |_, cx| {
+            if let Some(path) = edit_after {
+                edit_script(&path, false, cx);
+            }
+        });
+    });
 }
 
 fn tell_installed(

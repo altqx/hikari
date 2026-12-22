@@ -350,14 +350,15 @@ impl AutomationRuntime {
             }
         }
         if !left_out.is_empty() {
-            cx.emit(AutomationRuntimeEvent::Notice {
-                error: false,
-                message: tr_args(
+            cx.emit(AutomationRuntimeEvent::Notice(MacroNotice {
+                title: tr(cx, "automation-automation"),
+                text: tr_args(
                     cx,
                     "automation-new-or-changed-scripts-not-loaded",
                     &[("arg1", left_out.join(", "))],
                 ),
-            });
+                ..MacroNotice::default()
+            }));
         }
         if caller == CommandCaller::User {
             self.listed.asked_projects.clear();
@@ -708,11 +709,11 @@ impl AutomationRuntime {
 
     fn finish_run_last(&mut self, caller: CommandCaller, cx: &mut Context<Self>) {
         let Some(script) = self.last_loaded_script() else {
-            let message = tr(cx, "automation-this-subtitle-file-does-not");
-            cx.emit(AutomationRuntimeEvent::Notice {
-                error: false,
-                message,
-            });
+            cx.emit(AutomationRuntimeEvent::Notice(MacroNotice {
+                title: tr(cx, LAST_SCRIPT_TITLE),
+                text: tr(cx, "automation-this-subtitle-file-does-not"),
+                ..MacroNotice::default()
+            }));
             return;
         };
         if self.manager.modified_since_load(&script) {
@@ -751,28 +752,37 @@ impl AutomationRuntime {
             return;
         }
         self.listed.run_when_loaded = None;
-        let no_macros = status.is_some_and(|s| s.info.macros.is_empty());
-        let error = match state {
-            None => return,
-            Some(ScriptState::LoadFailed) => true,
-            Some(_) if no_macros => false,
-            Some(_) => {
-                self.run(&script, 0, cx);
+        let title = tr(cx, LAST_SCRIPT_TITLE);
+        let name = [("arg1", script_file_name(&script).to_owned())];
+        let notice = match (state, status) {
+            (None, _) | (_, None) => return,
+            (Some(ScriptState::LoadFailed), Some(status)) => MacroNotice {
+                error: true,
+                title,
+                text: tr_args(cx, "automation-did-not-load-its-error", &name),
+                details: Some(status.error.clone()).filter(|error| !error.is_empty()),
+                edit: Some(script),
+            },
+            (Some(_), Some(status)) if status.info.macros.is_empty() => MacroNotice {
+                title,
+                text: tr_args(cx, "automation-has-no-macros-to-run", &name),
+                ..MacroNotice::default()
+            },
+            (Some(state), Some(_)) => {
+                let ran = self.start(&script, 0, RunOrigin::LastScript, false, cx);
                 self.note_caller(&script, caller);
-                return;
+                if ran || state != ScriptState::Unavailable {
+                    return;
+                }
+                MacroNotice {
+                    error: true,
+                    title,
+                    text: tr(cx, "automation-the-script-s-helper-ended"),
+                    ..MacroNotice::default()
+                }
             }
         };
-        let id = if error {
-            "automation-did-not-load-its-error"
-        } else {
-            "automation-has-no-macros-to-run"
-        };
-        let name = script_file_name(&script).to_owned();
-        let message = tr_args(cx, id, &[("arg1", name)]);
-        cx.emit(AutomationRuntimeEvent::Notice { error, message });
-        if error {
-            cx.defer(move |cx| edit_script(&script, false, cx));
-        }
+        cx.emit(AutomationRuntimeEvent::Notice(notice));
     }
 
     /// Reads the subtitle file's scripts and loads changed ones again, as the menu opens. A changed
