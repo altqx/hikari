@@ -18,14 +18,15 @@ use hikari_panel_video::VideoPanelView;
 use hikari_seams::{AudioMetadata, AudioPeaksPort};
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    PanelRegistrationStore, active_shell_window, panel_window, shell_window_of,
+    PanelRegistrationStore, active_shell_window, panel_window, shell_window_of, window_value,
+    windows_with_value,
 };
 use serde_json::{Value, json};
 
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::window_media::{
-    for_window, main_window, media_window, set_window_state, state_in, window_audio_panel,
-    window_session, window_state, window_state_mut, window_video_panel, windows_with,
+    for_window, main_window, media_window, set_window_state, window_audio_panel, window_session,
+    window_state, window_state_mut, window_video_panel,
 };
 
 const MAX_WAV_BYTES: u64 = 256 << 20;
@@ -91,6 +92,7 @@ pub fn install_audio_wiring(
 }
 
 pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
+    set_window_state(shared.clone(), cx);
     set_window_state(
         AppAudioHandle {
             shared,
@@ -179,21 +181,23 @@ fn copy_media_timeline(media: &Entity<MediaSessionEntity>, cx: &mut App) {
 /// Binds a weak reference to the main window's [`DockWorkspace`] so audio commands can show the panel.
 pub fn bind_audio_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let main_window = dock.read(cx).main_window_id();
+    let Some(window) = shell_window_of(main_window, cx) else {
+        return;
+    };
     let dock = dock.downgrade();
-    if let Some(window) = shell_window_of(main_window, cx) {
-        for_window(window, cx, |cx| {
-            if let Some(audio) = window_state_mut::<AppAudioHandle>(cx) {
-                audio.dock = Some((dock.clone(), main_window));
-            }
-        });
-    }
-    cx.set_global(AudioMinBodySink(Rc::new(move |body, window, cx| {
-        if let Some(dock) = dock.upgrade() {
-            dock.update(cx, |dock, cx| {
-                dock.set_panel_min_size(AUDIO_PANEL_ID, Some(body), window, cx);
-            });
+    for_window(window, cx, |cx| {
+        if let Some(audio) = window_state_mut::<AppAudioHandle>(cx) {
+            audio.dock = Some((dock.clone(), main_window));
         }
-    })));
+        let sink = AudioMinBodySink(Rc::new(move |body, window, cx| {
+            if let Some(dock) = dock.upgrade() {
+                dock.update(cx, |dock, cx| {
+                    dock.set_panel_min_size(AUDIO_PANEL_ID, Some(body), window, cx);
+                });
+            }
+        }));
+        set_window_state(sink, cx);
+    });
 }
 
 pub fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
@@ -551,10 +555,10 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// The same file as decoded for another window, unless it has changed since.
 fn audio_of_another_window(path: &Path, cx: &App) -> Option<Arc<DisplayAudio>> {
     let modified = Some(modified(path)?);
-    windows_with::<AppAudioHandle>(cx)
+    windows_with_value::<AppAudioHandle>(cx)
         .into_iter()
         .filter(|&window| window != media_window(cx))
-        .filter_map(|window| state_in::<AppAudioHandle>(window, cx))
+        .filter_map(|window| window_value::<AppAudioHandle>(window, cx))
         .find(|other| other.path.as_deref() == Some(path) && other.modified == modified)?
         .loaded()
 }

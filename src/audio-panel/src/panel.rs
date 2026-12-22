@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use gpui::{App, AppContext, Entity, Window, px, size};
 use hikari_shell::{
     DockPanelEntry, DockPlacement, I18nEntity, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, note_window_panel,
+    PanelRegistrationStore, active_shell_window, note_window_panel, shell_window_of, window_value,
 };
 
 use crate::view::{AudioPanelShared, AudioPanelView};
@@ -43,9 +43,12 @@ impl PanelRegistration for AudioPanelRegistration {
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let shared = self.shared.clone();
+        let shell = shell_window_of(window.window_handle().window_id(), cx)
+            .unwrap_or_else(|| active_shell_window(cx));
+        let own = window_value::<AudioPanelShared>(shell, cx);
+        let shared = own.unwrap_or(&self.shared).clone();
         let i18n = i18n.clone();
-        let entity = cx.new(|cx| AudioPanelView::with_i18n(shared, i18n, cx));
+        let entity = cx.new(|cx| AudioPanelView::in_window(shell, shared, i18n, cx));
         note_window_panel(&entity, window, cx);
         DockPanelEntry::new(meta, entity)
     }

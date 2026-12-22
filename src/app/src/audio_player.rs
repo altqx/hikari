@@ -10,17 +10,18 @@ use hikari_audio_output::{
     AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, SystemOutputDevice,
     output_device_choices,
 };
-use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer, active_audio_panel};
+use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, SettingsChanged, SettingsHandle, active_shell_window,
+    CommandError, CommandRegistry, I18nHandle, SettingsChanged, SettingsHandle,
+    active_shell_window, window_value, windows_with_value,
 };
 use serde_json::{Value, json};
 
 use crate::audio_wiring::AppAudioHandle;
 use crate::video_wiring::LiveVideoHandle;
-use crate::window_media::{set_window_state, state_in, window_state};
+use crate::window_media::{for_window, set_window_state, window_audio_panel, window_state};
 
 /// Plays a short tone on one output device, then returns to the configured one.
 /// Args: `{"device": <row of AUDIO_OUTPUT_CHOICES> | "<device name>"}`; `""` and row 0 are the
@@ -359,13 +360,24 @@ pub(crate) fn add_window_sound(cx: &mut App) {
         live.0
             .attach_audio_output(Arc::clone(&sound) as Arc<dyn AudioOutputControl>, audio);
     }
+    set_window_state(
+        AudioPanelPlayer(Arc::clone(&sound) as Arc<dyn AudioOutputControl>),
+        cx,
+    );
     set_window_state(sound, cx);
     publish_window_sound(cx);
 }
 
-/// Makes the active window's sound the one its Audio panel plays with.
+/// Stops what a closed window was playing.
+pub(crate) fn silence(window: WindowId, cx: &App) {
+    if let Some(sound) = window_value::<Arc<WindowSound>>(window, cx) {
+        sound.stop();
+    }
+}
+
+/// Makes the active window's sound the one Audio panels built for no window play with.
 pub(crate) fn publish_window_sound(cx: &mut App) {
-    let sound = state_in::<Arc<WindowSound>>(active_shell_window(cx), cx).map(Arc::clone);
+    let sound = window_value::<Arc<WindowSound>>(active_shell_window(cx), cx).map(Arc::clone);
     if let Some(sound) = sound {
         cx.set_global(AudioPanelPlayer(sound));
     }
@@ -548,8 +560,12 @@ pub fn play_test_sound(device_name: String, cx: &mut App) {
     if !cx.has_global::<AudioOutputState>() {
         return;
     }
-    if let Some(panel) = active_audio_panel(cx) {
-        panel.update(cx, |view, cx| view.stop_playback(cx));
+    for window in windows_with_value::<AppAudioHandle>(cx) {
+        for_window(window, cx, |cx| {
+            if let Some(panel) = window_audio_panel(cx) {
+                panel.update(cx, |view, cx| view.stop_playback(cx));
+            }
+        });
     }
     let control = control_of(cx);
     let configured = configured_device_name(cx);

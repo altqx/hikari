@@ -25,6 +25,7 @@ use hikari_seams::{
     Point2D, ServiceRegistry, TextExtents, TextMeasurePort, TextMeasureStyle, Timecodes,
     VideoMetadata, VideoViewport,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{
     I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
     SharedSessionEntity, SharedSessionHandle, VideoPointerEvent, VideoPointerKind, WorkspaceEntity,
@@ -223,7 +224,7 @@ fn build_harness(
     let (root, vcx) = cx.add_window_view(|_window, cx| {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let panel = cx.new(|pcx| {
-            let mut view = VideoPanelView::new(i18n, pcx);
+            let mut view = VideoPanelView::new(WindowId(0), i18n, pcx);
             let dummy = view.set_dummy_video(1920, 1080, pcx);
             dummy.set_subtitle_overlay(1920, 1080, None);
             view.set_script_resolution(1920.0, 1080.0, pcx);

@@ -67,6 +67,7 @@ pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
 pub mod window_spelling;
+pub mod window_values;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
@@ -299,6 +300,11 @@ pub use window_frame::{
 };
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+};
+pub use window_values::{
+    PlayingWindow, drop_window_values, is_playback_taken, set_window_value, shown_session,
+    take_playback, window_or_app_value, window_value, window_value_mut, window_value_or_default,
+    windows_with_value,
 };
 
 use gpui::AppContext as _;

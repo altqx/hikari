@@ -86,7 +86,8 @@ use hikari_os_hooks::{
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, install_video_resize_sink, register_video_commands, register_video_panel,
+    DockVideoResizeSink, VideoResizeSink, VideoResizeSinkHandle, install_video_resize_sink,
+    register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_pcre2::Pcre2Engine;
@@ -106,7 +107,7 @@ use hikari_shell::{
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
     WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
-    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window, set_window_value,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -1170,13 +1171,19 @@ impl ShellWindow {
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
-        install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+        let resize_sink = Arc::new(DockVideoResizeSink::new(&dock));
+        set_window_value(
+            shell_window,
+            VideoResizeSinkHandle(Arc::clone(&resize_sink) as Arc<dyn VideoResizeSink>),
+            cx,
+        );
+        install_video_resize_sink(resize_sink, cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         assistant_wiring::bind_assistant_hosts(&dialogs, cx);
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
-        video_wiring::bind_fullscreen_leave(&dock, cx);
+        video_wiring::install_fullscreen_leave(cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(cx);

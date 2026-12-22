@@ -1,5 +1,3 @@
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui::{AnyWindowHandle, App, Entity, Global};
@@ -9,27 +7,25 @@ use hikari_panel_video::{VideoPanelView, active_video_panel, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveShellWindow, MediaSessionEntity, WorkspaceHandle, active_shell_window,
-    is_shell_window_open, media_session_in, panel_window,
+    drop_window_values, is_shell_window_open, media_session_in, panel_window, set_window_value,
+    window_value, window_value_mut, window_value_or_default, windows_with_value,
 };
 
+use crate::audio_player;
 use crate::audio_wiring::{self, AppAudioHandle, main_dock_window};
 use crate::chapters_wiring;
 use crate::video_wiring::{self, LiveVideoHandle};
 
-/// What each shell window has loaded: one value of a type per window.
 #[derive(Default)]
-struct WindowStates {
-    kept: HashMap<(WindowId, TypeId), Box<dyn Any>>,
-    working_for: Option<WindowId>,
-}
+struct WorkingFor(Option<WindowId>);
 
-impl Global for WindowStates {}
+impl Global for WorkingFor {}
 
 /// The shell window whose media the running code works on: the one [`for_window`] was called with,
 /// else the active one.
 pub(crate) fn media_window(cx: &App) -> WindowId {
-    cx.try_global::<WindowStates>()
-        .and_then(|states| states.working_for)
+    cx.try_global::<WorkingFor>()
+        .and_then(|working| working.0)
         .unwrap_or_else(|| active_shell_window(cx))
 }
 
@@ -43,10 +39,9 @@ pub(crate) fn for_window<R>(
     if window != active_shell_window(cx) && !is_shell_window_open(window, cx) {
         return None;
     }
-    let states = cx.default_global::<WindowStates>();
-    let before = states.working_for.replace(window);
+    let before = cx.default_global::<WorkingFor>().0.replace(window);
     let done = work(cx);
-    cx.default_global::<WindowStates>().working_for = before;
+    cx.default_global::<WorkingFor>().0 = before;
     Some(done)
 }
 
@@ -65,58 +60,25 @@ pub(crate) fn for_document<R>(
 }
 
 pub(crate) fn for_every_window(cx: &mut App, work: impl Fn(&mut App)) {
-    for window in windows_with::<LiveVideoHandle>(cx) {
+    for window in windows_with_value::<LiveVideoHandle>(cx) {
         for_window(window, cx, &work);
     }
 }
 
-pub(crate) fn windows_with<T: 'static>(cx: &App) -> Vec<WindowId> {
-    let Some(states) = cx.try_global::<WindowStates>() else {
-        return Vec::new();
-    };
-    let mut windows: Vec<WindowId> = states
-        .kept
-        .keys()
-        .filter(|(_, kind)| *kind == TypeId::of::<T>())
-        .map(|(window, _)| *window)
-        .collect();
-    windows.sort_unstable();
-    windows
-}
-
-pub(crate) fn state_in<T: 'static>(window: WindowId, cx: &App) -> Option<&T> {
-    let states = cx.try_global::<WindowStates>()?;
-    states
-        .kept
-        .get(&(window, TypeId::of::<T>()))?
-        .downcast_ref()
-}
-
 pub(crate) fn window_state<T: 'static>(cx: &App) -> Option<&T> {
-    state_in(media_window(cx), cx)
+    window_value(media_window(cx), cx)
 }
 
 pub(crate) fn window_state_mut<T: 'static>(cx: &mut App) -> Option<&mut T> {
-    let key = (media_window(cx), TypeId::of::<T>());
-    let states = cx.default_global::<WindowStates>();
-    states.kept.get_mut(&key)?.downcast_mut()
+    window_value_mut(media_window(cx), cx)
 }
 
 pub(crate) fn set_window_state<T: 'static>(state: T, cx: &mut App) {
-    let key = (media_window(cx), TypeId::of::<T>());
-    let states = cx.default_global::<WindowStates>();
-    states.kept.insert(key, Box::new(state));
+    set_window_value(media_window(cx), state, cx);
 }
 
 pub(crate) fn default_window_state<T: 'static + Default>(cx: &mut App) -> &mut T {
-    let key = (media_window(cx), TypeId::of::<T>());
-    let states = cx.default_global::<WindowStates>();
-    states
-        .kept
-        .entry(key)
-        .or_insert_with(|| Box::new(T::default()))
-        .downcast_mut()
-        .expect("a state is kept under its own type")
+    window_value_or_default(media_window(cx), cx)
 }
 
 pub(crate) fn window_session(cx: &App) -> Option<Entity<MediaSessionEntity>> {
@@ -172,17 +134,17 @@ pub(crate) fn open_window_media(window: WindowId, cx: &mut App) {
 
 fn forget_closed_windows(cx: &mut App) {
     let active = active_shell_window(cx);
-    for window in windows_with::<AppAudioHandle>(cx) {
+    for window in windows_with_value::<AppAudioHandle>(cx) {
         if window == active || is_shell_window_open(window, cx) {
             continue;
         }
-        if let Some(live) = state_in::<LiveVideoHandle>(window, cx) {
+        if let Some(live) = window_value::<LiveVideoHandle>(window, cx) {
             live.0.close(Instant::now());
         }
-        if let Some(audio) = state_in::<AppAudioHandle>(window, cx) {
+        if let Some(audio) = window_value::<AppAudioHandle>(window, cx) {
             audio.unload();
         }
-        let states = cx.default_global::<WindowStates>();
-        states.kept.retain(|(kept, _), _| *kept != window);
+        audio_player::silence(window, cx);
+        drop_window_values(window, cx);
     }
 }

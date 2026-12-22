@@ -15,7 +15,7 @@ use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
     AspectChoice, FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
-    VideoMonitors, VideoSourceMeta, install_video_frame_source,
+    VideoFrameSourceHandle, VideoMonitors, VideoSourceMeta, install_video_frame_source,
     install_video_fullscreen_leave_handler,
 };
 use hikari_seams::SubtitleRendererFactory;
@@ -23,7 +23,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     ForwardedLaunchQueue, ForwardedRequest, MediaSessionChanged, SettingsChanged, SettingsHandle,
-    WindowDocumentChanged, WorkspaceHandle, active_shell_window, shell_window_of,
+    WindowDocumentChanged, WorkspaceHandle, active_shell_window, shell_window_of, window_value,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -37,6 +37,7 @@ use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
+use crate::audio_wiring::main_dock;
 use crate::media_tabs::{
     drop_launch_video, media_path, open_video_in_new_tab, pair_launch_video, video_asked,
     video_shown,
@@ -44,8 +45,8 @@ use crate::media_tabs::{
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
 use crate::window_media::{
-    for_every_window, for_window, media_window, set_window_state, state_in, window_session,
-    window_state, window_state_mut, window_video_panel,
+    for_every_window, for_window, media_window, set_window_state, window_session, window_state,
+    window_state_mut, window_video_panel,
 };
 use crate::windows::video_fullscreen;
 
@@ -344,6 +345,10 @@ pub(crate) fn add_window_video(cx: &mut App) {
     for (name, factory) in &services.other_subtitles {
         live.add_subtitle_provider(name, Arc::clone(factory));
     }
+    set_window_state(
+        VideoFrameSourceHandle(Arc::clone(&live) as Arc<dyn VideoFrameSource>),
+        cx,
+    );
     set_window_state(LiveVideoHandle(live), cx);
     publish_window_video(cx);
     if cx.has_global::<SubtitleProviderGuard>() {
@@ -377,10 +382,10 @@ pub(crate) fn add_window_video(cx: &mut App) {
     sync_document(false, cx);
 }
 
-/// Makes the active window's video the one Video panels show.
+/// Makes the active window's video the one Video panels built for no window show.
 pub(crate) fn publish_window_video(cx: &mut App) {
-    let live =
-        state_in::<LiveVideoHandle>(active_shell_window(cx), cx).map(|live| Arc::clone(&live.0));
+    let live = window_value::<LiveVideoHandle>(active_shell_window(cx), cx)
+        .map(|live| Arc::clone(&live.0));
     if let Some(live) = live {
         install_video_frame_source(live as Arc<dyn VideoFrameSource>, cx);
     }
@@ -491,18 +496,17 @@ pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Win
 }
 
 /// Selects the line at the shown frame after leaving full screen, and shows the editor when asked to.
-pub fn bind_fullscreen_leave(dock: &Entity<DockWorkspace>, cx: &mut App) {
+pub fn install_fullscreen_leave(cx: &mut App) {
     cx.set_global(VideoMonitors {
         count: video_fullscreen::monitor_count,
         index_for: video_fullscreen::monitor_for,
     });
-    let dock = dock.downgrade();
     install_video_fullscreen_leave_handler(
-        Rc::new(move |leave, panel, window, cx| {
+        Rc::new(|leave, panel, window, cx| {
             let time = panel.read(cx).time_and_length_ms(cx);
+            let shell = shell_window_of(window.window_handle().window_id(), cx)
+                .unwrap_or_else(|| media_window(cx));
             let select_line = |commit_draft, cx: &mut App| {
-                let shell = shell_window_of(window.window_handle().window_id(), cx)
-                    .unwrap_or_else(|| media_window(cx));
                 for_window(shell, cx, |cx| select_line_at(time, commit_draft, cx));
             };
             match leave {
@@ -519,9 +523,12 @@ pub fn bind_fullscreen_leave(dock: &Entity<DockWorkspace>, cx: &mut App) {
                 }
                 FullscreenLeave::OpenEditor => {
                     select_line(false, cx);
-                    let _ = dock.update(cx, |dock, cx| {
-                        let _ = dock.show_panel(EDITOR_PANEL_NAME, window, cx);
-                    });
+                    let dock = for_window(shell, cx, |cx| main_dock(cx)).flatten();
+                    if let Some(dock) = dock {
+                        dock.update(cx, |dock, cx| {
+                            let _ = dock.show_panel(EDITOR_PANEL_NAME, window, cx);
+                        });
+                    }
                 }
             }
         }),
@@ -836,12 +843,14 @@ mod tests {
 
     use super::*;
     use crate::video_open::{cancel_video_open, open_video_then};
+    use crate::window_media;
     use gpui::AppContext as _;
+    use hikari_panel_video::{VideoPanelRegistration, video_panel_in};
     use hikari_seams::{
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
     };
-    use hikari_shell::MediaSessionHandle;
+    use hikari_shell::{MediaSessionHandle, PanelRegistration as _, register_shell_window};
     use hikari_video::sources::DummyVideoDecoder;
 
     struct UnusedDecoderFactory;
@@ -1133,6 +1142,83 @@ mod tests {
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
         show(unopened, cx);
         assert_eq!(live.path(), None, "its file failed to open the first time");
+    }
+
+    #[gpui::test]
+    fn each_window_has_its_own_video_and_one_plays_at_a_time(cx: &mut gpui::TestAppContext) {
+        let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+        cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            window_media::install(cx);
+            install_video_wiring(
+                cx,
+                Arc::new(NamedDummyFactory),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::default(),
+                    created: Arc::default(),
+                }),
+            );
+        });
+        let windows = [0, 1, 2].map(|_| cx.add_window(|_, _| gpui::Empty));
+        let [first, second, third] = windows.map(|window| {
+            let built = window.update(cx, |_, window, cx| {
+                let shell = register_shell_window(window, cx);
+                window_media::open_window_media(shell, cx);
+                let i18n = cx.new(|_| hikari_shell::I18nEntity::bundled());
+                VideoPanelRegistration.build_entry(&i18n, window, cx);
+                (shell, video_panel_in(shell, cx).expect("a Video panel"))
+            });
+            built.expect("open")
+        });
+        let opened: Rc<RefCell<Vec<&str>>> = Rc::default();
+        let open = |window, path: &'static str, cx: &mut gpui::TestAppContext| {
+            let opened = Rc::clone(&opened);
+            cx.update(|cx| {
+                workspace.update(cx, |workspace, cx| workspace.activate_window(window, cx));
+                let then = move |_: VideoSourceMeta, _: &mut App| opened.borrow_mut().push(path);
+                open_video_then(PathBuf::from(path), VideoAudio::KeepLoaded, then, cx);
+            });
+        };
+        let shown = |window, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| for_window(window, cx, |cx| live_video(cx)?.path()).flatten())
+        };
+
+        open(first.0, "/v/first.mkv", cx);
+        open(second.0, "/v/second.mkv", cx);
+        cx.run_until_parked();
+        open(third.0, "/v/late.mkv", cx);
+        windows[2]
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert_eq!(*opened.borrow(), ["/v/first.mkv", "/v/second.mkv"]);
+        for (window, path) in [(first.0, "/v/first.mkv"), (second.0, "/v/second.mkv")] {
+            assert_eq!(shown(window, cx), Some(media_path(PathBuf::from(path))));
+        }
+
+        let is_playing = |cx: &mut gpui::TestAppContext| {
+            [&first, &second].map(|(_, panel)| panel.read_with(cx, |panel, _| panel.is_playing()))
+        };
+        for (played, playing) in [(&first, [true, false]), (&second, [false, true])] {
+            played
+                .1
+                .update(cx, |panel, cx| panel.toggle_play_pause_opt(None, cx));
+            cx.run_until_parked();
+            assert_eq!(is_playing(cx), playing);
+        }
+
+        windows[1]
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert_eq!(shown(second.0, cx), None);
+        assert_eq!(
+            shown(first.0, cx),
+            Some(media_path(PathBuf::from("/v/first.mkv")))
+        );
     }
 
     #[gpui::test]

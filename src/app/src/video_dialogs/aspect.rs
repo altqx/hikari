@@ -2,12 +2,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Global,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
 use hikari_panel_video::{AspectChoice, VideoFrameSource as _};
+use hikari_settings::WindowId;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
     Modality, active_theme, open_dialog_window,
@@ -18,7 +19,9 @@ use hikari_visual_overlay::{close_stage_popover, show_stage_popover};
 
 use super::kit::{DialogHandle, Palette, push_button, tr, tr_args};
 use crate::video_wiring::live_video;
-use crate::window_media::{window_session, window_video_panel};
+use crate::window_media::{
+    for_window, media_window, set_window_state, window_session, window_state, window_video_panel,
+};
 
 const SLIDER_TALLER: i32 = 1_000_000;
 const SLIDER_WIDER: i32 = 100_000;
@@ -60,8 +63,6 @@ fn apply(choice: AspectChoice, cx: &mut App) {
 
 struct OpenAspectRatio(DialogWindowHandle);
 
-impl Global for OpenAspectRatio {}
-
 pub(crate) struct AspectRatioWindow {
     focus: FocusHandle,
     ok_focus: FocusHandle,
@@ -73,6 +74,7 @@ pub(crate) struct AspectRatioWindow {
     track: Rc<Cell<Bounds<Pixels>>>,
     dragging: bool,
     closed: bool,
+    window: WindowId,
     opening: u64,
     _media: Option<Subscription>,
 }
@@ -104,19 +106,30 @@ impl AspectRatioWindow {
             track: Rc::new(Cell::new(Bounds::default())),
             dragging: false,
             closed: false,
+            window: media_window(cx),
             opening: video_opening(cx),
             _media: None,
         }
     }
 
-    fn video_reopened(&self, ev: &MediaSessionChanged, cx: &App) -> bool {
-        ev.timeline_changed && !self.closed && video_opening(cx) != self.opening
+    fn video_reopened(
+        &self,
+        media: &Entity<MediaSessionEntity>,
+        ev: &MediaSessionChanged,
+        cx: &App,
+    ) -> bool {
+        let opening = media.read(cx).timeline().video_openings();
+        ev.timeline_changed && !self.closed && opening != self.opening
+    }
+
+    fn apply(&self, choice: AspectChoice, cx: &mut App) {
+        for_window(self.window, cx, |cx| apply(choice, cx));
     }
 
     fn moved(&mut self, value: i32, cx: &mut Context<Self>) {
         self.slider = value.clamp(SLIDER_WIDER, SLIDER_TALLER);
         let aspect = aspect_from_slider(self.slider);
-        apply(AspectChoice::Custom(f64::from(1.0 / aspect)), cx);
+        self.apply(AspectChoice::Custom(f64::from(1.0 / aspect)), cx);
         self.label = label(aspect, cx);
         cx.notify();
     }
@@ -130,8 +143,9 @@ impl AspectRatioWindow {
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
-        apply(AspectChoice::Auto, cx);
-        let aspect = own_aspect(cx).unwrap_or(aspect_from_slider(self.slider));
+        self.apply(AspectChoice::Auto, cx);
+        let own = for_window(self.window, cx, |cx| own_aspect(cx)).flatten();
+        let aspect = own.unwrap_or(aspect_from_slider(self.slider));
         self.slider = aspect_slider_value(aspect).clamp(SLIDER_WIDER, SLIDER_TALLER);
         self.label = label(aspect, cx);
         cx.notify();
@@ -149,7 +163,7 @@ impl AspectRatioWindow {
     fn reject(&mut self, cx: &mut Context<Self>) {
         self.closed = true;
         if self.popover {
-            apply(self.before, cx);
+            self.apply(self.before, cx);
             close_stage_popover(cx);
         } else if let Some(handle) = self.handle.borrow().clone() {
             handle.reject(cx);
@@ -396,9 +410,7 @@ fn opening(cx: &App) -> Option<(AspectChoice, f32)> {
 }
 
 pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = cx
-        .try_global::<OpenAspectRatio>()
-        .map(|open| open.0.clone())
+    if let Some(open) = window_state::<OpenAspectRatio>(cx).map(|open| open.0.clone())
         && open.is_open(cx)
     {
         open.raise(cx);
@@ -412,8 +424,8 @@ pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
     let view = cx.new(|cx| {
         let mut this = AspectRatioWindow::new(before, aspect, false, view_handle, cx);
         this._media = media(cx).map(|m| {
-            cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
-                if this.video_reopened(ev, cx) {
+            cx.subscribe(&m, |this, media, ev: &MediaSessionChanged, cx| {
+                if this.video_reopened(&media, ev, cx) {
                     this.accept(cx);
                 }
             })
@@ -432,14 +444,15 @@ pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
             handle.accept(cx);
         }
     }));
+    let window_shown = media_window(cx);
     spec.on_reject = Some(Rc::new(move |_, cx| {
-        apply(before, cx);
+        for_window(window_shown, cx, |cx| apply(before, cx));
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenAspectRatio(opened));
+    set_window_state(OpenAspectRatio(opened), cx);
     true
 }
 
@@ -455,8 +468,8 @@ pub(crate) fn open_aspect_ratio_popover(
     let view = cx.new(|cx| {
         let mut this = AspectRatioWindow::new(before, aspect, true, Rc::default(), cx);
         this._media = media(cx).map(|m| {
-            cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
-                if this.video_reopened(ev, cx) {
+            cx.subscribe(&m, |this, media, ev: &MediaSessionChanged, cx| {
+                if this.video_reopened(&media, ev, cx) {
                     this.closed = true;
                     close_stage_popover(cx);
                 }

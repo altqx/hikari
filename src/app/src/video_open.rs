@@ -42,6 +42,12 @@ struct OpeningVideo {
     opened_for: OpenedFor,
 }
 
+impl Drop for OpeningVideo {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 struct VideoOpening {
     request: u64,
@@ -158,10 +164,9 @@ pub(crate) fn start_video_open(
 pub(crate) fn cancel_video_open(cx: &mut App) -> Option<OpenedFor> {
     let opening = default_window_state::<VideoOpening>(cx);
     opening.request += 1;
-    let stopped = opening.current.take()?;
-    stopped.stop.store(true, Ordering::Relaxed);
+    let stopped_for = opening.current.take()?.opened_for;
     show_indexing(cx);
-    Some(stopped.opened_for)
+    Some(stopped_for)
 }
 
 fn finish(request: u64, cx: &mut App) -> bool {

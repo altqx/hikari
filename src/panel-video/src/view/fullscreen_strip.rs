@@ -277,7 +277,7 @@ impl VideoPanelView {
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap();
-        match strip_line(cx) {
+        match strip_line(self.shell, cx) {
             Some((number, text)) => row
                 .child(
                     div()
@@ -478,9 +478,8 @@ fn strip_button(
     hikari_a11y::ControlA11yExt::a11y_button(button, text)
 }
 
-fn strip_line(cx: &App) -> Option<(usize, String)> {
-    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = ws.active_session(cx)?;
+fn strip_line(shell: WindowId, cx: &App) -> Option<(usize, String)> {
+    let session = shown_session(shell, cx)?.read(cx).session();
     let id = session.selection().active?;
     let document = session.document();
     let line = document.line(id)?;

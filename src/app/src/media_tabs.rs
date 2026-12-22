@@ -6,7 +6,9 @@ use hikari_audio_core::AudioBox;
 use hikari_document::DocumentId;
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
-use hikari_shell::{WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle};
+use hikari_shell::{
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle, window_value, windows_with_value,
+};
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
 use crate::audio_wiring::{
@@ -23,8 +25,8 @@ use crate::video_open::{
 };
 use crate::video_wiring::{LiveVideoHandle, live_video};
 use crate::window_media::{
-    default_window_state, for_window, media_window, state_in, window_session, window_state,
-    window_video_panel, windows_with,
+    default_window_state, for_window, media_window, window_session, window_state,
+    window_video_panel,
 };
 
 #[derive(Default)]
@@ -69,9 +71,11 @@ pub(crate) fn media_document(cx: &App) -> Option<DocumentId> {
 
 /// The window whose loaded media is this document's.
 pub(crate) fn window_showing(document: DocumentId, cx: &App) -> Option<WindowId> {
-    windows_with::<MediaTabs>(cx).into_iter().find(|&window| {
-        state_in::<MediaTabs>(window, cx).is_some_and(|tabs| tabs.shown == Some(document))
-    })
+    windows_with_value::<MediaTabs>(cx)
+        .into_iter()
+        .find(|&window| {
+            window_value::<MediaTabs>(window, cx).is_some_and(|tabs| tabs.shown == Some(document))
+        })
 }
 
 pub(crate) fn shown_media(cx: &App) -> Option<&TabMedia> {

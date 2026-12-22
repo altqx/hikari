@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Global, IntoElement, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
 use hikari_shell::{
@@ -15,7 +15,9 @@ use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, ra
 use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
 use crate::media_tabs::shown_media;
 use crate::video_wiring::live_video;
-use crate::window_media::window_session;
+use crate::window_media::{
+    for_window, media_window, set_window_state, window_session, window_state,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Details {
@@ -240,8 +242,6 @@ fn gather(cx: &App) -> Option<Details> {
 
 struct OpenVideoDetails(DialogWindowHandle);
 
-impl Global for OpenVideoDetails {}
-
 pub(crate) struct VideoDetailsWindow {
     close_focus: FocusHandle,
     details: Details,
@@ -251,15 +251,18 @@ pub(crate) struct VideoDetailsWindow {
 
 impl VideoDetailsWindow {
     fn new(details: Details, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+        let window = media_window(cx);
         let media = window_session(cx).map(|media| {
-            cx.observe(&media, |this, _, cx| match gather(cx) {
-                Some(details) => {
-                    this.details = details;
-                    cx.notify();
-                }
-                None => {
-                    if let Some(handle) = this.handle.borrow().clone() {
-                        handle.reject(cx);
+            cx.observe(&media, move |this, _, cx| {
+                match for_window(window, cx, |cx| gather(cx)).flatten() {
+                    Some(details) => {
+                        this.details = details;
+                        cx.notify();
+                    }
+                    None => {
+                        if let Some(handle) = this.handle.borrow().clone() {
+                            handle.reject(cx);
+                        }
                     }
                 }
             })
@@ -360,9 +363,7 @@ pub(crate) fn open_video_details(window: &mut Window, cx: &mut App) -> bool {
     let Some(details) = gather(cx) else {
         return false;
     };
-    if let Some(open) = cx
-        .try_global::<OpenVideoDetails>()
-        .map(|open| open.0.clone())
+    if let Some(open) = window_state::<OpenVideoDetails>(cx).map(|open| open.0.clone())
         && open.is_open(cx)
     {
         open.raise(cx);
@@ -384,6 +385,6 @@ pub(crate) fn open_video_details(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenVideoDetails(opened));
+    set_window_state(OpenVideoDetails(opened), cx);
     true
 }

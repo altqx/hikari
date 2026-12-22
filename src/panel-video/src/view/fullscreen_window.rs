@@ -543,10 +543,12 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             cx.set_global(I18nHandle(i18n.clone()));
             let workspace = cx.new(|_| WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(hikari_shell::WorkspaceHandle(workspace));
             i18n
         });
-        let (view, vcx) = cx.add_window_view(|_window, cx| VideoPanelView::new(i18n, cx));
+        let (view, vcx) = cx.add_window_view(|_window, cx| {
+            VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx)
+        });
         let shell_window = vcx.update(|win, cx| register_shell_window(win, cx));
 
         let opened_calls: Rc<RefCell<Vec<(i32, WindowId)>>> = Rc::default();

@@ -30,9 +30,10 @@ use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture, panel_in,
-    show_context_menu, shown_keys,
+    PlayingWindow, SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle,
+    WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba, context_menu_for,
+    is_playback_taken, open_button_shortcut_gesture, panel_in, panel_window, shared_session,
+    show_context_menu, shown_keys, shown_session, take_playback, window_or_app_value,
 };
 use hikari_theme::ThemeRole;
 
@@ -262,10 +263,14 @@ fn folded_row_width(zoom_button_width: f32) -> f32 {
     transport_width + tail_width + b + 3.0 * spacing
 }
 
+/// The active window's Audio panel, or the last used one when that was built for no window.
 pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
-    cx.try_global::<ActiveAudioPanel>()
-        .and_then(|slot| slot.0.as_ref())
-        .and_then(WeakEntity::upgrade)
+    audio_panel_in(active_shell_window(cx), cx).or_else(|| {
+        cx.try_global::<ActiveAudioPanel>()
+            .and_then(|slot| slot.0.as_ref())
+            .and_then(WeakEntity::upgrade)
+            .filter(|panel| panel_window(panel, cx).is_none())
+    })
 }
 
 /// The Audio panel of the shell window `window`, shown or not.
@@ -292,6 +297,7 @@ fn clear_active_audio_panel(entity_id: EntityId, cx: &mut App) {
 }
 
 pub struct AudioPanelView {
+    shell: WindowId,
     shared: AudioPanelShared,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
@@ -340,6 +346,7 @@ pub struct AudioPanelView {
     scroll_drag: Option<f32>,
     _i18n_sub: Subscription,
     _release_sub: Subscription,
+    _playing_sub: Subscription,
     _settings_sub: Option<Subscription>,
     _session_sub: Option<Subscription>,
     _keymap_sub: Option<Subscription>,
@@ -382,14 +389,21 @@ impl AudioPanelView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        Self::with_i18n(shared, i18n, cx)
+        Self::in_window(WindowId(0), shared, i18n, cx)
     }
 
-    pub fn with_i18n(
+    /// A panel for the shell window `shell`, whichever window is active.
+    pub fn in_window(
+        shell: WindowId,
         shared: AudioPanelShared,
         i18n: Entity<I18nEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _playing_sub = cx.observe_global::<PlayingWindow>(|this, cx| {
+            if is_playback_taken(this.shell, cx) {
+                this.give_up_playback(cx);
+            }
+        });
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
             cx.notify();
         });
@@ -406,6 +420,7 @@ impl AudioPanelView {
             clear_active_audio_panel(entity_id, cx);
         });
         let mut panel = Self {
+            shell,
             shared,
             i18n,
             focus_handle: cx.focus_handle(),
@@ -454,6 +469,7 @@ impl AudioPanelView {
             scroll_drag: None,
             _i18n_sub,
             _release_sub,
+            _playing_sub,
             _settings_sub: None,
             _session_sub: None,
             _keymap_sub: None,
@@ -463,9 +479,8 @@ impl AudioPanelView {
                 ..LiveSession::default()
             },
         };
-        panel._session_sub = cx
-            .try_global::<SharedSessionHandle>()
-            .map(|h| h.0.clone())
+        panel._session_sub = shared_session(shell, cx)
+            .or_else(|| cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()))
             .map(|shared| {
                 cx.subscribe(&shared, |this, _, diff: &SessionDiff, cx| {
                     if diff.document || diff.selection {
@@ -937,12 +952,25 @@ impl AudioPanelView {
         cx.notify();
     }
 
+    fn player(&self, cx: &App) -> Option<Arc<dyn AudioOutputControl>> {
+        window_or_app_value::<AudioPanelPlayer>(self.shell, cx).map(|player| Arc::clone(&player.0))
+    }
+
+    fn give_up_playback(&mut self, cx: &mut Context<Self>) {
+        if self.is_clock_playing() || self.output_play.is_some() {
+            self.stop_playback(cx);
+        }
+        if self.tap.calibration_play.is_some() {
+            self.stop_calibration(cx);
+        }
+    }
+
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         if let Some(play) = self.output_play.take()
-            && let Some(player) = cx.try_global::<AudioPanelPlayer>()
-            && player.0.current_play() == Some(play)
+            && let Some(player) = self.player(cx)
+            && player.current_play() == Some(play)
         {
-            player.0.stop();
+            player.stop();
         }
         let now = Instant::now();
         if let Ok(mut clock) = self.shared.clock.lock() {
@@ -956,7 +984,7 @@ impl AudioPanelView {
         cx: &App,
     ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
         let reported = Rc::clone(&self.reported_min_body_width);
-        let sink = cx.try_global::<AudioMinBodySink>().cloned();
+        let sink = window_or_app_value::<AudioMinBodySink>(self.shell, cx).cloned();
         move |tail, window, cx| {
             let (Some(sink), Some(zoom)) = (sink.clone(), tail.first()) else {
                 return;
@@ -973,11 +1001,9 @@ impl AudioPanelView {
         }
     }
 
-    fn play_through_output(&mut self, range: PlayRange, cx: &App) {
-        let Some(player) = cx
-            .try_global::<AudioPanelPlayer>()
-            .map(|p| Arc::clone(&p.0))
-        else {
+    fn play_through_output(&mut self, range: PlayRange, cx: &mut Context<Self>) {
+        take_playback(self.shell, cx);
+        let Some(player) = self.player(cx) else {
             return;
         };
         let speed = self.shared.clock.lock().map_or(1.0, |clock| clock.rate());
@@ -997,14 +1023,14 @@ impl AudioPanelView {
         let Some(play) = self.output_play else {
             return;
         };
-        let Some(player) = cx.try_global::<AudioPanelPlayer>() else {
+        let Some(player) = self.player(cx) else {
             return;
         };
         let now = Instant::now();
         let Ok(mut clock) = self.shared.clock.lock() else {
             return;
         };
-        if player.0.current_play() != Some(play) {
+        if player.current_play() != Some(play) {
             self.output_play = None;
             clock.pause(now);
             if let Some(end_ms) = self.output_end_ms.take() {
@@ -1012,7 +1038,7 @@ impl AudioPanelView {
             }
             return;
         }
-        if let Some(ms) = player.0.position_ms() {
+        if let Some(ms) = player.position_ms() {
             clock.sync_audio_master_ms(ms, now);
         }
     }
@@ -1112,11 +1138,7 @@ impl AudioPanelView {
         if let Some(session) = self.shared.session.as_ref() {
             return session.lock().ok().map(|mut session| f(&mut session));
         }
-        let entity = cx
-            .try_global::<WorkspaceHandle>()?
-            .0
-            .read(cx)
-            .active_session_entity()?;
+        let entity = shown_session(self.shell, cx)?;
         Some(entity.update(cx, |entity, cx| entity.update_session(cx, f)))
     }
 
@@ -1128,10 +1150,10 @@ impl AudioPanelView {
             active_idx: -1,
             ..LiveSession::default()
         };
-        let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
-        live.document = workspace.and_then(|workspace| workspace.active_document());
-        let entity = workspace.and_then(|workspace| workspace.active_session_entity());
-        if let Some(entity) = entity {
+        live.document = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|workspace| workspace.0.read(cx).active_in(self.shell));
+        if let Some(entity) = shown_session(self.shell, cx) {
             let session = entity.read(cx).session();
             live.active_id = session.selection().active;
             for (idx, line) in session.document().lines().enumerate() {

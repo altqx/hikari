@@ -1,6 +1,8 @@
 use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
 use hikari_settings::WindowId;
-use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, panel_in};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, active_shell_window, panel_in, panel_window,
+};
 use serde_json::{Value, json};
 
 use crate::snapshot::VideoSnapshotMode;
@@ -32,11 +34,14 @@ pub(crate) fn clear_active_video_panel(entity_id: gpui::EntityId, cx: &mut App) 
     }
 }
 
-/// Returns the active [`VideoPanelView`] if one is mounted and alive.
+/// The active window's Video panel, or the last used one when that was built for no window.
 pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
-    cx.try_global::<ActiveVideoPanelHandle>()
-        .and_then(|h| h.0.as_ref())
-        .and_then(WeakEntity::upgrade)
+    video_panel_in(active_shell_window(cx), cx).or_else(|| {
+        cx.try_global::<ActiveVideoPanelHandle>()
+            .and_then(|h| h.0.as_ref())
+            .and_then(WeakEntity::upgrade)
+            .filter(|panel| panel_window(panel, cx).is_none())
+    })
 }
 
 /// The Video panel of the shell window `window`, shown or not.
