@@ -377,6 +377,9 @@ pub fn antigravity_agent<K: KeyStore + Send + 'static>(
     let home = profile.join("home");
     for folder in [&profile, &profile.join("gemini/app-data"), &home] {
         make_user_only_folder(folder);
+        if let Some(lease) = &lease {
+            lease.keep_private(folder);
+        }
     }
     let arguments = antigravity_arguments(&profile);
     let work = profile.join("work");
@@ -505,7 +508,11 @@ mod tests {
             "ELF",
         );
         let home = dir.0.join("home");
-        let lease = Arc::new(CodexLease::new(Arc::new(Mutex::new(NoKeys)), &home));
+        let lease = Arc::new(CodexLease::new(
+            Arc::new(Mutex::new(NoKeys)),
+            &home,
+            Arc::new(|_| true),
+        ));
         let bridge = Path::new("/app/hikarisub");
         let codex = |program: &Path| {
             codex_agent(

@@ -54,6 +54,7 @@ impl<K: KeyStore + Send + 'static> TokenFileLease<K> {
         secret: impl Into<String>,
         file: impl Into<PathBuf>,
         sign_in_first: impl Into<String>,
+        can_privatize: PrivacyCheck,
     ) -> Self {
         let file = file.into();
         let _ = fs::remove_file(&file);
@@ -63,13 +64,12 @@ impl<K: KeyStore + Send + 'static> TokenFileLease<K> {
             file,
             sign_in_first: sign_in_first.into(),
             users: Mutex::new(0),
-            can_privatize: Arc::new(|_| true),
+            can_privatize,
         }
     }
 
-    pub fn with_privacy_check(mut self, check: PrivacyCheck) -> Self {
-        self.can_privatize = check;
-        self
+    pub(super) fn keep_private(&self, folder: &Path) -> bool {
+        (self.can_privatize)(folder)
     }
 
     pub fn file(&self) -> &Path {
@@ -345,6 +345,7 @@ while read line; do :; done
             "agy",
             profile.join(ANTIGRAVITY_TOKEN_FILE),
             "sign in first",
+            Arc::new(|_| true),
         ));
         let sign_in = |code: &str| {
             let mut spec = antigravity_agent::<Keys>(&program, &profile, "/app/hikarisub", None);

@@ -198,16 +198,13 @@ pub fn session_from_codex_auth(auth_json_path: &Path) -> Option<CodexSession> {
     let root: Value = serde_json::from_slice(&bytes).ok()?;
     let tokens = root.get("tokens")?.as_object()?;
     let access = tokens.get("access_token")?.as_str()?.to_owned();
-    if access.is_empty() {
+    let refresh = tokens.get("refresh_token")?.as_str()?.to_owned();
+    if access.is_empty() || refresh.is_empty() {
         return None;
     }
     let mut session = CodexSession {
         access,
-        refresh: tokens
-            .get("refresh_token")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
+        refresh,
         id_token: tokens
             .get("id_token")
             .and_then(Value::as_str)
@@ -232,6 +229,8 @@ pub fn write_codex_auth(
 ) -> (SecretWrite, String) {
     let payload = serde_json::to_vec(&json!({
         "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": null,
+        "last_refresh": jiff::Timestamp::now().to_string(),
         "tokens": {
             "id_token": session.id_token,
             "access_token": session.access,
@@ -243,6 +242,7 @@ pub fn write_codex_auth(
     write_private_file(auth_json_path, &payload, can_privatize)
 }
 
+/// Answers whether a folder is, or could be made, open to the user alone.
 pub type PrivacyCheck = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 /// Reference-counted lease lending HikariSub's Codex sign-in into a private `CODEX_HOME/auth.json`.
@@ -254,18 +254,13 @@ pub struct CodexLease<K: KeyStore + Send + 'static> {
 }
 
 impl<K: KeyStore + Send + 'static> CodexLease<K> {
-    pub fn new(keys: Arc<Mutex<K>>, home: impl Into<PathBuf>) -> Self {
+    pub fn new(keys: Arc<Mutex<K>>, home: impl Into<PathBuf>, can_privatize: PrivacyCheck) -> Self {
         Self {
             keys,
             home: home.into(),
             users: Mutex::new(0),
-            can_privatize: Arc::new(|_| true),
+            can_privatize,
         }
-    }
-
-    pub fn with_privacy_check(mut self, check: PrivacyCheck) -> Self {
-        self.can_privatize = check;
-        self
     }
 
     pub fn auth_path(&self) -> PathBuf {
@@ -288,7 +283,7 @@ impl<K: KeyStore + Send + 'static> CodexLease<K> {
             .and_then(|s| session_from_json(&s));
         let Some(stored) = stored else {
             let _ = fs::remove_file(&path);
-            return Err("Sign in to ChatGPT first.".to_owned());
+            return Err("Sign in with ChatGPT for Codex in Settings first".to_owned());
         };
 
         let keep_existing = session_from_codex_auth(&path).is_some_and(|existing| {
@@ -314,26 +309,43 @@ impl<K: KeyStore + Send + 'static> CodexLease<K> {
             return;
         }
         let path = self.auth_path();
-        let refreshed = session_from_codex_auth(&path);
-        let _ = fs::remove_file(&path);
-        let mut key_guard = self.keys.lock().expect("keys mutex");
-        let still_signed_in = key_guard
+        let mut keys = self.keys.lock().expect("keys mutex");
+        let kept = keys
             .read(CODEX_SECRET)
             .ok()
             .and_then(|s| session_from_json(&s));
-        if let (Some(kept), Some(mut fresh)) = (still_signed_in, refreshed) {
-            if fresh.email.is_empty() {
-                fresh.email = kept.email;
-            }
-            if fresh.account_id.is_empty() {
-                fresh.account_id = kept.account_id;
-            }
-            if fresh.expires_at == 0 {
-                fresh.expires_at = kept.expires_at;
-            }
-            let _ = key_guard.write(CODEX_SECRET, &session_to_json(&fresh));
+        let refreshed = kept
+            .zip(session_from_codex_auth(&path))
+            .and_then(|(kept, fresh)| refreshed_session(kept, fresh));
+        let is_kept = refreshed
+            .is_none_or(|session| keys.write(CODEX_SECRET, &session_to_json(&session)).is_ok());
+        if is_kept {
+            let _ = fs::remove_file(&path);
         }
     }
+}
+
+/// The session to keep after Codex refreshed `kept`; none when it is the same one or belongs to
+/// another account.
+fn refreshed_session(kept: CodexSession, fresh: CodexSession) -> Option<CodexSession> {
+    if fresh.account_id != kept.account_id {
+        return None;
+    }
+    let is_same = (&fresh.access, &fresh.refresh, &fresh.id_token)
+        == (&kept.access, &kept.refresh, &kept.id_token);
+    (!is_same).then(|| CodexSession {
+        email: if fresh.email.is_empty() {
+            kept.email
+        } else {
+            fresh.email
+        },
+        expires_at: if fresh.expires_at == 0 {
+            kept.expires_at
+        } else {
+            fresh.expires_at
+        },
+        ..fresh
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1112,7 +1124,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let lease = CodexLease::new(Arc::clone(&keys), &dir);
+        let lease = CodexLease::new(Arc::clone(&keys), &dir, Arc::new(|_| true));
         assert!(lease.acquire().is_ok());
         assert!(lease.acquire().is_ok());
         assert_eq!(
@@ -1136,6 +1148,36 @@ mod tests {
         assert!(!lease.auth_path().exists());
         let saved = session_from_json(&keys.lock().unwrap().read(CODEX_SECRET).unwrap()).unwrap();
         assert_eq!(saved.access, "at2");
+
+        lease.acquire().unwrap();
+        let other = CodexSession {
+            access: "at3".to_owned(),
+            refresh: "rt3".to_owned(),
+            account_id: "acc2".to_owned(),
+            ..CodexSession::default()
+        };
+        let signed_in = session_to_json(&other);
+        keys.lock()
+            .unwrap()
+            .write(CODEX_SECRET, &signed_in)
+            .unwrap();
+        lease.release();
+        assert_eq!(keys.lock().unwrap().read(CODEX_SECRET).unwrap(), signed_in);
+        assert!(!lease.auth_path().exists());
+
+        lease.acquire().unwrap();
+        let refreshed = CodexSession {
+            access: "at4".to_owned(),
+            ..other
+        };
+        write_codex_auth(&lease.auth_path(), &refreshed, &|_| true);
+        keys.lock().unwrap().fail_write = Some(KeyError::Denied);
+        lease.release();
+        let left = session_from_codex_auth(&lease.auth_path()).unwrap();
+        assert_eq!(
+            left.access, "at4",
+            "a sign-in the keychain can't take stays"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1143,7 +1185,7 @@ mod tests {
     fn codex_lease_without_session_fails_and_removes_leftover() {
         let dir = temp_dir("lease-nosess");
         let keys = Arc::new(Mutex::new(MemKeys::default()));
-        let lease = CodexLease::new(keys, &dir);
+        let lease = CodexLease::new(keys, &dir, Arc::new(|_| true));
         fs::write(lease.auth_path(), b"stale").unwrap();
         assert!(lease.acquire().is_err());
         assert!(!lease.auth_path().exists());
@@ -1164,7 +1206,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let lease = CodexLease::new(keys, &dir).with_privacy_check(Arc::new(|_| false));
+        let lease = CodexLease::new(keys, &dir, Arc::new(|_| false));
         let err = lease.acquire().unwrap_err();
         assert!(err.contains("private"));
         assert_eq!(

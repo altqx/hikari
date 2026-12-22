@@ -426,6 +426,13 @@ pub struct ComponentSnapshot {
     pub checked_at: Option<SystemTime>,
 }
 
+/// A file a sign-in is lent in, and the check its folder must pass first.
+#[derive(Clone)]
+pub struct PrivateTokenFile {
+    pub path: PathBuf,
+    pub can_privatize: crate::signin::PrivacyCheck,
+}
+
 #[derive(Default)]
 pub struct AiFeaturePorts {
     pub key_store: Option<KeyStoreFactory>,
@@ -438,7 +445,7 @@ pub struct AiFeaturePorts {
     pub agents: Option<AgentsBinder>,
     pub acp_cli: Option<AcpCliFinder>,
     pub acp_spec: Option<AcpSpecBuilder>,
-    pub antigravity_token_file: Option<PathBuf>,
+    pub antigravity_token: Option<PrivateTokenFile>,
     pub sign_in: Option<SignInFactory>,
     pub agent_on_path: Option<AgentOnPathFn>,
     pub find_agent: Option<FindAgentFn>,
@@ -779,12 +786,13 @@ impl AiFeatures {
                     .map(|f| f())
                     .unwrap_or_else(|| Box::new(NullKeyStore)),
             )));
-            let antigravity = self.state.ports.antigravity_token_file.as_ref().map(|p| {
+            let antigravity = self.state.ports.antigravity_token.as_ref().map(|token| {
                 Arc::new(TokenFileLease::new(
                     Arc::clone(&keys),
                     ANTIGRAVITY_SECRET,
-                    p,
+                    &token.path,
                     "Sign in with Google for Antigravity in Settings first",
+                    Arc::clone(&token.can_privatize),
                 ))
             });
             let configs = DynConfigStore(
