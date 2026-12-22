@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, io};
 
 use hikari_vcs::{
-    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, TrustMode, VcsProblem, find_git_executable,
-    starter_gitignore,
+    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, StashedWork, TrustMode, VcsProblem,
+    branch_name_problem, find_git_executable, starter_gitignore,
 };
 
 pub(crate) struct Repo {
@@ -271,4 +271,68 @@ fn a_commit_made_elsewhere_reaches_the_watcher_of_a_linked_worktree() {
     drop(watcher);
     fs::remove_dir_all(&linked).unwrap();
     assert_eq!(told, Ok(()));
+}
+
+#[test]
+fn changes_put_away_for_a_switch_come_back_and_an_older_stash_stays() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("ep01.ass", "base");
+    repo.write("ep02.ass", "base");
+    repo.commit(&["ep01.ass", "ep02.ass"]);
+    git.create_branch(root, "signs", None).unwrap();
+    repo.write("ep02.ass", "older");
+    git.stash_push(root, Some("Karaoke"), false).unwrap();
+
+    let switch = |git: &GitEngine| git.switch_branch(root, "signs");
+    let (done, stashed) = git.with_changes_stashed(root, "Before switching", switch);
+    assert_eq!((done, stashed), (Ok(()), StashedWork::Nothing));
+
+    repo.write("ep01.ass", "mine");
+    let fail = |git: &GitEngine| git.switch_branch(root, "no-such-branch");
+    let (done, stashed) = git.with_changes_stashed(root, "Before switching", fail);
+    assert!(done.is_err());
+    assert_eq!(stashed, StashedWork::PutBack);
+    assert_eq!(repo.read("ep01.ass"), "mine");
+    let stashes = git.stashes(root).unwrap();
+    assert_eq!(stashes.len(), 1);
+    assert!(stashes[0].message.ends_with("Karaoke"));
+}
+
+#[test]
+fn branch_names_are_refused_as_git_refuses_them() {
+    let git = find_git_executable(None, None).unwrap();
+    for name in [
+        "signs",
+        "ep01/signs",
+        "a.b",
+        "a b",
+        "a..b",
+        ".a",
+        "a/.b",
+        "a.lock",
+        "a.lock/b",
+        "a.",
+        "/a",
+        "a/",
+        "a//b",
+        "-a",
+        "a@{b",
+        "a~",
+        "a^",
+        "a:b",
+        "a?",
+        "a*",
+        "a[",
+        "a\\b",
+        "é",
+        "HEAD",
+    ] {
+        let done = Command::new(&git)
+            .args(["check-ref-format", "--branch", name])
+            .output()
+            .unwrap();
+        let refused = branch_name_problem(name, &[]).is_some();
+        assert_eq!(refused, !done.status.success(), "{name}");
+    }
 }

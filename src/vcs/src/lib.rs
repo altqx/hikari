@@ -18,6 +18,7 @@ pub mod runner;
 pub mod session;
 pub mod side_bar;
 pub mod snapshot;
+pub mod stash;
 pub mod types;
 pub mod watch;
 
@@ -57,10 +58,11 @@ pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use session::{JobId, RepoEvent, RepoSession};
 pub use side_bar::{
-    ChangeGroups, ChangedFile, CommitAction, CommitBlocked, CommitButton, FileChange, SideBar,
-    SideBarNotice,
+    BranchNameProblem, ChangeGroups, ChangedFile, CommitAction, CommitBlocked, CommitButton,
+    FileChange, SideBar, SideBarNotice, branch_name_problem,
 };
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
+pub use stash::StashedWork;
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
     RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,

@@ -1,8 +1,6 @@
 use crate::guards::is_video_or_audio;
-use crate::snapshot::{OpenOperation, RepoSnapshot};
-use crate::types::{
-    FileStatus, FileStatusKind, GitVersion, RepoOperation, RepoStatus, StashEntry, TrustMode,
-};
+use crate::snapshot::{LocalBranch, OpenOperation, RepoSnapshot};
+use crate::types::{FileStatus, FileStatusKind, RepoOperation, RepoStatus, StashEntry, TrustMode};
 
 /// What happened to a file, as its row in the Source control side bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -92,8 +90,6 @@ impl ChangeGroups {
 /// The bar above the commit box. At most one shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideBarNotice {
-    GitMissing,
-    GitTooOld(Option<GitVersion>),
     Untrusted,
     Operation {
         open: OpenOperation,
@@ -208,6 +204,33 @@ impl SideBar<'_> {
     pub fn can_write(&self) -> bool {
         self.trust == TrustMode::Trusted
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchNameProblem {
+    Empty,
+    /// Git doesn't take the name.
+    NotAllowed,
+    Taken,
+}
+
+/// Why `name` can't name a new local branch, by the rules of `git check-ref-format --branch`.
+pub fn branch_name_problem(name: &str, branches: &[LocalBranch]) -> Option<BranchNameProblem> {
+    if name.is_empty() {
+        return Some(BranchNameProblem::Empty);
+    }
+    let has_bad_character =
+        name.contains(|c: char| c.is_ascii_control() || " ~^:?*[\\".contains(c));
+    let has_bad_part = name
+        .split('/')
+        .any(|part| part.is_empty() || part.starts_with('.') || part.ends_with(".lock"));
+    let is_special = matches!(name, "@" | "HEAD") || name.starts_with('-') || name.ends_with('.');
+    if has_bad_character || has_bad_part || is_special || name.contains("..") || name.contains("@{")
+    {
+        return Some(BranchNameProblem::NotAllowed);
+    }
+    let is_taken = branches.iter().any(|branch| branch.name == name);
+    is_taken.then_some(BranchNameProblem::Taken)
 }
 
 #[cfg(test)]

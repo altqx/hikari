@@ -162,6 +162,14 @@ impl GitEngine {
         }
     }
 
+    /// This engine for a step that has to run even after its job was cancelled.
+    pub(crate) fn not_cancelled(&self) -> Self {
+        Self {
+            cancel: None,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn run_untrusted(
         &self,
         cwd: &Path,
@@ -324,8 +332,8 @@ impl GitEngine {
         result
     }
 
-    /// Checks that the resolved `git` executable starts and meets [`MIN_GIT_VERSION`] (`2.34.0`).
-    pub fn check_version(&self) -> Result<GitVersion, VcsFailure> {
+    /// Reads the resolved `git` executable's version, however old it is.
+    pub fn installed_version(&self) -> Result<GitVersion, VcsFailure> {
         let program = self.resolve_program()?;
         let cwd = std::env::temp_dir();
         let args = vec!["--version".to_owned()];
@@ -346,12 +354,17 @@ impl GitEngine {
         });
         check_output(&out, &cwd)?;
         let text = String::from_utf8_lossy(&out.stdout);
-        let version = parse_git_version(&text).ok_or_else(|| {
+        parse_git_version(&text).ok_or_else(|| {
             VcsFailure::new(
                 VcsProblem::Failed,
                 format!("Could not parse git version from: {}", text.trim()),
             )
-        })?;
+        })
+    }
+
+    /// Checks that the resolved `git` executable starts and meets [`MIN_GIT_VERSION`] (`2.34.0`).
+    pub fn check_version(&self) -> Result<GitVersion, VcsFailure> {
+        let version = self.installed_version()?;
         if version < MIN_GIT_VERSION {
             return Err(VcsFailure::new(
                 VcsProblem::GitTooOld,
