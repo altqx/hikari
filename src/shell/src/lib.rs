@@ -51,6 +51,7 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
+pub mod qt_controls;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
