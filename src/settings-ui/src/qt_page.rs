@@ -21,7 +21,6 @@ use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
-use crate::project_pages::PROJECT_PAGE_IDS;
 use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
@@ -77,6 +76,10 @@ pub(crate) struct RowInput {
 }
 
 impl RowInput {
+    pub(crate) fn typed(&self, cx: &App) -> SharedString {
+        self.field.read(cx).value()
+    }
+
     pub(crate) fn new(field: &Entity<InputState>, shown: &str) -> Self {
         Self {
             field: field.clone(),
@@ -902,19 +905,18 @@ impl SettingsPanelView {
     }
 
     pub(crate) fn scroll_to_active_section(&self, cx: &App) {
-        if self.page_state.read(cx).tab == SettingsTab::Project
-            && let Some(index) = PROJECT_PAGE_IDS
-                .iter()
-                .map(|p| (*p).to_owned())
-                .chain(
-                    crate::project_pages::extra_project_pages(cx)
-                        .into_iter()
-                        .map(|id| id.as_str().to_owned()),
-                )
-                .position(|p| p == self.active_page)
-        {
-            self.content_scroll.scroll_to_top_of_item(index);
-            return;
+        if self.page_state.read(cx).tab == SettingsTab::Project {
+            let column = self.project_column_ids(cx);
+            let position = |id: &str| column.iter().position(|shown| shown == id);
+            if let Some(index) = self
+                .active_section
+                .as_deref()
+                .and_then(position)
+                .or_else(|| position(&self.active_page))
+            {
+                self.content_scroll.scroll_to_top_of_item(index);
+                return;
+            }
         }
         let Some(section) = self.active_section.as_deref() else {
             self.content_scroll
