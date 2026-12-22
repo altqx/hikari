@@ -626,6 +626,11 @@ pub fn is_lua_node(node: &GraphNode) -> bool {
         .is_some_and(|s| !s.trim().is_empty())
 }
 
+/// Whether a node of `graph`, at any depth, runs user Lua code. A graph that can't be read counts.
+pub fn holds_lua(graph: &NodeGraph) -> bool {
+    flatten_graph(graph).map_or(true, |flat| flat.nodes.iter().any(is_lua_node))
+}
+
 /// Parses a `tags.move` `path` field (`"x1, y1, x2, y2, ..."`), requiring at least two finite `(x, y)` points.
 pub fn parse_move_path(text: &str) -> Result<Vec<(f64, f64)>, String> {
     let trimmed = text.trim();

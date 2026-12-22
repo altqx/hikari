@@ -835,6 +835,7 @@ impl FontCollectorView {
                 directories: true,
                 multiple: false,
                 prompt: None,
+                ..Default::default()
             });
             cx.spawn_in(window, async move |this, cx| {
                 let Ok(Ok(Some(paths))) = receiver.await else {

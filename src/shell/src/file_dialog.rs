@@ -7,7 +7,12 @@ use gpui::{App, BorrowAppContext, Global, PathPromptOptions, SharedString};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
 
+use crate::I18nHandle;
 use crate::launch::parse_file_url;
+use crate::overlays::{
+    DialogButton, DialogButtonRole, DialogSpec, any_dialog_host, dialog_host_of,
+};
+use crate::popup_window::hold_popups_open;
 
 pub const VIDEO_EXTENSIONS: [&str; 18] = [
     "mkv", "mp4", "avi", "mov", "webm", "ts", "m2ts", "wmv", "y4m", "m4v", "flv", "ogm", "asf",
@@ -541,6 +546,50 @@ pub trait FileDialogBackend: Send + Sync + 'static {
     );
 }
 
+/// Called with the file to write, or `None` when the user keeps the existing one.
+pub type SaveTargetCallback = Box<dyn FnOnce(Option<PathBuf>, &mut App) + 'static>;
+
+/// Asks before a save replaces `target` when the chooser returned another name, `chosen`: it only asked
+/// about the name it saw. Every caller that completes a chosen name uses this; Cancel is the default.
+pub fn confirm_completed_name(
+    chosen: &Path,
+    target: PathBuf,
+    done: SaveTargetCallback,
+    cx: &mut App,
+) {
+    if target == chosen || !target.exists() {
+        done(Some(target), cx);
+        return;
+    }
+    let host = cx
+        .active_window()
+        .and_then(|window| dialog_host_of(window.window_id(), cx))
+        .or_else(|| any_dialog_host(cx));
+    let Some(host) = host else {
+        done(None, cx);
+        return;
+    };
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned());
+    let mut args = FluentArgs::new();
+    args.set("arg1", name.unwrap_or_default());
+    let text = "attachments-already-exists-replace-it";
+    let text = match cx.try_global::<I18nHandle>() {
+        Some(i18n) => i18n.0.read(cx).format(text, &args),
+        None => I18n::bundled().format(text, &args),
+    };
+    let replace = DialogButton {
+        id: "replace".into(),
+        label_ftl: "attachments-replace".into(),
+        role: DialogButtonRole::Secondary,
+    };
+    let question = DialogSpec::new("replaceFileQuestion", "documents-save-b54d7141")
+        .message(text)
+        .buttons(vec![replace, DialogButton::cancel()])
+        .default_button("cancel")
+        .on_close(move |button, cx| done((button == Some("replace")).then_some(target), cx));
+    host.update(cx, |host, cx| host.open(question, cx));
+}
+
 /// Default backend using GPUI's `prompt_for_paths` and `prompt_for_new_path`.
 #[derive(Debug, Default)]
 pub struct GpuiFileDialogBackend;
@@ -560,9 +609,11 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             directories: false,
             multiple: request.multiple,
             prompt: Some(prompt),
+            ..Default::default()
         });
         let filters = request.filters;
         let role = request.role;
+        let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
             let outcome = match receiver.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => {
@@ -588,6 +639,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 }
                 on_done(outcome, cx);
             });
+            drop(popups_open);
         })
         .detach();
     }
@@ -605,8 +657,10 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             directories: true,
             multiple: request.multiple,
             prompt: Some(prompt),
+            ..Default::default()
         });
         let role = request.role;
+        let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
             let outcome = match receiver.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => FileDialogOutcome::Selected(paths),
@@ -625,6 +679,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 }
                 on_done(outcome, cx);
             });
+            drop(popups_open);
         })
         .detach();
     }
@@ -641,27 +696,44 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         let filters = request.filters;
         let default_ext = request.default_extension;
         let role = request.role;
+        let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
-            let outcome = match receiver.await {
-                Ok(Ok(Some(path))) => {
-                    let final_path =
-                        ensure_default_extension(path, &filters, default_ext.as_deref());
-                    FileDialogOutcome::Selected(vec![final_path])
-                }
-                Ok(Ok(None)) => FileDialogOutcome::Cancelled,
-                Ok(Err(err)) => FileDialogOutcome::Error(err.to_string()),
-                Err(_) => FileDialogOutcome::Cancelled,
-            };
+            let chosen = receiver.await;
             cx.update(|cx| {
-                if let FileDialogOutcome::Selected(ref paths) = outcome
-                    && let Some(first) = paths.first()
-                    && cx.has_global::<LastDirMemory>()
-                {
-                    cx.update_global::<LastDirMemory, _>(|mem, _| {
-                        mem.remember_chosen(role, first, false);
-                    });
+                let done: FileDialogCallback = Box::new(move |outcome, cx| {
+                    if let FileDialogOutcome::Selected(ref paths) = outcome
+                        && let Some(first) = paths.first()
+                        && cx.has_global::<LastDirMemory>()
+                    {
+                        cx.update_global::<LastDirMemory, _>(|mem, _| {
+                            mem.remember_chosen(role, first, false);
+                        });
+                    }
+                    on_done(outcome, cx);
+                    drop(popups_open);
+                });
+                match chosen {
+                    Ok(Ok(Some(path))) => {
+                        let target = ensure_default_extension(
+                            path.clone(),
+                            &filters,
+                            default_ext.as_deref(),
+                        );
+                        confirm_completed_name(
+                            &path,
+                            target,
+                            Box::new(move |target, cx| {
+                                let outcome = target.map_or(FileDialogOutcome::Cancelled, |t| {
+                                    FileDialogOutcome::Selected(vec![t])
+                                });
+                                done(outcome, cx);
+                            }),
+                            cx,
+                        );
+                    }
+                    Ok(Err(err)) => done(FileDialogOutcome::Error(err.to_string()), cx),
+                    Ok(Ok(None)) | Err(_) => done(FileDialogOutcome::Cancelled, cx),
                 }
-                on_done(outcome, cx);
             });
         })
         .detach();
@@ -688,5 +760,30 @@ impl FileDialogService {
 
     pub fn backend(&self) -> &Arc<dyn FileDialogBackend> {
         &self.backend
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn a_completed_name_never_replaces_a_file_unasked(cx: &mut gpui::TestAppContext) {
+        let taken = std::env::temp_dir().join(format!("hikari-save-{}.ass", std::process::id()));
+        std::fs::write(&taken, "kept").expect("file");
+        let typed = taken.with_extension("");
+        let saves = |chosen: &Path, cx: &mut gpui::TestAppContext| {
+            let saves = Rc::new(Cell::new(false));
+            let seen = Rc::clone(&saves);
+            let done: SaveTargetCallback = Box::new(move |target, _| seen.set(target.is_some()));
+            cx.update(|cx| confirm_completed_name(chosen, taken.clone(), done, cx));
+            saves.get()
+        };
+        assert!(!saves(&typed, cx));
+        assert!(saves(&taken, cx));
+        std::fs::remove_file(&taken).expect("remove");
+        assert!(saves(&typed, cx));
     }
 }
