@@ -565,7 +565,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Mutex;
 
-    use crate::files::{PluginFileAccess, PluginFileAccessHandle};
+    use crate::files::{PluginFileAccess, PluginFileAccessHandle, forget_plugin_folder};
     use crate::runtime::PluginRuntimeState;
     use crate::wiring::plugins_changed;
 
@@ -901,9 +901,26 @@ mod tests {
             None
         }
 
-        fn ended(&self, _: &str, _: &mut App) {
+        fn revoke(&self, _: &str, _: &mut App) {
             self.0.borrow_mut().clear();
         }
+
+        fn ended(&self, plugin: &str, cx: &mut App) {
+            self.revoke(plugin, cx);
+        }
+    }
+
+    fn ask_for_fonts(hosts: &FakeHosts, cx: &mut gpui::VisualTestContext) {
+        cx.update(|_, cx| {
+            run("p", &Ended::default(), cx);
+            hosts.call("p", &ask("files.folder", json!({ "folder": "fonts" })), cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn asking(host: &Entity<crate::PluginQuickInput>, cx: &mut gpui::VisualTestContext) -> bool {
+        let question = host.read_with(cx, |host, _| host.question.clone());
+        question.read_with(cx, |question, _| question.spec().is_some())
     }
 
     #[gpui::test]
@@ -951,10 +968,9 @@ mod tests {
                 hosts.call("p", &ask(operation, params), cx);
             });
             cx.run_until_parked();
-            let question = host.read_with(cx, |host, _| host.question.clone());
-            let asked = question.read_with(cx, |question, _| question.spec().is_some());
-            assert_eq!(asked, choice.is_some(), "{operation}");
+            assert_eq!(asking(&host, cx), choice.is_some(), "{operation}");
             if let Some(choice) = choice {
+                let question = host.read_with(cx, |host, _| host.question.clone());
                 question.update(cx, |question, cx| question.choose(choice, cx));
                 cx.run_until_parked();
             }
@@ -992,18 +1008,20 @@ mod tests {
         assert_eq!(guarded["data"]["reason"], "user_only");
         assert!(!chosen.join("kept").exists());
 
+        cx.update(|_, cx| forget_plugin_folder("p", "fonts", cx))
+            .unwrap();
+        assert!(granted.borrow().is_empty());
+        ask_for_fonts(&hosts, cx);
+        assert!(asking(&host, cx));
         cx.update(|_, cx| force_stop_plugin("p", cx));
         cx.run_until_parked();
-        assert!(granted.borrow().is_empty());
+        assert!(!asking(&host, cx));
         cx.update(|_, cx| {
             start_plugin("p", cx);
             hosts.finish("p", cx);
-            run("p", &Ended::default(), cx);
-            hosts.call("p", &ask("files.folder", json!({ "folder": "fonts" })), cx);
         });
-        cx.run_until_parked();
-        let again = host.read_with(cx, |host, _| host.question.clone());
-        assert!(again.read_with(cx, |question, _| question.spec().is_some()));
+        ask_for_fonts(&hosts, cx);
+        assert!(asking(&host, cx));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

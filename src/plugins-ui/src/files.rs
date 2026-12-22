@@ -43,6 +43,8 @@ pub trait PluginFileAccess: 'static {
     ) -> Result<(), PluginRpcError>;
     /// The trusted Project's folder in the window the user works in.
     fn project_folder(&self, cx: &App) -> Option<PathBuf>;
+    /// Ends every handle the plugin holds.
+    fn revoke(&self, plugin: &str, cx: &mut App);
     /// The plugin stopped, so its handles end and an undo step it left open closes.
     fn ended(&self, plugin: &str, cx: &mut App);
 }
@@ -721,6 +723,27 @@ fn settle(id: u64, chosen: Option<Chosen>, cx: &mut App) {
     files.shown.take_if(|shown| *shown == id);
     (ask.done)(chosen, cx);
     show_next(cx);
+}
+
+/// Takes a remembered folder back from a plugin, also while it runs. All its file handles end, as in
+/// qt-final, and it asks again the next time it needs the folder.
+pub fn forget_plugin_folder(plugin: &str, folder: &str, cx: &mut App) -> Result<(), String> {
+    let files = cx.default_global::<PluginFiles>();
+    files.this_run.remove(plugin);
+    let rt = cx.try_global::<PluginRuntimeGlobal>().cloned();
+    let forgotten = rt.map_or(Ok(()), |rt| {
+        rt.with_state_mut(|st, _| st.forget_folder(plugin, folder));
+        let manager = manager_for(&rt);
+        let installer = manager.installer();
+        installer.map_or(Ok(()), |installer| {
+            installer.set_grant(plugin, folder, None)
+        })
+    });
+    if let Ok(access) = access(cx) {
+        access.revoke(plugin, cx);
+    }
+    tell_plugins_changed(cx);
+    forgotten
 }
 
 /// Ends a stopped plugin's questions, handles, and the folders it had for this run.

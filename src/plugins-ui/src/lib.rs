@@ -34,7 +34,7 @@ pub use controller::{
     SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
-pub use files::{PluginFileAccess, PluginFileAccessHandle};
+pub use files::{PluginFileAccess, PluginFileAccessHandle, forget_plugin_folder};
 pub use installing::{PluginContentChecks, PluginFilesGuard, install_reviewed, plugin_installer};
 pub use manifest_text::{package_read_text, refusal_text};
 pub use panel::{
