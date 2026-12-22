@@ -716,6 +716,11 @@ visual-tools-delete-point = 점 삭제
 
 visual-tools-a-double-m-was-blocked = VSFilter 버그 때문에 연속된 “m”을 막았습니다
 
+visual-tools-list-of-ass-drawings-with =
+    편집할 수 있는 ASS 도형 목록입니다.
+    목록에서 도형을 고른 뒤 도형이 시작될 위치에
+    커서를 두고 마우스 왼쪽 버튼을 누른 채 드래그하십시오.
+
 visual-tools-list-of-tags-the-visual = 시각 도구로 편집할 수 있는 태그 목록
 
 visual-tools-tag-change-options-set-inserts =
@@ -865,6 +870,10 @@ visual-tools-line-is-not-visible-on =
     줄이 영상에 표시되지 않거나
     길이가 0입니다
 
+visual-tools-lock-outer-quad-off-the =
+    바깥 사각형 고정
+    끔: 안쪽 사각형의 크기가 평면 안에서 바뀝니다. 켬: 바깥 사각형의 크기가 바뀌고, 안쪽 사각형이 원근을 정합니다
+
 visual-tools-middle-left = 왼쪽 중앙
 
 visual-tools-middle-right = 오른쪽 중앙
@@ -939,6 +948,10 @@ visual-tools-set-scale-by-rectangle-after =
 visual-tools-shear = 기울이기
 
 visual-tools-show-grid = 격자 표시
+
+visual-tools-show-surrounding-plane-a-rectangle =
+    주변 평면 표시
+    텍스트 평면의 사각형입니다. 화면 속 사각형에 맞춘 뒤 그 안에 텍스트를 배치하십시오
 
 visual-tools-top-centre = 중앙 위
 

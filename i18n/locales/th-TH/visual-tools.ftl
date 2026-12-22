@@ -716,6 +716,11 @@ visual-tools-delete-point = ลบจุด
 
 visual-tools-a-double-m-was-blocked = ป้องกันการใช้ “m” ซ้ำสองครั้งเนื่องจากข้อบกพร่องของ VSFilter
 
+visual-tools-list-of-ass-drawings-with =
+    รายการภาพวาด ASS พร้อมตัวเลือกแก้ไข
+    หลังจากเลือกภาพวาดจากรายการแล้ว ให้วางเคอร์เซอร์
+    ที่จุดที่ภาพวาดควรเริ่มต้น แล้วกดเมาส์ซ้ายค้างไว้และลาก
+
 visual-tools-list-of-tags-the-visual = รายการแท็กที่เครื่องมือภาพแก้ไขได้
 
 visual-tools-tag-change-options-set-inserts =
@@ -865,6 +870,10 @@ visual-tools-line-is-not-visible-on =
     บรรทัดไม่ปรากฏในวิดีโอ
     หรือมีระยะเวลาเป็นศูนย์
 
+visual-tools-lock-outer-quad-off-the =
+    ล็อกสี่เหลี่ยมด้านนอก
+    ปิด: สี่เหลี่ยมด้านในจะปรับขนาดภายในระนาบ เปิด: สี่เหลี่ยมด้านนอกจะปรับขนาดแทน และสี่เหลี่ยมด้านในจะกำหนดเพอร์สเปกทีฟ
+
 visual-tools-middle-left = กึ่งกลางซ้าย
 
 visual-tools-middle-right = กึ่งกลางขวา
@@ -939,6 +948,10 @@ visual-tools-set-scale-by-rectangle-after =
 visual-tools-shear = ความเอียง
 
 visual-tools-show-grid = แสดงเส้นตาราง
+
+visual-tools-show-surrounding-plane-a-rectangle =
+    แสดงระนาบโดยรอบ
+    สี่เหลี่ยมของระนาบข้อความ: จัดให้ตรงกับสี่เหลี่ยมในฉาก แล้ววางข้อความไว้ข้างใน
 
 visual-tools-top-centre = บนกึ่งกลาง
 
