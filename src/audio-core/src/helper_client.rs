@@ -446,7 +446,14 @@ impl HelperAudioClient {
         if let Some(old_reader) = s.reader.take() {
             let _ = old_reader.join();
         }
-        let mut child = Process::new(&s.binary)
+        let mut program = Process::new(&s.binary);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            program.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = program
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
