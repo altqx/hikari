@@ -1733,9 +1733,8 @@ impl NodeEffectsController {
         for fields in &preview.styles {
             out.append_style(fields.clone());
         }
-        for l in &preview.lines {
-            out.append_line(&SharedLine::new(l.clone()));
-        }
+        let lines: Vec<_> = preview.lines.iter().cloned().map(SharedLine::new).collect();
+        out.append_lines(&lines);
         Some(out)
     }
 
