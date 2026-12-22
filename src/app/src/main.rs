@@ -15,6 +15,7 @@ mod banners;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
+mod crash_monitor_log;
 mod document_commands;
 mod file_bars;
 mod layout_modes;
@@ -46,6 +47,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
+use futures::channel::oneshot;
 use gpui::{
     App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
@@ -70,7 +72,7 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
     app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
@@ -1259,19 +1261,20 @@ fn app_version() -> String {
     )
 }
 
-fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
+fn setup_crash_capture(
+    user_folder: &Path,
+    monitor_failed: oneshot::Sender<CrashError>,
+) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
     install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
-    let exe = env::current_exe().ok()?;
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
-    match CrashGuard::spawn_monitor_and_attach(&exe, &socket, &crash_dir) {
-        Ok(guard) => Some(guard),
-        Err(err) => {
+    CrashGuard::start(&socket, &crash_dir, move |settled| {
+        if let Err(err) = settled {
             eprintln!("crash monitor disabled: {err}");
-            None
+            let _ = monitor_failed.send(err);
         }
-    }
+    })
 }
 
 fn main() -> ExitCode {
@@ -1368,8 +1371,9 @@ fn main() -> ExitCode {
         }
     }
 
+    let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
-        setup_crash_capture(&user_folder)
+        setup_crash_capture(&user_folder, monitor_failed)
     } else {
         None
     };
@@ -1394,6 +1398,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
