@@ -333,7 +333,7 @@ fn refreshed_session(kept: CodexSession, fresh: CodexSession) -> Option<CodexSes
     }
     let is_same = (&fresh.access, &fresh.refresh, &fresh.id_token)
         == (&kept.access, &kept.refresh, &kept.id_token);
-    (!is_same).then(|| CodexSession {
+    (!is_same).then_some(CodexSession {
         email: if fresh.email.is_empty() {
             kept.email
         } else {
