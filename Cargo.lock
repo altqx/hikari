@@ -4139,6 +4139,7 @@ dependencies = [
 name = "hikari-fonts-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "hikari-ass",

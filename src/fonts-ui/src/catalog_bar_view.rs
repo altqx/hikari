@@ -216,7 +216,7 @@ impl FontCatalogBarView {
             _ => self.stale_text.clear(),
         }
         self.change_catalog(false, cx);
-        self.catalogs.update(cx, |c, _| c.save_if_dirty());
+        self.catalogs.update(cx, |c, cx| c.save_if_dirty(cx));
     }
 
     fn collected_into(&mut self, catalog: &str, cx: &mut Context<Self>) {
