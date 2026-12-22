@@ -503,6 +503,12 @@ fn keep_arrangement(session: &mut SessionJson, restored: &[Value]) {
         .extend(restored.iter().take(used).skip(open).cloned());
 }
 
+/// Whether the window `tab` was saved in isn't open, so that the tab shows in another one for now.
+fn waits_for_its_window(tab: &TabJson, open_windows: usize) -> bool {
+    tab.window
+        .is_some_and(|window| window >= open_windows.max(1) as u64)
+}
+
 fn forget_arrangement(tab: &mut TabJson) {
     tab.window = None;
     tab.current = false;
@@ -581,19 +587,40 @@ fn current_session(cx: &mut App) -> SessionJson {
         return session;
     };
     let active = ws.last_document_in(ws.active_window());
-    session.tabs = ws
-        .open_documents()
-        .iter()
-        .map(|&id| {
-            let missing = unresolved
-                .iter()
-                .find(|u| u.document == id && u.kind == "subtitles");
-            let path = ws
-                .destination(id)
-                .map(Path::to_path_buf)
-                .or_else(|| missing.map(|u| PathBuf::from(&u.path)))
-                .unwrap_or_default();
-            let mut tab = carried.get(&path).cloned().unwrap_or_default();
+    let shells = windows::shells(cx);
+    let missing_subtitles = |id: DocumentId| {
+        unresolved
+            .iter()
+            .find(|u| u.document == id && u.kind == "subtitles")
+    };
+    let path_of = |id: DocumentId| {
+        ws.destination(id)
+            .map(Path::to_path_buf)
+            .or_else(|| missing_subtitles(id).map(|u| PathBuf::from(&u.path)))
+            .unwrap_or_default()
+    };
+    let record = |id: DocumentId| carried.get(&path_of(id)).cloned().unwrap_or_default();
+    let documents: Vec<DocumentId> = if shells.len() > 1 {
+        let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
+        in_windows.collect()
+    } else {
+        ws.open_documents().to_vec()
+    };
+    session.tabs = documents
+        .into_iter()
+        .map(|id| {
+            let missing = missing_subtitles(id);
+            let path = path_of(id);
+            let mut tab = record(id);
+            let shell = ws.window_of(id);
+            let shown = shell.and_then(|shell| ws.last_document_in(shell));
+            if !waits_for_its_window(&tab, shells.len()) {
+                let k = shells.iter().position(|&open| Some(open) == shell);
+                tab.window = k.filter(|&k| k > 0).map(|k| k as u64);
+                if shown.is_some_and(|shown| !waits_for_its_window(&record(shown), shells.len())) {
+                    tab.current = shown == Some(id);
+                }
+            }
             save_media(id, &mut tab, &unresolved, cx);
             tab.active = Some(id) == active;
             tab.active_line = match missing {
@@ -687,25 +714,40 @@ pub(super) fn apply_pending(cx: &mut App) {
         return;
     };
     let open = ws.read(cx).tabs().to_vec();
+    let shells = windows::shells(cx);
     ws.update(cx, |ws, cx| {
         for tab in open {
             ws.close_tab(tab, cx);
+        }
+        if let Some(&first) = shells.first() {
+            ws.activate_window(first, cx);
+        }
+    });
+    let kept_windows = session.windows.len().max(1);
+    let surplus: Vec<_> = shells.iter().copied().skip(kept_windows).collect();
+    cx.defer(move |cx| {
+        for shell in surplus {
+            windows::remove(shell, cx);
         }
     });
     let state = cx.global_mut::<SessionState>();
     state.unresolved.clear();
     state.carried.values_mut().for_each(forget_arrangement);
-    let open_windows = windows::places(cx).len().max(1);
+    let open_windows = shells.len().max(1);
     let opening: Vec<_> = session
         .windows
         .iter()
         .skip(open_windows)
         .map(|record| windows::open_placed(place_of(record), cx))
         .collect();
-    let first_place = session.windows.first().map(place_of);
+    let window_places: Vec<_> = session.windows.iter().map(place_of).collect();
     cx.global_mut::<SessionState>().windows = session.windows;
     let (mut active, mut last) = (None, None);
-    for tab in session.tabs {
+    let mut restored = Vec::new();
+    for mut tab in session.tabs {
+        if tab.window.is_some_and(|k| k >= window_places.len() as u64) {
+            forget_arrangement(&mut tab);
+        }
         let path = PathBuf::from(&tab.subtitles);
         let opened = (!tab.subtitles.is_empty() && path.is_file())
             .then(|| open_staged(&path, None, cx))
@@ -724,6 +766,11 @@ pub(super) fn apply_pending(cx: &mut App) {
             }
         };
         restore_media(id, &tab, cx);
+        restored.push(RestoredTab {
+            document: id,
+            window: tab.window.unwrap_or(0) as usize,
+            current: tab.current,
+        });
         if tab.active {
             active = Some(id);
         }
@@ -732,19 +779,16 @@ pub(super) fn apply_pending(cx: &mut App) {
             cx.global_mut::<SessionState>().carried.insert(path, tab);
         }
     }
-    match active.or(last) {
-        Some(id) => {
-            ws.update(cx, |ws, cx| ws.set_active(id, cx));
-        }
-        None => {
-            ws.update(cx, |ws, cx| ws.create_new(cx));
-        }
+    let active = active.or(last);
+    if active.is_none() {
+        ws.update(cx, |ws, cx| ws.create_new(cx));
     }
-    if let Some(place) = first_place {
-        windows::place_window(0, place, cx);
+    for (k, place) in window_places.into_iter().enumerate().take(open_windows) {
+        windows::place_window(k, place, cx);
     }
     crate::banners::changed(cx);
     if opening.is_empty() {
+        put_in_windows(&restored, active, cx);
         save_last_session(false, cx);
         return;
     }
@@ -752,9 +796,50 @@ pub(super) fn apply_pending(cx: &mut App) {
         for window in opening {
             window.await.ok();
         }
-        cx.update(|cx| save_last_session(false, cx));
+        cx.update(|cx| {
+            put_in_windows(&restored, active, cx);
+            save_last_session(false, cx);
+        });
     })
     .detach();
+}
+
+struct RestoredTab {
+    document: DocumentId,
+    window: usize,
+    current: bool,
+}
+
+/// Moves each tab into the window it was saved in, if that is open, and shows each window's current
+/// tab, or its last. `active` ends up in front.
+fn put_in_windows(tabs: &[RestoredTab], active: Option<DocumentId>, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let shells = windows::shells(cx);
+    ws.update(cx, |ws, cx| {
+        for tab in tabs.iter().filter(|tab| tab.window > 0) {
+            if let Some(&shell) = shells.get(tab.window) {
+                ws.move_document(tab.document, shell, cx);
+            }
+        }
+        for &shell in &shells {
+            let own = |tab: &&RestoredTab| ws.window_of(tab.document) == Some(shell);
+            if let Some(shown) = tabs.iter().filter(own).max_by_key(|tab| tab.current) {
+                ws.set_active_in(shell, shown.document, cx);
+            }
+        }
+        if let Some(active) = active {
+            ws.set_active(active, cx);
+        }
+    });
+    if shells.len() > 1
+        && let Some(front) = windows::handle_of(ws.read(cx).active_window(), cx)
+    {
+        cx.defer(move |cx| {
+            let _ = front.update(cx, |_, window, _| window.activate_window());
+        });
+    }
 }
 
 fn media_exists(kind: &str, path: &str) -> bool {
@@ -1724,6 +1809,78 @@ mod tests {
             ]
         );
         assert_eq!(Value::from(saved.windows), windows);
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn each_tab_comes_back_in_its_own_window(cx: &mut TestAppContext) {
+        let folder = user_folder("tabs-in-windows");
+        let paths = ["a.ass", "b.ass", "c.ass", "d.ass"].map(|name| folder.join(name));
+        for path in &paths {
+            std::fs::write(path, "[Script Info]\nTitle: Tab\n").expect("subtitles");
+        }
+        let stored = json!({ "version": 1, "windows": [{ "x": 1 }, { "x": 2 }], "tabs": [
+            { "subtitles": &paths[0], "current": true },
+            { "subtitles": &paths[1] },
+            { "subtitles": &paths[2], "window": 1, "active": true, "current": true },
+            { "subtitles": &paths[3], "window": 1 },
+        ]});
+        let file = folder.join(LAST_SESSION);
+        std::fs::write(&file, stored.to_string()).expect("session");
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            workspace
+        });
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
+            install(Some(&folder), "test", false, cx);
+            load_last_session(cx).expect("load");
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let ws = workspace.read(cx);
+            let [first, second] = windows::shells(cx)[..] else {
+                panic!("two windows")
+            };
+            let names = |shell| -> Vec<_> {
+                ws.documents_in(shell)
+                    .filter_map(|id| ws.destination(id).map(Path::to_path_buf))
+                    .collect()
+            };
+            assert_eq!(names(first), paths[..2]);
+            assert_eq!(names(second), paths[2..]);
+            let shown = |shell| ws.active_in(shell).and_then(|id| ws.destination(id));
+            assert_eq!(shown(first), Some(paths[0].as_path()));
+            assert_eq!(shown(second), Some(paths[2].as_path()));
+            assert_eq!(ws.active_window(), second);
+
+            let [_, b] = ws.documents_in(first).collect::<Vec<_>>()[..] else {
+                panic!("two tabs")
+            };
+            workspace.update(cx, |ws, cx| ws.move_document(b, second, cx));
+            save_last_session(false, cx);
+            let saved = read_session_at(&file, cx).expect("saved session");
+            let tabs: Vec<_> = saved
+                .tabs
+                .iter()
+                .map(|t| (Path::new(&t.subtitles), t.window, t.active, t.current))
+                .collect();
+            let [a, b, c, d] = paths.each_ref().map(PathBuf::as_path);
+            assert_eq!(
+                tabs,
+                [
+                    (a, None, false, true),
+                    (c, Some(1), false, false),
+                    (d, Some(1), false, false),
+                    (b, Some(1), true, true),
+                ]
+            );
+        });
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

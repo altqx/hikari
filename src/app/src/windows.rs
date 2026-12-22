@@ -609,6 +609,16 @@ pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
         .unwrap_or_default()
 }
 
+/// The open shell windows, in the order of [`places`].
+pub(crate) fn shells(cx: &App) -> Vec<hikari_settings::WindowId> {
+    cx.try_global::<ShellWindows>()
+        .map(|windows| {
+            let open = windows.open.iter();
+            open.filter_map(|w| shell_window_of(w.id, cx)).collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Qt's `placeShellWindow` for shell window `k` (0 = the first), if it is open.
 pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
     let handle = cx

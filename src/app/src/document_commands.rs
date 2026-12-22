@@ -12,6 +12,7 @@ use hikari_document::{
     SubtitleFormat, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
     Need, WorkspaceEntity, WorkspaceHandle, command_window, post_notice,
@@ -278,11 +279,20 @@ pub(crate) fn try_save_document(
     }))
 }
 
-fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
+fn window_for_tabs(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
+}
+
+fn switch_tab(step: isize, window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let window = window_for_tabs(window, cx)?;
     let ws = workspace_entity(cx)?;
     let (tabs, current) = {
         let ws = ws.read(cx);
-        (ws.tabs().to_vec(), ws.current_tab(ws.active_window()))
+        (
+            ws.tabs_in(window).collect::<Vec<_>>(),
+            ws.current_tab(window),
+        )
     };
     if tabs.is_empty() {
         return Err(CommandError::Execution("no open tabs".into()));
@@ -301,10 +311,15 @@ fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
-fn close_active_tab(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+fn close_active_tab(
+    args: &Value,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let window = window_for_tabs(window, cx)?;
     let active = workspace_entity(cx)?
         .read(cx)
-        .active_document()
+        .active_in(window)
         .ok_or_else(|| CommandError::Execution("no active tab to close".into()))?;
     close_tab(active, args.get("close_video").and_then(Value::as_bool), cx)
 }
@@ -550,12 +565,14 @@ pub fn register_document_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SAVE_SUBS", |_args, window, cx| {
             crate::lifecycle::save_active(window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_NEXT_TAB", |_args, _window, cx| switch_tab(1, cx));
-        reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, _window, cx| {
-            switch_tab(-1, cx)
+        reg.register_handler("GLOBAL_NEXT_TAB", |_args, window, cx| {
+            switch_tab(1, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_CLOSE_TAB", |args, _window, cx| {
-            close_active_tab(args, cx)
+        reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, window, cx| {
+            switch_tab(-1, window.as_deref(), cx)
+        });
+        reg.register_handler("GLOBAL_CLOSE_TAB", |args, window, cx| {
+            close_active_tab(args, window.as_deref(), cx)
         });
         reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
         reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
@@ -600,7 +617,7 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::{load_ass, load_subtitle};
     use hikari_document::{Selection, SubtitleDocument, load_subtitle_file_sync};
-    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
+    use hikari_settings::{Defaults, SettingValue, ids};
     use hikari_shell::{
         I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
         install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,

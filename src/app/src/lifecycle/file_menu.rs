@@ -1364,6 +1364,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn tab_commands_stay_in_their_window(cx: &mut TestAppContext) {
+        let ws = cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            ws
+        });
+        let [first, second] = std::array::from_fn(|_| crate::windows::tests::shell_window(cx));
+        let [one, two] =
+            cx.update(|cx| [first, second].map(|w| shell_window_of(w.window_id(), cx)));
+        let (one, two) = (one.expect("first"), two.expect("second"));
+        let [_, b, c] = cx.update(|cx| {
+            ws.update(cx, |ws, cx| {
+                let documents = [one, two, two].map(|window| ws.create_new_in(window, cx));
+                ws.set_active(documents[0], cx);
+                documents
+            })
+        });
+
+        for expected in [b, c, b] {
+            second
+                .update(cx, |_, window, cx| {
+                    CommandRegistry::dispatch_global(
+                        "GLOBAL_NEXT_TAB",
+                        &Value::Null,
+                        Some(window),
+                        cx,
+                    )
+                    .expect("next tab");
+                })
+                .expect("window");
+            ws.read_with(cx, |ws, _| assert_eq!(ws.active_in(two), Some(expected)));
+        }
+    }
+
+    #[gpui::test]
     fn a_save_for_another_command_answers_once(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("hikari-save-then-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("folder");
