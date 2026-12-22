@@ -25,9 +25,7 @@ const SAVE_DELAY: Duration = Duration::from_secs(5);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The app's settings as a `hikari_settings::Settings`, for code written against one.
 pub(crate) type AppSettings = Rc<RefCell<Settings<EntitySettings>>>;
-/// The app-wide usage data queue.
 pub(crate) type AppAnalytics = Analytics<EntitySettings, HttpBatchTransport>;
 
 #[derive(Default)]
@@ -36,8 +34,7 @@ struct Mirror {
     pending: Vec<(&'static str, Option<SettingValue>)>,
 }
 
-/// `SettingsStorage` over the app's `SettingsEntity`: reads a copy kept current from its
-/// changes, and writes reach the entity at the end of [`with_analytics`] or [`sync_settings`].
+// MUST KILL: writes reach the settings file only through `with_analytics` or `sync_settings`.
 #[derive(Clone, Default)]
 pub(crate) struct EntitySettings(Rc<RefCell<Mirror>>);
 
@@ -85,7 +82,6 @@ impl SettingsStorage for EntitySettings {
     }
 }
 
-/// Posts usage data batches as qt-final did: JSON, `HikariSub/<version>`, no redirects.
 pub(crate) struct HttpBatchTransport {
     agent: ureq::Agent,
 }
@@ -155,7 +151,6 @@ fn queue_file() -> PathBuf {
         .join("analytics-queue.json")
 }
 
-/// Creates the app-wide [`AppAnalytics`] the way qt-final's composition did.
 pub(crate) fn install(version: &str, cx: &mut App) {
     if cx.has_global::<Telemetry>() {
         return;
@@ -244,12 +239,10 @@ fn settings_changed(event: &SettingsChanged, cx: &mut App) {
     }
 }
 
-/// Settings shared with the analytics, for `StarPrompt` and the crash reports.
 pub(crate) fn settings(cx: &App) -> Option<AppSettings> {
     cx.try_global::<Telemetry>().map(|t| Rc::clone(&t.settings))
 }
 
-/// Runs `f` on the app-wide analytics, then saves what it changed.
 pub(crate) fn with_analytics<R>(cx: &mut App, f: impl FnOnce(&mut AppAnalytics) -> R) -> Option<R> {
     let analytics = Rc::clone(&cx.try_global::<Telemetry>()?.analytics);
     let result = f(&mut analytics.borrow_mut());
@@ -257,7 +250,6 @@ pub(crate) fn with_analytics<R>(cx: &mut App, f: impl FnOnce(&mut AppAnalytics) 
     Some(result)
 }
 
-/// Writes changes made through [`settings`] outside [`with_analytics`] to the app's settings.
 pub(crate) fn sync_settings(cx: &mut App) {
     let Some(pending) = cx
         .try_global::<Telemetry>()
@@ -287,7 +279,6 @@ pub(crate) fn dialog_opened(id: &str, cx: &mut App) {
     with_analytics(cx, |a| a.dialog_opened(id));
 }
 
-/// `app_started` with this run's facts; the crash reports read the same facts.
 pub(crate) fn app_started(window: &Window, startup: Duration, cx: &mut App) {
     let facts = StartFacts {
         package: super::crash_window::usage_package().to_owned(),
@@ -399,7 +390,6 @@ fn quit(cx: &mut App) {
     sync_settings(cx);
 }
 
-/// The crash reports' view of the analytics; a report it begins is posted by [`finish_report_sink`].
 pub(crate) struct ReportSink {
     analytics: Option<Rc<RefCell<AppAnalytics>>>,
     begun: Option<BatchRequest>,
@@ -449,8 +439,6 @@ impl TelemetrySink for ReportSink {
     }
 }
 
-/// Saves what the crash reports changed and posts the report they began, then calls `sent` with
-/// whether it arrived.
 pub(crate) fn finish_report_sink(
     sink: ReportSink,
     cx: &mut App,

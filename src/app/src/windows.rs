@@ -397,8 +397,7 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
     }
 }
 
-/// Keeps the app running while it closes its windows to quit, and their saved places as they were.
-/// The caller ends with `cx.quit()`.
+// MUST KILL: the app stays open without windows after this, until the caller calls `cx.quit()`.
 pub(crate) fn begin_quit(cx: &mut App) {
     with_windows(cx, |windows| windows.quitting = true);
     cx.set_quit_mode(QuitMode::Explicit);

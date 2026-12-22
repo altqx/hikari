@@ -374,7 +374,6 @@ pub(crate) fn freeze_sink(cx: &App) -> RecoveryCallback {
     })
 }
 
-/// Records an AI component rollback in usage data and reports it; whether a report was sent.
 pub(crate) fn ai_component_rolled_back(version: &str, reason: &str, cx: &mut App) -> bool {
     telemetry::with_analytics(cx, |analytics| {
         let versions = analytics.ai_versions();
@@ -531,7 +530,6 @@ pub(crate) struct CrashReportWindow {
     _subscriptions: [Subscription; 3],
 }
 
-/// What a crash left that can be opened again; Qt's `StartupOffer` while its kind is "crash".
 #[derive(PartialEq)]
 struct UnsavedWork {
     detail: SharedString,
