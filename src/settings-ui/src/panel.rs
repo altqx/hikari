@@ -121,6 +121,7 @@ pub struct SettingsPanelView {
     pub(crate) search_announcement: Option<Task<()>>,
     pub(crate) text_save: Option<Task<()>>,
     pub(crate) search_field: Option<Entity<InputState>>,
+    pub(crate) landing_note: Option<SharedString>,
     pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
@@ -220,6 +221,7 @@ impl SettingsPanelView {
             search_announcement: None,
             text_save: None,
             search_field: None,
+            landing_note: None,
             project_keys: None,
             search_query: String::new(),
             search_result: None,
@@ -231,6 +233,7 @@ impl SettingsPanelView {
             _subscriptions: subscriptions,
         };
 
+        view.sync_project_scope(cx);
         let pending = cx
             .try_global::<SettingsLinkTarget>()
             .and_then(|target| target.pending.clone());
@@ -243,7 +246,6 @@ impl SettingsPanelView {
         if view.column.wanted_row().is_none() {
             view.column.go_to(Anchor::Page(view.active_page.clone()));
         }
-        view.sync_project_scope(cx);
         view
     }
 
@@ -650,7 +652,7 @@ impl SettingsPanelView {
             .clone()
     }
 
-    fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
+    pub(crate) fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
         cx.try_global::<SettingsPageRegistry>()
             .map(|reg| reg.list_live(cx))
             .unwrap_or_default()
