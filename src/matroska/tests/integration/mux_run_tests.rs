@@ -211,7 +211,7 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     )
     .unwrap();
     assert_eq!(outcome.state(), MuxJobState::Failed);
-    assert_eq!(outcome.mismatches, [other_fonts.clone()]);
+    assert_eq!(outcome.mismatches, [other_fonts]);
     assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
 
     let refused = run_mkvmerge(&bench.tools, &bench.plan, false, None, |_| {}, nothing_more);
