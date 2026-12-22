@@ -8,6 +8,7 @@ mod file_notices;
 mod menus;
 mod output_devices;
 mod own_rows;
+mod page_tree;
 pub mod panel;
 mod project_ai_keys;
 mod project_pages;

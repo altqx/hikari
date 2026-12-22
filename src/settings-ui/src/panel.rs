@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Subscription, Window, div, px, size,
+    FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, div, px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -96,7 +96,9 @@ fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
 /// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
 /// external `SettingsPageRegistration` hosting, and `#1698` live `SettingsEntity` bindings.
 pub struct SettingsPanelView {
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) tree_scroll: ScrollHandle,
+    pub(crate) tree_node_in_view: Option<usize>,
     pub(crate) settings: Entity<SettingsEntity>,
     pub(crate) i18n: Entity<I18nEntity>,
     pub(crate) page_state: Entity<SettingsPageState>,
@@ -186,7 +188,9 @@ impl SettingsPanelView {
         expanded_pages.insert(initial_page.clone());
 
         let mut view = Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
+            tree_scroll: ScrollHandle::new(),
+            tree_node_in_view: None,
             settings,
             i18n,
             page_state,

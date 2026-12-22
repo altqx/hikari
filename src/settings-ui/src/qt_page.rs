@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign, Window, canvas, div,
-    point, prelude::FluentBuilder as _, px, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TextAlign, Window, accesskit, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
@@ -391,16 +391,20 @@ impl SettingsPanelView {
             .size_full()
             .gap(px(TREE_ROW_SPACING))
             .p(px(TREE_PADDING))
-            .overflow_y_scroll();
+            .role(accesskit::Role::Tree)
+            .aria_label(self.tr("options-settings-contents", cx))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if !key.modifiers.modified() && this.press_tree_key(&key.key, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .overflow_y_scroll()
+            .track_scroll(&self.tree_scroll);
+        self.keep_current_node_in_view(&entries);
         for (idx, entry) in entries.into_iter().enumerate() {
-            let selected = match &entry.kind {
-                SidebarEntryKind::Page { page_id, .. } => {
-                    self.active_section.is_none() && self.active_page == *page_id
-                }
-                SidebarEntryKind::Section { section_id, .. } => {
-                    self.active_section.as_deref() == Some(section_id.as_str())
-                }
-            };
+            let selected = self.is_current_node(&entry.kind);
             let kind = entry.kind.clone();
             let mut row = div()
                 .id(("settings-node", idx))
@@ -416,15 +420,13 @@ impl SettingsPanelView {
                 .when(selected, |el| el.bg(rgba(c.select)))
                 .when(!selected, |el| el.hover(move |s| s.bg(rgba(c.hover))))
                 .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| match &kind {
-                        SidebarEntryKind::Page { page_id, .. } => this.select_page(page_id, cx),
-                        SidebarEntryKind::Section { section_id, .. } => {
-                            this.select_section(section_id, cx)
-                        }
-                    }),
-                );
+                .role(accesskit::Role::TreeItem)
+                .aria_label(entry.label.clone())
+                .aria_level(usize::from(entry.depth) + 1)
+                .aria_selected(selected)
+                .when(selected, |el| el.aria_active_descendant())
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| this.open_node(&kind, cx)));
             match &entry.kind {
                 SidebarEntryKind::Page {
                     page_id,
@@ -433,7 +435,9 @@ impl SettingsPanelView {
                     expanded,
                     ..
                 } => {
-                    row = row.pl(px(TREE_PADDING));
+                    row = row
+                        .pl(px(TREE_PADDING))
+                        .when(*has_children, |el| el.aria_expanded(*expanded));
                     let fold_id = page_id.clone();
                     let mark = div()
                         .id(("settings-fold", idx))
