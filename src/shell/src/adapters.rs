@@ -712,7 +712,7 @@ impl SharedSessionEntity {
                             let s = session.read(cx);
                             (s.selection().clone(), s.playback())
                         };
-                        this.sync_fields(sel, pb, cx);
+                        this.sync_fields(sel, pb, event.diff.document, cx);
                     }
                 },
             )
@@ -724,20 +724,25 @@ impl SharedSessionEntity {
             }
             None => (Selection::default(), PlaybackCursor::default()),
         };
-        self.sync_fields(selection, playback, cx);
+        self.sync_fields(selection, playback, false, cx);
     }
 
     fn sync_fields(
         &mut self,
         selection: Selection,
         playback: PlaybackCursor,
+        document_changed: bool,
         cx: &mut Context<Self>,
     ) {
         let before = self.state.generations();
-        let sel_changed = self.state.set_selection(selection);
-        let pb_changed = self.state.set_playback(playback);
-        if sel_changed || pb_changed {
-            cx.emit(self.state.diff_since(before));
+        self.state.set_selection(selection);
+        self.state.set_playback(playback);
+        let diff = SessionDiff {
+            document: document_changed,
+            ..self.state.diff_since(before)
+        };
+        if diff.any() {
+            cx.emit(diff);
             cx.notify();
         }
     }
