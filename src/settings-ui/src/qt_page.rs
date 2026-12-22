@@ -270,6 +270,12 @@ impl SettingsPanelView {
         Some(field)
     }
 
+    pub(crate) fn show_stored_values(&mut self) {
+        for input in self.inputs.values_mut() {
+            input.shown = None;
+        }
+    }
+
     pub(crate) fn save_typed_fields(&mut self, cx: &mut Context<Self>) {
         let unsaved: Vec<_> = self.inputs.values().filter_map(|i| i.unsaved(cx)).collect();
         for (save, typed) in unsaved {
