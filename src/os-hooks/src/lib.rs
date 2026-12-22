@@ -3,7 +3,6 @@
 pub mod console;
 pub mod crash;
 pub mod credentials;
-pub mod file_dialog;
 pub mod freed_memory;
 pub mod hang_watchdog;
 pub mod high_contrast;
