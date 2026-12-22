@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::App;
 use hikari_api::{
-    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost, ProjectState,
-    SettingInfo, SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
+    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, PresenceHost, ProjectHost,
+    ProjectState, SettingInfo, SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write};
 use hikari_plugin_protocol::registry::{Source, load_registry};
@@ -153,6 +153,15 @@ fn add_user_places(folder: &Path, places: &mut AppPlaces) {
         folder.join("plugin-data"),
         folder.join("cache").join("plugins"),
     ];
+}
+
+pub(super) struct PresencePort<'a, 'b>(pub(super) AppCell<'a, 'b>);
+
+impl PresenceHost for PresencePort<'_, '_> {
+    fn set_plugin_text(&mut self, plugin: &str, text: &str) {
+        self.0
+            .update(|cx| crate::presence::set_plugin_text(plugin, text, cx));
+    }
 }
 
 pub(super) struct ProjectPort<'a, 'b>(pub(super) AppCell<'a, 'b>);

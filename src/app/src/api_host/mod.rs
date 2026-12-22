@@ -19,7 +19,8 @@ use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
-    FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost, WorkspaceDocument,
+    FROZEN_REFERENCE_JSON, PanelHost, PresenceHost, Registry, RowMarks, SettingsHost,
+    WorkspaceDocument,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -35,7 +36,9 @@ use serde_json::Value;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
-use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
+use ports::{
+    AppCell, DocumentsPort, FilesPort, PresencePort, ProjectPort, SettingsPort, TranslationPort,
+};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match cx.try_global::<I18nHandle>() {
@@ -192,12 +195,14 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| Arc::clone(services.regex_engine()));
     let has_settings = cx.has_global::<SettingsHandle>();
+    let has_presence = crate::presence::is_installed(cx);
     let git = GitEngine::new();
 
     let out = {
         let cx_cell = RefCell::new(&mut *cx);
         let app = AppCell::new(&cx_cell);
         let mut files_port = FilesPort(app);
+        let mut presence_port = has_presence.then(|| PresencePort(app));
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
         let mut commands_port = CommandsPort {
@@ -221,6 +226,9 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
                 .map(|port| port as &mut dyn SettingsHost),
             files: Some(&mut files_port),
             skills: skills.as_ref().map(|skills| skills as &dyn SkillHost),
+            presence: presence_port
+                .as_mut()
+                .map(|port| port as &mut dyn PresenceHost),
             project: Some(&project_port),
             translation: Some(&translation_port),
             problems: Some(&mut problems),
