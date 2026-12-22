@@ -253,10 +253,11 @@ impl ChooseStylesPopover {
                     .aria_toggled(checked.into())
                     .w_full()
                     .h(px(ROW_HEIGHT))
+                    .pl(px(3.0))
                     .pr(px(12.0))
                     .flex()
                     .items_center()
-                    .gap(px(2.0))
+                    .gap(px(5.0))
                     .text_color(rgba(ink))
                     .when(highlighted, |row| row.bg(rgba(c.accent)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -318,8 +319,18 @@ impl ChooseStylesPopover {
             .track_scroll(&self.scroll)
             .flex_1()
             .h_full();
-        let bar = (content + 2.0 * LIST_MARGIN > height)
-            .then(|| ScrollBar::vertical("choose-styles-bar", &self.scroll.0.borrow().base_handle));
+        let inset = px(LIST_MARGIN - 1.0);
+        let bar = (content + 2.0 * LIST_MARGIN > height).then(|| {
+            div()
+                .absolute()
+                .top(inset)
+                .bottom(inset)
+                .right(inset)
+                .child(ScrollBar::vertical(
+                    "choose-styles-bar",
+                    &self.scroll.0.borrow().base_handle,
+                ))
+        });
         div()
             .id("choose-styles-list")
             .role(accesskit::Role::List)
@@ -328,7 +339,8 @@ impl ChooseStylesPopover {
             .on_key_down(cx.listener(Self::on_list_key))
             .w_full()
             .h(px(height))
-            .p(px(LIST_MARGIN - 1.0))
+            .relative()
+            .p(inset)
             .flex()
             .bg(rgba(c.field))
             .border_1()
