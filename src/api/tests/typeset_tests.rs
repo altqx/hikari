@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use hikari_api::{
     AiReviewHost, Api, ApiHost, ApiResult, Caller, DocumentHost, MediaHost, OverlayFrame,
-    RenderHost, WorkspaceDocument, errors, validate,
+    RenderHost, StagedFile, VideoFrameData, WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -112,10 +112,6 @@ impl MediaHost for FakeMedia {
         7
     }
 
-    fn frame_count(&self) -> u64 {
-        100
-    }
-
     fn frame_from_ms(&self, ms: i64) -> Option<u64> {
         self.video_open.then(|| (ms / 40).max(0) as u64)
     }
@@ -124,11 +120,15 @@ impl MediaHost for FakeMedia {
         self.video_open.then_some((frame as i64) * 40)
     }
 
-    fn frame_bgra(&mut self, frame: u64, _with_subtitles: bool) -> Option<Vec<u8>> {
+    fn frame_bgra(&mut self, frame: u64, _with_subtitles: bool) -> Option<VideoFrameData> {
         if !self.video_open || frame > 99 {
             return None;
         }
-        Some(vec![0u8; 64 * 36 * 4])
+        Some(VideoFrameData {
+            width: 64,
+            height: 36,
+            bgra: vec![0u8; 64 * 36 * 4],
+        })
     }
 }
 
@@ -182,17 +182,10 @@ struct FakeReview {
 }
 
 impl AiReviewHost for FakeReview {
-    fn stage_file_write(&mut self, _path: &str, _bytes: &[u8]) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
-    }
+    fn stage_file(&mut self, _file: StagedFile<'_>) {}
 
-    fn stage_document_edit(
-        &mut self,
-        _document: DocumentId,
-        _edits: &Value,
-        _summary: &str,
-    ) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
+    fn staged(&self, _path: &str) -> Option<Vec<u8>> {
+        None
     }
 
     fn record_document_edit(
@@ -503,6 +496,10 @@ fn apply_refuses_every_line_when_one_misses_its_target() {
         )
         .unwrap_err();
     assert_eq!(err.code, errors::REFUSED);
+    assert_eq!(
+        err.message,
+        "1 Line(s) do not land on their target within 4 video pixels; nothing was applied. Fix the placement and check again."
+    );
     assert_eq!(err.data["reason"], json!("check_failed"));
     let failed = err.data["lines"].as_array().unwrap();
     assert_eq!(failed.len(), 1);

@@ -15,8 +15,9 @@ use crate::host::{ApiHost, MediaHost, TypesetHost};
 use crate::media_ops::{
     cannot_draw, frame_of, ink_bounds, no_line, no_video, not_drawn, with_only_line,
 };
-use crate::operations::{op_document_apply, resolve_document};
+use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
+use crate::write_ops::op_document_apply;
 
 const DEFAULT_TOLERANCE: f64 = 4.0;
 const DEVICE_SCALE: i32 = 100;
@@ -31,10 +32,15 @@ fn bad_param(pointer: impl Into<String>, why: &str) -> ApiResult {
 }
 
 fn layout_res_y(document: &SubtitleDocument) -> i32 {
-    document
-        .script_info(b"LayoutResY")
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(|s| s.trim().parse::<i32>().ok())
+    let text = document.script_info(b"LayoutResY").unwrap_or_default();
+    let sign = usize::from(text.first() == Some(&b'-'));
+    let digits = text[sign..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    std::str::from_utf8(&text[..sign + digits])
+        .ok()
+        .and_then(|number| number.parse().ok())
         .unwrap_or(0)
 }
 
@@ -175,6 +181,9 @@ impl VisualHost for Sandbox<'_> {
         targets: Vec<LineId>,
         history: String,
     ) -> Result<(), CommandRefusal> {
+        if self.gesture.is_some() {
+            return Err(CommandRefusal::Invalid);
+        }
         let g = Gesture::begin(&self.session, targets, history)?;
         self.gesture = Some(g);
         Ok(())
@@ -200,7 +209,7 @@ impl VisualHost for Sandbox<'_> {
     }
 
     fn measure_label(&self, text: &str) -> (i32, i32) {
-        (7 * text.chars().count() as i32, 14)
+        (7 * text.encode_utf16().count() as i32, 14)
     }
 
     fn tool_changed(&mut self) {}
@@ -516,11 +525,19 @@ fn definition_list() -> String {
         .join(", ")
 }
 
+/// The shorter of the decimal and scientific forms, as C++ `std::to_chars` writes a double.
 fn number_text(value: f64) -> String {
-    if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
+    let fixed = value.to_string();
+    let shortest = format!("{value:e}");
+    let Some((mantissa, exponent)) = shortest.split_once('e') else {
+        return fixed;
+    };
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let scientific = format!("{mantissa}e{exponent:+03}");
+    if scientific.len() < fixed.len() {
+        scientific
     } else {
-        format!("{value}")
+        fixed
     }
 }
 

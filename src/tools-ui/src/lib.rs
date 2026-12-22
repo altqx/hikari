@@ -11,6 +11,7 @@ pub mod resample_dialog;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
+pub mod shared_problems;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
 pub mod style_manager_window;
@@ -85,9 +86,9 @@ pub use problems_panel::{
     QcDeleteAllPrompt, READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource,
     SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle, apply_problem_fix,
     compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
-    compute_reading_problems_with, line_editor_squiggles, project_problems_to_entity,
-    project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity, severity_from_id,
-    severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
+    compute_reading_problems_with, line_editor_squiggles, problem_markers,
+    project_problems_to_entity, project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity,
+    severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
@@ -103,6 +104,7 @@ pub use select_lines_dialog::{
     SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView, StyleChooserState,
     open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
 };
+pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{
     NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
     SHOW_SHIFT_TIMES_COMMAND_ID, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftStylesPopupState,
