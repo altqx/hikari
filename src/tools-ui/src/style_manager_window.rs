@@ -2,14 +2,17 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, FieldAlign, TextField, ToolButton, int_input, with_tooltip,
 };
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, FontWeight,
-    Global, IntoElement, ParentElement as _, Render, RenderImage, SharedString, Styled as _,
-    Subscription, Window, anchored, canvas, deferred, div, img, point, prelude::*, px, size,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
+    FontWeight, Global, IntoElement, ParentElement as _, Pixels, Render, RenderImage, SharedString,
+    Styled as _, Subscription, Window, anchored, canvas, deferred, div, img, point, prelude::*, px,
+    size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::colour::PALETTE_COLOURS;
@@ -22,8 +25,8 @@ use hikari_shell::{
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
 use hikari_tools::style_manager::{
-    StyleMove, compare_styles, copy_style_changes, document_styles, free_style_name, move_styles,
-    set_document_styles, style_field,
+    StyleList, StyleMove, compare_styles, copy_style_changes, document_styles, set_document_styles,
+    style_field,
 };
 
 use crate::dialog_window::{
@@ -223,6 +226,7 @@ pub(crate) struct WindowUi {
     font_catalog_bar: Option<hikari_shell::FontCatalogBarHandle>,
     font_catalog_bar_built: bool,
     list_focus: Option<[gpui::FocusHandle; 2]>,
+    more_button_bounds: [Rc<Cell<Bounds<Pixels>>>; 2],
     initial_focus_given: bool,
 }
 
@@ -249,6 +253,7 @@ pub enum StyleStep {
         name: String,
         tier: String,
     },
+    DeleteUnused,
     FollowDocument,
 }
 
@@ -566,7 +571,13 @@ impl StyleManagerView {
             .collect()
     }
 
-    fn choose(&mut self, store: bool, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn choose(
+        &mut self,
+        store: bool,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ui.colour_popup = None;
         self.ui.problem = None;
         self.ui.rename_lines = true;
@@ -576,14 +587,24 @@ impl StyleManagerView {
     }
 
     fn start_new(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.ui.problem = None;
         self.begin_new(store, cx);
-        if store {
-            self.store_selected.clear();
-        } else {
-            self.doc_selected.clear();
-        }
+        self.show_new_style(window, cx);
+    }
+
+    fn show_new_style(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.problem = None;
+        self.store_selected.clear();
+        self.doc_selected.clear();
         self.load_widgets(window, cx);
+        self.focus_name(window, cx);
+    }
+
+    fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            let name = this.window_widgets(window, cx).name.clone();
+            window.focus(&name.read(cx).focus_handle(cx), cx);
+            name.update(cx, |field, cx| field.select_all(window, cx));
+        });
     }
 
     /// Takes `step` now, or once the user has answered what happens to a changed style.
@@ -657,11 +678,7 @@ impl StyleManagerView {
             } => {
                 self.choose(store, row, window, cx);
                 if name_focus {
-                    cx.defer_in(window, |this, window, cx| {
-                        let name = this.window_widgets(window, cx).name.clone();
-                        window.focus(&name.read(cx).focus_handle(cx), cx);
-                        name.update(cx, |field, cx| field.select_all(window, cx));
-                    });
+                    self.focus_name(window, cx);
                 }
             }
             StyleStep::New { store } => self.start_new(store, window, cx),
@@ -684,6 +701,7 @@ impl StyleManagerView {
                     self.end_edit(cx);
                 }
             }
+            StyleStep::DeleteUnused => self.delete_unused(window, cx),
             StyleStep::FollowDocument => {
                 self.document = self.workspace.read(cx).active_document();
                 self.sync_font_catalog_project(cx);
@@ -837,38 +855,51 @@ impl StyleManagerView {
     }
 
     fn duplicate(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = if store {
-            self.store_selected.clone()
-        } else {
-            self.doc_selected.clone()
-        };
-        let Some(&row) = rows.first() else {
+        let Some(&row) = self.selected_rows(store).first() else {
             return;
         };
-        let styles = if store {
-            self.catalogs.styles().clone()
-        } else {
-            let Some(session) = self.active_session(cx) else {
-                return;
-            };
-            document_styles(session.read(cx).session()).unwrap_or_default()
-        };
-        let Some(source) = styles.get(row) else {
-            return;
-        };
-        let copy_name = self.tf(
-            "styles-copy-of",
-            &[("arg1", FluentValue::from(text(&source.name)))],
-            cx,
-        );
-        let mut copy = source.clone();
-        copy.name = free_style_name(&styles, copy_name.as_bytes());
-        self.begin_new(store, cx);
-        self.editor.draft = copy.clone();
-        match self.commit_edit(copy, rows, false, cx) {
-            Ok(new_row) => self.choose(store, new_row, window, cx),
-            Err(message) => self.ui.problem = Some(message),
+        if self.begin_copy(store, row, cx).is_some() {
+            self.show_new_style(window, cx);
         }
+    }
+
+    pub(crate) fn selected_rows(&self, store: bool) -> &[usize] {
+        if store {
+            &self.store_selected
+        } else {
+            &self.doc_selected
+        }
+    }
+
+    pub(crate) fn more_button_bounds(&self, store: bool) -> &Rc<Cell<Bounds<Pixels>>> {
+        &self.ui.more_button_bounds[usize::from(store)]
+    }
+
+    pub(crate) fn change_catalogue<R>(
+        &mut self,
+        change: impl FnOnce(&mut StyleList) -> R,
+    ) -> Option<R> {
+        if self.catalogs.read_only() {
+            return None;
+        }
+        let out = change(self.catalogs.styles_mut());
+        self.catalogs.mark_changed();
+        let _ = self.catalogs.save();
+        Some(out)
+    }
+
+    /// The same styles stay chosen, and the edited one stays edited, at their new `rows`.
+    pub(crate) fn follow_rows(&mut self, store: bool, rows: Vec<usize>, cx: &mut Context<Self>) {
+        let first = rows.first().copied();
+        if store {
+            self.store_selected = rows;
+        } else {
+            self.doc_selected = rows;
+        }
+        if self.editor.active && self.editor.in_store == store && self.editor.original.is_some() {
+            self.editor.row = first.or(self.editor.row);
+        }
+        cx.notify();
     }
 
     fn delete_selected(&mut self, store: bool, cx: &mut Context<Self>) {
@@ -912,36 +943,6 @@ impl StyleManagerView {
         }
         if self.editor.in_store == store {
             self.end_edit(cx);
-        }
-        cx.notify();
-    }
-
-    fn move_selected(&mut self, store: bool, dir: StyleMove, cx: &mut Context<Self>) {
-        let rows = if store {
-            self.store_selected.clone()
-        } else {
-            self.doc_selected.clone()
-        };
-        if rows.is_empty() {
-            return;
-        }
-        let next = if store {
-            if self.catalogs.read_only() {
-                return;
-            }
-            let next = move_styles(self.catalogs.styles_mut(), rows, dir);
-            self.catalogs.mark_changed();
-            let _ = self.catalogs.save();
-            self.store_selected = next.clone();
-            next
-        } else {
-            self.move_document_styles(&rows, dir, cx)
-        };
-        if self.editor.active
-            && self.editor.in_store == store
-            && let Some(&row) = next.first()
-        {
-            self.editor.row = Some(row);
         }
         cx.notify();
     }
@@ -1107,6 +1108,17 @@ fn tool_button(
     with_tooltip(button, Some(tooltip)).into_any_element()
 }
 
+fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: AnyElement) -> gpui::Div {
+    let bounds = bounds.clone();
+    div()
+        .child(child)
+        .on_children_prepainted(move |children, _, _| {
+            if let Some(first) = children.first() {
+                bounds.set(*first);
+            }
+        })
+}
+
 fn separator(roles: &Roles) -> AnyElement {
     div()
         .w(px(1.0))
@@ -1201,14 +1213,17 @@ impl StyleManagerView {
                 |_, _, _| {},
             ))
             .child(div().flex_1())
-            .child(tool_button(
-                id("More"),
-                "panel-menu",
-                self.t("styles-more-options", cx).into(),
-                false,
-                false,
-                &roles,
-                |_, _, _| {},
+            .child(measured(
+                self.more_button_bounds(store),
+                tool_button(
+                    id("More"),
+                    "panel-menu",
+                    self.t("styles-more-options", cx).into(),
+                    enabled,
+                    false,
+                    &roles,
+                    act(|this, store, window, cx| this.open_more_menu(store, window, cx)),
+                ),
             ))
             .into_any_element()
     }
@@ -2356,6 +2371,22 @@ pub enum StyleManagerRequest {
     CopyStyleToCatalog(usize),
 }
 
+/// Whether the open Style manager has a style in its editor.
+pub(crate) struct StyleManagerEditing(bool);
+
+impl Global for StyleManagerEditing {}
+
+pub(crate) fn style_manager_is_editing(cx: &App) -> bool {
+    cx.try_global::<StyleManagerEditing>()
+        .is_some_and(|editing| editing.0)
+}
+
+fn publish_editing(editing: bool, cx: &mut App) {
+    if style_manager_is_editing(cx) != editing {
+        cx.set_global(StyleManagerEditing(editing));
+    }
+}
+
 impl StyleManagerView {
     fn handle_request(
         &mut self,
@@ -2474,6 +2505,9 @@ fn open_style_manager_with(
     open_dialog_window(spec, opener, cx, move |window, cx| {
         let mut view = StyleManagerView::new(dir, workspace, settings, i18n, cx);
         view.set_visible(true, cx);
+        cx.observe_self(|view, cx| publish_editing(view.editor.active, cx))
+            .detach();
+        cx.on_release(|_, cx| publish_editing(false, cx)).detach();
         view.handle_request(request, window, cx);
         view
     });

@@ -403,12 +403,12 @@ pub fn transfer_styles_with_choices(
 }
 
 /// Moves ascending `rows` together in `styles` according to `direction`, returning their new indices.
-pub fn move_styles(
-    styles: &mut StyleList,
-    mut rows: Vec<usize>,
-    direction: StyleMove,
-) -> Vec<usize> {
-    let size = styles.len() as isize;
+pub fn move_styles(styles: &mut StyleList, rows: Vec<usize>, direction: StyleMove) -> Vec<usize> {
+    move_rows(styles, rows, direction)
+}
+
+fn move_rows<T>(items: &mut Vec<T>, mut rows: Vec<usize>, direction: StyleMove) -> Vec<usize> {
+    let size = items.len() as isize;
     if rows.is_empty() || size == 0 {
         return rows;
     }
@@ -438,10 +438,10 @@ pub fn move_styles(
             last_down -= 1;
         }
     }
-    let mut out: Vec<Option<StyleValues>> = vec![None; styles.len()];
-    let mut moved = vec![false; styles.len()];
-    let mut placed = vec![false; styles.len()];
-    let mut source: Vec<Option<StyleValues>> = styles.drain(..).map(Some).collect();
+    let mut moved = vec![false; items.len()];
+    let mut placed = vec![false; items.len()];
+    let mut source: Vec<Option<T>> = items.drain(..).map(Some).collect();
+    let mut out: Vec<Option<T>> = source.iter().map(|_| None).collect();
     for k in 0..rows.len() {
         out[rows[k]] = source[from[k]].take();
         moved[from[k]] = true;
@@ -458,18 +458,56 @@ pub fn move_styles(
         out[next] = source[r].take();
         next += 1;
     }
-    *styles = out.into_iter().map(|s| s.expect("moved style")).collect();
+    *items = out.into_iter().map(|s| s.expect("moved style")).collect();
     rows
+}
+
+/// Moves `rows` of the document's styles as [`move_styles`] does, in one undo step.
+pub fn move_document_styles(
+    session: &mut DocumentSession,
+    rows: Vec<usize>,
+    direction: StyleMove,
+) -> Result<Vec<usize>, CommandRefusal> {
+    let styles = document_styles(session).ok_or(CommandRefusal::Invalid)?;
+    let mut order: Vec<usize> = (0..styles.len()).collect();
+    let rows = move_rows(&mut order, rows, direction);
+    reorder_document_styles(session, &styles, &order)?;
+    Ok(rows)
+}
+
+/// Sorts the document's styles as [`sort_styles`] does, in one undo step.
+pub fn sort_document_styles(
+    session: &mut DocumentSession,
+    compare: Option<NameCompare<'_>>,
+) -> Result<Vec<usize>, CommandRefusal> {
+    let styles = document_styles(session).ok_or(CommandRefusal::Invalid)?;
+    let order = sort_styles(&mut styles.clone(), compare);
+    reorder_document_styles(session, &styles, &order)?;
+    Ok(order)
+}
+
+fn reorder_document_styles(
+    session: &mut DocumentSession,
+    styles: &[StyleValues],
+    order: &[usize],
+) -> Result<(), CommandRefusal> {
+    let reordered: StyleList = order.iter().map(|&row| styles[row].clone()).collect();
+    let origin: Vec<Option<usize>> = order.iter().copied().map(Some).collect();
+    set_document_styles(session, &reordered, &origin, None, None)
 }
 
 pub type NameCompare<'a> = &'a dyn Fn(&[u8], &[u8]) -> std::cmp::Ordering;
 
-/// Stable-sorts `styles` by name using `compare` (or byte order if `None`).
-pub fn sort_styles(styles: &mut StyleList, compare: Option<NameCompare<'_>>) {
-    match compare {
-        Some(cmp) => styles.sort_by(|a, b| cmp(&a.name, &b.name)),
-        None => styles.sort_by(|a, b| a.name.cmp(&b.name)),
-    }
+/// Stable-sorts `styles` by name using `compare` (or byte order if `None`), returning the earlier
+/// row of each style.
+pub fn sort_styles(styles: &mut StyleList, compare: Option<NameCompare<'_>>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..styles.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&styles[a].name, &styles[b].name);
+        compare.map_or_else(|| a.cmp(b), |compare| compare(a, b))
+    });
+    *styles = order.iter().map(|&row| styles[row].clone()).collect();
+    order
 }
 
 /// Commits a new or edited style (with optional multi-edit across `selected`), refusing taken names.

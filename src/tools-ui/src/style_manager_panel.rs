@@ -18,10 +18,9 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
-    ClashAction, ClashChoice, ClashChoices, CleanResult, PluginCatalog, StyleCatalogs, StyleEdit,
-    StyleMove, Tier, clean_document_styles, commit_style, compare_styles, default_style,
-    document_styles, free_style_name, move_styles, new_style_name, set_document_styles,
-    transfer_styles_with_choices,
+    ClashAction, ClashChoice, ClashChoices, PluginCatalog, StyleCatalogs, StyleEdit, Tier,
+    commit_style, compare_styles, default_style, document_styles, free_style_name, new_style_name,
+    set_document_styles, transfer_styles_with_choices,
 };
 use serde_json::json;
 
@@ -207,6 +206,7 @@ pub struct StyleEditorState {
     pub active: bool,
     pub in_store: bool,
     pub row: Option<usize>,
+    pub copy_of: Option<Vec<u8>>,
     pub original: Option<StyleValues>,
     pub draft: StyleValues,
     pub name_focused: bool,
@@ -776,12 +776,42 @@ impl StyleManagerView {
         self.editor.active = true;
         self.editor.in_store = in_store;
         self.editor.row = None;
+        self.editor.copy_of = None;
         self.editor.original = None;
         self.editor.draft = style.clone();
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
         cx.notify();
         style
+    }
+
+    /// Starts a new style from `row`, added only when it is applied.
+    pub fn begin_copy(
+        &mut self,
+        in_store: bool,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<StyleValues> {
+        let mut copy = if in_store {
+            self.catalogs.styles().get(row)?.clone()
+        } else {
+            let session = self.active_session(cx)?;
+            let styles = document_styles(session.read(cx).session())?;
+            styles.get(row)?.clone()
+        };
+        let source = copy.name.clone();
+        let mut args = FluentArgs::new();
+        let shown = String::from_utf8_lossy(&source).into_owned();
+        args.set("arg1", FluentValue::from(shown));
+        copy.name = self
+            .i18n
+            .read(cx)
+            .format("styles-copy-of", &args)
+            .into_bytes();
+        self.begin_new(in_store, cx);
+        self.editor.copy_of = Some(source);
+        self.editor.draft = copy.clone();
+        Some(copy)
     }
 
     fn bind_document(&mut self, cx: &App) {
@@ -936,10 +966,16 @@ impl StyleManagerView {
         } else {
             None
         };
+        let copy = self
+            .editor
+            .copy_of
+            .clone()
+            .filter(|_| self.editor.row.is_none())
+            .map(|source| (source, values.name.clone()));
         session_entity
             .update(cx, |ent, cx| {
                 ent.update_session(cx, |session| {
-                    set_document_styles(session, &styles, &origin, rename, None)
+                    set_document_styles(session, &styles, &origin, rename, copy)
                 })
             })
             .map_err(|e| format!("{e:?}"))?;
@@ -1050,55 +1086,6 @@ impl StyleManagerView {
         landed
     }
 
-    pub fn move_document_styles(
-        &mut self,
-        rows: &[usize],
-        dir: StyleMove,
-        cx: &mut Context<Self>,
-    ) -> Vec<usize> {
-        let Some(session_entity) = self.active_session(cx) else {
-            return Vec::new();
-        };
-        let mut styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let next_selected = move_styles(&mut styles, rows.to_vec(), dir);
-        let origin: Vec<Option<usize>> = styles.iter().map(|_| None).collect();
-        let _ = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                set_document_styles(session, &styles, &origin, None, None)
-            })
-        });
-        self.doc_selected = next_selected.clone();
-        cx.notify();
-        next_selected
-    }
-
-    pub fn delete_unused_styles(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(CleanResult, String)> {
-        let session_entity = self.active_session(cx)?;
-        let res = session_entity
-            .update(cx, |ent, cx| ent.update_session(cx, clean_document_styles))
-            .ok()?;
-        let mut report = String::new();
-        if !res.deleted.is_empty() {
-            let mut args = FluentArgs::new();
-            args.set("count", FluentValue::from(res.deleted.len() as i64));
-            let header = self
-                .i18n
-                .read(cx)
-                .format("styles-deleted-unused-styles", &args);
-            report.push_str(&header);
-            report.push('\n');
-            for name in &res.deleted {
-                report.push_str(&String::from_utf8_lossy(name));
-                report.push('\n');
-            }
-        }
-        cx.notify();
-        Some((res, report))
-    }
-
     pub fn clash_choice(action: ClashAction, new_name: &str) -> ClashChoice {
         ClashChoice {
             action,
@@ -1130,20 +1117,6 @@ impl Panel for StyleManagerView {
 }
 
 impl StyleManagerView {
-    pub fn ass_more_menu_items(&self) -> Vec<&'static str> {
-        vec![
-            "assMoveToTop",
-            "assMoveToBottom",
-            "assSortByName",
-            "|",
-            "assClean",
-        ]
-    }
-
-    pub fn store_more_menu_items(&self) -> Vec<&'static str> {
-        vec!["storeMoveToTop", "storeMoveToBottom", "storeSortByName"]
-    }
-
     pub fn set_font_catalogs(
         &mut self,
         catalogs: BTreeMap<String, Vec<String>>,

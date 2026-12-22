@@ -15,11 +15,13 @@ pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
 mod shift_times_state;
+mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
 pub mod style_preview;
 pub(crate) mod style_row;
 pub mod styles_panel;
+mod styles_panel_actions;
 pub mod timing_assistant;
 mod timing_postprocessor_panel;
 pub mod translation_matching;
@@ -117,6 +119,7 @@ pub use shift_times_panel::{
     parse_ass_time_ms, run_shift_command,
 };
 pub use shift_times_state::apply_timing_layout_preset;
+pub use style_list_actions::CLEAN_STYLES_COMMAND_ID;
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
@@ -722,6 +725,12 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 reg.set_needs(cmd, needs);
             }
+
+            reg.register_handler(CLEAN_STYLES_COMMAND_ID, |_args, _window, cx| {
+                cx.defer(style_list_actions::run_clean_styles);
+                Ok(Value::Null)
+            });
+            reg.set_needs(CLEAN_STYLES_COMMAND_ID, &[Need::Document]);
         });
         attachments_window::register_attachments_command(cx);
     }

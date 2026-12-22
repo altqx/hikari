@@ -634,8 +634,9 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
                 store: false,
                 row: None,
             },
-            (false, Some(2)),
+            (false, None),
         ),
+        ("delete unused", StyleStep::DeleteUnused, (false, Some(0))),
         (
             "copy to the catalogue",
             StyleStep::CopyAcross {

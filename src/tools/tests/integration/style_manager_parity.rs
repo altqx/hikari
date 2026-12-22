@@ -13,8 +13,9 @@ use hikari_tools::style_manager::{
     ClashAction, ClashChoice, ClashChoices, PluginCatalog, Replace, StyleCatalogs, StyleEdit,
     StyleList, StyleMove, Tier, clean_document_styles, commit_style, compare_styles,
     copy_style_changes, default_style, document_styles, free_style_name, free_style_name_in,
-    move_styles, names_of, new_style_name, set_document_styles, sort_styles, style_field,
-    transfer_styles, transfer_styles_with_choices, write_catalog,
+    move_document_styles, move_styles, names_of, new_style_name, set_document_styles,
+    sort_document_styles, sort_styles, style_field, transfer_styles, transfer_styles_with_choices,
+    write_catalog,
 };
 
 const SCRIPT: &str = "\
@@ -586,8 +587,34 @@ fn srv3_options_follow_renames_deletions_and_copies() {
         ]
     );
 
-    assert!(session.undo());
-    assert!(session.undo());
+    let kept = srv3_style_options(session.document());
+    let lines_of = |session: &DocumentSession| {
+        let mut lines: Vec<String> = saved(session.document())
+            .lines()
+            .filter(|line| line.starts_with("Style:"))
+            .map(str::to_owned)
+            .collect();
+        lines.sort();
+        lines
+    };
+    let written = lines_of(&session);
+    let last = document_styles(&session).expect("styles").len() - 1;
+    let moved = move_document_styles(&mut session, vec![0, last], StyleMove::ToEnd).expect("move");
+    assert_eq!(moved, [last - 1, last]);
+    sort_document_styles(&mut session, None).expect("sort");
+    assert!(
+        document_styles(&session)
+            .expect("styles")
+            .is_sorted_by(|a, b| a.name <= b.name)
+    );
+    let mut after = srv3_style_options(session.document());
+    after.sort_by_key(|option| kept.iter().position(|other| other.style == option.style));
+    assert_eq!(after, kept);
+    assert_eq!(lines_of(&session), written);
+
+    for _ in 0..4 {
+        assert!(session.undo());
+    }
     assert_eq!(srv3_style_options(session.document()), options);
 }
 
