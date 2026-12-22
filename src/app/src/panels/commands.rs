@@ -543,6 +543,17 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         reg.register_handler(id, move |_, _, cx| {
             if let Some(name) = menu_target(cx) {
                 in_main_window(cx, move |dock, window, cx| {
+                    let closes_reference = action == FloatingWindowMenuAction::Close
+                        && dock
+                            .read(cx)
+                            .floating_host()
+                            .read(cx)
+                            .floating_group_panels(&name)
+                            .iter()
+                            .any(|panel| panel == ids::REFERENCE);
+                    if closes_reference {
+                        crate::reference_wiring::close_reference(cx);
+                    }
                     let _ =
                         DockWorkspace::invoke_floating_window_menu(dock, &name, action, window, cx);
                 });
