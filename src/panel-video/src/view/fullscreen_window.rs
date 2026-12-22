@@ -557,7 +557,7 @@ mod tests {
         let (view, vcx) = cx.add_window_view(|_window, cx| {
             VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx)
         });
-        let shell_window = vcx.update(|win, cx| register_shell_window(win, cx));
+        let shell_window = vcx.update(register_shell_window);
 
         let opened_calls: Rc<RefCell<Vec<(i32, WindowId)>>> = Rc::default();
         let calls_for_hook = Rc::clone(&opened_calls);
