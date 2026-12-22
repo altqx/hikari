@@ -230,7 +230,7 @@ impl RenderOnce for Popover {
                         };
                         if state.read(cx).height != Some(bounds.size.height) {
                             state.update(cx, |s, _| s.height = Some(bounds.size.height));
-                            window.refresh();
+                            window.defer(cx, |window, _| window.refresh());
                         }
                     },
                     |_, _, _, _| {},

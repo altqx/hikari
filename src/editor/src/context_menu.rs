@@ -41,7 +41,19 @@ fn action_of(name: &str) -> Option<TextMenuAction> {
     })
 }
 
-fn text_rows(state: &EditorContextMenuState) -> Vec<MenuItem> {
+fn help_ftl(action: TextMenuAction) -> &'static str {
+    match action {
+        TextMenuAction::Undo => "text-menu-undoes-the-last-change-to",
+        TextMenuAction::Redo => "text-menu-redoes-the-last-change-you",
+        TextMenuAction::Cut => "text-menu-moves-the-selected-text-to",
+        TextMenuAction::Copy => "text-menu-copies-the-selected-text-to",
+        TextMenuAction::Paste => "text-menu-inserts-the-text-from-the",
+        TextMenuAction::Delete => "text-menu-deletes-the-selected-text",
+        TextMenuAction::SelectAll => "text-menu-selects-all-the-text-in",
+    }
+}
+
+fn text_rows(state: &EditorContextMenuState, i18n: &I18n) -> Vec<MenuItem> {
     let mut items = Vec::new();
     for row in &state.text_rows {
         if matches!(row.action, TextMenuAction::Cut | TextMenuAction::SelectAll) {
@@ -51,6 +63,7 @@ fn text_rows(state: &EditorContextMenuState) -> Vec<MenuItem> {
             LiteralMenuItem::new(TEXT_ACTION, row.label.clone())
                 .args(json!({ "action": action_name(row.action) }))
                 .shortcut(row.shortcut.clone())
+                .help(i18n.get(help_ftl(row.action)).into_owned())
                 .icon(match row.action {
                     TextMenuAction::Undo => "undo",
                     TextMenuAction::Redo => "redo",
@@ -104,7 +117,7 @@ pub fn line_editor_text_menu(
     if !items.is_empty() {
         items.push(M::Separator);
     }
-    items.extend(text_rows(state));
+    items.extend(text_rows(state, i18n));
     items.extend([
         M::Separator,
         M::submenu(
@@ -246,7 +259,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         self.open_field_context_menu(cx);
-        let items = text_rows(self.context_menu());
+        let items = text_rows(self.context_menu(), self.i18n_entity().read(cx).runtime());
         self.show_menu(anchor, items, window, cx);
     }
 

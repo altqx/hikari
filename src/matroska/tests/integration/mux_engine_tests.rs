@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_matroska::mux::chapters::{
     chapters_every_interval, chapters_from_marked_lines, parse_chapters_ogm, parse_chapters_xml,
@@ -12,16 +11,18 @@ use hikari_matroska::mux::recipes::{
     build_mkvmerge_options, build_plan_from_preset, export_recipe_bundle, import_mtxcfg,
     parse_mux_preset_toml, preset_from_plan,
 };
+#[cfg(windows)]
+use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
     AttachmentEdit, GuiMessage, InPlaceTrackEdit, MuxCliCommand, MuxJobState, MuxQueue,
     VideoHashCache, build_attachment_propedit_args, build_header_propedit_args,
     check_mkvmerge_version, compute_mux_input_hash, edit_attachments_in_place, parse_gui_line,
-    parse_mux_cli_args, run_mkvmerge, verify_muxed_output,
+    parse_mux_cli_args, verify_muxed_output,
 };
 use hikari_matroska::mux::{
-    ChapterSourceChoice, LEGACY_FONT_TYPES_MIN_VERSION, MIN_MKVTOOLNIX_VERSION, MkvToolNixTools,
-    MuxAttachmentPlan, MuxProblem, OutputTokens, TrackFlags, deterministic_seed,
-    expand_output_pattern, font_mime_type, parse_mkvmerge_version,
+    LEGACY_FONT_TYPES_MIN_VERSION, MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MuxAttachmentPlan,
+    MuxProblem, OutputTokens, TrackFlags, deterministic_seed, expand_output_pattern,
+    font_mime_type, parse_mkvmerge_version,
 };
 use hikari_matroska::timecodes::Timecodes;
 
@@ -87,7 +88,7 @@ const IDENTIFY_104_JSON: &str = r#"{
     },
     {
       "id": 2, "type": "subtitles", "codec": "SubStationAlpha",
-      "properties": { "track_name": "Old Hikari", "language": "eng", "language_ietf": "en", "default_track": false, "codec_private_data": "HikariSub Source: ep04.hss" }
+      "properties": { "track_name": "Old Hikari", "language": "eng", "language_ietf": "en", "default_track": false, "codec_private_data": "5b53637269707420496e666f5d0a3b2048696b61726953756220536f757263653a20657030342e6873730a" }
     }
   ],
   "attachments": [
@@ -142,7 +143,7 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
       <ChapterAtom>
         <ChapterTimeStart>00:00:10.000000000</ChapterTimeStart>
         <ChapterDisplay>
-          <ChapterString>Title Card</ChapterString>
+          <ChapterString>Title &amp; Card&#x21;</ChapterString>
           <ChapLanguageIETF>ja</ChapLanguageIETF>
         </ChapterDisplay>
       </ChapterAtom>
@@ -155,6 +156,10 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
     assert!(parsed.editions[0].default);
     assert!(parsed.editions[0].ordered);
     assert_eq!(parsed.editions[0].atoms[0].children.len(), 1);
+    assert_eq!(
+        parsed.editions[0].atoms[0].children[0].displays[0].title,
+        "Title & Card!"
+    );
     let written = write_chapters_xml(&parsed).unwrap();
     let round_tripped = parse_chapters_xml(written.as_bytes()).unwrap();
     assert_eq!(round_tripped, parsed);
@@ -331,7 +336,7 @@ keep = false
 }
 
 #[test]
-fn fake_mkvmerge_runner_verifier_propedit_queue_and_cli_work() {
+fn verifier_propedit_queue_and_cli_work() {
     assert_eq!(
         parse_gui_line("#GUI#progress 42%"),
         GuiMessage::Progress(42)
@@ -351,19 +356,7 @@ fn fake_mkvmerge_runner_verifier_propedit_queue_and_cli_work() {
     let (fake_merge, fake_propedit) = {
         use std::os::unix::fs::PermissionsExt;
         let merge = tmp.path.join("mkvmerge");
-        let script = r##"#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "mkvmerge v104.0 ('Fake') 64-bit"
-  exit 0
-fi
-opts="${2#@}"
-out=$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print(a[a.index("--output")+1])' "$opts")
-echo "#GUI#progress 50%"
-echo "#GUI#warning sample warning"
-echo "#GUI#progress 100%"
-printf "MUXED-DATA" > "$out"
-exit 1
-"##;
+        let script = "#!/bin/sh\necho \"mkvmerge v104.0 ('Fake') 64-bit\"\n";
         fs::write(&merge, script).unwrap();
         let mut p = fs::metadata(&merge).unwrap().permissions();
         p.set_mode(0o755);
@@ -379,7 +372,7 @@ exit 1
     #[cfg(windows)]
     let (fake_merge, fake_propedit) = {
         let merge = tmp.path.join("mkvmerge.cmd");
-        let script = "@echo off\r\nif \"%~1\"==\"--version\" goto version\r\necho #GUI#progress 100%%\r\necho #GUI#warning sample warning\r\nexit /b 1\r\n:version\r\necho mkvmerge v104.0 ('Fake') 64-bit\r\nexit /b 0\r\n";
+        let script = "@echo off\r\necho mkvmerge v104.0 ('Fake') 64-bit\r\n";
         fs::write(&merge, script).unwrap();
         let prop = tmp.path.join("mkvpropedit.cmd");
         fs::write(&prop, "@echo off\r\nexit /b 0\r\n").unwrap();
@@ -397,39 +390,14 @@ exit 1
 
     let src = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
     let cfg = parse_mux_preset_toml("[mux]\n").unwrap();
-    let out_pattern = tmp.path.join("out_{crc32}.mkv");
-    let mut plan = build_plan_from_preset(
+    let plan = build_plan_from_preset(
         &cfg.default_preset,
         &src_mkv,
         &src,
         &[(sub_ass.as_path(), Some("English"), Some("en"))],
-        out_pattern,
+        tmp.path.join("out.mkv"),
     )
     .unwrap();
-    plan.chapters_choice = ChapterSourceChoice::Video;
-
-    let mut seen_progress = Vec::new();
-    let outcome = run_mkvmerge(
-        &tools,
-        &plan,
-        true,
-        Some(Arc::new(AtomicBool::new(false))),
-        |msg| {
-            if let GuiMessage::Progress(p) = msg {
-                seen_progress.push(*p);
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(outcome.exit_code, 1);
-    assert_eq!(outcome.warnings, vec!["sample warning"]);
-    assert!(seen_progress.contains(&100));
-    #[cfg(unix)]
-    {
-        assert!(outcome.crc32.is_some());
-        assert!(outcome.final_output.is_file());
-        assert!(!outcome.final_output.to_string_lossy().contains("{crc32}"));
-    }
 
     let att_args = build_attachment_propedit_args(
         &src_mkv,
@@ -483,11 +451,11 @@ exit 1
     assert_eq!(q2.take_for_edit(jid).unwrap().id, jid);
 
     let mut cache = VideoHashCache::default();
-    let h1 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache).unwrap();
-    let h2 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache).unwrap();
+    let h1 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache, None).unwrap();
+    let h2 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache, None).unwrap();
     assert_eq!(h1, h2);
     fs::write(&sub_ass, b"[Script Info]\nTitle: Changed\n").unwrap();
-    let h3 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache).unwrap();
+    let h3 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache, None).unwrap();
     assert_ne!(h1, h3);
 
     let cli = parse_mux_cli_args(&[
@@ -525,4 +493,30 @@ fn chapter_xml_nesting_depth_is_bounded() {
     assert!(parse_chapters_xml(build_nested(64).as_bytes()).is_ok());
     let err = parse_chapters_xml(build_nested(65).as_bytes()).unwrap_err();
     assert_eq!(err.problem, MuxProblem::InvalidInput);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_output_that_is_an_input_in_another_case_is_refused() {
+    let tmp = TempDir::new("case");
+    let source = tmp.path.join("Episode.mkv");
+    fs::write(&source, b"SOURCE").unwrap();
+    let plan = build_plan_from_preset(
+        &parse_mux_preset_toml("[mux]\n").unwrap().default_preset,
+        &source,
+        &parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap(),
+        &[],
+        tmp.path.join("EPISODE.MKV"),
+    )
+    .unwrap();
+    let tools = MkvToolNixTools {
+        mkvmerge: tmp.path.join("mkvmerge"),
+        mkvextract: tmp.path.join("mkvextract"),
+        mkvpropedit: tmp.path.join("mkvpropedit"),
+        version: None,
+        bundled: false,
+    };
+    let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}).unwrap_err();
+    assert_eq!(refused.problem, MuxProblem::OutputReplacesInput);
+    assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
 }

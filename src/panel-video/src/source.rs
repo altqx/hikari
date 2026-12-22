@@ -152,7 +152,20 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         false
     }
 
+    /// The frame the source last presented, for sources that play on their own clock.
+    fn presented_frame(&self) -> Option<i64> {
+        None
+    }
+
+    /// The frame's start time in ms on the source's own timeline.
+    fn frame_time_ms(&self, _frame: i64) -> Option<i64> {
+        None
+    }
+
     fn on_seek_requested(&self, _frame: i64) {}
+
+    /// No further seek came for a moment: the last one requested must be shown now.
+    fn on_seek_settled(&self) {}
 
     fn on_play_pause_requested(&self) {}
 
