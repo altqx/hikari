@@ -12,7 +12,7 @@ use hikari_audio_core::{
     TapEvent, TapSyllableState, commit_audio_times, legacy_key_from_position, legacy_play_range,
     snap_to_onset, tap_song_ms,
 };
-use hikari_document::Selection;
+use hikari_document::{LineId, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_settings::ids;
 use hikari_shell::{WorkspaceHandle, active_theme};
@@ -546,6 +546,8 @@ impl AudioPanelView {
         self.selection_start_ms = result.start_ms;
         self.selection_end_ms = result.end_ms;
 
+        self.refresh_hidden_lines(cx);
+        let hidden = self.hidden_lines.clone();
         let (spans, before) = self.session_line_spans();
         let has_next = before >= 0 && legacy_key_from_position(&spans, before, 1) != before;
         let text_u16 = self.karaoke.text(self.selection_start_ms);
@@ -569,7 +571,8 @@ impl AudioPanelView {
                 append_duration_ms: append_ms,
                 ..AudioCommitRequest::default()
             };
-            match commit_audio_times(session, &req, None) {
+            let shown = |id: LineId| !hidden.contains(&id);
+            match commit_audio_times(session, &req, Some(&shown)) {
                 Ok(out) => {
                     if let Some(next_id) = out.next {
                         session.set_selection(Selection {

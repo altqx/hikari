@@ -57,6 +57,7 @@ pub fn register_audio_panel(store: &mut PanelRegistrationStore, shared: AudioPan
 #[cfg(test)]
 mod tests {
 
+    use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
@@ -68,7 +69,9 @@ mod tests {
         ram_audio_store,
     };
     use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
-    use hikari_shell::{I18nEntity, PanelCatalog, PanelRegistrationStore, install_shell_globals};
+    use hikari_shell::{
+        I18nEntity, PanelCatalog, PanelRegistrationStore, ShownLines, install_shell_globals,
+    };
     use hikari_test_support::{run_headless, viewport};
 
     use super::*;
@@ -700,6 +703,67 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
             Ok(())
         })
         .expect("headless syllable steps");
+    }
+
+    struct GridFilter(HashSet<LineId>);
+
+    impl gpui::Global for GridFilter {}
+
+    #[test]
+    fn lines_the_grid_filter_hides_are_stepped_over() {
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Shown
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Hidden
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Shown too
+";
+            let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+            let mut doc = DocumentSession::new(document, false);
+            let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
+            doc.set_selection(Selection {
+                active: Some(ids[0]),
+                anchor: Some(ids[0]),
+                extent: Some(ids[0]),
+                selected: std::collections::BTreeSet::from([ids[0]]),
+            });
+            let doc = Arc::new(Mutex::new(doc));
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(Arc::clone(&doc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(shared, cx))
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                cx.set_global(GridFilter(HashSet::from([ids[0], ids[2]])));
+                cx.set_global(ShownLines(|cx| Some(cx.global::<GridFilter>().0.clone())));
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    let active = || doc.lock().unwrap().selection().active;
+                    panel.select_active_line(cx);
+                    assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
+                    assert_eq!(active(), Some(ids[2]));
+                    assert!(panel.dispatch_audio_action("AUDIO_PREVIOUS", cx));
+                    assert_eq!(active(), Some(ids[0]));
+                    assert!(panel.commit_timing(true, cx));
+                    assert_eq!(active(), Some(ids[2]));
+                });
+            })?;
+            let doc = doc.lock().unwrap();
+            assert_eq!(doc.document().lines().count(), 3);
+            Ok(())
+        })
+        .expect("headless grid filter");
     }
 
     #[test]

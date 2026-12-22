@@ -55,6 +55,7 @@ pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
+pub mod shown_lines;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
@@ -254,6 +255,7 @@ pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
     shared_session, shell_window_of,
 };
+pub use shown_lines::{ShownLines, shown_lines};
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,

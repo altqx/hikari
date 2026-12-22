@@ -1,6 +1,5 @@
 use std::{
     borrow::Cow,
-    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -18,7 +17,7 @@ use hikari_shell::{
     DialogWindowSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, OpenFileRequest, ToastHandle,
     ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba, controls::Button,
-    open_dialog_window,
+    open_dialog_window, shown_lines,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
@@ -41,16 +40,6 @@ fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         .0
         .read(cx)
         .active_session_entity()
-}
-
-/// The lines the grid shows (filter passed, folded runs included); `None` means every line.
-/// Paste, move and Export's Shown choice leave the others out, as qt-final's `shownLines` does.
-pub struct ShownLines(pub fn(&App) -> Option<HashSet<LineId>>);
-
-impl Global for ShownLines {}
-
-pub fn shown_lines(cx: &App) -> Option<HashSet<LineId>> {
-    cx.try_global::<ShownLines>().and_then(|s| (s.0)(cx))
 }
 
 fn plain_text_target(cx: &App) -> bool {
