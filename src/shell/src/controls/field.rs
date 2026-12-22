@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
-use hikari_i18n::FluentArgs;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
@@ -20,8 +20,7 @@ use super::style::{
 };
 use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
-use crate::adapters::{I18nEntity, LocaleChanged};
-use crate::seams_adapters::I18nHandle;
+use crate::adapters::I18nEntity;
 
 const COMBO_TEXT_LEFT: f32 = 11.0;
 const COMBO_TEXT_RIGHT: f32 = 29.0;
@@ -1215,7 +1214,18 @@ enum SpinArrow {
     Down,
 }
 
-type SpinFormat = Rc<dyn Fn(i64, &App) -> SharedString>;
+type SpinFormat = Box<dyn Fn(&str) -> String>;
+
+const NUMBER_PLACE: &str = "\u{1}";
+
+/// A [`SpinBox::set_format`] text from a message whose `$arg1` is the number, such as "10 ms".
+/// Set it again when the language changes.
+pub fn number_format(i18n: &I18n, message: &str) -> impl Fn(&str) -> String + 'static {
+    let mut args = FluentArgs::new();
+    args.set("arg1", NUMBER_PLACE);
+    let text = i18n.format(message, &args);
+    move |number| text.replace(NUMBER_PLACE, number)
+}
 
 /// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
 /// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
@@ -1231,8 +1241,8 @@ pub struct SpinBox {
     disabled: bool,
     aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
+    format: Option<SpinFormat>,
     _input_sub: Subscription,
-    _locale_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SpinBoxEvent> for SpinBox {}
@@ -1273,13 +1283,17 @@ impl SpinBox {
             disabled: false,
             aria_label: None,
             hovered: None,
+            format: None,
             _input_sub: sub,
-            _locale_sub: None,
         }
     }
 
     pub fn value(&self) -> i64 {
         self.value
+    }
+
+    pub fn typed_value(&self, cx: &App) -> Option<i64> {
+        self.parse_text(cx).map(|v| v.clamp(self.min, self.max))
     }
 
     pub fn set_step(&mut self, step: i64) {
@@ -1290,34 +1304,7 @@ impl SpinBox {
     /// for the lyrics import's centisecond spin boxes; the value stays an integer.
     pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.decimals = decimals;
-        self.show_value(window, cx);
-    }
-
-    /// Shows the value as `format` writes it, such as "10 ms", in the current language. Typed
-    /// text counts by its digits alone, and text without any is 0.
-    pub fn set_format(
-        &mut self,
-        format: impl Fn(i64, &App) -> SharedString + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.format = Some(Rc::new(format));
-        self._locale_sub = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.clone())
-            .map(|i18n| {
-                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
-                    this.show_value(window, cx);
-                })
-            });
-        self.show_value(window, cx);
-    }
-
-    fn show_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match &self.format {
-            Some(format) => format(self.value, cx),
-            None => value_text(self.value, self.decimals).into(),
-        };
+        let text = self.format_value(self.value);
         self.input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         cx.notify();
@@ -1333,11 +1320,37 @@ impl SpinBox {
         cx.notify();
     }
 
+    /// Puts text around the shown number, such as a unit; typing takes the number out of it again,
+    /// and text without one is 0.
+    pub fn set_format(
+        &mut self,
+        format: impl Fn(&str) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format = Some(Box::new(format));
+        let text = self.format_value(self.value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn set_value_quiet(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let value = value.clamp(self.min, self.max);
+        self.value = value;
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.clamp(self.min, self.max);
         let changed = value != self.value;
         self.value = value;
-        self.show_value(window, cx);
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
         if changed {
             cx.emit(SpinBoxEvent::Changed(value));
         }
@@ -1354,10 +1367,21 @@ impl SpinBox {
         self.commit_text(window, cx);
     }
 
+    fn format_value(&self, value: i64) -> String {
+        let number = value_text(value, self.decimals);
+        match &self.format {
+            Some(format) => format(&number),
+            None => number,
+        }
+    }
+
+    fn parse_text(&self, cx: &App) -> Option<i64> {
+        parse_value(&self.input.read(cx).value(), self.decimals)
+    }
+
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
         let unread = if self.format.is_some() { 0 } else { self.value };
-        let value = parse_value(&text, self.decimals).unwrap_or(unread);
+        let value = self.parse_text(cx).unwrap_or(unread);
         self.set_value(value, window, cx);
     }
 
@@ -1546,6 +1570,7 @@ mod tests {
         assert_eq!(parse_value("12 frames", 0), Some(12));
         assert_eq!(parse_value("25 ms", 0), Some(25));
         assert_eq!(parse_value("-40 ms", 0), Some(-40));
+        assert_eq!(parse_value("2.50 s", 2), Some(250));
         assert_eq!(parse_value("1.5", 0), Some(15));
         assert_eq!(parse_value("", 2), None);
     }

@@ -44,6 +44,7 @@ pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
+pub mod pending_edits;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
@@ -56,6 +57,7 @@ pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
+pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod widgets;
@@ -63,8 +65,8 @@ pub mod window_frame;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
+    SharedSessionEntity, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -101,8 +103,9 @@ pub use file_dialog::{
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
     OpenFolderRequest, SaveFileRequest, VIDEO_EXTENSIONS, all_files_filter, audio_filters,
     ensure_default_extension, filter_matching_paths, is_video_extension, keyframes_filters,
-    lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
+    lyrics_filters, path_to_file_url, picker_folder, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
+    with_picker_folder,
 };
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
@@ -202,6 +205,7 @@ pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
     empty_state_icon_asset_path, panel_padding_px,
 };
+pub use pending_edits::commit_pending_edits;
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
@@ -255,6 +259,10 @@ pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, s
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
     TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+};
+pub use unapplied_work::{
+    UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
+    register_unapplied_work,
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,

@@ -4,7 +4,6 @@ use gpui::{
     canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::InputState;
-use hikari_i18n::FluentArgs;
 use hikari_settings::Tier;
 
 use std::cell::Cell;
@@ -12,7 +11,7 @@ use std::rc::Rc;
 
 use super::button::{Button, ButtonKind, JoinedEdges, LinkButton, ToolButton};
 use super::date_picker::{DatePicker, DateShortcut, local_today};
-use super::field::{ComboBox, ComboTier, SpinBox, TextField};
+use super::field::{ComboBox, ComboTier, SpinBox, TextField, number_format};
 use super::focus::control_scope;
 use super::popover::Popover;
 use super::range::{ProgressBar, ScrollBar, ScrollBarStyle, Slider};
@@ -86,16 +85,11 @@ impl ControlGallery {
             spin.set_disabled(true, cx);
             spin
         });
-        let unit_text = i18n.clone();
+        let unit = number_format(i18n.read(cx).runtime(), "time-shift-ms");
         let unit_spin = cx.new(|cx| {
             let mut spin = SpinBox::new(10, 0, 100_000, window, cx);
             spin.set_step(10);
-            let format = move |value: i64, cx: &App| {
-                let mut args = FluentArgs::new();
-                args.set("arg1", value);
-                unit_text.read(cx).format("time-shift-ms", &args).into()
-            };
-            spin.set_format(format, window, cx);
+            spin.set_format(unit, window, cx);
             spin
         });
         let styles = cx.new(|cx| ChooseStylesPopover::new(i18n.clone(), window, cx));

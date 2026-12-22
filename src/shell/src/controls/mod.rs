@@ -25,7 +25,7 @@ pub use date_picker::{
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
     FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
-    padded_text_area, spin_box_height,
+    number_format, padded_text_area, spin_box_height,
 };
 pub(crate) use focus::push_button_focused;
 pub use focus::{

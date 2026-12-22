@@ -128,11 +128,42 @@ fn forget_window(cx: &mut App, closed: GpuiWindowId) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gpui::{Empty, TestAppContext, WindowHandle};
-    use hikari_document::{StagedOpen, text_import_file};
+    use hikari_document::{DocumentSession, SessionDiff, StagedOpen, text_import_file};
 
     use super::*;
     use crate::WorkspaceEntity;
+
+    #[gpui::test]
+    fn panels_hear_of_an_edit_that_keeps_the_selection(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let shared = cx.new(|cx| {
+            let mut shared = SharedSessionEntity::new();
+            shared.bind_workspace(&workspace, cx);
+            shared
+        });
+        let session = workspace.update(cx, |workspace, cx| {
+            workspace.create_new(cx);
+            workspace.active_session_entity().expect("session")
+        });
+        cx.run_until_parked();
+
+        let heard: Rc<RefCell<Vec<SessionDiff>>> = Rc::default();
+        let record = Rc::clone(&heard);
+        cx.update(|cx| {
+            cx.subscribe(&shared, move |_, diff, _| record.borrow_mut().push(*diff))
+                .detach();
+        });
+        session.update(cx, |session, cx| {
+            session.replace_session(DocumentSession::new_empty_ass(), cx);
+        });
+        cx.run_until_parked();
+        let diff = heard.borrow()[0];
+        assert!(diff.document && !diff.selection);
+    }
 
     fn id(window: WindowHandle<Empty>) -> GpuiWindowId {
         gpui::AnyWindowHandle::from(window).window_id()

@@ -23,7 +23,7 @@ use super::dialog_window::{
     accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
     palette, plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, document_title, is_untitled, save_failed, unsaved_documents};
+use super::file_menu::{Unsaved, document_title, edited_documents, is_untitled, save_failed};
 use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
@@ -477,7 +477,7 @@ enum Later {
 }
 
 pub(super) fn save_all(cx: &mut App) -> Value {
-    let docs = unsaved_documents(cx);
+    let docs = edited_documents(cx);
     let count = docs.len();
     let direct: Vec<DocumentId> = docs
         .iter()
