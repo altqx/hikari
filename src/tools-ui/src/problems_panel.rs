@@ -39,7 +39,7 @@ use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
-pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_QC_NOTES";
+pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_SHOW_QC_NOTES";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const READING_SOURCE: &str = "reading";
 pub const EFFECTS_SOURCE: &str = "effects";
@@ -1618,7 +1618,7 @@ impl PanelRegistration for ProblemsPanelRegistration {
         PanelDescriptor {
             icon: Some("problems".into()),
             preferred_placement: DockPlacement::Right,
-            minimum_body_hint: size(px(280.0), px(220.0)),
+            minimum_body_hint: size(px(300.0), px(220.0)),
             toggle_command: Some(QC_NOTES_COMMAND_ID.into()),
             ..PanelDescriptor::new(PROBLEMS_PANEL_NAME, "qc-notes-problems")
         }

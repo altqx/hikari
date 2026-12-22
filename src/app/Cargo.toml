@@ -53,10 +53,14 @@ hikari-minisign = { path = "../minisign" }
 hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
+hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
+hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
+hikari-onboarding = { path = "../onboarding" }
+hikari-panel-home = { path = "../panel-home" }
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-panel-video.workspace = true
 hikari-panel-workspace.workspace = true
@@ -73,12 +77,17 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
+hikari-text-encoding = { path = "../text-encoding" }
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
+hikari-vcs-panel = { path = "../vcs-panel" }
 hikari-video = { path = "../video" }
+image.workspace = true
+smallvec.workspace = true
 hikari-visual-overlay.workspace = true
+hikari-visual-tools.workspace = true
 hikari-webview-core.workspace = true
 hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
@@ -109,7 +118,6 @@ hikari-editor-core = { path = "../editor-core" }
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
-hikari-visual-tools.workspace = true
 
 [[bench]]
 name = "editor_app_perf"
