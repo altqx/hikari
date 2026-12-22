@@ -76,7 +76,7 @@ impl BringOver {
         } else {
             importer.status().to_owned()
         };
-        Some(Self {
+        let mut bring = Self {
             names,
             importer,
             written,
@@ -87,7 +87,9 @@ impl BringOver {
             search_focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
-        })
+        };
+        bring.reset();
+        Some(bring)
     }
 
     pub(super) fn chosen_values(&self) -> BTreeMap<String, SettingValue> {
@@ -571,6 +573,7 @@ impl GettingStartedView {
                 div()
                     .id(("settings-import-row", index))
                     .relative()
+                    .w_full()
                     .flex()
                     .flex_row_for(direction(cx))
                     .items_center()
@@ -601,7 +604,7 @@ impl GettingStartedView {
                     }))
                     .child(
                         div()
-                            .w(px(16.0))
+                            .w(px(22.0))
                             .flex_none()
                             .map(|d| super::margin_start(d, -6.0, cx))
                             .child(
@@ -640,23 +643,29 @@ impl GettingStartedView {
                             .child(row.current.clone()),
                     )
                     .child(
-                        div().w(px(STATUS_COLUMN)).flex_none().child(
-                            div()
-                                .flex()
-                                .flex_row_for(direction(cx))
-                                .items_center()
-                                .justify_center()
-                                .h(px(20.0))
-                                .px(px(6.0))
-                                .rounded(px(2.0))
-                                .bg(colour_to_rgba(roles.panel()))
-                                .border_1()
-                                .border_color(colour_to_rgba(chip_border))
-                                .text_size(type_role_size(11.0))
-                                .text_color(colour_to_rgba(chip_ink))
-                                .when(row.selectable, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                .child(status_of(&row, cx)),
-                        ),
+                        div()
+                            .w(px(STATUS_COLUMN))
+                            .flex_none()
+                            .flex()
+                            .flex_row_for(direction(cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .flex_row_for(direction(cx))
+                                    .items_center()
+                                    .justify_center()
+                                    .h(px(20.0))
+                                    .px(px(6.0))
+                                    .rounded(px(2.0))
+                                    .bg(colour_to_rgba(roles.panel()))
+                                    .border_1()
+                                    .border_color(colour_to_rgba(chip_border))
+                                    .text_size(type_role_size(11.0))
+                                    .text_color(colour_to_rgba(chip_ink))
+                                    .when(row.selectable, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                    .child(status_of(&row, cx)),
+                            ),
                     )
                     .into_any_element()
             })

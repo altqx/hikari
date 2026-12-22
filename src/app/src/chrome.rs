@@ -282,13 +282,14 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
         }
         GettingStartedOutcome::Skipped { due: true } => {
             let i18n = cx.global::<I18nHandle>().0.read(cx);
-            let message = format!(
-                "{}\n{}",
-                i18n.get("getting-started-default-settings-in-use"),
-                i18n.get("getting-started-help-getting-started-opens-the")
-            );
+            let title = i18n
+                .get("getting-started-default-settings-in-use")
+                .into_owned();
+            let text = i18n
+                .get("getting-started-help-getting-started-opens-the")
+                .into_owned();
             if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
-                toasts.update(cx, |t, cx| t.push(ToastLevel::Info, message, None, cx));
+                toasts.update(cx, |t, cx| t.push_notice(ToastLevel::Info, title, text, cx));
             }
         }
         GettingStartedOutcome::Skipped { due: false } => {}
