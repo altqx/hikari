@@ -8,6 +8,7 @@ pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
+pub mod dynamic_menu;
 pub mod file_dialog;
 pub mod focus;
 pub mod fonts;
@@ -15,12 +16,17 @@ pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_overlay;
+pub mod key_router;
 pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
 pub mod menu_data;
+pub mod menu_help;
+pub mod menu_hosts;
+pub mod menu_icons;
 pub mod menu_placement;
+pub mod menu_popup;
 pub mod occlusion;
 pub mod overlays;
 pub mod panel;
@@ -57,6 +63,7 @@ pub use dialog_frame::{
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
+pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
@@ -90,6 +97,10 @@ pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
+pub use key_router::{
+    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
+    TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context, route_shell_keys,
+};
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
     HotkeyWindow, HoveredPanelKeyRouter, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
@@ -98,8 +109,8 @@ pub use keymap::{
     display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label,
     hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
     is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
-    open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys, portable_keys,
-    retired_hotkey_notice_ftl, text_field_owns_key,
+    open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
+    portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
@@ -109,25 +120,32 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,
-    RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
+    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
+pub use menu_help::{MenuHelp, menu_help, menu_help_text};
+pub use menu_hosts::{
+    MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
+    menu_bar_for, show_context_menu, show_dialog, update_context_menu,
+};
+pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
+pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
     DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
     OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogAction, DialogButton,
-    DialogButtonRole, DialogCallback, DialogContent, DialogControl, DialogHost, DialogHostEvent,
-    DialogMemoryStore, DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType,
-    DialogWindowHandle, DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS,
-    Modality, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
-    ToastButton, ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value,
-    cancel_answer, clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
-    is_question, last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer,
-    safe_prefill, same_dialog,
+    ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
+    DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState, DialogCallback,
+    DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
+    DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle, DialogWindowSpec,
+    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
+    SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
+    ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
+    dialog_value_type, filled_by_name, initial_dialog_result, is_question, last_dialog_answer,
+    named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,

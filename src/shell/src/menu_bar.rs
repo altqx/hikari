@@ -1,19 +1,29 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, Point,
-    Render, Rgba, SharedString, Size, Subscription, Window, WindowId, accesskit, div, prelude::*,
+    AnyView, App, Bounds, Context, Entity, EventEmitter, FocusHandle, HighlightStyle, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size,
+    StyledText, Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
     px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::{ResolvedTheme, ThemeMetrics};
+use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
-use crate::commands::{CommandAvailability, CommandRegistry};
+use crate::commands::CommandRegistry;
+use crate::dynamic_menu::fill_open_submenus;
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
-use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
+use crate::menu_help::set_menu_help;
+use crate::menu_hosts::register_menu_bar;
+use crate::menu_popup::{
+    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
+    capture_shortcut, command_id_of, literal_args, render_menu_popups, row_action,
+};
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
@@ -35,19 +45,12 @@ pub struct RenderedMenuRow {
     pub colours: MenuRowColours,
 }
 
-/// Resolves the foreground colours for an enabled or disabled menu row from the active theme.
-pub fn menu_row_colours(theme: &ResolvedTheme, enabled: bool) -> MenuRowColours {
-    if enabled {
-        MenuRowColours {
-            label: colour_to_rgba(theme.roles.text()),
-            shortcut: colour_to_rgba(theme.roles.muted()),
-        }
-    } else {
-        let disabled = colour_to_rgba(theme.roles.disabled());
-        MenuRowColours {
-            label: disabled,
-            shortcut: disabled,
-        }
+/// A menu row's label and shortcut colours. Disabled rows keep them, as in qt-final: only
+/// their icon and check box dim.
+pub fn menu_row_colours(theme: &ResolvedTheme) -> MenuRowColours {
+    MenuRowColours {
+        label: colour_to_rgba(theme.roles.text()),
+        shortcut: colour_to_rgba(theme.roles.muted()),
     }
 }
 
@@ -56,6 +59,8 @@ pub fn menu_row_colours(theme: &ResolvedTheme, enabled: bool) -> MenuRowColours 
 pub struct ParsedLabel<'a> {
     pub text: Cow<'a, str>,
     pub mnemonic: Option<char>,
+    /// Byte range of the underlined character inside `text`.
+    pub mnemonic_range: Option<std::ops::Range<usize>>,
 }
 
 /// Parses a Fluent menu label with `&` mnemonic markers (`&File`, `Save &as…`, `A && B`).
@@ -64,10 +69,12 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
         return ParsedLabel {
             text: Cow::Borrowed(raw),
             mnemonic: None,
+            mnemonic_range: None,
         };
     }
     let mut out = String::with_capacity(raw.len());
     let mut mnemonic = None;
+    let mut mnemonic_range = None;
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
         if ch == '&' {
@@ -76,6 +83,7 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
                 Some(next) => {
                     if mnemonic.is_none() {
                         mnemonic = next.to_lowercase().next();
+                        mnemonic_range = Some(out.len()..out.len() + next.len_utf8());
                     }
                     out.push(next);
                 }
@@ -88,6 +96,7 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
     ParsedLabel {
         text: Cow::Owned(out),
         mnemonic,
+        mnemonic_range,
     }
 }
 
@@ -97,18 +106,56 @@ pub enum MenuItem {
         command_id: Cow<'static, str>,
         label_ftl: Cow<'static, str>,
     },
+    /// A row with an already-localised label that dispatches `command_id` with JSON args.
+    Literal(Box<LiteralMenuItem>),
     LabelOnly {
         label_ftl: Cow<'static, str>,
     },
+    Heading {
+        label_ftl: Cow<'static, str>,
+    },
+    /// `icon` overrides the label's icon role; `enabled: Some(false)` greys the row and keeps it shut;
+    /// `checked` draws a check like a checkable row. A submenu with no rows is always disabled.
     Submenu {
         id: Cow<'static, str>,
         label_ftl: Cow<'static, str>,
         items: Vec<MenuItem>,
+        icon: Option<SharedString>,
+        enabled: Option<bool>,
+        checked: Option<bool>,
+        detail: Option<SharedString>,
     },
     Separator,
+    /// A row drawn by the caller's view (a slider, a note); never highlighted or activated, and
+    /// it keeps the menu open. The view re-renders on its own while the menu is open.
+    View(MenuView),
 }
 
+/// The view behind a [`MenuItem::View`] row; rows compare by entity.
+#[derive(Clone)]
+pub struct MenuView(pub AnyView);
+
+impl std::fmt::Debug for MenuView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MenuView")
+            .field(&self.0.entity_id())
+            .finish()
+    }
+}
+
+impl PartialEq for MenuView {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.entity_id() == other.0.entity_id()
+    }
+}
+
+impl Eq for MenuView {}
+
 impl MenuItem {
+    pub fn view(view: impl Into<AnyView>) -> Self {
+        Self::View(MenuView(view.into()))
+    }
+
     pub fn command(
         command_id: impl Into<Cow<'static, str>>,
         label_ftl: impl Into<Cow<'static, str>>,
@@ -125,6 +172,19 @@ impl MenuItem {
         }
     }
 
+    pub fn heading(label_ftl: impl Into<Cow<'static, str>>) -> Self {
+        Self::Heading {
+            label_ftl: label_ftl.into(),
+        }
+    }
+
+    pub fn literal(
+        command_id: impl Into<Cow<'static, str>>,
+        label: impl Into<SharedString>,
+    ) -> LiteralMenuItem {
+        LiteralMenuItem::new(command_id, label)
+    }
+
     pub fn submenu(
         id: impl Into<Cow<'static, str>>,
         label_ftl: impl Into<Cow<'static, str>>,
@@ -134,7 +194,148 @@ impl MenuItem {
             id: id.into(),
             label_ftl: label_ftl.into(),
             items,
+            icon: None,
+            enabled: None,
+            checked: None,
+            detail: None,
         }
+    }
+
+    /// Sets a submenu row's right-hand detail text (qt-final `detailText`); other rows are returned unchanged.
+    pub fn submenu_detail(mut self, text: impl Into<SharedString>) -> Self {
+        if let Self::Submenu { detail, .. } = &mut self {
+            *detail = Some(text.into());
+        }
+        self
+    }
+
+    /// Sets a submenu row's icon role; other rows are returned unchanged.
+    pub fn submenu_icon(mut self, role: impl Into<SharedString>) -> Self {
+        if let Self::Submenu { icon, .. } = &mut self {
+            *icon = Some(role.into());
+        }
+        self
+    }
+
+    /// Sets whether a submenu row can open; other rows are returned unchanged.
+    pub fn submenu_enabled(mut self, on: bool) -> Self {
+        if let Self::Submenu { enabled, .. } = &mut self {
+            *enabled = Some(on);
+        }
+        self
+    }
+
+    /// Shows a submenu row as a checkable row in state `on`; other rows are returned unchanged.
+    pub fn submenu_checked(mut self, on: bool) -> Self {
+        if let Self::Submenu { checked, .. } = &mut self {
+            *checked = Some(on);
+        }
+        self
+    }
+}
+
+/// A context-menu row with a literal label. `enabled` / `checked` override the command registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiteralMenuItem {
+    pub command_id: Cow<'static, str>,
+    pub label: SharedString,
+    pub args: serde_json::Value,
+    pub shortcut: Option<SharedString>,
+    pub detail: Option<SharedString>,
+    pub icon: Option<SharedString>,
+    pub enabled: Option<bool>,
+    pub checked: Option<bool>,
+    pub radio: bool,
+    pub strong: bool,
+    pub help: Option<SharedString>,
+    /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
+    pub gesture: Option<(HotkeyWindow, bool)>,
+    pub closes_menu: bool,
+}
+
+impl LiteralMenuItem {
+    pub fn new(command_id: impl Into<Cow<'static, str>>, label: impl Into<SharedString>) -> Self {
+        Self {
+            command_id: command_id.into(),
+            label: label.into(),
+            args: serde_json::Value::Null,
+            shortcut: None,
+            detail: None,
+            icon: None,
+            enabled: None,
+            checked: None,
+            radio: false,
+            strong: false,
+            help: None,
+            gesture: None,
+            closes_menu: false,
+        }
+    }
+
+    pub fn help(mut self, help: impl Into<SharedString>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+
+    pub fn args(mut self, args: serde_json::Value) -> Self {
+        self.args = args;
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        let shortcut = shortcut.into();
+        self.shortcut = (!shortcut.is_empty()).then_some(shortcut);
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
+        self.icon = Some(role.into());
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = Some(enabled);
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
+    }
+
+    pub fn radio(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self.radio = true;
+        self
+    }
+
+    pub fn strong(mut self) -> Self {
+        self.strong = true;
+        self
+    }
+
+    /// Shift+click opens shortcut capture for the command in `window`, and Ctrl+click the
+    /// command's second hotkey when `has_second`, as qt-final's mapped buttons do.
+    pub fn gesture(mut self, window: HotkeyWindow, has_second: bool) -> Self {
+        self.gesture = Some((window, has_second));
+        self
+    }
+
+    /// Closes the menu although the row is checkable; checkable rows keep it open otherwise.
+    pub fn closes_menu(mut self) -> Self {
+        self.closes_menu = true;
+        self
+    }
+}
+
+impl From<LiteralMenuItem> for MenuItem {
+    fn from(item: LiteralMenuItem) -> Self {
+        Self::Literal(Box::new(item))
     }
 }
 
@@ -198,16 +399,19 @@ impl MenuBarModel {
 fn collect_item_ids<'a>(items: &'a [MenuItem], out: &mut Vec<&'a str>) {
     for item in items {
         match item {
-            MenuItem::Command { label_ftl, .. } | MenuItem::LabelOnly { label_ftl } => {
+            MenuItem::Command { label_ftl, .. }
+            | MenuItem::LabelOnly { label_ftl }
+            | MenuItem::Heading { label_ftl } => {
                 out.push(label_ftl.as_ref());
             }
+            MenuItem::Literal(_) => {}
             MenuItem::Submenu {
                 label_ftl, items, ..
             } => {
                 out.push(label_ftl.as_ref());
                 collect_item_ids(items, out);
             }
-            MenuItem::Separator => {}
+            MenuItem::Separator | MenuItem::View(_) => {}
         }
     }
 }
@@ -217,7 +421,14 @@ pub enum MenuBarEvent {
     CommandTriggered(String),
     MenuOpened(usize),
     MenuClosed,
+    /// Down, Up, Enter or Space on trailing keyboard stop `k` (see [`MenuBarHost::set_trailing_stops`]);
+    /// the bar has already left keyboard mode.
+    TrailingStopActivated(usize),
 }
+
+const TITLE_HEIGHT: f32 = 26.0;
+const TITLE_PADDING_X: f32 = 8.0;
+const BAR_INSET: f32 = 2.0;
 
 /// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
@@ -225,10 +436,15 @@ pub struct MenuBarHost {
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     open_menu: Option<usize>,
-    open_submenu: Option<usize>,
-    highlighted_item: Option<usize>,
+    nav: MenuNav,
+    keyboard_title: Option<usize>,
+    trailing_stops: usize,
+    show_mnemonics: bool,
     cached_i18n_gen: u64,
     cached_top_labels: Vec<SharedString>,
+    cached_top_mnemonics: Vec<Option<std::ops::Range<usize>>>,
+    title_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
+    focus: Option<FocusHandle>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
@@ -244,10 +460,15 @@ impl MenuBarHost {
             i18n,
             keymap,
             open_menu: None,
-            open_submenu: None,
-            highlighted_item: None,
+            nav: MenuNav::default(),
+            keyboard_title: None,
+            trailing_stops: 0,
+            show_mnemonics: false,
             cached_i18n_gen: 0,
             cached_top_labels: Vec::new(),
+            cached_top_mnemonics: Vec::new(),
+            title_bounds: Rc::default(),
+            focus: None,
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
@@ -289,14 +510,29 @@ impl MenuBarHost {
         self.open_menu.is_some()
     }
 
+    /// `true` while F10 or an Alt tap has put the bar in keyboard mode (a title is focused).
+    pub fn is_keyboard_active(&self) -> bool {
+        self.keyboard_title.is_some()
+    }
+
+    pub fn nav(&self) -> &MenuNav {
+        &self.nav
+    }
+
     pub fn open_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.model.menus.len() {
             return;
         }
+        let switching = self.open_menu.is_some();
         self.open_menu = Some(index);
-        self.open_submenu = None;
-        self.highlighted_item = first_interactive_index(&self.model.menus[index].items);
-        let region = OcclusionRegion::Rect(self.dropdown_bounds(index));
+        self.nav = MenuNav::opened();
+        if switching {
+            self.nav.skip_hover_guard();
+        }
+        if self.keyboard_title.is_some() {
+            self.keyboard_title = Some(index);
+        }
+        let region = OcclusionRegion::Rect(self.estimated_dropdown_bounds(index));
         if self.occlusion_id.is_some() {
             update_global_occlusion(self.occlusion_id, region, cx);
         } else {
@@ -304,6 +540,11 @@ impl MenuBarHost {
         }
         cx.emit(MenuBarEvent::MenuOpened(index));
         cx.notify();
+    }
+
+    fn open_menu_from_keyboard(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.keyboard_title = Some(index);
+        self.open_menu(index, cx);
     }
 
     pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -315,30 +556,68 @@ impl MenuBarHost {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open_menu.is_some() {
-            self.open_menu = None;
-            self.open_submenu = None;
-            self.highlighted_item = None;
+        if self.open_menu.take().is_some() {
+            self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
+            if let Some(window) = self.window_id {
+                set_menu_help(window, None, cx);
+            }
             cx.emit(MenuBarEvent::MenuClosed);
             cx.notify();
         }
     }
 
-    fn dropdown_bounds(&self, index: usize) -> Bounds<gpui::Pixels> {
+    /// Closes any open menu and leaves keyboard mode.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.keyboard_title = None;
+        self.show_mnemonics = false;
+        self.close(cx);
+        cx.notify();
+    }
+
+    /// F10 / Alt tap: focus the first title (or leave keyboard mode when already there).
+    pub fn toggle_keyboard_focus(&mut self, cx: &mut Context<Self>) {
+        if self.keyboard_title.is_some() || self.open_menu.is_some() {
+            self.dismiss(cx);
+        } else if !self.model.menus.is_empty() {
+            self.keyboard_title = Some(0);
+            self.show_mnemonics = true;
+            cx.notify();
+        }
+    }
+
+    pub fn set_show_mnemonics(&mut self, show: bool, cx: &mut Context<Self>) {
+        let show = show || self.keyboard_title.is_some();
+        if self.show_mnemonics != show {
+            self.show_mnemonics = show;
+            cx.notify();
+        }
+    }
+
+    fn estimated_dropdown_bounds(&self, index: usize) -> Bounds<Pixels> {
         let item_count = self
             .model
             .menus
             .get(index)
             .map_or(1, |m| m.items.len().max(1));
+        let origin = self
+            .title_bounds
+            .borrow()
+            .get(index)
+            .copied()
+            .flatten()
+            .map_or(
+                Point {
+                    x: px(BAR_INSET),
+                    y: px(ThemeMetrics::HEADER_HEIGHT),
+                },
+                |b| b.bottom_left(),
+            );
         Bounds {
-            origin: Point {
-                x: px(ThemeMetrics::SPACING[1] + (index as f32) * 56.0),
-                y: px(ThemeMetrics::HEADER_HEIGHT),
-            },
+            origin,
             size: Size {
-                width: px(220.0),
-                height: px(item_count as f32 * ThemeMetrics::CONTROL_HEIGHT + 8.0),
+                width: px(240.0),
+                height: px(item_count as f32 * MENU_ROW_HEIGHT + 2.0),
             },
         }
     }
@@ -350,45 +629,130 @@ impl MenuBarHost {
             .runtime()
             .pipe(|i18n| self.model.find_by_mnemonic(ch, i18n));
         if let Some(index) = idx {
-            self.open_menu(index, cx);
+            self.open_menu_from_keyboard(index, cx);
             true
         } else {
             false
         }
     }
 
+    /// Sets how many keyboard stops follow the menu titles in keyboard mode (title-row buttons
+    /// drawn by the host). Arrow keys, Home and End walk over them; activating one emits
+    /// [`MenuBarEvent::TrailingStopActivated`].
+    pub fn set_trailing_stops(&mut self, count: usize, cx: &mut Context<Self>) {
+        if self.trailing_stops == count {
+            return;
+        }
+        self.trailing_stops = count;
+        let last = self.model.menus.len() + count;
+        if self.keyboard_title.is_some_and(|stop| stop >= last) {
+            self.keyboard_title = last.checked_sub(1);
+        }
+        cx.notify();
+    }
+
+    /// The trailing stop that has keyboard focus, counted from 0 after the menu titles.
+    pub fn keyboard_trailing_stop(&self) -> Option<usize> {
+        let titles = self.model.menus.len();
+        self.keyboard_title
+            .filter(|&stop| stop >= titles && self.open_menu.is_none())
+            .map(|stop| stop - titles)
+    }
+
     pub fn move_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.model.menus.len();
+        let len = if self.open_menu.is_some() {
+            self.model.menus.len()
+        } else {
+            self.model.menus.len() + self.trailing_stops
+        };
         if len == 0 {
             return;
         }
-        let current = self.open_menu.unwrap_or(0) as isize;
+        let current = self.open_menu.or(self.keyboard_title).unwrap_or(0) as isize;
         let next = (current + delta).rem_euclid(len as isize) as usize;
-        self.open_menu(next, cx);
+        if self.open_menu.is_some() {
+            self.open_menu_from_keyboard(next, cx);
+        } else {
+            self.keyboard_title = Some(next);
+            cx.notify();
+        }
     }
 
-    pub fn move_item(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(menu_idx) = self.open_menu else {
-            return;
-        };
-        let items = &self.model.menus[menu_idx].items;
-        let interactive: Vec<usize> = items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| (!matches!(item, MenuItem::Separator)).then_some(i))
-            .collect();
-        if interactive.is_empty() {
-            return;
+    /// Routes a key press while the bar is in keyboard mode or a menu is open. Returns `true` when consumed.
+    pub fn handle_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let rtl = self.i18n.read(cx).direction().is_rtl();
+        if let Some(open) = self.open_menu {
+            let Some(menu) = self.model.menus.get(open) else {
+                return false;
+            };
+            let items = menu.items.clone();
+            let outcome =
+                self.nav
+                    .handle_key(&items, keystroke, self.i18n.read(cx).runtime(), rtl, cx);
+            match outcome {
+                MenuKeyOutcome::Handled => cx.notify(),
+                MenuKeyOutcome::Activate(item) => {
+                    self.activate_item(item, Modifiers::default(), window, cx)
+                }
+                MenuKeyOutcome::Dismiss => {
+                    self.close(cx);
+                    if self.keyboard_title.is_some() {
+                        self.keyboard_title = Some(open);
+                    }
+                }
+                MenuKeyOutcome::NextMenu => self.move_menu(1, cx),
+                MenuKeyOutcome::PreviousMenu => self.move_menu(-1, cx),
+                MenuKeyOutcome::Unhandled => return false,
+            }
+            return true;
         }
-        let pos = self
-            .highlighted_item
-            .and_then(|cur| interactive.iter().position(|&i| i == cur))
-            .unwrap_or(0) as isize;
-        let next = interactive[(pos + delta).rem_euclid(interactive.len() as isize) as usize];
-        self.highlighted_item = Some(next);
-        self.open_submenu =
-            matches!(items.get(next), Some(MenuItem::Submenu { .. })).then_some(next);
-        cx.notify();
+        let Some(title) = self.keyboard_title else {
+            return false;
+        };
+        let m = keystroke.modifiers;
+        if m.control || m.platform {
+            self.dismiss(cx);
+            return false;
+        }
+        let (forward, back) = if rtl {
+            ("left", "right")
+        } else {
+            ("right", "left")
+        };
+        match keystroke.key.as_str() {
+            key if key == forward => self.move_menu(1, cx),
+            key if key == back => self.move_menu(-1, cx),
+            "down" | "up" | "enter" | "space" => match title.checked_sub(self.model.menus.len()) {
+                Some(stop) => {
+                    self.dismiss(cx);
+                    cx.emit(MenuBarEvent::TrailingStopActivated(stop));
+                }
+                None => self.open_menu_from_keyboard(title, cx),
+            },
+            "home" | "end" => {
+                let last = (self.model.menus.len() + self.trailing_stops).saturating_sub(1);
+                self.keyboard_title = Some(if keystroke.key == "home" { 0 } else { last });
+                cx.notify();
+            }
+            "escape" | "f10" => self.dismiss(cx),
+            key => {
+                let opened = key.chars().count() == 1
+                    && key
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| self.activate_mnemonic(ch, cx));
+                if !opened {
+                    self.dismiss(cx);
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     pub fn display_shortcut_for_command(&self, command_id: &str, cx: &App) -> Option<String> {
@@ -405,7 +769,7 @@ impl MenuBarHost {
         cx: &mut Context<Self>,
     ) {
         if shift_held {
-            self.close(cx);
+            self.dismiss(cx);
             let _ = open_shortcut_gesture(
                 &command_id,
                 None,
@@ -425,30 +789,126 @@ impl MenuBarHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close(cx);
-        cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
-        let _ = CommandRegistry::dispatch_global(
-            &command_id,
-            &serde_json::Value::Null,
-            Some(window),
-            cx,
-        );
+        self.trigger_with_args(command_id, serde_json::Value::Null, window, cx);
     }
 
-    fn item_availability(item: &MenuItem, cx: &App) -> (CommandAvailability, bool) {
-        match item {
-            MenuItem::Command { command_id, .. } => {
-                if let Some(reg) = cx.try_global::<CommandRegistry>() {
-                    (
-                        reg.availability(command_id, cx),
-                        reg.is_checked(command_id, cx),
-                    )
-                } else {
-                    (CommandAvailability::Enabled, false)
-                }
+    fn trigger_with_args(
+        &mut self,
+        command_id: String,
+        args: serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss(cx);
+        cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+        let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);
+    }
+
+    fn activate_item(
+        &mut self,
+        item: MenuItem,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(command_id) = command_id_of(&item).map(str::to_owned) else {
+            return;
+        };
+        match row_action(&item, modifiers, cx) {
+            RowAction::Capture => {
+                self.dismiss(cx);
+                capture_shortcut(&item, modifiers, window, cx);
             }
-            MenuItem::LabelOnly { .. } => (CommandAvailability::Disabled(None), false),
-            MenuItem::Submenu { .. } | MenuItem::Separator => (CommandAvailability::Enabled, false),
+            RowAction::Run { keep_open: true } => {
+                cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+                let _ = CommandRegistry::dispatch_global(
+                    &command_id,
+                    &literal_args(&item),
+                    Some(window),
+                    cx,
+                );
+                cx.notify();
+            }
+            RowAction::Run { keep_open: false } => {
+                self.trigger_with_args(command_id, literal_args(&item), window, cx)
+            }
+        }
+    }
+
+    fn title_at(&self, position: Point<Pixels>) -> Option<usize> {
+        self.title_bounds
+            .borrow()
+            .iter()
+            .position(|b| b.is_some_and(|b| b.contains(&position)))
+    }
+
+    fn refresh_labels(&mut self, cx: &mut Context<Self>) {
+        let i18n_gen = self.i18n.read(cx).generation();
+        if self.cached_i18n_gen == i18n_gen
+            && self.cached_top_labels.len() == self.model.menus.len()
+        {
+            return;
+        }
+        let i18n = self.i18n.read(cx).runtime();
+        self.cached_top_labels.clear();
+        self.cached_top_mnemonics.clear();
+        for menu in &self.model.menus {
+            let raw = i18n.get(menu.label_ftl.as_ref());
+            let parsed = parse_mnemonic(&raw);
+            self.cached_top_labels
+                .push(SharedString::from(parsed.text.into_owned()));
+            self.cached_top_mnemonics.push(parsed.mnemonic_range);
+        }
+        self.cached_i18n_gen = i18n_gen;
+    }
+}
+
+impl MenuPopupHost for MenuBarHost {
+    fn menu_parts(&mut self) -> Option<(&[MenuItem], &mut MenuNav)> {
+        let open = self.open_menu?;
+        let menu = self.model.menus.get(open)?;
+        Some((menu.items.as_slice(), &mut self.nav))
+    }
+
+    fn menu_activate(
+        &mut self,
+        item: MenuItem,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_item(item, modifiers, window, cx);
+    }
+
+    fn menu_dismiss(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss(cx);
+    }
+
+    fn menu_backdrop_press(
+        &mut self,
+        position: Point<Pixels>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.title_at(position) {
+            Some(idx) if Some(idx) != self.open_menu => {
+                self.open_menu(idx, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn menu_backdrop_move(
+        &mut self,
+        position: Point<Pixels>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(idx) = self.title_at(position)
+            && Some(idx) != self.open_menu
+        {
+            self.open_menu(idx, cx);
         }
     }
 }
@@ -461,295 +921,177 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
-fn first_interactive_index(items: &[MenuItem]) -> Option<usize> {
-    items
-        .iter()
-        .position(|item| !matches!(item, MenuItem::Separator))
-}
-
 impl Render for MenuBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let win_id = window.window_handle().window_id();
         if self.window_id.is_none() {
             self.window_id = Some(win_id);
         }
-        if let Some(open_idx) = self.open_menu
-            && self.occlusion_id.is_none()
-        {
-            self.occlusion_id = acquire_global_occlusion(
-                Some(win_id),
-                OcclusionRegion::Rect(self.dropdown_bounds(open_idx)),
-                cx,
-            );
+        register_menu_bar(win_id, cx.entity().downgrade(), cx);
+        let focus_handle = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if window.focused(cx).is_none() {
+            window.focus(&focus_handle, cx);
         }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let bg = colour_to_rgba(roles.background());
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let hover_bg = colour_to_rgba(roles.hover());
-        let select_bg = colour_to_rgba(roles.select());
-        let radius = px(ThemeMetrics::RADIUS);
-        let popup_radius = px(ThemeMetrics::POPUP_RADIUS);
-
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
             }));
         }
+        self.refresh_labels(cx);
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let raised = colour_to_rgba(roles.raised());
+        let focus = colour_to_rgba(roles.focus());
+        let text = colour_to_rgba(roles.text());
         let dir = self.i18n.read(cx).direction();
-        let i18n_gen = self.i18n.read(cx).generation();
-        if self.cached_i18n_gen != i18n_gen
-            || self.cached_top_labels.len() != self.model.menus.len()
-        {
-            let i18n = self.i18n.read(cx).runtime();
-            self.cached_top_labels.clear();
-            self.cached_top_labels
-                .extend(self.model.menus.iter().map(|m| {
-                    let raw = i18n.get(m.label_ftl.as_ref());
-                    SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                }));
-            self.cached_i18n_gen = i18n_gen;
-        }
 
-        let menu_bar_name =
-            SharedString::from(self.i18n.read(cx).get("main-window-menu-bar").into_owned());
+        let menu_bar_name = SharedString::from(
+            self.i18n
+                .read(cx)
+                .get("main-window-application-menu")
+                .into_owned(),
+        );
         let mut bar = div()
             .id("hikari-menu-bar")
+            .track_focus(&focus_handle)
             .a11y_menu_bar(menu_bar_name)
-            .relative()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .h(px(ThemeMetrics::HEADER_HEIGHT))
             .w_full()
-            .px(px(ThemeMetrics::SPACING[1]))
-            .gap(px(ThemeMetrics::SPACING[0]))
-            .bg(bg)
-            .border_b_1()
-            .border_color(border)
+            .px(px(BAR_INSET))
+            .type_role(TypeRole::BODY, cx)
             .text_color(text);
 
+        self.title_bounds
+            .borrow_mut()
+            .resize(self.cached_top_labels.len(), None);
         for (idx, label) in self.cached_top_labels.iter().cloned().enumerate() {
             let is_open = self.open_menu == Some(idx);
+            let keyboard_current = self.keyboard_title == Some(idx) && self.open_menu.is_none();
+            let title_text = match self
+                .cached_top_mnemonics
+                .get(idx)
+                .cloned()
+                .flatten()
+                .filter(|_| self.show_mnemonics)
+            {
+                Some(range) => StyledText::new(label.clone())
+                    .with_highlights([(
+                        range,
+                        HighlightStyle {
+                            underline: Some(UnderlineStyle {
+                                thickness: px(1.0),
+                                color: None,
+                                wavy: false,
+                            }),
+                            ..Default::default()
+                        },
+                    )])
+                    .into_any_element(),
+                None => label.clone().into_any_element(),
+            };
+            let captured = self.title_bounds.clone();
             let mut btn = div()
                 .id(("hikari-top-menu", idx))
                 .role(accesskit::Role::MenuItem)
                 .aria_label(label.clone())
                 .aria_expanded(is_open)
+                .relative()
                 .flex()
                 .items_center()
-                .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
-                .px(px(ThemeMetrics::SPACING[1]))
-                .rounded(radius)
-                .cursor_pointer()
+                .h(px(TITLE_HEIGHT))
+                .px(px(TITLE_PADDING_X))
+                .rounded(px(ThemeMetrics::RADIUS))
+                .whitespace_nowrap()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        this.keyboard_title = None;
                         this.toggle_menu(idx, cx);
                     }),
                 )
-                .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
-                    if this.open_menu.is_some() && this.open_menu != Some(idx) {
-                        this.open_menu(idx, cx);
-                    }
-                }))
-                .child(label);
-            if is_open {
-                btn = btn.bg(select_bg);
+                .child(title_text)
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Some(slot) = captured.borrow_mut().get_mut(idx) {
+                                *slot = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                );
+            if is_open || keyboard_current {
+                btn = btn.bg(raised);
             } else {
-                btn = btn.hover(move |s| s.bg(hover_bg));
+                btn = btn.hover(move |s| s.bg(raised));
+            }
+            if keyboard_current {
+                btn = btn.border_1().border_color(focus);
             }
             bar = bar.child(btn);
         }
 
         let mut rendered_rows = Vec::new();
         if let Some(open_idx) = self.open_menu
+            && let Some(menu) = self.model.menus.get_mut(open_idx)
+        {
+            fill_open_submenus(&mut menu.items, &mut self.nav, cx);
+        }
+        if let Some(open_idx) = self.open_menu
             && let Some(top_menu) = self.model.menus.get(open_idx)
         {
-            let top_label = self
+            let title = self
+                .title_bounds
+                .borrow()
+                .get(open_idx)
+                .copied()
+                .flatten()
+                .unwrap_or(Bounds {
+                    origin: Point {
+                        x: px(BAR_INSET),
+                        y: px(2.0),
+                    },
+                    size: Size {
+                        width: px(40.0),
+                        height: px(TITLE_HEIGHT),
+                    },
+                });
+            let a11y_name = self
                 .cached_top_labels
                 .get(open_idx)
                 .cloned()
                 .unwrap_or_else(|| SharedString::from(top_menu.id.as_ref()));
-            let popup_offset = px(ThemeMetrics::SPACING[1] + (open_idx as f32) * 56.0);
-            let mut popup = div()
-                .id(("hikari-menu-popup", open_idx))
-                .a11y_menu(top_label)
-                .absolute()
-                .top(px(ThemeMetrics::HEADER_HEIGHT))
-                .min_w(px(220.0))
-                .py(px(ThemeMetrics::SPACING[0]))
-                .bg(raised)
-                .border_1()
-                .border_color(border)
-                .rounded(popup_radius)
-                .flex()
-                .flex_col();
-            popup = if dir.is_rtl() {
-                popup.right(popup_offset)
-            } else {
-                popup.left(popup_offset)
-            };
-
-            let mut rendered_items = Vec::new();
-            for (item_idx, item) in top_menu.items.iter().enumerate() {
-                let (avail, checked) = Self::item_availability(item, cx);
-                if !avail.is_visible() {
-                    continue;
-                }
-                match item {
-                    MenuItem::Separator => {
-                        rendered_items.push(
-                            div()
-                                .h(px(1.0))
-                                .my(px(ThemeMetrics::SPACING[0]))
-                                .mx(px(ThemeMetrics::SPACING[1]))
-                                .bg(border)
-                                .into_any_element(),
-                        );
-                    }
-                    MenuItem::Command {
-                        command_id,
-                        label_ftl,
-                    } => {
-                        let label_text: SharedString = {
-                            let i18n = self.i18n.read(cx).runtime();
-                            let raw = i18n.get(label_ftl.as_ref());
-                            SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                        };
-                        let shortcut: Option<SharedString> = self
-                            .display_shortcut_for_command(command_id, cx)
-                            .map(SharedString::from);
-                        let enabled = avail.is_enabled();
-                        let row_colours = menu_row_colours(&theme, enabled);
-                        let highlighted = self.highlighted_item == Some(item_idx);
-                        let cmd_owned = command_id.as_ref().to_owned();
-                        let mut row = div()
-                            .id(("hikari-menu-item", open_idx * 256 + item_idx))
-                            .a11y_menu_item(
-                                label_text.clone(),
-                                shortcut.clone(),
-                                checked.then_some(true),
-                                !enabled,
-                            )
-                            .flex()
-                            .flex_row_for(dir)
-                            .items_center()
-                            .justify_between()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(ThemeMetrics::SPACING[2]))
-                            .gap(px(ThemeMetrics::SPACING[3]))
-                            .text_align_for(dir)
-                            .text_color(row_colours.label);
-                        if highlighted && enabled {
-                            row = row.bg(hover_bg);
-                        }
-                        if enabled {
-                            row = row
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        this.click_command_item(
-                                            cmd_owned.clone(),
-                                            event.modifiers.shift,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                                );
-                        }
-                        let display_label = if checked {
-                            SharedString::from(format!("✓ {label_text}"))
-                        } else {
-                            label_text
-                        };
-                        rendered_rows.push(RenderedMenuRow {
-                            label: display_label.clone(),
-                            enabled,
-                            colours: row_colours,
-                        });
-                        row = row.child(display_label);
-                        if let Some(sc) = shortcut {
-                            row = row.child(div().text_color(row_colours.shortcut).child(sc));
-                        }
-                        rendered_items.push(row.into_any_element());
-                    }
-                    MenuItem::LabelOnly { label_ftl } => {
-                        let label_text: SharedString = {
-                            let i18n = self.i18n.read(cx).runtime();
-                            let raw = i18n.get(label_ftl.as_ref());
-                            SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                        };
-                        let row_colours = menu_row_colours(&theme, false);
-                        rendered_rows.push(RenderedMenuRow {
-                            label: label_text.clone(),
-                            enabled: false,
-                            colours: row_colours,
-                        });
-                        rendered_items.push(
-                            div()
-                                .id(("hikari-menu-label", open_idx * 256 + item_idx))
-                                .a11y_menu_item(label_text.clone(), None, None, true)
-                                .flex()
-                                .flex_row_for(dir)
-                                .items_center()
-                                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                                .px(px(ThemeMetrics::SPACING[2]))
-                                .text_align_for(dir)
-                                .text_color(row_colours.label)
-                                .child(label_text)
-                                .into_any_element(),
-                        );
-                    }
-                    MenuItem::Submenu { label_ftl, .. } => {
-                        let label_text: SharedString = {
-                            let i18n = self.i18n.read(cx).runtime();
-                            let raw = i18n.get(label_ftl.as_ref());
-                            SharedString::from(parse_mnemonic(&raw).text.into_owned())
-                        };
-                        let highlighted = self.open_submenu == Some(item_idx);
-                        let mut row = div()
-                            .id(("hikari-menu-sub", open_idx * 256 + item_idx))
-                            .role(accesskit::Role::MenuItem)
-                            .aria_label(label_text.clone())
-                            .aria_expanded(highlighted)
-                            .flex()
-                            .flex_row_for(dir)
-                            .items_center()
-                            .justify_between()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(ThemeMetrics::SPACING[2]))
-                            .gap(px(ThemeMetrics::SPACING[3]))
-                            .text_align_for(dir)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_mouse_move(cx.listener(
-                                move |this, _: &MouseMoveEvent, _window, cx| {
-                                    if this.open_submenu != Some(item_idx) {
-                                        this.open_submenu = Some(item_idx);
-                                        this.highlighted_item = Some(item_idx);
-                                        cx.notify();
-                                    }
-                                },
-                            ))
-                            .child(label_text)
-                            .child(div().text_color(muted).child(dir.chevron_forward()));
-                        if highlighted {
-                            row = row.bg(hover_bg);
-                        }
-                        rendered_items.push(row.into_any_element());
-                    }
-                }
+            let items = top_menu.items.clone();
+            let keymap = self.keymap.clone();
+            let mut nav = std::mem::take(&mut self.nav);
+            let popups = render_menu_popups(
+                MenuPopupProps {
+                    root: &items,
+                    anchor: MenuAnchor::Below(title),
+                    a11y_name,
+                    id_prefix: "hikari-menu",
+                    keymap: &keymap,
+                    i18n: self.i18n.clone(),
+                    direction: dir,
+                },
+                &mut nav,
+                &mut rendered_rows,
+                window,
+                cx,
+            );
+            self.nav = nav;
+            if let Some(bounds) = self.nav.popup_bounds() {
+                update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(bounds), cx);
             }
-            for row in rendered_items {
-                popup = popup.child(row);
-            }
-            bar = bar.child(popup);
+            bar = bar.child(popups);
         }
 
         self.last_rendered_rows = rendered_rows;

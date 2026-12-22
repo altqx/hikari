@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, ContentMask, Context, CursorStyle,
-    Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
-    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, Window,
-    div, fill, font, outline, point, prelude::*, px, relative, size,
+    App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
+    CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style, Subscription, TextAlign,
+    TextRun, Window, div, fill, font, outline, point, prelude::*, px, relative, size,
 };
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
 use hikari_a11y::{
@@ -20,19 +20,19 @@ use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocume
 use hikari_grid_core::{
     FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
     LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
-    OriginalColumns, PasteConversion, SourceControlMark, column, copy_columns, filter_by,
+    OriginalColumns, PasteConversion, RowKind, SourceControlMark, column, copy_columns, filter_by,
     format_grid_text, label_slot, paste_columns, theme_label_colours,
 };
 use hikari_i18n::I18n;
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
+    ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, WorkspaceHandle,
-    active_theme,
+    active_theme, show_context_menu,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
@@ -47,6 +47,9 @@ use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
 use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
+};
+use crate::context_menu::{
+    self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_header_menu, grid_row_menu,
 };
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM};
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -1389,6 +1392,221 @@ impl GridView {
         )
     }
 
+    fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let (_, y) = self.local_point(event.position);
+        if y < self.layout.geometry.header_height {
+            self.show_header_menu(event.position, window, cx);
+        } else {
+            if let Some(description) = self.row_at(y).and_then(|row| self.group_header_at(row)) {
+                self.show_group_menu(description, event.position, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if let Some(row) = self.row_at(y)
+                && self
+                    .line_at_row(row)
+                    .is_some_and(|id| !self.model.selection().selected.contains(&id))
+            {
+                self.apply_row_click(row, Modifiers::default(), cx);
+            }
+            self.show_row_menu(event.position, window, cx);
+        }
+        cx.stop_propagation();
+    }
+
+    fn with_menu_i18n<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
+        match &self.i18n {
+            Some(entity) => f(entity.read(cx).runtime()),
+            None => with_bundled_i18n(f),
+        }
+    }
+
+    fn menu_bool(&self, id: &str, cx: &App) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|s| s.read(cx).boolean(id, self.settings_window))
+    }
+
+    fn menu_spec(
+        &self,
+        anchor: Point<Pixels>,
+        items: Vec<hikari_shell::MenuItem>,
+        cx: &mut Context<Self>,
+    ) -> ContextMenuSpec {
+        let weak = cx.entity().downgrade();
+        ContextMenuSpec::new(anchor, items).on_activate(move |id, args, _window, cx| {
+            weak.update(cx, |grid, cx| grid.run_menu_action(id, args, cx))
+                .unwrap_or(false)
+        })
+    }
+
+    pub fn show_row_menu(
+        &mut self,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let toggles = GridMenuToggles {
+            bake_animations: self.menu_bool(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, cx),
+            keep_layout: self.menu_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx),
+            align_to_video_frame: self.menu_bool(ids::GRID_ALIGN_TO_VIDEO_FRAME, cx),
+            has_aegisub_folds: Self::active_has_aegisub_folds(cx),
+        };
+        let selected = self.selected_count();
+        let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        let spec = self.menu_spec(anchor, items, cx);
+        show_context_menu(window, cx, spec);
+    }
+
+    fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        cx.try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_session_entity())
+    }
+
+    fn active_has_aegisub_folds(cx: &App) -> bool {
+        Self::active_session(cx).is_some_and(|session| {
+            hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
+        })
+    }
+
+    fn group_header_at(&self, proxy_row: usize) -> Option<LineId> {
+        let source = self.filter.source_row(proxy_row)?;
+        (self.model.row_kind(source) == RowKind::GroupHeader)
+            .then(|| self.model.line_at(source))
+            .flatten()
+    }
+
+    pub fn show_group_menu(
+        &mut self,
+        description: LineId,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.selected_count();
+        let has_folds = Self::active_has_aegisub_folds(cx);
+        let can_rename = cx.has_global::<GroupDescriptionEditor>();
+        let items = self.with_menu_i18n(cx, |i18n| {
+            grid_group_menu(i18n, selected, has_folds, can_rename)
+        });
+        let weak = cx.entity().downgrade();
+        let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, _, window, cx| {
+            weak.update(cx, |grid, cx| {
+                grid.run_group_action(id, description, anchor, window, cx)
+            })
+            .unwrap_or(false)
+        });
+        show_context_menu(window, cx, spec);
+    }
+
+    fn run_group_action(
+        &mut self,
+        id: &str,
+        description: LineId,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = Self::active_session(cx) else {
+            return false;
+        };
+        let edit =
+            |cx: &mut Context<Self>,
+             f: fn(&mut DocumentSession, LineId) -> Result<(), CommandRefusal>| {
+                session.update(cx, |s, cx| {
+                    let _ = s.update_session(cx, |session| f(session, description));
+                });
+            };
+        match id {
+            context_menu::GROUP_SELECT => edit(cx, hikari_grid_core::select_group),
+            context_menu::GROUP_ADD_LINES => edit(cx, hikari_grid_core::add_lines_to_group),
+            context_menu::GROUP_UNGROUP => edit(cx, hikari_grid_core::remove_group),
+            context_menu::GROUP_COPY => {
+                let bytes = hikari_grid_core::copy_group(session.read(cx).session(), description);
+                cx.write_to_clipboard(ClipboardItem::new_string(
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                ));
+            }
+            context_menu::GROUP_RENAME => {
+                if let Some(editor) = cx.try_global::<GroupDescriptionEditor>().cloned() {
+                    (editor.0)(description, anchor, window, cx);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn show_header_menu(
+        &mut self,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (hidden, auto_hide) = (self.model.hidden_columns(), self.model.auto_hide_columns());
+        let items = self.with_menu_i18n(cx, |i18n| grid_header_menu(i18n, hidden, auto_hide));
+        let spec = self.menu_spec(anchor, items, cx);
+        show_context_menu(window, cx, spec);
+    }
+
+    fn show_row_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self.current_row().unwrap_or(0);
+        let col = self
+            .current_column()
+            .min(self.column_count().saturating_sub(1));
+        let cell = self.cell_rect(row, col);
+        let anchor = point(
+            self.origin.x + cell.origin.x,
+            self.origin.y + cell.origin.y + cell.size.height,
+        );
+        match self.group_header_at(row) {
+            Some(description) => self.show_group_menu(description, anchor, window, cx),
+            None => self.show_row_menu(anchor, window, cx),
+        }
+    }
+
+    fn run_menu_action(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
+        match id {
+            context_menu::TOGGLE_COLUMN => {
+                if let Some(bit) = args.get("bit").and_then(Value::as_u64) {
+                    self.toggle_column(bit as u32, cx);
+                }
+            }
+            context_menu::TOGGLE_AUTO_HIDE => {
+                let next = !self.model.auto_hide_columns();
+                self.prefs.auto_hide_columns = next;
+                self.store_setting(ids::GRID_AUTO_HIDE_COLUMNS, SettingValue::Bool(next), cx);
+                if self.model.set_auto_hide_columns(next) {
+                    self.recompute_layout();
+                    cx.notify();
+                }
+            }
+            context_menu::RESET_COLUMN_WIDTHS => self.reset_column_widths(cx),
+            context_menu::TOGGLE_SETTING | context_menu::SET_SETTING => {
+                let Some(setting) = args
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| ids::ALL_IDS.iter().copied().find(|known| *known == id))
+                else {
+                    return true;
+                };
+                let value = args
+                    .get("value")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| !self.menu_bool(setting, cx));
+                self.store_setting(setting, SettingValue::Bool(value), cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -1484,8 +1702,13 @@ impl GridView {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
+        if ks.key == "menu" || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control) {
+            self.show_row_menu_from_keyboard(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if (ks.modifiers.control || ks.modifiers.platform)
             && !ks.modifiers.alt
             && ks.key.eq_ignore_ascii_case("a")
@@ -1657,6 +1880,7 @@ impl Render for GridView {
             .track_focus(&self.focus_handle)
             .key_context("SubtitleGrid")
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
