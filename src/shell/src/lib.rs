@@ -57,6 +57,7 @@ pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
 pub mod quick_input;
+pub mod save_request;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -92,8 +93,9 @@ pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use command_needs::{Need, needs_met};
 pub use commands::{
-    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
-    CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
+    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    MenuRowExtras,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -185,10 +187,11 @@ pub use launch::{
 };
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
-    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
-    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
+    MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
+    menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -214,11 +217,12 @@ pub use overlays::{
     same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
-    PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents, PanelEventsHandle, PanelHost,
-    PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelStatus, PanelView,
-    api_close_panel, api_focus_panel, api_open_panel, panel_menu_rows, panel_statuses,
-    register_catalog_panels, register_panel, register_panel_menu, request_panel, show_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
+    PanelActionHandler, PanelApi, PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents,
+    PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
+    PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
+    apply_layout, layout_statuses, panel_menu_rows, panel_statuses, register_catalog_panels,
+    register_panel, register_panel_menu, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -255,6 +259,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,

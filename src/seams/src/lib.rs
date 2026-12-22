@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod editor;
 pub mod problems;
+pub mod sandbox;
 pub mod services;
 pub mod timeline;
 pub mod viewport;
@@ -13,6 +14,10 @@ pub use problems::{
     ComparisonSnapshot, LineComparisonMarks, MarkColour, ProblemCounts, ProblemFix, ProblemMarker,
     ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark, RowMarkKind,
     RowMarksSnapshot, RowMarksStore,
+};
+pub use sandbox::{
+    ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, SandboxLauncher, SandboxProfile,
+    StartedProcess,
 };
 pub use services::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, CombineOp, CompiledRegex, CompletionItem,

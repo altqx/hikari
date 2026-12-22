@@ -384,6 +384,26 @@ pub fn attachments<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<At
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedFile {
+    pub kind: AttachmentKind,
+    pub name: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+/// Every attachment, decoded, in document order.
+pub fn attached_files<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachedFile> {
+    let mut out = Vec::new();
+    each_attachment(document, |kind, name, data| {
+        out.push(AttachedFile {
+            kind,
+            name: name.to_vec(),
+            bytes: decode_ass_attachment(data),
+        });
+    });
+    out
+}
+
 pub fn attachment_bytes<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     index: usize,

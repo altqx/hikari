@@ -683,7 +683,6 @@ dependencies = [
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
- "hikari-tool-process",
  "hikari-tools",
  "serde_json",
  "sha2",
