@@ -2,6 +2,7 @@ mod commands;
 mod grid;
 mod panels;
 mod plugin_calls;
+mod plugins;
 mod ports;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ use hikari_api::{
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
+use hikari_plugins_ui::command_facts;
 use hikari_settings::UserFolderEnv;
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
@@ -41,6 +43,7 @@ pub(crate) use plugin_calls::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
     marks_of_caller, subscribe_caller,
 };
+use plugins::PluginsPort;
 use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
@@ -199,6 +202,7 @@ fn with_plugin_reach<R>(
         .take()
         .expect("AppApi cannot be entered recursively");
     let after = AfterCallQueue::default();
+    let command_facts = command_facts(cx);
     let store = shared_problems(cx);
     let mut problems = store.update(cx, |store, _| store.take());
     let mut open = take_documents(cx);
@@ -226,6 +230,11 @@ fn with_plugin_reach<R>(
             after: Rc::clone(&after),
             events: api.event_bus(),
         };
+        let mut plugins_port = PluginsPort {
+            cx: app,
+            after: Rc::clone(&after),
+            facts: command_facts,
+        };
         let mut panels_port = PanelsPort::new(app, Rc::clone(&after));
         let mut settings_port = has_settings.then(|| SettingsPort {
             cx: app,
@@ -241,6 +250,7 @@ fn with_plugin_reach<R>(
                 .as_mut()
                 .map(|port| port as &mut dyn SettingsHost),
             files: Some(&mut files_port),
+            plugins: Some(&mut plugins_port),
             skills: skills.as_ref().map(|skills| skills as &dyn SkillHost),
             project: Some(&project_port),
             translation: Some(&translation_port),
