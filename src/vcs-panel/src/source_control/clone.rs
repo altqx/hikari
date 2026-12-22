@@ -76,7 +76,7 @@ impl CloneFields {
     }
 
     fn suggest_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let suggested = clone_folder_name(self.address.read(cx).value());
+        let suggested = clone_folder_name(&self.address.read(cx).value());
         if *self.name.read(cx).value() == *self.suggested_name {
             self.name.update(cx, |name, cx| {
                 name.set_value(suggested.clone(), window, cx);
