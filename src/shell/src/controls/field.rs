@@ -6,6 +6,7 @@ use gpui::{
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, accesskit,
     anchored, canvas, deferred, div, point, prelude::*, px,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
@@ -15,6 +16,9 @@ use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
+
+const COMBO_TEXT_LEFT: f32 = 11.0;
+const COMBO_TEXT_RIGHT: f32 = 29.0;
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -303,6 +307,12 @@ impl RenderOnce for TextField {
     }
 }
 
+/// Puts qt-final's 8 px beside `input`'s text and 6 px above and below it. The small input brings
+/// 8 px and 2 px of its own.
+pub fn padded_text_area(input: Textarea) -> Textarea {
+    input.small().px(px(0.0)).py(px(4.0))
+}
+
 /// qt-final's `TextArea`: several lines of text on a [`field_frame`], 8 px in from the sides and
 /// 6 px from the top and bottom. As tall as its state's rows unless [`Self::height`] is set.
 #[derive(IntoElement)]
@@ -380,12 +390,10 @@ impl RenderOnce for TextArea {
             Some((family, size)) => (Some(family), size),
             None => (None, BODY_TEXT),
         };
-        let mut input = Textarea::new(&self.state)
+        let mut input = padded_text_area(Textarea::new(&self.state))
             .appearance(false)
             .bordered(false)
             .disabled(self.disabled)
-            .px(px(8.0))
-            .py(px(6.0))
             .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(family) = family {
@@ -532,8 +540,8 @@ impl RenderOnce for ComboBox {
             .a11y_combobox(self.label.clone(), current_text.clone(), open)
             .min_w(px(self.min_width))
             .bg(rgba(c.raised))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .text_color(rgba(ink))
             .child(
                 div()
@@ -816,8 +824,8 @@ impl RenderOnce for EditableComboBox {
         let face = field_frame(look, &c)
             .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
             .child(input)
             .child(opener);
