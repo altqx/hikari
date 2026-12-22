@@ -252,6 +252,40 @@ fn command_enforces_protection_revision_and_group_integrity() {
 }
 
 #[test]
+fn an_unmarked_edit_is_saved_and_undoing_it_saves_the_loaded_bytes() {
+    let input = String::from_utf8(sample_script().to_vec())
+        .unwrap()
+        .replace(
+            "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Line 1",
+            "Dialogue:  0, 0:00:02.0 ,0:00:03.00,Default,,0000,0000,0000,, Line 1 ",
+        );
+    let mut session = DocumentSession::from_loaded(load_ass(input.as_bytes()));
+    let id = line_ids(&session)[1];
+    let ran = session.run(Command::new(
+        "Edit",
+        session.revision(),
+        BTreeSet::from([id]),
+        false,
+        |doc| {
+            let mut line = (**doc.line(id).unwrap()).clone();
+            line.text = b"changed".to_vec();
+            doc.replace_line(SharedLine::new(line))
+        },
+    ));
+    assert!(ran.is_ok());
+    let save = |session: &DocumentSession| encode_ass(session.parts(), SaveOptions::default());
+    let edited = save(&session);
+    assert!(
+        String::from_utf8_lossy(&edited)
+            .contains("Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,changed\n")
+    );
+    assert!(session.undo());
+    assert_eq!(save(&session), input.as_bytes());
+    assert!(session.redo());
+    assert_eq!(save(&session), edited);
+}
+
+#[test]
 fn change_state_tracks_unsaved_and_saved_versions_across_undo() {
     let mut session = DocumentSession::from_loaded(load_ass(sample_script()));
     let ids = line_ids(&session);
