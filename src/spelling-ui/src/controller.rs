@@ -827,6 +827,9 @@ impl SpellingServiceEntity {
     }
 
     pub fn add_word(&mut self, word: &str, tier: WordTier, cx: &mut Context<Self>) -> bool {
+        if !self.parts.files_ready.get() {
+            return false;
+        }
         let added = self.shared.with_lock(|c| c.add_word(word, tier));
         if added {
             cx.emit(SpellingUiEvent::WordsChanged(tier));
