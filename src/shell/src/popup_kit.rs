@@ -758,6 +758,7 @@ pub(crate) fn message_body(
         .child(
             div()
                 .flex_1()
+                .self_center()
                 .min_w_0()
                 .mt(px(4.0))
                 .text_align_for(dir)
