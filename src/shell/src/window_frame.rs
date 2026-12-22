@@ -1,5 +1,6 @@
 use gpui::{
-    App, Bounds, Context, EventEmitter, Global, Pixels, Point, Size, Window, WindowDecorations, px,
+    App, Bounds, Context, CursorStyle, Decorations, EventEmitter, Global, MouseButton, Pixels,
+    Point, ResizeEdge, Size, Window, WindowDecorations, div, prelude::*, px,
 };
 
 use crate::preferences::ShellPreferences;
@@ -166,6 +167,87 @@ pub fn frame_mode(cx: &App) -> FrameMode {
         FrameMode::System
     } else {
         FrameMode::Custom
+    }
+}
+
+/// The frame `window` really has: a compositor without server-side decorations leaves it to us.
+pub fn granted_frame(window: &Window, cx: &App) -> FrameMode {
+    // gpui reports the granted decorations only on Linux; Windows and macOS always say Server.
+    if !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        return frame_mode(cx);
+    }
+    match window.window_decorations() {
+        Decorations::Client { .. } => FrameMode::Custom,
+        Decorations::Server => FrameMode::System,
+    }
+}
+
+const RESIZE_BAND: f32 = 4.0;
+const RESIZE_CORNER: f32 = RESIZE_BAND + 6.0;
+
+/// qt-final's `MainWindowEdges`: the bands that resize a window whose frame we draw. The caller's
+/// root must be `relative` and fill the window; `None` when the system resizes it.
+pub fn resize_edges(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    let system_resizes = cfg!(windows)
+        || window.is_maximized()
+        || window.is_fullscreen()
+        || granted_frame(window, cx) == FrameMode::System;
+    if system_resizes {
+        return None;
+    }
+    let size = window.viewport_size();
+    let (width, height) = (f32::from(size.width), f32::from(size.height));
+    let (band, corner) = (RESIZE_BAND, RESIZE_CORNER);
+    let (right, bottom) = (width - band, height - band);
+    let (far_x, far_y) = (width - corner, height - corner);
+    let (across, down) = (width - 2.0 * corner, height - 2.0 * corner);
+    let strips = [
+        (ResizeEdge::Left, 0.0, corner, band, down),
+        (ResizeEdge::Right, right, corner, band, down),
+        (ResizeEdge::Top, corner, 0.0, across, band),
+        (ResizeEdge::Bottom, corner, bottom, across, band),
+        (ResizeEdge::TopLeft, 0.0, 0.0, corner, band),
+        (ResizeEdge::TopLeft, 0.0, 0.0, band, corner),
+        (ResizeEdge::TopRight, far_x, 0.0, corner, band),
+        (ResizeEdge::TopRight, right, 0.0, band, corner),
+        (ResizeEdge::BottomLeft, 0.0, bottom, corner, band),
+        (ResizeEdge::BottomLeft, 0.0, far_y, band, corner),
+        (ResizeEdge::BottomRight, far_x, bottom, corner, band),
+        (ResizeEdge::BottomRight, right, far_y, band, corner),
+    ];
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .children(
+                strips
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (edge, x, y, w, h))| {
+                        div()
+                            .id(("window-resize-edge", index))
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y))
+                            .w(px(w))
+                            .h(px(h))
+                            .occlude()
+                            .cursor(resize_cursor(edge))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                cx.stop_propagation();
+                                window.start_window_resize(edge);
+                            })
+                    }),
+            ),
+    )
+}
+
+fn resize_cursor(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
     }
 }
 

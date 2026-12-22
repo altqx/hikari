@@ -29,18 +29,19 @@ vcpkg = [
 [dependencies]
 futures.workspace = true
 gpui.workspace = true
-gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
+hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
 hikari-audio-panel = { path = "../audio-panel" }
 hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
+gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
@@ -48,6 +49,8 @@ hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-i18n.workspace = true
+hikari-minisign = { path = "../minisign" }
+hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
 hikari-mkv-panel = { path = "../mkv-panel" }
@@ -69,8 +72,10 @@ hikari-settings-ui.workspace = true
 hikari-shell.workspace = true
 hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
+hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
 hikari-vcs-panel = { path = "../vcs-panel" }
@@ -81,7 +86,18 @@ hikari-webview-core.workspace = true
 hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
 hikari-workspace = { path = "../workspace" }
+hikari-settings-import = { path = "../settings-import" }
+raw-window-handle.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha1_smol = "=1.0.1"
+sys-locale = "=0.3.2"
+icu_calendar = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+icu_locale_core = "=2.4.0"
+ureq.workspace = true
+url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }

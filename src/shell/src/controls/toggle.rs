@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, Window,
-    accesskit, canvas, div, prelude::*, px,
+    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, TextRun,
+    Window, accesskit, canvas, div, prelude::*, px,
 };
 
 use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, visual_focus};
@@ -47,6 +47,7 @@ pub struct CheckBox {
     label: SharedString,
     state: CheckState,
     shape: Shape,
+    wrap: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -62,6 +63,7 @@ impl CheckBox {
             label: label.into(),
             state: CheckState::Unchecked,
             shape: Shape::Check,
+            wrap: false,
             disabled: false,
             tooltip: None,
             focus: None,
@@ -98,6 +100,12 @@ impl CheckBox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Breaks a label wider than the check box over several lines instead of eliding it.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
         self
     }
 
@@ -212,14 +220,16 @@ impl RenderOnce for CheckBox {
             .text_color(rgba(label_colour))
             .child(indicator);
         if !self.label.is_empty() {
-            row = row.child(
-                div()
-                    .min_w_0()
+            let label = div().min_w_0();
+            row = row.child(if self.wrap {
+                label.child(self.label)
+            } else {
+                label
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(self.label),
-            );
+                    .child(self.label)
+            });
         }
         if let Some(focus) = &focus {
             row = row.track_focus(focus);
@@ -315,6 +325,11 @@ impl RenderOnce for SegmentedButtons {
         let c = ControlColours::active(cx);
         let rule = if self.disabled { c.line } else { c.control };
         let count = self.segments.len();
+        let cell_width = self
+            .segments
+            .iter()
+            .map(|segment| segment_width(segment, window))
+            .fold(0.0, f32::max);
         let corner = px(RADIUS - 1.0);
         let mut strip = div()
             .id(self.id.clone())
@@ -322,6 +337,7 @@ impl RenderOnce for SegmentedButtons {
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
+            .min_w(px(cell_width * count as f32 + 2.0))
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
@@ -406,6 +422,37 @@ impl RenderOnce for SegmentedButtons {
     }
 }
 
+/// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
+/// icon and its 6 px spacing.
+fn segment_width(segment: &Segment, window: &Window) -> f32 {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let width = |weight: FontWeight| {
+        let mut font = style.font();
+        font.weight = weight;
+        let run = TextRun {
+            len: segment.text.len(),
+            font,
+            ..Default::default()
+        };
+        f32::from(
+            window
+                .text_system()
+                .shape_line(segment.text.clone(), size, &[run], None)
+                .width,
+        )
+    };
+    let label = width(FontWeight::NORMAL)
+        .max(width(FontWeight::SEMIBOLD))
+        .ceil();
+    let icon = if segment.icon.is_some() {
+        16.0 + 6.0
+    } else {
+        0.0
+    };
+    label + 20.0 + icon
+}
+
 /// One tab of a [`TabBar`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tab {
@@ -436,6 +483,7 @@ pub struct TabBar {
     id: ElementId,
     tabs: Vec<Tab>,
     current: usize,
+    label: SharedString,
     on_select: Option<IndexHandler>,
 }
 
@@ -447,8 +495,14 @@ impl TabBar {
             id: id.into(),
             tabs,
             current,
+            label: SharedString::default(),
             on_select: None,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -463,6 +517,7 @@ impl RenderOnce for TabBar {
         let mut bar = div()
             .id(self.id.clone())
             .role(accesskit::Role::TabList)
+            .aria_label(self.label.clone())
             .relative()
             .flex()
             .flex_row()

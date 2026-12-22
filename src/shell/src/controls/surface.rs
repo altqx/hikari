@@ -1,10 +1,14 @@
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Window, accesskit,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement,
+    RenderOnce, SharedString, Window, accesskit, div, prelude::*, px,
 };
 
-use super::button::icon_element;
-use super::style::{ControlColours, POPUP_RADIUS, RADIUS, popover_shadow, rgba};
+use super::button::{ClickHandler, icon_element};
+use super::style::{ControlColours, POPUP_RADIUS, RADIUS, over, popover_shadow, rgba};
+use super::tooltip::with_tooltip;
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::window_frame::FrameMode;
 
 /// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
@@ -24,6 +28,17 @@ pub fn list_surface(colours: &ControlColours) -> Div {
         .border_1()
         .border_color(rgba(colours.line))
         .rounded(px(POPUP_RADIUS))
+}
+
+/// qt-final's `StyleRow` focus frame (Style manager and Styles panel lists): a 1 px focus-colour
+/// border over the whole current row while its list has active focus. Add it as the last child
+/// of a `relative` row.
+pub fn row_focus_frame(colours: &ControlColours) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .border_1()
+        .border_color(rgba(colours.focus))
 }
 
 /// qt-final's `GroupBox`: the title 9 px in, then a radius-4 line border around the content
@@ -193,9 +208,11 @@ pub struct DialogCard {
     body: Vec<AnyElement>,
     leading: Vec<AnyElement>,
     buttons: Vec<AnyElement>,
-    on_close: Option<(SharedString, super::button::ClickHandler)>,
+    title_buttons: Vec<TitleButton>,
+    zoomable: bool,
     footer_rule: bool,
     footer_margin: Option<f32>,
+    dir: LayoutDirection,
     custom_frame: bool,
     windowed: bool,
     flush: bool,
@@ -212,9 +229,11 @@ impl DialogCard {
             body: Vec::new(),
             leading: Vec::new(),
             buttons: Vec::new(),
-            on_close: None,
+            title_buttons: Vec::new(),
+            zoomable: false,
             footer_rule: false,
             footer_margin: None,
+            dir: LayoutDirection::Ltr,
             custom_frame: true,
             windowed: false,
             flush: false,
@@ -263,35 +282,134 @@ impl DialogCard {
     }
 
     /// qt-final's `footerMargin`: the footer's top and bottom margin, 20 with a rule and 24 without.
+    /// Mirrors the title bar and the footer, as qt-final's LayoutMirroring on every window.
+    pub fn direction(mut self, dir: LayoutDirection) -> Self {
+        self.dir = dir;
+        self
+    }
+
     pub fn footer_margin(mut self, margin: Option<f32>) -> Self {
         self.footer_margin = margin;
         self
     }
 
-    pub fn on_close(
+    /// The Maximise or Restore button; double-clicking the title bar then does the same.
+    pub fn zoom_button(mut self, maximized: bool, label: impl Into<SharedString>) -> Self {
+        self.zoomable = true;
+        let icon = if maximized {
+            "window-restore"
+        } else {
+            "window-maximize"
+        };
+        self.title_button(icon, label, |_, window, _| window.zoom_window())
+    }
+
+    /// Adds a title bar button after the ones already there; qt-final's order is Help, Maximise, Close.
+    pub fn title_button(
         mut self,
+        icon: &'static str,
         label: impl Into<SharedString>,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_close = Some((label.into(), std::rc::Rc::new(handler)));
+        self.title_buttons.push(TitleButton {
+            icon,
+            label: label.into(),
+            on_click: Rc::new(handler),
+        });
         self
     }
+
+    pub fn on_close(
+        self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.title_button("window-close", label, handler)
+    }
+}
+
+fn pad_start(row: Div, dir: LayoutDirection) -> Div {
+    match dir {
+        LayoutDirection::Ltr => row.pl(px(12.0)),
+        LayoutDirection::Rtl => row.pr(px(12.0)),
+    }
+}
+
+fn footer_group(dir: LayoutDirection, buttons: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_row_for(dir)
+        .gap(px(8.0))
+        .children(buttons)
+}
+
+struct TitleButton {
+    icon: &'static str,
+    label: SharedString,
+    on_click: ClickHandler,
+}
+
+fn title_bar_button(
+    button: TitleButton,
+    c: &ControlColours,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let TitleButton {
+        icon,
+        label,
+        on_click,
+    } = button;
+    let inactive = !window.is_window_active();
+    let high_contrast = c.high_contrast;
+    let line = c.line;
+    let hover = if high_contrast { c.select } else { c.raised };
+    let pressed = if high_contrast {
+        c.select
+    } else {
+        over(c.pressed, Some(c.raised))
+    };
+    let face = div()
+        .id(icon)
+        .role(accesskit::Role::Button)
+        .aria_label(label.clone())
+        .flex_shrink_0()
+        .w(px(DialogCard::TITLE_BUTTON_WIDTH))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |s| {
+            let s = s.bg(rgba(hover));
+            if high_contrast {
+                s.border_1().border_color(rgba(line))
+            } else {
+                s
+            }
+        })
+        .active(move |s| s.bg(rgba(pressed)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .children(icon_element(icon, 16.0, c.text, inactive, window, cx));
+    with_tooltip(face, Some(label))
 }
 
 impl RenderOnce for DialogCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let dir = self.dir;
         let mut bar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .h(px(Self::TITLE_BAR_HEIGHT))
-            .pl(px(12.0))
+            .map(|bar| pad_start(bar, dir))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .pr(px(12.0))
+                    .map(|title| pad_start(title, dir.flipped()))
+                    .text_align_for(dir)
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -303,36 +421,31 @@ impl RenderOnce for DialogCard {
                     .child(self.title.clone()),
             );
         if self.windowed {
-            bar = bar.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                window.start_window_move()
-            });
+            let zoomable = self.zoomable;
+            bar = bar
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, _| {
+                        if event.click_count != 2 {
+                            window.start_window_move();
+                        } else if zoomable {
+                            window.zoom_window();
+                        }
+                    },
+                )
+                .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, _| {
+                    window.show_window_menu(event.position);
+                });
         }
-        if let Some((close_label, on_close)) = self.on_close {
-            let raised = c.raised;
-            let pressed = super::style::over(c.pressed, Some(c.raised));
-            let mut close = div()
-                .id("hikari-dialog-close")
-                .role(accesskit::Role::Button)
-                .aria_label(close_label)
-                .w(px(Self::TITLE_BUTTON_WIDTH))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(move |s| s.bg(rgba(raised)))
-                .active(move |s| s.bg(rgba(pressed)))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| on_close(event, window, cx));
-            if let Some(icon) = icon_element("window-close", 16.0, c.text, false, window, cx) {
-                close = close.child(icon);
-            }
-            bar = bar.child(close);
+        for button in self.title_buttons {
+            bar = bar.child(title_bar_button(button, &c, window, cx));
         }
         if c.high_contrast {
             bar = bar.border_b_1().border_color(rgba(c.line));
         }
         let has_footer = !self.buttons.is_empty() || !self.leading.is_empty();
-        let boundary = !self.windowed || (self.custom_frame && !cfg!(windows));
+        let fills_screen = window.is_maximized() || window.is_fullscreen();
+        let boundary = !self.windowed || (self.custom_frame && !cfg!(windows) && !fills_screen);
         let mut card = div()
             .id(self.id)
             .flex()
@@ -365,14 +478,14 @@ impl RenderOnce for DialogCard {
             card = card.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .px(px(24.0))
                     .py(px(margin))
-                    .child(div().flex().flex_row().gap(px(8.0)).children(self.leading))
+                    .child(footer_group(dir, self.leading))
                     .child(div().flex_1())
-                    .child(div().flex().flex_row().gap(px(8.0)).children(self.buttons)),
+                    .child(footer_group(dir, self.buttons)),
             );
         } else {
             card = card.child(div().h(px(24.0)));

@@ -1,10 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, SharedString,
-    Size, Task, Window, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, accesskit,
-    div, prelude::*, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent,
+    SharedString, Size, Task, Window, WindowHandle, WindowId, accesskit, div, prelude::*, px,
 };
 use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 
@@ -14,6 +13,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
 };
+use crate::popup_window::{PopupSide, PopupWindowSpec, popup_window_options};
 
 /// qt-final's combo box list never shows a filter field; typing jumps to a matching item.
 pub const DEFAULT_FILTER_THRESHOLD: usize = usize::MAX;
@@ -399,6 +399,8 @@ pub struct PopupDropdownSpec {
     pub initial_filter: Option<String>,
     pub anchor_screen: Bounds<Pixels>,
     pub screen: Bounds<Pixels>,
+    /// The host window and the anchor in its coordinates, which Wayland needs to place the list.
+    pub host: Option<(AnyWindowHandle, Bounds<Pixels>)>,
     pub max_item_width: Option<Pixels>,
     pub filter_threshold: usize,
     pub aria_label: SharedString,
@@ -419,6 +421,7 @@ impl PopupDropdownSpec {
             initial_filter: None,
             anchor_screen,
             screen,
+            host: None,
             max_item_width: None,
             filter_threshold: DEFAULT_FILTER_THRESHOLD,
             aria_label: aria_label.into(),
@@ -779,16 +782,19 @@ pub fn open_popup_dropdown(
     );
     state.ensure_highlighted_visible(layout.visible_rows);
 
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(layout.bounds)),
-        titlebar: None,
-        focus: true,
-        show: true,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        ..Default::default()
-    };
+    let host_spec = spec.host.map(|(host, anchor)| PopupWindowSpec {
+        host,
+        anchor,
+        anchor_screen: spec.anchor_screen,
+        screen: spec.screen,
+        size: layout.bounds.size,
+        side: match layout.side {
+            PopupPlacementSide::Below => PopupSide::Below,
+            PopupPlacementSide::Above => PopupSide::Above,
+        },
+        gap: px(0.0),
+    });
+    let options = popup_window_options(layout.bounds, host_spec.as_ref(), cx);
 
     let aria_label = spec.aria_label;
     let i18n = spec.i18n;

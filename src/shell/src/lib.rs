@@ -4,6 +4,9 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod app_log;
+pub mod colour_picker_content;
+mod colour_picker_parts;
+pub mod colour_popover;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -34,9 +37,12 @@ pub mod panel;
 pub mod panel_chrome;
 pub mod popup_dropdown;
 pub mod popup_kit;
+pub mod popup_window;
 pub mod preferences;
+pub mod projects;
 pub mod seams_adapters;
 pub mod settings_page;
+pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
@@ -47,11 +53,14 @@ pub mod window_frame;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
-    LogNoticeRequest, LogSeverity, notice as log_notice, post_notice, set_app_log_sink,
+    LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
+    set_app_log_sink,
 };
+pub use colour_picker_content::ColourPickerContent;
+pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
@@ -82,6 +91,7 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
     DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
     UiFontStyled, open_hikari_window, points_to_px,
@@ -175,7 +185,17 @@ pub use popup_kit::{
     ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu,
     is_leap_year,
 };
+pub use popup_window::{
+    PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
+    resize_popup_window,
+};
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
+pub use projects::{
+    OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
+    ProjectsEntity, ProjectsHandle, active_project, active_settings_window, document_project,
+    document_settings_window, load_project_tier, project_overrides, project_values,
+    put_project_setting, set_project_trusted, window_project,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -185,6 +205,10 @@ pub use seams_adapters::{
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab,
+};
+pub use shell_windows::{
+    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
+    shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
@@ -211,7 +235,7 @@ pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
     TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
     WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
-    system_title_bar_by_default, uses_system_title_bar,
+    granted_frame, resize_edges, system_title_bar_by_default, uses_system_title_bar,
 };
 
 use gpui::AppContext as _;
@@ -272,6 +296,10 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
             cx.defer(controls::open_control_gallery);
         }
+    }
+    if !cx.has_global::<ProjectsHandle>() {
+        let projects = cx.new(|_| ProjectsEntity::new());
+        cx.set_global(ProjectsHandle(projects));
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

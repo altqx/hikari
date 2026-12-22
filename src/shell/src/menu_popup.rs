@@ -7,8 +7,8 @@ use gpui::Entity;
 use gpui::{
     Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, FontWeight, HighlightStyle,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    Pixels, Point, Rgba, SharedString, StyledText, UnderlineStyle, Window, accesskit, anchored,
-    canvas, deferred, div, hsla, point, prelude::*, px,
+    Pixels, Point, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, accesskit,
+    anchored, canvas, deferred, div, hsla, point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -55,11 +55,17 @@ pub enum MenuAnchor {
 #[derive(Debug, Default)]
 pub struct MenuNav {
     path: Vec<usize>,
-    highlight: Vec<Option<usize>>,
+    levels: Vec<MenuLevel>,
     hover_guard: Option<MenuHoverMotionGuard>,
     guard_pending: bool,
     geometry: Rc<RefCell<MenuGeometry>>,
     filled: Option<Vec<usize>>,
+}
+
+#[derive(Debug, Default)]
+struct MenuLevel {
+    highlight: Option<usize>,
+    scroll: ScrollHandle,
 }
 
 #[derive(Debug, Default)]
@@ -83,7 +89,7 @@ impl MenuNav {
     pub fn opened() -> Self {
         Self {
             path: Vec::new(),
-            highlight: vec![None],
+            levels: vec![MenuLevel::default()],
             hover_guard: None,
             guard_pending: true,
             geometry: Rc::default(),
@@ -122,9 +128,9 @@ impl MenuNav {
             }
         }
         self.path.truncate(depth);
-        self.highlight.truncate(depth + 1);
+        self.levels.truncate(depth + 1);
         self.filled = None;
-        for level in 0..self.highlight.len() {
+        for level in 0..self.levels.len() {
             if let Some(level_rows) = level_items(root, &self.path[..level]) {
                 self.revalidate_highlight(level, level_rows, cx);
             }
@@ -132,13 +138,13 @@ impl MenuNav {
     }
 
     pub(crate) fn revalidate_highlight(&mut self, level: usize, items: &[MenuItem], cx: &App) {
-        if let Some(slot) = self.highlight.get_mut(level)
-            && let Some(idx) = *slot
+        if let Some(slot) = self.levels.get_mut(level)
+            && let Some(idx) = slot.highlight
             && !items
                 .get(idx)
                 .is_some_and(|item| row_state(item, cx).selectable)
         {
-            *slot = step_selectable(items, None, 1, cx);
+            slot.highlight = step_selectable(items, None, 1, cx);
         }
     }
 
@@ -151,11 +157,11 @@ impl MenuNav {
     }
 
     pub fn highlighted(&self, level: usize) -> Option<usize> {
-        self.highlight.get(level).copied().flatten()
+        self.levels.get(level)?.highlight
     }
 
     pub fn deepest_highlight(&self) -> Option<usize> {
-        self.highlight.last().copied().flatten()
+        self.levels.last()?.highlight
     }
 
     pub fn popup_bounds(&self) -> Option<Bounds<Pixels>> {
@@ -178,9 +184,7 @@ impl MenuNav {
         if next == current {
             return false;
         }
-        if let Some(slot) = self.highlight.last_mut() {
-            *slot = next;
-        }
+        self.highlight_deepest(next);
         true
     }
 
@@ -198,14 +202,13 @@ impl MenuNav {
             return false;
         };
         let first = step_selectable(children, None, 1, cx);
-        self.path.push(idx);
-        self.highlight.push(first);
+        self.open_level(idx, first);
         true
     }
 
     pub fn close_submenu(&mut self) -> bool {
         if self.path.pop().is_some() {
-            self.highlight.pop();
+            self.levels.pop();
             true
         } else {
             false
@@ -234,7 +237,7 @@ impl MenuNav {
     }
 
     fn hover(&mut self, root: &[MenuItem], level: usize, idx: usize, cx: &App) -> bool {
-        if level > self.path.len() || level >= self.highlight.len() {
+        if level > self.path.len() || level >= self.levels.len() {
             return false;
         }
         let Some(items) = level_items(root, &self.path[..level]) else {
@@ -253,11 +256,10 @@ impl MenuNav {
             return false;
         }
         self.path.truncate(level);
-        self.highlight.truncate(level + 1);
-        self.highlight[level] = target;
+        self.levels.truncate(level + 1);
+        self.levels[level].highlight = target;
         if target.is_some() && matches!(item, MenuItem::Submenu { .. }) {
-            self.path.push(idx);
-            self.highlight.push(None);
+            self.open_level(idx, None);
         }
         true
     }
@@ -347,9 +349,7 @@ impl MenuNav {
                 }) else {
                     return MenuKeyOutcome::Handled;
                 };
-                if let Some(slot) = self.highlight.last_mut() {
-                    *slot = Some(idx);
-                }
+                self.highlight_deepest(Some(idx));
                 match self.activate_highlighted(root, cx) {
                     Some(item) => MenuKeyOutcome::Activate(item),
                     None => MenuKeyOutcome::Handled,
@@ -359,10 +359,57 @@ impl MenuNav {
     }
 
     fn set_deepest(&mut self, root: &[MenuItem], pick: impl FnOnce(&[MenuItem]) -> Option<usize>) {
-        if let Some(items) = level_items(root, &self.path)
-            && let Some(slot) = self.highlight.last_mut()
-        {
-            *slot = pick(items);
+        if let Some(items) = level_items(root, &self.path) {
+            let picked = pick(items);
+            self.highlight_deepest(picked);
+        }
+    }
+
+    fn open_level(&mut self, idx: usize, highlight: Option<usize>) {
+        self.path.push(idx);
+        let level = self.path.len();
+        self.geometry
+            .borrow_mut()
+            .rows
+            .retain(|(l, _), _| *l < level);
+        self.levels.push(MenuLevel {
+            highlight,
+            scroll: ScrollHandle::new(),
+        });
+    }
+
+    fn highlight_deepest(&mut self, row: Option<usize>) {
+        if let Some(level) = self.levels.last_mut() {
+            level.highlight = row;
+        }
+        self.scroll_highlight_into_view(self.path.len());
+    }
+
+    fn scroll_highlight_into_view(&self, level: usize) {
+        let Some(MenuLevel {
+            highlight: Some(idx),
+            scroll,
+        }) = self.levels.get(level)
+        else {
+            return;
+        };
+        let mut geometry = self.geometry.borrow_mut();
+        let Some(row) = geometry.rows.get(&(level, *idx)).copied() else {
+            return;
+        };
+        let view = scroll.bounds();
+        let shift = if row.top() < view.top() {
+            view.top() - row.top()
+        } else if row.bottom() > view.bottom() {
+            view.bottom() - row.bottom()
+        } else {
+            return;
+        };
+        scroll.set_offset(scroll.offset() + point(px(0.0), shift));
+        for ((l, _), bounds) in &mut geometry.rows {
+            if *l == level {
+                bounds.origin.y += shift;
+            }
         }
     }
 }
@@ -939,7 +986,6 @@ fn render_level<V: MenuPopupHost>(
         .min_w(px(POPUP_MIN_WIDTH))
         .max_w(px(POPUP_MAX_WIDTH + 2.0))
         .max_h(max_height)
-        .overflow_y_scroll()
         .bg(panel)
         .border_1()
         .border_color(line)
@@ -972,6 +1018,16 @@ fn render_level<V: MenuPopupHost>(
         .left_0()
         .size_full(),
     );
+
+    let mut rows = div()
+        .id((props.id_prefix, usize::MAX - 1 - level))
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_y_scroll()
+        .when_some(nav.levels.get(level), |rows, level| {
+            rows.track_scroll(&level.scroll)
+        });
 
     let any_arrow = items
         .iter()
@@ -1026,7 +1082,7 @@ fn render_level<V: MenuPopupHost>(
     for (idx, entry) in resolved {
         match entry {
             Resolved::Separator => {
-                popup = popup.child(
+                rows = rows.child(
                     div()
                         .flex_none()
                         .on_mouse_move(clear_menu_help)
@@ -1043,7 +1099,7 @@ fn render_level<V: MenuPopupHost>(
                 );
             }
             Resolved::Heading(label) => {
-                popup = popup.child(
+                rows = rows.child(
                     div()
                         .flex_none()
                         .on_mouse_move(clear_menu_help)
@@ -1057,7 +1113,7 @@ fn render_level<V: MenuPopupHost>(
                 );
             }
             Resolved::View(view) => {
-                popup = popup.child(
+                rows = rows.child(
                     div()
                         .flex_none()
                         .w_full()
@@ -1069,7 +1125,7 @@ fn render_level<V: MenuPopupHost>(
                 );
             }
             Resolved::Row(state, content) => {
-                popup = popup.child(render_row(
+                rows = rows.child(render_row(
                     props,
                     painter,
                     &items[idx],
@@ -1086,7 +1142,7 @@ fn render_level<V: MenuPopupHost>(
             }
         }
     }
-    popup.into_any_element()
+    popup.child(rows).into_any_element()
 }
 
 fn separator_colour(theme: &ResolvedTheme) -> Rgba {
@@ -1265,21 +1321,19 @@ fn render_row<V: MenuPopupHost>(
         row = row.child(under);
     }
 
-    if is_submenu {
-        let captured = geometry.clone();
-        row = row.relative().child(
-            canvas(
-                move |bounds, _, _| {
-                    captured.borrow_mut().rows.insert((level, idx), bounds);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        );
-    }
+    let captured = geometry.clone();
+    row = row.relative().child(
+        canvas(
+            move |bounds, _, _| {
+                captured.borrow_mut().rows.insert((level, idx), bounds);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    );
 
     let help = content.help.clone();
     row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {

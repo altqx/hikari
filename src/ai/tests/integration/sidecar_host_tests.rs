@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use crate::recording_launcher::RecordingLauncher;
+use hikari_ai::sandbox::{Sandbox, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::*;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError};
 use serde_json::{Value, json};
@@ -303,7 +305,16 @@ fn sidecar_gets_cleaned_env_and_private_working_directory() {
 fn sidecar_sandboxed_keeps_tmp_in_work_folder_and_dies_with_host() {
     let dir = temp_dir("sandbox");
     let mut opts = base_options(&dir);
-    opts.sandbox = true;
+    let launcher = Arc::new(RecordingLauncher::new(true, true, ""));
+    let profile = SandboxProfile {
+        name: "test".to_owned(),
+        read_write: vec![dir.join("work")],
+        ..SandboxProfile::default()
+    };
+    opts.sandbox = Some(Sandbox {
+        profile: profile.clone(),
+        launcher: Arc::clone(&launcher) as Arc<dyn SandboxLauncher>,
+    });
     let work_dir = opts.working_directory.clone().expect("work dir");
     let pid = {
         let host = AiSidecarHost::new(opts, None, ApiCaller::new("ai", "AI", false));
@@ -318,6 +329,7 @@ fn sidecar_sandboxed_keeps_tmp_in_work_folder_and_dies_with_host() {
         );
         host.process_id().expect("pid")
     };
+    assert_eq!(*launcher.started.lock().unwrap(), vec![profile]);
     assert!(wait_pid_gone(pid, Duration::from_secs(3)));
     let _ = fs::remove_dir_all(&dir);
 }

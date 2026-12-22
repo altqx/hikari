@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
-    PasteConversion, column, copy_columns, copy_rows, copy_rows_extradata, decode_styles,
-    paste_rows, paste_translation,
+    LineTableModel, PasteConversion, column, copy_columns, copy_rows, copy_rows_extradata,
+    decode_styles, paste_rows, paste_translation,
 };
-use hikari_subtitle::{Extradata, GroupMarker, LineId, LineVisibility};
+use hikari_subtitle::{Extradata, GroupMarker, LineId, LineVisibility, SharedLine};
 
 fn load(text: &str) -> SubtitleDocument {
     common::load(text)
@@ -354,4 +354,40 @@ fn fills_shown_lines_then_appends_and_turns_on_translation_mode() {
     assert!(session.document().script_info(b"TLMode").is_none());
     assert_eq!(decode_styles(session.document()).len(), 1);
     assert_eq!(tl_texts(&session)[0], "A/");
+}
+
+#[test]
+fn translation_counts_skip_comments_and_track_updates() {
+    let mut doc = load(
+        "[Script Info]\n\
+         TLMode: Yes\n\
+         TLMode Style: O\n\
+         [Events]\n\
+         Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,note\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,O,,0,0,0,,orig1\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,tr1\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,orig2\n",
+    );
+    let mut model = LineTableModel::new();
+    model.set_document(&doc, None);
+    assert!(model.translation_mode());
+    assert_eq!(model.translation_counts(), (1, 2));
+    assert!(!model.is_untranslated(0));
+    assert!(!model.is_untranslated(1));
+    assert!(model.is_untranslated(2));
+
+    let untranslated_id = common::line_at(&doc, 2).id;
+    let mut edited = (**doc.line(untranslated_id).unwrap()).clone();
+    edited.translation = b"tr2".to_vec();
+    assert!(doc.replace_line(SharedLine::new(edited)));
+    model.set_document(&doc, None);
+    assert_eq!(model.translation_counts(), (2, 2));
+    assert!(!model.is_untranslated(2));
+
+    let comment_id = common::line_at(&doc, 0).id;
+    let mut edited_comment = (**doc.line(comment_id).unwrap()).clone();
+    edited_comment.translation = b"comment-tr".to_vec();
+    assert!(doc.replace_line(SharedLine::new(edited_comment)));
+    model.set_document(&doc, None);
+    assert_eq!(model.translation_counts(), (2, 2));
 }

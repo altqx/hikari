@@ -16,6 +16,24 @@ pub fn label_height(_window: &Window, cx: &App) -> f32 {
     f32::from(UiFont::label_height(cx))
 }
 
+/// `(x, width)` of `count` equal cells across `total`, `spacing` apart, placed the way QtQuick
+/// Layouts' `uniformCellWidths` places them: each cell's start and end rounded half up.
+pub fn qt_uniform_cells(total: f32, count: usize, spacing: f32) -> Vec<(f32, f32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let gaps = spacing * (count - 1) as f32;
+    let cell = ((total - gaps) / count as f32).max(0.0);
+    let round = |v: f32| (v + 0.5).floor();
+    (0..count)
+        .map(|i| {
+            let start = i as f32 * (cell + spacing);
+            let x = round(start);
+            (x, round(start + cell) - x)
+        })
+        .collect()
+}
+
 /// qt-final `Button`: max(24, label height + 3 + 3).
 pub fn button_height(window: &Window, cx: &App) -> f32 {
     CONTROL_HEIGHT.max(label_height(window, cx) + 6.0)
@@ -208,4 +226,22 @@ pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, colour: Rgba
     let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
     stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6, colour);
     stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6, colour);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::qt_uniform_cells;
+
+    #[test]
+    fn uniform_cells_round_half_up_like_qt_layouts() {
+        assert_eq!(
+            qt_uniform_cells(622.0, 4, 12.0),
+            vec![(0.0, 147.0), (159.0, 146.0), (317.0, 147.0), (476.0, 146.0)]
+        );
+        assert_eq!(
+            qt_uniform_cells(100.0, 2, 10.0),
+            vec![(0.0, 45.0), (55.0, 45.0)]
+        );
+        assert!(qt_uniform_cells(100.0, 0, 10.0).is_empty());
+    }
 }
