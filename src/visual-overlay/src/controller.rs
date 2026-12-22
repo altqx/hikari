@@ -9,7 +9,8 @@ use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, HotkeyWindow, Keymap, SettingsChanged, SettingsEntity, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, command_window, text_field_owns_key,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoWheelEvent, command_window,
+    text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
@@ -1059,50 +1060,38 @@ impl VisualToolsController {
     }
 
     pub fn takes_wheel(&self, mods: Modifiers) -> bool {
-        if mods.control {
-            return false;
-        }
-        matches!(
-            self.family,
-            Family::VectorClip
-                | Family::Drawing
-                | Family::TextOnPath
-                | Family::Perspective
-                | Family::Hydra
-        )
+        self.tool.takes_wheel(mods.shift, mods.control)
     }
 
     pub fn handle_wheel(
         &mut self,
-        steps: i32,
-        mods: Modifiers,
+        event: &VideoWheelEvent,
         viewport: &VideoViewport,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if steps == 0 || !self.takes_wheel(mods) || !self.rail_enabled(cx) {
-            return false;
+    ) -> VideoOverlayOutcome {
+        if event.steps == 0 || !self.rail_enabled(cx) {
+            return VideoOverlayOutcome::Ignored;
         }
         self.sync_viewport(viewport);
         self.sync_session(cx);
-        let (x, y) = self.last_pointer.unwrap_or((0, 0));
+        let (x, y) = device_point(event.position, viewport);
+        self.last_pointer = Some((x, y));
         let ptr = Pointer {
             kind: PointerKind::Wheel,
             x,
             y,
-            wheel_steps: steps,
-            shift: mods.shift,
-            control: mods.control,
-            alt: mods.alt,
+            wheel_steps: event.steps,
+            shift: event.modifiers.shift,
+            control: event.modifiers.control,
+            alt: event.modifiers.alt,
             left_down: self.left_down,
             right_down: self.right_down,
             middle_down: self.middle_down,
             ..Pointer::default()
         };
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None
-            || !self.tool.takes_wheel(&ptr, &bridge)
-        {
-            return false;
+        if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None {
+            return VideoOverlayOutcome::Ignored;
         }
         self.tool.pointer(&ptr, &mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
@@ -1111,7 +1100,7 @@ impl VisualToolsController {
             family: self.family,
         });
         cx.notify();
-        true
+        VideoOverlayOutcome::ConsumedAndNeedsRepaint
     }
 
     pub fn handle_pointer(
@@ -1161,9 +1150,7 @@ impl VisualToolsController {
             return VideoOverlayOutcome::Ignored;
         }
 
-        let dpr = f64::from(viewport.scale_factor).max(1.0);
-        let dev_x = ((event.position.x - viewport.stage_rect.x) * dpr).round() as i32;
-        let dev_y = ((event.position.y - viewport.stage_rect.y) * dpr).round() as i32;
+        let (dev_x, dev_y) = device_point(event.position, viewport);
 
         let button = match event.button {
             Some(MouseButton::Left) => PointerButton::Left,
@@ -1374,6 +1361,14 @@ impl VisualToolsController {
         }
         paint_overlay(&self.cached_overlay, viewport, window, cx);
     }
+}
+
+fn device_point(at: Point2D, viewport: &VideoViewport) -> (i32, i32) {
+    let dpr = f64::from(viewport.scale_factor).max(1.0);
+    (
+        ((at.x - viewport.stage_rect.x) * dpr).round() as i32,
+        ((at.y - viewport.stage_rect.y) * dpr).round() as i32,
+    )
 }
 
 fn compute_warning(

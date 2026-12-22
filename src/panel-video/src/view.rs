@@ -28,8 +28,8 @@ use hikari_shell::{
     SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
     VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
-    media_session_in, note_window_panel, open_shortcut_gesture, shared_session,
+    VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme, colour_to_rgba,
+    command_window, media_session_in, note_window_panel, open_shortcut_gesture, shared_session,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2316,6 +2316,24 @@ impl VideoPanelView {
         outcome
     }
 
+    fn turn_overlay_wheel(
+        &self,
+        event: &VideoWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = self.viewport();
+        if cx.has_global::<VideoOverlayRegistry>()
+            && cx
+                .update_global::<VideoOverlayRegistry, _>(|registry, cx| {
+                    registry.dispatch_wheel(event, &viewport, window, cx)
+                })
+                .needs_repaint()
+        {
+            cx.notify();
+        }
+    }
+
     /// Injects a scroll wheel action at `position` with `modifiers` and `(notches_x, notches_y)`.
     /// Yields to `VideoOverlayRegistry::takes_wheel` first, then applies `#1672` resize/zoom/pan.
     pub fn handle_wheel_notches(
@@ -2658,7 +2676,15 @@ impl VideoPanelView {
             self.zoom_by_step(ny, cx);
             return;
         }
-        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
+        let video_used_it = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
+        if !video_used_it && (!ev.modifiers.control || self.fullscreen) {
+            let wheel = VideoWheelEvent {
+                position: pos,
+                modifiers: ev.modifiers,
+                steps: ny.round() as i32,
+            };
+            self.turn_overlay_wheel(&wheel, window, cx);
+        }
     }
 
     pub(super) fn show_focused_context_menu(

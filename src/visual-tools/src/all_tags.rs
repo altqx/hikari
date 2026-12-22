@@ -1964,8 +1964,8 @@ impl VisualTool for AllTagsTool {
         true
     }
 
-    fn takes_wheel(&self, event: &Pointer, _host: &dyn VisualHost) -> bool {
-        !event.control
+    fn takes_wheel(&self, _shift: bool, control: bool) -> bool {
+        !control
     }
 
     fn selected(&mut self, _host: &mut dyn VisualHost) {

@@ -5,7 +5,8 @@ use gpui::{
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
     ContextMenuSpec, Keymap, MenuItem, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VisualTool as ShellVisualTool, show_context_menu,
+    VideoPointerEvent, VideoPointerKind, VideoWheelEvent, VisualTool as ShellVisualTool,
+    show_context_menu,
 };
 use hikari_visual_tools::{Family, SegmentEdit};
 
@@ -128,17 +129,21 @@ impl VideoOverlay for VisualToolAdapter {
         window: &Window,
         cx: &App,
     ) -> bool {
-        !mods.control
-            && Self::tools_at(pos, viewport, window, cx).is_some_and(|tools| {
-                matches!(
-                    tools.read(cx).active_family(),
-                    Family::VectorClip
-                        | Family::Drawing
-                        | Family::TextOnPath
-                        | Family::Perspective
-                        | Family::Hydra
-                )
-            })
+        Self::tools_at(pos, viewport, window, cx)
+            .is_some_and(|tools| tools.read(cx).takes_wheel(mods))
+    }
+
+    fn handle_wheel(
+        &mut self,
+        event: &VideoWheelEvent,
+        viewport: &VideoViewport,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        match Self::tools_at(event.position, viewport, window, cx) {
+            Some(tools) => tools.update(cx, |tools, cx| tools.handle_wheel(event, viewport, cx)),
+            None => VideoOverlayOutcome::Ignored,
+        }
     }
 
     fn handle_pointer(
