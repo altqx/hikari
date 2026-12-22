@@ -396,8 +396,9 @@ impl TextArea {
 impl RenderOnce for TextArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = !self.disabled && focus.is_focused(window);
+        let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: self.disabled,
             editing,
@@ -413,6 +414,7 @@ impl RenderOnce for TextArea {
             .appearance(false)
             .bordered(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(family) = family {
@@ -424,7 +426,11 @@ impl RenderOnce for TextArea {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
-        let frame = field_frame(look, &c).id(self.id).items_start();
+        let mut frame = field_frame(look, &c);
+        if !self.disabled {
+            frame = menu.attach(frame, cx);
+        }
+        let frame = frame.id(self.id).items_start();
         match self.height {
             Some(height) => frame.h(px(height)).child(input.h_full()),
             None => frame.h_auto().child(input),
