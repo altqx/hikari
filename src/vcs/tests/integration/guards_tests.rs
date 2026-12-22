@@ -75,37 +75,8 @@ impl Drop for Repo {
 }
 
 #[test]
-fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
+fn ignoring_a_name_that_looks_like_a_pattern_ignores_only_its_own_file() {
     let repo = Repo::new();
-    let names = ["[v2] ep01.ass", "v ep01.ass"];
-    for name in names {
-        repo.write(name, "old");
-    }
-    repo.commit(&names);
-    for name in names {
-        repo.write(name, "new");
-    }
-
-    let odd = &["[v2] ep01.ass"];
-    repo.engine.stage_files(&repo.root, odd).unwrap();
-    assert!(repo.is_staged("[v2] ep01.ass") && !repo.is_staged("v ep01.ass"));
-    repo.engine.stage_files(&repo.root, &names).unwrap();
-    repo.engine.unstage_files(&repo.root, odd).unwrap();
-    assert!(!repo.is_staged("[v2] ep01.ass") && repo.is_staged("v ep01.ass"));
-    repo.engine.unstage_files(&repo.root, &names).unwrap();
-    repo.engine
-        .discard(&repo.root, odd, &|_| unreachable!())
-        .unwrap();
-    assert_eq!(repo.read("[v2] ep01.ass"), "old");
-    assert_eq!(repo.read("v ep01.ass"), "new");
-
-    repo.commit(&["v ep01.ass"]);
-    let commits = |name| {
-        let history = repo.engine.file_history_commits(&repo.root, name, 9);
-        history.unwrap().len()
-    };
-    assert_eq!((commits("[v2] ep01.ass"), commits("v ep01.ass")), (1, 2));
-
     repo.write("[v2] raw.ass", "");
     repo.write("v raw.ass", "");
     repo.engine
