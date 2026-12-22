@@ -173,14 +173,17 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("VIDEO_ASPECT_RATIO", |args, _window, cx| {
+        reg.register_handler("VIDEO_ASPECT_RATIO", |args, window, cx| {
+            let Some(choice) = parse_aspect_arg(args) else {
+                return CommandRegistry::dispatch_global(
+                    "video.aspect_ratio_dialog",
+                    &Value::Null,
+                    window,
+                    cx,
+                );
+            };
             with_active_video("VIDEO_ASPECT_RATIO", cx, |view, cx| {
-                let choice = view.update(cx, |v, cx| {
-                    let next =
-                        parse_aspect_arg(args).unwrap_or_else(|| v.aspect_choice().cycle_next());
-                    v.set_aspect_choice(next, cx);
-                    next
-                });
+                view.update(cx, |v, cx| v.set_aspect_choice(choice, cx));
                 Ok(json!({ "aspect": choice.code() }))
             })
         });
