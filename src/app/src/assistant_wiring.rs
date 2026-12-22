@@ -7,16 +7,16 @@ use hikari_dock::{
     DockArea, DockPanelEntry, DockPlacement, DockWorkspace, InsertTarget, find_panel_placement,
 };
 use hikari_document::DocumentId;
-use hikari_editor::EDITOR_PANEL_NAME;
+use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
     CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
     NoticeSeverity, WorkspaceHandle,
 };
 use hikari_tools_ui::{
-    ORIGINAL_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID, TIMING_POSTPROCESSOR_PANEL_NAME,
-    TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook,
-    apply_timing_layout_preset, open_timing_assistant, translation_mode_on,
+    ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
+    TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, TranslationModeChange,
+    TranslationModeHook, apply_timing_layout_preset, open_timing_assistant, translation_mode_on,
     turn_off_translation_mode_now, turn_on_translation_mode,
 };
 use serde_json::json;
@@ -168,6 +168,43 @@ pub(crate) fn preset_chosen(preset: &str, cx: &mut App) {
     choose_mode_of(preset, cx);
     if preset == PRESET_TIMING {
         apply_timing_layout_preset(cx);
+    }
+}
+
+/// While `dock` shows its Original panel, its Line editor's original field sits in that panel.
+pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    host_original_field(dock, cx);
+    let area = dock.read(cx).dock_area().clone();
+    let floating = dock.read(cx).floating_host().clone();
+    let weak = dock.downgrade();
+    let again = move |cx: &mut App| {
+        if let Some(dock) = weak.upgrade() {
+            host_original_field(&dock, cx);
+        }
+    };
+    let (on_area, on_floating) = (again.clone(), again);
+    cx.observe(dock, |dock, cx| host_original_field(&dock, cx))
+        .detach();
+    cx.observe(&area, move |_, cx| on_area(cx)).detach();
+    cx.observe(&floating, move |_, cx| on_floating(cx)).detach();
+}
+
+fn host_original_field(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let workspace = dock.read(cx);
+    let shown = workspace.is_panel_shown(ORIGINAL_PANEL_NAME, cx);
+    let view_of = |name| Some(workspace.catalog().get(name)?.any_view());
+    let editor = view_of(EDITOR_PANEL_NAME).and_then(|view| view.downcast::<EditorPanel>().ok());
+    let panel =
+        view_of(ORIGINAL_PANEL_NAME).and_then(|view| view.downcast::<OriginalTextPanelView>().ok());
+    let Some(editor) = editor else {
+        return;
+    };
+    let field = editor.update(cx, |editor, cx| {
+        editor.set_original_panel_shown(shown, cx);
+        shown.then(|| editor.original_input().clone().into())
+    });
+    if let Some(panel) = panel {
+        panel.update(cx, |panel, cx| panel.set_original_input(field, cx));
     }
 }
 

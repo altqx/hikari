@@ -212,8 +212,11 @@ impl OriginalTextPanelView {
     }
 
     pub fn set_original_input(&mut self, input: Option<AnyView>, cx: &mut Context<Self>) {
-        self.original_input = input;
-        cx.notify();
+        let id = |input: &Option<AnyView>| input.as_ref().map(AnyView::entity_id);
+        if id(&self.original_input) != id(&input) {
+            self.original_input = input;
+            cx.notify();
+        }
     }
 
     fn title_text(&self, cx: &App) -> String {
@@ -264,7 +267,14 @@ impl Panel for OriginalTextPanelView {
 impl Render for OriginalTextPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        let original = active_original(cx);
+        let content = div().flex().flex_col().flex_grow(1.0).flex_shrink_0();
+        let content = match self.original_input.clone() {
+            Some(input) => content.child(input),
+            None => content
+                .px(px(8.0))
+                .py(px(6.0))
+                .children(active_original(cx).map(|(text, _)| text)),
+        };
         div()
             .id("original-panel")
             .track_focus(&self.focus_handle)
@@ -274,23 +284,29 @@ impl Render for OriginalTextPanelView {
             .text_color(colour_to_rgba(roles.text()))
             .child(
                 div()
-                    .id("original-slot")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(7.0))
-                    .py(px(5.0))
-                    .bg(colour_to_rgba(roles.background()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .child(match self.original_input.clone() {
-                        Some(input) => input.into_any_element(),
-                        None => original
-                            .map(|(t, _)| t)
-                            .unwrap_or_default()
-                            .into_any_element(),
-                    }),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(colour_to_rgba(roles.background()))
+                            .border_1()
+                            .border_color(colour_to_rgba(roles.line()))
+                            .rounded(px(ThemeMetrics::RADIUS)),
+                    )
+                    .child(
+                        div()
+                            .id("original-slot")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .child(content),
+                    ),
             )
     }
 }

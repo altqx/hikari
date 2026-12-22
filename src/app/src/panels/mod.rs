@@ -525,6 +525,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         }
     })
     .detach();
+    crate::assistant_wiring::follow_original_panel(dock, cx);
     let i18n = cx.global::<Panels>().i18n.clone();
     let dock_for_locale = dock.downgrade();
     cx.subscribe(&i18n, move |_, event: &LocaleChanged, cx| {
