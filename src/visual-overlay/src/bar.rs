@@ -1338,6 +1338,12 @@ impl Render for VisualSubBar {
                 batch_count > 0,
             )
             .tooltip(tip_builder(pick_tip));
+            if batch_count > 0 {
+                pick = pick.aria_description(match batch_count {
+                    1 => translate(cx, "visual-tools-1-line-picked").to_string(),
+                    n => translate_count(cx, "visual-tools-lines-picked", n),
+                });
+            }
             if enabled {
                 pick = pick.on_click(cx.listener(|this, _, _, cx| {
                     this.tools.update(cx, |tools, cx| {

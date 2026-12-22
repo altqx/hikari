@@ -156,7 +156,7 @@ impl<V> Default for NumberBoxes<V> {
 
 pub(crate) struct Number {
     pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
+    pub(crate) name_id: &'static str,
     pub(crate) value: i32,
     pub(crate) enabled: bool,
 }
@@ -171,7 +171,7 @@ impl<V: 'static> NumberBoxes<V> {
     ) -> Div {
         let value = i64::from(number.value);
         let shown = self.0.entry(number.id).or_insert_with(|| {
-            let label = translate(cx, number.label);
+            let label = translate(cx, number.name_id);
             let spin = cx.new(|cx| {
                 let mut spin = SpinBox::new(value, 0, i64::from(i32::MAX), window, cx);
                 spin.set_aria_label(label, cx);

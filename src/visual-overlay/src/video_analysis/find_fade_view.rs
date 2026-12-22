@@ -5,14 +5,15 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable,
     IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px, size,
 };
+use hikari_a11y::ControlA11yExt;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{CheckBox, SpinBox, SpinBoxEvent};
 use hikari_shell::{AppDialog, DialogContent, dialog_body, show_dialog_window};
-use hikari_video::analysis::FadeOptions;
+use hikari_video::analysis::{FadeOptions, KeyColour};
 
 use super::fade_chart::FadeChart;
 use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, row, swatch};
-use super::{Mode, VideoAnalysis, open, problem_text, raise_open};
+use super::{Mode, VideoAnalysis, colour_name, open, problem_text, raise_open};
 use crate::dialog_kit::sync_spin;
 use crate::host::commit_typed_text;
 use crate::motion_window::tr;
@@ -116,6 +117,7 @@ impl FindFadeView {
     fn options(&self, p: &Palette, cx: &Context<Self>) -> Div {
         let colour = self.parts.analysis.read(cx).colour();
         let label = |text: &'static str| div().child(translate(cx, text));
+        let KeyColour { r, g, b } = colour.unwrap_or_default();
         let labels = div()
             .flex_none()
             .flex()
@@ -128,7 +130,11 @@ impl FindFadeView {
             .point_row()
             .h(px(24.0))
             .child(label("video-colour-afb30090"))
-            .child(swatch(colour, p))
+            .child(
+                swatch(colour, p)
+                    .id("find-fade-colour")
+                    .a11y_static_text(colour_name([r, g, b], cx)),
+            )
             .child(
                 self.parts
                     .follow_box("video-moves-the-point-with-after-0a37482b", cx),

@@ -247,17 +247,13 @@ fn toggle<T: 'static>(
     p: &Palette,
     cx: &mut Context<T>,
     flip: fn(&mut T),
-) -> AnyElement {
-    let b = check(id, text, checked, enabled, p);
-    if enabled {
+) -> Stateful<Div> {
+    check(id, text, checked, enabled, p).when(enabled, |b| {
         b.on_click(cx.listener(move |this, _, _, cx| {
             flip(this);
             cx.notify();
         }))
-        .into_any_element()
-    } else {
-        b.into_any_element()
-    }
+    })
 }
 
 fn rule(p: &Palette) -> Div {
@@ -875,7 +871,7 @@ impl Render for MotionDataWindow {
                     .child(self.numbers.show(
                         Number {
                             id: "motion-data-frame",
-                            label: "tracking-relative-to-frame",
+                            name_id: "tracking-relative-to-frame",
                             value: self.relative_frame,
                             enabled: true,
                         },
@@ -921,34 +917,40 @@ impl Render for MotionDataWindow {
             .child(
                 row(12.0)
                     .pl(px(24.0))
-                    .child(toggle(
-                        "motion-data-x",
-                        "x".into(),
-                        self.o.x,
-                        position,
-                        &p,
-                        cx,
-                        |w| {
-                            w.o.x = !w.o.x;
-                            if !w.o.x && !w.o.y {
-                                w.o.y = true;
-                            }
-                        },
-                    ))
-                    .child(toggle(
-                        "motion-data-y",
-                        "y".into(),
-                        self.o.y,
-                        position,
-                        &p,
-                        cx,
-                        |w| {
-                            w.o.y = !w.o.y;
-                            if !w.o.x && !w.o.y {
-                                w.o.x = true;
-                            }
-                        },
-                    )),
+                    .child(
+                        toggle(
+                            "motion-data-x",
+                            "x".into(),
+                            self.o.x,
+                            position,
+                            &p,
+                            cx,
+                            |w| {
+                                w.o.x = !w.o.x;
+                                if !w.o.x && !w.o.y {
+                                    w.o.y = true;
+                                }
+                            },
+                        )
+                        .aria_label(translate(cx, "tracking-position-x")),
+                    )
+                    .child(
+                        toggle(
+                            "motion-data-y",
+                            "y".into(),
+                            self.o.y,
+                            position,
+                            &p,
+                            cx,
+                            |w| {
+                                w.o.y = !w.o.y;
+                                if !w.o.x && !w.o.y {
+                                    w.o.x = true;
+                                }
+                            },
+                        )
+                        .aria_label(translate(cx, "tracking-position-y")),
+                    ),
             )
             .child(
                 row(12.0)
@@ -1012,7 +1014,7 @@ impl Render for MotionDataWindow {
                     ));
                 let percent = Number {
                     id: "motion-data-blur-percent",
-                    label: "tracking-blur-factor-percent",
+                    name_id: "tracking-blur-factor-percent",
                     value: self.o.blur_percent,
                     enabled: scale && self.o.blur,
                 };
@@ -1122,7 +1124,7 @@ impl Render for MotionDataWindow {
                     .child(self.numbers.show(
                         Number {
                             id: "motion-data-start",
-                            label: "tracking-data-starts-at-frame",
+                            name_id: "tracking-data-starts-at-frame",
                             value: self.data_start,
                             enabled: true,
                         },
@@ -1439,7 +1441,7 @@ impl Render for ExtendTrackingWindow {
                         .child(self.numbers.show(
                             Number {
                                 id: "extend-tracking-frames",
-                                label: "tracking-frames-to-add",
+                                name_id: "tracking-frames-to-add",
                                 value: self.frames,
                                 enabled: true,
                             },

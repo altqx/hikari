@@ -9,6 +9,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
     Rgba, SharedString, Task, Window, div, prelude::*, px,
 };
+use hikari_a11y::ControlA11yExt;
 use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -25,7 +26,7 @@ use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 
 use crate::dialog_kit::{DialogHandle, Number, NumberBoxes, push_button};
 use crate::host::editable_session_entity;
-use crate::video_analysis::AnalysisDecoders;
+use crate::video_analysis::{AnalysisDecoders, colour_name, hex};
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, tip_builder};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
@@ -136,10 +137,6 @@ fn searching_text(checked: i32, cx: &App) -> String {
         || "video-searching-frames-checked".to_owned(),
         |h| h.0.read(cx).format("video-searching-frames-checked", &fa),
     )
-}
-
-fn colour_text(c: KeyColour) -> String {
-    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
 pub struct AlignToVideoWindow {
@@ -515,6 +512,7 @@ impl Render for AlignToVideoWindow {
             )
         };
         let colour = self.point.colour;
+        let rgb = [colour.r, colour.g, colour.b];
         let swatch = Rgba {
             r: f32::from(colour.r) / 255.0,
             g: f32::from(colour.g) / 255.0,
@@ -529,7 +527,7 @@ impl Render for AlignToVideoWindow {
             .child(field_row("X".into()).child(self.numbers.show(
                 Number {
                     id: "align-to-video-x",
-                    label: "video-point-x",
+                    name_id: "video-point-x",
                     value: self.point.x,
                     enabled: picking,
                 },
@@ -540,7 +538,7 @@ impl Render for AlignToVideoWindow {
             .child(field_row("Y".into()).child(self.numbers.show(
                 Number {
                     id: "align-to-video-y",
-                    label: "video-point-y",
+                    name_id: "video-point-y",
                     value: self.point.y,
                     enabled: picking,
                 },
@@ -558,7 +556,8 @@ impl Render for AlignToVideoWindow {
                         .bg(swatch)
                         .border_1()
                         .border_color(p.line)
-                        .tooltip(tip_builder(colour_text(colour))),
+                        .a11y_static_text(colour_name(rgb, cx))
+                        .tooltip(tip_builder(hex(rgb))),
                 ),
             )
             .child(
@@ -569,7 +568,7 @@ impl Render for AlignToVideoWindow {
                         .child(self.numbers.show(
                             Number {
                                 id: "align-to-video-tolerance-spin",
-                                label: "video-tolerance",
+                                name_id: "video-tolerance",
                                 value: tolerance(cx),
                                 enabled: picking,
                             },

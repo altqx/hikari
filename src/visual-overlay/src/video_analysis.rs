@@ -25,7 +25,7 @@ use serde_json::json;
 
 use crate::commands::shell_for;
 use crate::host::{editable_session_entity, line_texts};
-use crate::motion_window::{clipboard_text, when_video_and_editing};
+use crate::motion_window::{clipboard_text, tr, when_video_and_editing};
 use crate::views::translate;
 
 mod fade_chart;
@@ -154,6 +154,14 @@ fn packed(bgra: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
         }
     }
     out
+}
+
+pub(crate) fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+pub(crate) fn colour_name(rgb: [u8; 3], cx: &App) -> String {
+    tr(cx, "video-colour-9778b73e", None, &[("arg1", hex(rgb))])
 }
 
 fn key_rgba(c: KeyColour) -> Rgba {

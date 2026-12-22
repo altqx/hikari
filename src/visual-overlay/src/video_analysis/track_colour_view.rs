@@ -11,7 +11,7 @@ use hikari_shell::{AppDialog, DialogContent, dialog_body, show_dialog_window};
 use hikari_video::analysis::{ColourTrackOptions, KeyColour};
 
 use super::point_picker::{NATURAL_WIDTH, SharedParts, bold, row, swatch};
-use super::{Mode, VideoAnalysis, key_rgba, open, problem_text, raise_open};
+use super::{Mode, VideoAnalysis, hex, key_rgba, open, problem_text, raise_open};
 use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;
@@ -107,7 +107,8 @@ impl TrackColourView {
     }
 
     fn show_hex(&self, end: Ends, window: &mut Window, cx: &mut App) {
-        let text = hex(end.of(&self.parts.analysis.read(cx).colour_options));
+        let KeyColour { r, g, b } = end.of(&self.parts.analysis.read(cx).colour_options);
+        let text = hex([r, g, b]);
         let input = &self.hex[end as usize];
         if *input.read(cx).value() != *text {
             input.update(cx, |input, cx| input.set_value(text, window, cx));
@@ -358,10 +359,6 @@ impl DialogContent for TrackColourView {
         });
         self.parts.buttons(apply, cx)
     }
-}
-
-fn hex(c: KeyColour) -> String {
-    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
 fn parse_hex(text: &str) -> Option<KeyColour> {

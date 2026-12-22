@@ -239,7 +239,7 @@ impl Render for PerspectiveTrackingWindow {
                                             .show(
                                                 Number {
                                                     id: "perspective-tracking-frame",
-                                                    label: "tracking-relative-to-frame",
+                                                    name_id: "tracking-relative-to-frame",
                                                     value: relative,
                                                     enabled: true,
                                                 },
