@@ -1092,7 +1092,7 @@ mod tests {
                     controller.visible().then(|| controller.text().to_owned())
                 })
             };
-            let press = |key: &str| {
+            let press = |key: &'static str| {
                 session.draw_window(window)?;
                 let key = Keystroke::parse(key).unwrap();
                 session.update_window(window, |_, window, cx| window.dispatch_keystroke(key, cx))
