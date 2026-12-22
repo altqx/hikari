@@ -777,7 +777,7 @@ mod tests {
         });
         let window = cx.add_window(|window, cx| {
             let shell = hikari_shell::register_shell_window(window, cx);
-            crate::PluginQuickInput::new(shell, |_| 0.0, window, cx)
+            crate::PluginQuickInput::new(shell, |_, _| 0.0, window, cx)
         });
         let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
         let items = json!([{"id": "ja", "label": "Japanese"}, {"id": "en", "label": "English"}]);
@@ -944,7 +944,7 @@ mod tests {
         });
         let window = cx.add_window(|window, cx| {
             let shell = hikari_shell::register_shell_window(window, cx);
-            crate::PluginQuickInput::new(shell, |_| 0.0, window, cx)
+            crate::PluginQuickInput::new(shell, |_, _| 0.0, window, cx)
         });
         let host = window.root(cx).unwrap();
         let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);

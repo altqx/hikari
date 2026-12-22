@@ -327,6 +327,8 @@ fn utf8_range(text: &str, utf16: (usize, usize)) -> Range<usize> {
     byte_at(utf16.0)..byte_at(utf16.1)
 }
 
+type TitleBarEnd = Rc<dyn Fn(&Window, &App) -> f32>;
+
 /// Shows the quick picks and input boxes of plugins in one main window.
 pub struct PluginQuickInput {
     pick: Entity<QuickPick>,
@@ -334,14 +336,14 @@ pub struct PluginQuickInput {
     showing: Option<String>,
     pub(crate) question: Entity<MessageBoxView>,
     asking: Option<u64>,
-    top: Rc<dyn Fn(&App) -> f32>,
+    top: TitleBarEnd,
 }
 
 impl PluginQuickInput {
     /// `top` is where the window's title bar ends.
     pub fn new(
         shell: WindowId,
-        top: impl Fn(&App) -> f32 + 'static,
+        top: impl Fn(&Window, &App) -> f32 + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -437,7 +439,7 @@ impl PluginQuickInput {
         }
     }
 
-    fn pick_options(&self, popup: &Popup, cx: &App) -> QuickPickOptions {
+    fn pick_options(&self, popup: &Popup, window: &Window, cx: &App) -> QuickPickOptions {
         QuickPickOptions {
             title: popup.title.clone(),
             step: step_text(popup),
@@ -447,13 +449,13 @@ impl PluginQuickInput {
             back: popup.back,
             title_buttons: buttons(&popup.plugin, &popup.buttons),
             place: QuickPlace::Top {
-                hang_from: (self.top)(cx) + HANG_GAP,
+                hang_from: (self.top)(window, cx) + HANG_GAP,
             },
             ..QuickPickOptions::default()
         }
     }
 
-    fn input_options(&self, popup: &Popup, cx: &App) -> InputBoxOptions {
+    fn input_options(&self, popup: &Popup, window: &Window, cx: &App) -> InputBoxOptions {
         let message = popup.message().map(|(severity, text)| {
             let severity = match severity {
                 Severity::Error => NoticeSeverity::Error,
@@ -472,7 +474,7 @@ impl PluginQuickInput {
             password: popup.password,
             busy: popup.busy,
             back: popup.back,
-            hang_from: Some((self.top)(cx) + HANG_GAP),
+            hang_from: Some((self.top)(window, cx) + HANG_GAP),
         }
     }
 
@@ -480,14 +482,14 @@ impl PluginQuickInput {
         self.finish(window, cx);
         self.showing = Some(popup.id.clone());
         if popup.kind == PopupKind::InputBox {
-            let options = self.input_options(popup, cx);
+            let options = self.input_options(popup, window, cx);
             let selection = popup.selection.map(|range| utf8_range(&popup.value, range));
             self.input.update(cx, |input, cx| {
                 input.show(options, &popup.value, selection, window, cx);
             });
             return;
         }
-        let options = self.pick_options(popup, cx);
+        let options = self.pick_options(popup, window, cx);
         self.pick.update(cx, |pick, cx| {
             pick.change(
                 |model| {
@@ -532,7 +534,7 @@ impl PluginQuickInput {
             return;
         };
         if popup.kind == PopupKind::InputBox {
-            let options = self.input_options(&popup, cx);
+            let options = self.input_options(&popup, window, cx);
             let selection = popup.selection.map(|range| utf8_range(&popup.value, range));
             self.input.update(cx, |input, cx| {
                 input.configure(|shown| *shown = options, window, cx);
@@ -542,7 +544,7 @@ impl PluginQuickInput {
             });
             return;
         }
-        let options = self.pick_options(&popup, cx);
+        let options = self.pick_options(&popup, window, cx);
         self.pick.update(cx, |pick, cx| {
             pick.configure(|shown| *shown = options, window, cx);
             pick.change(
