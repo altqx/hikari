@@ -397,8 +397,14 @@ pub fn register_tab_menu_commands(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gpui::{AppContext as _, Empty, TestAppContext};
-    use hikari_shell::{I18nEntity, install_shell_globals, register_shell_window};
+    use hikari_shell::{
+        I18nEntity, LogNoticeRequest, LogPost, LogSeverity, OpenProject, ProjectsHandle,
+        document_project, install_shell_globals, register_shell_window, set_app_log_sink,
+    };
 
     use super::*;
 
@@ -416,7 +422,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_tab_moves_to_any_other_open_window(cx: &mut TestAppContext) {
+    fn a_tab_moves_to_any_other_open_window_and_joins_its_project(cx: &mut TestAppContext) {
         let workspace = cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
@@ -424,8 +430,12 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             register_tab_menu_commands(cx);
+            crate::projects::install(None, None, cx);
             workspace
         });
+        let notices = Rc::new(RefCell::new(Vec::new()));
+        let log = notices.clone();
+        cx.update(|cx| set_app_log_sink(cx, move |post, _| log.borrow_mut().push(post)));
         let open_window = |cx: &mut TestAppContext| {
             let window = cx.add_window(|_, _| Empty);
             let id = window
@@ -440,6 +450,20 @@ mod tests {
         let (second_window, _) = open_window(cx);
         let (_, third) = open_window(cx);
         let shown = workspace.update(cx, |ws, cx| ws.create_new_in(third, cx));
+        cx.update(|cx| {
+            let project = OpenProject {
+                root: "/show".into(),
+                name: "Show".to_owned(),
+                trusted: false,
+            };
+            let projects = cx.global::<ProjectsHandle>().0.clone();
+            projects.update(cx, |p, cx| p.set_project(third, Some(project), cx));
+        });
+        let project_of = |id, cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update(|cx| document_project(id, cx).map(|p| p.name))
+        };
+        assert_eq!(project_of(document, cx), None);
         cx.update(|cx| {
             let labels: Vec<_> = window_rows(document, cx)
                 .iter()
@@ -456,11 +480,19 @@ mod tests {
             workspace.read_with(cx, |ws, _| ws.window_of(document))
         };
         assert_eq!(choose(&rows[1], cx), Some(third));
+        assert_eq!(project_of(document, cx).as_deref(), Some("Show"));
+        let text = "This tab now uses the project Show.";
+        let joined = LogNoticeRequest::new(LogSeverity::Info, text, "").window(third);
+        assert_eq!(*notices.borrow(), [LogPost::Notice(joined)]);
 
         second_window
             .update(cx, |_, window, _| window.remove_window())
             .expect("open");
         cx.run_until_parked();
         assert_eq!(choose(&rows[0], cx), Some(third));
+
+        workspace.update(cx, |ws, cx| ws.move_document(document, first, cx));
+        assert_eq!(project_of(document, cx), None);
+        assert_eq!(notices.borrow().len(), 1);
     }
 }
