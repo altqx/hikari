@@ -23,7 +23,7 @@ use hikari_shell::{
 use super::{ImportReview, importer, interpretation_row, problem_row, status_text, tr, tr_args};
 use crate::home_view::direction;
 
-const BODY_WIDTH: f32 = 732.0;
+const BODY_WIDTH: f32 = 762.0;
 const PAGE_HEIGHT: f32 = 420.0;
 const ROOT_HEIGHT: f32 = 52.0;
 const ROOTS_SHOWN: usize = 4;
@@ -327,6 +327,7 @@ impl SettingsImportWindow {
                 });
             row()
                 .gap(px(8.0))
+                .when(step != Step::Result, |d| d.flex_1())
                 .child(circle)
                 .child(
                     div()
@@ -346,11 +347,17 @@ impl SettingsImportWindow {
                         .child(title),
                 )
                 .when(step != Step::Result, |d| {
-                    d.child(div().h(px(1.0)).w(px(140.0)).bg(colour_to_rgba(if done {
-                        roles.accent()
-                    } else {
-                        roles.line()
-                    })))
+                    d.child(
+                        div()
+                            .h(px(1.0))
+                            .flex_1()
+                            .max_w(px(140.0))
+                            .bg(colour_to_rgba(if done {
+                                roles.accent()
+                            } else {
+                                roles.line()
+                            })),
+                    )
                 })
         });
         row()
@@ -673,12 +680,14 @@ impl DialogContent for SettingsImportWindow {
             .primary()
             .disabled(!self.can_go_on(cx))
             .track_focus(&self.primary_focus)
+            .tab_index(1)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go_on(cx)))
             .into_any_element();
         if self.step == Step::Result {
             return vec![go_on];
         }
         let cancel = Button::new("settings-import-cancel", tr("settings-import-cancel", cx))
+            .tab_index(2)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)))
             .into_any_element();
         if footer_order(&[FooterRole::Accept, FooterRole::Reject]) == [0, 1] {
