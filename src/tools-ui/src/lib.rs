@@ -2,6 +2,7 @@
 
 pub mod export_dialog;
 pub mod find_replace_panel;
+mod original_text_tools;
 pub mod problems_panel;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
