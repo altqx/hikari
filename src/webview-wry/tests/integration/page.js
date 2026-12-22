@@ -1,4 +1,5 @@
 (async () => {
+  const before = [history.length, document.referrer, window.name];
   const at = (name) => `127.0.0.1:${PORTS[name]}`;
   const attempt = async (action) => {
     try {
@@ -54,5 +55,5 @@
   await pause(2000);
 
   const answer = await hikari.call('lines.count', {});
-  hikari.postMessage({ microphone, lines: answer.count });
+  hikari.postMessage({ before, microphone, lines: answer.count });
 })();

@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hikari_plugin_protocol::plugin_origin_url;
 
-use crate::protocol::ProtocolResponse;
+use crate::protocol::{PLUGIN_SCHEME, ProtocolResponse};
 
 pub const LIMITS_MISSING_ERROR: &str =
     "The web view on this system can’t apply the limits that plugin panels need.";
 
-const PAGE: &str = ".hikari/limits.html";
-const SCRIPT: &str = ".hikari/limits.js";
+const HOST_NO_PLUGIN_HAS: &str = "limits-check";
+const PAGE: &str = "limits.html";
+const SCRIPT: &str = "limits.js";
 const CHECK_CSP: &str = "default-src 'none'; script-src 'self'; img-src http://127.0.0.1:*; connect-src http://127.0.0.1:*";
 
 /// Held by a panel whose web view runs with its limits applied.
@@ -55,8 +56,8 @@ impl LimitsCheck {
         })
     }
 
-    pub(crate) fn url(&self, plugin_id: &str, https_scheme: bool) -> std::io::Result<String> {
-        let page = plugin_origin_url(plugin_id, PAGE, https_scheme);
+    pub(crate) fn url(&self, https_scheme: bool) -> std::io::Result<String> {
+        let page = plugin_origin_url(HOST_NO_PLUGIN_HAS, PAGE, https_scheme);
         let requests = self.requests.local_addr()?.port();
         let datagrams = self.datagrams.local_addr()?.port();
         Ok(format!("{page}#{requests}-{datagrams}"))
@@ -72,6 +73,20 @@ impl LimitsCheck {
                 .recv(&mut [0; 1])
                 .is_err_and(|error| waiting(error.kind()))
     }
+}
+
+pub(crate) fn is_check_host(host: &str) -> bool {
+    host.strip_prefix(PLUGIN_SCHEME)
+        .and_then(|host| host.strip_prefix('.'))
+        .unwrap_or(host)
+        == HOST_NO_PLUGIN_HAS
+}
+
+pub(crate) fn is_check_page(url: &str) -> bool {
+    [false, true].iter().any(|&https_scheme| {
+        let page = plugin_origin_url(HOST_NO_PLUGIN_HAS, PAGE, https_scheme);
+        url.split('#').next() == Some(page.as_str())
+    })
 }
 
 pub(crate) fn check_file(request_path: &str) -> Option<ProtocolResponse> {
@@ -92,4 +107,14 @@ pub(crate) fn check_file(request_path: &str) -> Option<ProtocolResponse> {
         csp: Some(CHECK_CSP),
         body: body.as_bytes().to_vec(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_plugin_shares_the_check_pages_origin() {
+        assert!(!hikari_plugin_protocol::is_plugin_id(HOST_NO_PLUGIN_HAS));
+    }
 }

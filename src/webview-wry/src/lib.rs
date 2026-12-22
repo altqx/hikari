@@ -1,13 +1,15 @@
 //! GPUI-free L1 `wry 0.58` backend implementing `hikari_webview_core::WebViewBackend`.
 
+#[cfg(target_os = "windows")]
+mod engine;
 mod snapshot;
 mod text_menu;
 
 #[cfg(target_os = "linux")]
 use hikari_webview_core::LIMITS_MISSING_ERROR;
 use hikari_webview_core::{
-    LimitsProof, LogicalRect, PLUGIN_SCHEME, ProtocolResponse, SnapshotDone, WebViewBackend,
-    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, allow_navigation, allow_new_window,
+    AllowedNavigation, LimitsProof, LogicalRect, PLUGIN_SCHEME, ProtocolResponse, SnapshotDone,
+    WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle, allow_new_window,
     serve_plugin_request,
 };
 use http::Response;
@@ -61,6 +63,11 @@ impl WebViewBackend for WryWebViewBackend {
         cfg!(target_os = "windows")
     }
 
+    #[cfg(target_os = "windows")]
+    fn begin_start(&self) -> Option<Box<dyn hikari_webview_core::WebViewStart>> {
+        Some(Box::new(engine::Start::begin()))
+    }
+
     fn create_child(
         &self,
         parent: RawWindowHandle,
@@ -69,7 +76,7 @@ impl WebViewBackend for WryWebViewBackend {
     ) -> Result<Box<dyn WebViewHandle>, String> {
         let plugin_id = config.spec.plugin_id.clone();
         let plugin_root = config.spec.plugin_root.clone();
-        let nav_plugin = plugin_id.clone();
+        let navigation = AllowedNavigation::new(&plugin_id, &config.initial_url);
         let on_ipc = callbacks.on_ipc;
         let on_blocked_nav = callbacks.on_blocked_navigation;
         let on_blocked_popup = callbacks.on_blocked_popup;
@@ -77,6 +84,7 @@ impl WebViewBackend for WryWebViewBackend {
         let builder = WebViewBuilder::new()
             .with_bounds(to_wry_rect(config.initial_bounds))
             .with_visible(true)
+            .with_focused(false)
             .with_custom_protocol(PLUGIN_SCHEME.to_string(), move |_id, req| {
                 let resp = serve_plugin_request(
                     &plugin_id,
@@ -88,7 +96,7 @@ impl WebViewBackend for WryWebViewBackend {
             })
             .with_initialization_script(config.init_script)
             .with_navigation_handler(move |target| {
-                let allowed = allow_navigation(&nav_plugin, &target);
+                let allowed = navigation.allows(&target);
                 if !allowed {
                     on_blocked_nav(target);
                 }
@@ -112,12 +120,18 @@ impl WebViewBackend for WryWebViewBackend {
             .with_url(&config.initial_url);
 
         #[cfg(target_os = "windows")]
+        let engine = engine::running();
+        #[cfg(target_os = "windows")]
         let builder = {
             use wry::WebViewBuilderExtWindows;
-            builder
+            let builder = builder
                 .with_https_scheme(config.https_scheme)
                 .with_additional_browser_args(windows_browser_args())
-                .with_browser_accelerator_keys(false)
+                .with_browser_accelerator_keys(false);
+            match engine.as_ref().and_then(|engine| engine.environment()) {
+                Some(environment) => builder.with_environment(environment),
+                None => builder,
+            }
         };
 
         #[cfg(target_os = "linux")]
@@ -147,9 +161,13 @@ impl WebViewBackend for WryWebViewBackend {
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
             };
             let parent_handle = Win32ParentHandle(hwnd);
-            let webview = builder
-                .build_as_child(&parent_handle)
-                .map_err(|e| format!("wry build_as_child failed: {e}"))?;
+            let webview = builder.build_as_child(&parent_handle).map_err(|e| {
+                engine::forget();
+                format!("wry build_as_child failed: {e}")
+            })?;
+            if let Some(engine) = &engine {
+                engine.close_spare_view();
+            }
             text_menu::install(&webview)?;
             webview
         };
@@ -163,6 +181,8 @@ impl WebViewBackend for WryWebViewBackend {
         Ok(Box::new(WryWebViewHandle {
             webview: Some(webview),
             last_bounds: config.initial_bounds,
+            #[cfg(target_os = "windows")]
+            _engine: engine,
         }))
     }
 
@@ -220,6 +240,8 @@ fn windows_browser_args() -> String {
 struct WryWebViewHandle {
     webview: Option<WebView>,
     last_bounds: LogicalRect,
+    #[cfg(target_os = "windows")]
+    _engine: Option<std::rc::Rc<engine::Engine>>,
 }
 
 impl WryWebViewHandle {

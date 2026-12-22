@@ -86,6 +86,7 @@ pub enum IpcEnvelope {
         #[serde(default)]
         payload: Value,
     },
+    PageOpened,
     LimitsCheckStarted,
     LimitsChecked {
         #[serde(default)]
@@ -240,7 +241,10 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     }});
     obs.observe(document, {{ childList: true }});
   }}
-  document.addEventListener('DOMContentLoaded', () => applyCssVars(api.theme));
+  document.addEventListener('DOMContentLoaded', () => {{
+    applyCssVars(api.theme);
+    post({{ kind: 'page_opened' }});
+  }});
 
   window.addEventListener('error', (ev) => {{
     post({{
@@ -299,6 +303,12 @@ pub fn reply_script(reply: &RpcResponse) -> String {
 pub fn theme_push_script(theme: &ThemeTokens) -> String {
     let encoded = serde_json::to_string(theme).expect("theme serializes");
     format!("window.__hikariTheme({encoded});")
+}
+
+/// Leaves no history entry to go back to.
+pub fn open_page_script(url: &str) -> String {
+    let encoded = serde_json::to_string(url).expect("a URL serializes");
+    format!("location.replace({encoded});")
 }
 
 pub fn locale_push_script(locale: &str) -> String {

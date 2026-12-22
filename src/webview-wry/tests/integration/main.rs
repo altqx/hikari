@@ -85,6 +85,17 @@ impl<'a> Panel<'a> {
         assert_eq!(self.session.load_error(), None);
     }
 
+    fn show_when_the_engine_runs(&mut self) {
+        self.show();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.session.engine_starting() {
+            assert!(Instant::now() < deadline, "the engine never started");
+            window::pump();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.show();
+    }
+
     fn next_event(&mut self) -> SessionEvent {
         let started = Instant::now();
         let deadline = started + Duration::from_secs(60);
@@ -152,18 +163,21 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     .unwrap();
 
     let mut panel = Panel::new(parent, &WryWebViewBackend, root.clone());
-    panel.show();
     let started = Instant::now();
+    panel.show_when_the_engine_runs();
     assert_eq!(panel.next_event(), SessionEvent::LimitsChecked(true));
     eprintln!("the limits check took {:?}", started.elapsed());
-    panel.show();
+    panel.session.open_checked_page(&LineCount, None);
     let SessionEvent::PanelMessage(report) = panel.next_event() else {
         panic!("the limits were checked twice");
     };
     panel.session.close(&LineCount, None);
     let _ = std::fs::remove_dir_all(&root);
 
-    assert_eq!(report, json!({ "microphone": "refused", "lines": 2 }));
+    assert_eq!(
+        report,
+        json!({ "before": [1, "", ""], "microphone": "refused", "lines": 2 })
+    );
     for (name, listener) in &tcp {
         let reached = listener.accept().map(|(_, from)| from);
         assert_eq!(

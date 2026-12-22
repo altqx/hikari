@@ -16,15 +16,15 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_i18n::FluentArgs;
-use hikari_plugin_protocol::{PluginLifecycleEvent, WebViewPanelSpec};
+use hikari_plugin_protocol::{PluginApiBridge, PluginLifecycleEvent, WebViewPanelSpec};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, I18nEntity, LocaleChanged, OcclusionRegion, OverlayOcclusion,
     OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor, PanelRegistration,
     PrepareOutcome, PrepareToken, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_webview_core::{
-    DisplaySupport, ForwardedShortcut, LogicalRect, PanelLifecycleState, SessionEvent,
-    WebViewCallbacks, WebViewPanelSession, current_os_release, detect_support,
+    DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PanelLifecycleState,
+    SessionEvent, WebViewCallbacks, WebViewPanelSession, current_os_release, detect_support,
     xwayland_relaunch_command,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -34,6 +34,8 @@ use crate::{
     WebViewRuntime, panel_placement, resolve_panel_icon, snapshot_to_render_image,
     theme_tokens_from_resolved,
 };
+
+const LOADING_TEXT_DELAY: Duration = Duration::from_millis(300);
 
 struct SnapshotReady {
     image: Option<Arc<RenderImage>>,
@@ -60,6 +62,9 @@ pub struct WebViewPanelView {
     clear_snapshot_after_frames: u32,
     scale_factor: f32,
     closed: bool,
+    engine_answered: bool,
+    opening_since: Option<Instant>,
+    loading_shown: bool,
     last_capture_us: u64,
     blocked_navigations: Arc<AtomicUsize>,
     blocked_popups: Arc<AtomicUsize>,
@@ -207,6 +212,9 @@ impl WebViewPanelView {
             clear_snapshot_after_frames: 0,
             scale_factor,
             closed: false,
+            engine_answered: false,
+            opening_since: None,
+            loading_shown: false,
             last_capture_us: 0,
             blocked_navigations: Arc::new(AtomicUsize::new(0)),
             blocked_popups: Arc::new(AtomicUsize::new(0)),
@@ -347,7 +355,9 @@ impl WebViewPanelView {
                 &msg,
             );
         }
-        cx.notify();
+        if !self.session.is_opening() {
+            cx.notify();
+        }
     }
 
     /// Triggers an explicit reload (from `"Load again"` on a held or errored panel).
@@ -441,7 +451,7 @@ impl WebViewPanelView {
         cx.notify();
     }
 
-    pub fn push_panel_message(&self, payload: &Value) {
+    pub fn push_panel_message(&mut self, payload: &Value) {
         self.session.push_panel_message(payload);
     }
 
@@ -480,7 +490,7 @@ impl WebViewPanelView {
         token: PrepareToken,
         cx: &mut Context<Self>,
     ) -> PrepareOutcome {
-        if !self.session.has_handle() || self.session.is_parked() {
+        if !self.session.is_open() || self.session.is_parked() {
             return PrepareOutcome::Ready;
         }
         let Some(bounds) = *self.last_bounds.borrow() else {
@@ -544,6 +554,7 @@ impl WebViewPanelView {
         if self.session.limits_check_overdue(Instant::now()) {
             self.refuse_without_limits(cx);
         }
+        self.follow_opening(Instant::now(), cx);
 
         if self.waiting_park_after_paint {
             if self.snapshot_painted_frames >= 2 {
@@ -559,6 +570,24 @@ impl WebViewPanelView {
             if self.clear_snapshot_after_frames == 0 && !self.session.is_parked() {
                 self.snapshot = None;
             }
+            cx.notify();
+        }
+    }
+
+    fn follow_opening(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let engine_answered = self.session.engine_answered();
+        let show_again = engine_answered && !self.engine_answered;
+        self.engine_answered = engine_answered;
+
+        self.opening_since = self
+            .session
+            .is_opening()
+            .then(|| self.opening_since.unwrap_or(now));
+        let loading = self
+            .opening_since
+            .is_some_and(|since| now.duration_since(since) >= LOADING_TEXT_DELAY);
+        if show_again || loading != self.loading_shown {
+            self.loading_shown = loading;
             cx.notify();
         }
     }
@@ -592,8 +621,11 @@ impl WebViewPanelView {
                         self.panel_messages.push(payload);
                     }
                     SessionEvent::LimitsChecked(false) => self.refuse_without_limits(cx),
+                    SessionEvent::LimitsChecked(true) => self.open_checked_page(cx),
+                    SessionEvent::PageOpened => {
+                        let _ = self.session.reveal(self.is_covered(cx));
+                    }
                     SessionEvent::LimitsCheckStarted
-                    | SessionEvent::LimitsChecked(true)
                     | SessionEvent::WarningLogged(_)
                     | SessionEvent::WarningSuppressed
                     | SessionEvent::InvalidIpc(_) => {}
@@ -603,15 +635,38 @@ impl WebViewPanelView {
         }
     }
 
+    fn is_covered(&self, cx: &App) -> bool {
+        let (Some(occlusion), Some(bounds)) = (&self.occlusion_entity, *self.last_bounds.borrow())
+        else {
+            return false;
+        };
+        occlusion.read(cx).is_occluded(self.window_id, bounds)
+    }
+
+    fn open_checked_page(&mut self, cx: &mut Context<Self>) {
+        self.with_ledger(cx, WebViewPanelSession::open_checked_page);
+    }
+
     fn refuse_without_limits(&mut self, cx: &mut Context<Self>) {
+        self.with_ledger(cx, WebViewPanelSession::refuse_without_limits);
+    }
+
+    fn with_ledger(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(
+            &mut WebViewPanelSession,
+            &dyn PluginApiBridge,
+            Option<&mut LoadedPanelsLedger>,
+        ) -> Option<String>,
+    ) {
         let Some(runtime) = cx.try_global::<WebViewRuntime>() else {
             return;
         };
         let bridge = Arc::clone(&runtime.bridge);
         let warning = {
             let mut ledger = runtime.ledger.lock().unwrap_or_else(|e| e.into_inner());
-            self.session
-                .refuse_without_limits(bridge.as_ref(), Some(&mut ledger))
+            change(&mut self.session, bridge.as_ref(), Some(&mut ledger))
         };
         if let Some(message) = warning {
             let spec = self.session.spec();
@@ -650,6 +705,25 @@ impl WebViewPanelView {
         } else {
             SharedString::from(self.i18n.read(cx).get(id).into_owned())
         }
+    }
+
+    fn render_loading(&self, cx: &App) -> impl IntoElement {
+        let text = self
+            .i18n
+            .read(cx)
+            .get("plugins-loading-the-panel")
+            .into_owned();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(panel_padding_px())
+            .text_color(colour_to_rgba(active_theme(cx).roles.text()))
+            .child(EmptyStateView::new(SharedString::from(text)).with_icon("plugins"))
     }
 
     fn render_non_webview_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -887,6 +961,7 @@ impl Render for WebViewPanelView {
             .size_full()
             .bg(colour_to_rgba(resolved_theme.roles.background()))
             .children(snapshot_layer)
+            .children(self.loading_shown.then(|| self.render_loading(cx)))
             .child(
                 canvas(
                     |_bounds, _window, _cx| (),

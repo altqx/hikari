@@ -105,10 +105,20 @@ pub trait WebViewHandle {
     fn close(&mut self);
 }
 
+/// A web view engine on its way up. The engine closes again when this is dropped before a web view uses it.
+pub trait WebViewStart {
+    /// Whether the engine runs now, so that a web view opens without a long wait.
+    fn poll(&mut self) -> Result<bool, String>;
+}
+
 /// L0 factory trait implemented by `hikari-webview-wry` (L1) and injected by `hikari-app` (L4).
 pub trait WebViewBackend: Send + Sync {
     fn name(&self) -> &'static str;
     fn uses_https_scheme(&self) -> bool;
+    /// Starts the engine in the background, if it is slow to start.
+    fn begin_start(&self) -> Option<Box<dyn WebViewStart>> {
+        None
+    }
     fn create_child(
         &self,
         parent: RawWindowHandle,
