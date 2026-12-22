@@ -13,7 +13,7 @@ use hikari_panel_grid::{
 };
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{I18nEntity, SettingsEntity, WorkspaceEntity, WorkspaceHandle};
-use hikari_subtitle::LineId;
+use hikari_subtitle::{LineId, LineVisibility, SharedLine};
 
 fn load_doc(ass: &str) -> SubtitleDocument {
     Document::new(load_ass(ass.as_bytes()).document)
@@ -542,5 +542,26 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
 
     cx.read(|cx| {
         assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 3);
+    });
+}
+
+#[gpui::test]
+fn hidden_lines_leave_the_grid_and_what_commands_act_on(cx: &mut TestAppContext) {
+    let mut document = many_lines_doc(3);
+    let second = document.lines().nth(1).unwrap().id;
+    let mut hidden = (**document.line(second).unwrap()).clone();
+    hidden.visibility = LineVisibility::Hidden;
+    document.replace_line(SharedLine::new(hidden));
+    let grid = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut view = GridView::new(cx);
+            view.set_document(document, None, cx);
+            view
+        })
+    });
+    cx.update(|cx| {
+        let grid = grid.read(cx);
+        assert_eq!(grid.filter.row_count(), 2);
+        assert!(!grid.action_lines().contains(&second));
     });
 }

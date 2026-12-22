@@ -301,3 +301,36 @@ fn undo_without_showtl_follows_the_option() {
     assert!(session.redo());
     assert!(!columns.observe(session.document(), false));
 }
+
+fn pasted(text: &str, extension: &str) -> Vec<String> {
+    let mut session = DocumentSession::new(load(&plain_script()), false);
+    paste_translation(&mut session, text.as_bytes(), extension.as_bytes(), None).unwrap();
+    let lines = session.document().lines();
+    lines
+        .map(|l| {
+            let text = |t: &[u8]| String::from_utf8(t.to_vec()).unwrap();
+            format!("{}/{}", text(&l.text), text(&l.translation))
+        })
+        .collect()
+}
+
+#[test]
+fn pasted_srt_blocks_give_their_text_and_lose_an_unended_last_block() {
+    assert_eq!(
+        pasted(
+            "1\n00:00:01,000 --> 00:00:02,000\nHello\nthere\n\n\
+             2\n00:00:03,000 --> 00:00:04,000\nWorld\n",
+            "srt"
+        ),
+        ["A/Hello\\Nthere", "B/"]
+    );
+    assert_eq!(
+        pasted(
+            "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n\r\n\
+             2\r\n00:00:03,000 --> 00:00:04,000\r\nWorld\r\n\r\n",
+            "srt"
+        ),
+        ["A/Hello", "B/World"]
+    );
+    assert_eq!(pasted("one\r\n\r\n", "txt"), ["A/one", "B/"]);
+}
