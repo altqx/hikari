@@ -112,7 +112,7 @@ pub fn line_editor_text_menu(
         M::Separator,
         M::command(
             "GLOBAL_BLUR_AND_GLOW_LAYERS",
-            "main-window-blur-and-glow-layers",
+            "hotkeys-blur-and-glow-layers",
         ),
         M::submenu(
             "position-phantom",
@@ -132,6 +132,7 @@ pub fn line_editor_text_menu(
             LiteralMenuItem::new(SPELLCHECK, state.spelling_toggle_label.clone())
                 .enabled(true)
                 .checked(state.spelling_toggle_checked)
+                .icon("spellchecker")
                 .into(),
         );
     }

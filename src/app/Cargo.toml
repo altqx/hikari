@@ -44,9 +44,11 @@ hikari-dock.workspace = true
 hikari-document.workspace = true
 gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
+hikari-export = { path = "../export" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts-ui = { path = "../fonts-ui" }
+hikari-grid-core.workspace = true
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
@@ -57,6 +59,7 @@ hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
 hikari-mkv-panel = { path = "../mkv-panel" }
+hikari-net-sys = { path = "../net-sys" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
@@ -95,7 +98,6 @@ hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
 hikari-workspace = { path = "../workspace" }
 hikari-settings-import = { path = "../settings-import" }
-rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1_smol = "=1.0.1"

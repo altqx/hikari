@@ -15,13 +15,16 @@ use hikari_document::{
     SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
     SubtitleFormat, WakeFn, start_background_load_with_options,
 };
-use hikari_i18n::{FluentArgs, I18n, Pseudo};
+use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
-    SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting, ids,
+    AutomationHotkey, Defaults, FileStorage, FileStore, HotkeyOverride, Hub, MemoryStorage,
+    Reloaded, SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting,
+    ids,
 };
 use hikari_task_pool::TaskPool;
 
+use crate::I18nHandle;
+use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
 mod workspace_reference;
@@ -491,6 +494,19 @@ impl I18nEntity {
         }
     }
 
+    /// Bundled catalogs plus the developer switches `HIKARI_PSEUDOLOCALE` (`accents` or `rtl`)
+    /// and `HIKARI_I18N_MISSING_LOG` (file that collects unresolved Fluent ids).
+    pub fn bundled_from_env() -> Self {
+        let mut runtime = I18n::bundled();
+        if let Some(name) = std::env::var_os("HIKARI_PSEUDOLOCALE") {
+            runtime.set_pseudo(Pseudo::from_name(&name.to_string_lossy()));
+        }
+        if let Some(path) = std::env::var_os("HIKARI_I18N_MISSING_LOG") {
+            let _ = runtime.log_missing_to(std::path::Path::new(&path));
+        }
+        Self::new(runtime)
+    }
+
     pub fn new(runtime: I18n) -> Self {
         Self {
             runtime,
@@ -584,16 +600,52 @@ impl I18nEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         let tag = settings.read(cx).text(ids::PROGRAM_LANGUAGE, window);
-        self.set_language(&tag, cx)
+        let changed = self.set_language(&tag, cx);
+        if !resolve(&tag, self.runtime.available_languages()).1 {
+            let title = self.get("options-language").into_owned();
+            let text = self
+                .get("options-cannot-find-translation-language-change")
+                .into_owned();
+            cx.defer(move |cx| log_notice(cx, LogSeverity::Warning, title, text));
+        }
+        changed
     }
 
     /// Syncs from `settings` immediately and keeps the active language updated on `program.language` changes.
+    ///
+    /// On a first start (no settings files yet) under a Polish OS UI language, stores `pl` as the
+    /// program and dictionary language first; legacy English values `0` and `1` become `""`.
     pub fn bind_settings(
         &mut self,
         settings: &Entity<SettingsEntity>,
         window: WindowId,
         cx: &mut Context<Self>,
     ) {
+        let system_languages: Vec<String> = sys_locale::get_locales().collect();
+        self.bind_settings_with_system_languages(settings, window, &system_languages, cx);
+    }
+
+    /// [`Self::bind_settings`] with the OS UI languages given, most preferred first.
+    pub fn bind_settings_with_system_languages(
+        &mut self,
+        settings: &Entity<SettingsEntity>,
+        window: WindowId,
+        system_languages: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let first_start = settings
+            .read(cx)
+            .file_store()
+            .is_some_and(|store| !FileStorage::exists(store.files().folder()));
+        settings.update(cx, |s, cx| {
+            if matches!(s.text(ids::PROGRAM_LANGUAGE, window).as_str(), "0" | "1") {
+                let _ = s.set(ids::PROGRAM_LANGUAGE, "", cx);
+            }
+            if first_start && first_start_language(system_languages) == "pl" {
+                let _ = s.set(ids::PROGRAM_LANGUAGE, "pl", cx);
+                let _ = s.set(ids::EDITOR_DICTIONARY_LANGUAGE, "pl", cx);
+            }
+        });
         let _ = self.sync_from_settings(settings, window, cx);
         let settings_clone = settings.clone();
         self._settings_sub = Some(cx.subscribe(
@@ -721,6 +773,7 @@ impl SharedSessionEntity {
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
     ) {
+        let other_document = self.active_document != doc_id;
         self.active_document = doc_id;
         self.active_session = session.clone();
         self._session_sub = session.as_ref().map(|entity| {
@@ -744,7 +797,7 @@ impl SharedSessionEntity {
             }
             None => (Selection::default(), PlaybackCursor::default()),
         };
-        self.sync_fields(selection, playback, false, cx);
+        self.sync_fields(selection, playback, other_document, cx);
     }
 
     fn sync_fields(
@@ -1295,6 +1348,13 @@ pub struct WindowDocumentChanged {
     pub session: Option<Entity<DocumentSessionEntity>>,
 }
 
+/// A tab's name and, with unsaved changes, its place in the undo history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabText {
+    pub name: String,
+    pub unsaved_step: Option<usize>,
+}
+
 struct DocumentMeta {
     destination: Option<PathBuf>,
     imported_from: Option<PathBuf>,
@@ -1382,24 +1442,41 @@ impl WorkspaceEntity {
         true
     }
 
-    /// Computes the truncated tab label for `id` using the current `program.tabTextMaxChars` limit.
-    pub fn tab_label(&self, id: DocumentId, cx: &App) -> Option<String> {
+    /// The file name, else the title, else the translated "Untitled".
+    pub fn tab_name(&self, id: DocumentId, cx: &App) -> Option<String> {
         let meta = self.meta.get(&id)?;
-        let name = meta
-            .destination
-            .as_deref()
-            .and_then(|path| path.file_name())
-            .and_then(|s| s.to_str())
-            .or_else(|| self.titles.get(&id).map(String::as_str))
-            .unwrap_or("Untitled");
-        let full = if let Some(session) = self.session(id, cx)
-            && session.is_dirty()
-        {
-            format!("{}*{name}", session.history_steps().len())
-        } else {
-            name.to_owned()
-        };
-        Some(full.chars().take(self.tab_text_max_chars).collect())
+        let file = meta.destination.as_deref().and_then(Path::file_name);
+        Some(match (file, self.titles.get(&id)) {
+            (Some(file), _) => file.to_string_lossy().into_owned(),
+            (None, Some(title)) => title.clone(),
+            (None, None) => cx
+                .try_global::<I18nHandle>()
+                .map(|i18n| i18n.0.read(cx).get("documents-untitled").into_owned())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// The tab's text, cut to `program.tabTextMaxChars` with the undo step and its star counted in.
+    pub fn tab_text(&self, id: DocumentId, cx: &App) -> Option<TabText> {
+        let name = self.tab_name(id, cx)?;
+        let unsaved_step = self
+            .session(id, cx)
+            .filter(|session| session.is_dirty())
+            .map(|session| session.history_cursor());
+        let mark = unsaved_step.map_or(0, |step| step.to_string().len() + 1);
+        let shown = self.tab_text_max_chars.saturating_sub(mark);
+        Some(TabText {
+            name: name.chars().take(shown).collect(),
+            unsaved_step,
+        })
+    }
+
+    /// [`tab_text`](Self::tab_text) as one string, such as `3*episode.ass`.
+    pub fn tab_label(&self, id: DocumentId, cx: &App) -> Option<String> {
+        self.tab_text(id, cx).map(|text| match text.unsaved_step {
+            Some(step) => format!("{step}*{}", text.name),
+            None => text.name,
+        })
     }
 
     pub fn set_save_options(&mut self, options: SaveOptions) {

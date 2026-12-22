@@ -561,6 +561,7 @@ impl<L: LinePayload> Document<L> {
             extradata: self.parts.extradata.clone(),
             next_line_id: self.parts.next_line_id,
             frame_rate: self.parts.frame_rate,
+            native: self.parts.native.clone(),
         })
     }
 

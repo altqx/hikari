@@ -593,10 +593,31 @@ pub fn parse_legacy_tags(text: &str) -> Vec<TagListItem> {
     tags
 }
 
-const DEFAULT_ALL_TAGS_TEXT: &str = "HYDRA2.0\n\
-Tag: blur, blur, 0.000000, 100.000000, 0.000000, 0.500000, 1, 0, 1\n\
-Tag: border, bord, 0.000000, 100.000000, 0.000000, 0.500000, 1, 0, 1\n\
-Tag: shadow, shad, 0.000000, 100.000000, 0.000000, 0.500000, 1, 0, 1\n";
+const DEFAULT_ALL_TAGS_TEXT: &str = concat!(
+    "HYDRA2.0\n",
+    "Tag: blur, blur,       0, 100,  0,  0.5,  1, 0, 1\n",
+    "Tag: border, bord,     0, 50,   0,  1,    1, 0, 0\n",
+    "Tag: blur edge, be,    0, 100,  0,  1,    1, 0, 1\n",
+    "Tag: alpha, alpha,     0, 255,  0,  1,    0, 0, 1\n",
+    "Tag: 1a, 1a,           0, 255,  0,  1,    0, 0, 1\n",
+    "Tag: 3a, 3a,           0, 255,  0,  1,    0, 0, 1\n",
+    "Tag: 4a, 4a,           0, 255,  0,  1,    0, 0, 1\n",
+    "Tag: color1, 1c,       0, 255,  0,  1,    0, 0, 1, 0, 0\n",
+    "Tag: color3, 3c,       0, 255,  0,  1,    0, 0, 1, 0, 0\n",
+    "Tag: color4, 4c,       0, 255,  0,  1,    0, 0, 1, 0, 0\n",
+    "Tag: fading, fad,      0, 2000, 0,  5,    0, 1, 1, 0\n",
+    "Tag: fax, fax,       -10, 10,   0,  0.01, 3, 0, 0\n",
+    "Tag: fay, fay,       -10, 10,   0,  0.01, 3, 0, 0\n",
+    "Tag: font size, fs,   20, 300,  70, 1,    1, 0, 0\n",
+    "Tag: spacing, fsp,  -100, 100,  0,  1,    1, 0, 1\n",
+    "Tag: shadow, shad,     0, 80,   0,  1,    1, 0, 0\n",
+    "Tag: xborder, xbord,   0, 80,   0,  1,    1, 0, 0\n",
+    "Tag: yborder, ybord,   0, 80,   0,  1,    1, 0, 0\n",
+    "Tag: xshadow, xshad, -80, 80,   0,  1,    1, 0, 0\n",
+    "Tag: yshadow, yshad, -80, 80,   0,  1,    1, 0, 0\n",
+    "Tag: position, pos,    0, 100,  0,  0.1,  3, 1, 2, 0\n",
+    "Tag: tanimation, t,    0, 9999, 0,  10,   0, 1, 1, 0\n",
+);
 
 fn parse_leading_i32(s: &str) -> i32 {
     let bytes = s.as_bytes();
@@ -1130,7 +1151,7 @@ impl ListFile {
             match step {
                 Step::WaitBg(queue) => queue.finish_writes(),
                 Step::RunSync(disk, items, meta, previous) => {
-                    if self.run_sync_attempt(disk, items, meta, previous) == ListWrite::Waiting {
+                    if self.run_sync_attempt(disk, items, meta, previous) != ListWrite::Written {
                         return false;
                     }
                 }

@@ -50,8 +50,10 @@ pub struct CheckBox {
     shape: Shape,
     wrap: bool,
     disabled: bool,
+    aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
+    focusable: bool,
     on_toggle: Option<ToggleHandler>,
 }
 
@@ -66,8 +68,10 @@ impl CheckBox {
             shape: Shape::Check,
             wrap: false,
             disabled: false,
+            aria_label: None,
             tooltip: None,
             focus: None,
+            focusable: true,
             on_toggle: None,
         }
     }
@@ -84,6 +88,12 @@ impl CheckBox {
         self
     }
 
+    /// Leaves the box out of the Tab order, for a list whose rows act on it.
+    pub fn no_focus(mut self) -> Self {
+        self.focusable = false;
+        self
+    }
+
     pub fn state(mut self, state: CheckState) -> Self {
         self.state = state;
         self
@@ -91,6 +101,12 @@ impl CheckBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// `Accessible.name`, where qt-final set one that differs from the shown text.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -143,7 +159,8 @@ impl RenderOnce for CheckBox {
             c.on_accent
         };
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
-        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let focus = (enabled && self.focusable)
+            .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
         let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let space = space_held(&self.id, window, cx);
         let space_down = enabled && *space.read(cx);
@@ -210,7 +227,7 @@ impl RenderOnce for CheckBox {
             } else {
                 accesskit::Role::CheckBox
             })
-            .aria_label(self.label.clone())
+            .aria_label(self.aria_label.unwrap_or_else(|| self.label.clone()))
             .aria_toggled(toggled)
             .flex()
             .flex_row_for(program_direction(cx))
@@ -326,6 +343,15 @@ impl SegmentedButtons {
         self.on_activate = Some(Rc::new(handler));
         self
     }
+
+    pub fn least_width(&self, window: &Window) -> f32 {
+        let cell = self
+            .segments
+            .iter()
+            .map(|segment| segment_width(segment, window))
+            .fold(0.0, f32::max);
+        cell * self.segments.len() as f32 + 2.0
+    }
 }
 
 impl RenderOnce for SegmentedButtons {
@@ -333,11 +359,7 @@ impl RenderOnce for SegmentedButtons {
         let c = ControlColours::active(cx);
         let rule = if self.disabled { c.line } else { c.control };
         let count = self.segments.len();
-        let cell_width = self
-            .segments
-            .iter()
-            .map(|segment| segment_width(segment, window))
-            .fold(0.0, f32::max);
+        let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
         let mut strip = div()
             .id(self.id.clone())
@@ -346,7 +368,7 @@ impl RenderOnce for SegmentedButtons {
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
-            .min_w(px(cell_width * count as f32 + 2.0))
+            .min_w(px(least_width))
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))

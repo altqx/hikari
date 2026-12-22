@@ -1,0 +1,170 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+use gpui::{App, Global};
+use hikari_document::DocumentId;
+use hikari_shell::{WorkspaceChanged, WorkspaceHandle};
+use hikari_tools::AegisubFrameTimes;
+use hikari_workspace::TabMediaPaths;
+
+use crate::media_tabs::{audio_of_video, media_document};
+use crate::video_wiring::LiveVideoHandle;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MediaFile {
+    Audio,
+    Video,
+    Keyframes,
+    Timecodes,
+}
+
+/// The media that belongs to one document, whether its tab is shown or not.
+///
+/// Paths are text because a dummy video or audio has a name but no file; empty means none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TabMedia {
+    pub(crate) video: String,
+    pub(crate) position_ms: i64,
+    /// Empty when the audio is the video's own.
+    pub(crate) audio: String,
+    pub(crate) keyframes: String,
+    pub(crate) timecodes: String,
+    pub(crate) frame_times: Option<AegisubFrameTimes>,
+    /// The timecodes file lists every frame, so it can end before the video does.
+    pub(crate) timecodes_list_frames: bool,
+    pub(crate) audio_from_video: bool,
+    /// The audio loaded for this document, the video's own included.
+    pub(crate) opened_audio: String,
+    /// Files the user closed, so a save removes their rows from the subtitle file.
+    pub(crate) dropped: Vec<MediaFile>,
+    /// The frame and width / height the subtitle file names for its video, until that video opens.
+    pub(crate) file_frame: Option<i32>,
+    pub(crate) file_aspect: Option<f64>,
+}
+
+impl TabMedia {
+    fn paths(&self) -> TabMediaPaths {
+        let audio = if self.audio.is_empty() && self.audio_from_video {
+            &self.video
+        } else {
+            &self.audio
+        };
+        TabMediaPaths {
+            video: self.video.clone(),
+            audio: audio.clone(),
+            keyframes: self.keyframes.clone(),
+            timecodes: self.timecodes.clone(),
+        }
+    }
+
+    pub(crate) fn set_video(&mut self, video: String) {
+        if !video.is_empty() {
+            self.mark_dropped(MediaFile::Video, false);
+        }
+        self.video = video;
+        self.position_ms = 0;
+        self.file_frame = None;
+        self.file_aspect = None;
+    }
+
+    /// Records the audio that is loaded, which may be the video's own.
+    pub(crate) fn set_audio(&mut self, audio: String) {
+        let from_video = !audio.is_empty() && audio == audio_of_video(&self.video);
+        if !audio.is_empty() {
+            self.mark_dropped(MediaFile::Audio, false);
+        }
+        self.audio_from_video &= from_video;
+        self.audio = if from_video {
+            String::new()
+        } else {
+            audio.clone()
+        };
+        self.opened_audio = audio;
+    }
+
+    pub(crate) fn mark_dropped(&mut self, file: MediaFile, dropped: bool) {
+        self.dropped.retain(|&kept| kept != file);
+        if dropped {
+            self.dropped.push(file);
+        }
+    }
+}
+
+#[derive(Default)]
+struct TabMediaStore(HashMap<DocumentId, TabMedia>);
+
+impl Global for TabMediaStore {}
+
+/// Drops a document's media when it closes.
+pub(crate) fn install(cx: &mut App) {
+    cx.default_global::<TabMediaStore>();
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
+            if let WorkspaceChanged::Closed(document) = event {
+                cx.global_mut::<TabMediaStore>().0.remove(document);
+            }
+        })
+        .detach();
+    }
+}
+
+/// `None` for a document no media was ever recorded for, which isn't the same as one without media.
+pub(crate) fn tab_media(document: DocumentId, cx: &App) -> Option<&TabMedia> {
+    cx.try_global::<TabMediaStore>()?.0.get(&document)
+}
+
+/// The files to show for a document; audio that comes from the video has the video's path.
+#[cfg(test)]
+pub(crate) fn tab_media_paths(document: DocumentId, cx: &App) -> TabMediaPaths {
+    tab_media(document, cx)
+        .map(TabMedia::paths)
+        .unwrap_or_default()
+}
+
+/// Changes a document's media, starting an empty record if it has none. The workspace notifies when
+/// a path changed, so call this outside any update of the workspace entity.
+pub(crate) fn update_tab_media<R>(
+    document: DocumentId,
+    cx: &mut App,
+    change: impl FnOnce(&mut TabMedia) -> R,
+) -> R {
+    let media = cx
+        .default_global::<TabMediaStore>()
+        .0
+        .entry(document)
+        .or_default();
+    let before = media.paths();
+    let result = change(media);
+    if media.paths() != before
+        && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())
+    {
+        workspace.update(cx, |_, cx| cx.notify());
+    }
+    result
+}
+
+/// Gives the empty document that takes `old`'s place its media, without the video.
+pub(crate) fn carry_tab_media(old: DocumentId, replacement: DocumentId, cx: &mut App) {
+    let media = tab_media(old, cx).cloned().unwrap_or_default();
+    update_tab_media(replacement, cx, |carried| {
+        *carried = TabMedia {
+            video: String::new(),
+            position_ms: 0,
+            audio: media.opened_audio.clone(),
+            ..media
+        };
+    });
+}
+
+/// Where the loaded video stands, if it is this document's.
+pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64> {
+    if media_document(cx) != Some(document) {
+        return None;
+    }
+    let live = &cx.try_global::<LiveVideoHandle>()?.0;
+    if live.path()? != Path::new(&tab_media(document, cx)?.video) {
+        return None;
+    }
+    let (timebase, _, frame) = live.timing_snapshot()?;
+    Some(i64::from(timebase.ms_at(i32::try_from(frame).ok()?)))
+}

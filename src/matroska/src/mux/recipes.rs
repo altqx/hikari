@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::mux::{
-    ChapterSourceChoice, MuxAttachmentPlan, MuxError, MuxPlan, MuxProblem, MuxSource, MuxTrackPlan,
-    TrackFlags, TrackType, is_same_file,
+    ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
+    MkvToolNixVersion, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
+    STOP_AFTER_VIDEO_MIN_VERSION, SourceAttachmentPlan, TrackFlags, TrackType, expand_title,
+    is_same_file,
 };
 
 /// One track matching rule inside a [`MuxPreset`] (`[[mux.rule]]` in `project.toml`).
@@ -62,12 +64,7 @@ pub fn parse_mux_preset_toml(toml_str: &str) -> Result<ProjectMuxConfig, MuxErro
     {
         return Ok(cfg);
     }
-    let preset: MuxPreset = toml::from_str(toml_str).map_err(|e| {
-        MuxError::new(
-            MuxProblem::InvalidInput,
-            format!("Invalid mux preset TOML: {e}"),
-        )
-    })?;
+    let preset: MuxPreset = toml::from_str(toml_str).map_err(bad_recipe)?;
     Ok(ProjectMuxConfig {
         default_preset: preset,
         preset: BTreeMap::new(),
@@ -75,101 +72,121 @@ pub fn parse_mux_preset_toml(toml_str: &str) -> Result<ProjectMuxConfig, MuxErro
     })
 }
 
-/// Applies `preset` rules to `source` tracks and external compiled subtitle tracks to build a [`MuxPlan`].
+/// A subtitle file to add to the source's own tracks.
+#[derive(Debug, Clone, Copy)]
+pub struct AddedSubtitle<'a> {
+    pub file: &'a Path,
+    pub name: Option<&'a str>,
+    pub language: Option<&'a str>,
+}
+
+/// What a preset's rules are applied to.
+#[derive(Debug, Clone, Copy)]
+pub struct MuxInputs<'a> {
+    pub source_file: &'a Path,
+    pub source: &'a MuxSource,
+    pub subtitles: &'a [AddedSubtitle<'a>],
+    /// The chapters of the `.hss`, written as a chapter file.
+    pub hss_chapters: Option<&'a Path>,
+    pub tokens: &'a OutputTokens,
+}
+
+/// Applies `preset` to the inputs. `output_path` has its name parts filled in already.
 pub fn build_plan_from_preset(
     preset: &MuxPreset,
-    source_path: &Path,
-    source: &MuxSource,
-    external_subtitles: &[(&Path, Option<&str>, Option<&str>)],
+    inputs: MuxInputs<'_>,
     output_path: PathBuf,
 ) -> Result<MuxPlan, MuxError> {
+    let source = inputs.source;
     if !source.has_video() {
-        return Err(MuxError::new(
-            MuxProblem::InvalidInput,
-            "Source file has no video track.",
-        ));
+        return Err(MuxError::NoVideo);
     }
 
     let mut tracks = Vec::new();
-    for st in &source.tracks {
-        let mut plan = MuxTrackPlan {
-            source_file: source_path.to_path_buf(),
-            source_track_id: st.id,
-            track_type: st.track_type,
-            codec: st.codec.clone(),
-            keep: !st.from_earlier_hikarisub_mux,
+    for from in &source.tracks {
+        let mut track = MuxTrackPlan {
+            keep: !from.from_earlier_hikarisub_mux,
             from_source: true,
-            name: st.name.clone(),
-            language: Some(st.effective_language().to_owned()),
-            flags: st.flags,
-            delay_ms: None,
-            stretch_by: None,
-            default_duration: None,
-            timestamps_file: None,
-            charset: None,
-            cues: None,
-            compression: None,
-            additional_options: Vec::new(),
+            name: from.name.clone(),
+            language: Some(from.effective_language().to_owned()),
+            flags: from.flags,
+            source_bytes: from.bytes,
+            ..MuxTrackPlan::new(
+                inputs.source_file,
+                from.id,
+                from.track_type,
+                from.codec.clone(),
+            )
         };
-        if st.track_type == TrackType::Subtitles && plan.flags.default.is_none() {
-            plan.flags.default = Some(false);
+        if from.track_type == TrackType::Subtitles && track.flags.default.is_none() {
+            track.flags.default = Some(false);
         }
-        apply_first_matching_rule(&preset.rule, &mut plan);
-        tracks.push(plan);
+        apply_first_matching_rule(&preset.rule, &mut track);
+        tracks.push(track);
     }
-
-    for &(sub_path, name, lang) in external_subtitles {
-        if is_hss_path(sub_path) {
-            return Err(MuxError::new(
-                MuxProblem::HssForbidden,
-                "A .hss can't go in the MKV. Compile it to ASS before muxing.",
-            ));
-        }
-        let mut plan = MuxTrackPlan {
-            source_file: sub_path.to_path_buf(),
-            source_track_id: 0,
-            track_type: TrackType::Subtitles,
-            codec: "SubStationAlpha".to_owned(),
-            keep: true,
-            from_source: false,
-            name: name.map(str::to_owned),
-            language: lang.map(str::to_owned).or_else(|| Some("und".to_owned())),
+    for subtitle in inputs.subtitles {
+        refuse_hss(subtitle.file)?;
+        let mut track = MuxTrackPlan {
+            name: subtitle.name.map(str::to_owned),
+            language: Some(subtitle.language.unwrap_or("und").to_owned()),
             flags: TrackFlags {
                 default: Some(true),
                 enabled: Some(true),
                 ..TrackFlags::default()
             },
-            delay_ms: None,
-            stretch_by: None,
-            default_duration: None,
-            timestamps_file: None,
-            charset: None,
-            cues: None,
-            compression: None,
-            additional_options: Vec::new(),
+            ..MuxTrackPlan::new(subtitle.file, 0, TrackType::Subtitles, "SubStationAlpha")
         };
-        apply_first_matching_rule(&preset.rule, &mut plan);
-        tracks.push(plan);
+        apply_first_matching_rule(&preset.rule, &mut track);
+        tracks.push(track);
     }
 
-    let additional_options = split_shell_options(&preset.options);
+    let title = match &preset.title {
+        Some(pattern) => Some(expand_title(pattern, inputs.tokens)?),
+        None => source.title.clone(),
+    };
+    let source_attachments = source
+        .attachments
+        .iter()
+        .map(|attachment| SourceAttachmentPlan {
+            source_file: inputs.source_file.to_path_buf(),
+            id: attachment.id,
+            name: attachment.file_name.clone(),
+            size: attachment.size,
+            keep: true,
+        })
+        .collect();
+    let chapters_choice = ChapterSourceChoice::first_available(
+        preset.chapters,
+        inputs.hss_chapters.is_some(),
+        source.chapter_count > 0,
+    );
     Ok(MuxPlan {
         output_path,
-        title: preset.title.clone().or_else(|| source.title.clone()),
-        deterministic_seed: None,
+        title,
         tracks,
-        keep_source_attachments: true,
-        attachments: Vec::new(),
-        chapters_choice: preset.chapters.unwrap_or(ChapterSourceChoice::Video),
-        chapters_file: None,
-        global_tags_file: None,
+        source_attachments,
+        chapters_choice,
+        chapters_file: inputs.hss_chapters.map(Path::to_path_buf),
         legacy_font_types: preset.legacy_font_types,
-        webm_mode: false,
-        stop_after_video_ends: false,
-        split_args: Vec::new(),
-        additional_options,
-        input_hash: None,
+        subset_fonts: preset.subset_fonts,
+        additional_options: split_shell_options(&preset.options),
+        ..MuxPlan::default()
     })
+}
+
+fn refuse_hss(file: &Path) -> Result<(), MuxError> {
+    if !is_hss_path(file) {
+        return Ok(());
+    }
+    Err(MuxError::HssForbidden {
+        file: file.to_path_buf(),
+    })
+}
+
+fn bad_recipe(reason: impl std::fmt::Display) -> MuxError {
+    MuxError::BadRecipe {
+        reason: reason.to_string(),
+    }
 }
 
 fn apply_first_matching_rule(rules: &[MuxRule], track: &mut MuxTrackPlan) {
@@ -237,220 +254,278 @@ pub fn preset_from_plan(plan: &MuxPlan, output_pattern: Option<String>) -> MuxPr
         title: plan.title.clone(),
         chapters: Some(plan.chapters_choice),
         legacy_font_types: plan.legacy_font_types,
-        subset_fonts: false,
-        options: plan.additional_options.join(" "),
+        subset_fonts: plan.subset_fonts,
+        options: join_shell_options(&plan.additional_options),
         rule: rules,
     }
 }
 
-/// Builds the exact `@options.json` argument vector for `mkvmerge --gui-mode @options.json`.
+/// The video and audio properties a track can have: mkvmerge's option names, in the spelling
+/// that MKVToolNix 54 knows too.
+pub const TRACK_PROPERTIES: [&str; 29] = [
+    "display-dimensions",
+    "aspect-ratio",
+    "aspect-ratio-factor",
+    "cropping",
+    "field-order",
+    "stereo-mode",
+    "colour-matrix-coefficients",
+    "colour-bits-per-channel",
+    "chroma-subsample",
+    "cb-subsample",
+    "chroma-siting",
+    "colour-range",
+    "colour-transfer-characteristics",
+    "colour-primaries",
+    "max-content-light",
+    "max-frame-light",
+    "chromaticity-coordinates",
+    "white-colour-coordinates",
+    "max-luminance",
+    "min-luminance",
+    "projection-type",
+    "projection-private",
+    "projection-pose-yaw",
+    "projection-pose-pitch",
+    "projection-pose-roll",
+    "fix-bitstream-timing-information",
+    "aac-is-sbr",
+    REDUCE_TO_CORE,
+    REMOVE_DIALOG_NORMALIZATION_GAIN,
+];
+const REDUCE_TO_CORE: &str = "reduce-to-core";
+const REMOVE_DIALOG_NORMALIZATION_GAIN: &str = "remove-dialog-normalization-gain";
+
+/// Writes the plan as options for this version of mkvmerge.
 ///
-/// Validates that no `.hss` file enters as a track or attachment and that `output_path` never
-/// replaces any input file (Q939).
-pub fn build_mkvmerge_options(plan: &MuxPlan) -> Result<Vec<String>, MuxError> {
+/// Refuses a `.hss` as a track or attachment, and an output that is one of the inputs (Q939).
+pub fn build_mkvmerge_options(
+    plan: &MuxPlan,
+    version: MkvToolNixVersion,
+) -> Result<Vec<String>, MuxError> {
     if plan.output_path.as_os_str().is_empty() {
-        return Err(MuxError::new(
-            MuxProblem::InvalidInput,
-            "Output path cannot be empty.",
-        ));
+        return Err(MuxError::NoOutput);
     }
-
-    let mut args = vec!["--output".to_owned(), path_str(&plan.output_path)];
-
+    let needs = |needed: MkvToolNixVersion| {
+        if version >= needed {
+            return Ok(());
+        }
+        Err(MuxError::ToolTooOld {
+            found: version,
+            needed,
+        })
+    };
+    let mut options = Options::default();
+    options.push_file("--output", &plan.output_path);
     if let Some(seed) = plan.deterministic_seed {
-        args.push("--deterministic".to_owned());
-        args.push(seed.to_string());
+        options.push("--deterministic", seed.to_string());
     }
-    if let Some(title) = &plan.title
-        && !title.is_empty()
-    {
-        args.push("--title".to_owned());
-        args.push(title.clone());
+    if let Some(title) = plan.title.as_ref().filter(|title| !title.is_empty()) {
+        options.push("--title", title.clone());
     }
     if plan.webm_mode {
-        args.push("--webm".to_owned());
+        options.push_alone("--webm");
     }
     if plan.stop_after_video_ends {
-        args.push("--stop-after-video-ends".to_owned());
+        needs(STOP_AFTER_VIDEO_MIN_VERSION)?;
+        options.push_alone("--stop-after-video-ends");
     }
-    args.extend(plan.split_args.iter().cloned());
-
+    if plan.legacy_font_types {
+        needs(LEGACY_FONT_TYPES_MIN_VERSION)?;
+        options.push_alone("--enable-legacy-font-mime-types");
+    }
+    options.0.extend(plan.split_args.iter().cloned());
     if let Some(tags) = &plan.global_tags_file {
-        args.push("--global-tags".to_owned());
-        args.push(path_str(tags));
+        options.push_file("--global-tags", tags);
+    }
+    if let Some(info) = &plan.segment_info_file {
+        options.push_file("--segmentinfo", info);
+    }
+    if let Some(chapters) = &plan.chapters_file
+        && plan.chapters_choice == ChapterSourceChoice::Hss
+    {
+        options.push_file("--chapters", chapters);
     }
 
-    match plan.chapters_choice {
-        ChapterSourceChoice::Hss => {
-            if let Some(chap) = &plan.chapters_file {
-                args.push("--chapters".to_owned());
-                args.push(path_str(chap));
+    let files = plan.track_files();
+    for file in &files {
+        refuse_hss(file)?;
+        if is_same_file(file, &plan.output_path) {
+            return Err(MuxError::OutputReplacesInput);
+        }
+        push_selection(&mut options, plan, file);
+        for track in &plan.tracks {
+            if track.keep && track.source_file == *file {
+                if track.flags.enabled == Some(false) {
+                    needs(ENABLED_FLAG_MIN_VERSION)?;
+                }
+                push_track(&mut options, track, version >= ENABLED_FLAG_MIN_VERSION)?;
             }
         }
-        ChapterSourceChoice::Video | ChapterSourceChoice::None => {}
+        options.push_alone("(");
+        options.push_alone(&path_str(file));
+        options.push_alone(")");
     }
 
-    let mut file_order: Vec<PathBuf> = Vec::new();
-    for track in &plan.tracks {
-        if is_hss_path(&track.source_file) {
-            return Err(MuxError::new(
-                MuxProblem::HssForbidden,
-                "A .hss can't go in the MKV. Add its compiled ASS instead.",
-            ));
+    for attachment in plan.attachments.iter().filter(|a| a.keep) {
+        refuse_hss(&attachment.path)?;
+        if is_same_file(&attachment.path, &plan.output_path) {
+            return Err(MuxError::OutputReplacesInput);
         }
-        if is_same_file(&track.source_file, &plan.output_path) {
-            return Err(MuxError::new(
-                MuxProblem::OutputReplacesInput,
-                "The output would replace an input.",
-            ));
+        options.push("--attachment-name", attachment.name.clone());
+        options.push(
+            "--attachment-mime-type",
+            attachment
+                .written_mime_type(plan.legacy_font_types)
+                .to_owned(),
+        );
+        if let Some(description) = attachment.description.as_ref().filter(|d| !d.is_empty()) {
+            options.push("--attachment-description", description.clone());
         }
-        if !file_order.contains(&track.source_file) {
-            file_order.push(track.source_file.clone());
-        }
+        options.push_file("--attach-file", &attachment.path);
     }
 
-    let mut track_order_spec: Vec<String> = Vec::new();
-    for (file_idx, file) in file_order.iter().enumerate() {
-        let file_tracks: Vec<&MuxTrackPlan> = plan
+    let order: Vec<String> = plan
+        .tracks
+        .iter()
+        .filter(|track| track.keep)
+        .filter_map(|track| {
+            let file = files.iter().position(|file| track.source_file == *file)?;
+            Some(format!("{file}:{}", track.source_track_id))
+        })
+        .collect();
+    if !order.is_empty() {
+        options.push("--track-order", order.join(","));
+    }
+    options.0.extend(plan.additional_options.iter().cloned());
+    Ok(options.0)
+}
+
+/// Which tracks, attachments and chapters mkvmerge takes from `file`.
+fn push_selection(options: &mut Options, plan: &MuxPlan, file: &Path) {
+    for (track_type, some, none) in [
+        (TrackType::Video, "--video-tracks", "--no-video"),
+        (TrackType::Audio, "--audio-tracks", "--no-audio"),
+        (TrackType::Subtitles, "--subtitle-tracks", "--no-subtitles"),
+        (TrackType::Buttons, "--button-tracks", "--no-buttons"),
+    ] {
+        let kept = plan
             .tracks
             .iter()
-            .filter(|t| &t.source_file == file)
-            .collect();
-        let kept_video: Vec<String> = kept_ids(&file_tracks, TrackType::Video);
-        let kept_audio: Vec<String> = kept_ids(&file_tracks, TrackType::Audio);
-        let kept_subs: Vec<String> = kept_ids(&file_tracks, TrackType::Subtitles);
-
-        push_track_filter(&mut args, "--video-tracks", "--no-video", &kept_video);
-        push_track_filter(&mut args, "--audio-tracks", "--no-audio", &kept_audio);
-        push_track_filter(&mut args, "--subtitle-tracks", "--no-subtitles", &kept_subs);
-        if !plan.keep_source_attachments {
-            args.push("--no-attachments".to_owned());
-        }
-        let is_the_video = file_idx == 0;
-        if !(is_the_video && plan.chapters_choice == ChapterSourceChoice::Video) {
-            args.push("--no-chapters".to_owned());
-        }
-
-        for t in &file_tracks {
-            if !t.keep {
-                continue;
-            }
-            let tid = t.source_track_id;
-            if let Some(lang) = &t.language
-                && !lang.is_empty()
-            {
-                args.push("--language".to_owned());
-                args.push(format!("{tid}:{lang}"));
-            }
-            if let Some(name) = &t.name {
-                args.push("--track-name".to_owned());
-                args.push(format!("{tid}:{name}"));
-            }
-            push_flag(&mut args, "--default-track-flag", tid, t.flags.default);
-            push_flag(&mut args, "--track-enabled-flag", tid, t.flags.enabled);
-            push_flag(&mut args, "--forced-display-flag", tid, t.flags.forced);
-            push_flag(
-                &mut args,
-                "--hearing-impaired-flag",
-                tid,
-                t.flags.hearing_impaired,
-            );
-            push_flag(
-                &mut args,
-                "--visual-impaired-flag",
-                tid,
-                t.flags.visual_impaired,
-            );
-            push_flag(
-                &mut args,
-                "--text-descriptions-flag",
-                tid,
-                t.flags.text_descriptions,
-            );
-            push_flag(&mut args, "--original-flag", tid, t.flags.original);
-            push_flag(&mut args, "--commentary-flag", tid, t.flags.commentary);
-            if let Some(delay) = t.delay_ms {
-                args.push("--sync".to_owned());
-                if let Some(stretch) = &t.stretch_by {
-                    args.push(format!("{tid}:{delay},{stretch}"));
-                } else {
-                    args.push(format!("{tid}:{delay}"));
-                }
-            }
-            if let Some(dur) = &t.default_duration {
-                args.push("--default-duration".to_owned());
-                args.push(format!("{tid}:{dur}"));
-            }
-            if let Some(ts) = &t.timestamps_file {
-                args.push("--timestamps".to_owned());
-                args.push(format!("{tid}:{}", path_str(ts)));
-            }
-            if let Some(cs) = &t.charset {
-                args.push("--sub-charset".to_owned());
-                args.push(format!("{tid}:{cs}"));
-            }
-            if let Some(cues) = &t.cues {
-                args.push("--cues".to_owned());
-                args.push(format!("{tid}:{cues}"));
-            }
-            if let Some(comp) = &t.compression {
-                args.push("--compression".to_owned());
-                args.push(format!("{tid}:{comp}"));
-            }
-            args.extend(t.additional_options.iter().cloned());
-        }
-
-        args.push("(".to_owned());
-        args.push(path_str(file));
-        args.push(")".to_owned());
+            .filter(|t| t.keep && t.track_type == track_type && t.source_file == file)
+            .map(|t| t.source_track_id);
+        options.push_ids(some, none, kept);
     }
+    let attachments = || {
+        plan.source_attachments
+            .iter()
+            .filter(|attachment| attachment.source_file == file)
+    };
+    if attachments().any(|attachment| !attachment.keep) {
+        let kept = attachments().filter(|a| a.keep).map(|a| a.id);
+        options.push_ids("--attachments", "--no-attachments", kept);
+    }
+    let takes_chapters =
+        plan.chapters_choice == ChapterSourceChoice::Video && plan.video_file() == Some(file);
+    if !takes_chapters {
+        options.push_alone("--no-chapters");
+    }
+}
 
-    for t in &plan.tracks {
-        if !t.keep {
-            continue;
-        }
-        if let Some(file_idx) = file_order.iter().position(|f| f == &t.source_file) {
-            track_order_spec.push(format!("{file_idx}:{}", t.source_track_id));
+fn push_track(
+    options: &mut Options,
+    track: &MuxTrackPlan,
+    has_enabled_flag: bool,
+) -> Result<(), MuxError> {
+    let id = track.source_track_id;
+    if let Some(language) = track.language.as_ref().filter(|l| !l.is_empty()) {
+        options.push("--language", format!("{id}:{language}"));
+    }
+    if let Some(name) = &track.name {
+        options.push("--track-name", format!("{id}:{name}"));
+    }
+    let flags = &track.flags;
+    for (flag, value) in [
+        ("--default-track", flags.default),
+        (
+            "--track-enabled-flag",
+            flags.enabled.filter(|_| has_enabled_flag),
+        ),
+        ("--forced-track", flags.forced),
+        ("--hearing-impaired-flag", flags.hearing_impaired),
+        ("--visual-impaired-flag", flags.visual_impaired),
+        ("--text-descriptions-flag", flags.text_descriptions),
+        ("--original-flag", flags.original),
+        ("--commentary-flag", flags.commentary),
+    ] {
+        if let Some(on) = value {
+            options.push(flag, format!("{id}:{}", u8::from(on)));
         }
     }
+    if track.delay_ms.is_some() || track.stretch_by.is_some() {
+        let delay = track.delay_ms.unwrap_or(0);
+        let stretch = track.stretch_by.as_ref();
+        let stretch = stretch.map_or_else(String::new, |by| format!(",{by}"));
+        options.push("--sync", format!("{id}:{delay}{stretch}"));
+    }
+    for (option, value) in [
+        ("--default-duration", &track.default_duration),
+        ("--sub-charset", &track.charset),
+        ("--cues", &track.cues),
+        ("--compression", &track.compression),
+    ] {
+        if let Some(value) = value {
+            options.push(option, format!("{id}:{value}"));
+        }
+    }
+    for (option, file) in [
+        ("--timestamps", &track.timestamps_file),
+        ("--tags", &track.tags_file),
+    ] {
+        if let Some(file) = file {
+            options.push(option, format!("{id}:{}", path_str(file)));
+        }
+    }
+    for (name, value) in &track.properties {
+        let known = name.replace("color", "colour");
+        if !TRACK_PROPERTIES.contains(&known.as_str()) {
+            return Err(MuxError::UnknownTrackProperty { name: name.clone() });
+        }
+        let is_a_switch = [REDUCE_TO_CORE, REMOVE_DIALOG_NORMALIZATION_GAIN];
+        if !is_a_switch.contains(&known.as_str()) {
+            options.push(&format!("--{known}"), format!("{id}:{value}"));
+        } else if value != "no" {
+            options.push(&format!("--{known}"), id.to_string());
+        }
+    }
+    options.0.extend(track.additional_options.iter().cloned());
+    Ok(())
+}
 
-    for att in &plan.attachments {
-        if !att.keep {
-            continue;
-        }
-        if is_hss_path(&att.path) {
-            return Err(MuxError::new(
-                MuxProblem::HssForbidden,
-                "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS.",
-            ));
-        }
-        if is_same_file(&att.path, &plan.output_path) {
-            return Err(MuxError::new(
-                MuxProblem::OutputReplacesInput,
-                "The output would replace an input.",
-            ));
-        }
-        args.push("--attachment-name".to_owned());
-        args.push(att.name.clone());
-        args.push("--attachment-mime-type".to_owned());
-        args.push(att.written_mime_type(plan.legacy_font_types).to_owned());
-        if let Some(desc) = &att.description
-            && !desc.is_empty()
-        {
-            args.push("--attachment-description".to_owned());
-            args.push(desc.clone());
-        }
-        args.push("--attach-file".to_owned());
-        args.push(path_str(&att.path));
+#[derive(Default)]
+struct Options(Vec<String>);
+
+impl Options {
+    fn push_alone(&mut self, option: &str) {
+        self.0.push(option.to_owned());
     }
 
-    if !track_order_spec.is_empty() {
-        args.push("--track-order".to_owned());
-        args.push(track_order_spec.join(","));
+    fn push(&mut self, option: &str, value: String) {
+        self.0.extend([option.to_owned(), value]);
     }
 
-    args.extend(plan.additional_options.iter().cloned());
-    Ok(args)
+    fn push_file(&mut self, option: &str, file: &Path) {
+        self.push(option, path_str(file));
+    }
+
+    fn push_ids(&mut self, some: &str, none: &str, ids: impl Iterator<Item = u64>) {
+        let ids: Vec<String> = ids.map(|id| id.to_string()).collect();
+        if ids.is_empty() {
+            self.push_alone(none);
+        } else {
+            self.push(some, ids.join(","));
+        }
+    }
 }
 
 /// Formats `mkvmerge` arguments into a single platform-quoted shell command line.
@@ -475,10 +550,10 @@ pub struct ExportedRecipeBundle {
 pub fn export_recipe_bundle(
     plan: &MuxPlan,
     mkvmerge_program: &str,
+    version: MkvToolNixVersion,
 ) -> Result<ExportedRecipeBundle, MuxError> {
-    let options = build_mkvmerge_options(plan)?;
-    let options_json = serde_json::to_string_pretty(&options)
-        .map_err(|e| MuxError::new(MuxProblem::InvalidInput, format!("JSON encode error: {e}")))?;
+    let options = build_mkvmerge_options(plan, version)?;
+    let options_json = serde_json::to_string_pretty(&options).map_err(bad_recipe)?;
     let command_txt = format_command_line(mkvmerge_program, &options);
 
     let mut mux_hss = String::from("[mux]\n");
@@ -516,49 +591,46 @@ pub fn export_recipe_bundle(
 pub struct ImportedMtxcfg {
     pub version: u32,
     pub plan: MuxPlan,
-    pub not_imported: Vec<String>,
+    pub not_imported: Vec<NotImported>,
+}
+
+/// A setting of the `.mtxcfg` file that has no field of its own in a recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotImported {
+    Playlist,
+    /// Kept as `--generate-chapters`.
+    ChapterGeneration,
+    /// Kept as `--cue-chapter-name-format`.
+    ChapterCueNames,
+}
+
+fn bad_mtxcfg(reason: impl std::fmt::Display) -> MuxError {
+    MuxError::BadMtxcfg {
+        reason: reason.to_string(),
+    }
 }
 
 /// Imports a MKVToolNix GUI `.mtxcfg` file (JSON or legacy INI, versions 1–3).
 pub fn import_mtxcfg(bytes: &[u8]) -> Result<ImportedMtxcfg, MuxError> {
-    let text = std::str::from_utf8(bytes).map_err(|e| {
-        MuxError::new(
-            MuxProblem::InvalidInput,
-            format!(".mtxcfg is not valid UTF-8: {e}"),
-        )
-    })?;
+    let text = std::str::from_utf8(bytes).map_err(bad_mtxcfg)?;
     let trimmed = text.trim_start_matches('\u{FEFF}').trim_start();
     if trimmed.starts_with('{') {
         import_mtxcfg_json(trimmed)
     } else if trimmed.starts_with('[') {
         import_mtxcfg_ini(trimmed)
     } else {
-        Err(MuxError::new(
-            MuxProblem::InvalidInput,
-            "Unrecognized .mtxcfg encoding (expected JSON object or INI section).",
-        ))
+        Err(bad_mtxcfg("neither JSON nor INI"))
     }
 }
 
 fn import_mtxcfg_json(text: &str) -> Result<ImportedMtxcfg, MuxError> {
-    let v: Value = serde_json::from_str(text).map_err(|e| {
-        MuxError::new(
-            MuxProblem::InvalidInput,
-            format!("Invalid .mtxcfg JSON: {e}"),
-        )
-    })?;
+    let v: Value = serde_json::from_str(text).map_err(bad_mtxcfg)?;
     let version = v.get("version").and_then(Value::as_u64).unwrap_or(1) as u32;
     if version > 3 {
-        return Err(MuxError::new(
-            MuxProblem::UnsupportedMtxcfgVersion,
-            format!("Unsupported .mtxcfg version {version}; maximum supported version is 3."),
-        ));
+        return Err(MuxError::UnsupportedMtxcfgVersion { version });
     }
 
-    let mut plan = MuxPlan {
-        keep_source_attachments: true,
-        ..MuxPlan::default()
-    };
+    let mut plan = MuxPlan::default();
     let mut not_imported = Vec::new();
 
     if let Some(global) = v.get("global") {
@@ -598,15 +670,13 @@ fn import_mtxcfg_json(text: &str) -> Result<ImportedMtxcfg, MuxError> {
                     .push("--generate-chapters-name-template".to_owned());
                 plan.additional_options.push(tmpl);
             }
-            not_imported.push(
-                "Chapter generation kept as --generate-chapters additional option; consider Every N minutes.".to_owned(),
-            );
+            not_imported.push(NotImported::ChapterGeneration);
         }
         if let Some(fmt) = non_empty_str(global.get("chapterCueNameFormat")) {
             plan.additional_options
                 .push("--cue-chapter-name-format".to_owned());
             plan.additional_options.push(fmt);
-            not_imported.push("Chapter cue name format kept as additional option.".to_owned());
+            not_imported.push(NotImported::ChapterCueNames);
         }
     }
 
@@ -619,7 +689,7 @@ fn import_mtxcfg_json(text: &str) -> Result<ImportedMtxcfg, MuxError> {
             .enumerate()
         {
             if file.get("isPlaylist").and_then(Value::as_bool) == Some(true) {
-                not_imported.push("Playlists aren't supported.".to_owned());
+                not_imported.push(NotImported::Playlist);
                 continue;
             }
             let file_name = non_empty_str(file.get("fileName")).unwrap_or_default();
@@ -661,10 +731,6 @@ fn import_mtxcfg_json(text: &str) -> Result<ImportedMtxcfg, MuxError> {
                     commentary: flag_if_set("commentaryFlag", "commentaryFlagWasSet"),
                 };
                 plan.tracks.push(MuxTrackPlan {
-                    source_file: file_path.clone(),
-                    source_track_id: t.get("id").and_then(Value::as_u64).unwrap_or(0),
-                    track_type,
-                    codec: non_empty_str(t.get("codec")).unwrap_or_default(),
                     keep: t.get("muxThis").and_then(Value::as_bool).unwrap_or(true),
                     from_source: file_idx == 0,
                     name: non_empty_str(t.get("name")),
@@ -677,9 +743,16 @@ fn import_mtxcfg_json(text: &str) -> Result<ImportedMtxcfg, MuxError> {
                     charset: non_empty_str(t.get("characterSet")),
                     cues: non_empty_str(t.get("cues")),
                     compression: non_empty_str(t.get("compression")),
+                    tags_file: non_empty_str(t.get("tags")).map(PathBuf::from),
                     additional_options: non_empty_str(t.get("additionalOptions"))
                         .map(|s| split_shell_options(&s))
                         .unwrap_or_default(),
+                    ..MuxTrackPlan::new(
+                        file_path.clone(),
+                        t.get("id").and_then(Value::as_u64).unwrap_or(0),
+                        track_type,
+                        non_empty_str(t.get("codec")).unwrap_or_default(),
+                    )
                 });
             }
         }
@@ -744,14 +817,10 @@ fn import_mtxcfg_ini(text: &str) -> Result<ImportedMtxcfg, MuxError> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
     if version > 3 {
-        return Err(MuxError::new(
-            MuxProblem::UnsupportedMtxcfgVersion,
-            format!("Unsupported .mtxcfg version {version}; maximum supported version is 3."),
-        ));
+        return Err(MuxError::UnsupportedMtxcfgVersion { version });
     }
 
     let mut plan = MuxPlan {
-        keep_source_attachments: true,
         title: kv
             .get(&("global".to_owned(), "title".to_owned()))
             .filter(|s| !s.is_empty())
@@ -810,39 +879,19 @@ fn import_mtxcfg_ini(text: &str) -> Result<ImportedMtxcfg, MuxError> {
                 "buttons" => TrackType::Buttons,
                 _ => continue,
             };
+            let value = |key: &str| kv.get(&(tsec.clone(), key.to_owned()));
+            let text = |key: &str| value(key).filter(|s| !s.is_empty()).cloned();
             plan.tracks.push(MuxTrackPlan {
-                source_file: PathBuf::from(&file_name),
-                source_track_id: kv
-                    .get(&(tsec.clone(), "id".to_owned()))
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0),
-                track_type: tt,
-                codec: kv
-                    .get(&(tsec.clone(), "codec".to_owned()))
-                    .cloned()
-                    .unwrap_or_default(),
-                keep: kv
-                    .get(&(tsec.clone(), "muxThis".to_owned()))
-                    .map(|s| s != "false")
-                    .unwrap_or(true),
+                keep: value("muxThis").is_none_or(|s| s != "false"),
                 from_source: idx == 0,
-                name: kv
-                    .get(&(tsec.clone(), "name".to_owned()))
-                    .filter(|s| !s.is_empty())
-                    .cloned(),
-                language: kv
-                    .get(&(tsec.clone(), "language".to_owned()))
-                    .filter(|s| !s.is_empty())
-                    .cloned(),
-                flags: TrackFlags::default(),
-                delay_ms: None,
-                stretch_by: None,
-                default_duration: None,
-                timestamps_file: None,
-                charset: None,
-                cues: None,
-                compression: None,
-                additional_options: Vec::new(),
+                name: text("name"),
+                language: text("language"),
+                ..MuxTrackPlan::new(
+                    file_name.clone(),
+                    value("id").and_then(|s| s.parse().ok()).unwrap_or(0),
+                    tt,
+                    value("codec").cloned().unwrap_or_default(),
+                )
             });
         }
     }
@@ -860,30 +909,6 @@ fn non_empty_str(v: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn kept_ids(tracks: &[&MuxTrackPlan], tt: TrackType) -> Vec<String> {
-    tracks
-        .iter()
-        .filter(|t| t.keep && t.track_type == tt)
-        .map(|t| t.source_track_id.to_string())
-        .collect()
-}
-
-fn push_track_filter(args: &mut Vec<String>, keep_flag: &str, none_flag: &str, ids: &[String]) {
-    if ids.is_empty() {
-        args.push(none_flag.to_owned());
-    } else {
-        args.push(keep_flag.to_owned());
-        args.push(ids.join(","));
-    }
-}
-
-fn push_flag(args: &mut Vec<String>, flag: &str, tid: u64, value: Option<bool>) {
-    if let Some(b) = value {
-        args.push(flag.to_owned());
-        args.push(format!("{tid}:{}", if b { "1" } else { "0" }));
-    }
-}
-
 fn is_hss_path(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
@@ -896,25 +921,35 @@ fn path_str(p: &Path) -> String {
 
 fn split_shell_options(input: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut cur = String::new();
+    let mut current: Option<String> = None;
     let mut quote: Option<char> = None;
     for ch in input.chars() {
         match quote {
             Some(q) if ch == q => quote = None,
-            Some(_) => cur.push(ch),
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch.is_whitespace() => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                current.get_or_insert_default();
             }
-            None => cur.push(ch),
+            None if ch.is_whitespace() => out.extend(current.take()),
+            _ => current.get_or_insert_default().push(ch),
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
+    out.extend(current);
     out
+}
+
+/// Writes options as [`split_shell_options`] reads them.
+fn join_shell_options(options: &[String]) -> String {
+    let quoted = options.iter().map(|option| {
+        let is_plain = !option.is_empty()
+            && !option.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+        if is_plain {
+            option.clone()
+        } else {
+            format!("\"{}\"", option.replace('"', r#""'"'""#))
+        }
+    });
+    quoted.collect::<Vec<_>>().join(" ")
 }
 
 fn quote_arg(s: &str) -> String {

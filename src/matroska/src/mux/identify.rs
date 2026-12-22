@@ -1,23 +1,13 @@
 use serde_json::Value;
 
-use crate::mux::{
-    MuxError, MuxProblem, MuxSource, SourceAttachment, SourceTrack, TrackFlags, TrackType,
-};
+use crate::mux::{MuxError, MuxSource, SourceAttachment, SourceTrack, TrackFlags, TrackType};
 
 /// Parses `mkvmerge -J` JSON output (MKVToolNix 54.0 through 104.0+) into [`MuxSource`].
 pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError> {
-    let root: Value = serde_json::from_slice(bytes).map_err(|e| {
-        MuxError::new(
-            MuxProblem::InvalidInput,
-            format!("Invalid mkvmerge -J JSON: {e}"),
-        )
-    })?;
-    let Some(obj) = root.as_object() else {
-        return Err(MuxError::new(
-            MuxProblem::InvalidInput,
-            "mkvmerge -J root must be a JSON object.",
-        ));
-    };
+    let root: Value = serde_json::from_slice(bytes).map_err(|e| not_an_answer(&e.to_string()))?;
+    let obj = root
+        .as_object()
+        .ok_or_else(|| not_an_answer("not a JSON object"))?;
 
     let file_name = obj
         .get("file_name")
@@ -116,6 +106,10 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
             flags,
             pixel_width,
             pixel_height,
+            bytes: props
+                .and_then(|p| p.get("tag_number_of_bytes"))
+                .and_then(Value::as_str)
+                .and_then(|bytes| bytes.parse().ok()),
             from_earlier_hikarisub_mux,
         });
     }
@@ -160,15 +154,10 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
         })
         .unwrap_or(0);
 
-    let global_tags = obj.get("global_tags").and_then(Value::as_array);
-    let global_tags_count = global_tags.map(Vec::len).unwrap_or(0);
-    let hikarisub_mux_input_hash = global_tags.and_then(|tags| {
-        tags.iter().find_map(|t| {
-            t.get("HIKARISUB_MUX_INPUT")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-    });
+    let global_tags_count = obj
+        .get("global_tags")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
 
     Ok(MuxSource {
         file_name,
@@ -180,8 +169,14 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
         attachments,
         chapter_count,
         global_tags_count,
-        hikarisub_mux_input_hash,
     })
+}
+
+fn not_an_answer(reason: &str) -> MuxError {
+    MuxError::ToolFailed {
+        tool: "mkvmerge".to_owned(),
+        said: reason.to_owned(),
+    }
 }
 
 fn bool_prop(props: Option<&Value>, key: &str) -> Option<bool> {
