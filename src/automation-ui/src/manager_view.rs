@@ -1,4 +1,5 @@
 mod listed_rows;
+mod recommended;
 mod recorder;
 mod row_menu;
 mod runs_view;
@@ -6,9 +7,9 @@ mod runs_view;
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_automation::script_file_name;
@@ -29,6 +30,7 @@ use crate::widgets::{
     TextField, TextFieldEvent, checkbox, chevron, icon, icon_tool_button, segmented, small_px,
 };
 use listed_rows::HeldBack;
+use recommended::{RecommendedEvent, RecommendedView};
 use recorder::Recording;
 use row_menu::{MenuAnchors, menu_anchor};
 use runs_view::RunsView;
@@ -81,6 +83,7 @@ pub struct AutomationPanelView {
     hovered: Option<(String, usize)>,
     full_errors: BTreeSet<String>,
     runs: Option<Entity<RunsView>>,
+    recommended: Option<Entity<RecommendedView>>,
     anchors: MenuAnchors,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -157,6 +160,7 @@ impl AutomationPanelView {
             hovered: None,
             full_errors: BTreeSet::new(),
             runs: None,
+            recommended: None,
             anchors: MenuAnchors::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -174,11 +178,8 @@ impl AutomationPanelView {
     }
 
     fn tr_args(&self, id: &str, args: &[(&str, String)], cx: &App) -> SharedString {
-        let mut fluent = FluentArgs::new();
-        for (k, v) in args {
-            fluent.set(*k, v.clone());
-        }
-        SharedString::from(self.i18n.read(cx).runtime().format(id, &fluent))
+        let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        format_text(&self.i18n, id, &args, cx)
     }
 
     fn model(&self, cx: &App) -> (AutomationPanelController, Vec<(String, bool)>) {
@@ -391,12 +392,12 @@ impl AutomationPanelView {
             current,
             move |index, _window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.view = match index {
+                    let view = match index {
                         0 => ManagerView::Scripts,
                         1 => ManagerView::Runs,
                         _ => ManagerView::Recommended,
                     };
-                    cx.notify();
+                    this.show_view(view, cx);
                 });
             },
             cx,
@@ -446,33 +447,9 @@ impl AutomationPanelView {
         count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let roles = active_theme(cx).roles;
         let folded = self.folded.contains(key);
-        div()
-            .id(("section", key.len() * 31 + key.as_bytes()[0] as usize))
-            .a11y_button(title.clone())
-            .h(px(28.0))
-            .pl(px(12.0))
-            .pr(px(12.0))
-            .pt(px(6.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .cursor_pointer()
-            .child(chevron(folded, colour_to_rgba(roles.text()).into()))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(colour_to_rgba(roles.text()))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(count.to_string()),
-            )
+        let id = ("section", key.len() * 31 + key.as_bytes()[0] as usize);
+        section_row(id, title, count, folded, cx)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if !this.folded.remove(key) {
                     this.folded.insert(key);
@@ -852,8 +829,7 @@ impl AutomationPanelView {
                                 .child(icon("plugin-install", 14.0, roles.accent(), window, cx))
                                 .child(recommended)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.view = ManagerView::Recommended;
-                                    cx.notify();
+                                    this.show_view(ManagerView::Recommended, cx);
                                 })),
                         ),
                 )
@@ -927,96 +903,110 @@ impl AutomationPanelView {
             .clone()
     }
 
-    fn render_recommended(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
-        let mut body = div().flex_1().min_h_0().flex().flex_col();
-        body = body.child(
-            div()
-                .px(px(10.0))
-                .pt(px(8.0))
-                .pb(px(2.0))
-                .text_size(small_px(window, 1.0))
-                .text_color(muted)
-                .child(self.tr("automation-installs-from-each-author-s", cx)),
-        );
-        let mut list = div()
-            .id("recommendedScripts")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-        let autoload = self.runtime.read(cx).autoload_paths();
-        let installed =
-            |file: &str| !file.is_empty() && autoload.iter().any(|p| script_file_name(p) == file);
-        let mut group = String::new();
-        for (i, script) in crate::packages::recommended_scripts()
-            .into_iter()
-            .enumerate()
-        {
-            if script.group != group {
-                group = script.group.clone();
-                list = list.child(
-                    div()
-                        .h(px(28.0))
-                        .pl(px(12.0))
-                        .pt(px(6.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colour_to_rgba(roles.text()))
-                        .child(group.clone()),
-                );
-            }
-            let is_installed = installed(&script.file_name);
-            let mut head = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .min_h(px(26.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colour_to_rgba(roles.text()))
-                        .child(script.name.clone()),
-                );
-            if is_installed {
-                head = head
-                    .child(icon("run-applied", 14.0, roles.text(), window, cx))
-                    .child(
-                        div()
-                            .text_color(colour_to_rgba(roles.text()))
-                            .child(self.tr("automation-installed-3be73273", cx)),
-                    );
-            }
-            list = list.child(
-                div()
-                    .id(("recommended", i))
-                    .pl(px(20.0))
-                    .pr(px(8.0))
-                    .pt(px(6.0))
-                    .pb(px(7.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .child(head)
-                    .child(
-                        div()
-                            .pr(px(8.0))
-                            .text_color(colour_to_rgba(roles.text()))
-                            .child(script.line.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(small_px(window, 1.0))
-                            .text_color(muted)
-                            .child(script.author.clone()),
-                    ),
-            );
+    fn show_view(&mut self, view: ManagerView, cx: &mut Context<Self>) {
+        if view == ManagerView::Recommended && self.view != view {
+            self.runtime.update(cx, |rt, cx| rt.read_packages(cx));
         }
-        body.child(list).into_any_element()
+        self.view = view;
+        cx.notify();
     }
+
+    fn show_run(&mut self, run: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_view(ManagerView::Runs, cx);
+        self.runs(window, cx)
+            .update(cx, |runs, cx| runs.choose(run, cx));
+    }
+
+    fn show_script(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_view(ManagerView::Scripts, cx);
+        self.filter.update(cx, |filter, cx| filter.clear(cx));
+        self.folded.remove("autoload");
+        let (rows, _) = self.rows(cx);
+        let first = rows.iter().enumerate().find_map(|(index, row)| match row {
+            Row::Macro {
+                path: of, ordinal, ..
+            } if of == path => Some((index, *ordinal)),
+            _ => None,
+        });
+        if let Some((index, ordinal)) = first {
+            self.current = Some((path.to_owned(), ordinal));
+            self.scroll.scroll_to_item(index);
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn recommended(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RecommendedView> {
+        if let Some(view) = &self.recommended {
+            return view.clone();
+        }
+        let (runtime, i18n) = (self.runtime.clone(), self.i18n.clone());
+        let view = cx.new(|cx| RecommendedView::new(runtime, i18n, window, cx));
+        let shows = |this: &mut Self,
+                     _: &Entity<RecommendedView>,
+                     event: &RecommendedEvent,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| match event {
+            RecommendedEvent::ShowScript(path) => this.show_script(path, window, cx),
+            RecommendedEvent::ShowRun(run) => this.show_run(*run, window, cx),
+        };
+        self._subs.push(cx.subscribe_in(&view, window, shows));
+        self.recommended = Some(view.clone());
+        view
+    }
+}
+
+fn format_text(
+    i18n: &Entity<I18nEntity>,
+    id: &str,
+    args: &[(&str, &str)],
+    cx: &App,
+) -> SharedString {
+    let mut fluent = FluentArgs::new();
+    for (key, value) in args {
+        fluent.set(*key, (*value).to_owned());
+    }
+    SharedString::from(i18n.read(cx).runtime().format(id, &fluent))
+}
+
+/// The head of a group of rows; pressing it folds the group.
+fn section_row(
+    id: impl Into<ElementId>,
+    title: SharedString,
+    count: usize,
+    folded: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let roles = active_theme(cx).roles;
+    let text = colour_to_rgba(roles.text());
+    div()
+        .id(id)
+        .a11y_button(title.clone())
+        .flex_none()
+        .h(px(28.0))
+        .px(px(12.0))
+        .pt(px(6.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .cursor_pointer()
+        .child(chevron(folded, text.into()))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(text)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(colour_to_rgba(roles.muted()))
+                .child(count.to_string()),
+        )
 }
 
 fn shown_error(script: &ScriptRow) -> String {
@@ -1066,9 +1056,10 @@ impl Render for AutomationPanelView {
             });
         }
         if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run()) {
-            self.view = ManagerView::Runs;
-            self.runs(window, cx)
-                .update(cx, |runs, cx| runs.choose(run, cx));
+            self.show_run(run, window, cx);
+        }
+        if let Some(path) = self.runtime.update(cx, |rt, _| rt.take_wanted_script()) {
+            self.show_script(&path, window, cx);
         }
         self.shell_window = Self::shell_window(window, cx);
         let roles = active_theme(cx).roles;
@@ -1080,7 +1071,11 @@ impl Render for AutomationPanelView {
                 .min_h_0()
                 .child(self.runs(window, cx))
                 .into_any_element(),
-            ManagerView::Recommended => self.render_recommended(window, cx),
+            ManagerView::Recommended => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.recommended(window, cx))
+                .into_any_element(),
         };
         div()
             .id("hikari-automation-panel")

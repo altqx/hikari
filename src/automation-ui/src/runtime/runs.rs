@@ -151,6 +151,9 @@ impl AutomationRuntime {
     }
 
     pub fn force_stop_offered(&self) -> bool {
+        if let Some(task) = &self.task {
+            return task.host().force_stop_available();
+        }
         self.run
             .as_ref()
             .and_then(|run| self.manager.host(&run.active))
@@ -158,6 +161,9 @@ impl AutomationRuntime {
     }
 
     pub fn force_stop_run(&mut self) -> bool {
+        if let Some(task) = &self.task {
+            return task.host().force_stop();
+        }
         self.run
             .as_ref()
             .is_some_and(|run| self.manager.force_stop(&run.active))

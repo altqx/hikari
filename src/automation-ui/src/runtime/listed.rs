@@ -250,7 +250,7 @@ impl AutomationRuntime {
         self.listed.plan.load.clone()
     }
 
-    fn plan(&mut self, cx: &App) {
+    pub(super) fn plan(&mut self, cx: &App) {
         let projects = open_projects(cx);
         *locked(&self.listed.trusted_roots) = projects
             .iter()
@@ -746,7 +746,8 @@ impl AutomationRuntime {
         };
         let status = self.scripts.iter().find(|s| s.path == script);
         let state = status.map(|s| s.state);
-        if state == Some(ScriptState::Loading) || (state.is_some() && self.manager.busy()) {
+        let busy = self.task.is_some() || self.manager.busy();
+        if state == Some(ScriptState::Loading) || (state.is_some() && busy) {
             return;
         }
         self.listed.run_when_loaded = None;

@@ -40,10 +40,8 @@ pub use hotkeys_ui::{
 };
 pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
-    AutomationResetPopupController, PackageEntry, PackageFailure, PackageJob, PackageJobKind,
-    PackageState, RecommendedScript, ResetReinstallRow, ScriptPackagesController,
-    dependency_control_scripts, install_error_reason, recommended_script_groups,
-    recommended_scripts,
+    AutomationResetPopupController, PackageFailure, PackageJob, PackageJobKind, PackageState,
+    ResetReinstallRow, ScriptPackages, dependency_control_scripts,
 };
 pub use panel::{
     AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,

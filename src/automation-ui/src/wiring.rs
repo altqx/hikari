@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Modifiers, SharedString,
 };
-use hikari_automation::{measure_service_handler, script_file_name};
+use hikari_automation::{RecommendedScriptSpec, measure_service_handler, script_file_name};
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
 use hikari_settings::WindowId;
@@ -15,8 +15,8 @@ use hikari_shell::{
     FileDialogRole, FileDialogService, FileFilter, I18nHandle, KeymapChanged, KeymapHandle,
     LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
-    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastHandle, ToastLevel, ask_message,
-    register_panel_menu,
+    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle,
+    ToastLevel, ask_message, register_panel_menu,
 };
 use serde_json::{Value, json};
 
@@ -66,6 +66,7 @@ pub fn register_automation_runtime(
     register_commands(Arc::clone(&show_panel), cx);
     register_panel_menu(cx, PANEL_AUTOMATION, panel_rows);
 
+    let shows_panel = Arc::clone(&show_panel);
     pin_progress_card(&runtime, show_panel, cx);
     cx.subscribe(
         &runtime,
@@ -88,6 +89,9 @@ pub fn register_automation_runtime(
                     let runtime = runtime.clone();
                     move |cx| show_question(&runtime, cx)
                 }),
+                AutomationRuntimeEvent::Installed(script) => {
+                    tell_installed(script, &shows_panel, cx);
+                }
                 AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished(_) => {}
             }
             sync_macro_menu(&runtime, cx);
@@ -126,6 +130,34 @@ pub fn register_automation_runtime(
         autoload.update(cx, |rt, cx| rt.autoload(cx));
     });
     runtime
+}
+
+fn tell_installed(
+    script: &'static RecommendedScriptSpec,
+    show_panel: &ShowPanelHook,
+    cx: &mut App,
+) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    let name = [("arg1", script.name.to_owned())];
+    let title = tr(cx, "automation-is-installed", &name);
+    let text = tr(cx, "automation-its-macros-are-in-automation", &name);
+    let show_panel = Arc::clone(show_panel);
+    let show: ToastAction = Arc::new(move |cx| {
+        let Ok(runtime) = runtime(cx) else {
+            return;
+        };
+        let Some(file) = runtime.read(cx).package_file(script).map(str::to_owned) else {
+            return;
+        };
+        show_panel(PANEL_AUTOMATION, cx);
+        runtime.update(cx, |rt, cx| rt.ask_script(&file, cx));
+    });
+    let actions = vec![ToastButton::new("automation-show", Some(show))];
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(ToastLevel::Info, title, text, actions, cx);
+    });
 }
 
 const PATHS_SHOWN: usize = 8;
