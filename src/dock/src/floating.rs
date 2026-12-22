@@ -4,15 +4,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, PlatformDisplay, Render, SharedString,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, Edges, ElementId,
+    Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, Pixels, PlatformDisplay, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
     WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
     prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
-use gpui_component::{Root, v_flex};
+use gpui_component::{Root, v_flex, window_paddings};
 use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
 
 use crate::chrome::{
@@ -44,6 +44,19 @@ pub const FLOATING_SHADOW_PX: i32 = 8;
 
 /// The line around a floating window, inside its bounds.
 const FRAME_LINE: Pixels = px(1.0);
+
+/// The sides without a line of the kit's own, which it draws where it draws a shadow.
+fn unlined_sides(window: &Window) -> Edges<bool> {
+    match window.window_decorations() {
+        Decorations::Server => Edges::all(true),
+        Decorations::Client { tiling } => Edges {
+            top: tiling.top,
+            right: tiling.right,
+            bottom: tiling.bottom,
+            left: tiling.left,
+        },
+    }
+}
 
 /// Gap (logical pixels) between a floating header's title text and its menu button.
 pub const FLOATING_TITLE_GAP_PX: i32 = 4;
@@ -351,7 +364,9 @@ impl Render for FloatingWindowView {
                         window,
                     )
                 });
-            let window_width = window.viewport_size().width - FRAME_LINE * 2.0;
+            let shadow = window_paddings(window);
+            let frame_width = window.viewport_size().width - shadow.left - shadow.right;
+            let window_width = frame_width - FRAME_LINE * 2.0;
             let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
             let button_x = if rtl {
                 px(DOCK_MENU_INSET)
@@ -359,7 +374,10 @@ impl Render for FloatingWindowView {
                 window_width - px(DOCK_MENU_INSET + DOCK_MENU_BUTTON_SIZE)
             };
             let button_bounds = Bounds::new(
-                point(button_x + FRAME_LINE, px(inset) + FRAME_LINE),
+                point(
+                    shadow.left + FRAME_LINE + button_x,
+                    shadow.top + FRAME_LINE + px(inset),
+                ),
                 size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
             );
             let title_width = (f32::from(window_width)
@@ -484,6 +502,7 @@ impl Render for FloatingWindowView {
         };
 
         let host_for_key = self.host.clone();
+        let unlined = unlined_sides(window);
         v_flex()
             .id(self.shell_id.clone())
             .relative()
@@ -508,7 +527,10 @@ impl Render for FloatingWindowView {
                 v_flex()
                     .size_full()
                     .bg(palette.panel)
-                    .border(FRAME_LINE)
+                    .when(unlined.top, |frame| frame.border_t(FRAME_LINE))
+                    .when(unlined.right, |frame| frame.border_r(FRAME_LINE))
+                    .when(unlined.bottom, |frame| frame.border_b(FRAME_LINE))
+                    .when(unlined.left, |frame| frame.border_l(FRAME_LINE))
                     .border_color(palette.line)
                     .children(header)
                     .child(div().flex_1().min_h_0().w_full().child(self.area.clone())),
