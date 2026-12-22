@@ -270,7 +270,8 @@ pub use settings_page::{
 };
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
+    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
+    shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -284,6 +285,7 @@ pub use status_bar::{
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
     build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
+    with_text_menu,
 };
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,

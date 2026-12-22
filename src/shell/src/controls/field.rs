@@ -290,6 +290,7 @@ impl RenderOnce for TextField {
             .appearance(false)
             .disabled(self.disabled)
             .dims_disabled(false)
+            .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -462,6 +463,7 @@ impl RenderOnce for TextArea {
             .bordered(false)
             .disabled(self.disabled)
             .dims_disabled(false)
+            .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(family) = family {
@@ -976,6 +978,7 @@ impl RenderOnce for EditableComboBox {
             .appearance(false)
             .disabled(!enabled)
             .dims_disabled(false)
+            .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -1630,6 +1633,7 @@ impl Render for SpinBox {
             .appearance(false)
             .disabled(self.disabled)
             .dims_disabled(false)
+            .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
