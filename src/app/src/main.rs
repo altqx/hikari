@@ -1198,6 +1198,9 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
+        cx.set_global(hikari_tools_ui::ExportFrameTimes(
+            media_commands::active_frame_times,
+        ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
