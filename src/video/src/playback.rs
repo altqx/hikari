@@ -1405,6 +1405,34 @@ impl VideoSession {
         Ok((frame, overlay))
     }
 
+    /// Decodes `index` with its whole subtitle picture and leaves the shown frame alone.
+    pub fn picture(
+        &mut self,
+        index: i64,
+        with_subtitles: bool,
+    ) -> Result<(IndexedFrame, Option<OverlayFrame>), VideoDecodeError> {
+        let decoder = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
+        let mut bgra = Vec::new();
+        let (width, height, stride) = decoder.decode_bgra(index, &mut bgra)?;
+        let pts_us = self.subtitle_time_us(index).unwrap_or_default();
+        let size = overlay_size_for(width as i32, height as i32, None);
+        let overlay = self
+            .renderer
+            .as_mut()
+            .filter(|_| with_subtitles && self.subtitles_enabled)
+            .and_then(|renderer| render_overlay(renderer.as_mut(), pts_us, size).ok());
+        let frame = IndexedFrame {
+            index,
+            pts_us,
+            width,
+            height,
+            stride,
+            bgra: Arc::new(bgra),
+            ycbcr: None,
+        };
+        Ok((frame, overlay))
+    }
+
     fn frame_overlay(&mut self, frame: &VideoFrame) -> Option<OverlayFrame> {
         if !self.subtitles_enabled {
             return None;

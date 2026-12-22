@@ -6,7 +6,10 @@ use std::time::Instant;
 use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane};
 use hikari_audio_core::DisplayAudio;
 use hikari_audio_panel::AudioOutputControl;
-use hikari_panel_video::{VideoFrameSource, VideoMatrixChoice, VideoSourceMeta};
+use hikari_panel_video::{
+    SnapshotPixels, VideoFrameSource, VideoMatrixChoice, VideoSnapshot, VideoSnapshotMode,
+    VideoSourceMeta,
+};
 use hikari_seams::{
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
     SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata, VideoViewport,
@@ -25,6 +28,7 @@ use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::LIBASS_PROVIDER;
 use hikari_video::subtitle_render::SubtitleRendererPort;
 use hikari_video::timing::LegacyTimebase;
+use hikari_video::view_model::{next_snapshot_path, snapshot_image, subtitles_image};
 
 const MAX_SUBTITLE_SURFACES: usize = 8;
 const MAX_GPUI_POOLED_PLANES: usize = 16;
@@ -502,6 +506,18 @@ fn cpu_planes_to_gpui(
         planes,
         dirty_rect: None,
     }))
+}
+
+/// The app's renderers draw subtitles as RGBA; the snapshot functions take qt-final's BGRA.
+fn bgra_overlay(overlay: OverlayFrame) -> OverlayFrame {
+    let mut pixels = overlay.pixels.as_slice().to_vec();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    OverlayFrame {
+        pixels: OverlayPixels::from_vec(pixels),
+        ..overlay
+    }
 }
 
 fn overlay_to_gpui(
@@ -1336,6 +1352,47 @@ impl VideoFrameSource for LiveVideoFrameSource {
         s.session.frame_start_us(frame).map(|us| us / 1_000)
     }
 
+    fn snapshot(&self, mode: VideoSnapshotMode) -> Option<VideoSnapshot> {
+        let (frame, overlay) = {
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if s.session.is_playing() {
+                return None;
+            }
+            let index = s.session.current_frame();
+            s.session
+                .picture(index, mode != VideoSnapshotMode::RawVideo)
+                .ok()?
+        };
+        let (width, height) = (frame.width, frame.height);
+        let overlay = overlay.filter(|overlay| !overlay.empty).map(bgra_overlay);
+        let pixels = if mode == VideoSnapshotMode::SubtitlesOnly {
+            let blank = || vec![0; width as usize * height as usize * 4];
+            SnapshotPixels::Rgba(overlay.map_or_else(blank, |o| subtitles_image(&o).rgba))
+        } else {
+            SnapshotPixels::Rgb(snapshot_image(&frame, overlay.as_ref()).rgb)
+        };
+        Some(VideoSnapshot {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    fn next_snapshot_path(&self) -> Option<PathBuf> {
+        let video = self.path()?;
+        let (timebase, _, frame) = self.timing_snapshot()?;
+        let names: Vec<String> = std::fs::read_dir(video.parent()?)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        let ms = timebase.ms_at(i32::try_from(frame).ok()?);
+        let path = next_snapshot_path(&video.to_string_lossy(), &names, ms, |path| {
+            Path::new(path).exists()
+        });
+        Some(PathBuf::from(path))
+    }
+
     fn on_seek_requested(&self, frame: i64) {
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1456,6 +1513,7 @@ mod tests {
         ChromaLocation, ColorPrimaries, ColorTransfer, GpuFrameLease, GpuSurfaceInfo,
         GpuTextureKind, PlaneBuffer,
     };
+    use hikari_video::sources::DummyVideoDecoder;
 
     use super::*;
 
@@ -1922,6 +1980,37 @@ mod tests {
 
         source.seek_at(3, at(1_000));
         assert!(!source.ended());
+    }
+
+    #[test]
+    fn snapshots_keep_the_colours_of_the_video_and_of_the_subtitles() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        let video = DummyVideoDecoder::from_spec("?dummy:25.000000:50:320:240:47:163:254:")
+            .expect("dummy video");
+        source
+            .open_decoder(Box::new(video), "?dummy", Instant::now())
+            .expect("open");
+        source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
+        let pixels = |mode| match source.snapshot(mode).expect("snapshot").pixels {
+            SnapshotPixels::Rgb(pixels) | SnapshotPixels::Rgba(pixels) => pixels,
+        };
+
+        assert_eq!(pixels(VideoSnapshotMode::RawVideo)[..3], [47, 163, 254]);
+        assert_eq!(
+            pixels(VideoSnapshotMode::SubbedVideo)[..6],
+            [0xff, 0x80, 0x20, 47, 163, 254]
+        );
+        let alone = pixels(VideoSnapshotMode::SubtitlesOnly);
+        assert_eq!(alone[..8], [0xff, 0x80, 0x20, 0xff, 0, 0, 0, 0]);
+        assert_eq!(alone.len(), 320 * 240 * 4);
+
+        source.on_play_pause_requested();
+        assert_eq!(source.snapshot(VideoSnapshotMode::RawVideo), None);
     }
 
     #[test]

@@ -1,17 +1,17 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, DispatchPhase,
-    Div, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div, px,
-    size,
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, Context,
+    DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, canvas, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -52,8 +52,8 @@ use serde_json::json;
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
     FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
-    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
-    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot, video_panel_menu,
+    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, build_video_context_menu,
+    video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
@@ -63,6 +63,7 @@ use crate::hud::{
     RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
     format_video_timecode,
 };
+use crate::snapshot::{VideoSnapshot, VideoSnapshotMode};
 use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
     VideoSourceMeta,
@@ -1202,38 +1203,29 @@ impl VideoPanelView {
         })
     }
 
-    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
+    /// Copies a snapshot of the shown frame and returns its size.
     pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
-        let source = self
-            .active_source(cx)
-            .ok_or_else(|| "no active video source".to_owned())?;
-        let vf = source.current_video_frame();
-        let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
-        let dims = (snap.width, snap.height);
-        if let Some(cb) = cx.try_global::<VideoSnapshotClipboardHandle>() {
-            cb.0.write_snapshot(&snap)?;
-        }
-        Ok(dims)
+        let snapshot = self.take_snapshot(mode, cx)?;
+        let png = Image::from_bytes(ImageFormat::Png, snapshot.encode_png()?);
+        cx.write_to_clipboard(ClipboardItem::new_image(&png));
+        Ok((snapshot.width, snapshot.height))
     }
 
-    /// Captures a snapshot in `mode` and writes a PNG atomically to `path` (refusing symlinks).
-    pub fn save_snapshot_png(
-        &self,
-        mode: VideoSnapshotMode,
-        path: &Path,
-        cx: &App,
-    ) -> Result<(u32, u32), String> {
-        let source = self
+    /// Saves a snapshot of the shown frame beside the video and returns its path.
+    pub fn save_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<PathBuf, String> {
+        let snapshot = self.take_snapshot(mode, cx)?;
+        let path = self
             .active_source(cx)
-            .ok_or_else(|| "no active video source".to_owned())?;
-        let vf = source.current_video_frame();
-        let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
-        snap.save_png_atomic(path)?;
-        Ok((snap.width, snap.height))
+            .and_then(|source| source.next_snapshot_path())
+            .ok_or("the video has no folder to save to")?;
+        snapshot.save_new_png(&path)?;
+        Ok(path)
+    }
+
+    fn take_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<VideoSnapshot, String> {
+        self.active_source(cx)
+            .and_then(|source| source.snapshot(mode))
+            .ok_or_else(|| "no paused video frame to take".to_owned())
     }
 
     /// Handles keyboard navigation while the seek bar slider has focus (`Right`, `Left`, `Home`,

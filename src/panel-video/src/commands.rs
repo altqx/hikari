@@ -1,10 +1,8 @@
-use std::path::PathBuf;
-
 use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
 use hikari_shell::{CommandAvailability, CommandError, CommandRegistry};
 use serde_json::{Value, json};
 
-use crate::context_menu::VideoSnapshotMode;
+use crate::snapshot::VideoSnapshotMode;
 use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
 
 /// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
@@ -287,16 +285,13 @@ pub fn register_video_commands(cx: &mut App) {
                 VideoSnapshotMode::SubtitlesOnly,
             ),
         ] {
-            reg.register_handler(id, move |args, _window, cx| {
-                let Some(path) = args.get("path").and_then(Value::as_str) else {
-                    return Err(CommandError::InvalidArgs("missing `path`".to_owned()));
-                };
-                let target = PathBuf::from(path);
+            reg.register_handler(id, move |_args, _window, cx| {
                 with_active_video(id, cx, |view, cx| {
-                    let dims = view
-                        .update(cx, |v, cx| v.save_snapshot_png(mode, &target, cx))
+                    let path = view
+                        .read(cx)
+                        .save_snapshot(mode, cx)
                         .map_err(CommandError::Execution)?;
-                    Ok(json!({ "width": dims.0, "height": dims.1, "path": path }))
+                    Ok(json!({ "path": path.to_string_lossy() }))
                 })
             });
         }

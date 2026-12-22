@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -6,6 +7,8 @@ use gpui::{
     VideoSurfaceId,
 };
 use hikari_seams::VideoViewport;
+
+use crate::snapshot::{VideoSnapshot, VideoSnapshotMode};
 
 /// Persistent GPU surface slot for the planar YCbCr video frame.
 pub const VIDEO_SURFACE_ID: VideoSurfaceId = VideoSurfaceId(1);
@@ -169,6 +172,16 @@ pub trait VideoFrameSource: Send + Sync + 'static {
 
     /// The frame's start time in ms on the source's own timeline.
     fn frame_time_ms(&self, _frame: i64) -> Option<i64> {
+        None
+    }
+
+    /// The shown frame as a picture; `None` while it plays or without a video.
+    fn snapshot(&self, _mode: VideoSnapshotMode) -> Option<VideoSnapshot> {
+        None
+    }
+
+    /// The next free name for a snapshot, beside the video file.
+    fn next_snapshot_path(&self) -> Option<PathBuf> {
         None
     }
 

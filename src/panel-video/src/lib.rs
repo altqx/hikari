@@ -9,6 +9,7 @@ pub mod dummy_video_dialog;
 pub mod fit;
 pub mod hud;
 mod panel_menu;
+pub mod snapshot;
 pub mod source;
 pub mod stage;
 pub mod transport;
@@ -19,10 +20,8 @@ pub use commands::{
     video_loaded,
 };
 pub use context_menu::{
-    CapturedRgbaSnapshot, MemorySnapshotClipboard, RecentMenuFile, VideoContextMenuInputs,
-    VideoContextMenuItem, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboard,
-    VideoSnapshotClipboardHandle, VideoSnapshotMode, build_video_context_menu,
-    capture_video_snapshot, install_video_snapshot_clipboard,
+    RecentMenuFile, VideoContextMenuInputs, VideoContextMenuItem, VideoContextMenuModel,
+    VideoFilterEntry, build_video_context_menu,
 };
 pub use dummy_video_dialog::{
     DUMMY_FPS_PRESETS, DummyVideoDialogEvent, DummyVideoDialogView, DummyVideoField,
@@ -43,6 +42,7 @@ pub use hud::{
     RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
     format_video_timecode,
 };
+pub use snapshot::{SnapshotPixels, VideoSnapshot, VideoSnapshotMode};
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,
     VideoFrameSourceHandle, VideoMatrixChoice, VideoSourceMeta, install_video_frame_source,
