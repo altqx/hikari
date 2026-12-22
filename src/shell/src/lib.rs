@@ -79,7 +79,8 @@ pub mod window_spelling;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabText, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -276,7 +277,7 @@ pub use settings_page::{
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
     note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_of,
+    shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{

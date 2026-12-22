@@ -580,7 +580,7 @@ fn current_session(cx: &mut App) -> SessionJson {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return session;
     };
-    let active = ws.active_document();
+    let active = ws.last_document_in(ws.active_window());
     session.tabs = ws
         .open_documents()
         .iter()
@@ -684,10 +684,10 @@ pub(super) fn apply_pending(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let open: Vec<_> = ws.read(cx).open_documents().to_vec();
+    let open = ws.read(cx).tabs().to_vec();
     ws.update(cx, |ws, cx| {
-        for id in open {
-            ws.close(id, cx);
+        for tab in open {
+            ws.close_tab(tab, cx);
         }
     });
     let state = cx.global_mut::<SessionState>();
@@ -1547,7 +1547,7 @@ pub(crate) fn install(
                 if unresolved.len() != before {
                     unresolved_changed(cx);
                 }
-                end_offer_off_home(!open.is_empty(), cx);
+                end_offer_off_home(!ws.read(cx).tabs().is_empty(), cx);
                 save_last_session(false, cx);
             })
             .detach();
