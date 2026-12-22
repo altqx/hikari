@@ -320,7 +320,7 @@ pub trait GpuFrameLease: Send + Sync + fmt::Debug + 'static {
     fn download_cpu_planes(&self, pool: &mut FramePool) -> Result<CpuPlanes, VideoDecodeError>;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CpuPlanes {
     pub planes: [Option<PlaneBuffer>; 3],
 }
@@ -494,6 +494,10 @@ impl FramePool {
                 0
             }
         }
+    }
+
+    pub(crate) fn take_all(&mut self) -> VecDeque<Vec<u8>> {
+        std::mem::take(&mut self.free)
     }
 
     pub fn clear(&mut self) {

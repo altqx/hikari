@@ -15,6 +15,7 @@ pub mod place;
 pub mod separator;
 pub mod sidebars;
 pub mod tabs;
+mod tooltip;
 pub mod workspace;
 
 use gpui::{App, actions};
@@ -82,6 +83,7 @@ pub use sidebars::{
     compute_sidebar_strip_layout,
 };
 pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
+pub use tooltip::set_dock_tooltip;
 pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent};
 
 /// Initializes `gpui-component` docking infrastructure and the global panel registry.

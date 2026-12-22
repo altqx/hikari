@@ -202,7 +202,8 @@ fn general_player_ffms2_playback_contract() {
         session.open_decoder(Box::new(dec), t0).expect("open");
 
         let seek_gen_old = session.seek_generation();
-        let delivered = session.seek_frame(24, t0).expect("seek 24");
+        session.seek_frame(24, t0).expect("seek 24");
+        let delivered = session.current_presented().expect("frame 24");
         assert_eq!(delivered.frame.index, 24);
         assert_eq!(luma_barcode(&delivered.frame), 24);
 

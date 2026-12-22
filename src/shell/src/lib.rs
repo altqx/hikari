@@ -81,7 +81,8 @@ pub mod window_values;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabText, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -204,8 +205,8 @@ pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
-    DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
-    OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
+    OcclusionId, OcclusionRegion, OverlayOcclusion, OverlayOcclusionEvent, covers_web_views,
+    cuts_into_web_views,
 };
 pub use overlays::{
     ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
@@ -279,7 +280,7 @@ pub use settings_page::{
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
     media_session_in, next_shell_window, note_window_panel, other_shell_windows, panel_in,
-    panel_window, register_shell_window, shared_session, shell_window_of,
+    panel_window, register_shell_window, shared_session, shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -318,8 +319,7 @@ pub use wheel_scroll::{
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
-    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
+    icon_tool_button, inline_bar, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
@@ -396,6 +396,7 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<controls::ControlKeysBound>() {
         controls::bind_control_keys(cx);
         hikari_dock::set_tab_focus_marker(controls::mark_focused_as_tab, cx);
+        hikari_dock::set_dock_tooltip(controls::HkTooltip::hk_tooltip, cx);
         cx.set_global(controls::ControlKeysBound);
         popup_kit::install_prompt_builder(cx);
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {

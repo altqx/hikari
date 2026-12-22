@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window, WindowId as GpuiWindowId};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Entity, Global, WeakEntity, Window,
+    WindowId as GpuiWindowId,
+};
 use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
@@ -83,9 +86,12 @@ pub fn shell_window_of(window: GpuiWindowId, cx: &App) -> Option<WindowId> {
     })
 }
 
-pub(crate) fn main_window_of(shell: WindowId, cx: &App) -> Option<GpuiWindowId> {
-    let mut shells = cx.try_global::<ShellWindows>()?.shells.iter();
-    shells.find_map(|(main, id)| (*id == shell).then_some(*main))
+/// The main window with the number `shell`.
+pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle> {
+    let shells = &cx.try_global::<ShellWindows>()?.shells;
+    cx.windows()
+        .into_iter()
+        .find(|window| shells.get(&window.window_id()) == Some(&shell))
 }
 
 /// The shell window a command acts on: `window`'s own, or the active one for a command that came
