@@ -18,7 +18,7 @@ use hikari_shell::controls::{
     label_height, paint_chevron, rgba, spin_box_height, tab_focused,
 };
 use hikari_shell::{SettingsPageId, SettingsTab, active_theme, with_text_menu};
-use hikari_theme::IconBridge;
+use hikari_theme::{IconBridge, UiFont};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -38,7 +38,9 @@ pub(crate) const CONTENT_X: f32 = 24.0;
 const SHORTCUTS_ROOM_BELOW: f32 = 96.0;
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
-pub(crate) const NOTE_LINE: f32 = 17.0;
+pub(crate) const NOTE_TEXT: f32 = 12.0;
+pub(crate) const HEADING_TEXT: f32 = 20.0;
+pub(crate) const FIELD_TEXT_INSET: f32 = 7.0;
 pub(crate) const TEXT_FIELD_WIDTH: f32 = 260.0;
 const NUMBER_WIDTH: f32 = 120.0;
 
@@ -222,6 +224,9 @@ impl SettingsPanelView {
                 };
             }
         }
+        if row.id == ids::TRANSLATION_GLOSSARY {
+            return RowControl::Value;
+        }
         match (binding.map(|b| b.control), &row.value) {
             (Some(OptionsControl::Language), _) => {
                 let runtime = self.i18n.read(cx);
@@ -376,7 +381,13 @@ impl SettingsPanelView {
                     cx.notify();
                     return;
                 };
-                number_setting_value(setting, n.clamp(spec.min, spec.max))
+                let n = n.clamp(spec.min, spec.max);
+                let stored = self.settings.read(cx).value(setting, WindowId::YOURS);
+                if n == number_shown(setting, &stored) {
+                    cx.notify();
+                    return;
+                }
+                number_setting_value(setting, n)
             }
             InputKind::Text => SettingValue::Text(text.to_owned()),
         };
@@ -388,10 +399,7 @@ impl SettingsPanelView {
 
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
         let value = self.settings.read(cx).value(setting, WindowId::YOURS);
-        let current = match number_of(&value) {
-            0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
-            n => n,
-        };
+        let current = number_shown(setting, &value);
         let next = (current + delta).clamp(spec.min, spec.max);
         if next != current {
             let _ = self.set_setting(setting, number_setting_value(setting, next), cx);
@@ -548,8 +556,8 @@ impl SettingsPanelView {
         let title = self.active_page_title(cx);
         let heading = div()
             .mt(px(12.0))
-            .text_size(px(20.0))
-            .line_height(px(26.0))
+            .text_size(px(HEADING_TEXT))
+            .line_height(line_of(HEADING_TEXT, cx))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgba(c.text))
             .child(title);
@@ -704,12 +712,7 @@ impl SettingsPanelView {
         let c = ControlColours::active(cx);
         match control {
             RowControl::Number(spec) => {
-                let current = match number_of(value) {
-                    0 if id == ids::PROGRAM_TAB_TEXT_MAX_CHARS => {
-                        TAB_TEXT_SHOWN_WHEN_UNSET.to_string()
-                    }
-                    n => n.to_string(),
-                };
+                let current = number_shown(id, value).to_string();
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
                 let step_id = id.to_owned();
                 let this = cx.entity().downgrade();
@@ -809,7 +812,7 @@ impl SettingsPanelView {
                 field_frame(FieldLook::default(), &c)
                     .flex_1()
                     .min_w_0()
-                    .px(px(8.0))
+                    .px(px(FIELD_TEXT_INSET))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(text)
@@ -986,6 +989,13 @@ pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels, cx: &App)
         .selection_colors(rgba(c.accent), rgba(c.on_accent))
         .with_size(Size::Size(font_px / 0.875))
         .h(px(22.0))
+        .px(px(FIELD_TEXT_INSET))
+}
+
+/// The line height qt-final's fonts give text of `size`.
+pub(crate) fn line_of(size: f32, cx: &App) -> Pixels {
+    let font = UiFont::current(cx);
+    px((f32::from(font.line_height) * size / f32::from(font.size)).ceil())
 }
 
 /// The frame of a text field, with its look and its text menu.
@@ -1073,6 +1083,13 @@ fn start_zoom_shown(stored: i64) -> i64 {
     }
 }
 
+fn number_shown(setting: &str, stored: &SettingValue) -> i64 {
+    match number_of(stored) {
+        0 if setting == ids::PROGRAM_TAB_TEXT_MAX_CHARS => TAB_TEXT_SHOWN_WHEN_UNSET,
+        n => n,
+    }
+}
+
 fn number_of(value: &SettingValue) -> i64 {
     match value {
         SettingValue::Int(n) => *n,
@@ -1117,8 +1134,14 @@ mod tests {
         let stored =
             |setting: &str, cx: &App| number_of(&settings.read(cx).value(setting, WindowId::YOURS));
 
+        let unset = ids::PROGRAM_TAB_TEXT_MAX_CHARS;
         cx.update(|window, cx| {
             window.activate_window();
+            let unset = field(&panel, unset, cx);
+            unset.update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
             let kept = field(&panel, kept, cx);
             kept.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -1131,6 +1154,7 @@ mod tests {
             every.update(cx, |input, cx| input.focus(window, cx));
         });
         cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(stored(unset, cx), 0));
         cx.update(|_, cx| {
             assert_eq!(stored(kept, cx), 9);
             assert_eq!(field(&panel, kept, cx).read(cx).value().as_ref(), "9");

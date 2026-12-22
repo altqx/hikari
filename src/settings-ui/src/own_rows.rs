@@ -25,7 +25,8 @@ use crate::control_specs::number_spec;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::SCRIPT_FIELDS;
 use crate::qt_page::{
-    InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_frame, sized_input,
+    FIELD_TEXT_INSET, InputKind, NOTE_TEXT, RowControl, RowFrame, body_text_px, input_frame,
+    line_of, sized_input,
 };
 use crate::questions::Question;
 use crate::renderers::subtitle_renderers;
@@ -33,6 +34,10 @@ use crate::renderers::subtitle_renderers;
 const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
 const FPS_WIDTH: f32 = 120.0;
+const CAN_SEND_REPORTS: bool = match option_env!("HIKARI_POSTHOG_KEY") {
+    Some(key) => !key.is_empty(),
+    None => false,
+};
 const OPEN_USER_FOLDER: &str = "app.open_user_folder";
 
 static PACKAGE: LazyLock<PackageInfo> = LazyLock::new(detect_current_package_kind);
@@ -48,11 +53,11 @@ fn text_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn muted_note(text: SharedString, c: &ControlColours) -> gpui::Div {
+fn muted_note(text: SharedString, cx: &App) -> gpui::Div {
     div()
-        .text_size(px(12.0))
-        .line_height(px(NOTE_LINE))
-        .text_color(rgba(c.muted))
+        .text_size(px(NOTE_TEXT))
+        .line_height(line_of(NOTE_TEXT, cx))
+        .text_color(rgba(ControlColours::active(cx).muted))
         .child(text)
 }
 
@@ -147,7 +152,7 @@ impl SettingsPanelView {
             let path = field_frame(FieldLook::default(), &c)
                 .flex_1()
                 .min_w_0()
-                .px(px(6.0))
+                .px(px(FIELD_TEXT_INSET))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .child(folder);
@@ -248,7 +253,7 @@ impl SettingsPanelView {
         let mut items = vec![
             muted_note(
                 self.tr("options-hikarisub-trusts-these-folders-and", cx),
-                &c,
+                cx,
             )
             .into_any_element(),
         ];
@@ -333,6 +338,7 @@ impl SettingsPanelView {
                 has_stable_only_option(PACKAGE.kind, PACKAGE.aur_channel)
             }
             ids::UPDATER_AUTO_INSTALL => PACKAGE.kind.installs_updates(),
+            ids::PRIVACY_ALWAYS_SEND_CRASH_REPORTS => CAN_SEND_REPORTS,
             _ => true,
         }
     }
@@ -349,7 +355,6 @@ impl SettingsPanelView {
             .text(ids::UPDATER_SKIPPED_VERSION, WindowId::YOURS);
         let mut extra = Vec::new();
         if !skipped.is_empty() {
-            let c = ControlColours::active(cx);
             let again = Button::new(
                 "settings-offer-again",
                 self.tr("options-offer-it-again", cx),
@@ -364,7 +369,7 @@ impl SettingsPanelView {
             let version = div().child(skipped).into_any_element();
             extra.push(self.render_frame(frame, vec![version, again.into_any_element()], cx));
             extra.push(
-                muted_note(self.tr("options-skip-this-version-hides-one", cx), &c)
+                muted_note(self.tr("options-skip-this-version-hides-one", cx), cx)
                     .into_any_element(),
             );
         }
@@ -377,7 +382,6 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
         let installs = PACKAGE.kind.installs_updates();
         let text = if installs {
             "options-downloads-the-update-in-the"
@@ -386,7 +390,7 @@ impl SettingsPanelView {
         } else {
             "options-this-copy-does-not-install"
         };
-        let note = muted_note(self.tr(text, cx), &c)
+        let note = muted_note(self.tr(text, cx), cx)
             .when(installs, |el| el.ml(px(INDENT)).mt(px(-5.0)))
             .into_any_element();
         self.rows_with(rows, None, vec![note], window, cx)
@@ -465,10 +469,9 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
         let extra = self
             .zooms_like_aegisub(cx)
-            .then(|| muted_note(self.tr("options-a-visual-tool-that-uses", cx), &c))
+            .then(|| muted_note(self.tr("options-a-visual-tool-that-uses", cx), cx))
             .map(IntoElement::into_any_element);
         self.rows_with(
             rows,
@@ -485,8 +488,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
-        let note = muted_note(self.tr("options-checked-when-a-video-opens", cx), &c);
+        let note = muted_note(self.tr("options-checked-when-a-video-opens", cx), cx);
         self.rows_with(
             rows,
             Some(ids::VIDEO_UNTAGGED_MATRIX_WARNING),
@@ -841,7 +843,7 @@ impl SettingsPanelView {
                     .gap(px(2.0))
                     .child(header)
                     .when(!frame.note.is_empty(), |el| {
-                        el.child(muted_note(frame.note, &c))
+                        el.child(muted_note(frame.note, cx))
                     })
                     .children(frame.under)
                     .children(below),
