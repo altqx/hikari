@@ -163,9 +163,10 @@ pub(crate) fn session_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
     let draft = session
         .draft_record()
         .filter(|_| !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx));
-    let Some(draft) = draft else {
+    let Some(mut draft) = draft else {
         return renderer_script(session.parts(), cx);
     };
+    draft.edited = true;
     let mut document = SubtitleDocument::new(session.parts().clone());
     let _ = document.replace_line(SharedLine::from(draft));
     renderer_script(document.parts(), cx)
