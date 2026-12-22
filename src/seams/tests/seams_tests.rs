@@ -16,7 +16,7 @@ use hikari_seams::{
     ServiceRegistry, ShapeClipper, SpellCheckStatus, SpellChecker, SpellMark, SpellWordTier,
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
     SubtitleRendererFactory, SubtitleSurface, TextExtents, TextMeasurePort, TextMeasureStyle,
-    TextOffsetSpace, TextOutline, Timecodes, VideoMetadata, VideoPreviewOverride, VideoViewport,
+    TextOffsetSpace, TextOutline, Timecodes, VideoMetadata, VideoViewport,
 };
 use hikari_shape::Point;
 use hikari_subtitle::{DocumentTime, LineId, SubtitleFormat};
@@ -131,10 +131,6 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.audio_tracks().len(), 1);
     assert_eq!(timeline.chapters().len(), 1);
     assert!(timeline.audio().is_some());
-
-    let preview = VideoPreviewOverride::active(Arc::from(b"[Events]\n".as_slice()), 7);
-    assert!(preview.active);
-    assert_eq!(preview.revision, 7);
 }
 
 #[test]

@@ -266,6 +266,7 @@ impl Render for InputBox {
         } else {
             &self.options.title
         };
+        let message = self.options.message.as_ref().map(|(_, message)| message);
         let show = self.options.password.then(|| {
             let (icon, label) = if self.revealed {
                 ("hide", "quick-pick-hide")
@@ -282,6 +283,7 @@ impl Render for InputBox {
             id: "inputBoxField",
             state: &self.field,
             label: label.clone().into(),
+            description: message.unwrap_or(&self.options.prompt).clone().into(),
             busy: self.options.busy,
             error: matches!(self.options.message, Some((NoticeSeverity::Error, _))),
             trailing: show,
