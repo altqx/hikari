@@ -4,7 +4,6 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 use hikari_hotkeys::{
@@ -26,9 +25,6 @@ use serde_json::{Map, Value};
 
 use crate::package_files::package_file;
 
-pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
-pub const PROGRESS_COALESCE_INTERVAL: Duration = Duration::from_millis(50);
-
 /// Official plugin folded into core HikariSub that still surfaces a notice in the Plugins view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetiredBuiltInPlugin {
@@ -44,27 +40,6 @@ impl RetiredBuiltInPlugin {
             name: "Git line marks".to_owned(),
             built_in_since: "0.1.0-beta.7".to_owned(),
         }]
-    }
-}
-
-/// Live progress entry for a running plugin background job (newest first).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PluginJobEntry {
-    pub id: String,
-    pub plugin_id: String,
-    pub plugin_name: String,
-    pub title: String,
-    pub progress: Option<f32>,
-    pub message: String,
-    pub cancelling_since: Option<Instant>,
-    pub last_update: Instant,
-    pub coalesced_updates: usize,
-}
-
-impl PluginJobEntry {
-    pub fn offers_force_stop(&self, now: Instant) -> bool {
-        self.cancelling_since
-            .is_some_and(|t| now.saturating_duration_since(t) >= CANCEL_GRACE)
     }
 }
 
@@ -187,7 +162,6 @@ pub struct PluginRuntimeState {
     pub shortcuts: ScriptShortcutRegistry,
     pub built_in_hotkeys: HotkeyMap,
     pub plugins: BTreeMap<String, ManagedPluginSnapshot>,
-    pub jobs: Vec<PluginJobEntry>,
     pub status_items: BTreeMap<(String, String), StatusItemState>,
     pub widget_panels: BTreeMap<String, DeclarativePanelState>,
     pub webview_panels: BTreeMap<String, WebViewPanelSpec>,
@@ -209,7 +183,6 @@ impl PluginRuntimeState {
             shortcuts: ScriptShortcutRegistry::new(),
             built_in_hotkeys: HotkeyMap::new(),
             plugins: BTreeMap::new(),
-            jobs: Vec::new(),
             status_items: BTreeMap::new(),
             widget_panels: BTreeMap::new(),
             webview_panels: BTreeMap::new(),
@@ -384,7 +357,6 @@ impl PluginRuntimeState {
     /// Drops what a plugin showed while it ran.
     pub fn forget_running(&mut self, plugin_id: &str) {
         self.status_items.retain(|(pid, _), _| pid != plugin_id);
-        self.jobs.retain(|j| j.plugin_id != plugin_id);
         for panel in self.widget_panels.values_mut() {
             if panel.plugin_id == plugin_id {
                 panel.values.clear();
@@ -446,65 +418,6 @@ impl PluginRuntimeState {
         };
         p.settings.insert(key, value);
         true
-    }
-
-    pub fn start_job(&mut self, job_id: String, plugin_id: String, title: String, now: Instant) {
-        let plugin_name = self
-            .plugins
-            .get(&plugin_id)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| plugin_id.clone());
-        self.jobs.insert(
-            0,
-            PluginJobEntry {
-                id: job_id,
-                plugin_id,
-                plugin_name,
-                title,
-                progress: None,
-                message: String::new(),
-                cancelling_since: None,
-                last_update: now,
-                coalesced_updates: 0,
-            },
-        );
-    }
-
-    pub fn update_job_progress(
-        &mut self,
-        job_id: &str,
-        progress: Option<f32>,
-        message: String,
-        now: Instant,
-    ) -> bool {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) else {
-            return false;
-        };
-        let within_window =
-            now.saturating_duration_since(job.last_update) < PROGRESS_COALESCE_INTERVAL;
-        job.progress = progress;
-        job.message = message;
-        if within_window {
-            job.coalesced_updates += 1;
-            false
-        } else {
-            job.last_update = now;
-            true
-        }
-    }
-
-    pub fn request_cancel_job(&mut self, job_id: &str, now: Instant) -> bool {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) else {
-            return false;
-        };
-        if job.cancelling_since.is_none() {
-            job.cancelling_since = Some(now);
-        }
-        true
-    }
-
-    pub fn finish_job(&mut self, job_id: &str) {
-        self.jobs.retain(|j| j.id != job_id);
     }
 
     pub fn update_status_item(&mut self, entry: StatusItemState) {

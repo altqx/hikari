@@ -1,11 +1,14 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, ElementId, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Render,
-    SharedString, Subscription, Task, Window, accesskit, div, prelude::*, px, svg,
+    App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window, accesskit, canvas,
+    div, prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
@@ -15,7 +18,7 @@ use hikari_theme::{Roles, ThemeMetrics};
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::commands::CommandRegistry;
-use crate::controls::{control_focus, icon_element, with_tooltip};
+use crate::controls::{Button, Popover, control_focus, icon_element, with_tooltip};
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
@@ -455,6 +458,16 @@ pub fn toggle_status_bar_item_visibility(
     !was_hidden
 }
 
+/// A plugin that works in the background now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkingPlugin {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub what: SharedString,
+}
+
+pub type StopPlugin = Rc<dyn Fn(&str, &mut App)>;
+
 /// How a plugin's status item is coloured.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PluginStatusTone {
@@ -526,6 +539,10 @@ pub struct StatusBarHost {
     cached_stop_label: SharedString,
     review_waiting: usize,
     plugin_items: Vec<PluginStatusItem>,
+    working: Vec<WorkingPlugin>,
+    stop_plugin: Option<StopPlugin>,
+    working_open: bool,
+    working_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     status_text: SharedString,
     status_text_clear: Option<Task<()>>,
     _i18n_sub: Option<Subscription>,
@@ -550,6 +567,10 @@ impl StatusBarHost {
             cached_stop_label: SharedString::default(),
             review_waiting: 0,
             plugin_items: Vec::new(),
+            working: Vec::new(),
+            stop_plugin: None,
+            working_open: false,
+            working_anchor: Rc::default(),
             status_text: SharedString::default(),
             status_text_clear: None,
             _i18n_sub: None,
@@ -602,6 +623,119 @@ impl StatusBarHost {
             self.plugin_items = items;
             cx.notify();
         }
+    }
+
+    /// Shows how many plugins work in the background. A click lists them, each with a Stop button
+    /// that calls `stop`.
+    pub fn set_working_plugins(
+        &mut self,
+        working: Vec<WorkingPlugin>,
+        stop: StopPlugin,
+        cx: &mut Context<Self>,
+    ) {
+        self.working_open &= !working.is_empty();
+        self.working = working;
+        self.stop_plugin = Some(stop);
+        cx.notify();
+    }
+
+    fn working_field(&self, dir: LayoutDirection, window: &Window, cx: &Context<Self>) -> Div {
+        let roles = active_theme(cx).roles;
+        let mut count = FluentArgs::new();
+        count.set("count", self.working.len());
+        let i18n = self.i18n.read(cx).runtime();
+        let name = SharedString::from(i18n.format("status-bar-plugin-s-working", &count));
+        let icon = icon_element("run-busy", 14.0, roles.text(), false, window, cx);
+        let anchor = Rc::clone(&self.working_anchor);
+        let button = div()
+            .id("hikari-status-plugins-working")
+            .a11y_button(name.clone())
+            .h_full()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(4.0))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.working_open = true;
+                cx.notify();
+            }))
+            .children(icon)
+            .child(self.working.len().to_string());
+        div()
+            .relative()
+            .h_full()
+            .child(with_tooltip(button, Some(name)))
+            .child(
+                canvas(
+                    move |bounds, _, _| anchor.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+
+    fn working_popover(&self, dir: LayoutDirection, cx: &Context<Self>) -> Popover {
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        let i18n = self.i18n.read(cx);
+        let title = i18n.get("status-bar-plugins-working").into_owned();
+        let stop_label = SharedString::from(i18n.get("status-bar-stop").into_owned());
+        let close = |cx: &Context<Self>| {
+            let bar = cx.entity().downgrade();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = bar.update(cx, |bar, cx| {
+                    bar.working_open = false;
+                    cx.notify();
+                });
+            }
+        };
+        let row = |(ix, plugin): (usize, &WorkingPlugin)| {
+            let (stop, id) = (self.stop_plugin.clone(), plugin.id.clone());
+            let texts = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .text_align_for(dir)
+                .child(div().truncate().child(plugin.name.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(muted)
+                        .child(plugin.what.clone()),
+                );
+            div()
+                .min_w(px(280.0))
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(12.0))
+                .child(texts)
+                .child(
+                    Button::new(("hikari-status-plugin-stop", ix), stop_label.clone())
+                        .danger()
+                        .aria_label(format!("{stop_label}: {}", plugin.name))
+                        .on_click(move |_, _, cx| {
+                            let (stop, id) = (stop.clone(), id.clone());
+                            cx.defer(move |cx| {
+                                if let Some(stop) = stop {
+                                    stop(&id, cx);
+                                }
+                            });
+                        }),
+                )
+        };
+        Popover::new(
+            "hikari-status-plugins-working-popover",
+            self.working_anchor.get(),
+            title,
+        )
+        .show_title(true)
+        .on_keep(close(cx))
+        .on_revert(close(cx))
+        .children(self.working.iter().enumerate().map(row))
     }
 
     pub fn plugin_items(&self) -> &[PluginStatusItem] {
@@ -1209,6 +1343,11 @@ impl Render for StatusBarHost {
             .h_full()
             .gap(px(STATUS_FIELD_SPACING));
 
+        if !self.working.is_empty() {
+            left = left.child(self.working_field(dir, window, cx));
+        }
+        let working_popover = self.working_open.then(|| self.working_popover(dir, cx));
+
         let runtime = self.i18n.read(cx).runtime();
         let mut left_segments: Vec<(usize, &StatusSegment)> = Vec::new();
         let mut right_segments: Vec<(usize, &StatusSegment)> = Vec::new();
@@ -1393,5 +1532,6 @@ impl Render for StatusBarHost {
             )
             .child(left)
             .child(right)
+            .children(working_popover)
     }
 }

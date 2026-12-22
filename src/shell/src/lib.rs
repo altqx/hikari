@@ -288,9 +288,9 @@ pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
     StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
-    StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
-    format_selection_status, set_status_text, show_status_message, source_aspect,
-    toggle_status_bar_item_visibility,
+    StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
+    format_plugins_busy, format_selection_status, set_status_text, show_status_message,
+    source_aspect, toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,

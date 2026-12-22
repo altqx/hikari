@@ -7,6 +7,7 @@ mod dialogs;
 pub mod events;
 pub mod files;
 pub mod installing;
+mod jobs;
 pub mod manager;
 mod manifest_text;
 pub mod marketplace;
@@ -51,9 +52,9 @@ pub use processes::{
 };
 pub use quick_input::PluginQuickInput;
 pub use runtime::{
-    CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,
-    PluginJobEntry, PluginRuntimeGlobal, PluginRuntimeState, ProjectPluginCues, RememberedFolder,
-    RetiredBuiltInPlugin, StatusItemState, resolved_panel_icon_role,
+    DeclarativePanelState, ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState,
+    ProjectPluginCues, RememberedFolder, RetiredBuiltInPlugin, StatusItemState,
+    resolved_panel_icon_role,
 };
 pub use settings_page::{
     PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginSecretsGlobal,

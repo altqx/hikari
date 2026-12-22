@@ -2112,6 +2112,7 @@ pub struct ToastHost {
     next_id: u64,
     enabled: bool,
     folded: usize,
+    pinned: Vec<(&'static str, AnyView)>,
     hovered: Option<u64>,
     closed: Vec<FocusHandle>,
     focus_outside: Option<WeakFocusHandle>,
@@ -2128,11 +2129,26 @@ impl ToastHost {
             next_id: 1,
             enabled: true,
             folded: 0,
+            pinned: Vec::new(),
             hovered: None,
             closed: Vec::new(),
             focus_outside: None,
             _i18n_sub: None,
         }
+    }
+
+    /// Shows `view` below the toasts until `None` is given for `id`, also while toasts are off.
+    pub fn set_pinned(&mut self, id: &'static str, view: Option<AnyView>, cx: &mut Context<Self>) {
+        let at = self.pinned.iter().position(|(known, _)| *known == id);
+        match (at, view) {
+            (Some(at), Some(view)) => self.pinned[at].1 = view,
+            (None, Some(view)) => self.pinned.push((id, view)),
+            (Some(at), None) => {
+                self.pinned.remove(at);
+            }
+            (None, None) => return,
+        }
+        cx.notify();
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -2438,7 +2454,7 @@ impl Render for ToastHost {
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
             .map(|t| t.message.clone())
             .unwrap_or_default();
-        if self.toasts.is_empty() && self.folded == 0 {
+        if self.toasts.is_empty() && self.folded == 0 && self.pinned.is_empty() {
             return div()
                 .child(LiveRegion::polite(
                     "hikari-toast-live-polite",
@@ -2647,7 +2663,8 @@ impl Render for ToastHost {
             );
         }
 
-        stack
+        let pinned = self.pinned.iter();
+        stack.children(pinned.map(|(_, view)| div().mt(px(4.0)).child(view.clone())))
     }
 }
 

@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::dialogs::close_dialogs_of;
 use crate::events::PluginEvents;
 use crate::files::forget_files;
+use crate::jobs::{job_began, job_ended, job_progressed, work_changed};
 use crate::panels::announce_shown_panels;
 use crate::quick_input::forget_popups;
 use crate::runtime::PluginRuntimeGlobal;
@@ -204,6 +205,8 @@ fn forget_running(plugin: &str, cx: &mut App) {
     close_dialogs_of(plugin, cx);
     forget_files(plugin, cx);
     hide_status_items(plugin, cx);
+    job_ended(plugin, cx);
+    work_changed(cx);
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         rt.with_state_mut(|st, _| st.forget_running(plugin));
     }
@@ -256,6 +259,31 @@ pub fn start_plugin(plugin: &str, cx: &mut App) {
 pub fn set_start_settings(plugin: &str, settings: &Map<String, Value>, cx: &mut App) {
     let settings = serde_json::to_string(settings).unwrap_or_default();
     with_process(plugin, cx, |process, _| process.set_settings(settings));
+}
+
+pub(crate) struct PluginWork {
+    pub work: Work,
+    pub in_background: bool,
+    pub in_job: bool,
+    pub still_working: bool,
+}
+
+/// What each plugin that isn't idle does now.
+pub(crate) fn plugins_at_work(cx: &App) -> Vec<(String, PluginWork)> {
+    let Some(processes) = cx.try_global::<PluginProcesses>() else {
+        return Vec::new();
+    };
+    let at_work = |process: &PluginProcess| {
+        Some(PluginWork {
+            work: process.work()?,
+            in_background: process.config().background,
+            in_job: process.in_job(),
+            still_working: process.still_working(),
+        })
+    };
+    let all = processes.processes.iter();
+    all.filter_map(|(id, process)| Some((id.clone(), at_work(process)?)))
+        .collect()
 }
 
 pub fn plugin_process_state(plugin: &str, cx: &App) -> Option<ProcessState> {
@@ -481,38 +509,22 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
             }
         }
         Notice::JobBegan { work, title, .. } => {
-            let title = if title.is_empty() {
-                match work {
-                    Work::Command(command) => command_title(plugin, &command, cx),
-                    _ => tr(cx, "plugins-a-timer", &[]),
-                }
-            } else {
-                title
-            };
-            with_state(cx, |st| {
-                st.start_job(plugin.to_owned(), plugin.to_owned(), title, Instant::now());
-            });
+            job_began(plugin, &work, title, cx);
         }
-        Notice::JobProgress { fraction, text } => with_state(cx, |st| {
-            st.update_job_progress(plugin, fraction.map(|f| f as f32), text, Instant::now());
-        }),
-        Notice::JobEnded => with_state(cx, |st| st.finish_job(plugin)),
-        Notice::WorkChanged => {}
-    }
-}
-
-fn with_state(cx: &App, f: impl FnOnce(&mut crate::runtime::PluginRuntimeState)) {
-    if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
-        rt.with_state_mut(|st, _| f(st));
+        Notice::JobProgress { fraction, text } => job_progressed(plugin, fraction, text, cx),
+        Notice::JobEnded => job_ended(plugin, cx),
+        Notice::WorkChanged => work_changed(cx),
     }
 }
 
 fn set_run_state(plugin: &str, error: Option<String>, cx: &mut App) {
-    with_state(cx, |st| {
-        if let Some(known) = st.plugins.get_mut(plugin) {
-            known.last_error = error;
-        }
-    });
+    if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
+        rt.with_state_mut(|st, _| {
+            if let Some(known) = st.plugins.get_mut(plugin) {
+                known.last_error = error;
+            }
+        });
+    }
     tell_plugins_changed(cx);
 }
 
@@ -527,7 +539,7 @@ fn command_ended(plugin: &str, ticket: u64, result: Result<Value, String>, cx: &
     }
 }
 
-fn command_title(plugin: &str, command: &str, cx: &App) -> String {
+pub(crate) fn command_title(plugin: &str, command: &str, cx: &App) -> String {
     cx.try_global::<PluginRuntimeGlobal>()
         .and_then(|rt| {
             rt.with_state(|st| {
