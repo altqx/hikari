@@ -3816,7 +3816,6 @@ dependencies = [
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
- "hikari-launch",
  "hikari-libass",
  "hikari-mecab",
  "hikari-minisign",
