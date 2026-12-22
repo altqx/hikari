@@ -57,9 +57,9 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
-    OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
-    install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
+    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
+    app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -342,21 +342,20 @@ impl Config {
     }
 }
 
-const AI_KEYRING_SERVICE: &str = "hikarisub";
-
 struct SeamKeyStore(Arc<dyn CredentialStore>);
 
 fn map_credential_error(err: ServiceError) -> KeyError {
-    if err.is_unsupported() {
-        KeyError::Unavailable
-    } else {
-        KeyError::Other
+    match err {
+        ServiceError::Unsupported(_) => KeyError::Unavailable,
+        ServiceError::Denied(_) => KeyError::Denied,
+        ServiceError::NotPrivate(_) => KeyError::NotPrivate,
+        ServiceError::Failed(_) => KeyError::Other,
     }
 }
 
 impl KeyStore for SeamKeyStore {
     fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        match self.0.read(AI_KEYRING_SERVICE, id) {
+        match self.0.read(APP_KEY_SERVICE, id) {
             Ok(Some(secret)) => Ok(secret),
             Ok(None) => Err(KeyError::NotFound),
             Err(err) => Err(map_credential_error(err)),
@@ -365,13 +364,13 @@ impl KeyStore for SeamKeyStore {
 
     fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
         self.0
-            .write(AI_KEYRING_SERVICE, id, key)
+            .write(APP_KEY_SERVICE, id, key)
             .map_err(map_credential_error)
     }
 
     fn remove(&mut self, id: &str) -> Result<(), KeyError> {
         self.0
-            .remove(AI_KEYRING_SERVICE, id)
+            .remove(APP_KEY_SERVICE, id)
             .map(|_| ())
             .map_err(map_credential_error)
     }
@@ -553,7 +552,7 @@ fn build_service_registry_with_audio(
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
-        .with_credential_store(Arc::new(OsCredentialStore::new()))
+        .with_credential_store(app_key_store(user_folder))
         .with_subtitle_renderer(Arc::new(LibassRendererFactory))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_editor_completion(plugin_runtime.editor_completion_provider())
@@ -1269,8 +1268,11 @@ fn main() -> ExitCode {
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let (services, audio_peaks) =
+    let (mut services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
+    if settings_folder.is_none() {
+        services.set_credential_store(app_key_store(None));
+    }
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {

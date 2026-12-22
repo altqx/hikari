@@ -24,6 +24,7 @@ use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::PROJECT_PAGE_IDS;
 use crate::renderers::{renderer_label, subtitle_renderers};
+use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
@@ -35,6 +36,7 @@ const TREE_GAP: f32 = 6.0;
 const TREE_PAGE_LABEL_X: f32 = TREE_PADDING + 2.0 * (TREE_MARK + TREE_GAP);
 const TREE_CHILD_INDENT: f32 = 12.0;
 const CONTENT_X: f32 = 24.0;
+const SHORTCUTS_ROOM_BELOW: f32 = 96.0;
 const LABEL_LINE: f32 = 16.0;
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
@@ -472,7 +474,7 @@ impl SettingsPanelView {
             if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
                 column = column.child(view);
             } else if page_id == "hotkeys" {
-                return self.render_shortcuts_content(div(), cx).into_any_element();
+                column = column.child(self.fitted_shortcuts_page(window, cx));
             } else {
                 for (index, (section, rows)) in
                     self.page_sections(&page_id, cx).into_iter().enumerate()
@@ -488,6 +490,22 @@ impl SettingsPanelView {
             .bg(rgba(c.panel))
             .child(column)
             .into_any_element()
+    }
+
+    fn fitted_shortcuts_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ShortcutsPageView> {
+        let room = self.content_scroll.bounds().size.height;
+        if room == px(0.0) {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        let page = self.shortcuts_page(window, cx);
+        page.update(cx, |page, _| {
+            page.set_height(room - px(SHORTCUTS_ROOM_BELOW))
+        });
+        page
     }
 
     fn render_section(

@@ -1,22 +1,23 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::path::{self, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use crc32fast::Hasher as Crc32Hasher;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::mux::chapters::ChapterSet;
+use crate::mux::chapters::{ChapterAtom, ChapterSet, parse_chapters_xml};
 use crate::mux::recipes::build_mkvmerge_options;
+use crate::mux::tool::{
+    DONE_WITH_WARNINGS, OptionsFile, ask, cancelled, path_argument, run_for_lines, run_to_its_end,
+};
 use crate::mux::{
-    MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxProblem,
-    MuxSource, TrackFlags, parse_mkvmerge_version,
+    ChapterSourceChoice, MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion,
+    MuxAttachmentPlan, MuxError, MuxPlan, MuxProblem, MuxSource, SourceAttachment, SourceTrack,
+    TrackFlags, is_same_file, parse_mkvmerge_version, read_chapters, read_source,
 };
 
 /// Parsed line from `mkvmerge --gui-mode` stdout/stderr.
@@ -53,24 +54,32 @@ pub fn parse_gui_line(line: &str) -> GuiMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuxRunOutcome {
     pub exit_code: i32,
+    /// Where the finished file is, or where it would have gone when the job failed.
     pub final_output: PathBuf,
+    /// The unfinished file a failed job keeps.
     pub partial_output: Option<PathBuf>,
     pub warnings: Vec<String>,
+    /// How the muxed file differs from the plan. Any entry means the job failed.
+    pub mismatches: Vec<String>,
     pub log_lines: Vec<String>,
     pub crc32: Option<String>,
 }
 
+impl MuxRunOutcome {
+    pub fn state(&self) -> MuxJobState {
+        if self.exit_code > DONE_WITH_WARNINGS || !self.mismatches.is_empty() {
+            MuxJobState::Failed
+        } else if self.exit_code == DONE_WITH_WARNINGS || !self.warnings.is_empty() {
+            MuxJobState::DoneWithWarnings
+        } else {
+            MuxJobState::Done
+        }
+    }
+}
+
 /// Checks `mkvmerge --version` and verifies it meets [`MIN_MKVTOOLNIX_VERSION`] (`54.0.0`).
 pub fn check_mkvmerge_version(tools: &MkvToolNixTools) -> Result<MkvToolNixVersion, MuxError> {
-    let out = Command::new(&tools.mkvmerge)
-        .arg("--version")
-        .output()
-        .map_err(|e| {
-            MuxError::new(
-                MuxProblem::MissingTool,
-                format!("Failed to start mkvmerge: {e}"),
-            )
-        })?;
+    let out = ask(&tools.mkvmerge, &["--version".to_owned()], None)?;
     let text = String::from_utf8_lossy(&out.stdout);
     let version = parse_mkvmerge_version(&text).ok_or_else(|| {
         MuxError::new(
@@ -89,209 +98,318 @@ pub fn check_mkvmerge_version(tools: &MkvToolNixTools) -> Result<MkvToolNixVersi
     Ok(version)
 }
 
-/// Runs `mkvmerge --gui-mode @options.json` writing `<name>.partial.mkv` first (Q939/Q944).
+const MOST_LOG_LINES: usize = 20_000;
+
+/// Runs `mkvmerge` into `<name>.partial.mkv`, checks that file against the plan, and only then
+/// puts it in the output's place (Q939/Q944/Q952).
 ///
-/// Renames the partial file to the final path (substituting `{crc32}` when present) on exit code 0 or 1.
-/// Keeps the partial file on failure (exit code 2) for diagnostics.
-pub fn run_mkvmerge<F>(
+/// A file that is already there stays untouched until that last step. A failed run or check keeps
+/// the partial file, and a cancelled one removes it.
+pub fn run_mkvmerge(
     tools: &MkvToolNixTools,
     plan: &MuxPlan,
     allow_overwrite: bool,
-    cancel: Option<Arc<AtomicBool>>,
-    mut on_message: F,
-) -> Result<MuxRunOutcome, MuxError>
-where
-    F: FnMut(&GuiMessage),
-{
-    let has_crc_token = plan.output_path.to_string_lossy().contains("{crc32}");
-    if !allow_overwrite && !has_crc_token && plan.output_path.exists() {
-        return Err(MuxError::new(
-            MuxProblem::OutputExists,
-            format!("{} already exists.", plan.output_path.display()),
-        ));
-    }
-
-    let partial_path = partial_output_path(&plan.output_path);
-    if let Some(parent) = partial_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|e| {
-            MuxError::new(
-                MuxProblem::ProcessFailed,
-                format!("Could not create output folder: {e}"),
-            )
-        })?;
-    }
-
-    let mut staged_plan = plan.clone();
-    staged_plan.output_path = partial_path.clone();
-    let options = build_mkvmerge_options(&staged_plan)?;
-
-    let options_path = partial_path.with_extension("options.json");
-    let options_json = serde_json::to_string_pretty(&options).map_err(|e| {
+    cancel: Option<&AtomicBool>,
+    on_message: impl FnMut(&GuiMessage),
+) -> Result<MuxRunOutcome, MuxError> {
+    let output = path::absolute(&plan.output_path).map_err(|e| {
         MuxError::new(
             MuxProblem::InvalidInput,
-            format!("Failed to serialize @options.json: {e}"),
+            format!("Can't write to {}: {e}", plan.output_path.display()),
         )
     })?;
-    fs::write(&options_path, options_json).map_err(|e| {
-        MuxError::new(
-            MuxProblem::ProcessFailed,
-            format!("Failed to write @options.json: {e}"),
-        )
-    })?;
+    let name_needs_crc = output.to_string_lossy().contains(CRC_TOKEN);
+    if !allow_overwrite && !name_needs_crc {
+        refuse_existing(&output)?;
+    }
 
-    let at_arg = format!("@{}", options_path.to_string_lossy());
-    let mut child = Command::new(&tools.mkvmerge)
-        .arg("--gui-mode")
-        .arg(&at_arg)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            let _ = fs::remove_file(&options_path);
-            MuxError::new(
-                MuxProblem::MissingTool,
-                format!("Could not launch mkvmerge: {e}"),
-            )
-        })?;
-
-    let stdout = child.stdout.take();
-    let cancel_out = cancel.clone();
-    let stdout_handle =
-        thread::spawn(move || read_bounded_output(stdout, 4 << 20, cancel_out.as_deref()));
-
-    let stderr = child.stderr.take();
-    let cancel_err = cancel.clone();
-    let stderr_handle =
-        thread::spawn(move || read_bounded_output(stderr, 256 << 10, cancel_err.as_deref()));
-
-    let mut cancelled = false;
-    let exit_code = loop {
-        if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
-            cancelled = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break -1;
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(2),
-            Ok(None) => thread::sleep(Duration::from_millis(5)),
-            Err(_) => break 2,
-        }
-    };
-
-    let _ = fs::remove_file(&options_path);
-    let stdout_bytes = stdout_handle.join().unwrap_or_default();
-    let stderr_bytes = stderr_handle.join().unwrap_or_default();
-    if cancelled {
-        let _ = fs::remove_file(&partial_path);
+    let partial = partial_output_path(&output);
+    let mut staged_plan = plan.clone();
+    staged_plan.output_path = partial.clone();
+    let options = build_mkvmerge_options(&staged_plan)?;
+    if options.iter().any(|o| o == "--split") {
         return Err(MuxError::new(
-            MuxProblem::Cancelled,
-            "Mux operation was cancelled.",
+            MuxProblem::InvalidInput,
+            "Splitting the output isn't supported yet.",
         ));
     }
-    let mut log_lines: Vec<String> = String::from_utf8_lossy(&stdout_bytes)
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    if !stderr_bytes.is_empty() {
-        log_lines.extend(
-            String::from_utf8_lossy(&stderr_bytes)
-                .lines()
-                .map(str::to_owned),
-        );
+    refuse_input_as_output(&options, &output)?;
+    refuse_input_as_output(&options, &partial)?;
+
+    if let Some(folder) = partial.parent() {
+        fs::create_dir_all(folder).map_err(failed("Could not create the output folder"))?;
     }
-    let mut warnings = Vec::new();
-    for line in &log_lines {
-        let msg = parse_gui_line(line);
-        if let GuiMessage::Warning(w) = &msg {
-            warnings.push(w.clone());
+    match fs::remove_file(&partial) {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Err(failed("Could not remove the old partial file")(e));
         }
-        on_message(&msg);
+        _ => {}
     }
 
-    if exit_code != 0 && exit_code != 1 {
-        return Ok(MuxRunOutcome {
-            exit_code,
-            final_output: plan.output_path.clone(),
-            partial_output: Some(partial_path),
-            warnings,
-            log_lines,
-            crc32: None,
-        });
-    }
-
-    let crc32 = if has_crc_token && partial_path.is_file() {
-        Some(compute_file_crc32_hex(&partial_path)?)
-    } else {
-        None
+    let job = StagedMux {
+        tools,
+        plan,
+        options: &options,
+        output,
+        partial,
+        name_needs_crc,
+        allow_overwrite,
+        cancel,
     };
-
-    let final_output = match &crc32 {
-        Some(hex) => PathBuf::from(plan.output_path.to_string_lossy().replace("{crc32}", hex)),
-        None => plan.output_path.clone(),
-    };
-
-    if !allow_overwrite && has_crc_token && final_output.exists() {
-        return Err(MuxError::new(
-            MuxProblem::OutputExists,
-            format!("{} already exists.", final_output.display()),
-        ));
+    let result = job.run(on_message);
+    if matches!(&result, Err(e) if e.problem == MuxProblem::Cancelled) {
+        let _ = fs::remove_file(&job.partial);
     }
-    if partial_path.exists() {
-        if final_output.exists() && allow_overwrite {
-            let _ = fs::remove_file(&final_output);
-        }
-        fs::rename(&partial_path, &final_output).map_err(|e| {
-            MuxError::new(
-                MuxProblem::ProcessFailed,
-                format!("Could not move muxed output into place: {e}"),
-            )
-        })?;
-    }
-
-    Ok(MuxRunOutcome {
-        exit_code,
-        final_output,
-        partial_output: None,
-        warnings,
-        log_lines,
-        crc32,
-    })
+    result
 }
 
+struct StagedMux<'a> {
+    tools: &'a MkvToolNixTools,
+    plan: &'a MuxPlan,
+    options: &'a [String],
+    output: PathBuf,
+    partial: PathBuf,
+    name_needs_crc: bool,
+    allow_overwrite: bool,
+    cancel: Option<&'a AtomicBool>,
+}
+
+impl StagedMux<'_> {
+    fn run(&self, mut on_message: impl FnMut(&GuiMessage)) -> Result<MuxRunOutcome, MuxError> {
+        let options_file = OptionsFile::write(self.options)
+            .map_err(failed("Could not write mkvmerge's options"))?;
+        let args = [
+            "--gui-mode".to_owned(),
+            "--output-charset".to_owned(),
+            "UTF-8".to_owned(),
+            format!("@{}", options_file.path.to_string_lossy()),
+        ];
+        let mut log_lines = Vec::new();
+        let mut warnings = Vec::new();
+        let exit_code = run_for_lines(&self.tools.mkvmerge, &args, self.cancel, |line| {
+            if line.trim().is_empty() {
+                return;
+            }
+            let message = parse_gui_line(line);
+            if !matches!(message, GuiMessage::Progress(_)) && log_lines.len() < MOST_LOG_LINES {
+                log_lines.push(line.to_owned());
+                if let GuiMessage::Warning(warning) = &message {
+                    warnings.push(warning.clone());
+                }
+            }
+            on_message(&message);
+        })?;
+
+        let mut outcome = MuxRunOutcome {
+            exit_code,
+            final_output: self.output.clone(),
+            partial_output: None,
+            warnings,
+            mismatches: Vec::new(),
+            log_lines,
+            crc32: None,
+        };
+        if exit_code <= DONE_WITH_WARNINGS {
+            outcome.mismatches = self.check()?;
+        }
+        if outcome.state() == MuxJobState::Failed {
+            outcome.partial_output = self.partial.is_file().then(|| self.partial.clone());
+            return Ok(outcome);
+        }
+
+        if self.name_needs_crc {
+            let crc32 = compute_file_crc32_hex(&self.partial, self.cancel)?;
+            let name = self.output.to_string_lossy().replace(CRC_TOKEN, &crc32);
+            outcome.final_output = PathBuf::from(name);
+            outcome.crc32 = Some(crc32);
+        }
+        self.put_in_place(&outcome.final_output)?;
+        Ok(outcome)
+    }
+
+    fn check(&self) -> Result<Vec<String>, MuxError> {
+        let read_back = || -> Result<Vec<String>, MuxError> {
+            let actual = read_source(self.tools, &self.partial, self.cancel)?;
+            let expected_chapters = expected_chapters(self.tools, self.plan, self.cancel)?;
+            let actual_chapters = expected_chapters
+                .is_some()
+                .then(|| read_chapters(self.tools, &self.partial, self.cancel))
+                .transpose()?;
+            Ok(verify_muxed_output(
+                self.plan,
+                &actual,
+                expected_chapters.as_ref(),
+                actual_chapters.as_ref(),
+            ))
+        };
+        match read_back() {
+            Err(e) if e.problem != MuxProblem::Cancelled => {
+                Ok(vec![format!("The muxed file could not be checked: {e}")])
+            }
+            result => result,
+        }
+    }
+
+    fn put_in_place(&self, output: &Path) -> Result<(), MuxError> {
+        if is_cancelled(self.cancel) {
+            return Err(cancelled());
+        }
+        refuse_input_as_output(self.options, output)?;
+        if !self.allow_overwrite {
+            refuse_existing(output)?;
+        }
+        if output.exists() {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&self.partial)
+                .and_then(|file| file.sync_all())
+                .map_err(failed("Could not finish writing the muxed file"))?;
+        }
+        fs::rename(&self.partial, output).map_err(|e| {
+            MuxError::new(
+                MuxProblem::ProcessFailed,
+                format!(
+                    "Could not move {} to {}: {e}",
+                    self.partial.display(),
+                    output.display()
+                ),
+            )
+        })
+    }
+}
+
+fn refuse_existing(output: &Path) -> Result<(), MuxError> {
+    if fs::symlink_metadata(output).is_err() {
+        return Ok(());
+    }
+    Err(MuxError::new(
+        MuxProblem::OutputExists,
+        format!("{} already exists.", output.display()),
+    ))
+}
+
+const OPTIONS_WITH_FREE_TEXT: [&str; 5] = [
+    "--output",
+    "--title",
+    "--track-name",
+    "--attachment-name",
+    "--attachment-description",
+];
+
+/// Compares every file the options can name, so tags, timestamps and free options count as inputs.
+fn refuse_input_as_output(options: &[String], output: &Path) -> Result<(), MuxError> {
+    let mut previous = "";
+    for option in options {
+        let after_track_id = option.split_once(':').map_or("", |(_, rest)| rest);
+        let after_marker = option.trim_start_matches(['=', '+']);
+        if !OPTIONS_WITH_FREE_TEXT.contains(&previous)
+            && [option.as_str(), after_track_id, after_marker]
+                .iter()
+                .any(|file| !file.is_empty() && is_same_file(Path::new(file), output))
+        {
+            return Err(MuxError::new(
+                MuxProblem::OutputReplacesInput,
+                "The output would replace an input.",
+            ));
+        }
+        previous = option;
+    }
+    Ok(())
+}
+
+/// The chapters the muxed file must have, or `None` when the plan alone can't tell.
+fn expected_chapters(
+    tools: &MkvToolNixTools,
+    plan: &MuxPlan,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<ChapterSet>, MuxError> {
+    let set_by_hand = plan
+        .additional_options
+        .iter()
+        .chain(plan.tracks.iter().flat_map(|t| &t.additional_options))
+        .any(|o| o.contains("chapter"));
+    if set_by_hand {
+        return Ok(None);
+    }
+    match (plan.chapters_choice, &plan.chapters_file) {
+        (ChapterSourceChoice::None, _) | (ChapterSourceChoice::Hss, None) => {
+            Ok(Some(ChapterSet::default()))
+        }
+        (ChapterSourceChoice::Hss, Some(file)) => {
+            let written = fs::read(file).map_err(failed("Could not read the chapters file"))?;
+            let is_xml = String::from_utf8_lossy(&written)
+                .trim_start_matches('\u{FEFF}')
+                .trim_start()
+                .starts_with('<');
+            is_xml.then(|| parse_chapters_xml(&written)).transpose()
+        }
+        (ChapterSourceChoice::Video, _) => match plan.tracks.first() {
+            Some(video) if is_matroska(&video.source_file) => {
+                read_chapters(tools, &video.source_file, cancel).map(Some)
+            }
+            _ => Ok(None),
+        },
+    }
+}
+
+fn is_matroska(file: &Path) -> bool {
+    const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
+    let mut start = [0; 4];
+    fs::File::open(file)
+        .and_then(|mut f| f.read_exact(&mut start))
+        .is_ok_and(|()| start == EBML_MAGIC)
+}
+
+fn failed(what: &str) -> impl Fn(std::io::Error) -> MuxError + '_ {
+    move |e| MuxError::new(MuxProblem::ProcessFailed, format!("{what}: {e}"))
+}
+
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|c| c.load(Ordering::SeqCst))
+}
+
+const CRC_TOKEN: &str = "{crc32}";
 const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
 const MAX_QUEUE_FILE_BYTES: u64 = 16 << 20;
 
 /// Computes uppercase 8-hex-digit CRC-32 for a file (`{crc32}` output token).
-pub fn compute_file_crc32_hex(path: &Path) -> Result<String, MuxError> {
-    let mut file = fs::File::open(path).map_err(|e| {
-        MuxError::new(
-            MuxProblem::ProcessFailed,
-            format!("Could not read {} for CRC-32: {e}", path.display()),
-        )
-    })?;
+pub fn compute_file_crc32_hex(
+    path: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<String, MuxError> {
     let mut hasher = Crc32Hasher::new();
-    let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => hasher.update(&buf[..n]),
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => {
-                return Err(MuxError::new(
-                    MuxProblem::ProcessFailed,
-                    format!("Could not read {} for CRC-32: {e}", path.display()),
-                ));
-            }
-        }
-    }
+    read_in_chunks(path, cancel, |bytes| hasher.update(bytes))?;
     Ok(format!("{:08X}", hasher.finalize()))
 }
 
+fn read_in_chunks(
+    path: &Path,
+    cancel: Option<&AtomicBool>,
+    mut on_bytes: impl FnMut(&[u8]),
+) -> Result<(), MuxError> {
+    let unreadable = |e| {
+        MuxError::new(
+            MuxProblem::InvalidInput,
+            format!("Could not read {}: {e}", path.display()),
+        )
+    };
+    let mut file = fs::File::open(path).map_err(unreadable)?;
+    let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
+    loop {
+        if is_cancelled(cancel) {
+            return Err(cancelled());
+        }
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => on_bytes(&buf[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(unreadable(e)),
+        }
+    }
+}
+
 fn partial_output_path(output: &Path) -> PathBuf {
-    let raw = output.to_string_lossy().replace("{crc32}", "PENDING");
+    let raw = output.to_string_lossy().replace(CRC_TOKEN, "PENDING");
     let stem = Path::new(&raw)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -326,7 +444,7 @@ pub enum AttachmentEdit {
 
 /// Builds the `mkvpropedit` argument list for [`AttachmentEdit`] mutations.
 pub fn build_attachment_propedit_args(mkv_path: &Path, edits: &[AttachmentEdit]) -> Vec<String> {
-    let mut args = vec![mkv_path.to_string_lossy().into_owned()];
+    let mut args = vec![path_argument(mkv_path)];
     for edit in edits {
         match edit {
             AttachmentEdit::Add {
@@ -403,7 +521,7 @@ pub fn build_header_propedit_args(
     chapters_file: Option<&Path>,
     attachments: &[AttachmentEdit],
 ) -> Vec<String> {
-    let mut args = vec![mkv_path.to_string_lossy().into_owned()];
+    let mut args = vec![path_argument(mkv_path)];
     if let Some(t) = title {
         args.push("--edit".to_owned());
         args.push("info".to_owned());
@@ -462,26 +580,11 @@ pub fn run_mkvpropedit_in_place(
 }
 
 fn run_propedit(tools: &MkvToolNixTools, args: &[String]) -> Result<(), MuxError> {
-    let out = Command::new(&tools.mkvpropedit)
-        .args(args)
-        .output()
-        .map_err(|e| {
-            MuxError::new(
-                MuxProblem::MissingTool,
-                format!("Could not launch mkvpropedit: {e}"),
-            )
-        })?;
-    if !out.status.success() {
-        let msg = String::from_utf8_lossy(&out.stderr);
-        let fallback = String::from_utf8_lossy(&out.stdout);
-        let detail = if msg.trim().is_empty() {
-            fallback.trim()
-        } else {
-            msg.trim()
-        };
+    let out = run_to_its_end(&tools.mkvpropedit, args)?;
+    if out.exit_code > DONE_WITH_WARNINGS {
         return Err(MuxError::new(
             MuxProblem::ProcessFailed,
-            format!("mkvpropedit failed: {detail}"),
+            format!("mkvpropedit failed: {}", out.text()),
         ));
     }
     Ok(())
@@ -500,6 +603,7 @@ pub fn verify_muxed_output(
 
     if let Some(expected_title) = &plan.title
         && !expected_title.is_empty()
+        && !plan.additional_options.iter().any(|o| o == "--title")
         && actual.title.as_deref() != Some(expected_title.as_str())
     {
         mismatches.push(format!(
@@ -525,7 +629,7 @@ pub fn verify_muxed_output(
             ));
         }
         if let Some(exp_name) = &exp.name
-            && got.name.as_deref() != Some(exp_name.as_str())
+            && got.name.as_deref().unwrap_or_default() != exp_name
         {
             mismatches.push(format!(
                 "Track {n}: name expected `{exp_name}`, found `{}`.",
@@ -534,40 +638,156 @@ pub fn verify_muxed_output(
         }
         if let Some(exp_lang) = &exp.language
             && !exp_lang.is_empty()
-            && !got.effective_language().eq_ignore_ascii_case(exp_lang)
+            && !language_fits(exp_lang, got)
         {
             mismatches.push(format!(
                 "Track {n}: language expected `{exp_lang}`, found `{}`.",
                 got.effective_language()
             ));
         }
-        if let Some(def) = exp.flags.default
-            && got.flags.default != Some(def)
-        {
-            mismatches.push(format!(
-                "Track {n}: default flag expected `{def}`, found `{:?}`.",
-                got.flags.default
-            ));
+        for (flag, wanted, found) in flag_pairs(&exp.flags, &got.flags) {
+            if let Some(wanted) = wanted
+                && wanted != found
+            {
+                mismatches.push(format!(
+                    "Track {n}: {flag} flag expected `{wanted}`, found `{found}`."
+                ));
+            }
         }
     }
 
     for att in plan.attachments.iter().filter(|a| a.keep) {
         if !actual.attachments.iter().any(|a| a.file_name == att.name) {
             mismatches.push(format!("Attachment `{}` missing from output.", att.name));
+        } else if !actual
+            .attachments
+            .iter()
+            .any(|got| attachment_fits(att, plan.legacy_font_types, got))
+        {
+            mismatches.push(format!(
+                "Attachment `{}`: another type or size than planned.",
+                att.name
+            ));
         }
     }
 
-    if let (Some(exp_ch), Some(got_ch)) = (expected_chapters, actual_chapters)
-        && exp_ch.editions.len() != got_ch.editions.len()
-    {
-        mismatches.push(format!(
-            "Chapters: expected {} editions, found {}.",
-            exp_ch.editions.len(),
-            got_ch.editions.len()
-        ));
+    if let (Some(expected), Some(found)) = (expected_chapters, actual_chapters) {
+        let (expected, found) = (chapter_outline(expected), chapter_outline(found));
+        if expected.len() != found.len() {
+            mismatches.push(format!(
+                "Chapters: expected {} editions, found {}.",
+                expected.len(),
+                found.len()
+            ));
+        } else {
+            for (idx, (expected, found)) in expected.iter().zip(&found).enumerate() {
+                if expected != found {
+                    mismatches.push(format!(
+                        "Chapters: edition {} has other times or titles than planned.",
+                        idx + 1
+                    ));
+                }
+            }
+        }
     }
 
     mismatches
+}
+
+/// mkvmerge writes the canonical tag, so `zh-yue` becomes `yue`, and `fra` becomes `fr` with the
+/// legacy code `fre`.
+fn language_fits(expected: &str, got: &SourceTrack) -> bool {
+    let expected = expected.to_ascii_lowercase();
+    let found = got.effective_language().to_ascii_lowercase();
+    let primary = expected.split('-').next().unwrap_or_default();
+    let legacy = BIBLIOGRAPHIC_CODES
+        .iter()
+        .find(|(terminology, _)| *terminology == primary)
+        .map_or(primary, |(_, bibliographic)| bibliographic);
+    found == expected
+        || expected.ends_with(&format!("-{found}"))
+        || got.language_legacy.as_deref() == Some(legacy)
+}
+
+/// ISO 639-2 languages with two codes. Matroska's legacy language element has the second one.
+const BIBLIOGRAPHIC_CODES: [(&str, &str); 20] = [
+    ("bod", "tib"),
+    ("ces", "cze"),
+    ("cym", "wel"),
+    ("deu", "ger"),
+    ("ell", "gre"),
+    ("eus", "baq"),
+    ("fas", "per"),
+    ("fra", "fre"),
+    ("hye", "arm"),
+    ("isl", "ice"),
+    ("kat", "geo"),
+    ("mkd", "mac"),
+    ("mri", "mao"),
+    ("msa", "may"),
+    ("mya", "bur"),
+    ("nld", "dut"),
+    ("ron", "rum"),
+    ("slk", "slo"),
+    ("sqi", "alb"),
+    ("zho", "chi"),
+];
+
+/// Flags absent from the file have Matroska's default: on for default and enabled, else off.
+fn flag_pairs(wanted: &TrackFlags, found: &TrackFlags) -> [(&'static str, Option<bool>, bool); 8] {
+    let off = |flag: Option<bool>| flag.unwrap_or(false);
+    let on = |flag: Option<bool>| flag.unwrap_or(true);
+    [
+        ("default", wanted.default, on(found.default)),
+        ("enabled", wanted.enabled, on(found.enabled)),
+        ("forced", wanted.forced, off(found.forced)),
+        (
+            "hearing impaired",
+            wanted.hearing_impaired,
+            off(found.hearing_impaired),
+        ),
+        (
+            "visual impaired",
+            wanted.visual_impaired,
+            off(found.visual_impaired),
+        ),
+        (
+            "text descriptions",
+            wanted.text_descriptions,
+            off(found.text_descriptions),
+        ),
+        ("original", wanted.original, off(found.original)),
+        ("commentary", wanted.commentary, off(found.commentary)),
+    ]
+}
+
+fn attachment_fits(planned: &MuxAttachmentPlan, legacy: bool, got: &SourceAttachment) -> bool {
+    got.file_name == planned.name
+        && got.content_type == planned.written_mime_type(legacy)
+        && fs::metadata(&planned.path).is_ok_and(|file| file.len() == got.size)
+}
+
+type ChapterOutline<'a> = Vec<(u64, usize, Vec<&'a str>)>;
+
+fn chapter_outline(chapters: &ChapterSet) -> Vec<ChapterOutline<'_>> {
+    fn visit<'a>(atoms: &'a [ChapterAtom], depth: usize, outline: &mut ChapterOutline<'a>) {
+        for atom in atoms {
+            let titles = atom.displays.iter().map(|d| d.title.as_str()).collect();
+            outline.push((atom.start_ns, depth, titles));
+            visit(&atom.children, depth + 1, outline);
+        }
+    }
+    chapters
+        .editions
+        .iter()
+        .filter(|edition| !edition.atoms.is_empty())
+        .map(|edition| {
+            let mut outline = Vec::new();
+            visit(&edition.atoms, 0, &mut outline);
+            outline.sort();
+            outline
+        })
+        .collect()
 }
 
 /// Lifecycle state of one job in [`MuxQueue`] (Q925/Q938).
@@ -643,9 +863,10 @@ impl MuxQueue {
         let json = serde_json::to_string_pretty(self).map_err(|e| {
             MuxError::new(MuxProblem::InvalidInput, format!("Queue encode error: {e}"))
         })?;
-        fs::write(path, json).map_err(|e| {
-            MuxError::new(MuxProblem::ProcessFailed, format!("Queue write error: {e}"))
-        })
+        let staged = path.with_extension("json.new");
+        fs::write(&staged, json)
+            .and_then(|()| fs::rename(&staged, path))
+            .map_err(failed("Queue write error"))
     }
 
     /// Loads a persisted queue, resetting any `Running` job back to `Pending` per Q925.
@@ -692,7 +913,11 @@ pub struct VideoHashCache {
 }
 
 impl VideoHashCache {
-    pub fn hash_file(&mut self, path: &Path) -> Result<String, MuxError> {
+    pub fn hash_file(
+        &mut self,
+        path: &Path,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String, MuxError> {
         let meta = fs::metadata(path).map_err(|e| {
             MuxError::new(
                 MuxProblem::InvalidInput,
@@ -713,27 +938,8 @@ impl VideoHashCache {
         {
             return Ok(cached.sha256_hex.clone());
         }
-        let mut file = fs::File::open(path).map_err(|e| {
-            MuxError::new(
-                MuxProblem::InvalidInput,
-                format!("Could not read {}: {e}", path.display()),
-            )
-        })?;
         let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; STREAM_HASH_CHUNK_BYTES];
-        loop {
-            match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => hasher.update(&buf[..n]),
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    return Err(MuxError::new(
-                        MuxProblem::InvalidInput,
-                        format!("Could not read {}: {e}", path.display()),
-                    ));
-                }
-            }
-        }
+        read_in_chunks(path, cancel, |bytes| hasher.update(bytes))?;
         let digest = hasher.finalize();
         let hex = encode_hex(&digest);
         self.entries.insert(
@@ -753,6 +959,7 @@ pub fn compute_mux_input_hash(
     plan: &MuxPlan,
     input_files: &[&Path],
     cache: &mut VideoHashCache,
+    cancel: Option<&AtomicBool>,
 ) -> Result<String, MuxError> {
     let mut hasher = Sha256::new();
     let recipe_json = serde_json::to_string(plan)
@@ -760,7 +967,7 @@ pub fn compute_mux_input_hash(
     hasher.update(recipe_json.as_bytes());
     for path in input_files {
         hasher.update([0u8]);
-        hasher.update(cache.hash_file(path)?.as_bytes());
+        hasher.update(cache.hash_file(path, cancel)?.as_bytes());
     }
     Ok(encode_hex(&hasher.finalize()))
 }
@@ -915,34 +1122,6 @@ pub fn parse_mux_cli_args(args: &[String]) -> Result<MuxCliCommand, MuxError> {
         dry_run,
         trust,
     })
-}
-
-fn read_bounded_output<R: Read>(
-    pipe: Option<R>,
-    cap: usize,
-    cancel: Option<&AtomicBool>,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    let Some(mut reader) = pipe else {
-        return out;
-    };
-    let mut chunk = [0u8; 8192];
-    loop {
-        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
-            break;
-        }
-        match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                if out.len() < cap {
-                    let take = (cap - out.len()).min(n);
-                    out.extend_from_slice(&chunk[..take]);
-                }
-            }
-            Err(_) => break,
-        }
-    }
-    out
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
