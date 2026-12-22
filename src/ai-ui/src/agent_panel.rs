@@ -16,7 +16,7 @@ use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, 
 use hikari_ai::model_picker::{ModelPickerRow, ModelPickerRowKind};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{BODY_TEXT, ControlColours, focus_ring, tab_focused};
+use hikari_shell::controls::{BODY_TEXT, ControlColours, focus_outline, tab_focused};
 use hikari_shell::qt_controls::{
     icon as qt_icon, primary_button, qt_darker, tinted_icon, tool_button,
 };
@@ -1194,7 +1194,7 @@ impl Render for AgentPanelView {
             .border_1()
             .border_color(composer_border)
             .when(tab_focused(&composer_focus, window, cx), |d| {
-                d.shadow(focus_ring(&colours))
+                d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours))
             })
             .child(track_bounds(&self.anchors, |a| &a.composer))
             .when(show_chips, |d| d.child(chips_row))
