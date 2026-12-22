@@ -3,7 +3,7 @@
 #
 #   tools/rewrite/ui_menu_clickthrough.sh [--rust <binary>] [--no-rust] [--no-qt] [--display <n>] [--out <dir>]
 #
-# Defaults: --rust out/cargo/b8/debug/hikarisub, both apps, --display 114, --out out/ui-menus.
+# Defaults: --rust target/debug/hikarisub, both apps, --display 114, --out out/ui-menus.
 # Both apps get a fresh profile, a 1280x800 window at 0,0 and the same sample .ass; stray windows
 # (first-run Getting started) get Escape. Each menu is opened with its Alt mnemonic, then, if no
 # dropdown appeared, by clicking its title (title positions are read from that app's own menu bar).
@@ -12,8 +12,8 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-uix=${UI_XVFB:-$HOME/b8/ui-xvfb}
-rust_bin="$repo/out/cargo/b8/debug/hikarisub"
+uix=${UI_XVFB:-$repo/tools/rewrite/ui_xvfb}
+rust_bin="$repo/target/debug/hikarisub"
 want_rust=1
 want_qt=1
 display=114
@@ -32,9 +32,14 @@ while [ $# -gt 0 ]; do
 done
 
 [ -x "$uix" ] || { echo "missing $uix" >&2; exit 1; }
-mkdir -p "$out/cache"
+if [ "$want_qt" = 1 ] && [ ! -x "${QT_APPIMAGE:-}" ]; then
+    echo "set QT_APPIMAGE to the qt-final AppImage, or pass --no-qt" >&2
+    exit 1
+fi
+mkdir -p "$out"/{cache,config,data}
 out=$(realpath "$out")
-export XDG_CACHE_HOME="$out/cache"
+export XDG_CACHE_HOME="$out/cache" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data"
+[ -e /dev/fuse ] || export APPIMAGE_EXTRACT_AND_RUN=1
 sample="$out/clickthrough-sample.ass"
 python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import ui_command_sweep as s; open(sys.argv[2], 'w').write(s.SAMPLE_ASS)" \
     "$repo/tools/rewrite" "$sample"
@@ -42,7 +47,7 @@ python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import ui_command_sweep
 menus=(file:f edit:e subtitles:s video:v audio:u automation:a view:w help:h)
 bar_height=30
 
-xrun() { "$uix" run "$display" "$@"; }
+xrun() { env -u DBUS_SESSION_BUS_ADDRESS "$uix" run "$display" "$@"; }
 shoot() { "$uix" shot "$display" "$1" >/dev/null; }
 
 menu_open() {
@@ -86,7 +91,7 @@ launch() {
     mkdir -p "$profile"
     if [ "$app" = qt ]; then
         xrun setsid env HIKARISUB_USER_DIR="$profile" QT_QPA_PLATFORM=xcb QT_AUDIO_BACKEND=alsa \
-            "${QT_APPIMAGE:-$HOME/Applications/HikariSub-qt-final.AppImage}" "$sample" > "$out/$app.log" 2>&1 &
+            "$QT_APPIMAGE" "$sample" > "$out/$app.log" 2>&1 &
     else
         xrun setsid env HIKARISUB_USER_DIR="$profile" "$1" --no-single-instance "$sample" > "$out/$app.log" 2>&1 &
     fi
@@ -125,6 +130,11 @@ run_app() {
     shift
     "$uix" stop "$display" >/dev/null 2>&1
     "$uix" start "$display" >/dev/null || return 1
+    if [ -z "$(xrun printenv DBUS_SESSION_BUS_ADDRESS)" ]; then
+        echo "display :$display has no D-Bus session of its own" >&2
+        "$uix" stop "$display" >/dev/null 2>&1
+        exit 1
+    fi
     if ! wid=$(launch "$app" "$@"); then
         echo "| $app | (app did not start; see $out/$app.log) | | |" >> "$out/summary.rows"
         stop_app "$app"

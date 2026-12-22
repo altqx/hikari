@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs every command of the app and records what each one answers.
 
-    python3 tools/rewrite/ui_command_sweep.py --binary out/cargo/b8/debug/hikarisub --out out/ui-sweep
+    python3 tools/rewrite/ui_command_sweep.py --binary target/debug/hikarisub --out out/ui-sweep
 
 See "UI sweep" in docs/testing.md.
 """
@@ -22,7 +22,7 @@ import sys
 import time
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-UI_XVFB = pathlib.Path.home() / "b8/ui-xvfb"
+UI_XVFB = pathlib.Path(os.environ.get("UI_XVFB") or REPO / "tools/rewrite/ui_xvfb")
 SAMPLE_ASS = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
@@ -190,7 +190,6 @@ def classify(resp: dict | None) -> tuple[str, str]:
 class Display:
     def __init__(self, number: int):
         self.number = number
-        self.state = pathlib.Path(f"/tmp/b8-xvfb-{number}")
 
     def ensure(self) -> None:
         if not UI_XVFB.exists():
@@ -198,13 +197,11 @@ class Display:
         subprocess.run([str(UI_XVFB), "start", str(self.number)], check=True)
 
     def env(self, profile: pathlib.Path) -> dict[str, str]:
-        env = dict(os.environ)
-        env.pop("WAYLAND_DISPLAY", None)
-        env["DISPLAY"] = f":{self.number}"
-        env["XDG_SESSION_TYPE"] = "x11"
-        addr = self.state / "dbus.addr"
-        if addr.exists():
-            env["DBUS_SESSION_BUS_ADDRESS"] = addr.read_text().strip()
+        outer = {k: v for k, v in os.environ.items() if k != "DBUS_SESSION_BUS_ADDRESS"}
+        res = subprocess.run([str(UI_XVFB), "run", str(self.number), "env", "-0"], env=outer, capture_output=True, text=True)
+        env = dict(entry.split("=", 1) for entry in res.stdout.split("\0") if "=" in entry)
+        if res.returncode or not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            sys.exit(f"display :{self.number} has no D-Bus session of its own: {res.stderr.strip()}")
         env["HIKARISUB_USER_DIR"] = str(profile)
         return env
 
@@ -467,7 +464,7 @@ def write_table(out: pathlib.Path, catalogue: list[CommandInfo], results: dict[s
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--binary", type=pathlib.Path, default=REPO / "out/cargo/b8/debug/hikarisub")
+    ap.add_argument("--binary", type=pathlib.Path, default=REPO / "target/debug/hikarisub")
     ap.add_argument("--out", type=pathlib.Path, default=REPO / "out/ui-sweep")
     ap.add_argument("--display", type=int, default=114)
     ap.add_argument("--video", type=pathlib.Path, default=REPO / "tests/fixtures/webm/vp9-opus.webm", help="opened with VIDEO_OPEN before the sweep; pass '' for none")
