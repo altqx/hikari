@@ -6,6 +6,7 @@ use hikari_shell::I18nHandle;
 
 pub mod agent_panel;
 pub mod commands;
+pub mod component_section;
 pub mod inline_ui;
 pub mod search_suggestions;
 pub mod settings_bridge;
@@ -51,6 +52,7 @@ pub use commands::{
     CMD_AI_ACTIONS, CMD_NEW_AI_THREAD, CMD_REPEAT_AI_ACTION, CMD_SHOW_AI_AGENT, CMD_SHOW_AI_REVIEW,
     all_ai_hotkey_symbols, has_ai_token, register_ai_commands,
 };
+pub use component_section::AiComponentSectionView;
 pub use inline_ui::{
     INLINE_AI_OVERLAY_ID, InlineAiBarEvent, InlineAiBarView, InlineAiBoxView, InlineAiMenuItem,
     attach_inline_notify, build_inline_ai_menu, format_inline_doing, format_inline_money,

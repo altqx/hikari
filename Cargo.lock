@@ -3733,6 +3733,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-thread-store",
  "httparse",
+ "jiff 1.1.1",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -3747,6 +3748,7 @@ dependencies = [
 name = "hikari-ai-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "hikari-a11y",
  "hikari-ai",
@@ -3761,6 +3763,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde_json",
 ]
 
