@@ -26,6 +26,34 @@ pub enum SettingDisposition {
     Excluded,
 }
 
+/// What an API, AI or plugin caller could gain by changing a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingGuard {
+    /// Which programs and scripts run.
+    Programs,
+    /// Which folders' code runs.
+    Trust,
+    /// What is updated, and when.
+    Updates,
+    /// What plugins may do.
+    Plugins,
+    /// Where requests go.
+    Network,
+    /// What leaves the computer about the user.
+    Privacy,
+    /// What the AI may do, read or spend.
+    AiRights,
+    /// What the user is warned about.
+    Warnings,
+}
+
+/// Who may change a setting through the app's API. The user always can, in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingAccess {
+    Anyone,
+    UserOnly(SettingGuard),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultValue {
     Bool(bool),
@@ -59,6 +87,7 @@ pub struct SettingDefinition {
     /// Kept in AudioConfig.txt.
     pub legacy_audio_file: bool,
     pub default: DefaultValue,
+    pub access: SettingAccess,
 }
 
 /// Ids, or prefixes ending in ".", that a Project may set (ADR 0030).
@@ -123,6 +152,14 @@ impl SettingDefinition {
     /// A Project's value applies only once its folder is trusted.
     pub fn widens(&self) -> bool {
         listed(WIDENING, self.id)
+    }
+
+    /// Why only the user may change it, or `None` when callers may too.
+    pub fn guard(&self) -> Option<SettingGuard> {
+        match self.access {
+            SettingAccess::Anyone => None,
+            SettingAccess::UserOnly(guard) => Some(guard),
+        }
     }
 }
 

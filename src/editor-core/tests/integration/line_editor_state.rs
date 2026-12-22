@@ -1,11 +1,15 @@
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use hikari_ass::load_ass;
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
-use hikari_editor_core::{
-    EditorTextRole, LineEditorState, MarginSlot, TYPING_BURST_GAP_MS, TagButtonType, TagColour,
-    TimeFieldRole, to_utf8, to_utf16,
+use hikari_document::{
+    Command, DocumentSession, DraftProblem, LineId, Selection, SubtitleDocument,
 };
+use hikari_editor_core::{
+    EditorProblem, EditorTextRole, LineEditorState, MarginSlot, TYPING_BURST_GAP_MS, TagButtonType,
+    TagColour, TimeFieldRole, to_utf8, to_utf16,
+};
+use hikari_subtitle::LineVisibility;
 
 fn sample_session() -> DocumentSession {
     let script = concat!(
@@ -213,4 +217,184 @@ fn time_difference_replaces_the_selection_with_ms_from_start_or_end() {
 
     assert!(editor.insert_time_difference(&mut session, true, 1583, 0, 0));
     assert_eq!(editor.text(), "417{\\i1}417{\\i0} world");
+}
+
+fn session_with_lines(header: &str, lines: &[&str]) -> (DocumentSession, Vec<LineId>) {
+    let mut script = format!(
+        "[Script Info]\nScriptType: v4.00+\n{header}\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    );
+    for style in ["Default", "Top", "Original"] {
+        script.push_str(&format!("Style: {style},Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"));
+    }
+    script.push_str("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+    for line in lines {
+        script.push_str(&format!("Dialogue: {line}\n"));
+    }
+    let mut session = DocumentSession::new(
+        SubtitleDocument::new(load_ass(script.as_bytes()).document),
+        false,
+    );
+    let ids: Vec<_> = session.document().lines().map(|line| line.id).collect();
+    session.set_selection(Selection::single(ids[0]));
+    (session, ids)
+}
+
+fn last_step_name(session: &DocumentSession) -> Vec<u8> {
+    let steps = session.history_steps();
+    steps.last().expect("a step").name.clone()
+}
+
+#[test]
+fn a_carried_translation_stays_with_its_own_line() {
+    let (mut session, ids) = session_with_lines(
+        "TLMode: Yes\nTLMode Style: Original\n",
+        &[
+            "0,0:00:00.00,0:00:01.00,Original,,0,0,0,,{\\i1}One{\\i0}",
+            "0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\i1}Un{\\i0}",
+            "0,0:00:01.00,0:00:02.00,Original,,0,0,0,,{\\i1}Two{\\i0}",
+            "0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Deux{\\i0}",
+        ],
+    );
+    let translations = |session: &DocumentSession| -> Vec<String> {
+        let lines = session.document().lines();
+        lines
+            .map(|line| String::from_utf8_lossy(&line.translation).into_owned())
+            .collect()
+    };
+    assert_eq!(
+        translations(&session),
+        ["{\\i1}Un{\\i0}", "{\\i1}Deux{\\i0}"]
+    );
+    session.set_selection(Selection {
+        active: Some(ids[1]),
+        selected: ids.iter().copied().collect(),
+        ..Selection::default()
+    });
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+
+    assert!(editor.text_edited(&mut session, "{\\b1}Zwei{\\b0}", 0));
+    assert!(editor.commit(&mut session));
+    let updated = ["{\\b1}Un{\\b0}", "{\\b1}Deux{\\b0}"];
+    assert_eq!(translations(&session), updated);
+    assert_eq!(last_step_name(&session), b"Edit Line");
+
+    assert!(editor.choose_style(&mut session, "Top"));
+    assert_eq!(translations(&session), updated);
+
+    assert!(editor.toggle_tag_in(&mut session, EditorTextRole::Original, 'u', 0, 0));
+    assert!(editor.commit(&mut session));
+    let kept = translations(&session);
+    assert!(
+        kept[0].contains("Un") && kept[1].contains("Deux"),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn leaving_a_line_writes_its_edit_or_stays_on_it() {
+    let (mut session, ids) = session_with_lines(
+        "",
+        &[
+            "0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one",
+            "0,0:00:02.00,0:00:03.00,Default,,0,0,0,,two",
+            "0,0:00:03.00,0:00:04.00,Default,,0,0,0,,three",
+        ],
+    );
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+    let steps = session.history_steps().len();
+    let too_early = EditorProblem::InvalidDraft(DraftProblem::EndBeforeStart);
+
+    assert!(editor.set_time(&mut session, TimeFieldRole::End, "0:00:00.50"));
+    assert!(!session.move_selection(Selection::single(ids[2])));
+    assert!(!editor.next_line(&mut session, true));
+    assert_eq!(session.selection(), &Selection::single(ids[0]));
+    assert_eq!(session.draft_line(), Some(ids[0]));
+    assert_eq!(editor.problem(), too_early);
+
+    let other_tab = session_with_lines("", &["0,0:00:01.00,0:00:02.00,Default,,0,0,0,,other"]).0;
+    editor.reload_from_session(&other_tab);
+    assert_eq!(editor.problem(), EditorProblem::None);
+    editor.reload_from_session(&session);
+    assert_eq!(editor.problem(), too_early);
+
+    assert!(editor.set_time(&mut session, TimeFieldRole::End, "0:00:01.50"));
+    assert!(session.move_selection(Selection::single(ids[2])));
+    assert_eq!(session.selection(), &Selection::single(ids[2]));
+    assert_eq!(session.draft_line(), None);
+    assert_eq!(session.history_steps().len(), steps + 1);
+
+    session.set_selection(Selection {
+        active: Some(ids[1]),
+        selected: BTreeSet::from([ids[0], ids[1]]),
+        ..Selection::default()
+    });
+    editor.reload_from_session(&session);
+    assert!(editor.text_edited(&mut session, "both", 4));
+    assert!(editor.next_line(&mut session, true));
+    let texts: Vec<_> = session
+        .document()
+        .lines()
+        .map(|line| line.text.clone())
+        .collect();
+    assert_eq!(
+        texts,
+        [b"both".to_vec(), b"both".to_vec(), b"three".to_vec()]
+    );
+    assert_eq!(session.selection(), &Selection::single(ids[2]));
+}
+
+#[test]
+fn next_and_previous_line_stay_on_shown_lines() {
+    let (mut session, ids) = session_with_lines(
+        "",
+        &[
+            "0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one",
+            "0,0:00:02.00,0:00:03.00,Default,,0,0,0,,hidden",
+            "3,0:00:03.00,0:00:04.00,Top,Akari,1,2,3,karaoke,three",
+            "0,0:00:08.00,0:00:09.00,Default,,0,0,0,,hidden",
+        ],
+    );
+    let hidden = BTreeSet::from([ids[1], ids[3]]);
+    let revision = session.revision();
+    let hide = Command::new("Hide", revision, hidden.clone(), false, |document| {
+        hidden.iter().all(|&id| {
+            let mut line = (**document.line(id).expect("line")).clone();
+            line.visibility = LineVisibility::Hidden;
+            document.replace_line(line.into())
+        })
+    });
+    session.run(hide).expect("hide lines");
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+
+    assert!(editor.next_line(&mut session, true));
+    assert_eq!(session.selection().active, Some(ids[2]));
+    assert!(editor.next_line(&mut session, false));
+    assert_eq!(session.selection().active, Some(ids[0]));
+    assert!(!editor.next_line(&mut session, false));
+
+    assert!(editor.next_line(&mut session, true));
+    assert!(editor.next_line(&mut session, true));
+    let added = session.document().lines().last().expect("added line");
+    assert_eq!(session.selection(), &Selection::single(added.id));
+    assert!(added.text.is_empty());
+    assert_eq!(added.visibility, LineVisibility::Visible);
+    assert_ne!(added.change_version, 0);
+    assert_eq!(
+        (&added.style[..], &added.actor[..], &added.effect[..]),
+        (&b"Top"[..], &b"Akari"[..], &b"karaoke"[..])
+    );
+    assert_eq!(
+        [
+            added.layer.value,
+            added.margin_left.value,
+            added.margin_right.value,
+            added.margin_vertical.value,
+            added.start.value.microseconds() / 1000,
+            added.end.value.microseconds() / 1000,
+        ],
+        [3, 1, 2, 3, 4000, 9000]
+    );
 }

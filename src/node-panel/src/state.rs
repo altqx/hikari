@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5,15 +6,15 @@ use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
     Subscription, Task,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_i18n::I18n;
-use hikari_seams::VideoPreviewOverride;
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, MediaSessionChanged,
-    MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle,
+    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
+    MediaSessionChanged, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction,
+    ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, lua_trust,
+    lua_trust_given, show_on_video,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -50,7 +51,6 @@ pub struct NodeEffects {
     commit_task: Option<Task<()>>,
     timed_edits: u64,
     poll_task: Option<Task<()>>,
-    preview_revision: u64,
     preview_pushed: bool,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
@@ -93,6 +93,7 @@ impl NodeEffects {
         let mut controller = NodeEffectsController::new();
         controller.set_editable(true);
         controller.set_i18n(current_i18n(cx));
+        controller.set_trust(lua_trust(cx));
         let started = Instant::now();
         controller.set_compare_clock(Box::new(move || started.elapsed().as_millis() as i64));
         let subscriptions = vec![
@@ -100,6 +101,9 @@ impl NodeEffects {
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
+            cx.observe_global::<LuaTrustGlobal>(|this, cx| {
+                this.with_document(cx, NodeEffectsController::trust_changed);
+            }),
         ];
         let mut this = Self {
             controller,
@@ -109,7 +113,6 @@ impl NodeEffects {
             commit_task: None,
             timed_edits: 0,
             poll_task: None,
-            preview_revision: 0,
             preview_pushed: false,
             attached: Attached::default(),
             _subscriptions: subscriptions,
@@ -339,6 +342,12 @@ impl NodeEffects {
         Some(out)
     }
 
+    /// Lets the document's Lua run, here and in the Template editor.
+    pub fn trust_document(&mut self, cx: &mut Context<Self>) {
+        self.edit(cx, NodeEffectsController::trust_document);
+        lua_trust_given(cx);
+    }
+
     /// Writes a pending graph edit to the document now.
     pub fn commit(&mut self, cx: &mut Context<Self>) {
         self.commit_task = None;
@@ -463,40 +472,26 @@ impl NodeEffects {
     }
 
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        let session = self
+            .session
+            .clone()
+            .filter(|_| self.controller.video_preview());
+        let source = PreviewSource::NodeEffects(WindowId(0));
+        let Some(session) = session else {
+            if std::mem::take(&mut self.preview_pushed) {
+                hide_from_video(source, cx);
+            }
             return;
         };
-        let doc = self
-            .session
-            .as_ref()
-            .and_then(|s| self.controller.video_document(s.read(cx).document()));
-        match doc {
-            Some(doc) => {
-                let bytes = encode_ass(
-                    doc.parts(),
-                    SaveOptions {
-                        renderer: true,
-                        hide_original_on_video: false,
-                    },
-                );
-                self.preview_revision = self.preview_revision.wrapping_add(1);
-                self.preview_pushed = true;
-                let rev = self.preview_revision;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(
-                        VideoPreviewOverride::active(Arc::from(bytes), rev),
-                        mcx,
-                    );
-                });
-            }
-            None if self.preview_pushed => {
-                self.preview_pushed = false;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
-            }
-            None => {}
-        }
+        self.preview_pushed = true;
+        let effects = cx.weak_entity();
+        let change: VideoChange = Rc::new(move |document, cx| {
+            effects
+                .upgrade()
+                .and_then(|effects| effects.read(cx).controller.video_document(document))
+                .unwrap_or_else(|| document.clone())
+        });
+        show_on_video(source, &session, change, cx);
     }
 }
 
@@ -545,12 +540,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use gpui::TestAppContext;
-    use hikari_ass::load_ass;
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
     };
-    use hikari_shell::WorkspaceEntity;
+    use hikari_shell::{WorkspaceEntity, commit_pending_edits};
     use serde_json::json;
 
     use super::*;
@@ -669,7 +664,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_save_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
+    fn a_save_close_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let effects = cx.update(|cx| {
             cx.set_global(WorkspaceHandle(workspace.clone()));
@@ -692,6 +687,17 @@ mod tests {
         assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
         assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
 
+        session.update(cx, |s, cx| {
+            let content = s.session().content_id();
+            s.mark_saved(content, cx);
+        });
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(42, doc))
+        });
+        assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+        cx.update(commit_pending_edits);
+        assert!(session.read_with(cx, |s, _| s.is_dirty()));
+
         for seed in [815, 816] {
             effects.update(cx, |e, cx| {
                 e.with_document(cx, |c, doc| c.set_seed(seed, doc));
@@ -702,6 +708,6 @@ mod tests {
         }
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
-        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 4711);
+        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 42);
     }
 }

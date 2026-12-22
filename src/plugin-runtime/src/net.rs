@@ -5,9 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hikari_net_sys::{SystemProxy, client_config, send_through, system_proxy_for};
 use serde_json::{Map, Value, json};
 use ureq::unversioned::resolver::{ArrayVec, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::NextTimeout;
+use url::Url;
 
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const TIMEOUT_MS: u64 = 30_000;
@@ -314,9 +316,12 @@ impl Resolver for SafePublicResolver {
     }
 }
 
-/// Production `ureq`-based HTTPS transport using `SafePublicResolver` and manual redirect hopping.
+/// Production `ureq`-based HTTPS transport with manual redirect hopping. It goes through the
+/// system's proxy, or directly with [`SafePublicResolver`].
 pub struct UreqTransport {
-    agent: ureq::Agent,
+    direct: ureq::Agent,
+    proxied: ureq::Agent,
+    proxy_for: fn(&Url) -> Option<SystemProxy>,
 }
 
 impl Default for UreqTransport {
@@ -327,29 +332,39 @@ impl Default for UreqTransport {
 
 impl UreqTransport {
     pub fn new() -> Self {
-        let native = rustls_native_certs::load_native_certs();
-        let certs: Vec<ureq::tls::Certificate<'static>> = native
-            .certs
-            .into_iter()
-            .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
-            .collect();
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(ureq::tls::RootCerts::new_with_certs(&certs))
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_millis(TIMEOUT_MS)))
-            .build();
-        let agent = ureq::Agent::with_parts(
-            config,
-            ureq::unversioned::transport::DefaultConnector::default(),
-            SafePublicResolver,
-        );
-        Self { agent }
+        Self::with_proxies(system_proxy_for)
     }
+
+    fn with_proxies(proxy_for: fn(&Url) -> Option<SystemProxy>) -> Self {
+        let config =
+            client_config(|config| config.timeout_global(Some(Duration::from_millis(TIMEOUT_MS))));
+        Self {
+            direct: ureq::Agent::with_parts(
+                config.clone(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                SafePublicResolver,
+            ),
+            proxied: ureq::Agent::new_with_config(config),
+            proxy_for,
+        }
+    }
+}
+
+/// The proxy looks the site up again, so this refuses what this computer knows to be private. A
+/// name that only the proxy knows is the proxy's to allow.
+fn refuse_private_site(address: &Url) -> Result<(), NetError> {
+    let host = address.host_str().unwrap_or("").trim_matches(['[', ']']);
+    let is_private = is_blocked_host(host)
+        || (host, 0)
+            .to_socket_addrs()
+            .is_ok_and(|mut found| found.any(|found| is_blocked_ip(found.ip())));
+    if is_private {
+        return Err(NetError::refused(
+            "failed",
+            "blocked private or loopback host",
+        ));
+    }
+    Ok(())
 }
 
 impl HttpTransport for UreqTransport {
@@ -364,7 +379,16 @@ impl HttpTransport for UreqTransport {
             .body(request.body.as_slice())
             .map_err(|e| NetError::InvalidParams(e.to_string()))?;
 
-        let response = self.agent.run(http_req).map_err(|err| match err {
+        let address =
+            Url::parse(&request.url).map_err(|e| NetError::InvalidParams(e.to_string()))?;
+        let proxy = (self.proxy_for)(&address);
+        let agent = if proxy.is_some() {
+            refuse_private_site(&address)?;
+            &self.proxied
+        } else {
+            &self.direct
+        };
+        let response = send_through(agent, proxy.as_ref(), http_req).map_err(|err| match err {
             ureq::Error::Timeout(_) => NetError::refused("timeout", "the request timed out"),
             ureq::Error::HostNotFound => NetError::refused("failed", "the host was not found"),
             other => NetError::refused("failed", other.to_string()),
@@ -377,7 +401,7 @@ impl HttpTransport for UreqTransport {
                 headers.insert(name.as_str().to_ascii_lowercase(), s.to_owned());
             }
         }
-        let limit = request.max_response_bytes.min(MAX_BODY_BYTES);
+        let limit = request.max_response_bytes;
         let mut body = Vec::new();
         let mut reader = response
             .into_body()
@@ -535,7 +559,7 @@ impl PluginHttpRelay {
     }
 }
 
-fn resolve_redirect_url(base: &str, location: &str) -> Result<String, NetError> {
+pub(crate) fn resolve_redirect_url(base: &str, location: &str) -> Result<String, NetError> {
     if location.contains("://") {
         return Ok(location.to_owned());
     }
@@ -565,6 +589,49 @@ mod tests {
             self.seen.lock().unwrap().push(request.clone());
             Ok(self.responses.lock().unwrap().remove(0))
         }
+    }
+
+    #[test]
+    fn a_proxied_request_goes_by_name_and_never_to_a_private_site() {
+        static PROXY: std::sync::OnceLock<SystemProxy> = std::sync::OnceLock::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        PROXY.set(SystemProxy::parse(&address).unwrap()).unwrap();
+        let transport = UreqTransport::with_proxies(|_| PROXY.get().cloned());
+        let request = |url: &str| HttpRequest {
+            url: url.to_owned(),
+            method: "GET".to_owned(),
+            headers: BTreeMap::new(),
+            body: Vec::new(),
+            encoding: BodyEncoding::Text,
+            max_response_bytes: 1024,
+            timeout_ms: TIMEOUT_MS,
+        };
+
+        listener.set_nonblocking(true).unwrap();
+        for private in ["https://10.0.0.1/", "https://[::1]/", "https://box.local/"] {
+            let refused = transport.send(&request(private)).unwrap_err();
+            assert!(matches!(refused, NetError::Refused { .. }), "{private}");
+            assert!(listener.accept().is_err(), "{private}");
+        }
+
+        listener.set_nonblocking(false).unwrap();
+        let asked = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut first = String::new();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut first).unwrap();
+            first
+        });
+        assert!(
+            transport
+                .send(&request("https://plugin.example.invalid/"))
+                .is_err()
+        );
+        let asked = asked.join().unwrap();
+        assert!(
+            asked.starts_with("CONNECT plugin.example.invalid:443 "),
+            "{asked}"
+        );
     }
 
     #[test]

@@ -4,17 +4,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    TestAppContext, VisualTestContext, Window, div,
+    AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div,
 };
 use hikari_hotkeys::{HotkeyAnswer, RegisteredPluginCommand, VIDEO_PLAY_PAUSE_ID, hotkey_id_of};
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, Defaults};
 use hikari_shell::{
-    DialogHost, HotkeyCaptureHandle, HotkeyWindow, I18nEntity, I18nHandle, Keymap, KeymapChanged,
-    KeymapEntity, KeymapHandle, LogPost, LogSeverity, SettingsEntity, check_stored_shortcuts,
-    ensure_theme_initialized, install_shell_globals, open_shortcut_gesture, parse_accel,
-    set_app_log_sink, text_field_owns_key,
+    CommandRegistry, DialogHost, HotkeyCaptureHandle, HotkeyWindow, I18nEntity, I18nHandle, Keymap,
+    KeymapChanged, KeymapEntity, KeymapHandle, LogPost, LogSeverity, SettingsEntity,
+    check_stored_shortcuts, ensure_theme_initialized, install_shell_globals, open_shortcut_gesture,
+    parse_accel, route_shell_keys, set_app_log_sink, text_field_owns_key,
 };
 
 #[gpui::test]
@@ -165,6 +166,53 @@ fn keymap_entity_syncs_overrides_plugins_gestures_and_text_field_guard(cx: &mut 
     });
     cx.run_until_parked();
     assert!(changed_events.load(Ordering::Relaxed) >= 4);
+}
+
+struct ShortcutRoot(FocusHandle);
+
+impl Render for ShortcutRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full().track_focus(&self.0))
+    }
+}
+
+#[gpui::test]
+fn a_plugin_shortcut_runs_its_command_and_shows_in_its_menu_row(cx: &mut TestAppContext) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counted = runs.clone();
+    let keymap = cx.update(|cx| {
+        install_shell_globals(cx);
+        cx.update_global::<CommandRegistry, _>(|registry, _| {
+            registry.register_handler("plugin.hello.run", move |_, _, _| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Ok(serde_json::Value::Null)
+            });
+        });
+        cx.global::<KeymapHandle>().0.clone()
+    });
+    keymap.update(cx, |km, cx| {
+        km.register_plugin_command(
+            RegisteredPluginCommand {
+                id: "plugin.hello.run".to_owned(),
+                title: "Hello".to_owned(),
+                plugin_name: "Hello".to_owned(),
+                default_key: Some("Ctrl+Alt+H".to_owned()),
+            },
+            cx,
+        );
+        assert_eq!(
+            km.display_shortcut_for("plugin.hello.run", None).as_deref(),
+            Some("Alt+Ctrl+H")
+        );
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        ShortcutRoot(focus)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-alt-h");
+    assert_eq!(runs.load(Ordering::Relaxed), 1);
 }
 
 #[gpui::test]

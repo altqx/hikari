@@ -49,11 +49,11 @@ pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure
 pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
 pub use minimap::{MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark};
 pub use model::{
-    ChangeStateFn, ComparisonKind, CurrentMisspell, DEFAULT_COMPARISON_COLOURS, DraftChange,
-    FilterPredicate, FoldState, GeneratedRun, GridColumn, LabelSlot, LineComparison,
-    LineFilterModel, LineTableModel, MarkColour, ReadingLimits, ReviewMark, ReviewState, Rgb,
-    RowKind, RowMark, ScriptReadingLimits, SelectionChange, SpellMarksFn, cps_severity,
-    is_foldable_generated_line, label_slot, line_state, script_reading_limits, theme_label_colours,
+    ChangeStateFn, ComparisonKind, CurrentMisspell, DraftChange, FilterPredicate, FoldState,
+    GeneratedRun, GridColumn, LabelSlot, LineComparison, LineFilterModel, LineTableModel,
+    MarkColour, ReadingLimits, ReviewMark, ReviewState, Rgb, RowKind, RowMark, ScriptReadingLimits,
+    SelectionChange, SpellMarksFn, UnplacedRunsFn, UnplacedRunsRule, cps_severity,
+    is_foldable_generated_line, label_slot, line_state, script_reading_limits,
 };
 pub use selection::GridSelection;
 pub use split::{

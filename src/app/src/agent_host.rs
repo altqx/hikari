@@ -1,0 +1,143 @@
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use gpui::{App, AsyncApp, Entity, Global, Subscription};
+use hikari_ai::AiApiHost;
+use hikari_ai::agent_controller::AgentWorkspaceHost;
+use hikari_shell::{
+    ActiveDocumentChanged, I18nHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+};
+
+#[derive(Default)]
+struct WorkspaceSnapshot {
+    editing_target: Option<u64>,
+    tabs: Vec<(u64, String, Option<PathBuf>)>,
+}
+
+pub(crate) struct AppAgentWorkspaceHost {
+    snapshot: RwLock<WorkspaceSnapshot>,
+    urls: UnboundedSender<String>,
+    api: Arc<dyn AiApiHost>,
+}
+
+impl AppAgentWorkspaceHost {
+    pub(crate) fn new(api: Arc<dyn AiApiHost>) -> (Arc<Self>, UnboundedReceiver<String>) {
+        let (urls, rx) = unbounded();
+        let host = Arc::new(Self {
+            snapshot: RwLock::new(WorkspaceSnapshot::default()),
+            urls,
+            api,
+        });
+        (host, rx)
+    }
+
+    fn refresh(&self, workspace: &Entity<WorkspaceEntity>, cx: &App) {
+        let untitled = cx
+            .try_global::<I18nHandle>()
+            .map(|i18n| i18n.0.read(cx).get("documents-untitled").into_owned())
+            .unwrap_or_else(|| "Untitled".to_owned());
+        let ws = workspace.read(cx);
+        let tabs = ws
+            .open_documents()
+            .iter()
+            .map(|id| {
+                let path = ws.destination(*id).map(PathBuf::from);
+                let title = path
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| untitled.clone());
+                (id.0, title, path)
+            })
+            .collect();
+        if let Ok(mut snapshot) = self.snapshot.write() {
+            *snapshot = WorkspaceSnapshot {
+                editing_target: ws.active_document().map(|id| id.0),
+                tabs,
+            };
+        }
+    }
+
+    fn with_tab<R>(
+        &self,
+        doc_id: u64,
+        f: impl FnOnce(&(u64, String, Option<PathBuf>)) -> R,
+    ) -> Option<R> {
+        let snapshot = self.snapshot.read().ok()?;
+        snapshot.tabs.iter().find(|tab| tab.0 == doc_id).map(f)
+    }
+}
+
+impl AgentWorkspaceHost for AppAgentWorkspaceHost {
+    fn api(&self) -> Option<Arc<dyn AiApiHost>> {
+        Some(Arc::clone(&self.api))
+    }
+
+    fn editing_target(&self) -> Option<u64> {
+        self.snapshot.read().ok()?.editing_target
+    }
+
+    fn all_tabs(&self) -> Vec<u64> {
+        self.snapshot
+            .read()
+            .map(|s| s.tabs.iter().map(|tab| tab.0).collect())
+            .unwrap_or_default()
+    }
+
+    fn document_title(&self, doc_id: u64) -> Option<String> {
+        self.with_tab(doc_id, |tab| tab.1.clone())
+    }
+
+    fn document_path(&self, doc_id: u64) -> Option<PathBuf> {
+        self.with_tab(doc_id, |tab| tab.2.clone()).flatten()
+    }
+
+    fn open_url(&self, url: &str) -> bool {
+        let allowed = url.starts_with("https://") || url.starts_with("http://");
+        allowed && self.urls.unbounded_send(url.to_owned()).is_ok()
+    }
+
+    fn now_ms(&self) -> Option<i64> {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+    }
+}
+
+struct AgentHostSync {
+    _subs: [Subscription; 2],
+}
+
+impl Global for AgentHostSync {}
+
+pub(crate) fn bind_agent_host(
+    host: Arc<AppAgentWorkspaceHost>,
+    mut urls: UnboundedReceiver<String>,
+    cx: &mut App,
+) {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
+        return;
+    };
+    host.refresh(&workspace, cx);
+    let on_change = Arc::clone(&host);
+    let on_active = Arc::clone(&host);
+    let subs = [
+        cx.subscribe(&workspace, move |ws, _: &WorkspaceChanged, cx| {
+            on_change.refresh(&ws, cx);
+        }),
+        cx.subscribe(&workspace, move |ws, _: &ActiveDocumentChanged, cx| {
+            on_active.refresh(&ws, cx);
+        }),
+    ];
+    cx.set_global(AgentHostSync { _subs: subs });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(url) = urls.next().await {
+            cx.update(|cx| cx.open_url(&url));
+        }
+    })
+    .detach();
+}

@@ -16,7 +16,7 @@ use hikari_seams::{
     ServiceRegistry, ShapeClipper, SpellCheckStatus, SpellChecker, SpellMark, SpellWordTier,
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
     SubtitleRendererFactory, SubtitleSurface, TextExtents, TextMeasurePort, TextMeasureStyle,
-    TextOffsetSpace, TextOutline, Timecodes, VideoMetadata, VideoPreviewOverride, VideoViewport,
+    TextOffsetSpace, TextOutline, Timecodes, VideoMetadata, VideoViewport,
 };
 use hikari_shape::Point;
 use hikari_subtitle::{DocumentTime, LineId, SubtitleFormat};
@@ -131,10 +131,6 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.audio_tracks().len(), 1);
     assert_eq!(timeline.chapters().len(), 1);
     assert!(timeline.audio().is_some());
-
-    let preview = VideoPreviewOverride::active(Arc::from(b"[Events]\n".as_slice()), 7);
-    assert!(preview.active);
-    assert_eq!(preview.revision, 7);
 }
 
 #[test]
@@ -588,4 +584,15 @@ fn service_registry_reports_missing_noop_slots_until_all_injected() {
         }]),
     };
     assert_eq!(env.memory_fonts.len(), 1);
+}
+
+#[test]
+fn keyframes_get_times_and_snap_points_without_a_video() {
+    let mut timeline = MediaTimeline::new();
+    timeline.set_keyframes(vec![0, 24, 240, 32_777]);
+    assert_eq!(
+        timeline.keyframes_ms().to_vec(),
+        [0, 1000, 10_009, 1_367_073]
+    );
+    assert_eq!(timeline.keyframe_snap_ms(), [-20, 970, 9980, 1_367_050]);
 }

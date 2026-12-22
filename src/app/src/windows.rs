@@ -3,12 +3,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
-    PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId,
-    WindowOptions, point, px, size,
+    PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
-use hikari_i18n::FluentArgs;
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::window_frame::{FrameMode, frame_mode, granted_frame};
 use hikari_shell::{
@@ -200,7 +199,7 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some(window_title(cx).into()),
+            title: Some(APP_NAME.into()),
             appears_transparent: frame_mode(cx) == FrameMode::Custom,
             ..Default::default()
         }),
@@ -297,31 +296,6 @@ fn maximize_after_resize(window: &Window, cx: &mut App) {
         .detach();
 }
 
-fn window_title(cx: &App) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
-        return "HikariSub".to_owned();
-    };
-    let editing = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
-        let ws = ws.0.read(cx);
-        let doc = ws.active_document()?;
-        Some(
-            ws.destination(doc)
-                .and_then(Path::file_name)
-                .map(|name| name.to_string_lossy().into_owned()),
-        )
-    });
-    let i18n = i18n.read(cx);
-    match editing {
-        None => "HikariSub".to_owned(),
-        Some(name) => {
-            let name = name.unwrap_or_else(|| i18n.get("documents-untitled").into_owned());
-            let mut args = FluentArgs::new();
-            args.set("arg1", name);
-            i18n.format("main-window-hikarisub-d02b6ff8", &args)
-        }
-    }
-}
-
 struct OpenShellWindow {
     id: WindowId,
     handle: AnyWindowHandle,
@@ -409,8 +383,14 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
         Some(false)
     });
     if last.flatten() == Some(true) {
-        cx.quit();
+        crate::lifecycle::quit(cx);
     }
+}
+
+// MUST KILL: the app stays open without windows after this, until the caller calls `cx.quit()`.
+pub(crate) fn begin_quit(cx: &mut App) {
+    with_windows(cx, |windows| windows.quitting = true);
+    cx.set_quit_mode(QuitMode::Explicit);
 }
 
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
@@ -435,14 +415,16 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
 
 /// Closes the shell window `shell` without asking.
 pub(crate) fn remove(shell: hikari_settings::WindowId, cx: &mut App) {
-    let handle = cx.try_global::<ShellWindows>().and_then(|windows| {
-        let mut open = windows.open.iter();
-        open.find(|w| shell_window_of(w.id, cx) == Some(shell))
-            .map(|w| w.handle)
-    });
-    if let Some(handle) = handle {
+    if let Some(handle) = handle_of(shell, cx) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+pub(crate) fn handle_of(shell: hikari_settings::WindowId, cx: &App) -> Option<AnyWindowHandle> {
+    let windows = cx.try_global::<ShellWindows>()?;
+    let mut open = windows.open.iter();
+    open.find(|w| shell_window_of(w.id, cx) == Some(shell))
+        .map(|w| w.handle)
 }
 
 /// The shell window used last, or the newest one.
@@ -469,6 +451,12 @@ fn open_at(
         hold_place(window, place, cx);
         shell
     })
+}
+
+fn show_title(window: &mut Window, cx: &App) {
+    let shell = shell_window_of(window.window_handle().window_id(), cx);
+    let title = shell.map(|shell| crate::projects::window_title(shell, cx));
+    window.set_window_title(title.as_deref().unwrap_or(APP_NAME));
 }
 
 fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, cx: &mut App) {
@@ -517,23 +505,23 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                 &ws,
                 window,
                 |_, _, _: &ActiveDocumentChanged, window, cx| {
-                    window.set_window_title(&window_title(cx));
+                    show_title(window, cx);
                 },
             )
             .detach();
             cx.subscribe_in(&ws, window, |_, _, _: &WorkspaceChanged, window, cx| {
-                window.set_window_title(&window_title(cx));
+                show_title(window, cx);
             })
             .detach();
         }
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             cx.subscribe_in(&i18n, window, |_, _, _: &LocaleChanged, window, cx| {
-                window.set_window_title(&window_title(cx));
+                show_title(window, cx);
             })
             .detach();
         }
     });
-    window.set_window_title(&window_title(cx));
+    show_title(window, cx);
 }
 
 /// The active window's shell owns the app-wide hosts that act on one window at a time.
@@ -588,6 +576,19 @@ pub(crate) fn open_placed(
     })
 }
 
+/// Opens another shell window that takes `request`; `false` while only one can open.
+pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) -> bool {
+    if !cx.has_global::<MultipleWindows>() {
+        return false;
+    }
+    open_at(WindowPlace::default(), cx, |window, cx| {
+        cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
+        cx.new(|cx| ShellWindow::new(window, cx))
+    })
+    .detach();
+    true
+}
+
 /// Every shell window's place in Qt's `sessionWindows` order: window 0 first, then by opening.
 pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
     cx.try_global::<ShellWindows>()
@@ -608,33 +609,36 @@ pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
     }
 }
 
-fn names_a_file(request: &ForwardedRequest) -> bool {
-    request
+/// Whether `-n` opens a window up front. With a folder, opening that folder decides instead.
+fn names_only_files(request: &ForwardedRequest) -> bool {
+    let mut paths = request
         .files
         .iter()
-        .any(|file| !file.is_empty() && !is_app_link(file))
+        .filter(|file| !file.is_empty() && !is_app_link(file))
+        .peekable();
+    paths.peek().is_some() && paths.all(|path| !Path::new(path).is_dir())
 }
 
 /// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
 /// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
+    let quitting = with_windows(cx, |windows| windows.quitting) == Some(true);
     let mut into_new = false;
     let mut into_active = false;
     for request in requests {
-        if cx.has_global::<MultipleWindows>()
+        if request.files.is_empty() && (quitting || crate::lifecycle::is_quit_review_open(cx)) {
+            crate::launch_handover::asked_while_quitting(cx);
+        }
+        if !quitting
+            && cx.has_global::<MultipleWindows>()
             && request.window == WindowRequest::New
-            && names_a_file(&request)
+            && names_only_files(&request)
         {
             if into_active {
                 open_into_active(cx);
                 into_active = false;
             }
-            cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
-            open_at(WindowPlace::default(), cx, |window, cx| {
-                cx.new(|cx| ShellWindow::new(window, cx))
-            })
-            .detach();
-            into_new = true;
+            into_new = open_for(request, cx);
         } else {
             cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
             into_active = true;
@@ -647,17 +651,18 @@ pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
 }
 
 fn open_into_active(cx: &mut App) {
-    let Some(handle) = cx
-        .try_global::<ShellWindows>()
-        .and_then(ShellWindows::active_handle)
-        .and_then(|h| h.downcast::<ShellWindow>())
-    else {
-        return;
-    };
-    let _ = handle.update(cx, |shell, window, cx| {
-        crate::video_wiring::drain_launch_files(&shell.dock, window, cx);
-        window.activate_window();
-    });
+    if let Some(handle) = last_used(cx) {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+    }
+    crate::launch_handover::when_free(open_queued_in_last_used, cx);
+}
+
+fn open_queued_in_last_used(cx: &mut App) {
+    if let Some(handle) = last_used(cx) {
+        let _ = handle.update(cx, |_, window, cx| {
+            crate::file_io::open_queued(crate::file_io::Queued::OpenWindow, window, cx);
+        });
+    }
 }
 
 #[cfg(test)]

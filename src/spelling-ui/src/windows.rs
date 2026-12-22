@@ -5,13 +5,14 @@ use gpui::{App, AppContext as _, Entity, Global};
 use hikari_seams::SpellWordTier;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveDocumentChanged, ProjectChanged, ProjectsHandle, WindowSpelling, WorkspaceHandle,
-    is_shell_window_open, spelling_changed, window_project,
+    ActiveDocumentChanged, ProjectChanged, ProjectsHandle, WindowGrammar, WindowSpelling,
+    WorkspaceHandle, grammar_changed, is_shell_window_open, spelling_changed, window_project,
 };
 use hikari_spelling::WordTier;
 
 use crate::controller::{SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent};
-use crate::grammar::GrammarServiceEntity;
+use crate::grammar::{GrammarServiceEntity, GrammarUiEvent};
+use crate::panel::post_rule_group_off;
 
 const FIRST_WINDOW: WindowId = WindowId(0);
 
@@ -121,6 +122,7 @@ pub(crate) fn install_window_spelling(
             window_spelling_service(window, cx).update(cx, |s, cx| s.add_word(word, tier, cx))
         }),
     ));
+    install_line_grammar(grammar, cx);
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
         let grammar = grammar.clone();
         cx.subscribe(&projects, move |_, event: &ProjectChanged, cx| {
@@ -151,6 +153,25 @@ pub(crate) fn install_window_spelling(
         });
     })
     .detach();
+}
+
+fn install_line_grammar(grammar: &Entity<GrammarServiceEntity>, cx: &mut App) {
+    cx.subscribe(grammar, |_, event: &GrammarUiEvent, cx| {
+        if *event == GrammarUiEvent::MarksChanged {
+            grammar_changed(cx);
+        }
+    })
+    .detach();
+    let (line, ignore) = (grammar.clone(), grammar.clone());
+    cx.set_global(WindowGrammar::new(
+        Rc::new(move |window, raw, format, cx| {
+            line.update(cx, |g, cx| g.line_marks(window, raw, format, cx))
+        }),
+        Rc::new(move |group, cx| {
+            ignore.update(cx, |g, cx| g.set_group(group, false, cx));
+            post_rule_group_off(group, &ignore, cx);
+        }),
+    ));
 }
 
 #[cfg(test)]
@@ -222,8 +243,8 @@ mod tests {
         });
         cx.set_global(SpellingServiceHandle(first.clone()));
         let backend = Arc::new(HarperGrammarBackend::new(PathBuf::new(), folder.into()));
-        let grammar = cx
-            .new(|cx| GrammarServiceEntity::new(settings, None, None, folder.into(), backend, cx));
+        let grammar =
+            cx.new(|cx| GrammarServiceEntity::new(settings, None, folder.into(), backend, cx));
         install_window_spelling(&first, &grammar, cx);
     }
 

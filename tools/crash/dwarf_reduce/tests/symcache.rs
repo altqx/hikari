@@ -33,7 +33,9 @@ fn section_size(path: &Path, name: &str) -> u64 {
 fn reduced_symcache_matches(dir: &Path, program: &Path, at_most_percent: u64) {
     let full = dir.join("full.debug");
     let reduced = dir.join("reduced.debug");
-    let (info, abbrev) = (dir.join("info.bin"), dir.join("abbrev.bin"));
+    let sections = dir.join("sections");
+    let _ = std::fs::remove_dir_all(&sections);
+    std::fs::create_dir_all(&sections).unwrap();
     run(Command::new("objcopy")
         .arg("--only-keep-debug")
         .arg("--decompress-debug-sections")
@@ -41,21 +43,25 @@ fn reduced_symcache_matches(dir: &Path, program: &Path, at_most_percent: u64) {
         .arg(&full));
     run(Command::new(env!("CARGO_BIN_EXE_dwarf-reduce"))
         .arg(&full)
-        .arg(&info)
-        .arg(&abbrev));
+        .arg(&sections));
     run(Command::new("objcopy")
-        .arg(format!("--update-section=.debug_info={}", info.display()))
-        .arg(format!(
-            "--update-section=.debug_abbrev={}",
-            abbrev.display()
-        ))
+        .args(std::fs::read_dir(&sections).unwrap().map(|section| {
+            let path = section.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            format!("--update-section={name}={}", path.display())
+        }))
         .args([
             "--remove-section=.debug_aranges",
             "--remove-section=.debug_loclists",
+            "--remove-section=.debug_macro",
         ])
         .arg(&full)
         .arg(&reduced));
 
+    for name in [".debug_info", ".debug_str", ".debug_ranges"] {
+        let (before, after) = (section_size(&full, name), section_size(&reduced, name));
+        assert!(after <= before, "{name} grew from {before} to {after}");
+    }
     assert!(
         section_size(&reduced, ".debug_info") * 100
             <= section_size(&full, ".debug_info") * at_most_percent
@@ -79,11 +85,18 @@ fn reduced_debug_info_gives_the_same_symcache() {
     let dir = fixture_dir("symcache");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture.cpp");
     let program = dir.join("program");
-    run(Command::new("g++")
-        .args(["-std=c++17", "-O2", "-g", "-Wl,--build-id", "-o"])
-        .arg(&program)
-        .arg(&source));
-    reduced_symcache_matches(&dir, &program, 50);
+    for dwarf in ["-gdwarf-4", "-gdwarf-5"] {
+        run(Command::new("g++")
+            .args(["-std=c++17", "-O2", dwarf, "-ffunction-sections"])
+            .args(["-Wl,--build-id", "-Wl,--gc-sections", "-o"])
+            .arg(&program)
+            .arg(&source));
+        reduced_symcache_matches(&dir, &program, 50);
+        let kept = std::fs::read(dir.join("reduced.debug")).unwrap();
+        let is_named = |name: &[u8]| kept.windows(name.len()).any(|part| part == name);
+        assert!(is_named(b"afterAFunctionWithParameters"));
+        assert!(!is_named(b"droppedByTheLinker"), "{dwarf}");
+    }
 }
 
 #[test]
@@ -103,5 +116,5 @@ fn reduced_rust_debug_info_gives_the_same_symcache() {
             .arg(&program)
             .arg(&source),
     );
-    reduced_symcache_matches(&dir, &program, 90);
+    reduced_symcache_matches(&dir, &program, 50);
 }

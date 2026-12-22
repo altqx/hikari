@@ -1,0 +1,188 @@
+#![forbid(unsafe_code)]
+
+mod fonts;
+mod problem;
+
+pub use problem::{CompileFailure, Problem, ProblemKind};
+
+use hikari_ass::load_ass;
+use hikari_document::SubtitleDocument;
+use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
+use hikari_hss::{
+    CompileOptions, GeneratorProvider, HssId, HssSeverity, StyleBlock, TextDirection,
+    compile_to_ass, parse_hss,
+};
+use hikari_hss_session::FsIncludeResolver;
+use std::path::{Component, Path};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Ass {
+        include_sources: bool,
+        embed_fonts: bool,
+    },
+    Export(ExportFormat),
+}
+
+/// One `.hss` file to compile, and what to leave out of the result.
+pub struct CompileJob<'a> {
+    pub file: &'a Path,
+    /// The folder that includes and fonts can't leave. The file's own folder when `None`.
+    pub project: Option<&'a Path>,
+    /// Where the result goes. Paths written in an ASS are relative to its folder.
+    pub output: &'a Path,
+    pub target: Target,
+    pub forced_only: bool,
+    pub no_sdh: bool,
+    pub app_version: &'a str,
+    pub export: ExportOptions,
+    pub generators: &'a dyn GeneratorProvider,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compiled {
+    pub bytes: Vec<u8>,
+    pub warnings: Vec<Problem>,
+    /// The template, graph, effect and motion blocks whose Lines aren't in the result.
+    pub not_run: Vec<HssId>,
+    pub notes: Vec<ExportLineNote>,
+}
+
+/// Compiles a file from disk without writing anything.
+pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
+    let source =
+        std::fs::read(job.file).map_err(|error| CompileFailure::Unreadable(error.kind()))?;
+    let parsed = parse_hss(&source);
+    let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
+        .diagnostics
+        .into_iter()
+        .partition(|d| d.severity == HssSeverity::Error);
+    if !errors.is_empty() || parsed.document.is_read_only() {
+        let reasons = parsed.document.read_only;
+        return Err(CompileFailure::Refused {
+            problems: errors
+                .into_iter()
+                .map(|d| Problem::in_file(job.file, &source, d))
+                .collect(),
+            reasons,
+        });
+    }
+    warnings.retain(|d| d.severity == HssSeverity::Warning);
+
+    let document = parsed.document;
+    let files = FsIncludeResolver::new(job.file, job.project);
+    let (include_sources, embed_fonts) = match job.target {
+        Target::Ass {
+            include_sources,
+            embed_fonts,
+        } => (include_sources, embed_fonts),
+        Target::Export(_) => (false, false),
+    };
+    let refused = |problems| CompileFailure::Refused {
+        problems,
+        reasons: Vec::new(),
+    };
+    let load = |wanted: &[_], key| {
+        if embed_fonts {
+            fonts::load(job.file, &source, key, wanted, &files).map_err(refused)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let embedded_fonts = load(&document.header.font_files, "font-file")?;
+    let embedded_graphics = load(&document.header.graphic_files, "graphic-file")?;
+    let root_path = job
+        .file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let options = CompileOptions {
+        include_sources_for_aegisub: include_sources,
+        embed_fonts,
+        forced_only: job.forced_only,
+        no_sdh: job.no_sdh,
+        app_version: job.app_version,
+        root_path: &root_path,
+        source_folder: &source_folder(job.file, job.output),
+        embedded_fonts: &embedded_fonts,
+        embedded_graphics: &embedded_graphics,
+        ..CompileOptions::default()
+    };
+    let compiled = compile_to_ass(&document, Some(&files), job.generators, &options)
+        .map_err(|error| Problem::of_compile_error(job.file, &source, error))
+        .map_err(|problem| refused(vec![problem]))?;
+
+    let mut warnings: Vec<Problem> = warnings
+        .into_iter()
+        .chain(compiled.diagnostics)
+        .map(|d| Problem::in_file(job.file, &source, d))
+        .collect();
+    warnings.dedup();
+    let (bytes, notes) = match job.target {
+        Target::Ass { .. } => (compiled.ass_bytes, Vec::new()),
+        Target::Export(format) => {
+            let mut export = job.export.clone();
+            export.vtt_notes = true;
+            export.text_layouts = text_layouts(&compiled.styles);
+            if export.language.is_empty() {
+                export.language = document.header.language.unwrap_or_default().into_bytes();
+            }
+            let ass = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
+            let result = export_document(&ass, format, &export);
+            if !result.refusal.is_empty() {
+                return Err(CompileFailure::ExportRefused(result.refusal));
+            }
+            (result.bytes, result.notes)
+        }
+    };
+    Ok(Compiled {
+        bytes,
+        warnings,
+        not_run: compiled.not_run,
+        notes,
+    })
+}
+
+fn text_layouts(styles: &[StyleBlock]) -> std::collections::BTreeMap<Vec<u8>, TextLayout> {
+    styles
+        .iter()
+        .map(|style| {
+            let layout = TextLayout {
+                right_to_left: match style.direction {
+                    TextDirection::Auto => None,
+                    TextDirection::Ltr => Some(false),
+                    TextDirection::Rtl => Some(true),
+                },
+                vertical: style.vertical,
+            };
+            (style.name.replace(',', ";").into_bytes(), layout)
+        })
+        .collect()
+}
+
+/// The path from the output's folder to the source's, absolute when they share no root.
+fn source_folder(file: &Path, output: &Path) -> String {
+    let folder = |path: &Path| {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        path.parent().map(Path::to_path_buf).unwrap_or_default()
+    };
+    let (source, target) = (folder(file), folder(output));
+    let shared = source
+        .components()
+        .zip(target.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let shares_root = source
+        .components()
+        .take(shared)
+        .any(|part| matches!(part, Component::RootDir));
+    if !shares_root {
+        return source.to_string_lossy().replace('\\', "/");
+    }
+    let up = target.components().skip(shared).map(|_| "..".to_owned());
+    let down = source
+        .components()
+        .skip(shared)
+        .map(|part| part.as_os_str().to_string_lossy().into_owned());
+    up.chain(down).collect::<Vec<_>>().join("/")
+}

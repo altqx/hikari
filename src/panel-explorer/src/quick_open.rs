@@ -14,9 +14,9 @@ use hikari_settings::{MemoryStorage, Settings, ids};
 use hikari_shell::controls::TextField;
 use hikari_shell::keymap_data::HOTKEY_ACTIONS;
 use hikari_shell::{
-    HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    MenuItem, active_theme, colour_to_rgba, default_menu_bar, hotkey_label, parse_mnemonic,
-    type_role_size, widgets::icon,
+    HotkeyWindow, I18nHandle, Keymap, KeymapHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, MenuItem, active_theme, colour_to_rgba, default_menu_bar,
+    hotkey_label, parse_mnemonic, type_role_size, widgets::icon,
 };
 use hikari_subtitle::{LineId, Record};
 use hikari_workspace::explorer_model::ExplorerModel;
@@ -319,6 +319,14 @@ impl QuickOpenController {
 
     pub fn i18n(&self) -> &I18n {
         &self.i18n
+    }
+
+    pub fn set_language(&mut self, tag: &str, keymap: &Keymap) {
+        self.i18n.set_language(tag);
+        self.commands = build_command_catalog(&self.i18n, keymap);
+        if self.visible {
+            self.refresh_mode();
+        }
     }
 
     pub fn visible(&self) -> bool {
@@ -950,7 +958,16 @@ impl QuickOpenPopupView {
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
-            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            .map(|i18n| {
+                cx.subscribe(&i18n, |this, _, event: &LocaleChanged, cx| {
+                    let keymap = cx
+                        .try_global::<KeymapHandle>()
+                        .map(|k| k.0.read(cx).keymap().clone())
+                        .unwrap_or_else(Keymap::with_defaults);
+                    this.controller.set_language(&event.language, &keymap);
+                    cx.notify();
+                })
+            });
         Self {
             controller,
             field,
@@ -1278,6 +1295,11 @@ impl Render for QuickOpenPopupView {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.press(QuickOpenKey::Escape, window, cx)
             }))
+            .on_key_down(|event, _, cx| {
+                if event.keystroke.key == "tab" {
+                    cx.stop_propagation();
+                }
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1305,7 +1327,7 @@ fn home_short(folder: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext};
-    use hikari_shell::{I18nEntity, ensure_theme_initialized};
+    use hikari_shell::{I18nEntity, ensure_theme_initialized, route_shell_keys};
 
     use super::*;
 
@@ -1316,7 +1338,7 @@ mod tests {
 
     impl Render for Root {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
+            route_shell_keys(div())
                 .size_full()
                 .child(div().track_focus(&self.editor).size_full())
                 .child(self.palette.clone())
@@ -1339,7 +1361,7 @@ mod tests {
                 I18n::bundled(),
                 &Keymap::with_defaults(),
             );
-            let editor = cx.focus_handle();
+            let editor = cx.focus_handle().tab_stop(true);
             window.focus(&editor, cx);
             Root {
                 editor,
@@ -1372,7 +1394,9 @@ mod tests {
         };
 
         show(cx);
-        cx.simulate_input("undo");
+        cx.simulate_input("un");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("do");
         let text = |cx: &mut VisualTestContext| {
             palette.read_with(cx, |palette, _| palette.controller().text().to_owned())
         };
@@ -1398,6 +1422,30 @@ mod tests {
             field.read_with(cx, |field, _| field.value().to_string()),
             ""
         );
+
+        let labels = |cx: &mut VisualTestContext| {
+            palette.read_with(cx, |palette, _| {
+                let items = palette.controller().model().items();
+                items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()
+            })
+        };
+        let set_language = |tag: &str, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let i18n = cx.global::<I18nHandle>().0.clone();
+                i18n.update(cx, |i18n, cx| i18n.set_language(tag, cx));
+            });
+            cx.run_until_parked();
+        };
+        cx.simulate_input(">about");
+        let english = labels(cx);
+        set_language("pl", cx);
+        assert_eq!(
+            palette.read_with(cx, |p, _| p.controller().i18n().language().to_owned()),
+            "pl"
+        );
+        assert_ne!(labels(cx), english, "command names stay English");
+        set_language("en", cx);
+        assert_eq!(labels(cx), english);
 
         cx.simulate_keystrokes("escape");
         assert!(cx.update(|window, _| editor.is_focused(window)));

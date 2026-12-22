@@ -217,7 +217,7 @@ fn compile_basic_fixture_is_byte_stable_and_matches_golden_layout() {
     )));
     assert!(ass_text.contains("[Aegisub Project Garbage]\n"));
     assert!(ass_text.contains("Video File: ep04.mkv\n"));
-    assert!(ass_text.contains("Automation Scripts: scripts/clean.lua\n"));
+    assert!(ass_text.contains("Automation Scripts: ~scripts/clean.lua\n"));
     assert!(ass_text.contains(
         "Dialogue: 0,0:01:02.35,0:01:04.80,Default,Hana; Sato,0,0,0,,Where are you going?\n"
     ));
@@ -529,7 +529,7 @@ fn ass_uu_codec_and_embedded_fonts_graphics_roundtrip() {
         &compiled.ass_bytes,
         &ImportOptions {
             source_filename: Some("Show S01E07 1080p.ass"),
-            seed: None,
+            ..ImportOptions::default()
         },
     )
     .unwrap();
@@ -594,9 +594,11 @@ Hikari Line Length: 42
 Hikari Max Lines: 2
 Honya Project: ../honya
 Karaoke Templater: karaok
-Hikari QC 1: 1:15.5|Signs|1|Fix kerning
-Hikari srv3 1: Default|drop+soft|karaoke|#FFFFFF-#000000--
+Hikari QC 1: 0:01:15.50,Signs,done,Fix kerning, please\\NTwice
+Hikari srv3 1: Default,glow+soft,karaoke,#FFFFFF,,#000000
 Extra Info Key: Preserve Me
+TLMode: Yes
+TLMode Style: JP
 Last Style Storage: Default
 Active Line: 3
 Export Encoding: Unicode (UTF-8)
@@ -608,7 +610,7 @@ Keyframes File: ../raws/ep01.kf
 Timecodes File: ../raws/ep01.tc
 Video AR Mode: 4
 Video AR Value: 1.777778
-Automation Scripts: scripts/a.lua|scripts/b.lua
+Automation Scripts: ~scripts/a.lua|scripts/b.lua|$kara.lua
 Export Filters: Clean Tags|Fix Styles
 Video Zoom Percent: 0.750000
 Scroll Position: 120
@@ -631,9 +633,11 @@ Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,template syl noblank loop 2 customtok
 Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,graph Sparkles,{\"nodes\":[]}
 Comment: 0,0:00:01.00,0:00:01.00,Default,[tree_description],0,0,0,,Cold open
 Dialogue: 0,0:00:02.00,0:00:04.00,Default,[tree_opened]Hana,0,0,0,,{=1=2=3}Tracked line
-Comment: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,Original Japanese
+Comment: 0,0:00:05.00,0:00:07.00,JP,,0,0,0,,Original Japanese
 Dialogue: 0,0:00:05.00,0:00:07.00,Default,[bookmark]Hana,0,0,0,,Translated English
 Comment: 0,0:00:08.00,0:00:09.00,Default,,0,0,0,,Ordinary comment
+Comment: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Earlier wording
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Later wording
 Dialogue: 0,0:00:10.00,0:00:13.00,OP,,0,0,0,karaoke,{\\kf40\\-lead}hi{\\kf60}ka{\\kf50}#|ri{\\kf150}no
 Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,{=4=5}Folded line
 
@@ -642,7 +646,7 @@ Data: 1,_hikari_tm_order,e1;0123456789abcdef;2,1
 Data: 2,_aegi_perspective_ambient_plane,e0;0;1;0
 Data: 3,a-mo,e{\"uuid\"#3A\"u1\"#2C\"original\"#3A\"orig\"}
 Data: 4,_aegi_folddata,e0;1;Act 1
-Data: 5,custom_key,ecustom_val
+Data: 5,custom_key,ecustom#3Aval#2Cx
 
 [Custom Extra]
 alpha=beta
@@ -653,12 +657,16 @@ alpha=beta
         &ImportOptions {
             source_filename: Some("Show - 04 [1080p].ass"),
             seed: Some(HssId::parse("a2b3c4d5").unwrap()),
+            ..ImportOptions::default()
         },
     )
     .unwrap();
 
     assert!(imported.diagnostics.iter().any(
         |d| matches!(&d.kind, HssDiagnosticKind::DuplicateStyle { name } if name == "Default")
+    ));
+    assert!(imported.diagnostics.iter().any(
+        |d| matches!(&d.kind, HssDiagnosticKind::ScriptFoundByImport { path } if path == "scripts/b.lua")
     ));
 
     let h = &imported.document.header;
@@ -669,7 +677,10 @@ alpha=beta
     assert_eq!(h.cps, Some((20, 25)));
     assert_eq!(h.video.as_deref(), Some("../raws/ep01.mkv"));
     assert_eq!(h.video_aspect, Some(1.777778));
-    assert_eq!(h.automation, vec!["scripts/a.lua", "scripts/b.lua"]);
+    assert_eq!(
+        h.automation,
+        vec!["scripts/a.lua", "scripts/b.lua", "$kara.lua"]
+    );
     assert_eq!(h.export_steps, vec!["Clean Tags", "Fix Styles"]);
 
     let hss_bytes = encode_hss(&imported.document);
@@ -692,7 +703,7 @@ alpha=beta
     assert_eq!(styles.len(), 3);
     assert_eq!(
         styles[0].srv3.as_deref(),
-        Some("drop+soft|karaoke|#FFFFFF-#000000--")
+        Some("glow+soft karaoke #FFFFFF - #000000")
     );
     assert!(styles[1].vertical);
     assert_eq!(styles[1].font_name, "Noto Serif JP");
@@ -710,6 +721,8 @@ alpha=beta
     assert_eq!(notes[0].kind, NoteKind::Qc);
     assert_eq!(notes[0].section.as_deref(), Some("Signs"));
     assert!(notes[0].done);
+    assert_eq!(notes[0].text_lines, ["Fix kerning, please", "Twice"]);
+    assert_eq!(notes[0].time.unwrap().microseconds(), 75_500_000);
 
     let templates: Vec<_> = reparsed
         .document
@@ -775,6 +788,12 @@ alpha=beta
     assert!(
         lines
             .iter()
+            .any(|l| l.text == "Earlier wording" && l.comment),
+        "a comment above a Line with the same times is no original outside TLMode"
+    );
+    assert!(
+        lines
+            .iter()
             .any(|l| l.text == "Folded line" && l.group.is_some())
     );
 
@@ -816,7 +835,7 @@ alpha=beta
     );
     let has_custom_extradata = final_ass.document.lines().any(|l| {
         l.extra()
-            .any(|(k, v)| k == b"custom_key" && v == b"custom_val")
+            .any(|(k, v)| k == b"custom_key" && v == b"custom:val,x")
     });
     assert!(has_custom_extradata);
     assert_eq!(

@@ -99,7 +99,7 @@ One file's diff between two sides. **Open changes** compares the working tree wi
   `LineId` is per session and isn't saved, so it can't be used.
 - **Raw text** (a `seg` at the trailing end of the tab's toolbar, **Lines | Raw text**) shows the plain text diff of the file instead, with the line numbers.
 - **Toolbar.** The two sides ("Working tree ↔ Index"), **Previous change** and **Next change**, **Lines | Raw text**, and **Side by side | Inline** for Raw text only. For a working tree file it adds **Stage**, or **Unstage**, and **Discard…**.
-- **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`.
+- **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`. Only the chosen Lines or hunks change: comments, blank lines, line endings and the BOM stay as they are. If the file changed since the tab showed it, nothing is written and the tab loads it again. When the two sides order their event fields differently, a Line can't be staged on its own.
 - **Any other text file** opens in Raw text only. **A binary file** shows "Binary file · 12.4 MB → 12.6 MB" with no diff (Q834).
 - **Double-click a row** to open the Document at that Line, when the right side is the working tree.
 
@@ -134,7 +134,7 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 
 - **Against what.** The marks compare with HEAD. **Compare rows with…** (Global 5390) opens a quick pick of branches, tags and recent commits. The choice is the tab's, kept in the Session. While it isn't HEAD, the Grid's header shows a chip, "Marks: v1.2" with ×.
 - **Next change** and **Previous change** (Alt+F5, Shift+Alt+F5) move to the next marked row in the Grid, and to the next change in the Changes and Merge tabs.
-- **Review threads (Q837)** mark rows only while a pull request's branch is checked out. A click on the mark opens the thread in a popup at the row: its comments, **Reply**, and **Resolve** or **Unresolve**. The Pull requests side bar's This branch section scrolls to the same thread. A thread on a Line that changed after the comment reads "Outdated".
+- **Review threads (Q837)** mark rows only while a pull request's branch is checked out. A click on the mark opens the thread in a popup at the row: its comments, **Reply**, and **Resolve** or **Unresolve**, which Forgejo has no call for, so they don't show there. The Pull requests side bar's This branch section scrolls to the same thread. A thread on a Line that changed after the comment reads "Outdated".
 - **The plugin.** Its marketplace listing says "Built in since 0.1.0-beta.7" and is unlisted, so it can't be installed again. An installed copy still runs. `marks.*` and `vcs.*` stay open to every plugin.
 
 ## Clone, start and publish

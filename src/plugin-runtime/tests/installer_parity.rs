@@ -15,6 +15,7 @@ fn make_installer(root: &TempDir) -> Installer {
             plugins: root.path.join("plugins"),
             data: root.path.join("plugin-data"),
             cache: root.path.join("cache"),
+            compiled: root.path.join("compiled"),
             registry: root.path.join("plugins.json"),
         },
         1,

@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use gpui::{App, AppContext, Entity, Window, px, size};
 use hikari_shell::{
     DockPanelEntry, DockPlacement, I18nEntity, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore,
+    PanelRegistrationStore, note_window_panel,
 };
 
 use crate::view::{AudioPanelShared, AudioPanelView};
@@ -39,13 +39,14 @@ impl PanelRegistration for AudioPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let shared = self.shared.clone();
         let i18n = i18n.clone();
         let entity = cx.new(|cx| AudioPanelView::with_i18n(shared, i18n, cx));
+        note_window_panel(&entity, window, cx);
         DockPanelEntry::new(meta, entity)
     }
 }
@@ -57,14 +58,21 @@ pub fn register_audio_panel(store: &mut PanelRegistrationStore, shared: AudioPan
 #[cfg(test)]
 mod tests {
 
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
-    use gpui::AppContext;
+    use gpui::{AppContext, Context};
     use hikari_ass::load_ass;
-    use hikari_audio_core::{AudioMouseButton, AudioMouseType, DisplayAudio, ram_audio_store};
-    use hikari_document::{DocumentSession, Selection, SubtitleDocument};
-    use hikari_shell::{I18nEntity, PanelCatalog, PanelRegistrationStore, install_shell_globals};
+    use hikari_audio_core::{
+        AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, KaraokeMousePort,
+        ram_audio_store,
+    };
+    use hikari_document::{ChangeState, DocumentSession, LineId, Selection, SubtitleDocument};
+    use hikari_shell::{
+        I18nEntity, PanelCatalog, PanelRegistrationStore, ShownLines, install_shell_globals,
+    };
     use hikari_test_support::{run_headless, viewport};
 
     use super::*;
@@ -358,26 +366,27 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
                 entity.update(cx, |panel, cx| {
                     assert_eq!(panel.karaoke().count(), 2);
-                    panel.handle_canvas_mouse(
-                        AudioMouseType::Press,
-                        AudioMouseButton::Left,
-                        120.0,
-                        80.0,
-                        false,
-                        false,
-                        cx,
-                    );
-                    panel.handle_canvas_mouse(
-                        AudioMouseType::Release,
-                        AudioMouseButton::Left,
-                        120.0,
-                        80.0,
-                        false,
-                        false,
-                        cx,
-                    );
+                    let clicks =
+                        [AudioMouseType::Press, AudioMouseType::Release].map(|kind| AudioMouse {
+                            kind,
+                            button: AudioMouseButton::Left,
+                            x: 120,
+                            y: 80,
+                            left_held: kind == AudioMouseType::Press,
+                            ..AudioMouse::default()
+                        });
+                    for click in clicks {
+                        panel.handle_canvas_mouse(click, cx);
+                    }
                     panel.set_selection_ms(1200, 2800, cx);
                     assert!(panel.commit_current_timing(cx));
+
+                    panel.set_audio(None, cx);
+                    for click in clicks {
+                        panel.handle_canvas_mouse(click, cx);
+                    }
+                    panel.dispatch_audio_action("AUDIO_LEAD_IN", cx);
+                    panel.dispatch_audio_action("AUDIO_COMMIT", cx);
                 });
             })?;
             let guard = doc_arc.lock().unwrap();
@@ -389,6 +398,390 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
         .expect("headless karaoke mode");
     }
 
+    fn two_line_document() -> (Arc<Mutex<DocumentSession>>, Vec<LineId>) {
+        let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k200}karaoke
+Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
+";
+        let mut doc = DocumentSession::new(
+            SubtitleDocument::new(load_ass(script.as_bytes()).document),
+            false,
+        );
+        let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
+        doc.set_selection(Selection {
+            active: Some(ids[0]),
+            anchor: Some(ids[0]),
+            extent: Some(ids[0]),
+            selected: std::collections::BTreeSet::from([ids[0]]),
+        });
+        (Arc::new(Mutex::new(doc)), ids)
+    }
+
+    struct RecordedVideo(std::cell::RefCell<Vec<String>>, std::cell::Cell<bool>);
+
+    impl crate::AudioPanelVideo for RecordedVideo {
+        fn show_ms(&self, ms: i32, _: &mut gpui::App) {
+            self.0.borrow_mut().push(format!("show {ms}"));
+        }
+        fn follow_ms(&self, _: i32, _: &mut gpui::App) {}
+        fn is_playing(&self, _: &gpui::App) -> bool {
+            self.1.get()
+        }
+        fn pause(&self, _: &mut gpui::App) {
+            self.1.set(false);
+            self.0.borrow_mut().push("pause".to_owned());
+        }
+    }
+
+    #[test]
+    fn waveform_mouse_moves_the_video_the_next_line_and_splits_syllables() {
+        run_headless(|session| async move {
+            let (doc, ids) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(Arc::clone(&doc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.select_active_line(cx);
+                        view
+                    })
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let video = std::rc::Rc::new(RecordedVideo(
+                    std::cell::RefCell::default(),
+                    std::cell::Cell::new(true),
+                ));
+                cx.set_global(crate::AudioPanelVideoHandle(video.clone()));
+                entity.update(cx, |panel, cx| {
+                    let x_at = |panel: &AudioPanelView, ms| panel.view_state().x_at_ms(ms) as i32;
+                    let press = |button, x, y| AudioMouse {
+                        kind: AudioMouseType::Press,
+                        button,
+                        x,
+                        y,
+                        ..AudioMouse::default()
+                    };
+
+                    let x = x_at(panel, 2000);
+                    let shown = panel.view_state().ms_at_x(i64::from(x));
+                    panel.handle_canvas_mouse(press(AudioMouseButton::Middle, x, 60), cx);
+                    panel.handle_canvas_mouse(
+                        AudioMouse {
+                            kind: AudioMouseType::DoubleClick,
+                            ..press(AudioMouseButton::Middle, x, 60)
+                        },
+                        cx,
+                    );
+                    assert_eq!(
+                        *video.0.borrow(),
+                        [format!("show {shown}"), "pause".to_owned()]
+                    );
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((48_000, 2 * 48_000))
+                    );
+                    panel.stop_playback(cx);
+
+                    let (from, to) = (x_at(panel, 3000), x_at(panel, 2500));
+                    let alt = |kind, x| AudioMouse {
+                        kind,
+                        alt: true,
+                        left_held: kind != AudioMouseType::Release,
+                        ..press(AudioMouseButton::Left, x, 60)
+                    };
+                    panel.handle_canvas_mouse(alt(AudioMouseType::Press, from), cx);
+                    panel.handle_canvas_mouse(alt(AudioMouseType::Move, to), cx);
+                    panel.handle_canvas_mouse(alt(AudioMouseType::Release, to), cx);
+                    {
+                        let doc = doc.lock().unwrap();
+                        let next = doc.document().line(ids[1]).unwrap();
+                        let end = i64::from(panel.selection_end_ms());
+                        assert!((2400..2600).contains(&end), "dragged the end to {end}");
+                        assert_eq!(next.start.value.microseconds() / 1000, end);
+                    }
+
+                    panel.set_auto_commit(false);
+                    panel.set_karaoke_mode(true, cx);
+                    let split_x = (x_at(panel, 1000)..x_at(panel, 2500))
+                        .find(|&x| {
+                            let hover = AudioMouse {
+                                x,
+                                y: 10,
+                                ..AudioMouse::default()
+                            };
+                            panel.handle_canvas_mouse(hover, cx).split_target
+                                && panel.karaoke().character() == 2
+                        })
+                        .expect("a split point between the letters");
+                    panel.handle_canvas_mouse(press(AudioMouseButton::Left, split_x, 10), cx);
+                    assert_eq!(panel.karaoke().count(), 2);
+                    let doc = doc.lock().unwrap();
+                    let written = String::from_utf8_lossy(doc.draft_text().unwrap()).into_owned();
+                    assert!(written.contains("}ka{\\k"), "{written}");
+                    assert_eq!(
+                        doc.document().line(ids[0]).unwrap().text,
+                        b"{\\k200}karaoke"
+                    );
+                });
+            })?;
+            Ok(())
+        })
+        .expect("headless waveform mouse");
+    }
+
+    #[test]
+    fn a_moved_shortcut_replaces_the_default_one() {
+        use gpui::Keystroke;
+        use hikari_shell::{HotkeyKey, HotkeyWindow, KeymapHandle, hotkey_id_of};
+
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            let (doc, _) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(doc),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(shared, cx))
+                })
+                .await?;
+            session.update_window(win, |view, window, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let mut runs = |key: &'static str, cx: &mut App| {
+                    let key = Keystroke::parse(key).expect("key");
+                    entity.update(cx, |panel, cx| {
+                        panel.handle_keystroke(HotkeyWindow::Audio, &key, Some(&mut *window), cx)
+                    })
+                };
+                assert_eq!((runs("c", cx), runs("f9", cx)), (true, false));
+
+                let keymap = cx.global::<KeymapHandle>().0.clone();
+                keymap.update(cx, |keymap, cx| {
+                    let lead_in = HotkeyKey {
+                        id: hotkey_id_of("AUDIO_LEAD_IN").expect("lead-in"),
+                        window: HotkeyWindow::Audio,
+                    };
+                    let mut map = keymap.hotkey_map().clone();
+                    map.get_mut(&lead_in).expect("bound by default").accel = "F9".to_owned();
+                    keymap.apply_hotkey_map(map, cx);
+                });
+                assert_eq!((runs("c", cx), runs("f9", cx)), (false, true));
+            })?;
+            Ok(())
+        })
+        .expect("moved shortcut");
+    }
+
+    const SILENT: i64 = i64::MIN;
+
+    #[derive(Default)]
+    struct FakeOutput {
+        playing: AtomicBool,
+        position_ms: AtomicI64,
+    }
+
+    impl crate::AudioOutputControl for FakeOutput {
+        fn play(&self, _: i64, _: i64, _: f64, _: f64) -> u64 {
+            self.playing.store(true, Ordering::Relaxed);
+            1
+        }
+        fn play_clip(&self, _: Arc<DisplayAudio>, _: f64) -> u64 {
+            0
+        }
+        fn stop(&self) {
+            self.playing.store(false, Ordering::Relaxed);
+        }
+        fn set_end(&self, _: i64) {}
+        fn set_volume(&self, _: f64) {}
+        fn set_speed(&self, _: f64) {}
+        fn current_play(&self) -> Option<u64> {
+            self.playing.load(Ordering::Relaxed).then_some(1)
+        }
+        fn position_ms(&self) -> Option<i64> {
+            let heard = self.position_ms.load(Ordering::Relaxed);
+            (heard != SILENT).then_some(heard)
+        }
+    }
+
+    #[test]
+    fn playback_stops_after_the_end_of_the_range() {
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            let (doc, _) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(doc),
+                ..AudioPanelShared::default()
+            };
+            let clock = Arc::clone(&shared.clock);
+            let output = Arc::new(FakeOutput::default());
+            let player = Arc::clone(&output);
+            session.update(|cx| cx.set_global(crate::AudioPanelPlayer(player)));
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.select_active_line(cx);
+                        view
+                    })
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    panel.dispatch_audio_action("AUDIO_PLAY_LINE", cx);
+                    let at = |panel: &mut AudioPanelView, ms| {
+                        output.position_ms.store(ms, Ordering::Relaxed);
+                        panel.follow_output(cx);
+                        let clock = clock.lock().unwrap();
+                        (clock.is_playing(), clock.anchor_ms())
+                    };
+                    assert_eq!(at(panel, SILENT), (true, 1_000));
+                    assert_eq!(at(panel, 2_500), (true, 2_500));
+                    assert_eq!(at(panel, SILENT), (true, 2_500));
+                    assert_eq!(at(panel, 3_100), (true, 3_000));
+                    assert_eq!(at(panel, 3_200), (false, 3_000));
+                    assert!(!output.playing.load(Ordering::Relaxed));
+                });
+            })?;
+            Ok(())
+        })
+        .expect("end of the range");
+    }
+
+    #[test]
+    fn next_steps_through_syllables_and_default_timing_sets_the_next_line() {
+        run_headless(|session| async move {
+            let (doc, ids) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(Arc::clone(&doc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.select_active_line(cx);
+                        view
+                    })
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    let active = || doc.lock().unwrap().selection().active;
+                    panel.set_karaoke_mode(true, cx);
+                    assert!(panel.karaoke_mut().split_at(0, 2000, 1000));
+                    assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
+                    assert_eq!((active(), panel.karaoke().current()), (Some(ids[0]), 1));
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((96_000, 48_000))
+                    );
+                    assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
+                    assert_eq!(active(), Some(ids[1]));
+
+                    panel.set_karaoke_mode(false, cx);
+                    assert!(panel.dispatch_audio_action("AUDIO_PREVIOUS", cx));
+                    assert_eq!(active(), Some(ids[0]));
+                    assert!(panel.dispatch_audio_action("AUDIO_COMMIT_DEFAULT", cx));
+                });
+            })?;
+            let doc = doc.lock().unwrap();
+            let next = doc.document().line(ids[1]).unwrap();
+            assert_eq!(doc.selection().active, Some(ids[1]));
+            assert_eq!(next.start.value.microseconds(), 3_000_000);
+            assert_eq!(next.end.value.microseconds(), 8_000_000);
+            Ok(())
+        })
+        .expect("headless syllable steps");
+    }
+
+    struct GridFilter(HashSet<LineId>);
+
+    impl gpui::Global for GridFilter {}
+
+    #[test]
+    fn lines_the_grid_filter_hides_are_stepped_over() {
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Shown
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Hidden
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Shown too
+";
+            let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+            let mut doc = DocumentSession::new(document, false);
+            let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
+            doc.set_selection(Selection {
+                active: Some(ids[0]),
+                anchor: Some(ids[0]),
+                extent: Some(ids[0]),
+                selected: std::collections::BTreeSet::from([ids[0]]),
+            });
+            let doc = Arc::new(Mutex::new(doc));
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(Arc::clone(&doc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(shared, cx))
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                cx.set_global(GridFilter(HashSet::from([ids[0], ids[2]])));
+                cx.set_global(ShownLines(|cx| Some(cx.global::<GridFilter>().0.clone())));
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    let active = || doc.lock().unwrap().selection().active;
+                    panel.select_active_line(cx);
+                    assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
+                    assert_eq!(active(), Some(ids[2]));
+                    assert!(panel.dispatch_audio_action("AUDIO_PREVIOUS", cx));
+                    assert_eq!(active(), Some(ids[0]));
+                    panel.set_selection_ms(1_000, 1_800, cx);
+                    assert!(panel.commit_timing(true, cx));
+                    assert_eq!(active(), Some(ids[2]));
+                });
+            })?;
+            let doc = doc.lock().unwrap();
+            let changes: Vec<_> = doc
+                .document()
+                .lines()
+                .map(|l| doc.change_state(l))
+                .collect();
+            let unchanged = ChangeState::Unchanged;
+            assert_eq!(changes, [ChangeState::Modified, unchanged, unchanged]);
+            Ok(())
+        })
+        .expect("headless grid filter");
+    }
+
     #[test]
     fn settings_changes_apply_live_across_audio_panel_behaviors() {
         use gpui::Keystroke;
@@ -398,9 +791,9 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
         };
         use hikari_seams::Timecodes;
         use hikari_settings::{Defaults, SettingValue, ids};
-        use hikari_shell::{HotkeyWindow, Keymap, SettingsEntity, SettingsHandle};
+        use hikari_shell::{HotkeyWindow, KeymapEntity, SettingsEntity, SettingsHandle};
 
-        let keymap = Keymap::with_defaults();
+        let keymap = KeymapEntity::with_defaults();
         let play_key = Keystroke::parse("s").expect("valid keystroke");
         let arrow = Keystroke::parse("left").expect("valid keystroke");
         assert_eq!(
@@ -478,7 +871,7 @@ ScriptType: v4.00+
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k150}long{\\k50}short
-Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
 ";
             let mut doc_session = DocumentSession::new(
                 SubtitleDocument::new(load_ass(script.as_bytes()).document),
@@ -669,16 +1062,22 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
 
                     assert!(panel.dispatch_audio_action("AUDIO_LEAD_IN", cx));
                     assert!(panel.dispatch_audio_action("AUDIO_LEAD_OUT", cx));
-                    assert!(panel.play_mode(PlayMode::Selection, cx));
+                    let mut played = |mode, cx: &mut Context<AudioPanelView>| {
+                        assert!(panel.play_mode(mode, cx));
+                        panel.last_play_range().map(|r| (r.start, r.count))
+                    };
+                    assert_eq!(played(PlayMode::Line, cx), Some((650 * 48, 2800 * 48)));
                     assert_eq!(
-                        panel.last_play_range().map(|r| (r.start, r.count)),
-                        Some((650 * 48, 2800 * 48))
+                        played(PlayMode::Selection, cx),
+                        Some((1000 * 48, 1500 * 48))
                     );
 
                     panel.stop_playback(cx);
                     assert!(panel.step_active_line(1, cx));
+                    assert_eq!(panel.karaoke().current(), 2);
+                    assert!(panel.step_active_line(1, cx));
                     assert!(!panel.shared().clock.lock().unwrap().is_playing());
-                    assert!(panel.play_mode(PlayMode::Selection, cx));
+                    assert!(panel.play_mode(PlayMode::Line, cx));
                     assert_eq!(panel.last_play_range().map(|r| r.count), Some(2400 * 48));
 
                     assert!(panel.is_linked());
@@ -697,12 +1096,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                         panel.last_play_range().map(|r| (r.start, r.count)),
                         Some((5850 * 48, 500 * 48))
                     );
-                    let expected_frame = panel.shared().timeline.lock().unwrap().frame_at_ms(5850);
-                    assert_eq!(
-                        panel.shared().timeline.lock().unwrap().current_frame(),
-                        expected_frame
-                    );
-                    let _ = panel.vocal_onsets();
                 });
             })?;
             Ok(())
@@ -758,6 +1151,7 @@ Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Three
                 session: Some(Arc::clone(&doc_arc)),
                 ..AudioPanelShared::default()
             };
+            session.update(install_shell_globals);
             let win = session
                 .open_window(viewport(640, 200), |_, cx| {
                     cx.new(|cx| AudioPanelView::new(shared, cx))

@@ -1,23 +1,23 @@
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
-    px,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription,
+    WeakEntity, Window, px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
     DockArea, DockPanelEntry, DockPlacement, DockWorkspace, InsertTarget, find_panel_placement,
 };
 use hikari_document::DocumentId;
-use hikari_editor::EDITOR_PANEL_NAME;
+use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
     CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    NoticeSeverity, WorkspaceHandle,
 };
 use hikari_tools_ui::{
-    ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID,
-    TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook, open_timing_assistant,
-    translation_mode_on, turn_off_translation_mode_now, turn_on_translation_mode,
+    ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
+    TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, TranslationModeChange,
+    TranslationModeHook, open_timing_assistant, translation_mode_on, turn_off_translation_mode_now,
+    turn_on_translation_mode,
 };
 use serde_json::json;
 
@@ -162,29 +162,40 @@ pub(crate) fn arrangement_swapped(cx: &mut App) {
     in_main_window(cx, place_original);
 }
 
-struct TurnOffBody {
-    text: SharedString,
-    detail: SharedString,
+/// While `dock` shows its Original panel, its Line editor's original field sits in that panel.
+pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    host_original_field(dock, cx);
+    let area = dock.read(cx).dock_area().clone();
+    let floating = dock.read(cx).floating_host().clone();
+    let weak = dock.downgrade();
+    let again = move |cx: &mut App| {
+        if let Some(dock) = weak.upgrade() {
+            host_original_field(&dock, cx);
+        }
+    };
+    let (on_area, on_floating) = (again.clone(), again);
+    cx.observe(dock, |dock, cx| host_original_field(&dock, cx))
+        .detach();
+    cx.observe(&area, move |_, cx| on_area(cx)).detach();
+    cx.observe(&floating, move |_, cx| on_floating(cx)).detach();
 }
 
-impl Render for TurnOffBody {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .max_w(px(480.0))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(self.text.clone()),
-            )
-            .child(
-                div()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(self.detail.clone()),
-            )
+fn host_original_field(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let workspace = dock.read(cx);
+    let shown = workspace.is_panel_shown(ORIGINAL_PANEL_NAME, cx);
+    let view_of = |name| Some(workspace.catalog().get(name)?.any_view());
+    let editor = view_of(EDITOR_PANEL_NAME).and_then(|view| view.downcast::<EditorPanel>().ok());
+    let panel =
+        view_of(ORIGINAL_PANEL_NAME).and_then(|view| view.downcast::<OriginalTextPanelView>().ok());
+    let Some(editor) = editor else {
+        return;
+    };
+    let field = editor.update(cx, |editor, cx| {
+        editor.set_original_panel_shown(shown, cx);
+        shown.then(|| editor.original_input().clone().into())
+    });
+    if let Some(panel) = panel {
+        panel.update(cx, |panel, cx| panel.set_original_input(field, cx));
     }
 }
 
@@ -214,13 +225,11 @@ fn confirm_turn_off(cx: &mut App) -> bool {
             )
         })
         .unwrap_or_default();
-    let body = cx.new(|_| TurnOffBody {
-        text: text.into(),
-        detail: detail.into(),
-    });
     let asked_for = active_document(cx);
     let spec = DialogSpec::new("translatorModeOffConfirm", "translation-translation-mode")
-        .body(body)
+        .message(text)
+        .detail(detail)
+        .severity(NoticeSeverity::Warning)
         .buttons(vec![
             DialogButton {
                 id: "keepOn".into(),
@@ -252,10 +261,10 @@ pub fn register_assistant_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, _window, cx| {
             in_main_window(cx, |dock, window, cx| {
-                show_panel(dock, SHIFT_TIMES_PANEL_NAME, window, cx);
+                show_panel(dock, TIMING_POSTPROCESSOR_PANEL_NAME, window, cx);
                 open_timing_assistant(window, cx);
             });
-            Ok(json!({ "panel": SHIFT_TIMES_PANEL_NAME }))
+            Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME }))
         });
         reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);

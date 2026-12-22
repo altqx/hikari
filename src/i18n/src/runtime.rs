@@ -6,6 +6,7 @@ use std::fs;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 
 use fluent_bundle::types::FluentNumberType;
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
@@ -152,6 +153,53 @@ struct LocaleSlot {
     gettext: OnceCell<DeterministicMap<String, String>>,
 }
 
+struct Catalogs {
+    available: Vec<String>,
+    en: FluentBundle<FluentResource>,
+    locales: Vec<LocaleSlot>,
+    en_gettext: OnceCell<DeterministicMap<String, String>>,
+}
+
+impl Catalogs {
+    fn new(en: FluentBundle<FluentResource>, available: Vec<String>) -> Self {
+        let locales = available
+            .iter()
+            .map(|tag| LocaleSlot {
+                cardinal: CardinalRule::for_locale(tag),
+                tag: tag.clone(),
+                bundle: OnceCell::new(),
+                gettext: OnceCell::new(),
+            })
+            .collect();
+        Self {
+            available,
+            en,
+            locales,
+            en_gettext: OnceCell::new(),
+        }
+    }
+
+    /// The compiled-in catalogs, parsed once for all the runtimes a thread has at a time.
+    fn bundled() -> Rc<Self> {
+        thread_local! {
+            static SHARED: RefCell<Weak<Catalogs>> = const { RefCell::new(Weak::new()) };
+        }
+        SHARED.with_borrow_mut(|shared| {
+            shared.upgrade().unwrap_or_else(|| {
+                let en = load_bundled_bundle("en").expect("bundled `en` Fluent catalog is valid");
+                let available = BUNDLED_UI
+                    .iter()
+                    .filter(|&&(tag, _)| tag != "en")
+                    .map(|&(tag, _)| tag.to_string())
+                    .collect();
+                let catalogs = Rc::new(Self::new(en, available));
+                *shared = Rc::downgrade(&catalogs);
+                catalogs
+            })
+        })
+    }
+}
+
 /// UI-thread Fluent localisation runtime with one cached [`FluentBundle`] per locale.
 ///
 /// Simple lookups borrow directly from the active bundle (`Cow::Borrowed`) with zero heap
@@ -159,10 +207,7 @@ struct LocaleSlot {
 /// [`FluentBundle::write_pattern`]. Lookups check the active locale first and fall back to `en`.
 pub struct I18n {
     source: CatalogSource,
-    available: Vec<String>,
-    en: FluentBundle<FluentResource>,
-    locales: Vec<LocaleSlot>,
-    en_gettext: OnceCell<DeterministicMap<String, String>>,
+    catalogs: Rc<Catalogs>,
     active: Option<usize>,
     pseudo: Pseudo,
     right_to_left: bool,
@@ -177,29 +222,12 @@ struct MissingLog {
 impl I18n {
     /// Creates a runtime backed by the compiled-in `i18n/locales/` catalogs.
     ///
-    /// Parses `en` immediately and lazily parses and caches other locales on first switch.
+    /// Runtimes of the same thread share the catalogs. Parses `en` immediately and lazily parses
+    /// and caches other locales on first switch.
     pub fn bundled() -> Self {
-        let en = load_bundled_bundle("en").expect("bundled `en` Fluent catalog is valid");
-        let available: Vec<String> = BUNDLED_UI
-            .iter()
-            .filter(|&&(tag, _)| tag != "en")
-            .map(|&(tag, _)| tag.to_string())
-            .collect();
-        let locales = available
-            .iter()
-            .map(|tag| LocaleSlot {
-                cardinal: CardinalRule::for_locale(tag),
-                tag: tag.clone(),
-                bundle: OnceCell::new(),
-                gettext: OnceCell::new(),
-            })
-            .collect();
         let mut this = Self {
             source: CatalogSource::Bundled,
-            available,
-            en,
-            locales,
-            en_gettext: OnceCell::new(),
+            catalogs: Catalogs::bundled(),
             active: None,
             pseudo: Pseudo::None,
             right_to_left: false,
@@ -245,22 +273,9 @@ impl I18n {
         }
         available.sort();
 
-        let locales = available
-            .iter()
-            .map(|tag| LocaleSlot {
-                cardinal: CardinalRule::for_locale(tag),
-                tag: tag.clone(),
-                bundle: OnceCell::new(),
-                gettext: OnceCell::new(),
-            })
-            .collect();
-
         let mut this = Self {
             source: CatalogSource::Directory(root),
-            available,
-            en,
-            locales,
-            en_gettext: OnceCell::new(),
+            catalogs: Rc::new(Catalogs::new(en, available)),
             active: None,
             pseudo: Pseudo::None,
             right_to_left: false,
@@ -272,13 +287,13 @@ impl I18n {
 
     /// Sorted non-English catalog locale tags (for example `["ko-KR", "pl", "ta", "th-TH"]`).
     pub fn available_languages(&self) -> &[String] {
-        &self.available
+        &self.catalogs.available
     }
 
     /// Active non-English locale tag, or `""` when English is active (matching `program.language`).
     pub fn language(&self) -> &str {
         match self.active {
-            Some(idx) => &self.locales[idx].tag,
+            Some(idx) => &self.catalogs.locales[idx].tag,
             None => "",
         }
     }
@@ -286,7 +301,7 @@ impl I18n {
     /// Active BCP-47 locale tag (`"en"` when English is active).
     pub fn locale(&self) -> &str {
         match self.active {
-            Some(idx) => &self.locales[idx].tag,
+            Some(idx) => &self.catalogs.locales[idx].tag,
             None => "en",
         }
     }
@@ -309,7 +324,7 @@ impl I18n {
     /// Fallible version of [`Self::set_language`] that surfaces parse or I/O errors for
     /// directory-backed catalogs.
     pub fn try_set_language(&mut self, tag: &str) -> Result<bool, LoadError> {
-        let (resolved, found) = resolve(tag, &self.available);
+        let (resolved, found) = resolve(tag, &self.catalogs.available);
         if resolved.is_empty() {
             if self.active.is_some() {
                 self.active = None;
@@ -319,6 +334,7 @@ impl I18n {
         }
 
         let idx = self
+            .catalogs
             .locales
             .iter()
             .position(|slot| slot.tag == resolved)
@@ -375,7 +391,8 @@ impl I18n {
 
     /// Number of non-English locale bundles currently parsed and cached in memory.
     pub fn cached_locale_count(&self) -> usize {
-        self.locales
+        self.catalogs
+            .locales
             .iter()
             .filter(|slot| slot.bundle.get().is_some())
             .count()
@@ -394,8 +411,8 @@ impl I18n {
                     "LTR"
                 }));
             }
-            let pat = self.en.get_message(id).and_then(|m| m.value())?;
-            let raw = format_simple(&self.en, pat);
+            let pat = self.catalogs.en.get_message(id).and_then(|m| m.value())?;
+            let raw = format_simple(&self.catalogs.en, pat);
             return Some(Cow::Owned(apply_pseudo(&raw, self.pseudo)));
         }
 
@@ -428,10 +445,10 @@ impl I18n {
                 return true;
             }
             let mut raw = String::new();
-            let found = match self.en.get_message(id).and_then(|m| m.value()) {
+            let found = match self.catalogs.en.get_message(id).and_then(|m| m.value()) {
                 Some(pat) => {
                     write_pattern_into(
-                        &self.en,
+                        &self.catalogs.en,
                         Some(CardinalRule::OneOther),
                         pat,
                         Some(args),
@@ -488,7 +505,7 @@ impl I18n {
     /// Collects distinct non-English translations of `ids` across every available catalog.
     pub fn translations_of(&self, ids: &[&str]) -> Vec<String> {
         let mut out = Vec::new();
-        for idx in 0..self.locales.len() {
+        for idx in 0..self.catalogs.locales.len() {
             let Ok(bundle) = self.ensure_bundle_loaded_ref(idx) else {
                 continue;
             };
@@ -501,10 +518,11 @@ impl I18n {
                     continue;
                 }
                 let en_text = self
+                    .catalogs
                     .en
                     .get_message(id)
                     .and_then(|m| m.value())
-                    .map(|p| format_simple(&self.en, p));
+                    .map(|p| format_simple(&self.catalogs.en, p));
                 if en_text.as_deref() == Some(text.as_ref()) {
                     continue;
                 }
@@ -524,29 +542,35 @@ impl I18n {
         id: &str,
     ) -> Option<(&'a FluentBundle<FluentResource>, &'a Pattern<&'a str>)> {
         if let Some(idx) = self.active
-            && let Some(bundle) = self.locales[idx].bundle.get()
+            && let Some(bundle) = self.catalogs.locales[idx].bundle.get()
             && let Some(pat) = bundle.get_message(id).and_then(|m| m.value())
         {
             return Some((bundle, pat));
         }
-        let pat = self.en.get_message(id).and_then(|m| m.value())?;
-        Some((&self.en, pat))
+        let pat = self.catalogs.en.get_message(id).and_then(|m| m.value())?;
+        Some((&self.catalogs.en, pat))
     }
 
     fn format_raw_into(&self, id: &str, args: Option<&FluentArgs<'_>>, out: &mut String) -> bool {
         if let Some(idx) = self.active
-            && let Some(bundle) = self.locales[idx].bundle.get()
+            && let Some(bundle) = self.catalogs.locales[idx].bundle.get()
             && let Some(pat) = bundle.get_message(id).and_then(|m| m.value())
         {
-            write_pattern_into(bundle, self.locales[idx].cardinal, pat, args, out);
+            write_pattern_into(bundle, self.catalogs.locales[idx].cardinal, pat, args, out);
             return true;
         }
-        let Some(pat) = self.en.get_message(id).and_then(|m| m.value()) else {
+        let Some(pat) = self.catalogs.en.get_message(id).and_then(|m| m.value()) else {
             self.note_missing(id);
             out.push_str(id);
             return false;
         };
-        write_pattern_into(&self.en, Some(CardinalRule::OneOther), pat, args, out);
+        write_pattern_into(
+            &self.catalogs.en,
+            Some(CardinalRule::OneOther),
+            pat,
+            args,
+            out,
+        );
         true
     }
 
@@ -558,7 +582,7 @@ impl I18n {
         &self,
         idx: usize,
     ) -> Result<&FluentBundle<FluentResource>, LoadError> {
-        let slot = &self.locales[idx];
+        let slot = &self.catalogs.locales[idx];
         if let Some(bundle) = slot.bundle.get() {
             return Ok(bundle);
         }
@@ -570,9 +594,10 @@ impl I18n {
     }
 
     fn gettext_map(&self, idx: usize) -> &DeterministicMap<String, String> {
-        let slot = &self.locales[idx];
+        let slot = &self.catalogs.locales[idx];
         slot.gettext.get_or_init(|| {
             let en_by_id = self
+                .catalogs
                 .en_gettext
                 .get_or_init(|| self.load_gettext_by_id("en").unwrap_or_default());
             let locale_by_id = self.load_gettext_by_id(&slot.tag).unwrap_or_default();

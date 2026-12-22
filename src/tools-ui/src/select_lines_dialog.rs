@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -6,18 +6,19 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_document::{LineId, Selection};
+use hikari_document::{DocumentId, LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons,
 };
 use hikari_shell::{
     CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
     SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba,
+    active_theme, colour_to_rgba, document_settings_window, shown_lines,
 };
-use hikari_subtitle::decode_styles;
+use hikari_subtitle::{LineVisibility, decode_styles};
+use hikari_tools::case_fold::unicode_fold;
 use hikari_tools::select_lines::{
     SelectAction, SelectField, SelectLinesResult, SelectLinesSettings, SelectMatch, SelectMode,
     add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
@@ -140,19 +141,12 @@ impl SelectLinesDialogView {
         let subs = vec![cx.subscribe_in(
             &find_input,
             window,
-            |this, input, event: &InputEvent, _window, cx| match event {
-                InputEvent::Change => {
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
                     this.find_text = input.read(cx).value().to_string();
                     this.opts.find = this.find_text.as_bytes().to_vec();
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => {
-                    this.find_text = input.read(cx).value().to_string();
-                    this.opts.find = this.find_text.as_bytes().to_vec();
-                    this.run(cx);
-                    cx.notify();
-                }
-                InputEvent::Focus | InputEvent::Blur => {}
             },
         )];
         Self {
@@ -430,6 +424,28 @@ impl SelectLinesDialogView {
         Some(res)
     }
 
+    /// The lines the grid doesn't hide; `None`, every line, with "Ignore filtering in some actions".
+    fn reachable_lines(&self, document: DocumentId, cx: &App) -> Option<HashSet<LineId>> {
+        let window = document_settings_window(document, cx);
+        let settings = self.settings.read(cx);
+        if settings.boolean(ids::GRID_IGNORE_FILTERING, window) {
+            return None;
+        }
+        let workspace = self.workspace.read(cx);
+        let session = workspace.session_entity(document)?;
+        let shown = (workspace.active_document() == Some(document))
+            .then(|| shown_lines(cx))
+            .flatten();
+        let lines = session.read(cx).document().lines();
+        Some(
+            lines
+                .filter(|line| line.visibility != LineVisibility::Hidden)
+                .map(|line| line.id)
+                .filter(|id| shown.as_ref().is_none_or(|shown| shown.contains(id)))
+                .collect(),
+        )
+    }
+
     pub fn run_with_settings(
         &mut self,
         opts: SelectLinesSettings,
@@ -437,14 +453,15 @@ impl SelectLinesDialogView {
     ) -> Option<SelectLinesResult> {
         let sessions: Vec<_> = {
             let ws = self.workspace.read(cx);
-            if self.all_tabs {
-                ws.open_documents()
-                    .iter()
-                    .filter_map(|id| ws.session_entity(*id))
-                    .collect()
+            let documents = if self.all_tabs {
+                ws.open_documents().to_vec()
             } else {
-                ws.active_session_entity().into_iter().collect()
-            }
+                ws.active_document().into_iter().collect()
+            };
+            documents
+                .into_iter()
+                .filter_map(|id| Some((ws.session_entity(id)?, self.reachable_lines(id, cx))))
+                .collect()
         };
         if sessions.is_empty() {
             return None;
@@ -455,10 +472,17 @@ impl SelectLinesDialogView {
             .unwrap_or_else(|| std::sync::Arc::new(hikari_seams::NoopRegexEngine));
 
         let mut result = SelectLinesResult::default();
-        for session_entity in sessions {
+        for (session_entity, reachable) in sessions {
+            let reaches = reachable.map(|lines| move |id: LineId| lines.contains(&id));
             let one = session_entity.update(cx, |ent, cx| {
                 ent.update_session(cx, |session| {
-                    select_lines(session, &opts, regex_engine.as_ref(), None, None)
+                    select_lines(
+                        session,
+                        &opts,
+                        regex_engine.as_ref(),
+                        reaches.as_ref().map(|f| f as &dyn Fn(LineId) -> bool),
+                        Some(&unicode_fold),
+                    )
                 })
             });
             let Ok(one) = one else {

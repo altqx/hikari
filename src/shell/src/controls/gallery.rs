@@ -5,6 +5,7 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use hikari_settings::{Defaults, Tier};
+use hikari_workspace::quick_pick::{QuickPickButton, QuickPickItem};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,7 +14,9 @@ use super::button::{Button, ButtonKind, JoinedEdges, LinkButton, ToolButton};
 use super::date_picker::{DatePicker, DateShortcut, local_today};
 use super::field::{ComboBox, ComboTier, SpinBox, TextField, number_format};
 use super::focus::control_scope;
+use super::input_box::{InputBox, InputBoxEvent, InputBoxOptions};
 use super::popover::Popover;
+use super::quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 use super::range::{ProgressBar, ScrollBar, ScrollBarStyle, Slider};
 use super::style::{BODY_TEXT, ControlColours, rgba};
 use super::surface::{FieldError, GroupBox, popover_surface};
@@ -65,6 +68,8 @@ pub struct ControlGallery {
     popover_date: Entity<DatePicker>,
     popover_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     popover_open: bool,
+    quick_pick: Entity<QuickPick>,
+    input_box: Entity<InputBox>,
     focus: FocusHandle,
 }
 
@@ -112,6 +117,19 @@ impl ControlGallery {
             cx.new(|cx| ColourPopover::installed(i18n, settings, hikari_settings::WindowId(0), cx))
         };
         let popover_date = cx.new(|cx| DatePicker::new(i18n.clone(), local_today(), window, cx));
+        let quick_pick = cx.new(|cx| QuickPick::new(window, cx));
+        cx.subscribe_in(&quick_pick, window, |_, pick, event, window, cx| {
+            if matches!(
+                event,
+                QuickPickEvent::Accepted(_) | QuickPickEvent::Picked(_)
+            ) {
+                pick.update(cx, |pick, cx| pick.finish(window, cx));
+            }
+        })
+        .detach();
+        let input_box = cx.new(|cx| InputBox::new(window, cx));
+        cx.subscribe_in(&input_box, window, Self::check_input)
+            .detach();
         Self {
             colour,
             i18n,
@@ -140,12 +158,123 @@ impl ControlGallery {
             popover_date,
             popover_anchor: Rc::default(),
             popover_open: false,
+            quick_pick,
+            input_box,
             focus: cx.focus_handle(),
         }
     }
 
     fn text(&self, key: &str, cx: &App) -> SharedString {
         self.i18n.read(cx).get(key).into_owned().into()
+    }
+
+    fn pick(&mut self, many: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = |key: &str| self.text(key, cx).to_string();
+        let button = QuickPickButton {
+            id: "copy".into(),
+            icon: "edit-copy".into(),
+            tooltip: text("main-window-copy-details"),
+        };
+        let item = |id: &str, icon: &str, label: &str, description: &str| QuickPickItem {
+            icon: icon.into(),
+            description: text(description),
+            ..QuickPickItem::new(id, text(label))
+        };
+        let mut items = vec![
+            QuickPickItem::separator(text("quick-pick-recently-used")),
+            QuickPickItem {
+                shortcut: "Ctrl+C".into(),
+                buttons: vec![button.clone()],
+                ..item(
+                    "a",
+                    "edit-copy",
+                    "main-window-copy-details",
+                    "quick-pick-automation",
+                )
+            },
+            QuickPickItem {
+                disabled: text("quick-pick-needs-a-selection"),
+                ..item(
+                    "b",
+                    "help",
+                    "select-lines-select-lines",
+                    "quick-pick-automation",
+                )
+            },
+            QuickPickItem {
+                detail: text("quick-pick-search-files-by-name-type"),
+                ..item(
+                    "c",
+                    "log",
+                    "main-window-open-the-log",
+                    "quick-pick-automation",
+                )
+            },
+            QuickPickItem::separator(text("quick-pick-all-commands")),
+            QuickPickItem {
+                checked: Some(true),
+                trailing: text("quick-pick-open"),
+                ..item("d", "", "select-lines-match-case", "quick-pick-automation")
+            },
+        ];
+        items.extend((0..20).map(|n| {
+            QuickPickItem::new(n.to_string(), format!("{} {n}", text("select-lines-style")))
+        }));
+        let options = QuickPickOptions {
+            title: text("quick-pick-command-palette-12614ee4"),
+            step: "1/2".into(),
+            owner: "Hikari".into(),
+            placeholder: text("quick-pick-type-the-name-of-a"),
+            foot: text("quick-pick-run-a-command"),
+            busy: many,
+            back: true,
+            title_buttons: vec![button],
+            ..QuickPickOptions::default()
+        };
+        self.quick_pick.update(cx, |pick, cx| {
+            pick.change(
+                |model| {
+                    model.set_many(many);
+                    model.set_items(items);
+                },
+                cx,
+            );
+            pick.show(options, "", window, cx);
+        });
+    }
+
+    fn ask_for_text(&mut self, password: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let options = InputBoxOptions {
+            title: self.text("select-lines-search-text", cx).to_string(),
+            owner: "Hikari".into(),
+            placeholder: self.text("select-lines-text", cx).to_string(),
+            prompt: self.text("quick-pick-run-a-command", cx).to_string(),
+            password,
+            busy: password,
+            ..InputBoxOptions::default()
+        };
+        self.input_box.update(cx, |input, cx| {
+            input.show(options, "Episode 12", None, window, cx);
+        });
+    }
+
+    fn check_input(
+        &mut self,
+        input: &Entity<InputBox>,
+        event: &InputBoxEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let refusal = self.text("quick-pick-no-matches", cx).to_string();
+        input.update(cx, |input, cx| match event {
+            InputBoxEvent::Accepted(text) if text.is_empty() => input.configure(
+                |options| options.message = Some((NoticeSeverity::Error, refusal)),
+                window,
+                cx,
+            ),
+            InputBoxEvent::Accepted(_) => input.finish(window, cx),
+            _ => {}
+        });
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
@@ -708,6 +837,24 @@ impl Render for ControlGallery {
                 }),
             )
             .child(self.date.clone())
+            .children([false, true].map(|many| {
+                Button::new(
+                    ("g-quick-pick", usize::from(many)),
+                    t("quick-pick-quick-open-d69c898b"),
+                )
+                .checked(many)
+                .on_click(cx.listener(move |g, _, window, cx| g.pick(many, window, cx)))
+            }))
+            .children([false, true].map(|password| {
+                Button::new(
+                    ("g-input-box", usize::from(password)),
+                    t("select-lines-text"),
+                )
+                .checked(password)
+                .on_click(cx.listener(move |g, _, window, cx| {
+                    g.ask_for_text(password, window, cx);
+                }))
+            }))
             .child(
                 Button::new("g-open-window", t("select-lines-search-text")).on_click({
                     let title = t("select-lines-select-lines");
@@ -816,6 +963,8 @@ impl Render for ControlGallery {
                             .child(Button::new("g-popover-ok", t("main-window-today")).primary()),
                     )
                 }))
+                .child(self.quick_pick.clone())
+                .child(self.input_box.clone())
                 .child(self.messages.read(cx).box_view().clone())
                 .child(self.dialogs.clone())
                 .child(self.toasts.clone()),

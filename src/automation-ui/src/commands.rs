@@ -2,11 +2,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
-use hikari_automation::{AutomationMacroExecutor, MacroRunSummary, MacroSelector};
+use hikari_automation::{
+    AutomationMacroExecutor, MacroRunSummary, MacroSelector, SharedLuaTrust, is_builtin_script,
+};
+use hikari_document::DocumentSession;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, ServiceRegistryGlobal, SharedSessionHandle,
+    commit_pending_edits, lua_trust,
 };
 use serde_json::{Value, json};
+
+use crate::template_state::set_up_template_editor;
 
 pub const COMMAND_AUTOMATION_RUN_MACRO: &str = "automation.run_macro";
 pub const COMMAND_KARAOKE_APPLY_TEMPLATE: &str = "karaoke.apply_template";
@@ -38,6 +44,41 @@ fn active_session(
         .ok_or_else(|| CommandError::Execution(format!("{command_id} requires an active document")))
 }
 
+fn is_templater(script: &str, default_templater: Option<&Path>) -> bool {
+    is_builtin_script(script)
+        || default_templater.is_some_and(|templater| {
+            match (Path::new(script).canonicalize(), templater.canonicalize()) {
+                (Ok(script), Ok(templater)) => script == templater,
+                _ => Path::new(script) == templater,
+            }
+        })
+}
+
+fn check_templater_may_run(
+    trust: &SharedLuaTrust,
+    session: &DocumentSession,
+) -> Result<(), CommandError> {
+    if trust.borrow().templater_may_run_with_draft(session) {
+        Ok(())
+    } else {
+        Err(CommandError::Execution(
+            "the document's templates hold Lua code that the user hasn't allowed to run".to_owned(),
+        ))
+    }
+}
+
+fn apply_template(
+    executor: &AutomationMacroExecutor,
+    script: &Path,
+    trust: &SharedLuaTrust,
+    session: &mut DocumentSession,
+) -> Result<MacroRunSummary, CommandError> {
+    check_templater_may_run(trust, session)?;
+    executor
+        .apply_karaoke_template(script, session)
+        .map_err(|err| CommandError::Execution(err.to_string()))
+}
+
 fn dispatch_run_macro(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     let script = args
         .get("script")
@@ -58,13 +99,23 @@ fn dispatch_run_macro(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         (None, None) => MacroSelector::First,
     };
 
-    let executor = cx
+    let (executor, runs_templater) = cx
         .try_global::<AutomationCommandsGlobal>()
-        .map(|g| Arc::clone(&g.executor))
+        .map(|g| {
+            (
+                Arc::clone(&g.executor),
+                is_templater(script, g.default_templater.as_deref()),
+            )
+        })
         .ok_or_else(|| {
             CommandError::Execution("automation commands runtime is not installed".to_owned())
         })?;
+    commit_pending_edits(cx);
     let session = active_session(COMMAND_AUTOMATION_RUN_MACRO, cx)?;
+    let trust = lua_trust(cx);
+    if runs_templater {
+        check_templater_may_run(&trust, session.read(cx).session())?;
+    }
     let summary = session
         .update(cx, |entity, cx| {
             entity.update_session(cx, |doc_session| {
@@ -94,14 +145,14 @@ fn dispatch_apply_template(args: &Value, cx: &mut App) -> Result<Value, CommandE
             )
         })?,
     };
+    commit_pending_edits(cx);
     let session = active_session(COMMAND_KARAOKE_APPLY_TEMPLATE, cx)?;
-    let summary = session
-        .update(cx, |entity, cx| {
-            entity.update_session(cx, |doc_session| {
-                executor.apply_karaoke_template(&script_path, doc_session)
-            })
+    let trust = lua_trust(cx);
+    let summary = session.update(cx, |entity, cx| {
+        entity.update_session(cx, |doc_session| {
+            apply_template(&executor, &script_path, &trust, doc_session)
         })
-        .map_err(|err| CommandError::Execution(err.to_string()))?;
+    })?;
     Ok(summary_to_json(&summary))
 }
 
@@ -122,6 +173,7 @@ pub fn register_automation_commands(
             )
         })
         .unwrap_or((None, None));
+    set_up_template_editor(helper_path.clone(), shared_include.clone(), cx);
     let executor = Arc::new(
         AutomationMacroExecutor::new(helper_path, shared_include)
             .with_text_measure(text_measure)
@@ -162,4 +214,44 @@ pub fn register_automation_commands(
         registry.set_availability(COMMAND_AUTOMATION_RUN_MACRO, active_doc);
         registry.set_availability(COMMAND_KARAOKE_APPLY_TEMPLATE, active_doc);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_ass::load_ass;
+
+    fn song(template: &str) -> DocumentSession {
+        DocumentSession::from_loaded(load_ass(
+            format!(
+                "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+                 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{template}\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{{\\k50}}ki{{\\k50}}ra\n"
+            )
+            .as_bytes(),
+        ))
+    }
+
+    #[test]
+    fn the_apply_command_runs_lua_only_in_a_trusted_document() {
+        let executor = AutomationMacroExecutor::new("no-helper", "no-include");
+        let script = Path::new("no-templater.lua");
+        let trust = SharedLuaTrust::default();
+        let refused = |session: &mut DocumentSession| {
+            let CommandError::Execution(why) =
+                apply_template(&executor, script, &trust, session).unwrap_err()
+            else {
+                panic!("not an execution error");
+            };
+            why.contains("hasn't allowed")
+        };
+
+        assert!(!refused(&mut song("{\\fad(100,100)}")));
+        let mut lua = song("{\\frz!syl.i!}");
+        assert!(refused(&mut lua));
+        trust.borrow_mut().trust(&lua);
+        assert!(!refused(&mut lua));
+        assert!(refused(&mut song("{\\frz!syl.i!}")));
+    }
 }
