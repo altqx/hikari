@@ -80,9 +80,14 @@ fn sync_fonts(
     document: Option<(DocumentId, &SubtitleDocument)>,
     cx: &App,
 ) {
+    let window = cx
+        .try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |workspace| {
+            workspace.0.read(cx).active_window()
+        });
     let folders = cx
         .try_global::<FontCatalogsHandle>()
-        .map(|catalogs| catalogs.0.read(cx).folder_font_leases())
+        .map(|catalogs| catalogs.0.read(cx).folder_font_leases(window, cx))
         .unwrap_or_default();
     let key = FontsKey {
         document: document.map(|(id, _)| id),

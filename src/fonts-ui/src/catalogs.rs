@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,6 @@ use hikari_fonts::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_override_tags::{TokenKind, tokenize};
-use hikari_seams::MemoryFontSource;
 use hikari_settings::{ClashChoice, Tier, WindowId, ids};
 use hikari_shell::controls::TierTransfer;
 use hikari_shell::{
@@ -632,11 +631,15 @@ impl FontCatalogsEntity {
         let project_fonts = cx.new(ProjectFontsEntity::new);
         subs.push(
             cx.subscribe(&project_fonts, |this, _, _: &ProjectFontsChanged, cx| {
-                this.sync_project_fonts(cx)
+                if !this.sync_project_fonts(cx) {
+                    cx.emit(FontCatalogsEvent::FontsChanged(this.generation));
+                }
             }),
         );
         if let Some(ref workspace_entity) = workspace {
-            subs.push(cx.observe(workspace_entity, |this, _, cx| this.sync_project_fonts(cx)));
+            subs.push(cx.observe(workspace_entity, |this, _, cx| {
+                this.sync_project_fonts(cx);
+            }));
         }
 
         let mut entity = Self {
@@ -797,19 +800,16 @@ impl FontCatalogsEntity {
         &self.project_fonts
     }
 
-    /// The fonts from the Project's folders and the external folder, in the order they are drawn
-    /// with, without those the shown document has attached itself.
-    pub fn folder_font_leases(&self) -> Vec<FontAttachment> {
-        self.session_fonts
-            .snapshot()
-            .memory_fonts
+    /// The fonts `window` draws its subtitles with besides the attached ones: its Project's
+    /// folders first, then the external folder.
+    pub fn folder_font_leases(&self, window: WindowId, cx: &App) -> Vec<FontAttachment> {
+        let mut seen = HashSet::new();
+        self.project_fonts
+            .read(cx)
+            .for_session(window)
             .iter()
-            .filter(|font| {
-                matches!(
-                    font.source,
-                    MemoryFontSource::ProjectFolder | MemoryFontSource::ExternalDirectory
-                )
-            })
+            .chain(self.session_fonts.external_fonts())
+            .filter(|font| seen.insert(font.sha256))
             .map(|font| FontAttachment {
                 name: font.name.clone(),
                 bytes: Arc::clone(&font.bytes),
@@ -1483,16 +1483,19 @@ impl FontCatalogsEntity {
         true
     }
 
-    fn sync_project_fonts(&mut self, cx: &mut Context<Self>) {
+    /// Follows the active window's Project; false when its fonts are the same.
+    fn sync_project_fonts(&mut self, cx: &mut Context<Self>) -> bool {
         let window = self
             .workspace
             .as_ref()
             .map_or(WindowId(0), |workspace| workspace.read(cx).active_window());
         let fonts = self.project_fonts.read(cx).for_session(window);
-        if self.session_fonts.set_project_fonts(fonts) {
+        let changed = self.session_fonts.set_project_fonts(fonts);
+        if changed {
             self.publish_media_font_environment(cx);
             self.announce_fonts(cx);
         }
+        changed
     }
 
     fn bind_active_document(

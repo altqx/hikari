@@ -167,15 +167,17 @@ fn warn_unreadable(window: WindowId, folders: &[PathBuf], cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
     use std::path::Path;
+    use std::rc::Rc;
 
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_seams::NoopFontResolver;
     use hikari_shell::{OpenProject, WorkspaceEntity, WorkspaceHandle};
 
     use super::*;
-    use crate::{FallbackFontService, FontCatalogsHandle, register_fonts_ui};
+    use crate::{FallbackFontService, FontCatalogsEvent, FontCatalogsHandle, register_fonts_ui};
 
     fn project(root: &Path, font: &str) -> OpenProject {
         fs::create_dir_all(root.join("fonts")).unwrap();
@@ -188,15 +190,20 @@ mod tests {
         }
     }
 
-    fn drawn_with(cx: &mut TestAppContext) -> Vec<String> {
+    /// The fonts each of the two windows draws with, and those known for the active one.
+    fn fonts(cx: &mut TestAppContext) -> [String; 3] {
         cx.run_until_parked();
         cx.update(|cx| {
-            let catalogs = cx.global::<FontCatalogsHandle>().0.clone();
-            let fonts = catalogs.read(cx).folder_font_leases();
-            fonts
-                .iter()
-                .map(|font| String::from_utf8_lossy(&font.bytes).into_owned())
-                .collect()
+            let catalogs = cx.global::<FontCatalogsHandle>().0.read(cx);
+            [
+                catalogs.folder_font_leases(WindowId(0), cx),
+                catalogs.folder_font_leases(WindowId(1), cx),
+                catalogs.environment().attachments,
+            ]
+            .map(|fonts| {
+                let names: Vec<_> = fonts.into_iter().map(|font| font.name).collect();
+                names.join(" ")
+            })
         })
     }
 
@@ -224,20 +231,30 @@ mod tests {
             });
             (projects, workspace)
         });
-        assert_eq!(drawn_with(cx), ["one.ttf"]);
+        assert_eq!(fonts(cx), ["one.ttf", "two.ttf", "one.ttf"]);
 
         workspace.update(cx, |ws, cx| ws.activate_window(WindowId(1), cx));
-        assert_eq!(drawn_with(cx), ["two.ttf"]);
+        assert_eq!(fonts(cx), ["one.ttf", "two.ttf", "two.ttf"]);
 
-        workspace.update(cx, |ws, cx| ws.activate_window(WindowId(0), cx));
+        let announced = Rc::new(Cell::new(0));
+        let _watch = cx.update(|cx| {
+            let catalogs = cx.global::<FontCatalogsHandle>().0.clone();
+            let announced = Rc::clone(&announced);
+            cx.subscribe(&catalogs, move |_, event: &FontCatalogsEvent, _| {
+                if matches!(event, FontCatalogsEvent::FontsChanged(_)) {
+                    announced.set(announced.get() + 1);
+                }
+            })
+        });
         projects.update(cx, |p, cx| p.set_project(WindowId(0), Some(third), cx));
-        assert_eq!(drawn_with(cx), ["three.ttf"]);
+        assert_eq!(fonts(cx), ["three.ttf", "two.ttf", "two.ttf"]);
+        assert_eq!(announced.get(), 1);
 
         projects.update(cx, |p, cx| {
             p.set_project(WindowId(0), None, cx);
             p.set_project(WindowId(1), None, cx);
         });
-        assert_eq!(drawn_with(cx), Vec::<String>::new());
+        assert_eq!(fonts(cx), ["", "", ""]);
         let _ = fs::remove_dir_all(&root);
     }
 }

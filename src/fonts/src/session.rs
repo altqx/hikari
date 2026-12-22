@@ -88,6 +88,11 @@ impl SessionFonts {
         Arc::clone(&self.snapshot)
     }
 
+    /// The external folder's fonts, including those another tier has too.
+    pub fn external_fonts(&self) -> &[MemoryFont] {
+        &self.external
+    }
+
     /// Replaces the external directory font pool and advances `generation` if the effective set changed.
     pub fn set_external_fonts(&mut self, fonts: Vec<FontAttachment>) -> bool {
         self.external = memory_fonts(fonts, MemoryFontSource::ExternalDirectory);
