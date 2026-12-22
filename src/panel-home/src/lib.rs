@@ -6,7 +6,6 @@ pub mod crash_ui;
 pub mod getting_started_view;
 pub mod home_page;
 pub mod home_view;
-pub mod star_prompt_ui;
 
 pub use cold_start::{
     AudioDeviceEntry, AudioDevicesPort, ColdStartCallbacks, ColdStartShell,
@@ -29,4 +28,3 @@ pub use home_page::{
     ScrollingCardLayout, StartupOfferSnapshot, WhatsNewContent, WhatsNewItem, jpeg_dimensions,
 };
 pub use home_view::{HomeEvent, HomePageView, HomePluginsSummary, keys_for, recent_menu_items};
-pub use star_prompt_ui::{StarPromptToastState, StarPromptUiController};

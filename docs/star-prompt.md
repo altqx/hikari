@@ -25,5 +25,5 @@ Nothing is sent for it, except with usage data on: `star_prompt_shown` and `star
 
 ## For developers
 
-- `src/app/star_prompt.cpp` holds the counters and every rule; Main.qml passes the playback, full-screen and dialog state to `offer()` when it emits `due()`, then shows the toast.
-- `hikari_ui_star_prompt_tests` checks each rule with a fake clock; `hikari_ui_star_prompt_ui_tests` shows the toast in the window, clicks Star on GitHub through a fake opener and checks it never comes back.
+- `src/telemetry/src/star_prompt.rs` holds the counters and every rule, and its test checks them with a fake clock.
+- `src/app/src/lifecycle/star_prompt.rs` passes the playback, full-screen and dialog state to `offer()` once a minute, then shows the toast.

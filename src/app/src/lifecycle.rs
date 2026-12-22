@@ -21,6 +21,7 @@ mod release_notes;
 mod report_issue;
 mod saving;
 pub(crate) mod session;
+mod star_prompt;
 pub(crate) mod telemetry;
 mod updates_ui;
 
@@ -202,6 +203,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     if config.interactive {
         UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
+        star_prompt::install(cx);
         cx.on_app_quit(|cx| {
             let action = updates(cx).map(|u| u.read(cx).install_at_exit());
             *EXIT_ACTION.lock().unwrap_or_else(|e| e.into_inner()) = action;

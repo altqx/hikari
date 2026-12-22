@@ -134,6 +134,12 @@ pub(crate) fn is_open(id: &str, cx: &App) -> bool {
     })
 }
 
+pub(crate) fn any_open(cx: &App) -> bool {
+    cx.try_global::<OpenDialogs>().is_some_and(|d| {
+        !d.windows.is_empty() || d.hosted.values().any(|entry| entry.handle.is_open(cx))
+    })
+}
+
 pub(crate) fn close(id: &str, cx: &mut App) {
     let handle = cx
         .try_global::<OpenDialogs>()
