@@ -14,6 +14,7 @@ use crate::registry::{
 };
 
 const AI_EXCLUDE_SETTING: &str = "ai.exclude";
+const TRUSTED_FOLDERS_SETTING: &str = "trust.folders";
 
 pub(crate) fn op_project_info(host: &ApiHost<'_>) -> ApiResult {
     Ok(json!({ "project": project_json(host) }))
@@ -403,6 +404,12 @@ fn check_app_setting(
             key,
             "AI callers can't change ai.exclude; only the user decides what is never sent."
                 .to_owned(),
+        ));
+    }
+    if key == TRUSTED_FOLDERS_SETTING {
+        return Err(private(
+            key,
+            "Only the user decides which folders are trusted.".to_owned(),
         ));
     }
     if kept_from(caller, key) {
