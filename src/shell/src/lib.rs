@@ -53,6 +53,7 @@ pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
+pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod window_frame;
@@ -242,6 +243,10 @@ pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, s
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
     TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+};
+pub use unapplied_work::{
+    UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
+    register_unapplied_work,
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
