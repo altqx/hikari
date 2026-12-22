@@ -14,6 +14,7 @@ use hikari_ai_ui::{AiReviewHub, InlineAiLayer, ReviewHubChanged, ReviewPanelRegi
 use hikari_api::Caller;
 use hikari_dock::DockWorkspace;
 use hikari_document::{Command, DocumentId, LineId, SharedLine, SubtitleDocument};
+use hikari_panel_tabs::TabReview;
 use hikari_settings::ids;
 use hikari_shell::{
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingsHandle, StatusBarHandle,
@@ -434,6 +435,21 @@ pub fn install_ai_review(
     })
     .detach();
     AiReviewWiring { controller }
+}
+
+pub(crate) fn tab_reviews(hub: &Entity<AiReviewHub>, cx: &App) -> HashMap<DocumentId, TabReview> {
+    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+    let hub = hub.read(cx);
+    let review = |&document: &DocumentId| {
+        let waiting = hub.waiting_in(document, cx);
+        let by_child = hub.waiting_by_child(document, cx);
+        (waiting > 0).then_some((document, TabReview { waiting, by_child }))
+    };
+    workspace
+        .open_documents()
+        .iter()
+        .filter_map(review)
+        .collect()
 }
 
 /// While `dock` shows its Original text panel, AI translations show there and not over the Grid.

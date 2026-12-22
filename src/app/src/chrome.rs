@@ -11,6 +11,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
     WindowControlArea, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
@@ -352,6 +353,13 @@ impl WindowChrome {
             }),
             cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
+        if let Some(hub) = AiReviewHub::global(cx) {
+            subscriptions.push(cx.subscribe(&hub, |this, hub, _: &ReviewHubChanged, cx| {
+                let reviews = crate::ai_review::tab_reviews(&hub, cx);
+                this.tabs
+                    .update(cx, |tabs, cx| tabs.set_reviews(reviews, cx));
+            }));
+        }
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe_in(
                 &ws,
