@@ -580,6 +580,7 @@ struct Live {
 #[derive(Default)]
 struct AgentCache {
     valid: bool,
+    searched: bool,
     found: HashMap<String, bool>,
     custom: Vec<AcpAgent>,
     acp: Vec<AcpAgent>,
@@ -750,6 +751,7 @@ impl AiFeatures {
                 self.rebuild_agent_cache();
                 self.sync_acp_agents();
                 self.emit_agents_changed();
+                self.search_catalog();
             }
             setting_ids::AI_MCP_SERVERS | setting_ids::AI_MCP_PLUGIN_SERVERS => {
                 let servers = self.mcp_servers();
@@ -912,6 +914,7 @@ impl AiFeatures {
                 }
             }
             self.apply_web_search();
+            self.search_catalog();
         } else {
             let old_host = {
                 let mut inner = self.state.inner.lock().expect("features");
@@ -1889,6 +1892,9 @@ impl AiFeatures {
     }
 
     pub fn refresh_agents(&self) {
+        if self.search_catalog() {
+            return;
+        }
         self.rebuild_agent_cache();
         self.sync_acp_agents();
         self.emit_agents_changed();
@@ -1991,10 +1997,30 @@ impl AiFeatures {
     }
 
     fn ensure_agent_cache(&self) {
-        if self.state.inner.lock().expect("features").cache.valid {
-            return;
+        let searched = {
+            let inner = self.state.inner.lock().expect("features");
+            if inner.cache.valid {
+                return;
+            }
+            inner.cache.searched
+        };
+        if !searched {
+            self.search_catalog();
         }
         self.rebuild_agent_cache();
+    }
+
+    /// Where `command` was found: in the catalogue, which searches in the background, or by `search`.
+    fn found_program(&self, command: &str, search: impl FnOnce() -> Option<PathBuf>) -> String {
+        {
+            let inner = self.state.inner.lock().expect("features");
+            if let Some(catalog) = &inner.catalog {
+                return catalog.path(command);
+            }
+        }
+        search().map_or_else(String::new, |program| {
+            program.to_string_lossy().into_owned()
+        })
     }
 
     fn rebuild_agent_cache(&self) {
@@ -2005,38 +2031,31 @@ impl AiFeatures {
 
         if let Some(ref on_path) = self.state.ports.agent_on_path {
             for name in ["claude", "codex"] {
-                found.insert(name.to_owned(), on_path(name));
+                let program = self.found_program(name, || on_path(name).then(|| name.into()));
+                let offered = !program.is_empty() && self.acp_refusal(&program).is_empty();
+                found.insert(name.to_owned(), offered);
             }
         }
         if let Some(ref finder) = self.state.ports.acp_cli {
-            for (id, name, cli) in [
+            let builtin = [
                 (OPENCODE_AGENT_ID, "OpenCode", "opencode"),
                 (ANTIGRAVITY_AGENT_ID, "Antigravity", "agy"),
-            ] {
-                if let Some(prog) = finder(cli) {
-                    let prog_str = prog.to_string_lossy().into_owned();
-                    if self.acp_refusal(&prog_str).is_empty() {
-                        acp.push(AcpAgent {
-                            id: id.to_owned(),
-                            name: name.to_owned(),
-                            command: cli.to_owned(),
-                            arguments: String::new(),
-                            program: prog_str,
-                        });
-                    } else {
-                        refused_in_projects.insert(id.to_owned());
-                    }
+            ]
+            .map(|(id, name, command)| AcpAgent {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                command: command.to_owned(),
+                ..AcpAgent::default()
+            });
+            for mut agent in builtin.into_iter().chain(custom.iter().cloned()) {
+                agent.program = self.found_program(&agent.command, || finder(&agent.command));
+                if agent.program.is_empty() {
+                    continue;
                 }
-            }
-            for mut agent in custom.clone() {
-                if let Some(prog) = finder(&agent.command) {
-                    let prog_str = prog.to_string_lossy().into_owned();
-                    agent.program = prog_str.clone();
-                    if self.acp_refusal(&prog_str).is_empty() {
-                        acp.push(agent);
-                    } else {
-                        refused_in_projects.insert(agent.id.clone());
-                    }
+                if self.acp_refusal(&agent.program).is_empty() {
+                    acp.push(agent);
+                } else {
+                    refused_in_projects.insert(agent.id);
                 }
             }
         }
@@ -2047,6 +2066,33 @@ impl AiFeatures {
         inner.cache.acp = acp;
         inner.cache.refused_in_projects = refused_in_projects;
         inner.cache.valid = true;
+    }
+
+    /// Searches for the agents' programs again in the background. `false` without a catalogue.
+    fn search_catalog(&self) -> bool {
+        let mut commands: Vec<String> = ["claude", "codex", "opencode", "agy"]
+            .map(str::to_owned)
+            .into();
+        for custom in self.parse_custom_agent_specs() {
+            if !commands.contains(&custom.command) {
+                commands.push(custom.command);
+            }
+        }
+        let state = Arc::downgrade(&self.state);
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.cache.searched = true;
+        let Some(catalog) = &inner.catalog else {
+            return false;
+        };
+        catalog.refresh(commands, Vec::new(), move || {
+            if let Some(state) = state.upgrade() {
+                let features = Self { state };
+                features.rebuild_agent_cache();
+                features.sync_acp_agents();
+                features.emit_agents_changed();
+            }
+        });
+        true
     }
 
     fn sync_acp_agents(&self) {
