@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
+use std::thread::JoinHandle;
 
 use futures::channel::oneshot;
 use hikari_api::{
@@ -8,9 +9,7 @@ use hikari_api::{
     VideoFrameRequest, composite_overlay,
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
-use hikari_external_aligner::{
-    AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, ExternalAligner,
-};
+use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
 use hikari_media_helper::shrink::shrink_frame;
 use hikari_seams::{
     SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
@@ -84,11 +83,13 @@ pub(super) enum Wanted {
 }
 
 impl Wanted {
+    /// Whether `other`'s answer serves this too. The user approves each run of an aligner, so one
+    /// call never gets a second run, even when its Lines change meanwhile.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
-            (Self::Align { request, .. }, Self::Align { request: other, .. }) => request == other,
+            (Self::Align { .. }, Self::Align { .. }) => true,
             _ => false,
         }
     }
@@ -144,6 +145,30 @@ enum VideoJob {
 /// Does API calls' slow work: one thread decodes and draws, apart from playback's decoder.
 pub(super) struct Studio {
     video: mpsc::Sender<VideoJob>,
+    onsets: Arc<Mutex<Option<FoundOnsets>>>,
+    aligners: Mutex<Vec<JoinHandle<()>>>,
+    quitting: Arc<AtomicBool>,
+}
+
+struct FoundOnsets {
+    audio: Weak<DisplayAudio>,
+    onsets: Vec<i32>,
+}
+
+fn onsets_of(audio: &Arc<DisplayAudio>, found: &Mutex<Option<FoundOnsets>>) -> Option<Vec<i32>> {
+    let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = found
+        .as_ref()
+        .filter(|found| Weak::ptr_eq(&found.audio, &Arc::downgrade(audio)));
+    if let Some(found) = same {
+        return Some(found.onsets.clone());
+    }
+    let onsets = detect_vocal_onsets(audio.as_ref(), None)?;
+    *found = Some(FoundOnsets {
+        audio: Arc::downgrade(audio),
+        onsets: onsets.clone(),
+    });
+    Some(onsets)
 }
 
 impl Studio {
@@ -166,7 +191,12 @@ impl Studio {
                     }
                 }
             })?;
-        Ok(Self { video })
+        Ok(Self {
+            video,
+            onsets: Arc::default(),
+            aligners: Mutex::default(),
+            quitting: Arc::default(),
+        })
     }
 
     /// Closes the decoder unless it has `video` open, so a long video is indexed only once.
@@ -181,23 +211,42 @@ impl Studio {
             Wanted::Video(work) => {
                 let _ = self.video.send(VideoJob::Work(work, reply));
             }
-            Wanted::Onsets(audio) => run_apart(reply, move || {
-                Done::Onsets(detect_vocal_onsets(audio.as_ref(), None))
-            }),
+            Wanted::Onsets(audio) => {
+                let found = Arc::clone(&self.onsets);
+                let _ = run_apart(reply, move || Done::Onsets(onsets_of(&audio, &found)));
+            }
             Wanted::Align { request, audio } => {
-                run_apart(reply, move || Done::Align(align(request, audio)));
+                let quitting = Arc::clone(&self.quitting);
+                let started =
+                    run_apart(reply, move || Done::Align(align(request, audio, &quitting)));
+                let mut aligners = self.aligners.lock().unwrap_or_else(PoisonError::into_inner);
+                aligners.retain(|aligner| !aligner.is_finished());
+                aligners.extend(started);
             }
         }
         done
     }
+
+    /// Ends the aligners that still run and waits until their work folders are gone.
+    pub(super) fn end_aligners(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        let aligners =
+            std::mem::take(&mut *self.aligners.lock().unwrap_or_else(PoisonError::into_inner));
+        for aligner in aligners {
+            let _ = aligner.join();
+        }
+    }
 }
 
-fn run_apart(reply: Reply, work: impl FnOnce() -> Done + Send + 'static) {
-    let _ = std::thread::Builder::new()
+fn run_apart(
+    reply: Reply,
+    work: impl FnOnce() -> Done + Send + 'static,
+) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new()
         .name("api-audio".to_owned())
         .spawn(move || {
             let _ = reply.send(work());
-        });
+        })
 }
 
 struct AlignedAudio(Arc<DisplayAudio>);
@@ -217,7 +266,11 @@ impl AudioSource for AlignedAudio {
     }
 }
 
-fn align(request: AlignRequest, audio: Option<Arc<DisplayAudio>>) -> AlignResult {
+fn align(
+    request: AlignRequest,
+    audio: Option<Arc<DisplayAudio>>,
+    quitting: &AtomicBool,
+) -> AlignResult {
     let job = AlignJob {
         program: if request.program == "mfa" {
             AlignProgram::Mfa
@@ -232,8 +285,14 @@ fn align(request: AlignRequest, audio: Option<Arc<DisplayAudio>>) -> AlignResult
         acoustic_model: request.acoustic_model,
     };
     let audio = audio.map(AlignedAudio);
-    let outcome = ExternalAligner::new(std::env::temp_dir())
-        .run_sync(&job, audio.as_ref().map(|audio| audio as &dyn AudioSource));
+    let program = hikari_agent_catalog::program_on_path(job.program.binary_name());
+    let outcome = run_aligner(
+        &std::env::temp_dir(),
+        program.as_deref(),
+        &job,
+        audio.as_ref().map(|audio| audio as &dyn AudioSource),
+        quitting,
+    );
     AlignResult {
         outcome: match outcome.kind {
             AlignOutcomeKind::Aligned => "aligned",
@@ -473,4 +532,27 @@ fn packed(rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u
         out.extend_from_slice(rows.get(start..start.checked_add(row)?)?);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_call_runs_an_aligner_once_even_when_its_lines_change() {
+        let wanted = |start_ms| Wanted::Align {
+            request: AlignRequest {
+                start_ms,
+                ..AlignRequest::default()
+            },
+            audio: None,
+        };
+        let mut slow = SlowWork::default();
+        assert!(slow.ask(wanted(0)).is_none());
+        let run = slow.take_missing().unwrap();
+        slow.give(run, Done::Align(AlignResult::default()));
+
+        assert!(matches!(slow.ask(wanted(500)), Some(Done::Align(_))));
+        assert!(slow.take_missing().is_none());
+    }
 }

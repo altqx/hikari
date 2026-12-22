@@ -3815,6 +3815,7 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-agent-catalog",
  "hikari-ai",
  "hikari-ai-ui",
  "hikari-api",

@@ -559,6 +559,12 @@ fn studio(cx: &mut App) -> Option<Rc<Studio>> {
     let decoders = cx.try_global::<ApiVideoDecoders>()?.0.clone();
     let studio = Rc::new(Studio::start(decoders).ok()?);
     cx.global_mut::<AppApi>().studio = Some(Rc::clone(&studio));
+    let at_quit = Rc::clone(&studio);
+    cx.on_app_quit(move |_| {
+        at_quit.end_aligners();
+        async {}
+    })
+    .detach();
     Some(studio)
 }
 
