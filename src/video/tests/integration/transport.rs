@@ -656,8 +656,8 @@ fn seek_then_play_starts_at_sought_frame_across_direct_grid_and_audio_sources() 
 
             let stale_gen = video.seek_generation();
             let stale_frame = video.current_presented().expect("frame 0").frame.clone();
-            let presented = video.seek_us(seek_us, round_t0).expect("seek to target");
-            let target = presented.frame.index;
+            video.seek_us(seek_us, round_t0).expect("seek to target");
+            let target = video.current_presented().expect("target").frame.index;
             assert!((target - 240).abs() <= 1, "expected ~240, got {target}");
             assert_eq!(video.current_frame(), target);
             assert!(!video.is_playing());
