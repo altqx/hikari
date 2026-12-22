@@ -157,8 +157,8 @@ pub use i18n_layout::{
     program_direction,
 };
 pub use inline_bars::{
-    BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
-    register_inline_bar_source,
+    BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
+    inline_bar_order, inline_bars, register_inline_bar_source,
 };
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,

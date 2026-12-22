@@ -154,7 +154,11 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
 fn lua_helper_path() -> PathBuf {
-    let name = format!("hikari-lua-helper{}", env::consts::EXE_SUFFIX);
+    helper_path("hikari-lua-helper")
+}
+
+fn helper_path(program: &str) -> PathBuf {
+    let name = format!("{program}{}", env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {

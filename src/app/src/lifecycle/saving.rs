@@ -188,7 +188,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let extension = native.unwrap_or_else(|| own_extension(format));
     let base = video_to_name_after(id, cx).or_else(|| {
         cx.try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from))
+            .and_then(|h| h.0.read(cx).suggested_path(id).map(PathBuf::from))
     });
     let label = tab_title(id, cx);
     let suggested = base

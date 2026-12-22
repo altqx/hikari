@@ -1,34 +1,99 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Context, Entity, EntityId, FocusHandle, Focusable, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, px,
 };
+use hikari_ass::ass_time_text;
+use hikari_document::{DocumentId, LineId, Selection};
 use hikari_i18n::FluentValue;
 use hikari_matroska::{
-    EbmlMatroskaPort, MatroskaLoadHooks, MatroskaLoaded, MatroskaSubtitleLoad,
-    subtitles_from_mkv_enabled,
+    HelperMatroskaPort, MatroskaFailure, MatroskaLoadHooks, MatroskaLoadState, MatroskaLoaded,
+    MatroskaSubtitleLoad, subtitles_from_mkv_enabled,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, DialogContent, MediaSessionHandle, PickRequest, QuickPickItem,
-    ToastHandle, ToastLevel, WorkspaceHandle, pick_from, save_document_then,
+    BarCommand, CommandAvailability, DialogContent, InlineBarAction, InlineBarProgress,
+    InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, MediaSessionHandle,
+    PickRequest, PushButtonKind, QuickPickItem, ToastHandle, ToastLevel, WorkspaceHandle,
+    command_window, pick_from, post_notice, save_document_then,
 };
 use serde_json::Value;
 
-use super::active_session;
 use super::kit::{self, DialogBody, Palette, body_column, button, tr, tr_args};
 
+pub(super) const CANCEL_COMMAND_ID: &str = "matroska.cancel_import";
 const SAVE_QUESTION_ID: &str = "mkvSaveQuestion";
+const POLL_EVERY: Duration = Duration::from_millis(30);
 
-type Load = MatroskaSubtitleLoad<EbmlMatroskaPort>;
+/// Where the `hikari-media-helper` program is; the app sets it at startup.
+pub struct MediaHelperPath(pub PathBuf);
+
+impl Global for MediaHelperPath {}
 
 #[derive(Default)]
 struct Outcome {
     no_tracks: bool,
     choose: Option<Vec<Vec<u8>>>,
     loaded: Option<MatroskaLoaded>,
+    cannot_open: Option<String>,
+    failure: Option<MatroskaFailure>,
+    reading_since: Option<Instant>,
+    percent: i32,
+}
+
+/// The tab an import was started from. If it changed by the time the track is read, the track
+/// opens in a new tab, so nothing typed meanwhile is lost.
+#[derive(Clone, PartialEq)]
+struct Target {
+    window: WindowId,
+    document: Option<DocumentId>,
+    session: Option<EntityId>,
+    revision: u64,
+    draft: Option<(LineId, Option<Vec<u8>>)>,
+    video: Option<PathBuf>,
+}
+
+impl Target {
+    fn of(window: WindowId, cx: &App) -> Self {
+        let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
+        let document = ws.and_then(|ws| ws.active_in(window));
+        let entity = ws.and_then(|ws| ws.active_session_in(window));
+        let session = entity.as_ref().map(|entity| entity.read(cx).session());
+        Self {
+            window,
+            document,
+            session: entity.as_ref().map(Entity::entity_id),
+            revision: session.map_or(0, |s| s.revision()),
+            draft: session
+                .and_then(|s| Some((s.draft_line()?, s.draft_text().map(<[u8]>::to_vec)))),
+            video: video_path(cx),
+        }
+    }
+}
+
+struct Import {
+    load: MatroskaSubtitleLoad<HelperMatroskaPort>,
+    port: Rc<HelperMatroskaPort>,
+    outcome: Rc<RefCell<Outcome>>,
+    target: Target,
+    new_tab: bool,
+    mkv: PathBuf,
+}
+
+#[derive(Default)]
+struct MkvImport {
+    running: Option<Rc<Import>>,
+}
+
+impl Global for MkvImport {}
+
+fn running(cx: &App) -> Option<Rc<Import>> {
+    cx.try_global::<MkvImport>()?.running.clone()
 }
 
 fn video_path(cx: &App) -> Option<PathBuf> {
@@ -51,94 +116,154 @@ pub(super) fn availability(cx: &App) -> CommandAvailability {
     }
 }
 
-pub(super) fn begin(args: &Value, cx: &mut App) {
-    let explicit = args
-        .get("file")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let new_tab = explicit.is_some();
-    let Some(path) = explicit.or_else(|| source_available(cx)) else {
+pub(super) fn begin(args: &Value, window: Option<&Window>, cx: &mut App) {
+    let Some(shell) = command_window(window, cx) else {
         return;
     };
-    let modified =
-        !new_tab && active_session(cx).is_some_and(|(_, entity)| entity.read(cx).is_dirty());
-    if modified {
-        let title = active_title(cx);
-        let source = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        kit::open_dialog(SAVE_QUESTION_ID, true, cx, move |_, cx| SaveQuestion {
-            focus: cx.focus_handle(),
-            default_button: cx.focus_handle().tab_stop(true),
-            title,
-            source,
-            path,
-        });
-    } else {
-        start(path, new_tab, cx);
+    let file = args.get("file").and_then(Value::as_str).unwrap_or_default();
+    if !file.is_empty() {
+        begin_mkv_import(file.into(), shell, cx);
+    } else if let Some(path) = source_available(cx) {
+        ask(path, shell, false, cx);
     }
 }
 
-fn active_title(cx: &App) -> String {
-    let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
-        return String::new();
-    };
-    let ws = ws.0.read(cx);
-    ws.active_document()
-        .and_then(|id| ws.destination(id))
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
+/// Imports the subtitles of the MKV at `path` into `window`: in its current tab, or in a new one
+/// when that tab already belongs to a subtitle file.
+pub fn begin_mkv_import(path: PathBuf, window: WindowId, cx: &mut App) {
+    let new_tab = cx.try_global::<WorkspaceHandle>().is_some_and(|ws| {
+        let ws = ws.0.read(cx);
+        ws.active_in(window)
+            .is_some_and(|id| ws.destination(id).is_some() || ws.title(id).is_some())
+    });
+    ask(path, window, new_tab, cx);
 }
 
-fn save_and_start(path: PathBuf, cx: &mut App) {
-    let Some((document, _)) = active_session(cx) else {
+fn ask(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
+    if running(cx).is_some() {
+        return;
+    }
+    let Some(title) = (!new_tab).then(|| modified_title(window, cx)).flatten() else {
+        start(path, window, new_tab, cx);
+        return;
+    };
+    kit::open_dialog(SAVE_QUESTION_ID, true, cx, move |_, cx| SaveQuestion {
+        focus: cx.focus_handle(),
+        default_button: cx.focus_handle().tab_stop(true),
+        title,
+        path,
+        window,
+    });
+}
+
+fn save_and_start(path: PathBuf, window: WindowId, cx: &mut App) {
+    let current = move |cx: &App| {
+        let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        ws.active_in(window)
+    };
+    let Some(document) = current(cx) else {
         return;
     };
     save_document_then(
         document,
         move |saved, cx| {
-            if saved && active_session(cx).is_some_and(|(shown, _)| shown == document) {
-                start(path, false, cx);
+            if saved && current(cx) == Some(document) {
+                start(path, window, false, cx);
             }
         },
         cx,
     );
 }
 
-fn start(path: PathBuf, new_tab: bool, cx: &mut App) {
-    let outcome = Rc::new(RefCell::new(Outcome::default()));
-    let hooks = MatroskaLoadHooks {
-        no_tracks: Some(Box::new({
-            let outcome = outcome.clone();
-            move || outcome.borrow_mut().no_tracks = true
-        })),
-        choose_track: Some(Box::new({
-            let outcome = outcome.clone();
-            move |labels: &[Vec<u8>]| outcome.borrow_mut().choose = Some(labels.to_vec())
-        })),
-        loaded: Some(Box::new({
-            let outcome = outcome.clone();
-            move |loaded| outcome.borrow_mut().loaded = Some(loaded)
-        })),
-        ..MatroskaLoadHooks::default()
-    };
-    let load = Load::new(Rc::new(EbmlMatroskaPort::new()), hooks);
-    load.start(path.to_string_lossy().into_owned());
-    settle(&load, &outcome, new_tab, cx);
+fn modified_title(window: WindowId, cx: &App) -> Option<String> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let id = ws.active_in(window)?;
+    ws.session(id, cx)?.is_dirty().then(|| {
+        ws.destination(id)
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| ws.title(id).map(str::to_owned))
+            .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
+    })
 }
 
-fn settle(load: &Load, outcome: &Rc<RefCell<Outcome>>, new_tab: bool, cx: &mut App) {
-    let (no_tracks, choose, loaded) = {
-        let mut o = outcome.borrow_mut();
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn hooks(outcome: &Rc<RefCell<Outcome>>) -> MatroskaLoadHooks {
+    let record = |f: fn(&mut Outcome)| {
+        let outcome = outcome.clone();
+        Box::new(move || f(&mut outcome.borrow_mut()))
+    };
+    let [opened, chosen, progress, loaded, ended] = std::array::from_fn(|_| outcome.clone());
+    MatroskaLoadHooks {
+        cannot_open: Some(Box::new(move |text| {
+            opened.borrow_mut().cannot_open = Some(text.to_owned());
+        })),
+        no_tracks: Some(record(|o| o.no_tracks = true)),
+        choose_track: Some(Box::new(move |labels: &[Vec<u8>]| {
+            chosen.borrow_mut().choose = Some(labels.to_vec());
+        })),
+        reading: Some(record(|o| o.reading_since = Some(Instant::now()))),
+        progress: Some(Box::new(move |percent| {
+            progress.borrow_mut().percent = percent;
+        })),
+        loaded: Some(Box::new(move |result| {
+            loaded.borrow_mut().loaded = Some(result);
+        })),
+        ended: Some(Box::new(move |failure| {
+            ended.borrow_mut().failure = Some(failure);
+        })),
+    }
+}
+
+fn start(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
+    let helper = cx
+        .try_global::<MediaHelperPath>()
+        .map_or_else(PathBuf::new, |helper| helper.0.clone());
+    let port = Rc::new(HelperMatroskaPort::new(helper));
+    let outcome = Rc::new(RefCell::new(Outcome::default()));
+    let load = MatroskaSubtitleLoad::new(port.clone(), hooks(&outcome));
+    let import = Rc::new(Import {
+        load: load.clone(),
+        port,
+        outcome,
+        target: Target::of(window, cx),
+        new_tab,
+        mkv: path.clone(),
+    });
+    cx.set_global(MkvImport {
+        running: Some(import.clone()),
+    });
+    load.start(path.to_string_lossy().into_owned());
+    cx.spawn(async move |cx| {
+        while cx.update(|cx| advance(&import, cx)) {
+            cx.background_executor().timer(POLL_EVERY).await;
+        }
+    })
+    .detach();
+}
+
+/// Takes what the helper has sent and shows it; `false` once the import is over.
+fn advance(import: &Rc<Import>, cx: &mut App) -> bool {
+    import.port.poll();
+    let (no_tracks, choose, loaded, cannot_open, failure, reading) = {
+        let mut o = import.outcome.borrow_mut();
         (
             std::mem::take(&mut o.no_tracks),
             o.choose.take(),
             o.loaded.take(),
+            o.cannot_open.take(),
+            o.failure.take(),
+            o.reading_since.is_some(),
         )
     };
+    if let Some(labels) = choose {
+        ask_track(import, &labels, cx);
+    }
     if no_tracks {
         let message = format!(
             "{}: {}",
@@ -150,32 +275,39 @@ fn settle(load: &Load, outcome: &Rc<RefCell<Outcome>>, new_tab: bool, cx: &mut A
                 t.push(ToastLevel::Info, message, None, cx);
             });
         }
+    } else if let Some(failure) = failure.filter(|f| *f != MatroskaFailure::Cancelled) {
+        let reason = cannot_open.unwrap_or_else(|| match failure {
+            MatroskaFailure::HelperLost => tr(cx, "matroska-the-media-helper-stopped").to_string(),
+            _ => file_name(&import.mkv),
+        });
+        report(import.target.window, reason, cx);
     }
-    if let Some(labels) = choose {
-        let load = load.clone();
-        let outcome = outcome.clone();
-        ask_track(
-            &labels,
-            move |track, cx| match track {
-                Some(track) => {
-                    load.choose(track);
-                    settle(&load, &outcome, new_tab, cx);
-                }
-                None => load.cancel(),
-            },
-            cx,
-        );
+    let over = import.load.state() == MatroskaLoadState::Idle;
+    if over {
+        cx.set_global(MkvImport::default());
     }
     if let Some(loaded) = loaded {
-        apply(loaded, new_tab, cx);
+        apply(import, loaded, cx);
     }
+    if over || reading {
+        cx.refresh_windows();
+    }
+    !over
 }
 
-fn ask_track(
-    labels: &[Vec<u8>],
-    done: impl FnOnce(Option<isize>, &mut App) + 'static,
-    cx: &mut App,
-) {
+fn report(window: WindowId, reason: String, cx: &mut App) {
+    let title = tr(cx, "matroska-load-subtitles-from-an-mkv");
+    let text = tr_args(
+        cx,
+        "matroska-indexing-error-occurred",
+        &[("arg1", FluentValue::from(reason))],
+    );
+    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
+    notice.window = Some(window);
+    post_notice(cx, notice);
+}
+
+fn ask_track(import: &Rc<Import>, labels: &[Vec<u8>], cx: &mut App) {
     let items = labels.iter().enumerate().map(|(row, label)| {
         QuickPickItem::new(row.to_string(), String::from_utf8_lossy(label).into_owned())
     });
@@ -185,23 +317,101 @@ fn ask_track(
         items: items.collect(),
         ..PickRequest::default()
     };
+    let load = import.load.clone();
     pick_from(
         request,
-        move |id, cx| done(id.and_then(|id| id.parse().ok()), cx),
+        move |id, _| match id.and_then(|id| id.parse().ok()) {
+            Some(track) => load.choose(track),
+            None => load.cancel(),
+        },
         cx,
     );
 }
 
-fn apply(loaded: MatroskaLoaded, new_tab: bool, cx: &mut App) {
+pub(super) fn cancel(cx: &mut App) {
+    if let Some(import) = running(cx) {
+        import.load.cancel();
+    }
+}
+
+/// qt-final's `mkvProgress` bar, on the tab the import was started from.
+pub(super) fn progress_bar(cx: &App) -> Vec<InlineBarSpec> {
+    let Some(import) = running(cx) else {
+        return Vec::new();
+    };
+    let shown = cx.try_global::<WorkspaceHandle>().is_some_and(|ws| {
+        let ws = ws.0.read(cx);
+        ws.active_window() == import.target.window && ws.active_document() == import.target.document
+    });
+    let outcome = import.outcome.borrow();
+    let Some(since) = outcome.reading_since.filter(|_| shown) else {
+        return Vec::new();
+    };
+    let elapsed = ass_time_text(since.elapsed().as_millis() as i64);
+    vec![InlineBarSpec {
+        key: "mkvProgress".into(),
+        severity: InlineBarSeverity::Info,
+        icon_role: None,
+        text: tr_args(
+            cx,
+            "matroska-loading-subtitles-from",
+            &[("arg1", FluentValue::from(file_name(&import.mkv)))],
+        ),
+        progress: Some(InlineBarProgress {
+            fraction: outcome.percent as f32 / 100.0,
+            note: tr_args(
+                cx,
+                "matroska-time-elapsed",
+                &[("arg1", FluentValue::from(elapsed))],
+            ),
+        }),
+        actions: vec![InlineBarAction {
+            icon_role: None,
+            label: tr(cx, "matroska-cancel").to_string(),
+            kind: PushButtonKind::Normal,
+            enabled: true,
+            command: BarCommand::new(CANCEL_COMMAND_ID),
+        }],
+        close: None,
+    }]
+}
+
+fn apply(import: &Import, loaded: MatroskaLoaded, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let previous = (!new_tab).then(|| ws.read(cx).active_document()).flatten();
+    let window = import.target.window;
+    let path = PathBuf::from(loaded.subtitle_path);
+    let unchanged = !import.new_tab && Target::of(window, cx) == import.target;
+    let replaced = import.target.document.filter(|_| unchanged);
     ws.update(cx, |ws, cx| {
-        ws.create_unsaved(loaded.document, cx);
-        if let Some(old) = previous {
-            ws.close(old, cx);
-        }
+        let row = replaced
+            .and_then(|old| {
+                let session = ws.session(old, cx)?;
+                session.document().row(session.selection().active?)
+            })
+            .unwrap_or(0);
+        let new = match replaced {
+            Some(old) => ws.replace_with_unsaved(old, loaded.document, cx),
+            None => Some(ws.create_unsaved_in(window, loaded.document, cx)),
+        };
+        let Some(new) = new else {
+            return;
+        };
+        ws.suggest_path(new, path, cx);
+        let Some(entity) = ws.session_entity(new) else {
+            return;
+        };
+        entity.update(cx, |entity, cx| {
+            let lines = entity.document().lines();
+            let line = lines
+                .map(|line| line.id)
+                .enumerate()
+                .take_while(|(at, _)| *at <= row);
+            if let Some((_, line)) = line.last() {
+                entity.set_selection(Selection::single(line), cx);
+            }
+        });
     });
 }
 
@@ -209,17 +419,17 @@ struct SaveQuestion {
     focus: FocusHandle,
     default_button: FocusHandle,
     title: String,
-    source: String,
     path: PathBuf,
+    window: WindowId,
 }
 
 impl SaveQuestion {
     fn answer(&mut self, save: Option<bool>, cx: &mut App) {
         kit::finish(SAVE_QUESTION_ID, save.is_some(), cx);
-        let path = self.path.clone();
+        let (path, window) = (self.path.clone(), self.window);
         match save {
-            Some(true) => save_and_start(path, cx),
-            Some(false) => start(path, false, cx),
+            Some(true) => save_and_start(path, window, cx),
+            Some(false) => start(path, window, false, cx),
             None => {}
         }
     }
@@ -293,7 +503,7 @@ impl Render for SaveQuestion {
         let detail = tr_args(
             cx,
             "matroska-the-subtitles-from-replace-this",
-            &[("arg1", FluentValue::from(self.source.clone()))],
+            &[("arg1", FluentValue::from(file_name(&self.path)))],
         );
         div()
             .track_focus(&self.focus)

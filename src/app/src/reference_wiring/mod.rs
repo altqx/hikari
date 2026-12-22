@@ -273,6 +273,7 @@ pub(crate) fn install(cx: &mut App) {
                     sync_reference_dock(reference.is_some(), cx);
                 }
                 WorkspaceChanged::Activated(_)
+                | WorkspaceChanged::Replaced { .. }
                 | WorkspaceChanged::Opened(_)
                 | WorkspaceChanged::Closed(_) => {
                     follow_and_show(false, cx);

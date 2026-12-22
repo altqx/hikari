@@ -1356,6 +1356,13 @@ pub enum WorkspaceChanged {
     Opened(DocumentId),
     Activated(Option<DocumentId>),
     Closed(DocumentId),
+    /// `new` takes `old`'s place in the tabs; always sent before `old`'s `Closed`.
+    Replaced {
+        old: DocumentId,
+        new: DocumentId,
+        /// `new` also takes over the video that `old` shows.
+        keeps_video: bool,
+    },
     Saved(DocumentId),
     TabLabelsChanged,
     Reference(Option<DocumentId>),
@@ -1388,6 +1395,7 @@ pub struct TabText {
 struct DocumentMeta {
     destination: Option<PathBuf>,
     imported_from: Option<PathBuf>,
+    suggested_path: Option<PathBuf>,
     known_bytes: Option<Vec<u8>>,
     generation: u64,
     last_save: Option<SaveStatus>,
@@ -1608,6 +1616,22 @@ impl WorkspaceEntity {
         true
     }
 
+    /// Where a save of `id` starts: its source file, or the path [`Self::suggest_path`] gave it.
+    pub fn suggested_path(&self, id: DocumentId) -> Option<&Path> {
+        self.source_file(id)
+            .or_else(|| self.meta.get(&id)?.suggested_path.as_deref())
+    }
+
+    /// Names a document that has no file after `path`, which need not exist.
+    pub fn suggest_path(&mut self, id: DocumentId, path: PathBuf, cx: &mut Context<Self>) {
+        if let Some(name) = path.file_name() {
+            self.set_title(id, name.to_string_lossy(), cx);
+        }
+        if let Some(meta) = self.meta.get_mut(&id) {
+            meta.suggested_path = Some(path);
+        }
+    }
+
     /// The tab title of a document that has no file yet, such as "name (recovered)".
     pub fn set_title(&mut self, id: DocumentId, title: impl Into<String>, cx: &mut Context<Self>) {
         if self.meta.contains_key(&id) {
@@ -1684,10 +1708,22 @@ impl WorkspaceEntity {
         document: SubtitleDocument,
         cx: &mut Context<Self>,
     ) -> DocumentId {
+        let id = self.take_document_id();
+        self.open_unsaved_as(id, window, document, cx);
+        id
+    }
+
+    fn open_unsaved_as(
+        &mut self,
+        id: DocumentId,
+        window: WindowId,
+        document: SubtitleDocument,
+        cx: &mut Context<Self>,
+    ) {
         let mut session = DocumentSession::new(document, false);
         session.mark_unsaved();
         let entity = cx.new(|_| DocumentSessionEntity::new(session));
-        self.open_tab(window, entity, None, None, cx)
+        self.open_tab_as(id, window, entity, None, None, cx);
     }
 
     fn open_tab(
@@ -1699,12 +1735,26 @@ impl WorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> DocumentId {
         let id = self.take_document_id();
+        self.open_tab_as(id, window, entity, destination, known_bytes, cx);
+        id
+    }
+
+    fn open_tab_as(
+        &mut self,
+        id: DocumentId,
+        window: WindowId,
+        entity: Entity<DocumentSessionEntity>,
+        destination: Option<PathBuf>,
+        known_bytes: Option<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) {
         self.sessions.insert(id, entity);
         self.meta.insert(
             id,
             DocumentMeta {
                 destination,
                 imported_from: None,
+                suggested_path: None,
                 known_bytes,
                 generation: 1,
                 last_save: None,
@@ -1715,7 +1765,6 @@ impl WorkspaceEntity {
         cx.emit(WorkspaceChanged::Opened(id));
         self.show_in(window, Some(id), cx);
         cx.notify();
-        id
     }
 
     pub fn activate_staged(

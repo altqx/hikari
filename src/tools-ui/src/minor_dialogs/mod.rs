@@ -16,11 +16,13 @@ use hikari_grid_core::LegacyTimebase;
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, register_unapplied_work,
+    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, inline_bar_order,
+    register_inline_bar_source, register_unapplied_work,
 };
 use serde_json::{Value, json};
 
 pub use lyrics_import::lyrics_problem_text;
+pub use mkv_import::{MediaHelperPath, begin_mkv_import};
 
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
 pub const REMOVE_TAGS_COMMAND_ID: &str = "GLOBAL_REMOVE_TAGS";
@@ -183,10 +185,19 @@ pub fn register_minor_dialogs(cx: &mut App) {
                 HotkeyWindow::Global,
             ));
         }
-        reg.register_handler(SUBS_FROM_MKV_COMMAND_ID, |args: &Value, _window, cx| {
-            mkv_import::begin(args, cx);
+        reg.register_handler(SUBS_FROM_MKV_COMMAND_ID, |args: &Value, window, cx| {
+            mkv_import::begin(args, window.as_deref(), cx);
             Ok(json!({ "dialog": SUBS_FROM_MKV_COMMAND_ID }))
         });
         reg.set_availability(SUBS_FROM_MKV_COMMAND_ID, mkv_import::availability);
+        reg.register(CommandDescriptor::custom(
+            mkv_import::CANCEL_COMMAND_ID,
+            HotkeyWindow::Global,
+        ));
+        reg.register_handler(mkv_import::CANCEL_COMMAND_ID, |_args, _window, cx| {
+            mkv_import::cancel(cx);
+            Ok(Value::Null)
+        });
     });
+    register_inline_bar_source(inline_bar_order::MKV_PROGRESS, mkv_import::progress_bar, cx);
 }

@@ -166,13 +166,46 @@ impl WorkspaceEntity {
         if old == new || self.window_of(old) != self.window_of(new) {
             return false;
         }
-        let (old_tab, new_tab) = (TabId::from(old), TabId::from(new));
-        let Some(at) = self.tab_order.iter().position(|&tab| tab == old_tab) else {
+        if !self.tab_order.contains(&TabId::from(old)) {
             return false;
-        };
+        }
+        cx.emit(WorkspaceChanged::Replaced {
+            old,
+            new,
+            keeps_video: false,
+        });
+        self.take_place_of(old, new, cx)
+    }
+
+    /// Puts an unsaved document in `old`'s place in the tabs, with its video, and closes `old`.
+    pub fn replace_with_unsaved(
+        &mut self,
+        old: DocumentId,
+        document: SubtitleDocument,
+        cx: &mut Context<Self>,
+    ) -> Option<DocumentId> {
+        let window = self.window_of(old)?;
+        if !self.tab_order.contains(&TabId::from(old)) {
+            return None;
+        }
+        let new = self.take_document_id();
+        cx.emit(WorkspaceChanged::Replaced {
+            old,
+            new,
+            keeps_video: true,
+        });
+        self.open_unsaved_as(new, window, document, cx);
+        self.take_place_of(old, new, cx);
+        Some(new)
+    }
+
+    fn take_place_of(&mut self, old: DocumentId, new: DocumentId, cx: &mut Context<Self>) -> bool {
+        let (old_tab, new_tab) = (TabId::from(old), TabId::from(new));
         self.edit_tabs(|tabs| {
             tabs.retain(|&tab| tab != new_tab);
-            tabs.insert(at, new_tab);
+            if let Some(at) = tabs.iter().position(|&tab| tab == old_tab) {
+                tabs.insert(at, new_tab);
+            }
         });
         self.close(old, cx)
     }
@@ -452,6 +485,25 @@ mod tests {
                 (w.active_window(), w.active_document()),
                 (FIRST, Some(kept))
             );
+        });
+    }
+
+    #[gpui::test]
+    fn a_replaced_tab_keeps_its_place_and_window(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        workspace.update(cx, |w, cx| {
+            let first = w.create_new_in(WindowId(1), cx);
+            let old = w.create_new_in(WindowId(1), cx);
+            let last = w.create_new_in(WindowId(1), cx);
+            w.set_active_in(WindowId(1), old, cx);
+            let document = text_import_file(&[]).document;
+            let new = w
+                .replace_with_unsaved(old, document, cx)
+                .expect("the tab is open");
+            let tabs: Vec<_> = w.documents_in(WindowId(1)).collect();
+            assert_eq!(tabs, [first, new, last]);
+            assert_eq!(w.active_in(WindowId(1)), Some(new));
+            assert!(w.session(old, cx).is_none());
         });
     }
 }

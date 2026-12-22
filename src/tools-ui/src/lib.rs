@@ -89,7 +89,9 @@ pub use find_replace_panel::{
     FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
 };
 pub use hikari_shell::{ShownLines, shown_lines};
-pub use minor_dialogs::{lyrics_problem_text, register_minor_dialogs};
+pub use minor_dialogs::{
+    MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
+};
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
