@@ -1,5 +1,5 @@
 mod api;
-pub(crate) mod commands;
+mod commands;
 mod guide;
 mod ids;
 mod layout;

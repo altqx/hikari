@@ -6,46 +6,16 @@ use hikari_document::SubtitleDocument;
 use hikari_grid_core::{JumpTargetKind, parse_jump_target};
 use hikari_panel_explorer::{file_kind_icon, tab_of_file, to_native_path};
 use hikari_panel_video::active_video_panel;
-use hikari_shell::{
-    CommandAvailability, CommandRegistry, LAYOUT_PRESETS, active_project, panel_statuses,
-};
+use hikari_shell::{active_project, layout_statuses, panel_statuses};
 use hikari_subtitle::{SharedLine, decode_styles};
 use hikari_workspace::explorer_model::ScannedFile;
 use hikari_workspace::quick_pick::QuickPickItem;
-use serde_json::{Value, json};
 
 use super::{Listing, PREFIXES, Target, active_session, selected_count, tr, tr_count, tr_with};
 use crate::lifecycle::recent::present_recent_subtitles;
-use crate::panels::commands::VIEW_LAYOUT_APPLY_SAVED;
-use crate::panels::saved_layout_rows;
 
 const RECENT_FILES: usize = 20;
 const NO_MATCHES: &str = "quick-pick-no-matches";
-
-const PANEL_ORDER: [&str; 22] = [
-    "Video",
-    "Audio",
-    "Original",
-    "Editor",
-    "Grid",
-    "Reference",
-    "Timing",
-    "Postprocessor",
-    "History",
-    "Search",
-    "Automation",
-    "Spellchecker",
-    "Log",
-    "Styles",
-    "Template",
-    "QcNotes",
-    "Review",
-    "Agent",
-    "NodeGraph",
-    "NodeInspector",
-    "NodeSources",
-    "Explorer",
-];
 
 fn time_text(ms: i64) -> String {
     let cs = ms.max(0) / 10;
@@ -226,44 +196,22 @@ pub(super) fn styles(cx: &App) -> Listing {
     }
 }
 
-fn why_disabled(command: &str, cx: &App) -> String {
-    match cx.global::<CommandRegistry>().availability(command, cx) {
-        CommandAvailability::Disabled(Some(reason)) => tr(reason, cx),
-        _ => String::new(),
-    }
-}
-
 pub(super) fn view(cx: &mut App) -> Listing {
-    let mut panels = panel_statuses(cx);
-    panels.sort_by_key(|status| {
-        let place = PANEL_ORDER.iter().position(|name| *name == status.panel);
-        place.unwrap_or(PANEL_ORDER.len())
-    });
     let mut entries = Vec::new();
-    for status in panels {
+    for status in panel_statuses(cx) {
         let id = format!("panel:{}", status.panel);
         let mut item = QuickPickItem::new(id, status.title.to_string());
+        item.description = status.plugin.unwrap_or_default().to_string();
         item.group = Some(tr("quick-pick-panels", cx));
         entries.push((item, Target::Panel(status.panel)));
     }
-    let presets = LAYOUT_PRESETS.map(|(name, command, label)| {
-        (
-            format!("preset:{name}"),
-            tr(label, cx),
-            command,
-            Value::Null,
-        )
-    });
-    let saved = saved_layout_rows(cx).0.into_iter().map(|row| {
-        let args = json!({ "name": &row.name });
-        let id = format!("saved:{}", row.name);
-        (id, row.name, VIEW_LAYOUT_APPLY_SAVED, args)
-    });
-    for (id, label, command, args) in presets.into_iter().chain(saved) {
-        let mut item = QuickPickItem::new(id, label);
+    for layout in layout_statuses(cx) {
+        let id = format!("{:?}:{}", layout.kind, layout.name);
+        let mut item = QuickPickItem::new(id, layout.title.to_string());
         item.group = Some(tr("quick-pick-layouts", cx));
-        item.disabled = why_disabled(command, cx);
-        entries.push((item, Target::Layout { command, args }));
+        item.disabled = layout.disabled_ftl.map_or(String::new(), |why| tr(why, cx));
+        let (kind, name) = (layout.kind, layout.name);
+        entries.push((item, Target::Layout { kind, name }));
     }
     Listing {
         entries,

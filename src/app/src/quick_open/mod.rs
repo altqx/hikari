@@ -16,8 +16,8 @@ use hikari_panel_video::active_video_panel;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{QuickPick, QuickPickEvent, QuickPickOptions, QuickPlace};
 use hikari_shell::{
-    CommandRegistry, DocumentSessionEntity, I18nHandle, SettingsHandle, WorkspaceHandle,
-    api_open_panel,
+    CommandRegistry, DocumentSessionEntity, I18nHandle, LayoutKind, SettingsHandle,
+    WorkspaceHandle, api_open_panel, apply_layout, show_panel,
 };
 use hikari_subtitle::LineId;
 use hikari_workspace::explorer::FileKind;
@@ -77,7 +77,7 @@ enum Target {
     Frame(i64),
     Style { name: String, lines: usize },
     Panel(String),
-    Layout { command: &'static str, args: Value },
+    Layout { kind: LayoutKind, name: String },
 }
 
 #[derive(Default)]
@@ -419,9 +419,11 @@ fn run(target: Target, show_in_folder: bool, window: &mut Window, cx: &mut App) 
         }
         Target::Style { name, .. } => apply_style(&name, cx),
         Target::Panel(panel) => {
-            api_open_panel(&panel, cx);
+            let _ = api_open_panel(&panel, cx) || show_panel(&panel, cx);
         }
-        Target::Layout { command, args } => dispatch(command, &args, window, cx),
+        Target::Layout { kind, name } => {
+            apply_layout(kind, &name, cx);
+        }
     }
 }
 
