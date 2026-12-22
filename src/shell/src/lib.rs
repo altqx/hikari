@@ -327,7 +327,8 @@ pub use window_grammar::{
     ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
-    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+    WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
+    window_spell_checker,
 };
 
 use gpui::AppContext as _;
