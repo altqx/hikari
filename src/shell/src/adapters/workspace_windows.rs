@@ -280,4 +280,35 @@ mod tests {
             assert_eq!(w.active_in(SECOND), None);
         });
     }
+
+    #[gpui::test]
+    fn a_reference_outside_the_tabs_is_never_shown_and_closes_with_its_window(
+        cx: &mut TestAppContext,
+    ) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        workspace.update(cx, |w, cx| {
+            let kept = w.create_new(cx);
+            let reference = w.create_new_in(SECOND, cx);
+            let tab = w.create_new_in(SECOND, cx);
+            w.open_order.retain(|&id| id != reference);
+            w.reference = Some(reference);
+
+            assert!(!w.set_active_in(SECOND, reference, cx));
+            assert!(!w.move_document(reference, FIRST, cx));
+            assert!(w.activate_window(SECOND, cx));
+            assert!(!w.set_active(reference, cx));
+            assert!(w.close(tab, cx));
+            assert_eq!(
+                (w.active_in(SECOND), w.reference()),
+                (None, Some(reference))
+            );
+
+            assert_eq!(w.remove_window(SECOND, cx), Ok(vec![reference]));
+            assert_eq!((w.reference(), w.documents()), (None, vec![kept]));
+            assert_eq!(
+                (w.active_window(), w.active_document()),
+                (FIRST, Some(kept))
+            );
+        });
+    }
 }

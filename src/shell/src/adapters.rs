@@ -1491,7 +1491,7 @@ impl WorkspaceEntity {
     }
 
     /// Opens a loaded file in `window`, the one it was asked for in, whichever is active by now.
-    /// A reload stays in its document's window.
+    /// A reload stays in its document's window, and a reference outside the tabs isn't shown.
     pub fn activate_staged_in(
         &mut self,
         window: WindowId,
@@ -1519,8 +1519,10 @@ impl WorkspaceEntity {
             meta.known_bytes = Some(staged.file_bytes);
             meta.generation += 1;
             meta.last_save = None;
-            let window = self.window_of(target.document).unwrap_or(window);
-            self.show_in(window, Some(target.document), cx);
+            if self.open_order.contains(&target.document) {
+                let window = self.window_of(target.document).unwrap_or(window);
+                self.show_in(window, Some(target.document), cx);
+            }
             cx.notify();
             return Ok(target.document);
         }
