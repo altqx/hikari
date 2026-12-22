@@ -192,6 +192,8 @@ audio-no-audio-open = No audio open
 
 audio-indexing-video = Indexing video { $arg1 }%
 
+audio-loading-audio = Loading audio { $arg1 }%
+
 audio-not-applied-the-line-cannot = Not applied: the line cannot take these times as it is.
 
 audio-every-line-is-tapped = Every line is tapped.

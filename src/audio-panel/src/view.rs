@@ -14,11 +14,12 @@ use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
     AudioLineSpan, AudioLiveSettings, AudioMarks, AudioTiming, AudioTimingOptions,
     AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
-    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, STOP_AFTER_END_SAMPLES, SpectrumCurve,
-    TimingKeysEverywhere, WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene,
-    commit_audio_times, follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
-    legacy_inactive_lines, legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range,
-    legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
+    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SPECTRUM_DOUBLE_LENGTH,
+    STOP_AFTER_END_SAMPLES, SpectrumCurve, TimingKeysEverywhere, WaveformColumns, audio_cursor,
+    audio_scale_from_slider, audio_scene, commit_audio_times, follow_cursor, karaoke_overlay,
+    karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_karaoke_zoom,
+    legacy_key_from_position, legacy_play_range, legacy_play_request, legacy_waveform,
+    line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff};
@@ -61,6 +62,7 @@ use button_row::{PLAY_AROUNDS, RowFold};
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
+const SPECTRUM_READ_AHEAD: i64 = SPECTRUM_DOUBLE_LENGTH as i64;
 const CHROME_HEIGHT: f32 = buttons::ROW_HEIGHT + 2.0 + SCROLL_TRACK_HEIGHT + 4.0;
 const SCROLL_TRACK_HEIGHT: f32 = 6.0;
 const SCROLL_HOTKEY_STEP: i64 = 50;
@@ -123,8 +125,18 @@ pub fn resolve_audio_action_with_policy(
         .flatten()
 }
 
+/// Audio that is still being opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AudioLoading {
+    /// How much of the file is indexed, in percent.
+    Indexing(i64),
+    /// How much of the sound is read, from 0 to 1.
+    Reading(f32),
+}
+
 #[derive(Clone)]
 pub struct AudioPanelShared {
+    pub loading: Arc<Mutex<Option<AudioLoading>>>,
     pub clock: Arc<Mutex<PlaybackClock>>,
     pub timeline: Arc<Mutex<MediaTimeline>>,
     pub session: Option<Arc<Mutex<DocumentSession>>>,
@@ -142,6 +154,7 @@ pub struct ShownVideo {
 impl Default for AudioPanelShared {
     fn default() -> Self {
         Self {
+            loading: Arc::default(),
             clock: Arc::new(Mutex::new(PlaybackClock::default())),
             timeline: Arc::new(Mutex::new(MediaTimeline::default())),
             session: None,
@@ -662,6 +675,12 @@ impl AudioPanelView {
             self.shown_video = shown;
             cx.notify();
         }
+    }
+
+    /// All of the open audio is read now.
+    pub fn audio_loaded(&mut self, cx: &mut Context<Self>) {
+        self.find_onsets(cx);
+        cx.notify();
     }
 
     pub fn set_audio(&mut self, audio: Option<Arc<DisplayAudio>>, cx: &mut Context<Self>) {
@@ -1676,6 +1695,45 @@ impl AudioPanelView {
         }
     }
 
+    /// Covers the part of the waveform whose sound is not read yet.
+    fn render_still_loading(
+        &self,
+        audio: &DisplayAudio,
+        loading: Option<AudioLoading>,
+        spectrum_end: Option<f32>,
+        cx: &App,
+    ) -> Option<Div> {
+        let samples = i64::from(self.view.samples().max(1));
+        let first = self.view.position_sample();
+        if audio.is_decoded(first, i64::from(self.view.width()) * samples) {
+            return None;
+        }
+        let left =
+            spectrum_end.unwrap_or_else(|| ((audio.decoded() - first).max(0) / samples) as f32);
+        let percent = match loading {
+            Some(AudioLoading::Reading(progress)) => (progress * 100.0) as i32,
+            _ => 0,
+        };
+        let theme = active_theme(cx);
+        let mut cover = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
+        cover.a = 0.85;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .left(px(left))
+                .h(px(self.view.height() as f32))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .bg(cover)
+                .text_color(theme.roles.get(ThemeRole::Muted).to_gpui_rgba())
+                .child(self.tr2("audio-loading-audio", &percent.to_string(), "", cx)),
+        )
+    }
+
     fn prepare_visible_spectrum_tiles(
         &mut self,
         audio: &DisplayAudio,
@@ -1702,6 +1760,9 @@ impl AudioPanelView {
                 samples_per_px: spp,
                 tile_index: ti,
             };
+            if !audio.is_decoded(ti * tile_span, tile_span + SPECTRUM_READ_AHEAD) {
+                break;
+            }
             if let Some(img) = self.spectrum_tiles.get_or_render(key, audio, window) {
                 let tile_start = ti * tile_span;
                 let rel_x = ((tile_start - start_sample) as f64 / f64::from(spp)) as f32;
@@ -1925,8 +1986,20 @@ impl Render for AudioPanelView {
 
         let panel_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let has_audio = audio.is_some();
-        let no_audio_text = (!has_audio).then(|| {
-            SharedString::from(self.i18n.read(cx).get("audio-no-audio-open").into_owned())
+        let loading = self.shared.loading.lock().map_or(None, |loading| *loading);
+        let spectrum_end = self.spectrum_mode.then(|| {
+            visible_tiles
+                .last()
+                .map_or(0.0, |(left, width, _)| left + width)
+        });
+        let still_loading = audio
+            .as_deref()
+            .and_then(|audio| self.render_still_loading(audio, loading, spectrum_end, cx));
+        let no_audio_text = (!has_audio).then(|| match loading {
+            Some(AudioLoading::Indexing(percent)) => {
+                self.tr2("audio-indexing-video", &percent.to_string(), "", cx)
+            }
+            _ => self.tr("audio-no-audio-open", cx),
         });
         let mut body = div()
             .id("audio-display")
@@ -1974,6 +2047,7 @@ impl Render for AudioPanelView {
                 )
                 .size_full(),
             )
+            .children(still_loading)
             .children(self.render_tap_lane(window, cx))
             .children(out_of_view.map(|side| self.render_back_to_line(side, window, cx)));
         if let Some(empty_title) = no_audio_text {

@@ -269,6 +269,7 @@ pub fn install_audio_player(cx: &mut App) {
         move || player_audio.lock().ok().and_then(|slot| slot.clone()),
     );
     player.set_output_device(configured_device_name(cx));
+    player.set_mono(plays_mono(cx));
     let (device_lost, lost_devices) = unbounded();
     let control = AudioControl::spawn(player, device_lost);
     if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
@@ -285,6 +286,10 @@ pub fn install_audio_player(cx: &mut App) {
                 let device_changed = event.changed_ids.iter().any(|id| {
                     *id == ids::AUDIO_OUTPUT_DEVICE || *id == ids::AUDIO_OUTPUT_DEVICE_NAME
                 });
+                if event.full_reload || event.changed_ids.contains(&ids::AUDIO_PLAY_MONO) {
+                    let mono = plays_mono(cx);
+                    control_of(cx).send(move |player| player.set_mono(mono));
+                }
                 if event.full_reload || device_changed {
                     let name = configured_device_name(cx);
                     control_of(cx).send(move |player| {
@@ -383,6 +388,11 @@ fn register_output_commands(cx: &mut App) {
 
 fn control_of(cx: &App) -> Arc<AudioControl> {
     Arc::clone(&cx.global::<AudioOutputState>().control)
+}
+
+fn plays_mono(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_some_and(|h| h.0.read(cx).boolean(ids::AUDIO_PLAY_MONO, WindowId(0)))
 }
 
 fn configured_device_name(cx: &App) -> String {

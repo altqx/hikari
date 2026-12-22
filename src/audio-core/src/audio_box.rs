@@ -998,28 +998,23 @@ fn handle_opened(
 }
 
 fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
-    let (audio, defer) = {
-        let s = inner.lock().unwrap_or_else(|e| e.into_inner());
-        (s.audio.clone(), s.defer.clone())
-    };
-    let Some(audio) = audio else {
-        return;
-    };
-    if !audio.scan_stored(AudioBox::BLOCK_FRAMES) {
-        mark_ready(inner);
-        return;
-    }
-    let inner_cb = Arc::clone(inner);
-    let alive_cb = alive.clone();
-    let step: DeferStepFn = Box::new(move || {
-        if is_current(&inner_cb, &alive_cb, request) {
-            scan_next(&inner_cb, &alive_cb, request);
+    while is_current(inner, alive, request) {
+        let (audio, defer) = {
+            let s = inner.lock().unwrap_or_else(|e| e.into_inner());
+            (s.audio.clone(), s.defer.clone())
+        };
+        let Some(audio) = audio else {
+            return;
+        };
+        if !audio.scan_stored(AudioBox::BLOCK_FRAMES) {
+            mark_ready(inner);
+            return;
         }
-    });
-    if let Some(defer) = defer {
-        defer(step);
-    } else {
-        step();
+        if let Some(defer) = defer {
+            let (inner, alive) = (Arc::clone(inner), alive.clone());
+            defer(Box::new(move || scan_next(&inner, &alive, request)));
+            return;
+        }
     }
 }
 
@@ -1229,6 +1224,7 @@ mod tests {
     use std::sync::atomic::{AtomicI32, Ordering};
 
     use super::*;
+    use crate::display_audio::cache_parts_of;
     use crate::port::{OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback};
 
     struct FakePortState {
@@ -1548,10 +1544,7 @@ mod tests {
             0,
         ));
         assert_eq!(f.audio_box.cache_file(), file);
-        let mut part = file.as_os_str().to_os_string();
-        part.push(".part");
-        let part = PathBuf::from(part);
-        assert!(part.exists());
+        assert_eq!(cache_parts_of(&file).len(), 1);
         {
             let s = f.source.state.lock().unwrap();
             assert_eq!(s.reads.len(), 1);
@@ -1581,7 +1574,7 @@ mod tests {
         assert!(changes.load(Ordering::Relaxed) > 4);
         drop(audio);
         f.audio_box.close();
-        assert!(!part.exists());
+        assert!(cache_parts_of(&file).is_empty());
         assert_eq!(fs::metadata(&file).unwrap().len(), 400_000 * 4);
         assert!(f.logged.lock().unwrap().is_empty());
     }
@@ -1594,13 +1587,10 @@ mod tests {
         f.source.opened(1, 1_000_000, true);
         f.source.answer(5, 1, false);
         let file = f.audio_box.cache_file();
-        let mut part_os = file.as_os_str().to_os_string();
-        part_os.push(".part");
-        let part = PathBuf::from(part_os);
-        assert!(part.exists());
+        assert_eq!(cache_parts_of(&file).len(), 1);
         f.audio_box.close();
         assert_eq!(f.source.state.lock().unwrap().cancels, 1);
-        assert!(!part.exists());
+        assert!(cache_parts_of(&file).is_empty());
         assert!(!file.exists());
     }
 

@@ -625,6 +625,12 @@ impl PlayerState {
             let in_range = (self.end - self.next).clamp(0, n);
             if in_range > 0
                 && let Some(audio) = self.playing_audio.as_deref()
+                && !audio.is_decoded(self.next, in_range)
+            {
+                break;
+            }
+            if in_range > 0
+                && let Some(audio) = self.playing_audio.as_deref()
             {
                 let count = in_range as usize * src_channels;
                 audio.read_frames(self.next, in_range, &mut self.frames[..count]);
@@ -1332,6 +1338,27 @@ mod tests {
                 self.player.pump();
             }
         }
+    }
+
+    #[test]
+    fn playback_waits_for_sound_that_is_not_decoded_yet() {
+        let f = BoxFixture::new();
+        let samples: Vec<i16> = (0..48_000).map(|i| (i % 1_000) as i16 + 1).collect();
+        let audio = Arc::new(DisplayAudio::new(48_000, 48_000, None));
+        assert!(audio.append_frames(&samples[..4_800], 4_800, 1));
+        *f.audio.lock().unwrap() = Some(Arc::clone(&audio));
+
+        f.player.play(9_600, 4_800);
+        f.player.pump();
+        assert!(f.player.playing());
+        assert_eq!(f.device.lock().unwrap().starts, 0);
+
+        assert!(audio.append_frames(&samples[4_800..], 43_200, 1));
+        f.player.pump();
+        let mut device = f.device.lock().unwrap();
+        assert_eq!(device.starts, 1);
+        device.render(256);
+        assert_eq!(device.rendered[0], f32::from(samples[9_600]) / 32_768.0);
     }
 
     #[test]
