@@ -2,7 +2,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyboardButton, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_document::{DocumentSession, Selection};
@@ -37,7 +37,7 @@ const NUDGE_STEP_MS: i32 = 10;
 const NARROW_WIDTH_PX: f32 = 560.0;
 const CHANGE_FIELD_WIDTH_PX: f32 = 110.0;
 
-fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
+pub(crate) fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
     let style = window.text_style();
     let mut run = style.to_run(text.len());
     if mono {
@@ -723,23 +723,6 @@ fn on_press(
         window.focus(&this.focus_handle, cx);
         action(this, window, cx);
     })
-}
-
-pub(crate) struct TooltipText(pub(crate) SharedString);
-
-impl Render for TooltipText {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(self.0.clone())
-    }
 }
 
 impl Render for TimingAssistantView {
