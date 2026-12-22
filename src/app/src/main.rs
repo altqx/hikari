@@ -12,6 +12,7 @@ mod audio_player;
 mod audio_wiring;
 mod background_open;
 mod banners;
+mod chapters_wiring;
 mod chrome;
 mod document_commands;
 mod file_bars;
@@ -720,6 +721,7 @@ fn install_standard_globals(
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
+    chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);

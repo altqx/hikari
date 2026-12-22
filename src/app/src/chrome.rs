@@ -6,11 +6,11 @@ use std::sync::{Arc, LazyLock};
 use crate::banners::{self, BannerStrip};
 use crate::translation_question::TranslationQuestion;
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Focusable as _, Global,
-    Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window, WindowControlArea, canvas, div, img,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
+    Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    WindowControlArea, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{CenterOverlay, DockWorkspace};
 use hikari_i18n::FluentArgs;
@@ -31,8 +31,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged,
-    WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, layout_menu_items,
-    text_tooltip, type_role_size,
+    WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, keep_shell_keys_reachable,
+    layout_menu_items, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -286,6 +286,7 @@ pub struct WindowChrome {
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
     translation_question: Entity<TranslationQuestion>,
     title_stops: Vec<TitleStop>,
+    fallback_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -308,7 +309,8 @@ impl WindowChrome {
         let strip = cx.new(|_| BannerStrip);
         let tabs = cx.new(DocumentTabBar::new);
         let home = cx.new(|cx| HomePageView::new(version, cx));
-        let quick_open = cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), cx));
+        let quick_open =
+            cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), window, cx));
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
                 DocumentTabBarEvent::CloseRequested(id) => crate::tab_menu::close_tab(*id, cx),
@@ -343,6 +345,8 @@ impl WindowChrome {
                 },
             ));
         }
+        let fallback_focus = cx.focus_handle();
+        subscriptions.push(keep_shell_keys_reachable(&fallback_focus, window, cx));
         subscriptions.push(cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
                 crate::file_bars::check_external_change(cx);
@@ -364,6 +368,7 @@ impl WindowChrome {
             translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
             switcher_bounds,
             title_stops: Vec::new(),
+            fallback_focus,
             _subscriptions: subscriptions,
         }
     }
@@ -951,6 +956,7 @@ impl Render for WindowChrome {
             .w_full()
             .child(title_row)
             .child(self.strip.clone())
+            .child(div().absolute().track_focus(&self.fallback_focus))
     }
 }
 
