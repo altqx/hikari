@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
-use hikari_api::{AiReviewHost, FileHost, SettingInfo, SettingRefusal, SettingsHost, StagedFile};
+use hikari_api::{
+    AiReviewHost, AppPlaces, FileHost, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
+};
 use hikari_api::{
     Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginFile, PluginHost,
     PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, StatusItemChange,
@@ -66,8 +68,8 @@ impl FileHost for DiskFiles {
         fs::write(path, bytes).is_ok()
     }
 
-    fn settings_files(&self) -> Vec<PathBuf> {
-        Vec::new()
+    fn app_places(&self) -> AppPlaces {
+        AppPlaces::default()
     }
 }
 
@@ -225,7 +227,10 @@ fn ai_folder_links_count_as_the_file_behind_them() {
             &json!({ "folder": "project", "path": "notes.txt", "data": "changed" }),
         )
         .unwrap();
-        assert_eq!(review.0, [".hikari/project.toml"]);
+        assert_eq!(
+            review.0,
+            [fs::canonicalize(&project).unwrap().to_string_lossy()]
+        );
         assert_eq!(fs::read_to_string(&project).unwrap(), "kept");
     }
     let _ = secret;

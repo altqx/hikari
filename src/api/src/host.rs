@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
@@ -7,6 +5,7 @@ use hikari_vcs::VcsPort;
 use serde_json::Value;
 
 use crate::folder_skills::SkillHost;
+use crate::guarded_places::AppPlaces;
 use crate::marks::RowMarks;
 use crate::registry::{ApiResult, Caller};
 
@@ -73,8 +72,8 @@ pub trait PanelHost {
 pub trait FileHost {
     fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>>;
     fn write(&mut self, path: &str, bytes: &[u8]) -> bool;
-    /// The user's settings files and those of the open Projects; no plugin writes them.
-    fn settings_files(&self) -> Vec<PathBuf>;
+    /// Where plugins can't write, whatever folders they were granted.
+    fn app_places(&self) -> AppPlaces;
 }
 
 /// A file an AI caller wants to write, waiting for the user's review.

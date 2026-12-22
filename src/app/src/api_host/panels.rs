@@ -56,6 +56,7 @@ impl<'a, 'b> PanelsPort<'a, 'b> {
     fn show_as(&self, panel: &str, open: bool, call: PanelCall) {
         for state in self.known().borrow_mut().iter_mut() {
             if state.id == panel {
+                state.floating = !open || (state.open && state.floating);
                 state.open = open;
                 state.focused = open;
             } else if open {

@@ -157,7 +157,11 @@ fn problem_of(
 
 fn may_set(host: &ApiHost<'_>, caller: &Caller) -> Result<(), Box<ApiError>> {
     if !caller.is_plugin() {
-        return Err(err(errors::NOT_GRANTED, "Only plugins set problems."));
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            "Only plugins set problems.",
+            json!({}),
+        ));
     }
     if host.problems.is_none() {
         return Err(err(errors::UNAVAILABLE, "Problems are not available."));

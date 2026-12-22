@@ -742,7 +742,11 @@ pub(crate) fn op_group_begin(
     params: &Value,
 ) -> ApiResult {
     if !caller.is_plugin() {
-        return fail(errors::NOT_GRANTED, "Only plugins group their steps.");
+        return fail_with(
+            errors::NOT_GRANTED,
+            "Only plugins group their steps.",
+            json!({}),
+        );
     }
     let Some(docs) = host.documents.as_deref() else {
         return fail(errors::UNAVAILABLE, "No documents are available.");
@@ -768,13 +772,15 @@ pub(crate) fn op_group_begin(
         .begin(&caller.id, id, name, session.content_id())
     {
         UndoGroupBegin::Opened => Ok(json!({ "document": id.0 })),
-        UndoGroupBegin::AlreadyOpen => fail(
+        UndoGroupBegin::AlreadyOpen => fail_with(
             errors::INVALID_PARAMS,
             "A group is already open; end it first.",
+            json!({}),
         ),
-        UndoGroupBegin::OtherCaller => fail(
+        UndoGroupBegin::OtherCaller => fail_with(
             errors::BUSY,
             "Another plugin is grouping its steps on this document; try again when it ends.",
+            json!({}),
         ),
     }
 }
@@ -785,6 +791,6 @@ pub(crate) fn op_group_end(api: &mut Api, host: &mut ApiHost<'_>, caller: &Calle
     };
     match api.groups_mut().end(&caller.id, docs) {
         Some(steps) => Ok(json!({ "steps": steps })),
-        None => fail(errors::INVALID_PARAMS, "No group is open."),
+        None => fail_with(errors::INVALID_PARAMS, "No group is open.", json!({})),
     }
 }

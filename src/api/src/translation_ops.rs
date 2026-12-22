@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::file_ops::write_or_stage;
 use crate::folder::path_inside;
-use crate::host::{ApiHost, StagedFile};
+use crate::host::ApiHost;
 use crate::operations::target;
 use crate::registry::{ApiError, ApiResult, Caller, err, errors, fail, fail_with};
 
@@ -74,35 +75,16 @@ pub(crate) fn op_translation_project_write(
             json!({ "reason": "too_large" }),
         );
     }
-    let written = json!({ "file": name, "size": data.len() });
-    let path = file_in(&folder, name);
-    if caller.reviewed {
-        let Some(review) = host.review.as_deref_mut() else {
-            return fail(errors::READ_ONLY, "AI writes require a review host.");
-        };
-        if let Some(path) = &path {
-            let before = host
-                .files
-                .as_deref()
-                .and_then(|files| files.read(path, MAX_PROJECT_FILE_BYTES + 1));
-            review.stage_file(StagedFile {
-                caller_id: &caller.id,
-                caller_label: &caller.label,
-                path,
-                name,
-                before,
-                after: data.as_bytes(),
-            });
-            return Ok(written);
-        }
-    } else if let (Some(path), Some(files)) = (&path, host.files.as_deref_mut())
-        && files.write(path, data.as_bytes())
-    {
-        return Ok(written);
+    if caller.reviewed && host.review.is_none() {
+        return fail(errors::READ_ONLY, "AI writes require a review host.");
     }
-    fail_with(
-        errors::REFUSED,
-        format!("\"{name}\" could not be written."),
-        json!({ "reason": "not_written" }),
-    )
+    let Some(path) = file_in(&folder, name) else {
+        return fail_with(
+            errors::REFUSED,
+            format!("\"{name}\" could not be written."),
+            json!({ "reason": "not_written" }),
+        );
+    };
+    write_or_stage(host, caller, &path, name, data.as_bytes())?;
+    Ok(json!({ "file": name, "size": data.len() }))
 }

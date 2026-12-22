@@ -9,6 +9,7 @@ mod file_ops;
 pub mod folder;
 pub mod folder_skills;
 pub mod formats;
+pub mod guarded_places;
 pub mod host;
 mod karaoke_ops;
 mod mark_ops;
@@ -24,7 +25,6 @@ mod program_ops;
 pub mod reference;
 pub mod registry;
 pub mod schema;
-mod settings_files;
 pub mod skill_check;
 mod skill_ops;
 mod translation_ops;
@@ -43,6 +43,7 @@ pub use folder_skills::{
     SkillFolder, SkillHost, SkillOrigin, SkillReport, SkillTiers, is_skill_name,
 };
 pub use formats::{all_formats, built_in_formats, document_from_import};
+pub use guarded_places::AppPlaces;
 pub use hikari_tools::problems::{
     Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity, Problems,
 };
@@ -73,7 +74,6 @@ pub use schema::{
     JsonParseError, MAX_JSON_DEPTH, SchemaFailure, check_schema, json_eq, parse_strict_json,
     validate,
 };
-pub use settings_files::project_settings_files;
 pub use skill_check::{
     MAX_SKILL_DESCRIPTION, SkillCheck, SkillProblem, SkillText, check_skill, parse_skill,
 };

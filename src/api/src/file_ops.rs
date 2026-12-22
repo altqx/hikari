@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use crate::folder::{
     AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside, weakly_canonical,
 };
+use crate::guarded_places::guarded_path;
 use crate::host::{ApiHost, FileHost, StagedFile};
 use crate::registry::{
-    Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err_with,
-    errors, fail, fail_with,
+    Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err,
+    err_with, errors, fail, fail_with,
 };
-use crate::settings_files::settings_file_name;
 
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -366,6 +366,68 @@ fn given_bytes(params: &Value) -> Result<Vec<u8>, Box<ApiError>> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Written {
+    ToDisk,
+    Staged,
+}
+
+/// How every operation writes a file: AI callers' bytes wait in the review, and plugins never reach
+/// a place the app reads settings or runs code from.
+pub(crate) fn write_or_stage(
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    path: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Written, Box<ApiError>> {
+    let places = host
+        .files
+        .as_deref()
+        .map(FileHost::app_places)
+        .unwrap_or_default();
+    let guarded = guarded_path(Path::new(path), &places);
+    if caller.reviewed {
+        let Some(review) = host.review.as_deref_mut() else {
+            return Err(err(errors::READ_ONLY, "AI writes require a review host."));
+        };
+        let before = host
+            .files
+            .as_deref()
+            .and_then(|files| files.read(path, MAX_FILE_BYTES + 1));
+        review.stage_file(StagedFile {
+            caller_id: &caller.id,
+            caller_label: &caller.label,
+            path,
+            name: guarded.as_deref().unwrap_or(name),
+            before,
+            after: bytes,
+        });
+        return Ok(Written::Staged);
+    }
+    if guarded.is_some() {
+        return Err(err_with(
+            errors::REFUSED,
+            format!(
+                "\"{name}\" is where HikariSub keeps settings or code; only the user can change it."
+            ),
+            json!({ "path": name, "reason": "user_only" }),
+        ));
+    }
+    if host
+        .files
+        .as_deref_mut()
+        .is_some_and(|files| files.write(path, bytes))
+    {
+        return Ok(Written::ToDisk);
+    }
+    Err(err_with(
+        errors::REFUSED,
+        format!("\"{name}\" could not be written."),
+        json!({ "reason": "not_written" }),
+    ))
+}
+
 pub(crate) fn op_files_write(
     api: &mut Api,
     host: &mut ApiHost<'_>,
@@ -391,68 +453,19 @@ pub(crate) fn op_files_write(
             json!({ "reason": "too_large" }),
         );
     }
-    let known = host
-        .files
-        .as_deref()
-        .map(FileHost::settings_files)
-        .unwrap_or_default();
-    let settings_file = settings_file_name(Path::new(&file.path), &known);
-    if let Some(name) = &settings_file
-        && !caller.reviewed
-    {
+    if caller.reviewed && host.review.is_some() && open_in_a_tab(host, &file.path) {
         return fail_with(
             errors::REFUSED,
-            format!("\"{name}\" holds settings; only the user can change it."),
-            json!({ "file": file.handle, "reason": "user_only" }),
+            format!(
+                "\"{}\" is open in a tab; change it with document.apply.",
+                file.name
+            ),
+            json!({ "reason": "open_document" }),
         );
     }
     let mut written = json!({ "file": file.handle, "size": bytes.len() });
-    if caller.reviewed {
-        if host.review.is_none() {
-            return fail(errors::READ_ONLY, "AI writes require a review host.");
-        }
-        if open_in_a_tab(host, &file.path) {
-            return fail_with(
-                errors::REFUSED,
-                format!(
-                    "\"{}\" is open in a tab; change it with document.apply.",
-                    file.name
-                ),
-                json!({ "reason": "open_document" }),
-            );
-        }
-        let before = host
-            .files
-            .as_deref()
-            .and_then(|files| files.read(&file.path, MAX_FILE_BYTES + 1));
-        if let Some(review) = host.review.as_deref_mut() {
-            review.stage_file(StagedFile {
-                caller_id: &caller.id,
-                caller_label: &caller.label,
-                path: &file.path,
-                name: settings_file.as_deref().unwrap_or(&file.name),
-                before,
-                after: &bytes,
-            });
-        }
+    if write_or_stage(host, caller, &file.path, &file.name, &bytes)? == Written::Staged {
         written["staged"] = json!(true);
-        return Ok(written);
-    }
-    if params.get("folder").is_some()
-        && let Some(parent) = Path::new(&file.path).parent()
-    {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let kept = host
-        .files
-        .as_deref_mut()
-        .is_some_and(|files| files.write(&file.path, &bytes));
-    if !kept {
-        return fail_with(
-            errors::REFUSED,
-            format!("\"{}\" could not be written.", file.name),
-            json!({ "reason": "not_written" }),
-        );
     }
     Ok(written)
 }

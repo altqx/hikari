@@ -125,7 +125,7 @@ impl CommandHost for CommandsPort<'_, '_> {
                 .filter(|accel| !accel.is_empty())
         });
         Some(CommandState {
-            enabled: !matches!(self.availability(command), CommandAvailability::Disabled(_)),
+            enabled: matches!(self.availability(command), CommandAvailability::Enabled),
             disabled_reason: String::new(),
             keys: keys.into_iter().collect(),
         })

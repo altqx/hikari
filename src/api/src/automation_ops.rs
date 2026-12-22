@@ -110,7 +110,11 @@ pub(crate) fn op_automation_run_macro(
     params: &Value,
 ) -> ApiResult {
     if !caller.is_plugin() {
-        return fail(errors::NOT_GRANTED, "Only plugins run installed macros.");
+        return fail_with(
+            errors::NOT_GRANTED,
+            "Only plugins run installed macros.",
+            json!({}),
+        );
     }
     let Some(automation) = host.automation.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Automation is not available.");

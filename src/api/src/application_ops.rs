@@ -64,7 +64,9 @@ pub(crate) fn op_commands_list(host: &ApiHost<'_>, params: &Value) -> ApiResult 
     };
 
     let mut list = Vec::new();
-    for action in hotkey_actions() {
+    let mut actions: Vec<_> = hotkey_actions().iter().collect();
+    actions.sort_by_key(|action| action.id);
+    for action in actions {
         let Some(name) = hotkey_name(action.id).filter(|_| !is_retired_hotkey(action.id)) else {
             continue;
         };

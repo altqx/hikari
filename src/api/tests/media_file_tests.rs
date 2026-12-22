@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use hikari_api::{
-    Api, ApiHost, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, Caller, DocumentHost,
-    FileHost, MediaHost, OverlayFrame, RenderHost, VideoFrameData, WorkspaceDocument, errors,
-    validate,
+    Api, ApiHost, ApiResult, AppPlaces, AudioInfo, AudioPeaks, AudioPeaksError, Caller,
+    DocumentHost, FileHost, MediaHost, OverlayFrame, RenderHost, VideoFrameData, WorkspaceDocument,
+    errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_audio_core::{DisplayAudio, audio_peaks};
@@ -329,8 +328,8 @@ impl FileHost for FakeFiles {
         true
     }
 
-    fn settings_files(&self) -> Vec<PathBuf> {
-        Vec::new()
+    fn app_places(&self) -> AppPlaces {
+        AppPlaces::default()
     }
 }
 

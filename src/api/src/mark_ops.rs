@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::host::ApiHost;
 use crate::marks::RowMark;
 use crate::operations::target;
-use crate::registry::{ApiError, ApiResult, Caller, err, errors, fail_with};
+use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors, fail_with};
 
 const COLOURS: [(&str, MarkColour); 5] = [
     ("accent", MarkColour::Accent),
@@ -36,7 +36,11 @@ fn mark_target<'a>(
     params: &Value,
 ) -> Result<(DocumentId, &'a DocumentSession), Box<ApiError>> {
     if !caller.is_plugin() {
-        return Err(err(errors::NOT_GRANTED, "Only plugins mark Grid rows."));
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            "Only plugins mark Grid rows.",
+            json!({}),
+        ));
     }
     if host.marks.is_none() {
         return Err(err(errors::UNAVAILABLE, "Row marks are not available."));

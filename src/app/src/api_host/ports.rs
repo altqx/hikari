@@ -1,19 +1,21 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::env;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use gpui::App;
 use hikari_api::{
-    APP_SETTINGS, DocumentHost, FileHost, ProjectHost, ProjectState, SettingInfo, SettingRefusal,
-    SettingsHost, TranslationHost, WorkspaceDocument, project_settings_files,
+    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, ProjectHost, ProjectState, SettingInfo,
+    SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write};
+use hikari_plugin_protocol::registry::{Source, load_registry};
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
-    SettingsFile, SettingsStorage as _, UNREAD_SETTINGS, WindowId, catalogue_label, find_setting,
-    ids, load_project_file,
+    SettingsStorage as _, UNREAD_SETTINGS, UserFolder, UserFolderEnv, WindowId, catalogue_label,
+    find_setting, ids, load_project_file,
 };
 use hikari_shell::{
     ProjectsHandle, SettingsHandle, active_project, document_project, document_settings_window,
@@ -22,7 +24,8 @@ use hikari_tools::translation_project::honya_folder_for_document;
 use serde_json::{Value, json};
 
 use super::commands::dispatch_in_main_window;
-use super::{AfterCallQueue, with_i18n};
+use super::{AfterCallQueue, AppApi, with_i18n};
+use crate::AUTOMATION_INCLUDE_ENV;
 
 pub(super) struct DocumentsPort {
     pub(super) documents: Vec<WorkspaceDocument>,
@@ -81,21 +84,62 @@ impl FileHost for FilesPort<'_, '_> {
         atomic_write(&target, bytes, None).is_ok()
     }
 
-    fn settings_files(&self) -> Vec<PathBuf> {
+    fn app_places(&self) -> AppPlaces {
         self.0.read(|cx| {
-            let own = cx
-                .try_global::<SettingsHandle>()
-                .and_then(|settings| settings.0.read(cx).file_store())
-                .into_iter()
-                .flat_map(|store| SettingsFile::ALL.map(|file| store.files().path(file)));
             let projects = cx
                 .try_global::<ProjectsHandle>()
                 .into_iter()
                 .flat_map(|projects| projects.0.read(cx).roots())
-                .flat_map(project_settings_files);
-            own.chain(projects).collect()
+                .map(Path::to_path_buf)
+                .collect();
+            let user_folder = cx
+                .try_global::<AppApi>()
+                .and_then(|app_api| app_api.user_folder.as_deref());
+            let mut places = AppPlaces {
+                own: program_places(),
+                projects,
+                ..AppPlaces::default()
+            };
+            if let Some(folder) = user_folder {
+                add_user_places(folder, &mut places);
+            }
+            places
         })
     }
+}
+
+fn program_places() -> Vec<PathBuf> {
+    let beside_program = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .into_iter()
+        .flat_map(|folder| [folder.join("../share/hikarisub"), folder]);
+    ["APPIMAGE", AUTOMATION_INCLUDE_ENV]
+        .into_iter()
+        .filter_map(env::var_os)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .chain(beside_program)
+        .collect()
+}
+
+fn add_user_places(folder: &Path, places: &mut AppPlaces) {
+    let plugins_in_development = load_registry(&folder.join("plugins.json"))
+        .unwrap_or_default()
+        .into_values()
+        .filter(|plugin| plugin.source == Source::Dev && !plugin.path.is_empty())
+        .map(|plugin| PathBuf::from(plugin.path));
+    places.own.extend(plugins_in_development);
+    places.own.push(folder.to_path_buf());
+    places.own.push(
+        UserFolder::locate(&UserFolderEnv::current(false, None))
+            .cache()
+            .to_path_buf(),
+    );
+    places.plugin_data = vec![
+        folder.join("plugin-data"),
+        folder.join("cache").join("plugins"),
+    ];
 }
 
 pub(super) struct ProjectPort<'a, 'b>(pub(super) AppCell<'a, 'b>);
@@ -167,6 +211,16 @@ fn setting_type_name(ty: SettingType) -> &'static str {
     }
 }
 
+fn with_numbered_places(label: &str) -> String {
+    let mut shown = label.to_owned();
+    for place in 1..=9 {
+        for pattern in [format!("{{$arg{place}}}"), format!("{{ $arg{place} }}")] {
+            shown = shown.replace(&pattern, &format!("%{place}"));
+        }
+    }
+    shown
+}
+
 fn setting_value_to_json(val: &SettingValue) -> Value {
     match val {
         SettingValue::Bool(b) => Value::Bool(*b),
@@ -228,7 +282,7 @@ impl SettingsPort<'_, '_> {
                 definitions
                     .map(|def| SettingInfo {
                         key: def.id.to_owned(),
-                        title: catalogue_label(def.id, &|ftl| i18n.get(ftl)),
+                        title: with_numbered_places(&catalogue_label(def.id, &|ftl| i18n.get(ftl))),
                         value: setting_value_to_json(&hub.value(def, WindowId::YOURS)),
                         default_value: setting_value_to_json(&def.default.to_value()),
                         setting_type: setting_type_name(def.setting_type).to_owned(),

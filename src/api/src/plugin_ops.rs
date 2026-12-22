@@ -370,7 +370,11 @@ pub(crate) fn op_status_items_set(
     params: &Value,
 ) -> ApiResult {
     let Some(plugin) = caller.plugin_id() else {
-        return fail(errors::NOT_GRANTED, "Only plugins have status bar items.");
+        return fail_with(
+            errors::NOT_GRANTED,
+            "Only plugins have status bar items.",
+            json!({}),
+        );
     };
     let Some(plugins) = host.plugins.as_deref_mut() else {
         return no_plugins();

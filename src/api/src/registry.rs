@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_plugin_protocol::PluginRpcError;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::events::{ApiEvent, EventBus, EventCallback};
 use crate::host::{
@@ -59,7 +59,7 @@ impl ApiError {
         Self {
             code: code.into(),
             message: message.into(),
-            data: Value::Object(Map::new()),
+            data: Value::Null,
         }
     }
 
@@ -778,9 +778,10 @@ impl Api {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return fail(
+            return fail_with(
                 errors::BUSY,
                 "Another write is applying; try again after it.",
+                json!({}),
             );
         }
         let _guard = WriteGuard(Arc::clone(&self.writing));

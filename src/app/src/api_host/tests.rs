@@ -1,5 +1,5 @@
-use std::fs;
 use std::sync::{Arc, Mutex};
+use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
 use hikari_api::{Caller, errors};
@@ -208,22 +208,29 @@ fn no_caller_changes_a_setting_kept_for_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn plugins_cannot_write_settings_files(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("hikari-settings-files-{}", std::process::id()));
+fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppContext) {
+    let dir = env::temp_dir().join(format!("hikari-guarded-places-{}", process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let kept = dir.join(".hikari");
-    let user = dir.join("user");
-    let settings_files = [kept.join("project.toml"), user.join("settings.toml")];
-    for file in &settings_files {
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "# kept\n").unwrap();
+    let settings = dir.join(".hikari/project.toml");
+    for folder in ["user", ".hikari", "bare/objects", "bare/refs"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
     }
-    fs::hard_link(kept.join("project.toml"), dir.join("linked.txt")).unwrap();
-    let _host = cx.update(|cx| {
-        let settings = cx.new(|_| SettingsEntity::open_folder(&user, Defaults::default()));
-        cx.set_global(SettingsHandle(settings));
-        install_api_host(None, cx)
+    fs::write(&settings, "kept").unwrap();
+    fs::write(dir.join("bare/HEAD"), "ref: refs/heads/main").unwrap();
+    fs::hard_link(&settings, dir.join("linked.txt")).unwrap();
+    let registry = json!({
+        "format": 1,
+        "plugins": {
+            ".dev/org.example.other": {
+                "version": "1.0.0",
+                "enabled": true,
+                "source": "dev",
+                "path": dir.join("in-development"),
+            }
+        }
     });
+    fs::write(dir.join("user/plugins.json"), registry.to_string()).unwrap();
+    let _host = cx.update(|cx| install_api_host(Some(&dir.join("user")), cx));
     let plugin = Caller {
         id: "plugin:org.example.writer".to_owned(),
         ..Caller::default()
@@ -242,31 +249,50 @@ fn plugins_cannot_write_settings_files(cx: &mut TestAppContext) {
         })
     };
 
-    let mut refused = vec![
+    let mut guarded = vec![
         ".hikari/project.toml",
         ".hikari/project.local.toml",
         ".hikari/credentials.toml",
-        "user/settings.toml",
-        "user/hotkeys.toml",
         ".HIKARI/Project.TOML",
         "episode/.hikari/project.toml",
+        ".hikari/automation/autoload/fx.lua",
+        ".hikari/automation/include/fx.lua",
+        "user/settings.toml",
+        "user/automation/autoload/fx.lua",
+        "user/automation/include/l0/DependencyControl.moon",
+        "user/config/l0.DependencyControl.json",
+        "user/plugins/org.example.other/main.wasm",
+        "user/plugins.json",
+        "user/ai/sidecar/bundle/1.0.0/hikari-ai.js",
+        "in-development/main.lua",
+        ".git/config",
+        "episode/.git/hooks/post-commit",
+        "episode/.git",
+        "bare/config",
     ];
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(kept.join("project.toml"), dir.join("notes.txt")).unwrap();
-        std::os::unix::fs::symlink(&kept, dir.join("notes")).unwrap();
-        refused.extend(["notes.txt", "notes/project.toml"]);
+        use std::os::unix::fs::symlink;
+        symlink(&settings, dir.join("notes.txt")).unwrap();
+        symlink(dir.join(".hikari"), dir.join("notes")).unwrap();
+        guarded.extend(["notes.txt", "notes/project.toml"]);
     }
-    for path in refused {
+    for path in guarded {
         let error = write(path).expect_err(path);
         assert_eq!(error.code, errors::REFUSED, "{path}");
         assert_eq!(error.data["reason"], "user_only", "{path}");
     }
-    write(".hikari/dictionary.txt").expect("other Project files stay writable");
-    write("linked.txt").expect("a hard link is replaced, not followed");
-    for file in &settings_files {
-        assert_eq!(fs::read_to_string(file).unwrap(), "# kept\n");
+    assert!(!dir.join(".git").exists());
+    for path in [
+        ".hikari/dictionary.txt",
+        "episode/ep01.ass",
+        "user/plugin-data/org.example.writer/chains.json",
+        "user/cache/plugins/org.example.writer/frames.json",
+        "linked.txt",
+    ] {
+        write(path).expect(path);
     }
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
     let _ = fs::remove_dir_all(&dir);
 }
 

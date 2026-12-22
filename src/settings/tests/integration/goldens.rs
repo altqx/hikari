@@ -225,6 +225,7 @@ use crate::schema::{
 };
 use crate::value::SettingType;
 
+#[allow(clippy::too_many_arguments)]
 const fn setting(
     id: &'static str,
     legacy_key: &'static str,

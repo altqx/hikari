@@ -53,6 +53,7 @@ struct ApiState {
 }
 
 pub(crate) struct AppApi {
+    user_folder: Option<PathBuf>,
     state: Option<ApiState>,
     events: EventBus,
     ran: RanCommands,
@@ -77,6 +78,7 @@ impl AppApi {
                 skills,
                 marks: RowMarks::new(),
             }),
+            user_folder: user_folder.map(Path::to_path_buf),
             ran: RanCommands::default(),
             in_grid: ShownInGrid::default(),
             subscriptions: Vec::new(),
@@ -284,7 +286,6 @@ fn to_api_caller(caller: &ApiCaller) -> Caller {
 fn map_error(err: HikariApiError) -> ApiError {
     let data = match err.data {
         Value::Null => None,
-        Value::Object(ref map) if map.is_empty() => None,
         other => Some(other),
     };
     ApiError {
