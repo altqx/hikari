@@ -23,7 +23,7 @@ use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds
 use crate::error::DockError;
 use crate::geometry::{ResizeEdges, ScreenRect, reachable_on_screens, resized_from};
 use crate::group_header::{
-    FloatToggler, HEADER_FONT_SIZE, MenuRequester, TITLE_X, activates_control,
+    FloatToggler, HEADER_FONT_SIZE, MenuRequester, TITLE_X, activates_control, window_move_strip,
 };
 use crate::header::{
     DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger, PanelHeaderDescriptor,
@@ -41,6 +41,9 @@ pub type FloatingKeyHandler =
 
 /// Drop-shadow margin (logical pixels) drawn around composited frameless floating windows.
 pub const FLOATING_SHADOW_PX: i32 = 8;
+
+/// The line around a floating window, inside its bounds.
+const FRAME_LINE: Pixels = px(1.0);
 
 /// Gap (logical pixels) between a floating header's title text and its menu button.
 pub const FLOATING_TITLE_GAP_PX: i32 = 4;
@@ -144,7 +147,6 @@ impl std::fmt::Debug for FloatingOverlay {
 #[derive(Clone, Debug, Default)]
 pub struct FloatingWindowConfig {
     pub labels: DockLabels,
-    pub decorations: Option<WindowDecorations>,
     pub rtl: bool,
     pub overlay: Option<FloatingOverlay>,
 }
@@ -334,6 +336,7 @@ impl Render for FloatingWindowView {
         };
 
         let group_count = area_tab_group_count(self.area.read(cx));
+        self.a11y.header.moves_window.set(group_count == 1);
         let win_id = self.window_id;
         let header = if group_count >= 2 {
             let menu_icon = IconBridge::try_global(cx)
@@ -348,7 +351,7 @@ impl Render for FloatingWindowView {
                         window,
                     )
                 });
-            let window_width = window.viewport_size().width;
+            let window_width = window.viewport_size().width - FRAME_LINE * 2.0;
             let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
             let button_x = if rtl {
                 px(DOCK_MENU_INSET)
@@ -356,7 +359,7 @@ impl Render for FloatingWindowView {
                 window_width - px(DOCK_MENU_INSET + DOCK_MENU_BUTTON_SIZE)
             };
             let button_bounds = Bounds::new(
-                point(button_x, px(inset)),
+                point(button_x + FRAME_LINE, px(inset) + FRAME_LINE),
                 size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
             );
             let title_width = (f32::from(window_width)
@@ -365,6 +368,13 @@ impl Render for FloatingWindowView {
                 - DOCK_MENU_BUTTON_SIZE
                 - FLOATING_TITLE_GAP_PX as f32)
                 .max(0.0);
+
+            let move_span = if rtl {
+                let menu_end = button_x + px(DOCK_MENU_BUTTON_SIZE);
+                (f32::from(menu_end), f32::from(window_width))
+            } else {
+                (0.0, f32::from(button_x))
+            };
 
             let menu_button = {
                 let requester = requester.clone();
@@ -439,7 +449,13 @@ impl Render for FloatingWindowView {
                                 .child(title.clone()),
                         )
                     })
+                    .child(window_move_strip("hikari-floating-move", move_span))
                     .child(menu_button)
+                    .on_mouse_down(MouseButton::Left, |event, _, cx| {
+                        if event.click_count == 2 {
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_key_down(|event, _, cx| {
                         if activates_control(event) {
                             cx.stop_propagation();
@@ -469,7 +485,6 @@ impl Render for FloatingWindowView {
             .relative()
             .size_full()
             .ui_font(cx)
-            .bg(palette.panel)
             .text_color(palette.text)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (handler, main_window, active_panel) = {
@@ -485,8 +500,15 @@ impl Render for FloatingWindowView {
                     cx.stop_propagation();
                 }
             })
-            .when_some(header, |shell, header| shell.child(header))
-            .child(div().flex_1().min_h_0().w_full().child(self.area.clone()))
+            .child(
+                v_flex()
+                    .size_full()
+                    .bg(palette.panel)
+                    .border(FRAME_LINE)
+                    .border_color(palette.line)
+                    .children(header)
+                    .child(div().flex_1().min_h_0().w_full().child(self.area.clone())),
+            )
             .children(self.overlay.clone())
     }
 }
@@ -934,6 +956,7 @@ impl FloatingHost {
             window_bounds: Some(bounds.to_gpui()),
             titlebar: Some(TitlebarOptions {
                 title: Some(opening_title.clone()),
+                appears_transparent: true,
                 ..Default::default()
             }),
             focus: true,
@@ -941,8 +964,8 @@ impl FloatingHost {
             kind: WindowKind::Floating,
             is_movable: true,
             is_resizable: true,
-            window_min_size: Some(min_size),
-            window_decorations: config.decorations,
+            window_min_size: Some(min_size + size(FRAME_LINE * 2.0, FRAME_LINE * 2.0)),
+            window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
 

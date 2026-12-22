@@ -4,11 +4,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, Font, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window,
-    accesskit, canvas, div, font, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, FocusHandle, Font,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TextRun, Window, WindowControlArea, accesskit, canvas, div, font,
+    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext};
 use hikari_theme::{HikariTheme, IconBridge};
@@ -40,6 +40,8 @@ pub(crate) struct HeaderState {
     pub(crate) float_toggler: RefCell<Option<FloatToggler>>,
     pub(crate) descriptors: RefCell<HashMap<String, PanelHeaderDescriptor>>,
     pub(crate) rtl: Cell<bool>,
+    /// Whether the header moves its window, as the only header of a floating window does.
+    pub(crate) moves_window: Cell<bool>,
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
     suffix_widths: RefCell<HashMap<(u64, String), f32>>,
     pub(crate) stops: HeaderStops,
@@ -214,6 +216,43 @@ fn menu_button_bounds(header: Bounds<Pixels>, menu_x: f32) -> Bounds<Pixels> {
     )
 }
 
+/// The parts of a `width` wide header outside every `(start, end)` in `taken`.
+fn free_spans(width: f32, mut taken: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    taken.push((width, width));
+    taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut spans = Vec::new();
+    let mut from = 0.0_f32;
+    for (start, end) in taken {
+        if start > from {
+            spans.push((from, start.min(width)));
+        }
+        from = from.max(end);
+    }
+    spans
+}
+
+/// A strip of header, from `start` to `end`, that moves the window. The system also handles a
+/// double-click on it, unless the header stops that event.
+pub(crate) fn window_move_strip(
+    id: impl Into<ElementId>,
+    (start, end): (f32, f32),
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .left(px(start))
+        .w(px(end - start))
+        .h_full()
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count != 2 {
+                window.start_window_move();
+            }
+        })
+        .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+}
+
 pub(crate) fn render_group_header(
     group: &TabGroupContext,
     tabs: Vec<HeaderTab>,
@@ -358,7 +397,8 @@ pub(crate) fn render_group_header(
             })
     };
 
-    let draggable = group.is_draggable();
+    let alone_in_window = state.moves_window.get() && tabs.len() == 1;
+    let draggable = group.is_draggable() && !alone_in_window;
     let droppable = group.is_droppable();
     let mut header = div()
         .id(("hikari-dock-group-header", node))
@@ -467,14 +507,37 @@ pub(crate) fn render_group_header(
         });
     }
 
+    let toolbar_width = state
+        .suffix_widths
+        .borrow()
+        .get(&(node, active_name.clone()))
+        .map_or(0.0, |width| width + DOCK_MENU_INSET);
+    let moves_window = state.moves_window.get();
+    if moves_window {
+        let mut taken = vec![(menu_x, menu_x + DOCK_MENU_BUTTON_SIZE)];
+        taken.push(if rtl {
+            (0.0, toolbar_width)
+        } else {
+            (width - toolbar_width, width)
+        });
+        if tabs.len() > 1 {
+            taken.extend(layout.tabs.iter().map(|tab| (tab.x, tab.x + tab.width)));
+        }
+        let strips = free_spans(width, taken).into_iter().enumerate();
+        header = header
+            .on_mouse_down(MouseButton::Left, |event, _, cx| {
+                if event.click_count == 2 {
+                    cx.stop_propagation();
+                }
+            })
+            .children(strips.map(|(ix, span)| {
+                window_move_strip(("hikari-dock-move", node * 64 + ix as u64), span)
+            }));
+    }
+
     let float_toggler = state.float_toggler.borrow().clone();
     if let ([tab], Some(toggle)) = (tabs.as_slice(), float_toggler.clone()) {
         let name = tab.name.clone();
-        let toolbar_width = state
-            .suffix_widths
-            .borrow()
-            .get(&(node, active_name.clone()))
-            .map_or(0.0, |width| width + DOCK_MENU_INSET);
         header = header.on_mouse_down(MouseButton::Left, move |event, _, cx| {
             let x = f32::from(event.position.x) - origin_x;
             let on_toolbar = if rtl {
@@ -741,4 +804,24 @@ pub(crate) fn header_tabs(
             title: title(panel, cx),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_moves_its_window_everywhere_but_on_its_controls() {
+        let (menu, toolbar) = ((270.0, 292.0), (300.0, 300.0));
+        assert_eq!(
+            free_spans(300.0, vec![menu, toolbar]),
+            [(0.0, 270.0), (292.0, 300.0)]
+        );
+        let (tabs, menu, toolbar) = ([(0.0, 90.0), (90.0, 160.0)], (60.0, 82.0), (220.0, 300.0));
+        assert_eq!(
+            free_spans(300.0, vec![toolbar, menu, tabs[0], tabs[1]]),
+            [(160.0, 220.0)]
+        );
+        assert_eq!(free_spans(100.0, vec![(0.0, 140.0)]), []);
+    }
 }

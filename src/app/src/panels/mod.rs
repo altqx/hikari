@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use gpui::{
     Along as _, AnyWindowHandle, App, AppContext as _, Axis, BorrowAppContext as _, Bounds,
-    Context, Entity, Focusable as _, Global, Pixels, Point, SharedString, Size, Task, WeakEntity,
-    Window, px, size,
+    Context, Entity, Focusable as _, Global, IntoElement, ParentElement as _, Pixels, Point,
+    Render, SharedString, Size, Styled as _, Task, WeakEntity, Window, div, px, size,
 };
 use gpui_component::dock::{PaneNode, PaneRef};
 use hikari_dock::{
@@ -37,7 +37,7 @@ use hikari_panel_workspace::HistoryPanelView;
 use hikari_settings::{MemoryStorage, Settings, Tier};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle,
+    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle, resize_edges,
 };
 use hikari_theme::{BuiltinTheme, ThemeMetrics};
 
@@ -186,7 +186,22 @@ fn build_entry(
     Some(entry)
 }
 
-fn floating_menu_host(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
+/// What each floating window draws over its panels: the edges that resize it, and its menus.
+struct FloatOverlay {
+    menu: Entity<ContextMenuHost>,
+}
+
+impl Render for FloatOverlay {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset_0()
+            .children(resize_edges(window, cx))
+            .child(self.menu.clone())
+    }
+}
+
+fn float_overlay(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
     let i18n = i18n.clone();
     FloatingOverlay(Rc::new(move |window, cx| {
         let keymap = cx
@@ -195,12 +210,12 @@ fn floating_menu_host(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
             .unwrap_or_else(Keymap::with_defaults);
         let win_id = window.window_handle().window_id();
         let i18n = i18n.clone();
-        cx.new(|_| {
+        let menu = cx.new(|_| {
             let mut host = ContextMenuHost::new(i18n, keymap);
             host.bind_window(win_id);
             host
-        })
-        .into()
+        });
+        cx.new(|_| FloatOverlay { menu }).into()
     }))
 }
 
@@ -397,9 +412,8 @@ pub(crate) fn build_dock(
             sidebars,
             FloatingWindowConfig {
                 labels,
-                decorations: None,
                 rtl,
-                overlay: Some(floating_menu_host(i18n)),
+                overlay: Some(float_overlay(i18n)),
             },
             window,
             cx,
