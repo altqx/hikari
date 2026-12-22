@@ -604,6 +604,7 @@ dependencies = [
  "hikari-helper-host",
  "hikari-helper-messages",
  "hikari-lua-protocol",
+ "hikari-node-effects",
  "hikari-package-info",
  "hikari-seams",
  "hikari-settings",
