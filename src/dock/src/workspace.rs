@@ -38,6 +38,7 @@ use crate::panel::{
 };
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
+use crate::separator::border_layer;
 use crate::sidebars::{
     IconDrag, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarIcon, SideBarStripLayout,
     both_side_bars_fit, compute_sidebar_strip_layout,
@@ -233,6 +234,7 @@ impl DockWorkspace {
             |this, _, event: &DockEvent, window, cx| {
                 if matches!(event, DockEvent::LayoutChanged) {
                     this.fit_middle_to_minimums(window, cx);
+                    cx.notify();
                 }
             },
         )
@@ -2363,11 +2365,13 @@ impl Render for DockWorkspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .children(
-                        self.center_overlay
-                            .is_none()
-                            .then(|| self.dock_area.clone()),
-                    )
+                    .when(self.center_overlay.is_none(), |middle| {
+                        middle.child(self.dock_area.clone()).children(border_layer(
+                            &self.dock_area,
+                            &self.panel_least_sizes(cx),
+                            cx,
+                        ))
+                    })
                     .child(self.middle_measurer(cx))
                     .children(
                         self.center_overlay
@@ -2391,7 +2395,7 @@ impl Render for DockWorkspace {
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
 pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
-fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
         let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
         size.unwrap_or(px(0.0))
@@ -2411,7 +2415,11 @@ fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     })
 }
 
-fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
+pub(crate) fn layout_least(
+    node: &PaneNode,
+    axis: Axis,
+    least: &HashMap<PanelId, Size<Pixels>>,
+) -> f32 {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => panels
             .iter()
@@ -2478,7 +2486,7 @@ fn collect_fits(
     }
 }
 
-fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
+pub(crate) fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
     let total: f32 = sizes.iter().sum();
     let scale = if room > 0.0 && total > 0.0 {
         room / total
@@ -3029,7 +3037,7 @@ mod tests {
         cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
             let catalog = PanelCatalog::new();
-            for name in ["video", "Editor"] {
+            for name in ["video", "Editor", "Grid"] {
                 let panel = cx.new(|cx| FieldPanel {
                     name,
                     focus: cx.focus_handle(),
@@ -3173,6 +3181,61 @@ mod tests {
         assert_eq!(columns(vcx), [Some(1), Some(1)]);
         let width = area.read_with(vcx, |area, _| area.dock_size(DockPlacement::Left));
         assert_eq!(width, Some(px(420.0)));
+    }
+
+    #[gpui::test]
+    fn crossing_borders_move_together_and_a_double_click_evens_out_the_panels(
+        cx: &mut TestAppContext,
+    ) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let group = |name| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    crate::DockLayout::tabs().panel_view(view, cx)
+                };
+                let column = crate::DockLayout::v_split()
+                    .child(group("Editor"), Some(px(300.0)))
+                    .child(group("Grid"), Some(px(500.0)));
+                let split = crate::DockLayout::h_split()
+                    .child(group("video"), Some(px(400.0)))
+                    .child(column, Some(px(800.0)));
+                area.set_center(split, window, cx);
+            },
+            cx,
+        );
+        vcx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
+        vcx.run_until_parked();
+        let slots = |vcx: &gpui::VisualTestContext| {
+            ws.read_with(vcx, |ws, cx| {
+                let center = ws.dock_area.read(cx).dump(cx).center;
+                [&center, &center.children[1]].map(|split| match &split.info {
+                    PanelInfo::Stack { sizes, .. } => {
+                        sizes.iter().map(|size| f32::from(*size).round()).collect()
+                    }
+                    _ => Vec::new(),
+                })
+            })
+        };
+        assert_eq!(slots(vcx), [vec![400.0, 800.0], vec![300.0, 500.0]]);
+
+        let none = gpui::Modifiers::default();
+        vcx.simulate_mouse_down(point(px(400.0), px(300.0)), MouseButton::Left, none);
+        for to in [point(px(420.0), px(310.0)), point(px(500.0), px(360.0))] {
+            vcx.simulate_mouse_move(to, MouseButton::Left, none);
+        }
+        vcx.simulate_mouse_up(point(px(500.0), px(360.0)), MouseButton::Left, none);
+        vcx.run_until_parked();
+        assert_eq!(slots(vcx), [vec![500.0, 700.0], vec![360.0, 440.0]]);
+
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position: point(px(500.0), px(700.0)),
+            modifiers: none,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        vcx.run_until_parked();
+        assert_eq!(slots(vcx), [vec![600.0, 600.0], vec![360.0, 440.0]]);
     }
 
     #[gpui::test]

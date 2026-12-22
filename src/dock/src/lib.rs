@@ -13,7 +13,7 @@ pub mod header;
 pub mod panel;
 pub mod place;
 mod pointer;
-pub mod separator;
+mod separator;
 pub mod sidebars;
 mod tooltip;
 pub mod workspace;
@@ -71,10 +71,6 @@ pub use panel::{
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
 pub use place::PanelPlace;
-pub use separator::{
-    DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,
-    SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,
-};
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_COMPACT_TOOLBAR_MAX, SIDEBAR_DEFAULT_WIDTH,
     SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,

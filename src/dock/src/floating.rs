@@ -35,6 +35,7 @@ use crate::panel::{
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
 use crate::pointer::report_moved_focus;
+use crate::separator::border_layer;
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
 ///
@@ -555,7 +556,15 @@ impl Render for FloatingWindowView {
                     .when(unlined.left, |frame| frame.border_l(FRAME_LINE))
                     .border_color(palette.line)
                     .children(header)
-                    .child(div().flex_1().min_h_0().w_full().child(self.area.clone())),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.area.clone())
+                            .children(border_layer(&self.area, &HashMap::new(), cx)),
+                    ),
             )
             .children(self.overlay.clone())
     }
