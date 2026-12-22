@@ -95,8 +95,12 @@ impl FileHost for FilesPort<'_, '_> {
             let user_folder = cx
                 .try_global::<AppApi>()
                 .and_then(|app_api| app_api.user_folder.as_deref());
+            let env = UserFolderEnv::current(false, None);
+            let mut own = program_places();
+            own.extend(git_settings(&env));
+            own.push(UserFolder::locate(&env).cache().to_path_buf());
             let mut places = AppPlaces {
-                own: program_places(),
+                own,
                 projects,
                 ..AppPlaces::default()
             };
@@ -123,6 +127,18 @@ fn program_places() -> Vec<PathBuf> {
         .collect()
 }
 
+fn git_settings(env: &UserFolderEnv) -> impl Iterator<Item = PathBuf> {
+    let home = env.home.as_deref().map(Path::new);
+    let config = env
+        .xdg_config_home
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".config")));
+    home.map(|home| home.join(".gitconfig"))
+        .into_iter()
+        .chain(config.map(|config| config.join("git")))
+}
+
 fn add_user_places(folder: &Path, places: &mut AppPlaces) {
     let plugins_in_development = load_registry(&folder.join("plugins.json"))
         .unwrap_or_default()
@@ -131,11 +147,6 @@ fn add_user_places(folder: &Path, places: &mut AppPlaces) {
         .map(|plugin| PathBuf::from(plugin.path));
     places.own.extend(plugins_in_development);
     places.own.push(folder.to_path_buf());
-    places.own.push(
-        UserFolder::locate(&UserFolderEnv::current(false, None))
-            .cache()
-            .to_path_buf(),
-    );
     places.plugin_data = vec![
         folder.join("plugin-data"),
         folder.join("cache").join("plugins"),

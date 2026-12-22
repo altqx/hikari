@@ -2,16 +2,18 @@ use std::path::{Path, PathBuf};
 
 use crate::folder::weakly_canonical;
 
-const PROJECT_PLACES: [&str; 4] = [
+const PROJECT_PLACES: [&str; 5] = [
     ".hikari/project.toml",
     ".hikari/project.local.toml",
     ".hikari/credentials.toml",
     ".hikari/automation",
+    ".hikari/skills",
 ];
 const GIT_NAMES: [&str; 2] = [".git", ".gitconfig"];
+const LUA_APPROVAL_ENDING: &str = ".lua-asks";
 const GIT_FOLDER_PARTS: [&str; 3] = ["HEAD", "objects", "refs"];
 
-/// Where the app keeps its settings and the code it runs.
+/// Where the app keeps its settings, the code it runs and the instructions the AI follows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppPlaces {
     /// Folders and files only the app and the user change, with everything in them.
@@ -42,7 +44,7 @@ fn in_git_folder(real: &Path) -> bool {
 }
 
 /// The real path of `target` when the app reads settings or runs code from it: in its own folders,
-/// in a Project open or above the file, or in a Git folder.
+/// in a Project open or above the file, in a Git folder, or a record of approved Lua.
 pub(crate) fn guarded_path(target: &Path, places: &AppPlaces) -> Option<String> {
     let real = resolved(target);
     let folded = without_case(&real);
@@ -57,5 +59,7 @@ pub(crate) fn guarded_path(target: &Path, places: &AppPlaces) -> Option<String> 
             .chain(real.ancestors().skip(1))
             .any(|root| PROJECT_PLACES.iter().any(|place| within(&root.join(place))))
     };
-    (in_app || in_git_folder(&real) || in_project()).then(|| real.to_string_lossy().into_owned())
+    let approves_lua = folded.to_string_lossy().ends_with(LUA_APPROVAL_ENDING);
+    (in_app || approves_lua || in_git_folder(&real) || in_project())
+        .then(|| real.to_string_lossy().into_owned())
 }
