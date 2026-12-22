@@ -1,14 +1,21 @@
 #![forbid(unsafe_code)]
 
 pub mod attachments_window;
+pub mod dialog_window;
 pub mod export_dialog;
 pub mod find_replace_panel;
 pub mod problems_panel;
+pub mod qt_controls;
+pub mod resample_dialog;
 pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
+pub mod style_manager_window;
+pub mod style_preview;
+pub(crate) mod style_row;
+pub mod styles_panel;
 pub mod timing_assistant;
 pub mod translation_matching;
 pub mod translation_panel;
@@ -25,10 +32,9 @@ use hikari_document::{DocumentId, DocumentSession, LineId};
 use hikari_export::{ExportOptions, export_document};
 use hikari_i18n::I18n;
 use hikari_seams::{NoopRegexEngine, RegexEngine};
-use hikari_settings::write_file_atomically;
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, needs_met,
+    CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, I18nHandle, Need,
+    PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, commit_pending_edits,
 };
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
@@ -60,11 +66,11 @@ pub use export_dialog::{
     EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportLineScope,
     ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote, ExportReportLossRow,
     FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe,
-    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, TextEncodingEntry,
-    deserialize_recipe, encode_text_for_export, format_meta, format_meta_by_id,
-    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
-    loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
-    save_export_recipe_to_settings, serialize_recipe,
+    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry,
+    deserialize_recipe, encode_text_for_export, export_filters_to_save, format_meta,
+    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
+    is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
+    loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
@@ -81,17 +87,19 @@ pub use problems_panel::{
     project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity, severity_from_id,
     severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
 };
+pub use resample_dialog::{
+    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
+};
 pub use resample_interpolate::{
-    ComparisonController, InterpolateDialogView, RESAMPLE_COMMAND_ID, ResampleDialogEvent,
-    ResampleDialogView, ResolutionMismatchPrompt,
+    ComparisonController, InterpolateDialogView, ResolutionMismatchPrompt,
 };
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
-    wrap_style_labels,
+    open_script_properties_window, wrap_style_labels,
 };
 pub use select_lines_dialog::{
     SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView, StyleChooserState,
-    select_line_from_video, select_lines_visible_on_video,
+    open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
 };
 pub use shift_times_panel::{
     NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
@@ -106,6 +114,8 @@ pub use style_manager_panel::{
     StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
     StyleManagerView, TransferClashInfo,
 };
+pub use style_manager_window::StyleStep;
+pub use styles_panel::StylesPanelView;
 pub use timing_assistant::{
     TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
     register_timing_helper_commands,
@@ -436,9 +446,6 @@ fn is_symlink_path(path: &Path) -> bool {
 }
 
 fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
-    if is_empty_command_args(args) {
-        return Ok(json!({ "dialog": "export" }));
-    }
     let Some(map) = args.as_object() else {
         return Err(CommandError::Execution(
             "GLOBAL_EXPORT_SUBS_AS expects a JSON object".into(),
@@ -512,6 +519,9 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
     }
 
+    if !requested_filters.is_empty() {
+        commit_pending_edits(cx);
+    }
     let (mut working_doc, mut lines) = {
         let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
             return Err(CommandError::Execution("workspace unavailable".into()));
@@ -521,7 +531,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             return Err(CommandError::Execution("no open document".into()));
         };
         (
-            session_entity.read(cx).document().clone(),
+            export_dialog::document_with_draft(session_entity.read(cx)),
             scope.lines(&session_entity, cx),
         )
     };
@@ -572,20 +582,20 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             encode_ass(working_doc.parts(), SaveOptions::default()),
             "ass",
         ),
-        Some(meta) => (
-            export_document(
-                &working_doc,
-                meta.format,
-                &ExportOptions {
-                    lines,
-                    ..Default::default()
-                },
-            )
-            .bytes,
-            meta.id,
-        ),
+        Some(meta) => {
+            let options = ExportOptions {
+                lines,
+                ..Default::default()
+            };
+            let exported = export_document(&working_doc, meta.format, &options);
+            if !exported.refusal.is_empty() {
+                let reason = export_dialog::refusal_text(&exported.refusal, cx);
+                return Err(CommandError::Execution(reason));
+            }
+            (exported.bytes, meta.id)
+        }
     };
-    write_file_atomically(&dest, &bytes, None)
+    export_dialog::write_export(&dest, &bytes)
         .map_err(|err| CommandError::Execution(format!("failed to write export: {err}")))?;
 
     Ok(json!({
@@ -596,14 +606,6 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     }))
 }
 
-fn require_open_document(cx: &App) -> CommandAvailability {
-    if needs_met(&[Need::Document], cx) {
-        CommandAvailability::Enabled
-    } else {
-        CommandAvailability::Disabled(None)
-    }
-}
-
 /// Registers all B6a/B6b L3 tool panels (`PanelRegistrationStore`) and global commands
 /// (`CommandRegistry`, including `GLOBAL_SHIFT_TIMES`, `GLOBAL_TIMING_POSTPROCESSOR`, and
 /// `GLOBAL_EXPORT_SUBS_AS`) on `cx`.
@@ -612,11 +614,12 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
         cx.set_global(ShiftTimesStateGlobal::default());
     }
 
+    cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
             store.register(ShiftTimesPanelRegistration);
-            store.register(StyleManagerPanelRegistration::new(style_catalog_dir));
+            store.register(StyleManagerPanelRegistration);
             store.register(ProblemsPanelRegistration);
             store.register(OriginalTextPanelRegistration);
         });
@@ -631,7 +634,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                     "centering_skipped": outcome.centering_skipped,
                 }))
             });
-            reg.set_availability(SHIFT_TIMES_HOTKEY_COMMAND_ID, require_open_document);
+            reg.set_needs(SHIFT_TIMES_HOTKEY_COMMAND_ID, &[Need::Document]);
 
             reg.register_handler(
                 TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID,
@@ -643,19 +646,20 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                     }))
                 },
             );
-            reg.set_availability(
-                TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID,
-                require_open_document,
-            );
+            reg.set_needs(TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, &[Need::Document]);
 
             register_timing_helper_commands(reg);
             translation_panel::register_translation_mode_state(reg);
             translation_matching::register_translation_matching_commands(reg);
 
-            reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
+            reg.register_handler(EXPORT_COMMAND_ID, |args, window, cx| {
+                if is_empty_command_args(args) {
+                    open_export_window(window, cx)?;
+                    return Ok(json!({ "dialog": "export" }));
+                }
                 run_export_command(args, cx)
             });
-            reg.set_availability(EXPORT_COMMAND_ID, require_open_document);
+            reg.set_needs(EXPORT_COMMAND_ID, &[Need::Document]);
 
             if reg.descriptor(FIND_REPLACE_COMMAND_ID).is_none() {
                 reg.register(CommandDescriptor::custom(
@@ -667,18 +671,42 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 run_find_replace_command(args, cx)
             });
 
-            for (cmd, dialog) in [
-                (SELECT_LINES_COMMAND_ID, "select_lines"),
-                (SCRIPT_PROPERTIES_COMMAND_ID, "script_properties"),
-                (RESAMPLE_COMMAND_ID, "resample"),
-            ] {
+            type DialogOpener = fn(Option<&mut gpui::Window>, &mut App) -> Result<(), CommandError>;
+            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 4] = [
+                (
+                    SELECT_LINES_COMMAND_ID,
+                    "select_lines",
+                    &[Need::ActiveLine],
+                    open_select_lines_window,
+                ),
+                (
+                    SCRIPT_PROPERTIES_COMMAND_ID,
+                    "script_properties",
+                    &[Need::Document],
+                    open_script_properties_window,
+                ),
+                (
+                    RESAMPLE_COMMAND_ID,
+                    "resample",
+                    &[Need::Document],
+                    open_resample_window,
+                ),
+                (
+                    STYLE_MANAGER_COMMAND_ID,
+                    "style_manager",
+                    &[Need::Document],
+                    style_manager_window::open_style_manager_window,
+                ),
+            ];
+            for (cmd, dialog, needs, open) in dialogs {
                 if reg.descriptor(cmd).is_none() {
                     reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
                 }
-                reg.register_handler(cmd, move |_args, _window, _cx| {
+                reg.register_handler(cmd, move |_args, window, cx| {
+                    open(window, cx)?;
                     Ok(json!({ "dialog": dialog }))
                 });
-                reg.set_availability(cmd, require_open_document);
+                reg.set_needs(cmd, needs);
             }
         });
         attachments_window::register_attachments_command(cx);
