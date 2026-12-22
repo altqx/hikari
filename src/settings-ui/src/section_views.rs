@@ -70,7 +70,7 @@ impl SettingsPanelView {
         page_id: &str,
         cx: &App,
     ) -> Vec<(&'static str, Vec<VisibleSettingRow>)> {
-        let mut rows = self.visible_rows_for_page(page_id, cx);
+        let mut rows = self.rows_of_page(page_id, &self.modified, cx);
         CATALOGUE_SECTIONS
             .iter()
             .map(|section| section.id)

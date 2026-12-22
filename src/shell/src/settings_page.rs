@@ -162,6 +162,10 @@ impl SettingsPageRegistry {
         build(window, cx)
     }
 
+    pub fn contains(&self, id: &SettingsPageId) -> bool {
+        self.entries.contains_key(id)
+    }
+
     pub fn unregister(&mut self, id: &SettingsPageId) -> bool {
         self.entries.remove(id).is_some()
     }

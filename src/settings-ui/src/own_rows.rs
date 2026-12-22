@@ -816,13 +816,10 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
-        let changed = {
-            let modified = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
-            frame
-                .settings
-                .iter()
-                .any(|id| modified.contains(&id.as_str()))
-        };
+        let changed = frame
+            .settings
+            .iter()
+            .any(|id| self.modified.contains(id.as_str()));
         let reset = changed.then(|| {
             let settings = frame.settings.clone();
             div()
