@@ -4269,6 +4269,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-hss-mux"
+version = "0.1.0"
+dependencies = [
+ "hikari-hss",
+ "hikari-matroska",
+ "hikari-subtitle",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hikari-hss-session"
 version = "0.1.0"
 dependencies = [

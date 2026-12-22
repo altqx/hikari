@@ -12,7 +12,7 @@ use hikari_node_effects::{
     parse_graph, run_document_graph, typesetting_graphs, validate_graph,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::{Line, LineFields, LineId};
+use hikari_subtitle::{Line, LineFields, LineId, SharedLine};
 
 struct FakeMeasure;
 
@@ -187,6 +187,29 @@ fn keep_the_lines_tags_without_its_position() {
             "Dialogue: 0,0:00:01.00,0:00:02.00,Other,,0,0,0,fx ts,{\\pos(100,200)}{\\an7\\fs20}ab"
         ]
     );
+}
+
+#[test]
+fn run_on_the_translation_and_leave_both_texts_of_their_source() {
+    let mut doc = typesetting_document(WHOLE_MIN);
+    let sign = line_with_text(&doc, "ab");
+    let mut translated = (**doc.line(sign).unwrap()).clone();
+    translated.translation = b"{\\an7\\pos(300,400)\\fs20}cd".to_vec();
+    assert!(doc.replace_line(SharedLine::new(translated.clone())));
+
+    let run = run_graph(&doc, "ts", only_line(sign));
+    assert_eq!(
+        lines_of(&run),
+        vec![
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Other,,0,0,0,fx ts,{\\pos(300,400)}{\\an7\\fs20}cd"
+        ]
+    );
+    assert!(run.lines[0].translation.is_empty());
+
+    assert!(apply_node_effect(&mut doc, &run, None));
+    let source = doc.line(sign).unwrap();
+    assert_eq!(source.text, translated.text);
+    assert_eq!(source.translation, translated.translation);
 }
 
 #[test]

@@ -1,17 +1,21 @@
 #![forbid(unsafe_code)]
 
+mod attachments;
 mod binding;
 mod convert;
 mod draft;
 mod fs_includes;
 mod info;
+mod line_details;
 mod media;
 mod project;
 mod reconcile;
 mod rows;
 mod save_as;
 mod styles;
+mod tool_info;
 
+pub use attachments::{AddedFile, MissingFile};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit,
     hss_import_hook, open_hss,
@@ -21,6 +25,7 @@ pub use convert::{
     plan_convert_document,
 };
 pub use fs_includes::FsIncludeResolver;
+pub use line_details::LineDetails;
 pub use media::LocalPath;
 pub use project::KaraokePart;
 pub use rows::{
