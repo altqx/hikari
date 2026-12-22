@@ -4,6 +4,7 @@ use hikari_media_helper::shrink::shrink_frame;
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Value, json};
 
+use crate::file_ops::check_unreviewed_write;
 use crate::host::{
     ApiHost, AudioPeaksError, MediaHost, OverlayFrame, PixelRect, VideoFrameData, VideoFrameRequest,
 };
@@ -776,9 +777,6 @@ pub(crate) fn op_video_set_keyframes(
     if !host.media.as_deref().is_some_and(MediaHost::video_open) {
         return no_video();
     }
-    let Some(keyframes) = host.keyframes.as_deref_mut() else {
-        return fail(errors::UNAVAILABLE, "Keyframes can't be set here.");
-    };
     let mut frames: Vec<i64> = params["frames"]
         .as_array()
         .into_iter()
@@ -808,8 +806,12 @@ pub(crate) fn op_video_set_keyframes(
                 json!({ "file": handle }),
             );
         }
+        check_unreviewed_write(host, caller, &granted.path, &granted.name)?;
         path = Some(granted.path.as_str());
     }
+    let Some(keyframes) = host.keyframes.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Keyframes can't be set here.");
+    };
     if let Err(problem) = keyframes.set_keyframes(&frames, path) {
         return fail_with(errors::REFUSED, problem, json!({ "reason": "not_set" }));
     }

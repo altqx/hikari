@@ -410,6 +410,34 @@ pub fn check_write_place(
     open_place(host, caller, path, name).map(|_| ())
 }
 
+/// Refuses `path` to an operation that writes it without a review. An AI caller can't replace what a
+/// file already holds that way.
+pub(crate) fn check_unreviewed_write(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    path: &str,
+    name: &str,
+) -> Result<(), Box<ApiError>> {
+    let unreviewed = Caller {
+        reviewed: false,
+        ..caller.clone()
+    };
+    open_place(host, &unreviewed, path, name)?;
+    let holds_something = host
+        .files
+        .as_deref()
+        .and_then(|files| files.read(path, 1))
+        .is_some_and(|bytes| !bytes.is_empty());
+    if caller.reviewed && holds_something {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{name}\" isn't empty, and an AI write that replaces it needs a review."),
+            json!({ "path": name, "reason": "not_reviewed" }),
+        ));
+    }
+    Ok(())
+}
+
 /// How every operation writes a file: AI callers' bytes wait in the review, and plugins never reach
 /// a place the app reads settings or runs code from.
 pub(crate) fn write_or_stage(

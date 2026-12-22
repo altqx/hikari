@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use hikari_api::{
-    Api, ApiEvent, ApiHost, ApiResult, AutomationHost, Caller, CommandHost, CommandState,
-    DialogAnswer, DocumentHost, KeyframesHost, LuaRun, MacroInfo, MacroRequest, MacroStart,
-    MediaHost, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
-    Problems, RowMarks, ScaffoldedPlugin, SmallFrames, StatusItemChange, StatusItemSet,
-    VideoFrameData, VideoFrameRequest, WorkspaceDocument, errors,
+    Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
+    CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
+    MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginFile, PluginHost, PluginReview,
+    PluginRun, PluginState, Problems, RowMarks, ScaffoldedPlugin, SmallFrames, StatusItemChange,
+    StatusItemSet, VideoFrameData, VideoFrameRequest, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -387,7 +387,22 @@ impl KeyframesHost for FakeKeyframes {
     }
 }
 
+struct OneFile(&'static str);
+
+impl FileHost for OneFile {
+    fn read(&self, path: &str, _at_most: usize) -> Option<Vec<u8>> {
+        (path == self.0).then(|| b"1".to_vec())
+    }
+    fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
+        false
+    }
+    fn app_places(&self) -> AppPlaces {
+        AppPlaces::default()
+    }
+}
+
 struct Fixture {
+    files: OneFile,
     api: Api,
     docs: FakeDocs,
     commands: FakeCommands,
@@ -402,6 +417,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         Self {
+            files: OneFile("/kf/there.txt"),
             api: Api::new(),
             docs: FakeDocs::new(),
             commands: FakeCommands::default(),
@@ -416,6 +432,7 @@ impl Fixture {
 
     fn call(&mut self, caller: &Caller, op: &str, params: Value) -> ApiResult {
         let mut host = ApiHost {
+            files: Some(&mut self.files),
             documents: Some(&mut self.docs),
             commands: Some(&mut self.commands),
             automation: Some(&mut self.automation),
@@ -881,4 +898,19 @@ fn set_keyframes_sorts_them_and_writes_only_a_granted_writable_file() {
     let ungranted = f.call(&chains(), "video.set_keyframes", into("/kf/ep01.txt"));
     assert_eq!(err_code(&ungranted), errors::NOT_GRANTED);
     assert_eq!(f.keyframes.set, [5]);
+
+    for (caller, path, reason) in [
+        (chains(), "/show/.hikari/project.toml", "user_only"),
+        (ai_caller(), "/show/.hikari/project.toml", "user_only"),
+        (ai_caller(), "/kf/there.txt", "not_reviewed"),
+        (chains(), "/kf/there.txt", ""),
+        (ai_caller(), "/kf/new.txt", ""),
+    ] {
+        f.keyframes.written = None;
+        let file = f.api.grant_file(&caller.id, path, true);
+        let answer = f.call(&caller, "video.set_keyframes", into(&file));
+        assert_eq!(err_reason(&answer), reason, "{path}");
+        let written = f.keyframes.written.as_deref();
+        assert_eq!(written, reason.is_empty().then_some(path));
+    }
 }
