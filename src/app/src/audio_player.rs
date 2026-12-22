@@ -4,16 +4,21 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BorrowAppContext, Global, Subscription};
 use hikari_audio_core::{AudioBoxPlayer, DisplayAudio};
 use hikari_audio_output::{
     AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, SystemOutputDevice,
-    output_device_choices,
+    output_device_choices, resolve_output_route,
 };
 use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer, active_audio_panel};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{CommandError, CommandRegistry, I18nHandle, SettingsChanged, SettingsHandle};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, LogSeverity, SettingsChanged, SettingsHandle,
+    log_notice,
+};
 use serde_json::{Value, json};
 
 use crate::audio_wiring::AppAudioHandle;
@@ -63,7 +68,7 @@ pub struct AudioControl {
 }
 
 impl AudioControl {
-    fn spawn(player: AudioBoxPlayer) -> Arc<Self> {
+    fn spawn(player: AudioBoxPlayer, device_lost: UnboundedSender<()>) -> Arc<Self> {
         let (jobs, rx) = mpsc::channel::<Job>();
         let shared = Arc::new(ControlShared {
             state: AtomicU8::new(IDLE),
@@ -74,6 +79,7 @@ impl AudioControl {
         let spawned = thread::Builder::new()
             .name("hikari-audio-control".into())
             .spawn(move || {
+                let mut was_lost = false;
                 loop {
                     match rx.recv_timeout(POSITION_POLL) {
                         Ok(job) => job(&player),
@@ -81,6 +87,11 @@ impl AudioControl {
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
                     publish_position(&player, &worker_shared);
+                    let lost = player.chosen_device_lost();
+                    if lost && !was_lost {
+                        let _ = device_lost.unbounded_send(());
+                    }
+                    was_lost = lost;
                 }
             });
         if let Err(err) = spawned {
@@ -201,6 +212,7 @@ struct AudioOutputState {
     control: Arc<AudioControl>,
     devices: Option<Vec<SystemOutputDevice>>,
     listing: bool,
+    reports_lost_device: bool,
     test_sounds: u64,
     _settings: Option<Subscription>,
 }
@@ -221,7 +233,8 @@ pub fn install_audio_player(cx: &mut App) {
         move || player_audio.lock().ok().and_then(|slot| slot.clone()),
     );
     player.set_output_device(configured_device_name(cx));
-    let control = AudioControl::spawn(player);
+    let (device_lost, lost_devices) = unbounded();
+    let control = AudioControl::spawn(player, device_lost);
     if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
         live.attach_audio_output(Arc::clone(&control) as Arc<dyn AudioOutputControl>, audio);
     }
@@ -249,10 +262,56 @@ pub fn install_audio_player(cx: &mut App) {
         control,
         devices: None,
         listing: false,
+        reports_lost_device: false,
         test_sounds: 0,
         _settings: settings,
     });
+    report_lost_devices(lost_devices, cx);
     register_output_commands(cx);
+}
+
+fn report_lost_devices(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while lost_devices.next().await.is_some() {
+            cx.update(|cx| {
+                cx.global_mut::<AudioOutputState>().reports_lost_device = true;
+                list_devices_in_background(cx);
+            });
+        }
+    })
+    .detach();
+}
+
+fn notice_lost_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let route = resolve_output_route(
+        cx.global::<AudioOutputState>()
+            .devices
+            .as_deref()
+            .unwrap_or_default(),
+        &chosen,
+    );
+    let none_left = route.device_id.is_empty();
+    if chosen.is_empty() || !(route.follows_default || none_left) {
+        return;
+    }
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let mut args = FluentArgs::new();
+    args.set("arg1", configured_device_name(cx));
+    args.set("arg2", route.device_name);
+    let i18n = i18n.read(cx);
+    let title = i18n.get("options-audio").into_owned();
+    let text = i18n.format(
+        if none_left {
+            "audio-is-not-connected-no-output"
+        } else {
+            "audio-is-not-connected-audio-plays"
+        },
+        &args,
+    );
+    log_notice(cx, LogSeverity::Warning, title, text);
 }
 
 fn register_output_commands(cx: &mut App) {
@@ -346,10 +405,14 @@ fn list_devices_in_background(cx: &mut App) {
             state.listing = false;
             let changed = state.devices.as_ref() != Some(&devices);
             state.devices = Some(devices);
+            let lost = std::mem::take(&mut state.reports_lost_device);
             if changed {
                 let _ =
                     CommandRegistry::dispatch_global(AUDIO_OUTPUTS_CHANGED, &Value::Null, None, cx);
                 hikari_audio_panel::output_devices_changed(cx);
+            }
+            if lost {
+                notice_lost_device(cx);
             }
         });
     })

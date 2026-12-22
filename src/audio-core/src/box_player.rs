@@ -250,6 +250,13 @@ type AudioProvider = Box<dyn Fn() -> Option<Arc<DisplayAudio>> + Send + Sync>;
 type ClockFn = Box<dyn Fn() -> f64 + Send + Sync>;
 type FailCallback = Box<dyn FnMut(AudioPlayerFailure) + Send>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChosenDevice {
+    NotOpened,
+    Open,
+    Lost,
+}
+
 struct PlayerState {
     make_output: OutputFactory,
     output: Option<Box<dyn AudioOutputPort + Send>>,
@@ -258,6 +265,7 @@ struct PlayerState {
     now: ClockFn,
     on_failed: Option<FailCallback>,
     device_name: String,
+    chosen_device: ChosenDevice,
     rescan: bool,
     base: i64,
     waiting: bool,
@@ -389,9 +397,17 @@ impl PlayerState {
         }
         self.rescan = false;
         let out = self.output_mut();
-        let opened = out.open(&id, want);
+        let mut opened = out.open(&id, want);
         if opened.is_err() && !id.is_empty() {
-            return out.open("", want);
+            id.clear();
+            opened = out.open("", want);
+        }
+        if !device_name.is_empty() {
+            self.chosen_device = match self.chosen_device {
+                _ if !id.is_empty() => ChosenDevice::Open,
+                ChosenDevice::NotOpened => ChosenDevice::NotOpened,
+                ChosenDevice::Open | ChosenDevice::Lost => ChosenDevice::Lost,
+            };
         }
         opened
     }
@@ -743,6 +759,7 @@ impl AudioBoxPlayer {
             now: Box::new(hikari_audio_output::monotonic_seconds),
             on_failed: None,
             device_name: String::new(),
+            chosen_device: ChosenDevice::NotOpened,
             rescan: false,
             base: 0,
             waiting: false,
@@ -806,7 +823,17 @@ impl AudioBoxPlayer {
     }
 
     pub fn set_output_device(&self, name: impl Into<String>) {
-        self.inner.lock.lock().unwrap().device_name = name.into();
+        let name = name.into();
+        let mut s = self.inner.lock.lock().unwrap();
+        if s.device_name != name {
+            s.device_name = name;
+            s.chosen_device = ChosenDevice::NotOpened;
+        }
+    }
+
+    /// Whether the chosen device played earlier and the default output now plays instead.
+    pub fn chosen_device_lost(&self) -> bool {
+        self.inner.lock.lock().unwrap().chosen_device == ChosenDevice::Lost
     }
 
     pub fn switch_output(&self) {
@@ -1330,6 +1357,33 @@ mod tests {
                 self.player.pump();
             }
         }
+    }
+
+    #[test]
+    fn reports_a_chosen_device_only_when_it_goes_away_after_playing() {
+        let device = |name: &str, is_default| OutputDevice {
+            id: format!("Test/0/{name}"),
+            name: name.to_owned(),
+            host_api: "Test".to_owned(),
+            is_default,
+            max_channels: 2,
+            default_sample_rate: 48_000.0,
+        };
+        let f = BoxFixture::new();
+        f.device.lock().unwrap().list = vec![device("Speakers", true), device("Headset", false)];
+
+        f.player.set_output_device("Unplugged since last time");
+        f.player.play(0, 48_000);
+        assert!(!f.player.chosen_device_lost());
+
+        f.player.set_output_device("Headset");
+        f.player.switch_output();
+        assert!(!f.player.chosen_device_lost());
+
+        f.device.lock().unwrap().list.pop();
+        f.player.switch_output();
+        assert!(f.player.chosen_device_lost());
+        assert!(f.player.playing());
     }
 
     #[test]
