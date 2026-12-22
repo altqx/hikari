@@ -143,7 +143,7 @@ impl OriginalTool {
 
     fn button(self, i18n: &I18nEntity, cx: &App) -> ToolButton {
         ToolButton::new(self.id(), self.icon(), self.label(i18n))
-            .tooltip(self.tip(i18n, cx))
+            .tip(self.tip(i18n, cx))
             .no_focus()
             .checked(self.checked(cx).unwrap_or(false))
             .disabled(!self.enabled(cx))

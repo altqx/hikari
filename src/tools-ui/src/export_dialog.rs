@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+mod srv3_table;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -6,34 +8,56 @@ use std::sync::atomic::AtomicBool;
 
 use encoding_rs::Encoding;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription,
+    Window, div, prelude::*, px,
 };
-use hikari_document::{Command, DocumentId, LineId, Selection, SubtitleDocument};
+use gpui_component::input::{InputEvent, InputState};
+use hikari_document::{
+    Command, DocumentId, LineId, SaveError, Selection, SharedLine, SubtitleDocument, atomic_write,
+};
 use hikari_export::{
     ExportFormat, ExportLoss, ExportOptions, ExportResult, Srv3StyleOptions, TtmlProfile,
-    export_document, is_srv3_built_in_style, set_srv3_style_options, srv3_default_options,
-    srv3_style_options,
+    export_document, set_srv3_style_options, srv3_style_options,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::WindowId;
-use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, SettingsEntity, WorkspaceEntity, active_theme, colour_to_rgba,
-    panel_padding_px,
+use hikari_shell::controls::{
+    Button, CheckBox, ComboBox, FieldError, Segment, SegmentedButtons, TextField,
 };
-use hikari_subtitle::decode_styles;
+use hikari_shell::{
+    DocumentSessionEntity, EditorFocusEntity, I18nHandle, LocaleChanged, SettingsEntity, TypeRole,
+    UiFont, WorkspaceEntity, active_theme, colour_to_rgba, commit_pending_edits,
+};
+
+use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
     ExportStepSettings, ExportStepState, ExportStepValue, ExportStepsContext, available_steps,
-    lua_step_parts, new_step_list, run_export_steps,
+    export_filters_line, lua_step_parts, new_step_list, run_export_steps,
 };
+use hikari_workspace::nearest_project_root;
+use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
 
 use crate::translation_matching::shown_lines;
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
+
+#[derive(Default)]
+struct ExportFiltersToSave(HashMap<DocumentId, String>);
+
+impl Global for ExportFiltersToSave {}
+
+/// The `[Aegisub Project Garbage]` `Export Filters` value qt-final writes when `document` is saved:
+/// the Before Export steps that were on in its last successful export, `|`-separated in Aegisub's
+/// filter names (empty when none were on). `None` while it has not been exported since it opened.
+pub fn export_filters_to_save(document: DocumentId, cx: &App) -> Option<Vec<u8>> {
+    let line = cx.try_global::<ExportFiltersToSave>()?.0.get(&document)?;
+    Some(line.clone().into_bytes())
+}
 const MAX_REMEMBERED_EXPORTS: usize = 100;
 pub const NOTHING_LOST_BANNER_HEIGHT_PX: f32 = 30.0;
 pub const BASE_DIALOG_HEIGHT_PX: f32 = 420.0;
@@ -551,6 +575,14 @@ pub enum ExportQuestionKind {
 pub struct ExportQuestion {
     pub kind: ExportQuestionKind,
     pub detail: String,
+    destination: PathBuf,
+    consent: ExportConsent,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ExportConsent {
+    replace: Option<PathBuf>,
+    write_unencodable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,10 +615,27 @@ impl Default for Srv3ColourPopoverState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Srv3StyleUse {
+    pub all: bool,
+    pub selected: bool,
+    pub shown: bool,
+}
+
+impl Srv3StyleUse {
+    pub fn in_scope(self, scope: ExportLineScope) -> bool {
+        match scope {
+            ExportLineScope::All => self.all,
+            ExportLineScope::Selected => self.selected,
+            ExportLineScope::Shown => self.shown,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Srv3StyleRowState {
     pub style_name: String,
-    pub used: bool,
+    pub used: Srv3StyleUse,
     pub built_in: bool,
     pub has_shadow: bool,
     pub options: Srv3StyleOptions,
@@ -600,6 +649,14 @@ impl Srv3StyleRowState {
 
     pub fn shadows_enabled(&self) -> bool {
         self.has_shadow
+    }
+
+    pub fn colour(&self, slot: Srv3ColourSlot) -> Option<u32> {
+        match slot {
+            Srv3ColourSlot::Text => self.options.current_word_text,
+            Srv3ColourSlot::Outline => self.options.current_word_outline,
+            Srv3ColourSlot::Shadow => self.options.current_word_shadow,
+        }
     }
 
     pub fn colour_enabled(&self, slot: Srv3ColourSlot) -> bool {
@@ -639,20 +696,15 @@ impl BeforeExportState {
         }
     }
 
-    pub fn recipe_label(&self) -> &str {
-        if self.recipe_name.is_empty() {
-            "No steps"
-        } else {
-            &self.recipe_name
-        }
-    }
-
     pub fn recipe_label_with(&self, i18n: &I18n) -> String {
-        if self.recipe_name.is_empty() {
-            i18n.get("export-no-steps").into_owned()
+        let key = if !self.recipe_name.is_empty() {
+            return self.recipe_name.clone();
+        } else if self.steps.is_empty() {
+            "export-no-steps"
         } else {
-            self.recipe_name.clone()
-        }
+            "export-unsaved-steps"
+        };
+        i18n.get(key).into_owned()
     }
 
     pub fn show_steps_label(&self) -> &'static str {
@@ -884,19 +936,19 @@ pub struct ExportDialogView {
     format: ExportFormat,
     destination: String,
     line_scope: ExportLineScope,
+    shown_lines: Option<BTreeSet<LineId>>,
     options: ExportOptions,
     fps_text: String,
     language_text: String,
     encoding_index: usize,
 
     srv3_rows: Vec<Srv3StyleRowState>,
+    srv3_focus: Vec<srv3_table::Srv3RowFocus>,
     srv3_show_all: bool,
     srv3_popover: Srv3ColourPopoverState,
     before_export: BeforeExportState,
 
     question: Option<ExportQuestion>,
-    pending_confirm_replace: bool,
-    pending_confirm_encoding: bool,
     problem: String,
     write_failed: bool,
     write_failed_text: String,
@@ -906,6 +958,8 @@ pub struct ExportDialogView {
 
     dialog_height_px: f32,
     form_top_px: f32,
+    widgets: Option<ExportWidgets>,
+    widget_subs: Vec<Subscription>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -941,17 +995,17 @@ impl ExportDialogView {
             format: ExportFormat::Srt,
             destination: String::new(),
             line_scope: ExportLineScope::All,
+            shown_lines: None,
             options: ExportOptions::default(),
             fps_text: "23.976".to_owned(),
             language_text: String::new(),
             encoding_index: 0,
             srv3_rows: Vec::new(),
+            srv3_focus: Vec::new(),
             srv3_show_all: false,
             srv3_popover: Srv3ColourPopoverState::default(),
             before_export: BeforeExportState::default(),
             question: None,
-            pending_confirm_replace: false,
-            pending_confirm_encoding: false,
             problem: String::new(),
             write_failed: false,
             write_failed_text: String::new(),
@@ -960,6 +1014,8 @@ impl ExportDialogView {
             report: ExportReport::default(),
             dialog_height_px: BASE_DIALOG_HEIGHT_PX,
             form_top_px: 0.0,
+            widgets: None,
+            widget_subs: Vec::new(),
             _i18n_sub,
         }
     }
@@ -1041,7 +1097,11 @@ impl ExportDialogView {
     }
 
     pub fn srv3_show_all_visible(&self) -> bool {
-        self.format == ExportFormat::Srv3 && self.srv3_rows.iter().any(|r| !r.used)
+        self.format == ExportFormat::Srv3
+            && self
+                .srv3_rows
+                .iter()
+                .any(|r| !r.used.in_scope(self.line_scope))
     }
 
     pub fn srv3_rows(&self) -> &[Srv3StyleRowState] {
@@ -1051,7 +1111,7 @@ impl ExportDialogView {
     pub fn srv3_row_visible(&self, index: usize) -> bool {
         self.srv3_rows
             .get(index)
-            .is_some_and(|row| self.srv3_show_all || row.used)
+            .is_some_and(|row| self.srv3_show_all || row.used.in_scope(self.line_scope))
     }
 
     pub fn srv3_popover(&self) -> &Srv3ColourPopoverState {
@@ -1139,7 +1199,7 @@ impl ExportDialogView {
     }
 
     fn parsed_fps(&self) -> Option<f64> {
-        self.fps_text.trim().parse::<f64>().ok()
+        self.fps_text.trim().replace(',', ".").parse::<f64>().ok()
     }
 
     /// Opens the dialog for the currently active workspace document, restoring its remembered choice
@@ -1164,8 +1224,6 @@ impl ExportDialogView {
         self.reported = false;
         self.report = ExportReport::default();
         self.question = None;
-        self.pending_confirm_replace = false;
-        self.pending_confirm_encoding = false;
         self.problem.clear();
         self.write_failed = false;
         self.write_failed_text.clear();
@@ -1216,22 +1274,25 @@ impl ExportDialogView {
             if let Some(v) = obj.get("ttmlFrames").and_then(Value::as_bool) {
                 self.options.ttml_frames = v;
             }
-            if let Some(profile) = obj.get("ttmlProfile").and_then(Value::as_str) {
-                self.options.ttml_profile = if profile == "netflix" {
+            if let Some(netflix) = remembered_netflix(obj) {
+                self.options.ttml_profile = if netflix {
                     TtmlProfile::Netflix
                 } else {
                     TtmlProfile::Generic
                 };
             }
+            self.line_scope = obj
+                .get("lines")
+                .and_then(Value::as_str)
+                .and_then(ExportLineScope::from_id)
+                .unwrap_or(ExportLineScope::All);
             if let Some(lang) = obj.get("language").and_then(Value::as_str) {
                 self.language_text = lang.to_owned();
                 self.options.language = lang.as_bytes().to_vec();
             }
-            if let Some(fps) = obj.get("fps").and_then(Value::as_str) {
-                self.fps_text = fps.to_owned();
-                if let Ok(parsed) = fps.parse::<f64>() {
-                    self.options.fps = parsed;
-                }
+            if let Some(fps) = remembered_fps(obj) {
+                self.fps_text = fps_text(fps);
+                self.options.fps = fps;
             }
             if let Some(enc) = obj.get("encoding").and_then(Value::as_str)
                 && let Some(idx) = EXPORT_ENCODINGS.iter().position(|e| e.name == enc)
@@ -1247,43 +1308,22 @@ impl ExportDialogView {
             None => format!("subtitles.{ext}"),
         };
 
-        let doc = session_entity.read(cx).document().clone();
-        self.load_srv3_rows(&doc);
+        self.take_shown_lines_while_active(cx);
+        self.srv3_rows = {
+            let session = session_entity.read(cx);
+            srv3_table::rows_of(
+                session.document(),
+                &session.selection().selected,
+                self.shown_lines.as_ref(),
+            )
+        };
+        self.srv3_focus = self
+            .srv3_rows
+            .iter()
+            .map(|row| srv3_table::Srv3RowFocus::new(row, cx))
+            .collect();
         cx.notify();
         true
-    }
-
-    fn load_srv3_rows(&mut self, doc: &SubtitleDocument) {
-        let styles = decode_styles(doc);
-        let saved = srv3_style_options(doc);
-        let mut used_names = BTreeSet::new();
-        for line in doc.lines() {
-            if !line.comment {
-                used_names.insert(line.style.clone());
-            }
-        }
-        self.srv3_rows = styles
-            .into_iter()
-            .map(|st| {
-                let defaults = srv3_default_options(&st.name);
-                let opts = saved
-                    .iter()
-                    .find(|o| o.style == st.name)
-                    .cloned()
-                    .unwrap_or_else(|| defaults.clone());
-                Srv3StyleRowState {
-                    style_name: String::from_utf8_lossy(&st.name).into_owned(),
-                    used: used_names.contains(&st.name),
-                    built_in: is_srv3_built_in_style(&st.name),
-                    has_shadow: std::str::from_utf8(&st.shadow)
-                        .ok()
-                        .and_then(|s| s.trim().parse::<f64>().ok())
-                        .is_some_and(|v| v > 0.0),
-                    options: opts,
-                    defaults,
-                }
-            })
-            .collect();
     }
 
     fn load_remembered_choice(&self, key: &str, cx: &App) -> Value {
@@ -1296,12 +1336,15 @@ impl ExportDialogView {
         {
             obj.insert("format".to_owned(), Value::String(user_format));
         }
-        if !key.is_empty()
-            && let Some(exact) = remembered_row(&rows, key)
-            && let (Some(base_obj), Some(exact_obj)) = (base.as_object_mut(), exact.as_object())
-        {
-            for (k, v) in exact_obj {
-                base_obj.insert(k.clone(), v.clone());
+        let project = project_export_choice(Path::new(key));
+        let exact = (!key.is_empty())
+            .then(|| remembered_row(&rows, key))
+            .flatten();
+        for layer in [project, exact].into_iter().flatten() {
+            if let (Some(base_obj), Some(layer_obj)) = (base.as_object_mut(), layer.as_object()) {
+                for (k, v) in layer_obj {
+                    base_obj.insert(k.clone(), v.clone());
+                }
             }
         }
         base
@@ -1319,9 +1362,14 @@ impl ExportDialogView {
             "textTimes": self.options.text_times,
             "textActors": self.options.text_actors,
             "ttmlFrames": self.options.ttml_frames,
-            "ttmlProfile": if self.options.ttml_profile == TtmlProfile::Netflix { "netflix" } else { "generic" },
+            "ttmlNetflix": self.options.ttml_profile == TtmlProfile::Netflix,
+            "lines": match self.line_scope {
+                ExportLineScope::All => "all",
+                ExportLineScope::Selected => "selected",
+                ExportLineScope::Shown => "shown",
+            },
             "language": self.language_text,
-            "fps": self.fps_text,
+            "fps": self.parsed_fps().unwrap_or(self.options.fps),
             "encoding": self.encoding_name(),
         });
         let encoded = choice.to_string();
@@ -1348,8 +1396,6 @@ impl ExportDialogView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.question = None;
-        self.pending_confirm_replace = false;
-        self.pending_confirm_encoding = false;
         self.srv3_popover.opened = false;
         cx.emit(ExportDialogEvent::Closed);
         cx.notify();
@@ -1365,13 +1411,19 @@ impl ExportDialogView {
             self.format = meta.format;
         }
         self.destination = destination.into();
+        self.question = None;
         self.problem.clear();
         self.write_failed = false;
         cx.notify();
     }
 
     pub fn set_destination(&mut self, destination: impl Into<String>, cx: &mut Context<Self>) {
-        self.destination = destination.into();
+        let destination = destination.into();
+        if destination == self.destination {
+            return;
+        }
+        self.destination = destination;
+        self.question = None;
         self.problem.clear();
         self.write_failed = false;
         cx.notify();
@@ -1427,6 +1479,7 @@ impl ExportDialogView {
     pub fn set_encoding_index(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < EXPORT_ENCODINGS.len() {
             self.encoding_index = index;
+            self.question = None;
             cx.notify();
         }
     }
@@ -1475,11 +1528,7 @@ impl ExportDialogView {
         if !row.colour_enabled(slot) {
             return false;
         }
-        let current = match slot {
-            Srv3ColourSlot::Text => row.options.current_word_text,
-            Srv3ColourSlot::Outline => row.options.current_word_outline,
-            Srv3ColourSlot::Shadow => row.options.current_word_shadow,
-        };
+        let current = row.colour(slot);
         self.srv3_popover = Srv3ColourPopoverState {
             opened: true,
             row_index,
@@ -1564,21 +1613,18 @@ impl ExportDialogView {
         let Some(q) = self.question.take() else {
             return;
         };
+        let mut consent = q.consent;
         match (q.kind, answer) {
             (ExportQuestionKind::ReplaceExisting, "replace") => {
-                self.pending_confirm_replace = true;
-                self.run_export(cx);
+                consent.replace = Some(q.destination);
             }
-            (ExportQuestionKind::UnencodableChars, "write") => {
-                self.pending_confirm_encoding = true;
-                self.run_export(cx);
-            }
+            (ExportQuestionKind::UnencodableChars, "write") => consent.write_unencodable = true,
             _ => {
-                self.pending_confirm_replace = false;
-                self.pending_confirm_encoding = false;
                 cx.notify();
+                return;
             }
         }
+        self.export_with(consent, cx);
     }
 
     pub fn turn_off_failed_step_and_retry(&mut self, cx: &mut Context<Self>) {
@@ -1635,6 +1681,11 @@ impl ExportDialogView {
     /// Validates inputs, runs enabled Before Export steps on a working copy, encodes the target format,
     /// prompts if needed (overwrite or unencodable characters), writes the output file, and builds the report.
     pub fn run_export(&mut self, cx: &mut Context<Self>) -> bool {
+        self.export_with(ExportConsent::default(), cx)
+    }
+
+    fn export_with(&mut self, consent: ExportConsent, cx: &mut Context<Self>) -> bool {
+        self.question = None;
         self.problem.clear();
         self.write_failed = false;
         self.write_failed_text.clear();
@@ -1668,22 +1719,35 @@ impl ExportDialogView {
             return false;
         };
 
+        let with_steps = self.before_export.steps.iter().any(|s| s.on);
+        if with_steps {
+            commit_pending_edits(cx);
+        }
+
         let mut opts = self.options.clone();
         if let Some(fps) = self.parsed_fps() {
             opts.fps = fps;
         }
         opts.language = self.language_text.as_bytes().to_vec();
-        opts.lines = self.line_scope.lines(&session_entity, cx);
-
-        let srv3_saved_count = if self.format == ExportFormat::Srv3 {
-            self.commit_srv3_style_options(&session_entity, cx)
-        } else {
-            0
+        self.take_shown_lines_while_active(cx);
+        opts.lines = match self.line_scope {
+            ExportLineScope::Shown => self.shown_lines.clone(),
+            scope => scope.lines(&session_entity, cx),
         };
 
-        let mut working_doc = session_entity.read(cx).document().clone();
+        let mut working_doc = document_with_draft(session_entity.read(cx));
+        let srv3_changed = self.changed_srv3_options(&working_doc);
+        if let Some(changed) = &srv3_changed
+            && !set_srv3_style_options(&mut working_doc, changed)
+        {
+            self.problem = crate::with_app_i18n(cx, |rt| {
+                rt.get("export-the-style-options-can-t").into_owned()
+            });
+            cx.notify();
+            return false;
+        }
         let mut ran_before_names = Vec::new();
-        if self.before_export.steps.iter().any(|s| s.on) {
+        if with_steps {
             let recipe = ExportRecipe {
                 steps: self.before_export.steps.clone(),
             };
@@ -1734,9 +1798,14 @@ impl ExportDialogView {
         }
 
         let exported = export_document(&working_doc, self.format, &opts);
+        if !exported.refusal.is_empty() {
+            self.problem = refusal_text(&exported.refusal, cx);
+            cx.notify();
+            return false;
+        }
         let final_bytes = if format_takes_encoding(self.format) {
             let encoded = encode_text_for_export(&exported.bytes, self.encoding_name());
-            if !encoded.unencodable.is_empty() && !self.pending_confirm_encoding {
+            if !encoded.unencodable.is_empty() && !consent.write_unencodable {
                 let sample: String = encoded
                     .unencodable
                     .iter()
@@ -1756,6 +1825,8 @@ impl ExportDialogView {
                 self.question = Some(ExportQuestion {
                     kind: ExportQuestionKind::UnencodableChars,
                     detail,
+                    destination: dest,
+                    consent,
                 });
                 cx.notify();
                 return false;
@@ -1765,7 +1836,7 @@ impl ExportDialogView {
             exported.bytes.clone()
         };
 
-        if dest.exists() && !self.pending_confirm_replace {
+        if dest.exists() && consent.replace.as_ref() != Some(&dest) {
             let dest_display = dest.display().to_string();
             let detail = crate::with_app_i18n(cx, |rt| {
                 let mut args = FluentArgs::new();
@@ -1775,39 +1846,14 @@ impl ExportDialogView {
             self.question = Some(ExportQuestion {
                 kind: ExportQuestionKind::ReplaceExisting,
                 detail,
+                destination: dest,
+                consent,
             });
             cx.notify();
             return false;
         }
 
-        self.pending_confirm_replace = false;
-        self.pending_confirm_encoding = false;
-
-        if fs::symlink_metadata(&dest)
-            .ok()
-            .is_some_and(|meta| meta.file_type().is_symlink())
-        {
-            let file_name = dest
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| self.destination.clone());
-            let err = std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "refusing to write through symbolic link",
-            );
-            self.write_failed = true;
-            self.write_failed_text = crate::with_app_i18n(cx, |rt| {
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from(file_name.as_str()));
-                args.set("arg2", FluentValue::from(err.to_string()));
-                rt.format("export-couldn-t-write", &args)
-            });
-            self.problem_details = format!("{}\n{err}", dest.display());
-            cx.notify();
-            return false;
-        }
-
-        if let Err(err) = fs::write(&dest, &final_bytes) {
+        if let Err(err) = write_export(&dest, &final_bytes) {
             let file_name = dest
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -1816,7 +1862,7 @@ impl ExportDialogView {
             self.write_failed_text = crate::with_app_i18n(cx, |rt| {
                 let mut args = FluentArgs::new();
                 args.set("arg1", FluentValue::from(file_name.as_str()));
-                args.set("arg2", FluentValue::from(err.to_string()));
+                args.set("arg2", FluentValue::from(err.as_str()));
                 rt.format("export-couldn-t-write", &args)
             });
             self.problem_details = format!("{}\n{err}", dest.display());
@@ -1824,7 +1870,11 @@ impl ExportDialogView {
             return false;
         }
 
+        let srv3_saved_count = srv3_changed.map_or(0, |changed| {
+            save_srv3_options(&changed, &session_entity, cx)
+        });
         self.save_remembered_choice(cx);
+        self.record_export_filters(cx);
         self.report = crate::with_app_i18n(cx, |rt| {
             build_export_report(
                 &working_doc,
@@ -1847,42 +1897,77 @@ impl ExportDialogView {
         true
     }
 
-    fn commit_srv3_style_options(
-        &self,
-        session_entity: &Entity<DocumentSessionEntity>,
-        cx: &mut Context<Self>,
-    ) -> usize {
+    fn record_export_filters(&self, cx: &mut Context<Self>) {
+        let Some(document) = self.document_id else {
+            return;
+        };
+        let recipe = ExportRecipe {
+            steps: self.before_export.steps.clone(),
+        };
+        let line = export_filters_line(&recipe, &self.before_export.available);
+        let open = self.workspace.read(cx).open_documents().to_vec();
+        let saved = cx.default_global::<ExportFiltersToSave>();
+        saved.0.retain(|id, _| open.contains(id));
+        saved.0.insert(document, line);
+    }
+
+    fn changed_srv3_options(&self, document: &SubtitleDocument) -> Option<Vec<Srv3StyleOptions>> {
+        if self.format != ExportFormat::Srv3 {
+            return None;
+        }
         let custom: Vec<Srv3StyleOptions> = self
             .srv3_rows
             .iter()
             .filter(|row| row.is_custom())
             .map(|row| row.options.clone())
             .collect();
-        let existing = srv3_style_options(session_entity.read(cx).document());
-        if existing == custom {
-            return 0;
-        }
-        let step_name =
-            crate::with_app_i18n(cx, |rt| rt.get("export-srv3-style-options").into_owned());
-        let changed = session_entity.update(cx, |entity, cx| {
-            entity.update_session(cx, |session| {
-                let rev = session.revision();
-                let mut applied = false;
-                let _ = session.run(Command::new(
+        (srv3_style_options(document) != custom).then_some(custom)
+    }
+}
+
+pub(crate) fn document_with_draft(session: &DocumentSessionEntity) -> SubtitleDocument {
+    let mut document = session.document().clone();
+    if let Some(line) = session.draft_record() {
+        document.replace_line(SharedLine::new(line));
+    }
+    document
+}
+
+pub(crate) fn write_export(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut target = dest.to_path_buf();
+    if let Some(folder) = dest.parent() {
+        fs::metadata(folder).map_err(|err| err.to_string())?;
+    }
+    if dest.is_symlink() {
+        target = fs::canonicalize(dest).map_err(|err| err.to_string())?;
+    }
+    match atomic_write(&target, bytes, None) {
+        Ok(_) => Ok(()),
+        Err(SaveError::Io(reason)) => Err(reason),
+        Err(err) => Err(format!("{err:?}")),
+    }
+}
+
+fn save_srv3_options(
+    options: &[Srv3StyleOptions],
+    session_entity: &Entity<DocumentSessionEntity>,
+    cx: &mut Context<ExportDialogView>,
+) -> usize {
+    let step_name = crate::with_app_i18n(cx, |rt| rt.get("export-srv3-style-options").into_owned());
+    let saved = session_entity.update(cx, |entity, cx| {
+        entity.update_session(cx, |session| {
+            session
+                .run(Command::new(
                     step_name.as_bytes(),
-                    rev,
+                    session.revision(),
                     BTreeSet::new(),
                     false,
-                    |doc| {
-                        applied = set_srv3_style_options(doc, &custom);
-                        applied
-                    },
-                ));
-                applied
-            })
-        });
-        if changed { custom.len() } else { 0 }
-    }
+                    |doc| set_srv3_style_options(doc, options),
+                ))
+                .is_ok()
+        })
+    });
+    if saved { options.len() } else { 0 }
 }
 
 fn parse_hex_rgb(text: &str) -> Option<u32> {
@@ -1898,6 +1983,35 @@ fn format_hex_rgb(rgb: Option<u32>) -> String {
         Some(v) => format!("#{:06X}", v & 0x00FF_FFFF),
         None => String::new(),
     }
+}
+
+/// The Project's `[export]` table for a document saved inside a project folder.
+pub fn project_export_choice(document: &Path) -> Option<Value> {
+    if document.as_os_str().is_empty() {
+        return None;
+    }
+    let root = nearest_project_root(document)?;
+    let text = ProjectFile::open(root).export_json();
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(Value::is_object)
+}
+
+fn remembered_netflix(choice: &Map<String, Value>) -> Option<bool> {
+    let netflix = choice.get("ttmlNetflix").and_then(Value::as_bool);
+    netflix.or_else(|| Some(choice.get("ttmlProfile")?.as_str()? == "netflix"))
+}
+
+fn remembered_fps(choice: &Map<String, Value>) -> Option<f64> {
+    let fps = choice.get("fps")?;
+    fps.as_f64()
+        .or_else(|| fps.as_str()?.trim().replace(',', ".").parse().ok())
+        .filter(|fps| *fps >= 1.0)
+}
+
+fn fps_text(fps: f64) -> String {
+    let text = format!("{fps:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 fn remembered_row(rows: &[String], key: &str) -> Option<Value> {
@@ -2031,69 +2145,902 @@ fn build_export_report(
     }
 }
 
-impl Render for ExportDialogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let (dir, heading, footer_label) = cx
-            .try_global::<I18nHandle>()
-            .map(|h| {
-                let i18n = h.0.read(cx);
-                let heading = i18n.get("export-export-as").into_owned();
-                let footer = if self.reported {
-                    i18n.get("export-close").into_owned()
-                } else {
-                    i18n.get("export-export").into_owned()
-                };
-                (i18n.direction(), heading, footer)
-            })
-            .unwrap_or_else(|| (LayoutDirection::Ltr, String::new(), String::new()));
-        let mut root = div()
+pub(crate) struct ExportWidgets {
+    destination: Entity<InputState>,
+    fps: Entity<InputState>,
+    language: Entity<InputState>,
+}
+
+impl ExportWidgets {
+    fn new(
+        subs: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<ExportDialogView>,
+    ) -> Self {
+        let destination = cx.new(|cx| InputState::new(window, cx));
+        let fps = cx.new(|cx| InputState::new(window, cx));
+        let language = cx.new(|cx| InputState::new(window, cx).placeholder("en"));
+        subs.push(cx.subscribe_in(
+            &destination,
+            window,
+            |this, field, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = field.read(cx).value().to_string();
+                    this.set_destination(text, cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &fps,
+            window,
+            |this, field, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = field.read(cx).value().to_string();
+                    this.set_fps_text(text, cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &language,
+            window,
+            |this, field, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = field.read(cx).value().to_string();
+                    this.set_language(text, cx);
+                }
+            },
+        ));
+        Self {
+            destination,
+            fps,
+            language,
+        }
+    }
+}
+
+fn format_choice_label(meta: &ExportFormatMeta, cx: &App) -> String {
+    match meta.id {
+        "srt" => "SubRip (SRT)".to_owned(),
+        "vtt" => "WebVTT".to_owned(),
+        "sbv" => "YouTube SBV".to_owned(),
+        "text" => crate::with_app_i18n(cx, |i| i.get("export-plain-text-9a04a9b5").into_owned()),
+        "microdvd" => "MicroDVD".to_owned(),
+        "mpl2" => "MPL2".to_owned(),
+        "tmplayer" => "TMPlayer".to_owned(),
+        "ttml" => "TTML (IMSC1)".to_owned(),
+        "dfxp" => "DFXP".to_owned(),
+        "srv3" => {
+            crate::with_app_i18n(cx, |i| i.get("export-youtube-timed-text-srv3").into_owned())
+        }
+        other => other.to_owned(),
+    }
+}
+
+fn with_extension(path: &str, extension: &str) -> String {
+    let slash = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let stem = match path[slash..].rfind('.') {
+        Some(dot) => &path[..slash + dot],
+        None => path,
+    };
+    format!("{stem}.{extension}")
+}
+
+fn export_hint(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    let roles = active_theme(cx).roles;
+    div()
+        .w_full()
+        .text_size(role_px(TypeRole::SMALL, cx))
+        .line_height(UiFont::current(cx).role_line_height(TypeRole::SMALL))
+        .text_color(colour_to_rgba(roles.muted()))
+        .child(text.into())
+}
+
+impl ExportDialogView {
+    fn widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &ExportWidgets {
+        if self.widgets.is_none() {
+            let mut subs = Vec::new();
+            let widgets = ExportWidgets::new(&mut subs, window, cx);
+            self.widget_subs = subs;
+            self.widgets = Some(widgets);
+            self.sync_text_widgets(window, cx);
+        }
+        self.widgets.as_ref().expect("widgets built above")
+    }
+
+    fn sync_text_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(w) = self.widgets.as_ref() else {
+            return;
+        };
+        let (destination, fps, language) =
+            (w.destination.clone(), w.fps.clone(), w.language.clone());
+        if destination.read(cx).value().as_ref() != self.destination.as_str() {
+            let path = self.destination.clone();
+            destination.update(cx, |f, cx| {
+                f.set_value(path, window, cx);
+                f.set_scroll_offset(gpui::point(px(-FAR_RIGHT), px(0.0)), cx);
+            });
+        }
+        for (field, text) in [
+            (fps, self.fps_text.clone()),
+            (language, self.language_text.clone()),
+        ] {
+            if field.read(cx).value().as_ref() != text.as_str() {
+                field.update(cx, |f, cx| f.set_value(text, window, cx));
+            }
+        }
+    }
+
+    fn take_shown_lines_while_active(&mut self, cx: &App) {
+        if self.document_id == self.workspace.read(cx).active_document() {
+            self.shown_lines = shown_lines(cx).map(|lines| lines.into_iter().collect());
+        }
+    }
+
+    fn line_counts(&self, cx: &App) -> (usize, usize, usize) {
+        let Some(session) = self.target_session(cx) else {
+            return (0, 0, 0);
+        };
+        let session = session.read(cx);
+        let selected = &session.selection().selected;
+        let mut all = 0;
+        let mut chosen = 0;
+        let mut shown = 0;
+        for line in session.document().lines() {
+            if line.comment || line.unparsed {
+                continue;
+            }
+            all += 1;
+            if selected.contains(&line.id) {
+                chosen += 1;
+            }
+            if (self.shown_lines.as_ref()).is_none_or(|lines| lines.contains(&line.id)) {
+                shown += 1;
+            }
+        }
+        (all, chosen, shown)
+    }
+
+    pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = PathBuf::from(&self.destination);
+        let folder = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let picked = cx.prompt_for_new_path(&folder, name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = picked.await else {
+                return;
+            };
+            let _ = cx.update(|window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_destination(path.to_string_lossy().into_owned(), cx);
+                    this.sync_text_widgets(window, cx);
+                    this.export_with(
+                        ExportConsent {
+                            replace: Some(path),
+                            ..ExportConsent::default()
+                        },
+                        cx,
+                    );
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn options_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let weak = cx.entity().downgrade();
+        let check =
+            |id: &'static str, label: SharedString, on: bool, set: fn(&mut ExportOptions, bool)| {
+                let weak = weak.clone();
+                CheckBox::new(id, label)
+                    .checked(on)
+                    .on_toggle(move |on, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            set(&mut this.options, on);
+                            cx.notify();
+                        });
+                    })
+            };
+        let o = self.options.clone();
+        let mut col = div()
+            .debug_selector(|| "exportOptions".into())
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(24.0))
+            .justify_center()
             .flex()
             .flex_col()
-            .w_full()
-            .h(px(self.dialog_height_px))
-            .p(panel_padding_px())
-            .gap(px(8.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(format!(
-                "{heading} ({}) -> {}",
-                self.format_id(),
-                self.destination
-            )));
-
-        if !self.problem.is_empty() {
-            root = root.child(
+            .gap(px(8.0));
+        if self.srv3_styles_visible() {
+            col = col.child(self.srv3_table(window, cx));
+            if self.srv3_show_all_visible() {
+                col = col.child(self.srv3_show_all_box(cx));
+            }
+        }
+        match self.format {
+            ExportFormat::Srt => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from("{\\an}"));
+                let align =
+                    crate::with_app_i18n(cx, |i| i.format("export-alignment-as-tags", &args));
+                col = col
+                    .child(check(
+                        "exportSrtAlignment",
+                        align.into(),
+                        o.srt_alignment_tags,
+                        |o, v| o.srt_alignment_tags = v,
+                    ))
+                    .child(check(
+                        "exportSrtColour",
+                        t("export-text-colours-as-font-tags", cx),
+                        o.srt_font_colour,
+                        |o, v| o.srt_font_colour = v,
+                    ));
+            }
+            ExportFormat::WebVtt => {
+                col = col
+                    .child(check(
+                        "exportVttPositions",
+                        t("export-positions-and-alignment", cx),
+                        o.vtt_positions,
+                        |o, v| o.vtt_positions = v,
+                    ))
+                    .child(check(
+                        "exportVttStyles",
+                        t("export-styles-and-colours", cx),
+                        o.vtt_styles,
+                        |o, v| o.vtt_styles = v,
+                    ))
+                    .child(check(
+                        "exportVttKaraoke",
+                        t("export-karaoke-timing", cx),
+                        o.vtt_karaoke,
+                        |o, v| o.vtt_karaoke = v,
+                    ));
+            }
+            ExportFormat::PlainText => {
+                col = col
+                    .child(check(
+                        "exportTextTimes",
+                        t("export-start-and-end-times", cx),
+                        o.text_times,
+                        |o, v| o.text_times = v,
+                    ))
+                    .child(check(
+                        "exportTextActors",
+                        t("export-actor-names", cx),
+                        o.text_actors,
+                        |o, v| o.text_actors = v,
+                    ));
+            }
+            _ => {}
+        }
+        if is_ttml_format(self.format) {
+            let netflix = o.ttml_profile == TtmlProfile::Netflix;
+            col = col.child(check(
+                "exportTtmlNetflix",
+                t("export-netflix-timed-text-style", cx),
+                netflix,
+                |o, v| {
+                    o.ttml_profile = if v {
+                        TtmlProfile::Netflix
+                    } else {
+                        TtmlProfile::Generic
+                    }
+                },
+            ));
+            if !netflix {
+                col = col.child(check(
+                    "exportTtmlFrames",
+                    t("export-times-in-frames", cx),
+                    o.ttml_frames,
+                    |o, v| o.ttml_frames = v,
+                ));
+            }
+            let language = self.widgets(window, cx).language.clone();
+            let language_label = t("export-language", cx);
+            col = col.child(
                 div()
-                    .text_color(colour_to_rgba(roles.danger()))
-                    .child(self.problem.clone()),
+                    .pl(px(20.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(export_hint(language_label.clone(), cx).w_auto())
+                    .child(div().w(px(80.0)).child(
+                        TextField::new("exportLanguage", &language).aria_label(language_label),
+                    )),
             );
         }
-        if self.write_failed {
-            root = root.child(
+        if self.merge_visible() {
+            col = col.child(check(
+                "exportMerge",
+                t("export-merge-overlapping-lines-into-one", cx),
+                o.merge_overlaps,
+                |o, v| o.merge_overlaps = v,
+            ));
+        }
+        if self.fps_visible() {
+            let fps = self.widgets(window, cx).fps.clone();
+            let fps_label = t("export-frame-rate", cx);
+            col = col.child(
                 div()
-                    .text_color(colour_to_rgba(roles.danger()))
-                    .child(self.write_failed_text.clone()),
+                    .pl(px(20.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(export_hint(fps_label.clone(), cx).w_auto())
+                    .child(
+                        div()
+                            .w(px(80.0))
+                            .child(TextField::new("exportFps", &fps).aria_label(fps_label)),
+                    )
+                    .child(export_hint(t("export-fps", cx), cx).w_auto()),
+            );
+        }
+        if is_ttml_format(self.format) && o.ttml_profile == TtmlProfile::Netflix {
+            col = col.child(export_hint(
+                t("export-text-stays-white-and-centred", cx),
+                cx,
+            ));
+        }
+        if self.format == ExportFormat::TMPlayer {
+            col = col.child(export_hint(t("export-tmplayer-has-no-end-times", cx), cx));
+        }
+        if self.format == ExportFormat::Srv3 {
+            col = col.child(export_hint(
+                t("export-converted-as-ytsubconverter-1-6", cx),
+                cx,
+            ));
+            if !self.srv3_rows.is_empty() {
+                col = col.child(export_hint(
+                    t("export-changed-options-are-saved-in", cx),
+                    cx,
+                ));
+            }
+        }
+        if matches!(self.format, ExportFormat::Sbv | ExportFormat::PlainText) {
+            col = col.child(export_hint(
+                t("export-formatting-colours-and-positions-are", cx),
+                cx,
+            ));
+        }
+        col
+    }
+
+    fn before_export_column(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let has_steps = !self.before_export.steps.is_empty();
+        let label = crate::with_app_i18n(cx, |i| self.before_export.recipe_label_with(i));
+        let toggle_label = if !has_steps {
+            t("export-add-steps", cx)
+        } else if self.before_export.steps_visible {
+            t("export-hide-steps", cx)
+        } else {
+            t("export-show-steps", cx)
+        };
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                Button::new("beforeExportRecipe", label)
+                    .min_width(0.0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.before_export.choose_none();
+                        cx.notify();
+                    })),
+            )
+            .when(self.before_export.is_changed(), |d| {
+                d.child(export_hint(t("export-changed", cx), cx).w_auto())
+            })
+            .child(div().flex_1())
+            .child(
+                Button::new("beforeExportToggle", toggle_label)
+                    .flat()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.before_export.steps.is_empty() {
+                            this.before_export.add_steps();
+                            this.before_export.steps_visible = true;
+                        } else {
+                            this.before_export.steps_visible = !this.before_export.steps_visible;
+                        }
+                        cx.notify();
+                    })),
+            );
+        let mut col = div()
+            .debug_selector(|| "beforeExport".into())
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(header);
+        if !has_steps {
+            col = col.child(export_hint(t("export-writes-the-document-as-it", cx), cx));
+        } else if self.before_export.steps_visible {
+            col = col.child(export_hint(t("export-run-in-this-order-on", cx), cx));
+            let names: Vec<(usize, String, bool)> = self
+                .before_export
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, step)| {
+                    let name = self
+                        .before_export
+                        .available
+                        .iter()
+                        .find(|a| a.id == step.id)
+                        .map_or_else(|| step.id.clone(), |a| a.name.clone());
+                    (i, name, step.on)
+                })
+                .collect();
+            for (i, name, on) in names {
+                let weak = cx.entity().downgrade();
+                col = col.child(
+                    CheckBox::new(("beforeExportStep", i), name)
+                        .checked(on)
+                        .on_toggle(move |on, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.before_export.set_on(i, on);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+        }
+        if let Some(index) = self.before_export.failed_step_index {
+            let mut args = FluentArgs::new();
+            args.set(
+                "arg1",
+                FluentValue::from(self.before_export.failed_step_title.clone()),
+            );
+            let failed = crate::with_app_i18n(cx, |i| i.format("export-not-saved-failed", &args));
+            let _ = index;
+            col = col
+                .child(
+                    div()
+                        .text_color(colour_to_rgba(active_theme(cx).roles.danger()))
+                        .child(failed),
+                )
+                .child(
+                    Button::new(
+                        "beforeExportTurnOff",
+                        t("export-turn-it-off-and-export", cx),
+                    )
+                    .min_width(0.0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.turn_off_failed_step_and_retry(cx);
+                    })),
+                );
+        }
+        col
+    }
+}
+
+pub(crate) fn refusal_text(reason: &str, cx: &App) -> String {
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(reason));
+    crate::with_app_i18n(cx, |i| {
+        i.format("export-youtube-timed-text-couldn-t", &args)
+    })
+}
+
+const FAR_RIGHT: f32 = 1_000_000.0;
+
+fn label_cell(text: SharedString, width: Pixels, top: bool, cx: &App) -> gpui::Div {
+    export_hint(text, cx)
+        .w(width)
+        .flex_none()
+        .whitespace_nowrap()
+        .when(top, |d| d.h(px(24.0)).flex().items_center())
+}
+
+impl Render for ExportDialogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.visible {
+            window.defer(cx, |window, _| window.remove_window());
+        }
+        let t = |key: &str, cx: &App| {
+            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
+        };
+        let tf = |key: &str, n: usize, cx: &App| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(n as i64));
+            SharedString::from(crate::with_app_i18n(cx, |i| i.format(key, &args)))
+        };
+        let roles = active_theme(cx).roles;
+        let w = self.widgets(window, cx);
+        let destination_box = w.destination.clone();
+        self.take_shown_lines_while_active(cx);
+        let (all, selected, shown) = self.line_counts(cx);
+        let labels = [
+            t("export-format", cx),
+            t("export-encoding", cx),
+            t("export-lines", cx),
+            t("export-save-to", cx),
+            t("export-options", cx),
+            t("export-before-export-d72ce99d", cx),
+        ];
+        let small_px = role_px(TypeRole::SMALL, cx);
+        let label_w = labels
+            .iter()
+            .map(|l| text_width_at(l, gpui::FontWeight::NORMAL, small_px, window, cx))
+            .fold(px(0.0), Pixels::max)
+            .ceil();
+        let widest = |items: &[SharedString], window: &mut Window, cx: &mut App| {
+            items
+                .iter()
+                .map(|s| text_width(s, gpui::FontWeight::SEMIBOLD, window, cx))
+                .fold(px(0.0), Pixels::max)
+                .ceil()
+                + px(36.0)
+        };
+        let format_items: Vec<SharedString> = EXPORT_FORMATS
+            .iter()
+            .map(|m| SharedString::from(format_choice_label(m, cx)))
+            .collect();
+        let format_w = widest(&format_items, window, cx);
+        let encoding_items: Vec<SharedString> = EXPORT_ENCODINGS
+            .iter()
+            .map(|e| SharedString::from(e.name))
+            .collect();
+        let encoding_w = widest(&encoding_items, window, cx);
+        let weak = cx.entity().downgrade();
+        let format_index = EXPORT_FORMATS.iter().position(|m| m.format == self.format);
+        let format_box = ComboBox::new("exportFormat", format_items, format_index)
+            .aria_label(labels[0].clone())
+            .track_focus(&self.focus_handle)
+            .on_select({
+                let weak = weak.clone();
+                move |i, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if let Some(meta) = EXPORT_FORMATS.get(i) {
+                            let dest = with_extension(&this.destination, meta.extension);
+                            this.choose(meta.id, dest, cx);
+                            this.sync_text_widgets(window, cx);
+                        }
+                    });
+                }
+            });
+        let encoding_box =
+            ComboBox::new("exportEncoding", encoding_items, Some(self.encoding_index))
+                .aria_label(labels[1].clone())
+                .on_select({
+                    let weak = weak.clone();
+                    move |i, _, cx| {
+                        let _ = weak.update(cx, |this, cx| this.set_encoding_index(i, cx));
+                    }
+                });
+        let scope_index = match self.line_scope {
+            ExportLineScope::All => 0,
+            ExportLineScope::Selected => 1,
+            ExportLineScope::Shown => 2,
+        };
+        let lines = SegmentedButtons::new(
+            "exportLines",
+            vec![
+                Segment::new(tf("export-all", all, cx)),
+                Segment::new(tf("export-selected", selected, cx)),
+                Segment::new(tf("export-shown", shown, cx)),
+            ],
+            scope_index,
+        )
+        .on_activate({
+            let weak = weak.clone();
+            move |i, _, cx| {
+                let scope = [
+                    ExportLineScope::All,
+                    ExportLineScope::Selected,
+                    ExportLineScope::Shown,
+                ][i];
+                let _ = weak.update(cx, |this, cx| this.set_line_scope(scope, cx));
+            }
+        });
+        let save_to = div()
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div().flex_1().min_w(px(0.0)).child(
+                    TextField::new("exportDestination", &destination_box)
+                        .aria_label(labels[3].clone())
+                        .font(crate::qt_controls::mono_font_family(cx), small_px.into()),
+                ),
+            )
+            .child(
+                Button::new("exportBrowse", t("export-browse", cx))
+                    .flat()
+                    .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+            );
+        let row = |label: SharedString, top: bool, content: gpui::AnyElement, cx: &App| {
+            div()
+                .flex()
+                .flex_row()
+                .when(!top, |d| d.items_center())
+                .gap(px(12.0))
+                .child(label_cell(label, label_w, top, cx))
+                .child(content)
+        };
+        let enabled = !self.reported;
+        let mut form = div().flex().flex_col().gap(px(12.0)).w(px(712.0));
+        if enabled {
+            form = form
+                .child(row(
+                    labels[0].clone(),
+                    false,
+                    div().w(format_w).child(format_box).into_any_element(),
+                    cx,
+                ))
+                .when(self.encoding_visible(), |d| {
+                    d.child(row(
+                        labels[1].clone(),
+                        false,
+                        div().w(encoding_w).child(encoding_box).into_any_element(),
+                        cx,
+                    ))
+                })
+                .child(row(labels[2].clone(), false, lines.into_any_element(), cx))
+                .child(row(
+                    labels[3].clone(),
+                    false,
+                    save_to.into_any_element(),
+                    cx,
+                ))
+                .child(row(
+                    labels[4].clone(),
+                    true,
+                    self.options_column(window, cx).into_any_element(),
+                    cx,
+                ))
+                .child(row(
+                    labels[5].clone(),
+                    true,
+                    self.before_export_column(cx).into_any_element(),
+                    cx,
+                ));
+        }
+        let mut layout = DialogLayout::new(760.0).child(form);
+        if !self.problem.is_empty() && !self.write_failed {
+            layout = layout.child(FieldError::new("exportProblem", self.problem.clone()));
+        }
+        if self.write_failed {
+            layout = layout.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(crate::qt_controls::icon(
+                        "notice-warning",
+                        16.0,
+                        roles.danger(),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(colour_to_rgba(roles.danger()))
+                            .child(self.write_failed_text.clone()),
+                    )
+                    .child(
+                        Button::new("exportChooseFolder", t("export-choose-another-folder", cx))
+                            .flat()
+                            .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+                    ),
+            );
+        }
+        if let Some(question) = self.question.clone() {
+            let (text, yes_id, yes_label) = match question.kind {
+                ExportQuestionKind::ReplaceExisting => {
+                    let name = Path::new(&self.destination)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", FluentValue::from(name));
+                    (
+                        crate::with_app_i18n(cx, |i| i.format("export-replace-19ff6690", &args)),
+                        "replace",
+                        t("export-replace-6b87991e", cx),
+                    )
+                }
+                ExportQuestionKind::UnencodableChars => (
+                    question.detail.clone(),
+                    "write",
+                    t("export-write-anyway", cx),
+                ),
+            };
+            layout = layout.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .p(px(8.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.warning()))
+                    .child(div().flex_1().child(text))
+                    .child(Button::new("exportQuestionYes", yes_label).on_click(
+                        cx.listener(move |this, _, _, cx| this.answer_question(yes_id, cx)),
+                    ))
+                    .child(
+                        Button::new("exportQuestionNo", t("export-cancel", cx))
+                            .primary()
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.answer_question("cancel", cx)),
+                            ),
+                    ),
             );
         }
         if self.reported {
-            if self.report.nothing_lost {
-                root = root.child(
+            let report = self.report.clone();
+            let mut col = div().flex().flex_col().gap(px(6.0)).w(px(712.0));
+            if report.nothing_lost {
+                col = col.child(
                     div()
                         .h(px(NOTHING_LOST_BANNER_HEIGHT_PX))
-                        .child(self.report.nothing_lost_text.clone()),
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.0))
+                        .bg(colour_to_rgba(active_theme(cx).success_fill()))
+                        .child(report.nothing_lost_text.clone()),
                 );
             } else {
-                root = root.child(div().child(self.report.summary.clone()));
+                col = col.child(div().child(report.summary.clone()));
+                for (i, lost) in report.lost.iter().enumerate() {
+                    col = col.child(
+                        div()
+                            .id(("exportLostRow", i))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover({
+                                let hover = colour_to_rgba(roles.hover());
+                                move |s| s.bg(hover)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.click_loss_row(i, cx);
+                            }))
+                            .child(format!("{} · {}", lost.number, lost.group)),
+                    );
+                }
             }
+            for extra in [&report.skipped, &report.ran_before, &report.srv3_saved] {
+                if !extra.is_empty() {
+                    col = col.child(export_hint(extra.clone(), cx));
+                }
+            }
+            layout = layout.child(col);
         }
-        root.child(
-            div()
-                .flex()
-                .flex_row_for(dir)
-                .gap(px(FOOTER_BUTTON_GAP_PX))
-                .child(footer_label),
+        // MUST KILL: empty child copies the 12 px gap qt-final's idle LazyMessageBox loader takes
+        layout = layout.child(div());
+        if self.reported {
+            layout = layout
+                .button(
+                    Button::new("exportShowFile", t("export-show-the-file", cx))
+                        .flat()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let path = PathBuf::from(&this.destination);
+                            cx.reveal_path(&path);
+                        })),
+                )
+                .button(
+                    Button::new("exportClose", t("export-close", cx))
+                        .primary()
+                        .track_focus(&self.focus_handle)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close(cx);
+                            window.remove_window();
+                        })),
+                );
+        } else {
+            layout = layout
+                .button(
+                    Button::new("exportRun", t("export-export", cx))
+                        .primary()
+                        .disabled(!self.run_enabled())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.run_export(cx);
+                        })),
+                )
+                .button(
+                    Button::new("exportCancel", t("export-cancel", cx)).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close(cx);
+                            window.remove_window();
+                        },
+                    )),
+                );
+        }
+        layout.render(
+            t("export-export-as", cx),
+            window,
+            cx,
+            |this, window, cx| {
+                this.close(cx);
+                window.remove_window();
+            },
+            |this, window, cx| {
+                if this.reported {
+                    this.close(cx);
+                    window.remove_window();
+                } else if this.question.is_none() {
+                    this.run_export(cx);
+                }
+            },
         )
+    }
+}
+
+pub fn open_export_window(
+    opener: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<(), hikari_shell::CommandError> {
+    use hikari_shell::{CommandError, EditorFocusHandle, SettingsHandle, WorkspaceHandle};
+    let workspace = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let editor_focus = cx
+        .try_global::<EditorFocusHandle>()
+        .map(|h| h.0.clone())
+        .unwrap_or_else(|| cx.new(|_| EditorFocusEntity::new()));
+    let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
+    let spec = DialogWindowSpec {
+        id: "export",
+        title: title.into(),
+        size: gpui::size(px(760.0), px(396.0)),
+        modal: true,
+        resizable: false,
+        plain_initial_focus: false,
+    };
+    open_dialog_window(spec, opener, cx, move |window, cx| {
+        let mut view = ExportDialogView::new(workspace, settings, editor_focus, cx);
+        view.open_for_active_document(cx);
+        view.widgets(window, cx);
+        view
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{fps_text, remembered_fps, remembered_netflix};
+
+    #[test]
+    fn remembered_choices_from_qt_and_from_earlier_betas_both_read() {
+        for choice in [
+            json!({ "ttmlNetflix": true, "fps": 29.97 }),
+            json!({ "ttmlProfile": "netflix", "fps": "29,97" }),
+        ] {
+            let choice = choice.as_object().expect("object");
+            assert_eq!(remembered_netflix(choice), Some(true));
+            assert_eq!(remembered_fps(choice), Some(29.97));
+        }
+        assert_eq!(fps_text(24_000.0 / 1_001.0), "23.976");
+        assert_eq!(fps_text(25.0), "25");
     }
 }

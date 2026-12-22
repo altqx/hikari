@@ -5026,6 +5026,7 @@ dependencies = [
  "encoding_rs",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -5041,8 +5042,12 @@ dependencies = [
  "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
+ "hikari-workspace",
+ "image",
  "regex",
  "serde_json",
+ "smallvec",
+ "unicode-segmentation",
 ]
 
 [[package]]
