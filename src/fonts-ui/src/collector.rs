@@ -14,7 +14,7 @@ use hikari_fonts::{
     CollectorResult, CollectorReview, FileReader, FolderCollectorOutput, FontAttachment,
     FontCollector, FontError, FontServicePort, MatroskaFont, MatroskaFontTab,
     MatroskaFontTabStatus, MatroskaFontsSaved, NoteKind, PlaceProblem, UsedFace, UsedFaceStatus,
-    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, read_matroska_fonts,
+    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, is_taken, read_matroska_fonts,
     save_matroska_fonts,
 };
 use hikari_i18n::I18n;
@@ -131,6 +131,7 @@ pub struct FontCollectorEntity {
     from_mkv: bool,
     use_subs_directory: bool,
     path_text: String,
+    path_chosen: bool,
     log_text: String,
     rows: Vec<CollectorRowView>,
     faces_to_check: usize,
@@ -171,6 +172,7 @@ impl FontCollectorEntity {
             from_mkv: false,
             use_subs_directory: false,
             path_text: String::new(),
+            path_chosen: false,
             log_text: String::new(),
             rows: Vec::new(),
             faces_to_check: 0,
@@ -342,6 +344,7 @@ impl FontCollectorEntity {
         self.from_mkv = store.boolean(ids::FONT_COLLECTOR_FROM_MKV, WindowId(0));
         self.use_subs_directory =
             store.boolean(ids::FONT_COLLECTOR_USE_SUBS_DIRECTORY, WindowId(0));
+        self.path_chosen = false;
         self.path_text = self
             .active_document(cx)
             .and_then(|(id, _)| project_font_folders(id, cx).into_iter().next())
@@ -381,7 +384,9 @@ impl FontCollectorEntity {
     }
 
     pub fn set_path_text(&mut self, path: impl Into<String>, cx: &mut Context<Self>) {
-        self.path_text = path.into();
+        let path = path.into();
+        self.path_chosen |= path != self.path_text;
+        self.path_text = path;
         cx.notify();
     }
 
@@ -416,14 +421,16 @@ impl FontCollectorEntity {
             return Err(refuse(self, "fonts-attachments-need-ass-subtitles", cx));
         }
         let destination = if writes_files(action) {
-            let path = SettingValue::Text(self.path_text.clone());
-            self.store(ids::FONT_COLLECTOR_DIRECTORY, path, cx);
+            if self.path_chosen {
+                let path = SettingValue::Text(self.path_text.clone());
+                self.store(ids::FONT_COLLECTOR_DIRECTORY, path, cx);
+            }
             self.destination(from_mkv, active.as_ref().map(|(id, _)| *id), cx)?
         } else {
             PathBuf::new()
         };
         let replace_archive = replace == Some(destination.as_path());
-        if action == CollectorAction::Zip && destination.exists() && !replace_archive {
+        if action == CollectorAction::Zip && is_taken(&destination) && !replace_archive {
             return Err(CollectorStop::ArchiveExists(destination));
         }
         let target = RunTarget {
@@ -764,7 +771,7 @@ impl FontCollectorEntity {
         };
         match target.action {
             CollectorAction::Check => None,
-            CollectorAction::Zip => (!target.replace_archive && target.destination.exists())
+            CollectorAction::Zip => (!target.replace_archive && is_taken(&target.destination))
                 .then(|| CollectorConflict::Archive(target.destination.clone())),
             CollectorAction::CopyToFolder | CollectorAction::LinkToFolder => {
                 let existing = existing_files(&target.destination, names);

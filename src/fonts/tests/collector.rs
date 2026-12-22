@@ -485,6 +485,12 @@ fn keeping_existing_files_writes_only_the_missing_ones() {
         fs::read(dir.path().join("arial.ttf")).expect("read mine"),
         b"mine"
     );
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/unplugged/a.ttf", dir.path().join("a.ttf")).expect("link");
+        assert_eq!(existing_files(dir.path(), ["a.ttf"]), ["a.ttf"]);
+    }
 }
 
 #[test]

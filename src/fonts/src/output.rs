@@ -56,11 +56,16 @@ fn replace_link(target: &Path, at: &Path) -> bool {
     placed
 }
 
+/// Whether something is at `path`, also a link whose target is missing.
+pub fn is_taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
 /// The `names` that `folder` already holds, which a run would replace.
 pub fn existing_files<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut existing: Vec<String> = Vec::new();
     for name in names {
-        if folder.join(name).exists() && !existing.iter().any(|n| n == name) {
+        if is_taken(&folder.join(name)) && !existing.iter().any(|n| n == name) {
             existing.push(name.to_owned());
         }
     }

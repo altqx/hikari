@@ -34,7 +34,9 @@ pub use matroska::{
     MatroskaFontsSaved, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension, matroska_fonts,
     matroska_fonts_from_attachments, read_matroska_fonts, save_matroska_fonts,
 };
-pub use output::{FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files};
+pub use output::{
+    FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,
+};
 pub use picker::{
     ExternalFontsLoad, FamilyCheck, FontFamilies, FontListPlatform, PickerResolution,
     PickerResolutionKind, catalog_choices, catalog_list_partial_index, catalog_view, family_check,
