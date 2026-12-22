@@ -7,7 +7,7 @@ use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, DragMoveEvent, Entity,
     EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _,
-    Task, WeakFocusHandle, Window, WindowId, canvas, div, px,
+    Task, WeakFocusHandle, Window, WindowId, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
 use gpui_component::{Placement, h_flex};
