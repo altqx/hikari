@@ -38,6 +38,7 @@ mod projects;
 mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
+mod settings_start;
 #[cfg(windows)]
 mod system_appearance;
 mod tab_media;
@@ -715,7 +716,7 @@ fn install_standard_globals(
     }
     if !cx.has_global::<SettingsHandle>() {
         let settings = match settings_folder {
-            Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
+            Some(folder) => cx.new(|_| settings_start::open(folder)),
             None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
         };
         cx.set_global(SettingsHandle(settings));

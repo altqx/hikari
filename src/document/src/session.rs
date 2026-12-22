@@ -315,6 +315,19 @@ impl DocumentSession {
         true
     }
 
+    /// Selects `selection`, writing the pending edit of the line that is left. False, with nothing
+    /// changed, when that edit is invalid and stays pending.
+    pub fn move_selection(&mut self, selection: Selection) -> bool {
+        if let Some(line) = selection.active
+            && self.selection().active != Some(line)
+            && !self.navigate_to(line)
+        {
+            return false;
+        }
+        self.set_selection(selection);
+        true
+    }
+
     pub fn set_playback(&mut self, cursor: PlaybackCursor) -> bool {
         if !self.shared.set_playback(cursor) {
             return false;
