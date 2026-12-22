@@ -20,6 +20,7 @@ pub mod dynamic_menu;
 pub mod editbox_selection;
 pub mod edited_caret;
 pub mod file_dialog;
+pub mod file_drop;
 pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_family_box;
@@ -112,9 +113,11 @@ pub use file_dialog::{
     OpenFolderRequest, SaveFileRequest, SaveTargetCallback, VIDEO_EXTENSIONS, all_files_filter,
     audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
     is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
-    session_load_filters, session_save_filters, subtitles_filters, text_filters, timecodes_filters,
-    video_file_patterns, video_filters, with_picker_folder,
+    picker_start_folder, remember_picker_folder, session_load_filters, session_save_filters,
+    subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
+    with_picker_folder,
 };
+pub use file_drop::{accept_file_drops, file_drop_area};
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
     FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
@@ -200,8 +203,9 @@ pub use overlays::{
     LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
     SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
     ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
-    dialog_value_type, filled_by_name, initial_dialog_result, is_question, last_dialog_answer,
-    named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
+    dialog_value_type, filled_by_name, initial_dialog_result, is_modal_dialog_open, is_question,
+    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
+    same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,

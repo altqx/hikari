@@ -589,3 +589,14 @@ fn service_registry_reports_missing_noop_slots_until_all_injected() {
     };
     assert_eq!(env.memory_fonts.len(), 1);
 }
+
+#[test]
+fn keyframes_get_times_and_snap_points_without_a_video() {
+    let mut timeline = MediaTimeline::new();
+    timeline.set_keyframes(vec![0, 24, 240, 32_777]);
+    assert_eq!(
+        timeline.keyframes_ms().to_vec(),
+        [0, 1000, 10_009, 1_367_073]
+    );
+    assert_eq!(timeline.keyframe_snap_ms(), [-20, 970, 9980, 1_367_050]);
+}

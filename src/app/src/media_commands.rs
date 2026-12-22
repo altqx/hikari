@@ -285,7 +285,7 @@ pub(crate) fn post_notice(
     }
 }
 
-pub(super) fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
+pub(crate) fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
     post_notice(ToastLevel::Error, title, message, cx);
 }
 
@@ -779,23 +779,43 @@ fn apply_keyframes(keyframes: Vec<i32>, cx: &mut App) {
 
 fn load_keyframes_file(path: &Path, cx: &mut App) -> Result<(), String> {
     let path = media_path(path.to_path_buf());
-    let file = path.to_string_lossy().into_owned();
-    let parsed = hikari_keyframes::parse_file(&path).map_err(|err| err.to_string());
-    remember_recent(ids::RECENT_KEYFRAMES, &file, cx);
-    apply_keyframes(parsed?, cx);
+    let read = read_keyframes_file(&path, cx);
+    remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
+    read
+}
+
+fn read_keyframes_file(path: &Path, cx: &mut App) -> Result<(), String> {
+    let keyframes = hikari_keyframes::parse_file(path).map_err(|err| err.to_string())?;
+    apply_keyframes(keyframes, cx);
+    keep_keyframes_file(path, cx);
+    Ok(())
+}
+
+fn keep_keyframes_file(path: &Path, cx: &mut App) {
     if !video_is_shown(cx) {
         keep_keyframes_for_next_video(cx);
     }
+    let file = path.to_string_lossy().into_owned();
     update_shown_media(cx, |media| {
         media.keyframes = file;
         media.mark_dropped(MediaFile::Keyframes, false);
     });
-    Ok(())
+}
+
+/// Opens a keyframes file that was dropped or sent to the app. With neither video nor audio
+/// open, it waits for the next video.
+pub(crate) fn open_dropped_keyframes(path: PathBuf, cx: &mut App) {
+    let path = media_path(path);
+    if !video_is_shown(cx) && loaded_audio(cx).is_none() {
+        keep_keyframes_file(&path, cx);
+    } else if read_keyframes_file(&path, cx).is_err() {
+        tell_invalid_keyframes(ToastLevel::Error, cx);
+    }
 }
 
 pub(crate) fn open_keyframes(path: PathBuf, cx: &mut App) {
     if load_keyframes_file(&path, cx).is_err() {
-        tell_invalid_keyframes(cx);
+        tell_invalid_keyframes(ToastLevel::Warning, cx);
     }
 }
 
@@ -807,14 +827,14 @@ pub(crate) fn show_tab_keyframes(cx: &mut App) {
     };
     match hikari_keyframes::parse_file(Path::new(&file)) {
         Ok(keyframes) => apply_keyframes(keyframes, cx),
-        Err(_) => tell_invalid_keyframes(cx),
+        Err(_) => tell_invalid_keyframes(ToastLevel::Warning, cx),
     }
 }
 
-fn tell_invalid_keyframes(cx: &mut App) {
+fn tell_invalid_keyframes(level: ToastLevel, cx: &mut App) {
     let title = translate("main-window-open-keyframes-34f85b9c", cx);
     let problem = translate("video-invalid-keyframes-format", cx);
-    post_notice(ToastLevel::Warning, title, problem, cx);
+    post_notice(level, title, problem, cx);
 }
 
 /// Why [`replace_keyframes`] kept the old keyframes.
