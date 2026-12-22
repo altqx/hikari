@@ -1,8 +1,10 @@
+use std::borrow::Cow;
+
 use gpui::{AnyElement, FontWeight, KeyDownEvent, Keystroke};
 use hikari_shell::controls::{Button, RADIUS};
 use hikari_shell::{
     HotkeyCapture, HotkeyWindow, KeymapHandle, RECORDS_KEYS_CONTEXT, capture_hotkey,
-    capture_refusal_text, display_shortcut, pressed_keystroke,
+    capture_refusal_text, display_shortcut,
 };
 
 use super::*;
@@ -126,7 +128,10 @@ impl AutomationPanelView {
             "escape" if plain => self.stop_recording(window, cx),
             "enter" if plain => self.save_recording(window, cx),
             _ => {
-                let pressed = pressed_keystroke(keystroke, window);
+                let keymap = cx.try_global::<KeymapHandle>();
+                let pressed = keymap.map_or(Cow::Borrowed(keystroke), |keymap| {
+                    keymap.0.read(cx).pressed(keystroke)
+                });
                 match capture_hotkey(&pressed, HotkeyWindow::Global, None) {
                     HotkeyCapture::Accepted(accel) => {
                         recording.refusal = recording.blocked.clone();

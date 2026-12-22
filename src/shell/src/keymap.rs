@@ -802,6 +802,11 @@ impl KeymapEntity {
         &self.keymap
     }
 
+    /// The key press being handled, as stored shortcuts name it. Use it before [`capture_hotkey`].
+    pub fn pressed<'a>(&self, ks: &'a Keystroke) -> Cow<'a, Keystroke> {
+        pressed_keystroke(ks, self.keymap.last_press)
+    }
+
     pub(crate) fn set_last_press(&mut self, details: PressDetails) {
         self.keymap.last_press = details;
     }
