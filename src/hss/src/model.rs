@@ -56,6 +56,15 @@ impl BlockMeta {
         }
     }
 
+    /// The comments above the `nth` field with a key that may repeat, counted from 0.
+    pub fn comments_at(&self, key: &str, nth: usize) -> &[String] {
+        self.field_comments
+            .iter()
+            .filter(|(k, _)| k == key)
+            .nth(nth)
+            .map_or(&[], |(_, c)| c.as_slice())
+    }
+
     pub fn comments_for(&self, key: &str) -> &[String] {
         self.field_comments
             .iter()

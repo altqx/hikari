@@ -344,6 +344,7 @@ dependencies = [
  "hikari-ass",
  "hikari-subtitle",
  "memchr",
+ "serde_json",
  "sha2",
 ]
 

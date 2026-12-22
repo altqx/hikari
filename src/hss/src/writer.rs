@@ -23,41 +23,36 @@ pub fn encode_with_blocks<'a>(
     blocks: impl IntoIterator<Item = &'a HssBlock>,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(doc.source.len().max(256));
-
-    if !header.meta.edited && span_valid(&doc.source, header.meta.span) {
-        push_normalized_span(&mut out, &doc.source, header.meta.span);
-        out.push(b'\n');
-    } else {
-        write_canonical_header(&mut out, doc.version, header);
-    }
-
+    push_header(&mut out, doc, header);
     for block in blocks {
         out.push(b'\n');
-        match block {
-            HssBlock::Comment(c) => {
-                if !c.edited && span_valid(&doc.source, c.span) {
-                    push_normalized_span(&mut out, &doc.source, c.span);
-                    out.push(b'\n');
-                } else {
-                    write_standalone_comment(&mut out, c);
-                }
-            }
-            _ => {
-                let meta = block.meta();
-                if let Some(m) = meta
-                    && !m.edited
-                    && span_valid(&doc.source, m.span)
-                {
-                    push_normalized_span(&mut out, &doc.source, m.span);
-                    out.push(b'\n');
-                } else {
-                    write_canonical_block(&mut out, block);
-                }
-            }
-        }
+        push_block(&mut out, doc, block);
     }
-
     out
+}
+
+pub(crate) fn push_header(out: &mut Vec<u8>, doc: &HssDocument, header: &HssHeader) {
+    if !header.meta.edited && span_valid(&doc.source, header.meta.span) {
+        push_normalized_span(out, &doc.source, header.meta.span);
+        out.push(b'\n');
+    } else {
+        write_canonical_header(out, doc.version, header);
+    }
+}
+
+pub(crate) fn push_block(out: &mut Vec<u8>, doc: &HssDocument, block: &HssBlock) {
+    let (edited, span) = match block {
+        HssBlock::Comment(c) => (c.edited, c.span),
+        _ => block
+            .meta()
+            .map_or((true, SourceSpan::default()), |m| (m.edited, m.span)),
+    };
+    if !edited && span_valid(&doc.source, span) {
+        push_normalized_span(out, &doc.source, span);
+        out.push(b'\n');
+    } else {
+        write_canonical_block(out, block);
+    }
 }
 
 /// Encodes a single block in canonical `.hss` layout (for diffing, merging, and canonicalization).
@@ -111,7 +106,11 @@ fn push_comments(out: &mut Vec<u8>, comments: &[String]) {
 }
 
 fn push_field(out: &mut Vec<u8>, meta: &BlockMeta, key: &str, value: &str) {
-    push_comments(out, meta.comments_for(key));
+    push_nth_field(out, meta, key, 0, value);
+}
+
+fn push_nth_field(out: &mut Vec<u8>, meta: &BlockMeta, key: &str, nth: usize, value: &str) {
+    push_comments(out, meta.comments_at(key, nth));
     out.extend_from_slice(key.as_bytes());
     out.extend_from_slice(b": ");
     out.extend_from_slice(value.trim_end_matches('\r').as_bytes());
@@ -124,7 +123,17 @@ fn push_flag(out: &mut Vec<u8>, meta: &BlockMeta, key: &str) {
 }
 
 fn push_body_field(out: &mut Vec<u8>, meta: &BlockMeta, key: &str, body: &[String]) {
-    push_comments(out, meta.comments_for(key));
+    push_nth_body_field(out, meta, key, 0, body);
+}
+
+fn push_nth_body_field(
+    out: &mut Vec<u8>,
+    meta: &BlockMeta,
+    key: &str,
+    nth: usize,
+    body: &[String],
+) {
+    push_comments(out, meta.comments_at(key, nth));
     out.extend_from_slice(key.as_bytes());
     out.extend_from_slice(b":\n");
     for line in body {
@@ -183,10 +192,10 @@ fn write_standalone_comment(out: &mut Vec<u8>, c: &StandaloneComment) {
     }
 }
 
-fn write_canonical_header(out: &mut Vec<u8>, version: u32, h: &HssHeader) {
+pub(crate) fn write_canonical_header(out: &mut Vec<u8>, version: u32, h: &HssHeader) {
     push_line(out, &format!("HikariSub Source {version}"));
-    for req in &h.requires {
-        push_field(out, &h.meta, "requires", req);
+    for (nth, req) in h.requires.iter().enumerate() {
+        push_nth_field(out, &h.meta, "requires", nth, req);
     }
     if let Some(seed) = &h.seed {
         push_field(out, &h.meta, "seed", seed.as_str());
@@ -286,36 +295,39 @@ fn write_canonical_header(out: &mut Vec<u8>, version: u32, h: &HssHeader) {
     if let Some(v) = &h.honya {
         push_field(out, &h.meta, "honya", v);
     }
-    for a in &h.automation {
-        push_field(out, &h.meta, "automation", a);
+    for (nth, a) in h.automation.iter().enumerate() {
+        push_nth_field(out, &h.meta, "automation", nth, a);
     }
-    for e in &h.export_steps {
-        push_field(out, &h.meta, "export-step", e);
+    for (nth, e) in h.export_steps.iter().enumerate() {
+        push_nth_field(out, &h.meta, "export-step", nth, e);
     }
-    for f in &h.font_files {
-        push_field(
+    for (nth, f) in h.font_files.iter().enumerate() {
+        push_nth_field(
             out,
             &h.meta,
             "font-file",
+            nth,
             &format!("{} {}", f.path, f.sha256),
         );
     }
-    for g in &h.graphic_files {
-        push_field(
+    for (nth, g) in h.graphic_files.iter().enumerate() {
+        push_nth_field(
             out,
             &h.meta,
             "graphic-file",
+            nth,
             &format!("{} {}", g.path, g.sha256),
         );
     }
-    for inc in &h.includes {
+    for (nth, inc) in h.includes.iter().enumerate() {
         if inc.offset.microseconds() == 0 {
-            push_field(out, &h.meta, "include", &inc.path);
+            push_nth_field(out, &h.meta, "include", nth, &inc.path);
         } else {
-            push_field(
+            push_nth_field(
                 out,
                 &h.meta,
                 "include",
+                nth,
                 &format!("{} {}", inc.path, format_hss_time(inc.offset)),
             );
         }
@@ -757,14 +769,14 @@ fn write_template(out: &mut Vec<u8>, b: &TemplateBlock) {
     if b.templater != TemplaterKind::Aegisub {
         push_field(out, &b.meta, "templater", b.templater.as_str());
     }
-    for s in &b.styles {
-        push_field(out, &b.meta, "style", s);
+    for (nth, s) in b.styles.iter().enumerate() {
+        push_nth_field(out, &b.meta, "style", nth, s);
     }
     if b.all {
         push_flag(out, &b.meta, "all");
     }
-    for a in &b.actors {
-        push_field(out, &b.meta, "actor", a);
+    for (nth, a) in b.actors.iter().enumerate() {
+        push_nth_field(out, &b.meta, "actor", nth, a);
     }
     if let Some(v) = &b.fx {
         push_field(out, &b.meta, "fx", v);
@@ -793,11 +805,11 @@ fn write_template(out: &mut Vec<u8>, b: &TemplateBlock) {
             push_flag(out, &b.meta, name);
         }
     }
-    for lp in &b.loops {
+    for (nth, lp) in b.loops.iter().enumerate() {
         if let Some(n) = &lp.name {
-            push_field(out, &b.meta, "loop", &format!("{n} {}", lp.count));
+            push_nth_field(out, &b.meta, "loop", nth, &format!("{n} {}", lp.count));
         } else {
-            push_field(out, &b.meta, "loop", &lp.count.to_string());
+            push_nth_field(out, &b.meta, "loop", nth, &lp.count.to_string());
         }
     }
     if b.layer != 0 {
@@ -841,8 +853,8 @@ fn write_graph(out: &mut Vec<u8>, b: &GraphBlock) {
 fn write_effect(out: &mut Vec<u8>, b: &EffectBlock) {
     push_comments(out, &b.meta.leading_comments);
     push_line(out, &format!("[effect {}] {}", b.id, b.kind.as_str()));
-    for s in &b.sources {
-        push_field(out, &b.meta, "source", s.as_str());
+    for (nth, s) in b.sources.iter().enumerate() {
+        push_nth_field(out, &b.meta, "source", nth, s.as_str());
     }
     if let Some(s) = &b.seed {
         push_field(out, &b.meta, "seed", s.as_str());
@@ -856,8 +868,8 @@ fn write_effect(out: &mut Vec<u8>, b: &EffectBlock) {
 fn write_motion(out: &mut Vec<u8>, b: &MotionBlock) {
     push_comments(out, &b.meta.leading_comments);
     push_line(out, &format!("[motion {}]", b.id));
-    for s in &b.sources {
-        push_field(out, &b.meta, "source", s.as_str());
+    for (nth, s) in b.sources.iter().enumerate() {
+        push_nth_field(out, &b.meta, "source", nth, s.as_str());
     }
     if let Some(fps) = b.fps {
         push_field(out, &b.meta, "fps", &format_hss_number(fps));
@@ -1077,19 +1089,20 @@ fn write_plugin(out: &mut Vec<u8>, b: &PluginBlock) {
 fn write_ass(out: &mut Vec<u8>, b: &AssBlock) {
     push_comments(out, &b.meta.leading_comments);
     push_line(out, "[ass]");
-    for info in &b.info {
-        push_field(out, &b.meta, "info", info);
+    for (nth, info) in b.info.iter().enumerate() {
+        push_nth_field(out, &b.meta, "info", nth, info);
     }
-    for d in &b.data {
-        push_field(
+    for (nth, d) in b.data.iter().enumerate() {
+        push_nth_field(
             out,
             &b.meta,
             "data",
+            nth,
             &format!("{} {} {}", d.line_id, d.key, d.encoded_value),
         );
     }
-    for sec in &b.sections {
-        push_body_field(out, &b.meta, "section", sec);
+    for (nth, sec) in b.sections.iter().enumerate() {
+        push_nth_body_field(out, &b.meta, "section", nth, sec);
     }
     push_extra_items(out, &b.meta.x_items);
     push_extra_items(out, &b.meta.unknown_items);
