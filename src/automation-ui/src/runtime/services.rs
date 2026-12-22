@@ -297,14 +297,16 @@ fn answer_templater(
 fn filters_of(wildcard: &str) -> Vec<FileFilter> {
     let parts: Vec<&str> = wildcard.split('|').collect();
     parts
-        .chunks_exact(2)
-        .map(|pair| {
-            let label = pair[0].trim();
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[label, patterns]| {
+            let label = label.trim();
             let label = match label.rfind('(') {
                 Some(at) if label.ends_with(')') => label[..at].trim(),
                 _ => label,
             };
-            let extensions = pair[1].split(';').filter_map(|pattern| {
+            let extensions = patterns.split(';').filter_map(|pattern| {
                 let extension = pattern.trim().rsplit('.').next()?;
                 (!extension.is_empty()).then(|| extension.to_owned())
             });
