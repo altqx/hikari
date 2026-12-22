@@ -921,15 +921,12 @@ impl TemplateEditorView {
             );
         }
         if outcome.run_id > 0 {
-            let editor = self.editor.clone();
             let run_id = outcome.run_id;
             row = row.child(
                 Button::new("template-details", tr(cx, "template-editor-details"))
                     .flat()
-                    .on_click(move |_, _, cx| {
-                        editor.update(cx, |_, cx| {
-                            cx.emit(TemplateEditorEvent::DetailsRequested { run_id });
-                        });
+                    .on_click(move |_, window, cx| {
+                        TemplateEditor::show_run(run_id, window, cx);
                     }),
             );
         }
