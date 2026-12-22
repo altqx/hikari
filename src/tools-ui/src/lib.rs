@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod attachments_window;
 pub mod export_dialog;
 pub mod find_replace_panel;
 mod original_text_tools;
@@ -687,5 +688,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 reg.set_availability(cmd, require_open_document);
             }
         });
+        attachments_window::register_attachments_command(cx);
     }
 }
