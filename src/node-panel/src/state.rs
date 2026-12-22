@@ -616,7 +616,7 @@ mod tests {
         assert!(!trusted(cx));
         assert_eq!(lua.runs(), 0);
         effects.update(cx, |e, cx| {
-            e.with_document(cx, |c, doc| c.trust_document(doc));
+            e.edit(cx, |c, doc| c.trust_document(doc));
         });
         assert!(trusted(cx));
         let approved_runs = lua.runs();

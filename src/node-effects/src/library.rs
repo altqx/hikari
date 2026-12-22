@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::graph::{GraphProblem, NodeGraph, graph_json, is_graph_name, parse_graph};
+use crate::validation::holds_lua;
 
 /// Folder name storing saved node-effect graphs inside user config or `.hikari/`.
 pub const NODE_GRAPH_FOLDER: &str = "node-effects";
@@ -34,6 +35,32 @@ pub fn plugin_graph_problem(bytes: &[u8]) -> Option<String> {
     }
 }
 
+/// Where a graph or a template that the user puts in a document comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsertOrigin {
+    /// Written in the editor or already in the document.
+    Editor,
+    /// Ships with HikariSub.
+    Shipped,
+    OwnLibrary {
+        lua_approved: bool,
+    },
+    ProjectLibrary,
+    Plugin,
+    Clipboard,
+}
+
+impl InsertOrigin {
+    /// Whether a trusted document stays trusted with new Lua from here.
+    pub fn keeps_lua_trust(self) -> bool {
+        match self {
+            Self::Editor | Self::Shipped => true,
+            Self::OwnLibrary { lua_approved } => lua_approved,
+            Self::ProjectLibrary | Self::Plugin | Self::Clipboard => false,
+        }
+    }
+}
+
 /// Directory-backed library of saved `<name>.json` node-effect graphs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeGraphLibrary {
@@ -53,6 +80,24 @@ impl NodeGraphLibrary {
 
     fn file_of(&self, name: &str) -> PathBuf {
         self.folder.join(format!("{name}.json"))
+    }
+
+    fn lua_asks_file_of(&self, name: &str) -> PathBuf {
+        self.folder.join(format!("{name}.lua-asks"))
+    }
+
+    /// Whether the saved graph `name` holds Lua that the user had not approved when it was saved.
+    pub fn lua_asks(&self, name: &str) -> bool {
+        is_graph_name(name) && self.lua_asks_file_of(name).exists()
+    }
+
+    fn mark_lua_asks(&self, name: &str) -> bool {
+        fs::create_dir_all(&self.folder).is_ok()
+            && fs::write(self.lua_asks_file_of(name), b"").is_ok()
+    }
+
+    fn clear_lua_asks(&self, name: &str) -> bool {
+        !self.lua_asks(name) || fs::remove_file(self.lua_asks_file_of(name)).is_ok()
     }
 
     /// Lists all valid saved graph names in sorted order.
@@ -121,8 +166,13 @@ impl NodeGraphLibrary {
     }
 
     /// Atomically saves `graph` under `<name>.json`, replacing any existing graph of the same name.
-    pub fn save(&self, name: &str, graph: &NodeGraph) -> bool {
+    /// With `lua_asks`, Lua in it asks before it runs in the documents it is later added to.
+    pub fn save(&self, name: &str, graph: &NodeGraph, lua_asks: bool) -> bool {
         if !is_graph_name(name) {
+            return false;
+        }
+        let lua_asks = lua_asks && holds_lua(graph);
+        if lua_asks && !self.mark_lua_asks(name) {
             return false;
         }
         if fs::create_dir_all(&self.folder).is_err() {
@@ -142,12 +192,14 @@ impl NodeGraphLibrary {
             let _ = fs::remove_file(&partial);
             return false;
         }
-        true
+        lua_asks || self.clear_lua_asks(name)
     }
 
     /// Removes the saved graph file for `name`.
     pub fn remove(&self, name: &str) -> bool {
-        is_graph_name(name) && fs::remove_file(self.file_of(name)).is_ok()
+        is_graph_name(name)
+            && fs::remove_file(self.file_of(name)).is_ok()
+            && self.clear_lua_asks(name)
     }
 
     /// Renames `from` to `to`, refusing invalid names or collisions with an existing different graph.
@@ -164,12 +216,29 @@ impl NodeGraphLibrary {
         if self.contains(to) && !same_file {
             return false;
         }
-        fs::rename(from_path, to_path).is_ok()
+        let lua_asks = self.lua_asks(from);
+        if lua_asks && !self.mark_lua_asks(to) {
+            return false;
+        }
+        if fs::rename(from_path, to_path).is_err() {
+            return false;
+        }
+        same_file || self.clear_lua_asks(if lua_asks { from } else { to })
     }
 
-    /// Moves `name` into `other`'s folder; refused when `other` already contains `name`.
-    pub fn move_to(&self, name: &str, other: &Self) -> bool {
+    /// Moves `name` into `other`'s folder; refused when `other` already contains `name`. With
+    /// `lua_asks`, Lua in it asks from now on, as for [`Self::save`].
+    pub fn move_to(&self, name: &str, other: &Self, lua_asks: bool) -> bool {
         if !self.contains(name) || other.contains(name) {
+            return false;
+        }
+        let holds_lua = self.load(name).map_or(true, |graph| holds_lua(&graph));
+        let marked = if lua_asks && holds_lua {
+            other.mark_lua_asks(name)
+        } else {
+            other.clear_lua_asks(name)
+        };
+        if !marked {
             return false;
         }
         if fs::create_dir_all(&other.folder).is_err() {
@@ -180,6 +249,6 @@ impl NodeGraphLibrary {
         if fs::copy(&src, &dst).is_err() {
             return false;
         }
-        fs::remove_file(src).is_ok()
+        fs::remove_file(src).is_ok() && self.clear_lua_asks(name)
     }
 }
