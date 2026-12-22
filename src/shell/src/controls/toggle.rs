@@ -343,6 +343,15 @@ impl SegmentedButtons {
         self.on_activate = Some(Rc::new(handler));
         self
     }
+
+    pub fn least_width(&self, window: &Window) -> f32 {
+        let cell = self
+            .segments
+            .iter()
+            .map(|segment| segment_width(segment, window))
+            .fold(0.0, f32::max);
+        cell * self.segments.len() as f32 + 2.0
+    }
 }
 
 impl RenderOnce for SegmentedButtons {
@@ -350,11 +359,7 @@ impl RenderOnce for SegmentedButtons {
         let c = ControlColours::active(cx);
         let rule = if self.disabled { c.line } else { c.control };
         let count = self.segments.len();
-        let cell_width = self
-            .segments
-            .iter()
-            .map(|segment| segment_width(segment, window))
-            .fold(0.0, f32::max);
+        let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
         let mut strip = div()
             .id(self.id.clone())
@@ -363,7 +368,7 @@ impl RenderOnce for SegmentedButtons {
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
-            .min_w(px(cell_width * count as f32 + 2.0))
+            .min_w(px(least_width))
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
