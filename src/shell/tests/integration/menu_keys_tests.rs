@@ -613,6 +613,7 @@ fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
 struct TextAndPanel {
     text: FocusHandle,
     panel: FocusHandle,
+    menu: Entity<ContextMenuHost>,
 }
 
 impl Render for TextAndPanel {
@@ -626,15 +627,19 @@ impl Render for TextAndPanel {
                     .track_focus(&self.text),
             )
             .child(div().track_focus(&self.panel))
+            .child(self.menu.clone())
     }
 }
 
 #[gpui::test]
 fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestAppContext) {
     cx.update(install_shell_globals);
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let menu = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
     let (root, vcx) = cx.add_window_view(|_, cx| TextAndPanel {
         text: cx.focus_handle(),
         panel: cx.focus_handle(),
+        menu,
     });
     vcx.update(|window, _| window.activate_window());
     let (text, panel) = root.read_with(vcx, |root, _| (root.text.clone(), root.panel.clone()));
