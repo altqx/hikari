@@ -278,12 +278,15 @@ impl McpServer {
                             let inner_c = Arc::clone(&inner);
                             let sc_c = Arc::clone(&sidecar_for);
                             thread::spawn(move || {
-                                if let Ok(closer_stream) = stream.try_clone() {
+                                if let (Ok(to), Ok(closer)) =
+                                    (stream.try_clone(), stream.try_clone())
+                                {
                                     handle_local_stream(
                                         stream,
-                                        ClientCloser::Unix(closer_stream),
-                                        inner_c,
-                                        sc_c,
+                                        to,
+                                        ClientCloser::Unix(closer),
+                                        &inner_c,
+                                        &sc_c,
                                     );
                                 }
                             });
@@ -323,12 +326,15 @@ impl McpServer {
                             let inner_c = Arc::clone(&inner);
                             let sc_c = Arc::clone(&sidecar_for);
                             thread::spawn(move || {
-                                if let Ok(closer_stream) = stream.try_clone() {
+                                if let (Ok(to), Ok(closer)) =
+                                    (stream.try_clone(), stream.try_clone())
+                                {
                                     handle_local_stream(
                                         stream,
-                                        ClientCloser::Tcp(closer_stream),
-                                        inner_c,
-                                        sc_c,
+                                        to,
+                                        ClientCloser::Tcp(closer),
+                                        &inner_c,
+                                        &sc_c,
                                     );
                                 }
                             });
@@ -521,25 +527,32 @@ fn error_reply(text: &[u8], code: i32, message: &str) -> String {
     .unwrap_or_default()
 }
 
-fn relay_sync(
+type Relayed = Box<dyn FnOnce() -> (Option<String>, u16) + Send>;
+
+/// Sends `text` to the sidecar at once, and gives what waits for its answer.
+fn relay(
     inner: &Arc<Mutex<ServerInner>>,
     sidecar_for: &SidecarFor,
     connection: &str,
     text: &[u8],
     http_headers: Option<Value>,
-) -> (Option<String>, u16) {
+) -> Relayed {
+    let answered = |code, message: &str, status| -> Relayed {
+        let reply = error_reply(text, code, message);
+        Box::new(move || (Some(reply), status))
+    };
+    let not_installed = || {
+        answered(
+            -32603,
+            "HikariSub's AI sidecar isn't installed; install it in Settings > AI.",
+            503,
+        )
+    };
     let Ok(text_str) = std::str::from_utf8(text) else {
-        return (Some(error_reply(text, -32700, "Parse error")), 400);
+        return answered(-32700, "Parse error", 400);
     };
     let Some(host) = ensure_host(inner, sidecar_for) else {
-        return (
-            Some(error_reply(
-                text,
-                -32603,
-                "HikariSub's AI sidecar isn't installed; install it in Settings > AI.",
-            )),
-            503,
-        );
+        return not_installed();
     };
     let mut params = Map::new();
     params.insert("connection".to_owned(), json!(connection));
@@ -556,59 +569,54 @@ fn relay_sync(
         }),
     );
     if sent.is_none() {
-        return (
-            Some(error_reply(
-                text,
-                -32603,
-                "HikariSub's AI sidecar isn't installed; install it in Settings > AI.",
-            )),
-            503,
-        );
+        return not_installed();
     }
-    match rx.recv_timeout(Duration::from_secs(30)) {
-        Ok(Ok(val)) => {
-            let reply = val.get("reply").and_then(Value::as_str).map(str::to_owned);
-            let status = val.get("status").and_then(Value::as_u64).unwrap_or(200) as u16;
-            (reply, status)
+    let text = text.to_vec();
+    Box::new(move || {
+        let why = match rx.recv() {
+            Ok(Ok(answer)) => {
+                let reply = answer["reply"].as_str().map(str::to_owned);
+                let status = answer["status"].as_u64().unwrap_or(200) as u16;
+                return (reply, status);
+            }
+            Ok(Err(failure)) => failure.message,
+            Err(_) => "it was stopped".to_owned(),
+        };
+        let why = format!("HikariSub's AI sidecar failed: {why}");
+        (Some(error_reply(&text, -32603, &why)), 503)
+    })
+}
+
+/// The next line that isn't empty, or nothing at the end or when it's over the size limit.
+fn next_message(from: &mut impl BufRead) -> Option<Vec<u8>> {
+    loop {
+        let mut line = Vec::new();
+        let mut limited = from.by_ref().take(MAX_MESSAGE_BYTES as u64 + 1);
+        let read = limited.read_until(b'\n', &mut line).ok()?;
+        if read == 0 || read > MAX_MESSAGE_BYTES {
+            return None;
         }
-        Ok(Err(fail)) => (
-            Some(error_reply(
-                text,
-                -32603,
-                &format!("HikariSub's AI sidecar failed: {}", fail.message),
-            )),
-            503,
-        ),
-        Err(_) => (
-            Some(error_reply(
-                text,
-                -32603,
-                "HikariSub's AI sidecar timed out",
-            )),
-            503,
-        ),
+        let message = line.trim_ascii();
+        if !message.is_empty() {
+            return Some(message.to_vec());
+        }
     }
 }
 
-fn handle_local_stream<S: Read + Write>(
-    mut stream: S,
+fn handle_local_stream(
+    from: impl Read,
+    to: impl Write + Send,
     closer: ClientCloser,
-    inner: Arc<Mutex<ServerInner>>,
-    sidecar_for: SidecarFor,
+    inner: &Arc<Mutex<ServerInner>>,
+    sidecar_for: &SidecarFor,
 ) {
-    let mut reader = BufReader::new(stream);
-    let mut first_line = String::new();
-    let Ok(n) = reader.read_line(&mut first_line) else {
+    let mut from = BufReader::new(from);
+    let Some(token) = next_message(&mut from) else {
         return;
     };
-    if n == 0 {
-        return;
-    }
-    let auth_line = first_line.trim_end_matches(['\r', '\n']);
-
     let (client_id, conn_name) = {
         let mut g = inner.lock().expect("mcp server mutex");
-        if !same_secret(auth_line.as_bytes(), g.token.as_bytes()) {
+        if !same_secret(&token, g.token.as_bytes()) {
             return;
         }
         if !g.channel.is_empty() && !g.local_clients.is_empty() {
@@ -625,36 +633,20 @@ fn handle_local_stream<S: Read + Write>(
         (id, conn)
     };
 
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                if line.len() > MAX_MESSAGE_BYTES {
-                    break;
+    let to = Mutex::new(to);
+    thread::scope(|answers| {
+        while let Some(message) = next_message(&mut from) {
+            let relayed = relay(inner, sidecar_for, &conn_name, &message, None);
+            let to = &to;
+            answers.spawn(move || {
+                if let (Some(mut reply), _) = relayed() {
+                    reply.push('\n');
+                    let mut to = to.lock().expect("mcp client");
+                    let _ = to.write_all(reply.as_bytes()).and_then(|()| to.flush());
                 }
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let (reply, _) =
-                    relay_sync(&inner, &sidecar_for, &conn_name, trimmed.as_bytes(), None);
-                if let Some(reply_str) = reply {
-                    stream = reader.into_inner();
-                    let ok = stream
-                        .write_all(reply_str.as_bytes())
-                        .and_then(|_| stream.write_all(b"\n"))
-                        .and_then(|_| stream.flush())
-                        .is_ok();
-                    if !ok {
-                        break;
-                    }
-                    reader = BufReader::new(stream);
-                }
-            }
+            });
         }
-    }
+    });
 
     let host_opt = {
         let mut g = inner.lock().expect("mcp server mutex");
@@ -942,13 +934,8 @@ fn handle_http_connection(
                 mcp_headers.insert(key.to_owned(), json!(v));
             }
         }
-        let (reply, status) = relay_sync(
-            &inner,
-            &sidecar_for,
-            &conn_name,
-            &body,
-            Some(Value::Object(mcp_headers)),
-        );
+        let headers = Some(Value::Object(mcp_headers));
+        let (reply, status) = relay(&inner, &sidecar_for, &conn_name, &body, headers)();
         let written = match reply {
             Some(r) => write_http_response(&mut stream, status, r.as_bytes(), keep_alive, true, ""),
             None => write_http_response(&mut stream, 202, b"", keep_alive, false, ""),
@@ -965,79 +952,58 @@ fn handle_http_connection(
         .remove(&client_id);
 }
 
-/// Client bridge connecting an external stdio agent (`hikarisub --mcp`) to [`McpServer`].
-pub struct McpBridgeClient {
+#[cfg(unix)]
+pub(crate) type LocalStream = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+pub(crate) type LocalStream = TcpStream;
+
+/// Connects to a running app's local socket and sends the token it asks for.
+pub(crate) fn connect_local(endpoint: &McpEndpoint) -> Result<LocalStream, String> {
+    let not_listening = || NOT_LISTENING_MESSAGE.to_owned();
+    if endpoint.socket.is_empty() {
+        return Err(not_listening());
+    }
     #[cfg(unix)]
-    unix: Option<std::os::unix::net::UnixStream>,
+    let address = &endpoint.socket;
     #[cfg(not(unix))]
-    tcp: Option<TcpStream>,
+    let address = endpoint
+        .socket
+        .strip_prefix("tcp://")
+        .ok_or_else(not_listening)?;
+    let mut stream = LocalStream::connect(address).map_err(|_| not_listening())?;
+    stream
+        .write_all(format!("{}\n", endpoint.token).as_bytes())
+        .and_then(|_| stream.flush())
+        .map_err(|_| not_listening())?;
+    Ok(stream)
+}
+
+/// Asks [`McpServer`]'s local socket one line at a time.
+pub struct McpBridgeClient {
+    stream: LocalStream,
 }
 
 impl McpBridgeClient {
     pub fn open(endpoint: &McpEndpoint) -> Result<Self, String> {
-        if endpoint.socket.is_empty() {
-            return Err(NOT_LISTENING_MESSAGE.to_owned());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::net::UnixStream;
-            let mut stream = UnixStream::connect(&endpoint.socket)
-                .map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .map_err(|e| e.to_string())?;
-            stream
-                .write_all(format!("{}\n", endpoint.token).as_bytes())
-                .and_then(|_| stream.flush())
-                .map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            Ok(Self { unix: Some(stream) })
-        }
-        #[cfg(not(unix))]
-        {
-            let addr = endpoint
-                .socket
-                .strip_prefix("tcp://")
-                .ok_or_else(|| NOT_LISTENING_MESSAGE.to_owned())?;
-            let mut stream =
-                TcpStream::connect(addr).map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .map_err(|e| e.to_string())?;
-            stream
-                .write_all(format!("{}\n", endpoint.token).as_bytes())
-                .and_then(|_| stream.flush())
-                .map_err(|_| NOT_LISTENING_MESSAGE.to_owned())?;
-            Ok(Self { tcp: Some(stream) })
-        }
+        let stream = connect_local(endpoint)?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .map_err(|e| e.to_string())?;
+        Ok(Self { stream })
     }
 
     pub fn send_notification(&mut self, json_line: &str) -> Result<(), String> {
-        #[cfg(unix)]
-        let stream = self.unix.as_mut().ok_or("closed")?;
-        #[cfg(not(unix))]
-        let stream = self.tcp.as_mut().ok_or("closed")?;
-
-        stream
+        self.stream
             .write_all(json_line.as_bytes())
-            .and_then(|_| stream.write_all(b"\n"))
-            .and_then(|_| stream.flush())
+            .and_then(|_| self.stream.write_all(b"\n"))
+            .and_then(|_| self.stream.flush())
             .map_err(|e| e.to_string())
     }
 
     pub fn send_and_read_line(&mut self, json_line: &str) -> Result<Option<String>, String> {
-        #[cfg(unix)]
-        let stream = self.unix.as_mut().ok_or("closed")?;
-        #[cfg(not(unix))]
-        let stream = self.tcp.as_mut().ok_or("closed")?;
-
-        stream
-            .write_all(json_line.as_bytes())
-            .and_then(|_| stream.write_all(b"\n"))
-            .and_then(|_| stream.flush())
-            .map_err(|e| e.to_string())?;
-        let mut reader = BufReader::new(stream);
+        self.send_notification(json_line)?;
         let mut line = String::new();
-        match reader.read_line(&mut line) {
+        match BufReader::new(&mut self.stream).read_line(&mut line) {
             Ok(0) => Ok(None),
             Ok(_) => Ok(Some(line.trim().to_owned())),
             Err(e) => Err(e.to_string()),

@@ -24,6 +24,7 @@ use super::dialog_window::{
 };
 use super::saving::{confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as};
 use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
+use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
 const REVIEW: &str = "unsavedChanges";
@@ -867,12 +868,14 @@ fn replace_with_new(id: DocumentId, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    ws.update(cx, |ws, cx| {
+    let fresh = ws.update(cx, |ws, cx| {
         let window = ws.window_of(id).unwrap_or_else(|| ws.active_window());
         ws.close(id, cx);
         let fresh = ws.create_new_in(window, cx);
         ws.set_active(fresh, cx);
+        fresh
     });
+    carry_tab_media(id, fresh, cx);
 }
 
 fn request_close_active(
