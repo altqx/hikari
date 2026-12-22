@@ -26,8 +26,8 @@ use crate::catalogue_text;
 use crate::column::{Content, Item as ColumnItem};
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{
-    FIELD_TEXT_INSET, HEADING_TEXT, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame,
-    line_of, sized_input,
+    FIELD_TEXT_INSET, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame, line_of,
+    sized_input,
 };
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
