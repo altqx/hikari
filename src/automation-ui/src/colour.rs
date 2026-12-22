@@ -7,7 +7,8 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
+    I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme, close_on_focus_loss,
+    colour_to_rgba,
 };
 use hikari_theme::{ThemeMetrics, UiFontRoot, open_hikari_window};
 
@@ -492,6 +493,9 @@ pub fn open_colour_popover(
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let entity = cx.new(move |cx| {
+            close_on_focus_loss(window, cx, |this: &mut ScriptColourPopover, window, cx| {
+                this.commit(Some(window), cx);
+            });
             let weak = cx.weak_entity();
             window.on_window_should_close(cx, move |_window, cx| {
                 let _ = weak.update(cx, |this: &mut ScriptColourPopover, cx| {

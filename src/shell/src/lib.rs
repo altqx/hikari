@@ -215,8 +215,8 @@ pub use popup_kit::{
     ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu, is_leap_year,
 };
 pub use popup_window::{
-    PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
-    resize_popup_window,
+    PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
+    open_popup_window, popup_needs_window, popup_window_bounds, resize_popup_window,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use projects::{

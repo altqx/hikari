@@ -8,6 +8,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
 
 use crate::launch::parse_file_url;
+use crate::popup_window::hold_popups_open;
 
 pub const VIDEO_EXTENSIONS: [&str; 18] = [
     "mkv", "mp4", "avi", "mov", "webm", "ts", "m2ts", "wmv", "y4m", "m4v", "flv", "ogm", "asf",
@@ -549,6 +550,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         });
         let filters = request.filters;
         let role = request.role;
+        let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
             let outcome = match receiver.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => {
@@ -574,6 +576,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 }
                 on_done(outcome, cx);
             });
+            drop(popups_open);
         })
         .detach();
     }
@@ -593,6 +596,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             prompt: Some(prompt),
         });
         let role = request.role;
+        let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
             let outcome = match receiver.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => FileDialogOutcome::Selected(paths),
@@ -611,6 +615,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 }
                 on_done(outcome, cx);
             });
+            drop(popups_open);
         })
         .detach();
     }
@@ -627,6 +632,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         let filters = request.filters;
         let default_ext = request.default_extension;
         let role = request.role;
+        let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
             let outcome = match receiver.await {
                 Ok(Ok(Some(path))) => {
@@ -649,6 +655,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 }
                 on_done(outcome, cx);
             });
+            drop(popups_open);
         })
         .detach();
     }
