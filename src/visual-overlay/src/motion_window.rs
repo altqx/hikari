@@ -1847,6 +1847,43 @@ impl Focusable for TrackColourWindow {
 }
 
 impl TrackColourWindow {
+    fn new(
+        session: EntityId,
+        times: AegisubFrameTimes,
+        lines: Vec<TrackLine>,
+        frames: Vec<i64>,
+        cx: &App,
+    ) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            apply_focus: cx.focus_handle().tab_stop(true),
+            handle: Rc::default(),
+            session,
+            times,
+            current: 0,
+            decoder: None,
+            still: None,
+            still_cell: Rc::new(Cell::new(Bounds::default())),
+            point: FramePoint::default(),
+            lines,
+            frames,
+            colours: BTreeMap::new(),
+            track: None,
+            options: ColourTrackOptions::default(),
+            reading: false,
+            frames_read: 0,
+            generation: 0,
+            problem: None,
+            preview: Vec::new(),
+            preview_shown: false,
+            result: String::new(),
+            hex_edit: None,
+            _loader: None,
+            _debounce: None,
+            _reader: None,
+        }
+    }
+
     fn load_still(
         path: PathBuf,
         factory: Arc<dyn VideoDecoderFactory>,
@@ -2134,13 +2171,14 @@ impl TrackColourWindow {
         if !self.ready() || self.reading || self.result.is_empty() {
             return;
         }
-        self.recompute(cx);
-        let texts = self.preview.clone();
         let Some(entity) = editable_session_entity(cx).filter(|e| e.entity_id() == self.session)
         else {
             self.stop(Problem::ReadOnly, cx);
             return;
         };
+        entity.update(cx, |e, ecx| e.commit_draft(ecx));
+        self.recompute(cx);
+        let texts = self.preview.clone();
         let done = entity.update(cx, |e, ecx| {
             e.update_session(ecx, |s| replace_texts(s, "Track colour", &texts).is_ok())
         });
@@ -2789,32 +2827,10 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
         })
         .detach();
         TrackColourWindow {
-            focus: cx.focus_handle(),
-            apply_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
-            session: session_id,
-            times,
             current,
-            decoder: None,
-            still: None,
-            still_cell: Rc::new(Cell::new(Bounds::default())),
-            point: FramePoint::default(),
-            lines,
-            frames,
-            colours: BTreeMap::new(),
-            track: None,
-            options: ColourTrackOptions::default(),
-            reading: false,
-            frames_read: 0,
-            generation: 0,
-            problem: None,
-            preview: Vec::new(),
-            preview_shown: false,
-            result: String::new(),
-            hex_edit: None,
             _loader: Some(loader),
-            _debounce: None,
-            _reader: None,
+            ..TrackColourWindow::new(session_id, times, lines, frames, cx)
         }
     });
     let enter = view.downgrade();
@@ -2879,4 +2895,72 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         }
         Ok(json!({ "opened": opened.is_ok() }))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_document::{Selection, SubtitleDocument};
+    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+
+    use super::*;
+
+    const SCRIPT: &str = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:00.00,0:00:00.10,Default,,0,0,0,,old\n";
+
+    #[test]
+    fn track_colour_keeps_text_still_being_typed() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let document = SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document);
+                let line = document.lines().next().expect("line").id;
+                let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                let entity = workspace.read(cx).session_entity(id).expect("session");
+                entity.update(cx, |e, cx| {
+                    e.set_selection(Selection::single(line), cx);
+                    e.edit_draft_text(line, b"typed".to_vec(), cx);
+                });
+
+                let red = KeyColour { r: 255, g: 0, b: 0 };
+                let tracked = TrackLine {
+                    id: line,
+                    frames: LineFrames { first: 0, count: 1 },
+                    start_ms: 0,
+                    end_ms: 100,
+                };
+                let pixel = image::RgbaImage::new(1, 1);
+                let window = cx.new(|cx| TrackColourWindow {
+                    still: Some(Still {
+                        image: Arc::new(RenderImage::new(vec![image::Frame::new(pixel)])),
+                        bgra: vec![0, 0, 255, 255],
+                        width: 1,
+                        height: 1,
+                    }),
+                    colours: BTreeMap::from([(0, Some(red))]),
+                    ..TrackColourWindow::new(
+                        entity.entity_id(),
+                        AegisubFrameTimes::cfr(10, 1),
+                        vec![tracked],
+                        vec![0],
+                        cx,
+                    )
+                });
+                window.update(cx, |window, cx| {
+                    window.recompute(cx);
+                    assert!(window.result.ends_with("old"));
+                    window.apply(cx);
+                });
+
+                let document = entity.read(cx).document();
+                let text = String::from_utf8_lossy(&document.line(line).expect("line").text);
+                assert_eq!(text, "{\\c&H0000FF&}typed");
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
 }
