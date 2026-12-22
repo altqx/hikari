@@ -274,7 +274,7 @@ pub fn remove_tags_with(
         .unwrap_or(0);
     let revision = session.revision();
     let change_version = session.next_change_version();
-    session.run(Command {
+    session.run_keeping_marks(Command {
         name: b"Remove tags".to_vec(),
         expected_revision: revision,
         touches: touched,
