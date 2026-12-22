@@ -125,6 +125,8 @@ pub struct SettingsPanelView {
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
     shortcuts_page: Option<Entity<ShortcutsPageView>>,
+    /// The settings that differ from their default, as of this frame.
+    pub(crate) modified: BTreeSet<&'static str>,
     last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     last_label_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
@@ -221,6 +223,7 @@ impl SettingsPanelView {
             search_result: None,
             plugin_rows: Vec::new(),
             shortcuts_page: None,
+            modified: BTreeSet::new(),
             last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
             last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
             _subscriptions: subscriptions,
@@ -552,14 +555,24 @@ impl SettingsPanelView {
 
     /// Built-in setting rows of `page_id` shown for the current scope and search.
     pub fn visible_rows_for_page(&self, page_id: &str, cx: &App) -> Vec<VisibleSettingRow> {
+        self.rows_of_page(page_id, &self.modified_now(cx), cx)
+    }
+
+    pub(crate) fn modified_now(&self, cx: &App) -> BTreeSet<&'static str> {
+        let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
+        changed.into_iter().collect()
+    }
+
+    pub(crate) fn rows_of_page(
+        &self,
+        page_id: &str,
+        modified: &BTreeSet<&'static str>,
+        cx: &App,
+    ) -> Vec<VisibleSettingRow> {
         let tab = self.page_state.read(cx).tab;
         let i18n = self.i18n.read(cx);
         let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
         let settings = self.settings.read(cx);
-        let modified: BTreeSet<&'static str> = settings
-            .modified_setting_ids(WindowId::YOURS)
-            .into_iter()
-            .collect();
 
         let mut rows = Vec::new();
         for row in CATALOGUE_ROWS {
@@ -738,6 +751,13 @@ impl SettingsPanelView {
             }
         }
         self.search_result = Some(res);
+    }
+
+    pub(crate) fn has_external_view(&self, page_id: &SettingsPageId, cx: &App) -> bool {
+        self.external_views.contains_key(page_id)
+            || cx
+                .try_global::<SettingsPageRegistry>()
+                .is_some_and(|registry| registry.contains(page_id))
     }
 
     pub(crate) fn ensure_external_view(

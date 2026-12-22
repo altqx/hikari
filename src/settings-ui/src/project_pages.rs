@@ -1,4 +1,3 @@
-use std::iter::repeat;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -24,7 +23,7 @@ use hikari_shell::{
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
 use crate::catalogue_text;
-use crate::column::Anchor;
+use crate::column::{Content, Item as ColumnItem};
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{
     FIELD_TEXT_INSET, HEADING_TEXT, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame,
@@ -109,7 +108,7 @@ enum Item {
     AiKeys,
 }
 
-struct Section {
+pub(crate) struct ProjectSection {
     key: &'static str,
     items: Vec<Item>,
 }
@@ -215,10 +214,10 @@ impl SettingsPanelView {
         )
     }
 
-    fn all_project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
+    fn all_project_sections(&self, page: &str, cx: &App) -> Option<Vec<ProjectSection>> {
         let effective = |id: &str| self.settings.read(cx).value(id, WINDOW);
         Some(match page {
-            "lineEditor" => vec![Section {
+            "lineEditor" => vec![ProjectSection {
                 key: "lineEditor.translationMode",
                 items: vec![
                     Item::Row(Row::new(
@@ -276,7 +275,7 @@ impl SettingsPanelView {
                     })
                     .collect();
                 vec![
-                    Section {
+                    ProjectSection {
                         key: "spelling.spelling",
                         items: vec![
                             Item::Row(Row::new(ids::EDITOR_SPELLCHECKER, Control::Check)),
@@ -286,20 +285,20 @@ impl SettingsPanelView {
                             )),
                         ],
                     },
-                    Section {
+                    ProjectSection {
                         key: "spelling.grammar",
                         items: vec![Item::Row(Row::new(
                             ids::GRAMMAR_LANGUAGE,
                             Control::Choice(grammar),
                         ))],
                     },
-                    Section {
+                    ProjectSection {
                         key: "spelling.ruleGroups",
                         items: groups,
                     },
                 ]
             }
-            "conversion" => vec![Section {
+            "conversion" => vec![ProjectSection {
                 key: "conversion.export",
                 items: vec![Item::Row(Row::new(
                     ids::EXPORT_FORMAT,
@@ -332,24 +331,24 @@ impl SettingsPanelView {
                     ids::SCRIPT_PROPERTIES_ASK_FOR_CHANGE,
                     Control::Check,
                 )));
-                vec![Section {
+                vec![ProjectSection {
                     key: "subtitleProperties.credits",
                     items,
                 }]
             }
             "ai" => vec![
-                Section {
+                ProjectSection {
                     key: "ai.models",
                     items: vec![
                         Item::Row(Row::new(ids::TRANSLATION_TRANSLATOR, Control::Value)),
                         Item::Row(Row::new(ids::TRANSLATION_REVIEWER, Control::Value)),
                     ],
                 },
-                Section {
+                ProjectSection {
                     key: "ai.privacy",
                     items: vec![Item::Row(Row::new(ids::AI_EXCLUDE, Control::Value))],
                 },
-                Section {
+                ProjectSection {
                     key: "ai.keys",
                     items: vec![Item::AiKeys],
                 },
@@ -385,7 +384,7 @@ impl SettingsPanelView {
                     }
                 }
                 items.push(Item::Note(self.tr("project-what-shows-stays-yours-a", cx)));
-                vec![Section {
+                vec![ProjectSection {
                     key: "updates.discord",
                     items,
                 }]
@@ -399,7 +398,7 @@ impl SettingsPanelView {
     }
 
     /// The sections of `page` the search leaves, each with the rows it leaves.
-    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
+    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<ProjectSection>> {
         let mut sections = self.all_project_sections(page, cx)?;
         sections.retain(|section| {
             self.found_in_search(|found| found.sections.contains_key(section.key))
@@ -422,18 +421,15 @@ impl SettingsPanelView {
     }
 
     /// qt-final's Project tab: every project page stacked under its heading, in sidebar order.
-    pub(crate) fn render_project_column(
+    pub(crate) fn project_items(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Vec<(Option<Anchor>, AnyElement)>> {
+    ) -> Option<Vec<ColumnItem>> {
         project_values(WINDOW, cx)?;
-        let c = ControlColours::active(cx);
-        let mut stacked: Vec<(String, SharedString, Vec<AnyElement>)> = Vec::new();
+        let mut column = Vec::new();
         for page in PROJECT_PAGE_IDS {
-            let Some(sections) = self.render_project_page(page, window, cx) else {
-                continue;
-            };
+            let sections = self.project_sections(page, cx).unwrap_or_default();
             if sections.is_empty() {
                 continue;
             }
@@ -442,104 +438,79 @@ impl SettingsPanelView {
                 .find(|p| p.id == page)
                 .map(|p| self.tr(p.name_ftl, cx))
                 .unwrap_or_else(|| SharedString::from(page));
-            stacked.push((page.to_owned(), title, sections));
+            column.push(ColumnItem::heading(page, title, true, column.is_empty()));
+            column.extend(sections.into_iter().enumerate().map(|(index, section)| {
+                let (key, rows) = (section.key, section.items.len());
+                ColumnItem::section(key, index, rows, Content::Project(index, section))
+            }));
         }
         let registered = cx
             .try_global::<SettingsPageRegistry>()
             .map(|registry| registry.list_live(cx))
             .unwrap_or_default();
         for id in extra_project_pages(cx) {
-            if !self.found_in_search(|found| found.pages.contains_key(id.as_str())) {
+            if !self.found_in_search(|found| found.pages.contains_key(id.as_str()))
+                || self.ensure_external_view(&id, window, cx).is_none()
+            {
                 continue;
             }
-            let Some(view) = self.ensure_external_view(&id, window, cx) else {
-                continue;
-            };
             let title = registered
                 .iter()
                 .find(|meta| meta.id == id)
                 .map(|meta| self.tr(meta.title_ftl.as_ref(), cx))
                 .unwrap_or_else(|| SharedString::from(id.as_str().to_owned()));
-            stacked.push((id.as_str().to_owned(), title, vec![view.into_any_element()]));
-        }
-        let mut column: Vec<(Option<Anchor>, AnyElement)> = Vec::new();
-        for (page, title, sections) in stacked {
-            let keys = self.project_section_keys(&page, cx).unwrap_or_default();
-            column.push((
-                Some(Anchor::Page(page)),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .when(!column.is_empty(), |el| el.mt(px(12.0)))
-                    .child(
-                        div()
-                            .mt(px(12.0))
-                            .text_size(px(HEADING_TEXT))
-                            .line_height(line_of(HEADING_TEXT, cx))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(c.text))
-                            .child(title),
-                    )
-                    .child(div().h(px(1.0)).mt(px(6.0)).mb(px(4.0)).bg(rgba(c.line)))
-                    .into_any_element(),
-            ));
-            let anchors = keys.into_iter().map(|key| Anchor::Section(key.to_owned()));
-            column.extend(anchors.map(Some).chain(repeat(None)).zip(sections));
+            let first = column.is_empty();
+            column.push(ColumnItem::heading(id.as_str(), title, true, first));
+            column.push(ColumnItem::page(id));
         }
         Some(column)
     }
 
-    /// The qt-final ProjectSettingsPages page for `page`, or `None` when the page has none.
-    pub(crate) fn render_project_page(
+    pub(crate) fn render_project_section(
         &mut self,
-        page: &str,
+        index: usize,
+        section: ProjectSection,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Vec<AnyElement>> {
-        let values = project_values(WINDOW, cx)?;
-        let sections = self.project_sections(page, cx)?;
+    ) -> AnyElement {
+        let Some(values) = project_values(WINDOW, cx) else {
+            return div().into_any_element();
+        };
         let c = ControlColours::active(cx);
-        let mut out = Vec::new();
-        for (index, section) in sections.into_iter().enumerate() {
-            let title = {
-                let i18n = self.i18n.read(cx);
-                catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
-            };
-            let mut rows = div().flex().flex_col().gap(px(8.0));
-            for item in section.items {
-                rows = rows.child(match item {
-                    Item::Note(text) => div()
-                        .text_color(rgba(c.muted))
-                        .child(text)
-                        .into_any_element(),
-                    Item::Row(row) => self.render_project_row(row, &values, window, cx),
-                    Item::AiKeys => self
-                        .render_project_ai_keys(window, cx)
-                        .unwrap_or_else(|| div().into_any_element()),
-                });
-            }
-            out.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .when(index > 0, |el| {
-                        el.mt(px(12.0))
-                            .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
-                    })
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .line_height(px(label_height(window, cx)))
-                            .text_color(rgba(c.text))
-                            .child(title),
-                    )
-                    .child(rows)
+        let title = {
+            let i18n = self.i18n.read(cx);
+            catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
+        };
+        let mut rows = div().flex().flex_col().gap(px(8.0));
+        for item in section.items {
+            rows = rows.child(match item {
+                Item::Note(text) => div()
+                    .text_color(rgba(c.muted))
+                    .child(text)
                     .into_any_element(),
-            );
+                Item::Row(row) => self.render_project_row(row, &values, window, cx),
+                Item::AiKeys => self
+                    .render_project_ai_keys(window, cx)
+                    .unwrap_or_else(|| div().into_any_element()),
+            });
         }
-        Some(out)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .when(index > 0, |el| {
+                el.mt(px(12.0))
+                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
+            })
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(label_height(window, cx)))
+                    .text_color(rgba(c.text))
+                    .child(title),
+            )
+            .child(rows)
+            .into_any_element()
     }
 
     fn render_project_row(

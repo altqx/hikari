@@ -181,6 +181,14 @@ impl SettingsPanelView {
         focus
     }
 
+    /// The key of the row that holds the focus.
+    pub(crate) fn focused_row(&self, window: &Window, cx: &App) -> Option<&str> {
+        self.row_focus
+            .iter()
+            .find(|(_, focus)| focus.row.contains_focused(window, cx))
+            .map(|(key, _)| key.as_str())
+    }
+
     fn row_menu_open(&self, key: &str, window: &Window, cx: &App) -> bool {
         self.open_row_menu.as_deref() == Some(key)
             && context_menu_for(window.window_handle().window_id(), cx)
@@ -207,6 +215,7 @@ impl SettingsPanelView {
     ) -> AnyElement {
         let c = ControlColours::active(cx);
         let focus = self.row_focus(&key, cx);
+        self.column.place_row(&key);
         let light = self
             .flash
             .as_ref()

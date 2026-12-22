@@ -1,18 +1,21 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Context, Focusable as _, FontWeight, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::catalogue_section_of;
 use hikari_shell::controls::{ControlColours, LinkButton, rgba};
 use hikari_shell::{SettingsPageId, SettingsTab};
 
-use crate::panel::SettingsPanelView;
-use crate::qt_page::{HEADING_TEXT, line_of};
+use crate::panel::{SettingsPanelView, VisibleSettingRow};
+use crate::project_pages::ProjectSection;
+use crate::qt_page::{HEADING_TEXT, body_text_px, line_of};
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 const CONTENT_X: f32 = 24.0;
@@ -23,6 +26,10 @@ const PAGE_GAP: f32 = 24.0;
 const ROW_GAP: f32 = 12.0;
 const FOLLOW_SLACK: f32 = 8.0;
 const SHORTCUTS_ROOM_BELOW: f32 = 96.0;
+const NEAR: f32 = 120.0;
+const FIRST_VIEW: f32 = 600.0;
+const GUESSED_ROW: f32 = 44.0;
+const GUESSED_TITLE: f32 = 30.0;
 const SHORTCUT_RESULTS: usize = 5;
 pub(crate) const SHORTCUTS_PAGE: &str = "hotkeys";
 
@@ -37,11 +44,96 @@ pub(crate) enum Anchor {
 #[derive(Default)]
 pub(crate) struct ColumnScroll {
     handle: ScrollHandle,
-    drawn: Vec<Option<Anchor>>,
+    drawn: Vec<Drawn>,
     followed: Pixels,
     target: Option<Anchor>,
     landed: bool,
+    just_moved: bool,
     pub(crate) row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    drawing: Option<Anchor>,
+    rows: HashMap<String, Anchor>,
+}
+
+/// One child of the column in the last frame; `whole` is false for the empty box of a far one.
+struct Drawn {
+    anchor: Option<Anchor>,
+    name: String,
+    expected: Option<Pixels>,
+    whole: bool,
+}
+
+pub(crate) enum Content {
+    FileProblem,
+    Text(String),
+    Heading { title: SharedString, ruled: bool },
+    Page(SettingsPageId),
+    Shortcuts,
+    Section(usize, &'static str, Vec<VisibleSettingRow>),
+    Project(usize, ProjectSection),
+    ShortcutResults,
+}
+
+pub(crate) struct Item {
+    anchor: Option<Anchor>,
+    name: String,
+    margin: f32,
+    guess: f32,
+    content: Content,
+}
+
+impl Item {
+    pub(crate) fn heading(page: &str, title: SharedString, ruled: bool, first: bool) -> Self {
+        let gap = if first { 0.0 } else { PAGE_GAP - ROW_GAP };
+        Self {
+            anchor: Some(Anchor::Page(page.to_owned())),
+            name: format!("page {page} {ruled}"),
+            margin: gap + HEADING_TOP,
+            guess: GUESSED_TITLE,
+            content: Content::Heading { title, ruled },
+        }
+    }
+
+    pub(crate) fn section(id: &str, index: usize, rows: usize, content: Content) -> Self {
+        let kind = matches!(content, Content::Project(..));
+        Self {
+            anchor: Some(Anchor::Section(id.to_owned())),
+            name: format!("section {id} {rows} {kind}"),
+            margin: if index > 0 { ROW_GAP } else { 0.0 },
+            guess: GUESSED_TITLE + GUESSED_ROW * rows as f32,
+            content,
+        }
+    }
+
+    pub(crate) fn page(id: SettingsPageId) -> Self {
+        Self::plain(format!("view {}", id.as_str()), Content::Page(id))
+    }
+
+    fn plain(name: impl Into<String>, content: Content) -> Self {
+        Self {
+            anchor: None,
+            name: name.into(),
+            margin: 0.0,
+            guess: GUESSED_ROW,
+            content,
+        }
+    }
+}
+
+/// How high each part of the column was when it was last drawn, kept while the program runs so
+/// the next Settings window only draws the parts near the view.
+#[derive(Default)]
+struct KnownHeights {
+    drawn_with: Option<(Pixels, String)>,
+    width: Pixels,
+    of: HashMap<String, Pixels>,
+}
+
+impl Global for KnownHeights {}
+
+struct Place {
+    top: Pixels,
+    height: Pixels,
+    known: bool,
 }
 
 impl ColumnScroll {
@@ -61,13 +153,71 @@ impl ColumnScroll {
         let index = self
             .drawn
             .iter()
-            .position(|drawn| drawn.as_ref() == Some(anchor))?;
-        let above = match anchor {
-            Anchor::Page(_) => CONTENT_TOP + HEADING_TOP,
-            Anchor::Section(_) | Anchor::Row(_) => CONTENT_TOP,
-        };
+            .position(|drawn| drawn.anchor.as_ref() == Some(anchor))?;
         let item = self.handle.bounds_for_item(index)?;
-        Some(item.top() - self.handle.bounds().top() - px(above))
+        Some(item.top() - self.handle.bounds().top() - px(room_above(anchor)))
+    }
+
+    /// Learns the heights of the last frame and keeps the view still when a part above it turned
+    /// out higher or lower than its empty box was.
+    fn learn_heights(&mut self, heights: &mut KnownHeights) {
+        let view = self.handle.bounds();
+        if view.size.width != heights.width && view.size.width > px(0.0) {
+            heights.width = view.size.width;
+            heights.of.clear();
+        }
+        let view_top = view.top() - self.handle.offset().y;
+        let mut moved = px(0.0);
+        for (index, drawn) in self.drawn.iter().enumerate().filter(|(_, d)| d.whole) {
+            let Some(item) = self.handle.bounds_for_item(index) else {
+                continue;
+            };
+            heights.of.insert(drawn.name.clone(), item.size.height);
+            if let Some(expected) = drawn.expected
+                && item.bottom() <= view_top
+            {
+                moved += item.size.height - expected;
+            }
+        }
+        if moved != px(0.0) && self.target.is_none() {
+            let offset = self.handle.offset();
+            self.handle.set_offset(point(offset.x, offset.y - moved));
+            self.followed -= moved;
+        }
+    }
+
+    /// Moves to the wanted page or section at once when every height above it is known.
+    fn move_to(&mut self, items: &[Item], places: &[Place]) -> Pixels {
+        let at = |anchor: &Anchor| {
+            items
+                .iter()
+                .position(|item| item.anchor.as_ref() == Some(anchor))
+        };
+        let Some(target) = &self.target else {
+            return -self.handle.offset().y;
+        };
+        let section = match target {
+            Anchor::Row(setting) => Anchor::Section(catalogue_section_of(setting).to_owned()),
+            other => other.clone(),
+        };
+        let found = at(&section).or_else(|| match &section {
+            Anchor::Section(id) => at(&Anchor::Page(parent_page_of(id).to_owned())),
+            _ => None,
+        });
+        let Some(index) = found else {
+            return -self.handle.offset().y;
+        };
+        let above = items[index].anchor.as_ref().map_or(0.0, room_above);
+        let top = (places[index].top - px(above)).max(px(0.0));
+        if places[..index].iter().all(|place| place.known) {
+            self.handle.set_offset(point(self.handle.offset().x, -top));
+            self.just_moved = true;
+            if !matches!(self.target, Some(Anchor::Row(_))) {
+                self.target = None;
+                self.landed = true;
+            }
+        }
+        top
     }
 
     fn scroll_top_for(&self, target: &Anchor) -> Option<Pixels> {
@@ -89,6 +239,15 @@ impl ColumnScroll {
             })
     }
 
+    /// Remembers which section the row `key` is in.
+    pub(crate) fn place_row(&mut self, key: &str) {
+        if let Some(section) = &self.drawing
+            && self.rows.get(key) != Some(section)
+        {
+            self.rows.insert(key.to_owned(), section.clone());
+        }
+    }
+
     /// Scrolls to the target and returns it.
     fn settle(&mut self) -> Option<Anchor> {
         self.landed = true;
@@ -104,6 +263,10 @@ impl ColumnScroll {
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
         let offset = self.handle.offset().y;
+        if std::mem::take(&mut self.just_moved) {
+            self.followed = offset;
+            return None;
+        }
         if self.target.is_some() || offset == self.followed {
             return None;
         }
@@ -115,7 +278,7 @@ impl ColumnScroll {
                 .handle
                 .bounds_for_item(index)
                 .is_some_and(|item| item.top() <= top);
-            match drawn {
+            match &drawn.anchor {
                 Some(Anchor::Section(section)) if above => {
                     at = Some((parent_page_of(section).to_owned(), Some(section.clone())));
                 }
@@ -129,21 +292,33 @@ impl ColumnScroll {
     }
 
     fn has_sections(&self, page: usize) -> bool {
-        matches!(self.drawn.get(page + 1), Some(Some(Anchor::Section(_))))
+        let next = self.drawn.get(page + 1);
+        next.is_some_and(|next| matches!(next.anchor, Some(Anchor::Section(_))))
     }
 }
 
-#[derive(Default)]
-struct Column {
-    anchors: Vec<Option<Anchor>>,
-    children: Vec<AnyElement>,
+fn room_above(anchor: &Anchor) -> f32 {
+    match anchor {
+        Anchor::Page(_) => CONTENT_TOP + HEADING_TOP,
+        Anchor::Section(_) | Anchor::Row(_) => CONTENT_TOP,
+    }
 }
 
-impl Column {
-    fn push(&mut self, anchor: Option<Anchor>, child: impl IntoElement) {
-        self.anchors.push(anchor);
-        self.children.push(child.into_any_element());
-    }
+fn places(items: &[Item], heights: &KnownHeights) -> Vec<Place> {
+    let mut y = px(CONTENT_TOP);
+    items
+        .iter()
+        .map(|item| {
+            let known = heights.of.get(&item.name).copied();
+            let place = Place {
+                top: y + px(item.margin),
+                height: known.unwrap_or(px(item.guess)),
+                known: known.is_some(),
+            };
+            y = place.top + place.height + px(ROW_GAP);
+            place
+        })
+        .collect()
 }
 
 impl SettingsPanelView {
@@ -173,40 +348,52 @@ impl SettingsPanelView {
     ) -> AnyElement {
         let c = ControlColours::active(cx);
         self.load_style_choices(cx);
-        let mut column = Column::default();
-        if let Some(problem) = self.render_file_problem(window, cx) {
-            column.push(None, problem);
+        self.modified = self.modified_now(cx);
+        let items = self.column_items(window, cx);
+        let drawn_with = (body_text_px(cx), self.i18n.read(cx).language().to_owned());
+        let heights = cx.default_global::<KnownHeights>();
+        if heights.drawn_with.as_ref() != Some(&drawn_with) {
+            heights.drawn_with = Some(drawn_with);
+            heights.of.clear();
         }
-        if let Some(text) = self.no_results(cx) {
-            column.push(None, div().text_color(rgba(c.muted)).child(text));
+        self.column.learn_heights(heights);
+        let places = places(&items, heights);
+        let top = self.column.move_to(&items, &places);
+        let whole = self.near_the_view(&items, &places, top, window, cx);
+        let guessed = places
+            .iter()
+            .zip(&whole)
+            .any(|(p, whole)| *whole && !p.known);
+
+        let mut children = Vec::with_capacity(items.len());
+        let mut drawn = Vec::with_capacity(items.len());
+        for ((item, place), whole) in items.into_iter().zip(places).zip(whole) {
+            children.push(if whole {
+                self.render_item(item.content, item.margin, item.anchor.as_ref(), window, cx)
+            } else {
+                div()
+                    .mt(px(item.margin))
+                    .h(place.height)
+                    .flex_shrink_0()
+                    .into_any_element()
+            });
+            drawn.push(Drawn {
+                anchor: item.anchor,
+                name: item.name,
+                expected: place.known.then_some(place.height),
+                whole,
+            });
         }
-        let project = (self.tab(cx) == SettingsTab::Project)
-            .then(|| self.render_project_column(window, cx))
-            .flatten();
-        if let Some(pages) = project {
-            for (anchor, content) in pages {
-                column.push(anchor, content);
-            }
-        } else {
-            for entry in self.sidebar_entries(cx) {
-                if let SidebarEntryKind::Page { page_id, .. } = entry.kind {
-                    self.push_page(&mut column, page_id, entry.label, window, cx);
-                }
-            }
-            if let Some(results) = self.shortcut_results(window, cx) {
-                column.push(None, results);
-            }
-        }
-        self.column.drawn = column.anchors;
-        if self.column.handle.bounds().size.height == px(0.0) {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-        } else if self.column.target.is_some() {
+        self.column.drawn = drawn;
+        if self.column.target.is_some() && self.column.handle.bounds().size.height > px(0.0) {
             cx.on_next_frame(window, |this, window, cx| {
                 if let Some(Anchor::Row(setting)) = this.column.settle() {
                     this.land_on_row(&setting, window, cx);
                 }
                 cx.notify();
             });
+        } else if guessed || self.column.target.is_some() {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let rows = div()
             .id("settings-rows")
@@ -222,7 +409,7 @@ impl SettingsPanelView {
             .when(!self.column.landed && self.column.target.is_some(), |el| {
                 el.opacity(0.0)
             })
-            .children(column.children);
+            .children(children);
         div()
             .flex_1()
             .min_w_0()
@@ -232,43 +419,156 @@ impl SettingsPanelView {
             .into_any_element()
     }
 
-    fn push_page(
+    /// Which parts are drawn whole: those in and next to the view, those above it whose height
+    /// isn't known, and those around the focus, so that Tab finds the next field.
+    fn near_the_view(
+        &self,
+        items: &[Item],
+        places: &[Place],
+        top: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<bool> {
+        if window.is_a11y_active() {
+            return vec![true; items.len()];
+        }
+        let view = match self.column.handle.bounds().size.height {
+            unknown if unknown == px(0.0) => px(FIRST_VIEW),
+            height => height,
+        };
+        let end = places.last().map_or(px(0.0), |last| last.top + last.height);
+        let top = top.min(end + px(CONTENT_BOTTOM) - view).max(px(0.0));
+        let (from, to) = (top - px(NEAR), top + view + px(NEAR));
+        let row = self.focused_row(window, cx);
+        let focused = row
+            .and_then(|key| self.column.rows.get(key))
+            .and_then(|at| {
+                items
+                    .iter()
+                    .position(|item| item.anchor.as_ref() == Some(at))
+            });
+        let searching = self
+            .search_field
+            .as_ref()
+            .is_some_and(|field| field.focus_handle(cx).is_focused(window));
+        let focus_in_view = row.is_none() && !searching && window.focused(cx).is_some();
+        items
+            .iter()
+            .zip(places)
+            .enumerate()
+            .map(|(index, (item, place))| {
+                let near = place.top <= to && (place.top + place.height >= from || !place.known);
+                let around_focus = focused.is_some_and(|at| index.abs_diff(at) <= 1);
+                let maybe_focused = focus_in_view
+                    && matches!(item.content, Content::Page(_) | Content::Shortcuts)
+                    && self
+                        .column
+                        .drawn
+                        .iter()
+                        .any(|drawn| drawn.whole && drawn.name == item.name);
+                near || around_focus || maybe_focused
+            })
+            .collect()
+    }
+
+    fn column_items(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Item> {
+        let mut items = Vec::new();
+        if self.render_file_problem(window, cx).is_some() {
+            items.push(Item::plain("file problem", Content::FileProblem));
+        }
+        if let Some(text) = self.no_results(cx) {
+            items.push(Item::plain("no results", Content::Text(text)));
+        }
+        if self.tab(cx) == SettingsTab::Project
+            && let Some(project) = self.project_items(window, cx)
+        {
+            items.extend(project);
+            return items;
+        }
+        for entry in self.sidebar_entries(cx) {
+            let SidebarEntryKind::Page { page_id, .. } = entry.kind else {
+                continue;
+            };
+            let first = items.is_empty();
+            items.push(Item::heading(&page_id, entry.label.into(), false, first));
+            let registered = SettingsPageId::new(page_id.clone());
+            if self.has_external_view(&registered, cx) {
+                items.push(Item::page(registered));
+            } else if page_id == SHORTCUTS_PAGE {
+                items.push(Item::plain("shortcuts", Content::Shortcuts));
+            } else {
+                let sections = self.page_sections(&page_id, cx).into_iter().enumerate();
+                items.extend(sections.map(|(index, (id, rows))| {
+                    let count = rows.len();
+                    Item::section(id, index, count, Content::Section(index, id, rows))
+                }));
+            }
+        }
+        if !self.search_query().trim().is_empty() {
+            items.push(Item::plain("shortcut results", Content::ShortcutResults));
+        }
+        items
+    }
+
+    fn render_item(
         &mut self,
-        column: &mut Column,
-        page: String,
-        title: String,
+        content: Content,
+        margin: f32,
+        anchor: Option<&Anchor>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> AnyElement {
         let c = ControlColours::active(cx);
-        let gap = if column.children.is_empty() {
-            0.0
-        } else {
-            PAGE_GAP - ROW_GAP
-        };
-        let heading = div()
-            .mt(px(gap + HEADING_TOP))
-            .text_size(px(HEADING_TEXT))
-            .line_height(line_of(HEADING_TEXT, cx))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgba(c.text))
-            .child(title);
-        column.push(Some(Anchor::Page(page.clone())), heading);
-        let registered = SettingsPageId::new(page.clone());
-        if let Some(view) = self.ensure_external_view(&registered, window, cx) {
-            column.push(None, view);
-        } else if page == SHORTCUTS_PAGE {
-            let shortcuts = self.shortcuts_page(window, cx);
-            let room = self.column.handle.bounds().size.height;
-            shortcuts.update(cx, |page, _| {
-                page.set_height(room - px(SHORTCUTS_ROOM_BELOW));
-            });
-            column.push(None, shortcuts);
-        } else {
-            for (index, (section, rows)) in self.page_sections(&page, cx).into_iter().enumerate() {
-                let content = self.render_section(index, section, rows, window, cx);
-                column.push(Some(Anchor::Section(section.to_owned())), content);
+        self.column.drawing = anchor.cloned();
+        match content {
+            Content::FileProblem => self
+                .render_file_problem(window, cx)
+                .unwrap_or_else(|| div().into_any_element()),
+            Content::Text(text) => div()
+                .text_color(rgba(c.muted))
+                .child(text)
+                .into_any_element(),
+            Content::Heading { title, ruled } => div()
+                .mt(px(margin))
+                .flex()
+                .flex_col()
+                .gap(px(ROW_GAP))
+                .child(
+                    div()
+                        .text_size(px(HEADING_TEXT))
+                        .line_height(line_of(HEADING_TEXT, cx))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(c.text))
+                        .child(title),
+                )
+                .when(ruled, |el| {
+                    el.child(div().h(px(1.0)).mt(px(6.0)).mb(px(4.0)).bg(rgba(c.line)))
+                })
+                .into_any_element(),
+            Content::Page(page) => self
+                .ensure_external_view(&page, window, cx)
+                .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+            Content::Shortcuts => {
+                let shortcuts = self.shortcuts_page(window, cx);
+                let room = match self.column.handle.bounds().size.height {
+                    unknown if unknown == px(0.0) => {
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                        px(FIRST_VIEW)
+                    }
+                    height => height,
+                };
+                shortcuts.update(cx, |page, _| {
+                    page.set_height(room - px(SHORTCUTS_ROOM_BELOW));
+                });
+                shortcuts.into_any_element()
             }
+            Content::Section(index, id, rows) => self.render_section(index, id, rows, window, cx),
+            Content::Project(index, section) => {
+                self.render_project_section(index, section, window, cx)
+            }
+            Content::ShortcutResults => self
+                .shortcut_results(window, cx)
+                .unwrap_or_else(|| div().into_any_element()),
         }
     }
 
@@ -373,21 +673,23 @@ mod tests {
         cx.simulate_resize(size(px(960.0), px(500.0)));
         cx.run_until_parked();
 
-        let zoom = Anchor::Section("video.view".to_owned());
-        panel.update(cx, |panel, cx| panel.select_section("video.view", cx));
-        cx.run_until_parked();
-        panel.update(cx, |panel, cx| {
-            panel.column.go_to(zoom.clone());
-            panel.column.settle();
-            let top = panel.column.top_of(&zoom).expect("drawn");
-            assert!(top > px(0.0));
-            assert_eq!(panel.column.handle.offset().y, -top);
-            cx.notify();
-        });
-        cx.run_until_parked();
         panel.read_with(cx, |panel, _| {
-            assert_eq!(panel.active_section(), Some("video.view"));
+            let drawn = &panel.column.drawn;
+            assert!(drawn[0].whole && !drawn[drawn.len() - 1].whole);
         });
+        for section in ["audio.playback", "video.view"] {
+            panel.update(cx, |panel, cx| panel.select_section(section, cx));
+            cx.run_until_parked();
+            panel.read_with(cx, |panel, _| {
+                let at = Anchor::Section(section.to_owned());
+                let top = panel.column.top_of(&at).expect("drawn");
+                assert!(top > px(0.0));
+                assert_eq!(panel.column.handle.offset().y, -top, "{section}");
+                let whole = |d: &Drawn| d.anchor.as_ref() == Some(&at) && d.whole;
+                assert!(panel.column.drawn.iter().any(whole), "{section}");
+                assert_eq!(panel.active_section(), Some(section));
+            });
+        }
 
         panel.update(cx, |panel, cx| {
             let playback = Anchor::Section("audio.playback".to_owned());
