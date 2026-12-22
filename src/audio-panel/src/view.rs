@@ -8,7 +8,7 @@ use gpui::{
     App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
     FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Stateful,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
+    Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
@@ -1988,6 +1988,11 @@ impl Render for AudioPanelView {
         });
         let mut body = div()
             .id("audio-display")
+            .when(has_audio, |body| {
+                body.role(accesskit::Role::Image)
+                    .aria_label(self.tr("audio-audio-display", cx))
+                    .aria_description(self.audio_file_name())
+            })
             .relative()
             .flex_1()
             .min_h_0()
@@ -2183,6 +2188,15 @@ impl AudioPanelView {
         )
         .absolute()
         .size_0()
+    }
+
+    fn audio_file_name(&self) -> String {
+        let timeline = self.shared.timeline.lock().ok();
+        timeline
+            .as_ref()
+            .and_then(|timeline| timeline.audio_path()?.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     fn tr(&self, id: &str, cx: &App) -> SharedString {
