@@ -1857,6 +1857,7 @@ mod tests {
         let mut port = SeamSubtitlePort::new(
             Box::new(FakeSubtitleRenderer {
                 script_loaded: true,
+                text_width: 6,
                 renders: Arc::new(AtomicUsize::new(0)),
             }),
             Arc::clone(&sub_pool_arc),
