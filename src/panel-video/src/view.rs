@@ -1145,9 +1145,8 @@ impl VideoPanelView {
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
-            has_chapters: cx
-                .try_global::<MediaSessionHandle>()
-                .is_some_and(|media| !media.0.read(cx).timeline().chapters().is_empty()),
+            has_chapters: media_session_in(self.shell, cx)
+                .is_some_and(|media| !media.read(cx).timeline().chapters().is_empty()),
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
