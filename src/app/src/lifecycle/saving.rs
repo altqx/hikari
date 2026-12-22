@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Global,
-    IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
+    ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, SubtitleDocument};
 use hikari_settings::ids;
@@ -26,8 +26,8 @@ use super::ass_conversion::{
     self, ending_in, format_of, native_extension, own_extension, save_target,
 };
 use super::dialog_window::{
-    accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
-    palette, plain_button, tr, tr_args,
+    accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
+    plain_button, tr, tr_args,
 };
 use super::file_menu::{Unsaved, edited_documents, save_failed};
 use super::message_box::{DefaultButton, Message, Severity, ask};
@@ -38,6 +38,7 @@ const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
 const SCRIPT_INFO_ON_SAVE: &str = "scriptInfoOnSave";
 
 pub(super) type Then = Box<dyn FnOnce(&mut App)>;
+pub(super) type Answered = Box<dyn FnOnce(bool, &mut App)>;
 
 fn changed_on_disk(id: DocumentId, cx: &mut App) -> bool {
     CommandRegistry::dispatch_global(
@@ -82,58 +83,49 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
         .map(|&id| format!("“{}”", tab_title(id, cx)))
         .collect::<Vec<_>>()
         .join(", ");
-    let title = tr(cx, "documents-save-b54d7141");
-    open_hosted(DISK_QUESTION, cx, move |_, cx| {
-        let view = cx.new(|cx| DiskQuestion {
-            default: cx.focus_handle().tab_stop(true),
-            ids: marked,
-            names,
-            then: Some(then),
-            cancelled: Some(cancelled),
-        });
-        let default = view.read(cx).default.clone();
-        let on_reject = view.clone();
-        let mut spec = DialogWindowSpec::new("", title);
-        spec.modality = Modality::Window;
-        spec.default_button = Some(default);
-        spec.on_enter = Some(Rc::new(|_, cx| close(DISK_QUESTION, cx)));
-        spec.on_reject = Some(Rc::new(move |_, cx| answer(&on_reject, false, cx)));
-        (view, spec)
-    });
-}
-
-pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
-    cx.try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).name(id))
-        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
-}
-
-struct DiskQuestion {
-    default: FocusHandle,
-    ids: Vec<DocumentId>,
-    names: String,
-    then: Option<Then>,
-    cancelled: Option<Then>,
-}
-
-fn answer(question: &Entity<DiskQuestion>, save_over: bool, cx: &mut App) {
-    let (ids, then, cancelled) = question.update(cx, |q, _| {
-        (q.ids.clone(), q.then.take(), q.cancelled.take())
-    });
-    let (Some(then), Some(cancelled)) = (then, cancelled) else {
-        return;
+    let names = [("arg1", names)];
+    let text = if marked.len() == 1 {
+        tr_args(
+            cx,
+            "documents-was-changed-by-another-program-99e9c497",
+            &names,
+        )
+    } else {
+        tr_args(cx, "documents-were-changed-by-another-program", &names)
     };
-    if !save_over {
-        cancelled(cx);
-        return;
-    }
+    let question = Message {
+        id: DISK_QUESTION,
+        severity: Severity::Warning,
+        title: tr(cx, "documents-save-b54d7141"),
+        text,
+        detail: vec![tr(cx, "documents-saving-writes-over-those-changes")],
+        accept: tr(cx, "documents-save-over-it"),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Reject,
+        destructive: true,
+    };
+    ask(
+        question,
+        Box::new(move |save_over, cx| {
+            if save_over && accept_files_on_disk(marked, cx) {
+                then(cx);
+            } else {
+                cancelled(cx);
+            }
+        }),
+        cx,
+    );
+}
+
+/// Takes the changed files as known, so the save may write over them; tells the user when one
+/// can't be read.
+fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     let unread = ids
         .into_iter()
         .filter(|&id| !accept_file_on_disk(id, cx))
         .count();
     if unread == 0 {
-        then(cx);
-        return;
+        return true;
     }
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         let message = format!(
@@ -145,114 +137,28 @@ fn answer(question: &Entity<DiskQuestion>, save_over: bool, cx: &mut App) {
             host.push(ToastLevel::Warning, message, None, cx);
         });
     }
-    cancelled(cx);
+    false
 }
 
-fn warning_body(text: SharedString, detail: SharedString, window: &mut Window, cx: &App) -> Div {
-    let p = palette(cx);
-    let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
-    if let Some(glyph) = icon(
-        "notice-warning",
-        32.0,
-        p.raw_warning,
-        p.raw_warning,
-        window,
-        cx,
-    ) {
-        row = row.child(div().flex_none().child(glyph));
-    }
-    row.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .mt(px(4.0))
-            .flex_1()
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text),
-            )
-            .child(div().text_color(p.muted).child(detail)),
-    )
+pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).name(id))
+        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
 }
-
-impl Render for DiskQuestion {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let names = [("arg1", self.names.clone())];
-        let text = if self.ids.len() == 1 {
-            tr_args(
-                cx,
-                "documents-was-changed-by-another-program-99e9c497",
-                &names,
-            )
-        } else {
-            tr_args(cx, "documents-were-changed-by-another-program", &names)
-        };
-        body_text(warning_body(
-            text,
-            tr(cx, "documents-saving-writes-over-those-changes"),
-            window,
-            cx,
-        ))
-    }
-}
-
-impl DialogContent for DiskQuestion {
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let on_over = cx.entity();
-        footer(vec![
-            (
-                FooterRole::Destructive,
-                danger_button(
-                    "disk-question-save-over",
-                    tr(cx, "documents-save-over-it"),
-                    cx,
-                    move |_, _, cx| {
-                        accept(DISK_QUESTION, cx);
-                        answer(&on_over, true, cx);
-                    },
-                )
-                .into_any_element(),
-            ),
-            (
-                FooterRole::Reject,
-                default_button(
-                    "disk-question-cancel",
-                    tr(cx, "documents-cancel"),
-                    &self.default,
-                    |_, _, cx| close(DISK_QUESTION, cx),
-                )
-                .into_any_element(),
-            ),
-        ])
-    }
-}
-
-pub(super) type Answered = Box<dyn FnOnce(bool, &mut App)>;
 
 pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
-    let title = tr(cx, "documents-save-b54d7141");
-    open_hosted(READ_ONLY_QUESTION, cx, move |_, cx| {
-        let view = cx.new(|cx| ReadOnlyQuestion {
-            default: cx.focus_handle().tab_stop(true),
-            name,
-            answered: Some(answered),
-        });
-        let default = view.read(cx).default.clone();
-        let on_enter = view.clone();
-        let on_reject = view.clone();
-        let mut spec = DialogWindowSpec::new("", title);
-        spec.modality = Modality::Window;
-        spec.default_button = Some(default);
-        spec.on_enter = Some(Rc::new(move |_, cx| {
-            accept(READ_ONLY_QUESTION, cx);
-            choose(&on_enter, true, cx);
-        }));
-        spec.on_reject = Some(Rc::new(move |_, cx| choose(&on_reject, false, cx)));
-        (view, spec)
-    });
+    let question = Message {
+        id: READ_ONLY_QUESTION,
+        severity: Severity::Warning,
+        title: tr(cx, "documents-save-b54d7141"),
+        text: tr_args(cx, "documents-is-read-only", &[("arg1", name)]),
+        detail: vec![tr(cx, "documents-save-it-under-another-name")],
+        accept: tr(cx, "documents-save-as-094d6161"),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Accept,
+        destructive: false,
+    };
+    ask(question, answered, cx);
 }
 
 pub(super) fn read_only(path: &std::path::Path) -> bool {
@@ -261,61 +167,6 @@ pub(super) fn read_only(path: &std::path::Path) -> bool {
             .append(true)
             .open(path)
             .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
-}
-
-struct ReadOnlyQuestion {
-    default: FocusHandle,
-    name: String,
-    answered: Option<Answered>,
-}
-
-fn choose(question: &Entity<ReadOnlyQuestion>, save_as: bool, cx: &mut App) {
-    if let Some(answered) = question.update(cx, |q, _| q.answered.take()) {
-        answered(save_as, cx);
-    }
-}
-
-impl Render for ReadOnlyQuestion {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        body_text(warning_body(
-            tr_args(cx, "documents-is-read-only", &[("arg1", self.name.clone())]),
-            tr(cx, "documents-save-it-under-another-name"),
-            window,
-            cx,
-        ))
-    }
-}
-
-impl DialogContent for ReadOnlyQuestion {
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let on_save = cx.entity();
-        footer(vec![
-            (
-                FooterRole::Accept,
-                default_button(
-                    "read-only-save-as",
-                    tr(cx, "documents-save-as-094d6161"),
-                    &self.default,
-                    move |_, _, cx| {
-                        accept(READ_ONLY_QUESTION, cx);
-                        choose(&on_save, true, cx);
-                    },
-                )
-                .into_any_element(),
-            ),
-            (
-                FooterRole::Reject,
-                plain_button(
-                    "read-only-cancel",
-                    tr(cx, "documents-cancel"),
-                    true,
-                    cx,
-                    |_, _, cx| close(READ_ONLY_QUESTION, cx),
-                )
-                .into_any_element(),
-            ),
-        ])
-    }
 }
 
 pub(super) type Picked = Box<dyn FnOnce(Option<PathBuf>, &mut App)>;
@@ -435,6 +286,7 @@ fn confirm_replacing(asks: bool, target: PathBuf, done: Picked, cx: &mut App) {
         accept: tr(cx, "attachments-replace"),
         reject: Some(tr(cx, "documents-cancel")),
         default: DefaultButton::Reject,
+        destructive: false,
     };
     ask(
         message,
