@@ -145,6 +145,7 @@ pub struct TextField {
     right_padding: f32,
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
+    text_menu: Option<TextMenu<InputState>>,
 }
 
 impl TextField {
@@ -165,6 +166,7 @@ impl TextField {
             right_padding: 8.0,
             leading: None,
             trailing: None,
+            text_menu: None,
         }
     }
 
@@ -235,6 +237,13 @@ impl TextField {
         self
     }
 
+    /// Uses `menu`, which the caller opens, and leaves the right click to the caller, as qt-final's
+    /// `TimeField` does to tell a click from a drag. The Menu key still opens it.
+    pub fn text_menu(mut self, menu: &TextMenu<InputState>) -> Self {
+        self.text_menu = Some(menu.clone());
+        self
+    }
+
     /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
@@ -245,7 +254,10 @@ impl TextField {
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
-        let menu = TextMenu::new(&self.state, window, cx);
+        let opened_by_caller = self.text_menu.is_some();
+        let menu = self
+            .text_menu
+            .unwrap_or_else(|| TextMenu::new(&self.state, window, cx));
         let focus = self.state.read(cx).focus_handle(cx);
         let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
@@ -292,7 +304,11 @@ impl RenderOnce for TextField {
         }
         let mut frame = field_frame(look, &c);
         if !self.disabled {
-            frame = menu.attach(frame, cx);
+            frame = if opened_by_caller {
+                menu.attach_keys(frame, cx)
+            } else {
+                menu.attach(frame, cx)
+            };
         }
         if let Some(height) = self.height {
             frame = frame.h(px(height));

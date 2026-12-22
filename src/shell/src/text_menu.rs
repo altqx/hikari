@@ -293,9 +293,9 @@ struct TextMenuState {
 
 /// The menu of one text input: Undo, Redo, Cut, Copy, Paste, Delete and Select all.
 ///
-/// The element that draws the input wraps its frame in [`TextMenu::attach`] and draws it
-/// unfocused while [`TextMenu::is_open`].
-pub(crate) struct TextMenu<S> {
+/// The shared fields make their own. Make one while rendering and hand it to
+/// [`TextField::text_menu`](crate::controls::TextField::text_menu) to choose when it opens.
+pub struct TextMenu<S> {
     input: Entity<S>,
     state: Entity<TextMenuState>,
 }
@@ -310,7 +310,7 @@ impl<S> Clone for TextMenu<S> {
 }
 
 impl<S: TextMenuInput> TextMenu<S> {
-    pub(crate) fn new(input: &Entity<S>, window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(input: &Entity<S>, window: &mut Window, cx: &mut App) -> Self {
         input.update(cx, |input, _| input.disable_kit_menu());
         let state = window.use_keyed_state(("text-menu", input.entity_id()), cx, |_, _| {
             TextMenuState::default()
@@ -334,24 +334,40 @@ impl<S: TextMenuInput> TextMenu<S> {
             .is_some_and(|host| host.read(cx).is_open())
     }
 
-    /// Opens the menu from a right click on `frame` and from the Menu key and Shift+F10.
+    /// Opens the menu from a right click on `frame`, which no parent sees then, and from the
+    /// Menu key and Shift+F10.
     pub(crate) fn attach<E: InteractiveElement + ParentElement>(&self, frame: E, cx: &App) -> E {
-        let (clicked, key) = (self.clone(), self.clone());
-        let frame = if cfg!(target_os = "windows") {
-            frame.on_mouse_up(MouseButton::Right, move |_, window, cx| {
-                clicked.open(window, cx)
+        let (pressed, released) = (self.clone(), self.clone());
+        let on_release = cfg!(target_os = "windows");
+        let frame = frame
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                if !on_release {
+                    pressed.open(window, cx);
+                }
+                cx.stop_propagation();
             })
-        } else {
-            frame.on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                clicked.open(window, cx)
-            })
-        };
+            .on_mouse_up(MouseButton::Right, move |_, window, cx| {
+                if on_release {
+                    released.open(window, cx);
+                }
+                cx.stop_propagation();
+            });
+        self.attach_keys(frame, cx)
+    }
+
+    /// Opens the menu from the Menu key and Shift+F10 only.
+    pub(crate) fn attach_keys<E: InteractiveElement + ParentElement>(
+        &self,
+        frame: E,
+        cx: &App,
+    ) -> E {
+        let key = self.clone();
         frame
             .on_action(move |_: &ShowFocusedContextMenu, window, cx| key.open(window, cx))
             .children(self.state.read(cx).own_host.clone())
     }
 
-    fn open(&self, window: &mut Window, cx: &mut App) {
+    pub fn open(&self, window: &mut Window, cx: &mut App) {
         let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) else {
             return;
         };
