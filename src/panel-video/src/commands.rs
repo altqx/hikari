@@ -3,7 +3,7 @@ use hikari_shell::{CommandAvailability, CommandError, CommandRegistry};
 use serde_json::{Value, json};
 
 use crate::snapshot::VideoSnapshotMode;
-use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
+use crate::view::{AspectChoice, VideoPanelView};
 
 /// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
 #[derive(Default)]
@@ -296,28 +296,35 @@ pub fn register_video_commands(cx: &mut App) {
             });
         }
 
-        for (id, preset) in [
-            ("GLOBAL_VIDEO_ZOOM_FIT", ZoomPreset::Fit),
-            ("GLOBAL_VIDEO_ZOOM_50", ZoomPreset::Percent50),
-            ("GLOBAL_VIDEO_ZOOM_100", ZoomPreset::Percent100),
-            ("GLOBAL_VIDEO_ZOOM_200", ZoomPreset::Percent200),
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_FIT", |_args, _window, cx| {
+            with_active_video("GLOBAL_VIDEO_ZOOM_FIT", cx, |view, cx| {
+                view.update(cx, |v, cx| v.reset_zoom_and_pan(cx));
+                Ok(json!({ "zoom": 1.0 }))
+            })
+        });
+        for (id, percent) in [
+            ("GLOBAL_VIDEO_ZOOM_50", 50),
+            ("GLOBAL_VIDEO_ZOOM_100", 100),
+            ("GLOBAL_VIDEO_ZOOM_200", 200),
         ] {
             reg.register_handler(id, move |_args, _window, cx| {
                 with_active_video(id, cx, |view, cx| {
                     let zoom = view.update(cx, |v, cx| {
-                        v.set_zoom_preset(preset, cx);
+                        v.zoom_to_percent(f64::from(percent), cx);
                         v.zoom()
                     });
                     Ok(json!({ "zoom": zoom }))
                 })
             });
+            reg.set_checked(id, move |cx| {
+                active_video_panel(cx).is_some_and(|v| v.read(cx).is_at_zoom_level(percent))
+            });
         }
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, window, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", cx, |view, cx| {
-                let scale = window.map_or(1.0, |w| w.scale_factor());
                 let zoom = view.update(cx, |v, cx| {
-                    v.set_zoom_device_pixels(scale, cx);
+                    v.zoom_to_device_pixels(cx);
                     v.zoom()
                 });
                 Ok(json!({ "zoom": zoom }))
@@ -327,7 +334,7 @@ pub fn register_video_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_VIDEO_ZOOM_IN", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM_IN", cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
-                    v.zoom_by_step(1.0, cx);
+                    v.zoom_step(1, cx);
                     v.zoom()
                 });
                 Ok(json!({ "zoom": zoom }))
@@ -337,7 +344,7 @@ pub fn register_video_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_VIDEO_ZOOM_OUT", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM_OUT", cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
-                    v.zoom_by_step(-1.0, cx);
+                    v.zoom_step(-1, cx);
                     v.zoom()
                 });
                 Ok(json!({ "zoom": zoom }))

@@ -42,11 +42,9 @@ use hikari_video::properties::{
 use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::timing::VideoFollow;
-use hikari_video::view_model::{
-    video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
-};
+use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
 use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
-use hikari_visual_tools::{ScrollAction, ZoomModel};
+use hikari_visual_tools::ScrollAction;
 use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
@@ -75,6 +73,7 @@ mod fullscreen_overlays;
 mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
+mod zoom;
 
 use fullscreen_overlays::FullscreenHint;
 use jump_to::JumpToField;
@@ -90,50 +89,8 @@ pub const PANEL_VIDEO: &str = "video";
 /// gpui reports three lines for one notch of a mouse wheel.
 const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 
-const MIN_ZOOM: f64 = 0.125;
-const MAX_ZOOM: f64 = 10.0;
+const PAN_THRESHOLD: f64 = 3.0;
 const RECENT_FILES_SHOWN: usize = 20;
-
-/// Selectable zoom presets exposed in the Video panel chrome.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum ZoomPreset {
-    #[default]
-    Fit,
-    Percent50,
-    Percent100,
-    Percent200,
-    Custom(f64),
-}
-
-impl ZoomPreset {
-    pub fn zoom_factor(self) -> f64 {
-        match self {
-            Self::Fit | Self::Percent100 => 1.0,
-            Self::Percent50 => 0.5,
-            Self::Percent200 => 2.0,
-            Self::Custom(z) => z.clamp(MIN_ZOOM, MAX_ZOOM),
-        }
-    }
-
-    pub const fn cycle_next(self) -> Self {
-        match self {
-            Self::Fit => Self::Percent50,
-            Self::Percent50 => Self::Percent100,
-            Self::Percent100 => Self::Percent200,
-            Self::Percent200 | Self::Custom(_) => Self::Fit,
-        }
-    }
-
-    pub fn from_start_percent(percent: i64) -> Self {
-        match percent {
-            p if p <= 0 => Self::Fit,
-            50 => Self::Percent50,
-            100 => Self::Percent100,
-            200 => Self::Percent200,
-            p => Self::Custom((p as f64 / 100.0).clamp(MIN_ZOOM, MAX_ZOOM)),
-        }
-    }
-}
 
 fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
     match ev.delta {
@@ -385,17 +342,12 @@ pub struct VideoPanelView {
     left_press_is_click: bool,
     pause_on_click: bool,
     show_progress_bar: bool,
-    start_zoom_percent: i64,
-    using_start_zoom: bool,
     stopped: bool,
     last_video_open_plan: VideoOpenPlan,
     logged_directshow_fallback: bool,
     last_missing_subtitle_provider: String,
     backend_fallback_logs: Vec<String>,
     script_size: (f64, f64),
-    zoom_preset: ZoomPreset,
-    zoom: f64,
-    pan: Point2D,
     aspect_choice: AspectChoice,
     matrix_choice: VideoMatrixChoice,
     fullscreen: bool,
@@ -415,7 +367,7 @@ pub struct VideoPanelView {
     render_cost_shown: bool,
     jump_to: JumpToField,
     zoom_menu_open: bool,
-    zoom_mode: bool,
+    pinch_scale: f64,
     zoom_menu_dismissed_at: Option<Point<Pixels>>,
     context_menu_open: bool,
     seek_bounds: SliderBounds,
@@ -492,7 +444,6 @@ impl VideoPanelView {
             show_progress_bar,
             initial_render_cost_visible,
             initial_volume_steps,
-            start_zoom_percent,
         ) = if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
                 &settings_handle,
@@ -511,7 +462,6 @@ impl VideoPanelView {
                 s.boolean(ids::VIDEO_PROGRESS_BAR, win),
                 s.boolean(ids::VIDEO_RENDER_COST, win),
                 volume_steps_from_setting(s.integer(ids::VIDEO_VOLUME, win)),
-                s.integer(ids::VIDEO_ZOOM_PERCENT, win),
             )
         } else {
             (
@@ -521,11 +471,8 @@ impl VideoPanelView {
                 true,
                 false,
                 0,
-                0,
             )
         };
-        let initial_zoom_preset = ZoomPreset::from_start_percent(start_zoom_percent);
-        let initial_zoom = initial_zoom_preset.zoom_factor();
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
@@ -609,17 +556,12 @@ impl VideoPanelView {
             left_press_is_click: false,
             pause_on_click,
             show_progress_bar,
-            start_zoom_percent,
-            using_start_zoom: true,
             stopped: false,
             last_video_open_plan: VideoOpenPlan::default(),
             logged_directshow_fallback: false,
             last_missing_subtitle_provider: String::new(),
             backend_fallback_logs: Vec::new(),
             script_size: (1280.0, 720.0),
-            zoom_preset: initial_zoom_preset,
-            zoom: initial_zoom,
-            pan: Point2D::default(),
             aspect_choice: AspectChoice::Auto,
             matrix_choice: VideoMatrixChoice::Auto,
             fullscreen: false,
@@ -639,7 +581,7 @@ impl VideoPanelView {
             render_cost_shown: initial_render_cost_visible,
             jump_to: JumpToField::default(),
             zoom_menu_open: false,
-            zoom_mode: false,
+            pinch_scale: 1.0,
             zoom_menu_dismissed_at: None,
             context_menu_open: false,
             seek_bounds: SliderBounds::default(),
@@ -687,18 +629,6 @@ impl VideoPanelView {
         {
             source.on_volume_changed(self.volume);
         }
-        let next_start_zoom = settings.integer(ids::VIDEO_ZOOM_PERCENT, win);
-        if next_start_zoom != self.start_zoom_percent {
-            self.start_zoom_percent = next_start_zoom;
-            if self.using_start_zoom {
-                let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
-                self.zoom_preset = preset;
-                self.zoom = preset.zoom_factor();
-                if matches!(preset, ZoomPreset::Fit) {
-                    self.pan = Point2D::default();
-                }
-            }
-        }
         if !prev_snap && self.scroll_settings.snap_enabled() {
             let last = self.stage.borrow().last_stage_size;
             self.stage.borrow_mut().pending_snap_stage = last;
@@ -716,14 +646,6 @@ impl VideoPanelView {
         self.local_source = source;
         if opening {
             let _ = self.resolve_active_backends(cx);
-            if self.using_start_zoom {
-                let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
-                self.zoom_preset = preset;
-                self.zoom = preset.zoom_factor();
-                self.pan = Point2D::default();
-            }
-        } else {
-            self.using_start_zoom = true;
         }
         let last = self.stage.borrow().last_stage_size;
         self.stage.borrow_mut().pending_snap_stage = last;
@@ -780,18 +702,6 @@ impl VideoPanelView {
 
     pub fn paint_stats(&self) -> StagePaintStats {
         self.stage.borrow().stats.clone()
-    }
-
-    pub fn zoom(&self) -> f64 {
-        self.zoom
-    }
-
-    pub fn zoom_preset(&self) -> ZoomPreset {
-        self.zoom_preset
-    }
-
-    pub fn pan(&self) -> Point2D {
-        self.pan
     }
 
     pub fn aspect_choice(&self) -> AspectChoice {
@@ -887,10 +797,6 @@ impl VideoPanelView {
             self.restart_fullscreen_idle_timer(cx);
         }
         cx.notify();
-    }
-
-    pub fn start_zoom_percent(&self) -> i64 {
-        self.start_zoom_percent
     }
 
     pub fn last_video_open_plan(&self) -> &VideoOpenPlan {
@@ -1047,17 +953,6 @@ impl VideoPanelView {
         self.set_volume(video_volume_gain(steps) as f32, cx);
         set_integer(ids::VIDEO_VOLUME, i64::from(steps), cx);
         true
-    }
-
-    pub fn is_zoomed_or_panned(&self) -> bool {
-        !matches!(self.zoom_preset, ZoomPreset::Fit)
-            || (self.zoom - 1.0).abs() > 1e-6
-            || self.pan.x.abs() > 1e-6
-            || self.pan.y.abs() > 1e-6
-    }
-
-    pub fn zoom_readout_percent(&self) -> i32 {
-        (self.zoom * 100.0).round() as i32
     }
 
     pub fn zoom_readout_text(&self, cx: &App) -> String {
@@ -1325,62 +1220,6 @@ impl VideoPanelView {
         modifiers.shift && open_shortcut_gesture(action, window, cx)
     }
 
-    pub fn set_zoom_preset(&mut self, preset: ZoomPreset, cx: &mut Context<Self>) {
-        self.using_start_zoom = false;
-        self.zoom_preset = preset;
-        self.zoom = match preset {
-            ZoomPreset::Percent50 | ZoomPreset::Percent100 | ZoomPreset::Percent200 => self
-                .zoom_for_source_scale(preset.zoom_factor())
-                .unwrap_or_else(|| preset.zoom_factor()),
-            ZoomPreset::Fit | ZoomPreset::Custom(_) => preset.zoom_factor(),
-        };
-        if matches!(preset, ZoomPreset::Fit) {
-            self.pan = Point2D::default();
-        }
-        cx.notify();
-    }
-
-    pub fn set_zoom(&mut self, zoom: f64, cx: &mut Context<Self>) {
-        self.using_start_zoom = false;
-        let clamped = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        self.zoom = clamped;
-        self.zoom_preset = ZoomPreset::Custom(clamped);
-        cx.notify();
-    }
-
-    pub fn apply_start_zoom(&mut self, cx: &mut Context<Self>) {
-        self.using_start_zoom = true;
-        let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
-        self.zoom_preset = preset;
-        self.zoom = preset.zoom_factor();
-        self.pan = Point2D::default();
-        cx.notify();
-    }
-
-    pub fn set_zoom_device_pixels(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
-        let scale = f64::from(scale_factor.max(0.25));
-        let zoom = self
-            .zoom_for_source_scale(1.0 / scale)
-            .unwrap_or(1.0 / scale);
-        self.set_zoom(zoom, cx);
-    }
-
-    /// The fit-relative zoom that shows `logical_per_source` logical pixels per video pixel.
-    fn zoom_for_source_scale(&self, logical_per_source: f64) -> Option<f64> {
-        let viewport = self.viewport();
-        if viewport.video_width <= 0 || !viewport.image_rect.is_valid() || viewport.zoom <= 0.0 {
-            return None;
-        }
-        let fit_width = viewport.image_rect.width / viewport.zoom;
-        let zoom = logical_per_source * f64::from(viewport.video_width) / fit_width;
-        Some(zoom.clamp(MIN_ZOOM, MAX_ZOOM))
-    }
-
-    pub fn zoom_by_step(&mut self, notches: f64, cx: &mut Context<Self>) {
-        let factor = (1.0 + 0.125 * notches).clamp(MIN_ZOOM, MAX_ZOOM);
-        self.set_zoom(self.zoom * factor, cx);
-    }
-
     pub fn set_association_offer(
         &mut self,
         prompt: Option<AssociationOfferPrompt>,
@@ -1581,54 +1420,6 @@ impl VideoPanelView {
             display_scale,
             frame: self.current_frame,
         })
-    }
-
-    pub fn is_zoom_mode(&self, cx: &App) -> bool {
-        self.zoom_mode && self.has_video(cx)
-    }
-
-    /// `GLOBAL_VIDEO_ZOOM`: with the Aegisub 3.5 model, zooms to `video.zoomPercent` or resets an
-    /// existing zoom; with the legacy model, enters or leaves zoom mode.
-    pub fn toggle_zoom_mode(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.has_video(cx) {
-            return false;
-        }
-        let option = cx.try_global::<SettingsHandle>().map_or(200, |h| {
-            h.0.read(cx).integer(ids::VIDEO_ZOOM_PERCENT, WindowId(0))
-        });
-        let percent = option as f64 / 100.0;
-        let zoom = if (1.0..=11.0).contains(&percent) {
-            percent
-        } else {
-            2.0
-        };
-        if self.scroll_settings.model == ZoomModel::Aegisub35 {
-            if self.is_zoomed_or_panned() {
-                self.reset_zoom_and_pan(cx);
-            } else {
-                self.set_zoom(zoom, cx);
-            }
-            return true;
-        }
-        self.zoom_mode = !self.zoom_mode;
-        if self.zoom_mode && !self.is_zoomed_or_panned() {
-            self.set_zoom(zoom, cx);
-        }
-        cx.notify();
-        true
-    }
-
-    pub fn reset_zoom_and_pan(&mut self, cx: &mut Context<Self>) {
-        self.using_start_zoom = false;
-        self.zoom_preset = ZoomPreset::Fit;
-        self.zoom = 1.0;
-        self.pan = Point2D::default();
-        cx.notify();
-    }
-
-    pub fn set_pan(&mut self, pan: Point2D, cx: &mut Context<Self>) {
-        self.pan = pan;
-        cx.notify();
     }
 
     pub fn set_aspect_choice(&mut self, choice: AspectChoice, cx: &mut Context<Self>) {
@@ -2057,16 +1848,13 @@ impl VideoPanelView {
                 self.set_aspect_choice(next, cx);
             }
             "GLOBAL_RESET_VIDEO_ZOOM" => self.reset_zoom_and_pan(cx),
-            "GLOBAL_VIDEO_ZOOM_FIT" => self.set_zoom_preset(ZoomPreset::Fit, cx),
-            "GLOBAL_VIDEO_ZOOM_50" => self.set_zoom_preset(ZoomPreset::Percent50, cx),
-            "GLOBAL_VIDEO_ZOOM_100" => self.set_zoom_preset(ZoomPreset::Percent100, cx),
-            "GLOBAL_VIDEO_ZOOM_200" => self.set_zoom_preset(ZoomPreset::Percent200, cx),
-            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS" => {
-                let scale = window.map_or(1.0, |w| w.scale_factor());
-                self.set_zoom_device_pixels(scale, cx);
-            }
-            "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_by_step(1.0, cx),
-            "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_by_step(-1.0, cx),
+            "GLOBAL_VIDEO_ZOOM_FIT" => self.reset_zoom_and_pan(cx),
+            "GLOBAL_VIDEO_ZOOM_50" => self.zoom_to_percent(50.0, cx),
+            "GLOBAL_VIDEO_ZOOM_100" => self.zoom_to_percent(100.0, cx),
+            "GLOBAL_VIDEO_ZOOM_200" => self.zoom_to_percent(200.0, cx),
+            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS" => self.zoom_to_device_pixels(cx),
+            "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_step(1, cx),
+            "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_step(-1, cx),
             registered
                 if cx
                     .try_global::<CommandRegistry>()
@@ -2421,55 +2209,9 @@ impl VideoPanelView {
                 }
                 applied
             }
-            ScrollAction::Zoom | ScrollAction::ZoomReversed => {
-                let signed = if action == ScrollAction::Zoom {
-                    notches
-                } else {
-                    -notches
-                };
-                let next_zoom = if self.scroll_settings.model == ZoomModel::Aegisub35 {
-                    self.zoom + 0.125 * signed
-                } else {
-                    f64::from(wheel_zoom_percent(self.zoom as f32, signed.round() as i32))
-                };
-                self.set_zoom(next_zoom, cx);
-                true
-            }
-            ScrollAction::Pan => {
-                let step = if self.scroll_settings.model == ZoomModel::Aegisub35 {
-                    5.0
-                } else {
-                    20.0
-                };
-                self.set_pan(
-                    Point2D::new(self.pan.x + step * notches_x, self.pan.y + step * notches_y),
-                    cx,
-                );
-                true
-            }
-            ScrollAction::PanSwapped => {
-                let step = if self.scroll_settings.model == ZoomModel::Aegisub35 {
-                    5.0
-                } else {
-                    20.0
-                };
-                self.set_pan(
-                    Point2D::new(self.pan.x + step * notches_y, self.pan.y + step * notches_x),
-                    cx,
-                );
-                true
-            }
-            ScrollAction::Nothing => {
-                if self.scroll_settings.model == ZoomModel::Legacy
-                    && !modifiers.control
-                    && !modifiers.shift
-                {
-                    let next_zoom =
-                        f64::from(wheel_zoom_percent(self.zoom as f32, notches.round() as i32));
-                    self.set_zoom(next_zoom, cx);
-                    return true;
-                }
-                false
+            _ => {
+                let notches = (notches_x, notches_y);
+                self.wheel_zoom_or_pan(action, position, modifiers.control, notches, cx)
             }
         }
     }
@@ -2487,6 +2229,10 @@ impl VideoPanelView {
             &self.focus_handle
         };
         window.focus(focus, cx);
+        if self.is_zoom_mode(cx) {
+            self.press_zoom_frame(ev);
+            return;
+        }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let kind = if ev.click_count >= 2 {
             VideoPointerKind::DoubleClick
@@ -2537,15 +2283,19 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         self.fullscreen_pointer_moved(ev.position, cx);
+        if self.is_zoom_mode(cx) {
+            self.move_over_zoom_frame(ev, cx);
+            return;
+        }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         if let Some(anchor) = self.middle_drag_anchor {
             let dx = pos.x - anchor.x;
             let dy = pos.y - anchor.y;
-            if dx.abs() > 0.5 || dy.abs() > 0.5 {
+            if self.middle_drag_moved || dx.hypot(dy) >= PAN_THRESHOLD {
                 self.middle_drag_moved = true;
+                self.middle_drag_anchor = Some(pos);
+                self.drag_picture(dx, dy, cx);
             }
-            self.middle_drag_anchor = Some(pos);
-            self.set_pan(Point2D::new(self.pan.x + dx, self.pan.y + dy), cx);
             return;
         }
         let _ = self.inject_pointer(
@@ -2562,6 +2312,9 @@ impl VideoPanelView {
 
     fn handle_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.stage_grab = false;
+        if self.is_zoom_mode(cx) {
+            return;
+        }
         if ev.button == MouseButton::Middle
             && self.middle_drag_anchor.take().is_some()
             && self.middle_drag_moved
@@ -2683,7 +2436,7 @@ impl VideoPanelView {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
-            self.zoom_by_step(ny, cx);
+            self.zoom_frame_wheel(ny, cx);
             return;
         }
         let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
@@ -2696,7 +2449,7 @@ impl VideoPanelView {
             return;
         }
         if self.is_zoom_mode(cx) {
-            self.zoom_by_step(notches, cx);
+            self.zoom_frame_wheel(notches, cx);
         } else if self.fullscreen || !ev.modifiers.control {
             self.step_volume_wheel(notches as i32, cx);
         }
@@ -2840,19 +2593,6 @@ impl VideoPanelView {
             self.t(id, cx)
         }
     }
-
-    fn zoom_label(&self, cx: &App) -> SharedString {
-        match self.zoom_preset {
-            ZoomPreset::Fit => self.t("video-fit", cx),
-            ZoomPreset::Percent50 => self.t("video-50", cx),
-            ZoomPreset::Percent100 => self.t("video-100", cx),
-            ZoomPreset::Percent200 => self.t("video-200", cx),
-            ZoomPreset::Custom(z) => {
-                let pct = (z * 100.0).round() as i32;
-                self.t1("video-text-19116db0", &pct.to_string(), cx)
-            }
-        }
-    }
 }
 
 impl BasePanel for VideoPanelView {
@@ -2863,7 +2603,7 @@ impl BasePanel for VideoPanelView {
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(PANEL_VIDEO);
         state.info = PanelInfo::panel(json!({
-            "zoom": self.zoom,
+            "zoom": self.zoom(),
             "fullscreen": self.fullscreen,
             "fullscreen_mode": self.fullscreen_mode as i64,
             "matrix": self.matrix_choice.code(),
@@ -2987,8 +2727,8 @@ impl VideoPanelView {
             meta,
             aspect_override: self.aspect_choice.override_ratio(),
             script_size: self.script_size,
-            zoom: self.zoom,
-            pan: self.pan,
+            zoom_model: self.scroll_settings.model,
+            zoom_frame_ink: pal.accent,
             frame: has_video.then_some(self.current_frame),
             pts_ms: self.pts_ms,
             video_frame,
@@ -3015,6 +2755,7 @@ impl VideoPanelView {
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release_grab))
             .on_hover(cx.listener(Self::handle_hover))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
+            .on_pinch(cx.listener(Self::handle_pinch))
             .child(stage_el);
         if self.stage_grab {
             let view = cx.entity().downgrade();
@@ -3780,7 +3521,7 @@ mod tests {
     use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
     use hikari_visual_tools::ZoomModel;
 
-    use super::{VideoPanelView, ZoomPreset, video_volume_gain};
+    use super::{VideoPanelView, video_volume_gain};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
 
     struct RecordingSource {
@@ -4047,8 +3788,7 @@ mod tests {
         vcx.run_until_parked();
 
         view.read_with(vcx, |v, _| {
-            assert_eq!(v.zoom_preset(), ZoomPreset::Percent200);
-            assert!((v.zoom() - 2.0).abs() < 1e-6);
+            assert_eq!(v.zoom(), 1.0);
             assert!(v.pause_on_click());
             assert_eq!(v.volume_steps(), -40);
             assert!((f64::from(v.volume()) - video_volume_gain(-40)).abs() < 1e-6);
@@ -4063,6 +3803,9 @@ mod tests {
             &[video_volume_gain(-40) as f32]
         );
         view.update(vcx, |v, cx| {
+            assert!(v.toggle_zoom_mode(cx));
+            assert!(v.is_zoom_mode(cx) && (v.zoom() - 2.0).abs() < 1e-3);
+            assert!(v.toggle_zoom_mode(cx) && !v.is_zoom_mode(cx));
             v.toggle_mute(cx);
             assert!(v.execute_video_action("VIDEO_VOLUME_PLUS", None, cx));
             assert!(!v.is_muted());
