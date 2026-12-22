@@ -79,6 +79,8 @@ pub fn build_plan_from_preset(
     if !source.has_video() {
         return Err(MuxError::NoVideo);
     }
+    let additional_options = split_shell_options(&preset.options);
+    refuse_redirected_messages(&additional_options)?;
 
     let mut tracks = Vec::new();
     for from in &source.tracks {
@@ -122,7 +124,7 @@ pub fn build_plan_from_preset(
         chapters_file: inputs.hss_chapters.map(Path::to_path_buf),
         legacy_font_types: preset.legacy_font_types,
         subset_fonts: preset.subset_fonts,
-        additional_options: split_shell_options(&preset.options),
+        additional_options,
         ..MuxPlan::default()
     })
 }

@@ -620,6 +620,33 @@ fn options_hold_every_choice_and_only_what_the_version_knows() {
 }
 
 #[test]
+fn a_preset_cannot_redirect_the_messages_of_mkvmerge() {
+    let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
+    let plan = |options: &str| {
+        let preset = MuxPreset {
+            options: options.to_owned(),
+            ..MuxPreset::default()
+        };
+        let inputs = MuxInputs {
+            source_file: Path::new("ep04.mkv"),
+            source: &source,
+            subtitles: &[],
+            hss_chapters: None,
+            tokens: &tokens(),
+        };
+        build_plan_from_preset(&preset, inputs, "out.mkv".into())
+    };
+    for redirecting in [
+        "-r ep04.mkv",
+        "--no-cues --redirect-output ep04.mkv",
+        r#"--redirect-"output" ep04.mkv"#,
+    ] {
+        assert_eq!(plan(redirecting), Err(MuxError::MessagesRedirected));
+    }
+    assert_eq!(plan("--no-cues").unwrap().additional_options, ["--no-cues"]);
+}
+
+#[test]
 fn a_saved_template_gives_the_next_episode_the_same_choices() {
     let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
     let script = |file| AddedSubtitle {
