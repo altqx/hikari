@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, Context};
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, OpenFileRequest, all_files_filter,
+    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, OpenFileRequest,
+    all_files_filter,
 };
 
 use crate::motion_window::tr;
@@ -46,7 +47,10 @@ pub(crate) fn choose_tracking_file<V: 'static>(
         OpenFileRequest {
             role: FileDialogRole::Custom("tracking"),
             prompt_ftl: Cow::Borrowed("tracking-open-tracking-data"),
-            filters: vec![all_files_filter()],
+            filters: vec![
+                FileFilter::new("tracking-tracking-data-txt", ["txt"]),
+                all_files_filter(),
+            ],
             multiple: false,
             initial_dir: None,
         },
