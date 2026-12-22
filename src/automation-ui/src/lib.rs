@@ -38,6 +38,7 @@ pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
     SavedMacroHotkeyRecord,
 };
+pub use macro_keys::imported_macro_problems;
 pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
     AutomationResetPopupController, PackageFailure, PackageJob, PackageJobKind, PackageState,

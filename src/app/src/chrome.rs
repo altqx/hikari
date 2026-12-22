@@ -189,6 +189,7 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
         dictionaries: setup_dictionaries(cx),
         renderers,
         renderer_labels,
+        macro_problem: Arc::new(hikari_automation_ui::imported_macro_problems(cx)),
         open_anything_keys,
         sample_frames,
         sample_spelling: crate::sample_frame::sample_spelling(crate::dictionary_folders(Some(

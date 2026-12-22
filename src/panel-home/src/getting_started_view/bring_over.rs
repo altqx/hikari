@@ -12,7 +12,7 @@ use gpui::{
 use hikari_i18n::FluentArgs;
 use hikari_settings::{MemoryStorage, SettingValue, Settings};
 use hikari_settings_import::{
-    RowView, SettingsImportController, SettingsImportStore, program_folder,
+    RowView, SettingsImportController, SettingsImportStore, SharedMacroProblemFn, program_folder,
 };
 use hikari_shell::widgets::icon;
 use hikari_shell::{
@@ -45,7 +45,12 @@ pub(super) struct BringOver {
 }
 
 impl BringOver {
-    pub(super) fn discover(user_folder: &Path, renderers: &[String], cx: &mut App) -> Option<Self> {
+    pub(super) fn discover(
+        user_folder: &Path,
+        renderers: &[String],
+        macro_problem: SharedMacroProblemFn,
+        cx: &mut App,
+    ) -> Option<Self> {
         let stored = cx
             .try_global::<SettingsHandle>()
             .and_then(|settings| {
@@ -62,6 +67,7 @@ impl BringOver {
         let mut store = SettingsImportStore::for_user_folder(Settings::new(stored), user_folder);
         let renderers = renderers.to_vec();
         store.renderer_installed = Some(Arc::new(move |name| renderers.iter().any(|r| r == name)));
+        store.macro_problem = Some(macro_problem);
         let candidates =
             SettingsImportStore::<Settings<MemoryStorage>>::default_candidates(&program_folder());
         let mut importer = SettingsImportController::new(Some(store), candidates);
