@@ -621,7 +621,7 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
     let cx = cx.add_empty_window();
     let choose = |store, row| StyleStep::Choose {
         store,
-        row,
+        rows: vec![row],
         name_focus: false,
     };
     let ways_out = [
@@ -727,6 +727,63 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
             });
         }
     }
+}
+
+#[gpui::test]
+fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-several");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        let script = two_style_script("48").replace("Style: Main", "Style: Zebra");
+        let file = open_ass_in_workspace(&env.workspace, &dir, "several.ass", &script, cx).0;
+        let styles = |cx: &gpui::App| {
+            let session = env.workspace.read(cx).session_entity(file).expect("open");
+            let styles = document_styles(session.read(cx).session()).expect("ASS styles");
+            let bytes = |b: &[u8]| String::from_utf8(b.to_vec()).expect("text");
+            (styles.iter())
+                .map(|s| (bytes(&s.name), bytes(&s.fontsize), bytes(&s.shadow)))
+                .collect::<Vec<_>>()
+        };
+        let row = |name: &str, size: &str, shadow: &str| (name.into(), size.into(), shadow.into());
+        let view = cx.new(|cx| {
+            let (settings, i18n) = (env.settings.clone(), env.i18n.clone());
+            StyleManagerView::new(dir.join("own"), env.workspace.clone(), settings, i18n, cx)
+        });
+        view.update(cx, |view, cx| {
+            let both = StyleStep::Choose {
+                store: false,
+                rows: vec![0, 1],
+                name_focus: false,
+            };
+            view.leave_for(both, window, cx);
+            view.editor_mut().draft.shadow = b"7".to_vec();
+            view.sort_by_name(false, window, cx);
+            assert_eq!(view.editor().draft.name, b"Sign", "the new first style");
+            assert_eq!(view.editor().draft.fontsize, b"30");
+            view.leave_for(StyleStep::DeleteUnused, window, cx);
+            view.answer_unsaved(Some("apply"), window, cx);
+        });
+        assert_eq!(styles(cx), [row("Zebra", "48", "7")]);
+        env.workspace
+            .read(cx)
+            .session_entity(file)
+            .expect("open")
+            .update(cx, |session, cx| {
+                session.undo(cx);
+            });
+        assert_eq!(
+            styles(cx),
+            [row("Sign", "30", "7"), row("Zebra", "48", "7")]
+        );
+
+        view.update(cx, |view, cx| {
+            view.begin_edit(false, 1, cx).expect("Zebra");
+            view.delete_selected(false, window, cx);
+            assert_eq!(view.doc_selected(), [0]);
+            assert_eq!(view.editor().draft.name, b"Sign", "the style that is left");
+        });
+    });
 }
 
 #[gpui::test]

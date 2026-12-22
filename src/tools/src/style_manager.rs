@@ -178,6 +178,15 @@ pub fn compare_styles(a: &StyleValues, b: &StyleValues) -> u32 {
     r
 }
 
+/// The [`style_field`] bits in which the styles at `rows` differ from the first of them.
+pub fn differing_fields(styles: &[StyleValues], rows: &[usize]) -> u32 {
+    let mut chosen = rows.iter().filter_map(|&row| styles.get(row));
+    let Some(first) = chosen.next() else {
+        return 0;
+    };
+    chosen.fold(0, |fields, style| fields | compare_styles(first, style))
+}
+
 /// Copies the `fields` bitmask properties from `changed` onto `target`.
 pub fn copy_style_changes(
     mut target: StyleValues,

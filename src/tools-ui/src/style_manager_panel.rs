@@ -209,6 +209,10 @@ pub struct StyleEditorState {
     pub copy_of: Option<Vec<u8>>,
     pub original: Option<StyleValues>,
     pub draft: StyleValues,
+    /// The `style_field` bits that differ between the edited styles.
+    pub opened_mixed: u32,
+    /// Those of `opened_mixed` that nobody has changed yet.
+    pub mixed: u32,
     pub name_focused: bool,
     pub font_filter: String,
     pub available_fonts: Vec<String>,
@@ -684,6 +688,14 @@ impl StyleManagerView {
         &self.store_selected
     }
 
+    pub(crate) fn set_selected_rows(&mut self, store: bool, rows: Vec<usize>) {
+        if store {
+            self.store_selected = rows;
+        } else {
+            self.doc_selected = rows;
+        }
+    }
+
     pub fn editor(&self) -> &StyleEditorState {
         &self.editor
     }
@@ -755,6 +767,18 @@ impl StyleManagerView {
         row: usize,
         cx: &mut Context<Self>,
     ) -> Option<StyleValues> {
+        let style = self.open_edit(in_store, row, cx)?;
+        self.set_selected_rows(in_store, vec![row]);
+        self.set_selected_rows(!in_store, Vec::new());
+        Some(style)
+    }
+
+    pub(crate) fn open_edit(
+        &mut self,
+        in_store: bool,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<StyleValues> {
         let style = if in_store {
             self.catalogs.styles().get(row)?.clone()
         } else {
@@ -768,15 +792,10 @@ impl StyleManagerView {
         self.editor.row = Some(row);
         self.editor.original = Some(style.clone());
         self.editor.draft = style.clone();
+        self.editor.opened_mixed = 0;
+        self.editor.mixed = 0;
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
-        self.doc_selected.clear();
-        self.store_selected.clear();
-        if in_store {
-            self.store_selected.push(row);
-        } else {
-            self.doc_selected.push(row);
-        }
         self.visible = true;
         cx.notify();
         Some(style)
@@ -799,6 +818,8 @@ impl StyleManagerView {
         self.editor.copy_of = None;
         self.editor.original = None;
         self.editor.draft = style.clone();
+        self.editor.opened_mixed = 0;
+        self.editor.mixed = 0;
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
         cx.notify();
@@ -844,6 +865,8 @@ impl StyleManagerView {
         self.editor.active = false;
         self.editor.row = None;
         self.editor.original = None;
+        self.editor.opened_mixed = 0;
+        self.editor.mixed = 0;
         self.editor.name_focused = false;
         self.editor.colour_popover.opened = false;
         cx.notify();
@@ -925,11 +948,9 @@ impl StyleManagerView {
             .as_ref()
             .map(|o| o.name.clone())
             .unwrap_or_default();
-        let fields = self
-            .editor
-            .original
-            .as_ref()
-            .map_or(u32::MAX, |orig| compare_styles(orig, &values));
+        let fields = self.editor.original.as_ref().map_or(u32::MAX, |orig| {
+            compare_styles(orig, &values) | self.editor.opened_mixed & !self.editor.mixed
+        });
         let edit = StyleEdit {
             row: self.editor.row,
             style: values.clone(),
@@ -1002,7 +1023,6 @@ impl StyleManagerView {
         self.editor.row = Some(row);
         self.editor.original = Some(values.clone());
         self.editor.draft = values;
-        self.doc_selected = vec![row];
         cx.notify();
         Ok(row)
     }

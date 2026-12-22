@@ -17,6 +17,7 @@ mod shift_parts;
 pub mod shift_times_panel;
 mod shift_times_state;
 mod style_catalogues;
+mod style_choice;
 mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;

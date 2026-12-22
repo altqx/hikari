@@ -120,16 +120,25 @@ impl StyleManagerView {
             .collect();
         if !self.editor().active || self.editor().in_store {
             self.set_doc_selected(still_chosen, cx);
-        } else if result.used.is_empty() {
-            self.set_doc_selected(Vec::new(), cx);
-            self.end_edit(cx);
         } else {
-            let row = still_chosen.first().copied().unwrap_or(0);
-            self.choose(false, row, window, cx);
+            let wanted = if still_chosen.is_empty() {
+                vec![0]
+            } else {
+                still_chosen
+            };
+            self.set_doc_selected(Vec::new(), cx);
+            let rows = self.shown_of(false, &wanted, cx);
+            self.choose_rows(false, rows, window, cx);
         }
     }
 
-    pub(crate) fn move_selected(&mut self, store: bool, to: StyleMove, cx: &mut Context<Self>) {
+    pub(crate) fn move_selected(
+        &mut self,
+        store: bool,
+        to: StyleMove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut rows = self.selected_rows(store).to_vec();
         if rows.is_empty() {
             return;
@@ -147,11 +156,11 @@ impl StyleManagerView {
             })
         };
         if let Some(rows) = moved {
-            self.follow_rows(store, rows, cx);
+            self.follow_rows(store, rows, window, cx);
         }
     }
 
-    fn sort_by_name(&mut self, store: bool, cx: &mut Context<Self>) {
+    pub fn sort_by_name(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
         let order = if store {
             self.change_catalogue(|styles| sort_styles(styles, Some(&by_name)))
         } else {
@@ -168,7 +177,7 @@ impl StyleManagerView {
             let rows = (0..order.len())
                 .filter(|&row| chosen.contains(&order[row]))
                 .collect();
-            self.follow_rows(store, rows, cx);
+            self.follow_rows(store, rows, window, cx);
         }
     }
 
@@ -210,9 +219,9 @@ impl StyleManagerView {
                 let action = command.strip_prefix(prefix).unwrap_or(command).to_owned();
                 view.update(cx, |this, cx| {
                     match action.as_str() {
-                        MOVE_TO_TOP => this.move_selected(store, StyleMove::ToStart, cx),
-                        MOVE_TO_BOTTOM => this.move_selected(store, StyleMove::ToEnd, cx),
-                        SORT_BY_NAME => this.sort_by_name(store, cx),
+                        MOVE_TO_TOP => this.move_selected(store, StyleMove::ToStart, window, cx),
+                        MOVE_TO_BOTTOM => this.move_selected(store, StyleMove::ToEnd, window, cx),
+                        SORT_BY_NAME => this.sort_by_name(store, window, cx),
                         CLEAN => this.clean_file_styles(window, cx),
                         _ => return false,
                     }
