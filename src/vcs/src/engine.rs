@@ -621,13 +621,18 @@ impl GitEngine {
     }
 
     /// Creates a commit (or amends HEAD when `amend == true`) and returns the new commit OID.
+    ///
+    /// An empty `message` keeps the last commit's when it amends, and Git's own during a merge.
     pub fn commit(&self, repo: &Path, message: &str, amend: bool) -> Result<String, VcsFailure> {
         let mut args = svec(&["commit", "-q"]);
         if amend {
             args.push("--amend".to_owned());
         }
-        args.push("-F".to_owned());
-        args.push("-".to_owned());
+        args.extend(if message.trim().is_empty() {
+            svec(&["--no-edit"])
+        } else {
+            svec(&["-F", "-"])
+        });
         let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
         self.check_write(&out, repo)?;
         let rev = self.run_untrusted(
@@ -677,6 +682,36 @@ impl GitEngine {
     pub fn switch_branch(&self, repo: &Path, name: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         self.write(repo, &svec(&["switch", "-q", name]))
+    }
+
+    /// Switches to `target`: a remote branch gets a local one that follows it, unless one with its
+    /// name exists, and a tag is checked out without a branch.
+    pub fn switch_to(&self, repo: &Path, target: RefName<'_>) -> Result<(), VcsFailure> {
+        let (short, full) = target.short_and_full();
+        validate_ref_syntax(short)?;
+        match target {
+            RefName::Branch(name) => self.switch_branch(repo, name),
+            RefName::Tag(_) => self.write(repo, &svec(&["switch", "-q", "--detach", &full])),
+            RefName::RemoteBranch(_) => {
+                let remotes = self.remotes(repo)?;
+                let name = remotes
+                    .iter()
+                    .filter_map(|remote| short.strip_prefix(&*remote.name)?.strip_prefix('/'))
+                    .min_by_key(|name| name.len())
+                    .unwrap_or(short);
+                if self.has_branch(repo, name)? {
+                    return self.switch_branch(repo, name);
+                }
+                self.write(repo, &svec(&["switch", "-q", "--track", "-c", name, &full]))
+            }
+        }
+    }
+
+    fn has_branch(&self, repo: &Path, name: &str) -> Result<bool, VcsFailure> {
+        let full = format!("refs/heads/{name}");
+        let args = svec(&["show-ref", "--verify", "--quiet", &full]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        Ok(out.started && out.exit_code == 0)
     }
 
     /// Deletes a local branch.
@@ -775,6 +810,12 @@ impl GitEngine {
             .zip(kinds)
             .find(|(path, _)| repo.join(&*String::from_utf8_lossy(path)).exists())
             .map(|(_, kind)| kind))
+    }
+
+    /// Commits the resolved step of an open rebase and goes on with the next ones.
+    pub fn continue_rebase(&self, repo: &Path) -> Result<(), VcsFailure> {
+        let args = svec(&["rebase", "--continue"]);
+        self.write_that_merges(repo, &args, TimeLimit::Write)
     }
 
     /// Ends the open merge or rebase and restores the files from before it.

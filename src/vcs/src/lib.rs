@@ -16,6 +16,7 @@ pub mod porcelain;
 pub mod progress;
 pub mod runner;
 pub mod session;
+pub mod side_bar;
 pub mod snapshot;
 pub mod types;
 pub mod watch;
@@ -55,6 +56,10 @@ pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use session::{JobId, RepoEvent, RepoSession};
+pub use side_bar::{
+    ChangeGroups, ChangedFile, CommitAction, CommitBlocked, CommitButton, FileChange, SideBar,
+    SideBarNotice,
+};
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,

@@ -5,7 +5,6 @@ use std::thread;
 use crate::drivers::{DriverSetupStatus, check_driver_setup};
 use crate::engine::{GitEngine, check_output, list_refs_args, split_lines, svec};
 use crate::error::VcsFailure;
-use crate::guards::IndexLock;
 use crate::types::{RemoteInfo, RepoOperation, RepoStatus, StashEntry, VcsRef};
 
 const LONGEST_HEAD_NAME_FILE: u64 = 4096;
@@ -53,7 +52,6 @@ pub struct RepoSnapshot {
     pub stashes: Vec<StashEntry>,
     pub remotes: Vec<RemoteInfo>,
     pub operation: Option<OpenOperation>,
-    pub leftover_lock: Option<IndexLock>,
     pub drivers: DriverSetupStatus,
 }
 
@@ -67,7 +65,6 @@ impl GitEngine {
             let tags = scope.spawn(|| self.other_refs(repo, "refs/tags"));
             let stashes = scope.spawn(|| self.stashes(repo));
             let remotes = scope.spawn(|| self.remotes(repo));
-            let leftover_lock = scope.spawn(|| self.leftover_index_lock(repo));
             let drivers = scope.spawn(|| check_driver_setup(self, repo));
             let kind = self.open_operation(repo);
 
@@ -94,7 +91,6 @@ impl GitEngine {
                 stashes: joined(stashes)?,
                 remotes: joined(remotes)?,
                 operation,
-                leftover_lock: joined(leftover_lock)?,
                 drivers: joined(drivers)?,
             })
         })

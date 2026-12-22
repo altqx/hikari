@@ -65,7 +65,6 @@ fn a_snapshot_shows_branches_stashes_and_an_open_merge_even_when_untrusted() {
             branch: Some("signs".to_owned()),
         })
     );
-    assert_eq!(seen.leftover_lock, None);
 }
 
 #[test]
@@ -93,4 +92,62 @@ fn a_branch_is_never_mistaken_for_the_tag_with_its_name() {
         .merge(&repo.root, RefName::Branch("v1"))
         .unwrap();
     assert!(repo.root.join("ep02.ass").exists());
+}
+
+#[test]
+fn switching_to_a_remote_branch_follows_it_and_keeps_a_local_one_with_its_name() {
+    let origin = Repo::new();
+    origin.write("ep01.ass", "base");
+    origin.commit(&["ep01.ass"]);
+    origin
+        .engine
+        .create_branch(&origin.root, "signs/ep01", None)
+        .unwrap();
+
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    git.add_remote(root, "origin", &origin.root.to_string_lossy())
+        .unwrap();
+    git.fetch(root, Some("origin")).unwrap();
+    let signs = RefName::RemoteBranch("origin/signs/ep01");
+    git.switch_to(root, signs).unwrap();
+    let status = git.status(root).unwrap().branch;
+    assert_eq!(status.head.as_deref(), Some("signs/ep01"));
+    assert_eq!(status.upstream.as_deref(), Some("origin/signs/ep01"));
+
+    repo.write("ep02.ass", "mine");
+    repo.commit(&["ep02.ass"]);
+    git.switch_to(root, RefName::RemoteBranch("origin/main"))
+        .unwrap();
+    git.switch_to(root, signs).unwrap();
+    assert!(root.join("ep02.ass").exists());
+}
+
+#[test]
+fn a_rebase_that_stops_goes_on_once_its_conflicts_are_resolved() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("ep01.ass", "base");
+    repo.commit(&["ep01.ass"]);
+    git.create_branch(root, "signs", None).unwrap();
+    repo.write("ep01.ass", "ours");
+    repo.commit(&["ep01.ass"]);
+    git.switch_branch(root, "signs").unwrap();
+    repo.write("ep01.ass", "theirs");
+    git.stage_files(root, &["ep01.ass"]).unwrap();
+    git.commit(root, "Signs of episode 1", false).unwrap();
+    let main = std::process::Command::new("git")
+        .args(["rebase", "main"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(!main.status.success());
+
+    repo.write("ep01.ass", "both");
+    git.stage_files(root, &["ep01.ass"]).unwrap();
+    git.continue_rebase(root).unwrap();
+    assert_eq!(git.open_operation(root).unwrap(), None);
+    git.commit(root, "", true).unwrap();
+    let last = &git.log(root, None, 1).unwrap()[0];
+    assert_eq!(last.summary, "Signs of episode 1");
 }
