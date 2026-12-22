@@ -1,7 +1,8 @@
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    AnyElement, App, BorrowAppContext as _, Context, IntoElement, ParentElement as _, Styled as _,
+    Window, div, px,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::CommandRegistry;
