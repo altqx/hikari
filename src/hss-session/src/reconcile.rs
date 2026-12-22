@@ -1,7 +1,10 @@
 use crate::binding::UnsupportedEdit;
-use crate::project::{projected_line, shown_style_name};
-use hikari_hss::{BlockMeta, HssBlock, HssId, LineBlock, StyleBlock, format_hss_time};
-use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineVisibility};
+use crate::project::{LineData, projected_line, shown_style_name};
+use hikari_hss::{
+    AssBlock, AssExtraDataEntry, BlockMeta, HssBlock, HssDocument, HssId, LineBlock, StyleBlock,
+    format_hss_time,
+};
+use hikari_subtitle::{DocumentTime, Extradata, GroupMarker, Line, LineVisibility};
 use std::collections::{HashMap, HashSet};
 
 const TM_ORDER_KEY: &[u8] = b"_hikari_tm_order";
@@ -34,7 +37,20 @@ fn same_beyond_times(a: &Line, b: &Line) -> bool {
         && a.effect == b.effect
         && a.text == b.text
         && a.translation == b.translation
-        && a.extra == b.extra
+        && same_extradata(&a.extra, &b.extra)
+}
+
+/// Extradata has no order of its own.
+fn same_extradata(a: &[Extradata], b: &[Extradata]) -> bool {
+    let sorted = |entries: &[Extradata]| {
+        let mut out: Vec<(Vec<u8>, Vec<u8>)> = entries
+            .iter()
+            .map(|entry| (entry.key.clone(), entry.value.clone()))
+            .collect();
+        out.sort();
+        out
+    };
+    a == b || (a.len() == b.len() && sorted(a) == sorted(b))
 }
 
 pub(crate) fn text(bytes: &[u8]) -> String {
@@ -45,30 +61,85 @@ fn optional_text(bytes: &[u8]) -> Option<String> {
     (!bytes.is_empty()).then(|| text(bytes))
 }
 
+#[derive(Default)]
 struct LineExtras {
     run_order: Option<String>,
     plane: Option<String>,
+    data: Vec<Extradata>,
 }
 
-fn line_extras(line: &Line, problems: &mut Vec<UnsupportedEdit>) -> LineExtras {
-    let mut extras = LineExtras {
-        run_order: None,
-        plane: None,
-    };
+fn line_extras(line: &Line) -> LineExtras {
+    let mut extras = LineExtras::default();
     for entry in &line.extra {
-        if entry.key == TM_ORDER_KEY {
-            let value = entry.value.strip_prefix(b"1;").unwrap_or(&entry.value);
-            extras.run_order = Some(text(value));
-        } else if entry.key == PLANE_KEY {
-            extras.plane = Some(text(&entry.value));
-        } else {
-            problems.push(UnsupportedEdit::UnknownExtradata {
-                line: line.id,
-                key: entry.key.clone(),
-            });
+        let value = std::str::from_utf8(&entry.value).ok();
+        match (entry.key.as_slice(), value) {
+            (TM_ORDER_KEY, Some(value))
+                if value.starts_with("1;") && extras.run_order.is_none() =>
+            {
+                extras.run_order = Some(value["1;".len()..].to_owned());
+            }
+            (PLANE_KEY, Some(value)) if extras.plane.is_none() => {
+                extras.plane = Some(value.to_owned());
+            }
+            _ => extras.data.push(entry.clone()),
         }
     }
     extras
+}
+
+/// Writes `data` into the `[ass]` block, leaving the entries that didn't change as they were written.
+pub(crate) fn reconcile_data(hss: &mut HssDocument, before: &LineData, data: LineData) {
+    if *before == data {
+        return;
+    }
+    let mut changed: Vec<(HssId, Vec<Extradata>)> = data
+        .into_iter()
+        .filter(|(id, wanted)| before.get(id).map_or(&[][..], Vec::as_slice) != wanted)
+        .collect();
+    let order: HashMap<&HssId, usize> = hss
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, block)| block.id().map(|id| (id, i)))
+        .collect();
+    changed.sort_by_key(|(id, _)| order.get(id).copied());
+
+    let at = hss
+        .blocks
+        .iter()
+        .position(|b| matches!(b, HssBlock::Ass(_)))
+        .unwrap_or(hss.blocks.len());
+    if at == hss.blocks.len() {
+        hss.blocks.push(HssBlock::Ass(AssBlock::default()));
+    }
+    let HssBlock::Ass(ass) = &mut hss.blocks[at] else {
+        return;
+    };
+    ass.meta.edited = true;
+    for (id, mut wanted) in changed {
+        ass.data.retain(|entry| {
+            if entry.line_id != id {
+                return true;
+            }
+            let Some(held) = entry.decode() else {
+                return true;
+            };
+            let found = wanted.iter().position(|w| *w == held);
+            found.map(|i| wanted.remove(i)).is_some()
+        });
+        let end = ass
+            .data
+            .iter()
+            .rposition(|entry| entry.line_id == id)
+            .map_or(ass.data.len(), |i| i + 1);
+        let added = wanted
+            .iter()
+            .map(|entry| AssExtraDataEntry::encode(id.clone(), entry));
+        ass.data.splice(end..end, added);
+    }
+    if ass.info.is_empty() && ass.data.is_empty() && ass.sections.is_empty() {
+        hss.blocks.remove(at);
+    }
 }
 
 fn check_groups(line: &Line, problems: &mut Vec<UnsupportedEdit>) {
@@ -105,9 +176,10 @@ pub(crate) fn apply_line(
     block: &mut LineBlock,
     line: &Line,
     styles: &StyleNames,
+    data: &mut LineData,
     problems: &mut Vec<UnsupportedEdit>,
 ) {
-    let shown = projected_line(block);
+    let shown = projected_line(block, data);
     check_groups(line, problems);
     if line.text != shown.text {
         block.text = text(&line.text);
@@ -125,10 +197,11 @@ pub(crate) fn apply_line(
     if line.translation != shown.translation {
         block.source = optional_text(&line.translation);
     }
-    if line.extra != shown.extra {
-        let extras = line_extras(line, problems);
+    if !same_extradata(&line.extra, &shown.extra) {
+        let extras = line_extras(line);
         block.run_order = extras.run_order;
         block.plane = extras.plane;
+        data.insert(block.id.clone(), extras.data);
     }
     block.comment = line.comment;
     block.layer = line.layer.value;
@@ -146,6 +219,7 @@ pub(crate) fn new_line_block(
     id: HssId,
     line: &Line,
     styles: &StyleNames,
+    data: &mut LineData,
     problems: &mut Vec<UnsupportedEdit>,
 ) -> LineBlock {
     let mut block = LineBlock {
@@ -177,7 +251,7 @@ pub(crate) fn new_line_block(
         text: String::new(),
         meta: BlockMeta::edited_default(),
     };
-    apply_line(&mut block, line, styles, problems);
+    apply_line(&mut block, line, styles, data, problems);
     block
 }
 

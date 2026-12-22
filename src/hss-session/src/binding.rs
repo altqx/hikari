@@ -2,12 +2,12 @@ use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, lost_info, reconcile_info};
 use crate::media::{LocalPath, Media, unheld_sections};
 use crate::project::{
-    IncludedContent, Origin, Projection, effective_styles, info_pairs, karaoke_lines, project,
-    projected_line, style_records,
+    IncludedContent, Origin, Projection, effective_styles, info_pairs, karaoke_lines, line_data,
+    project, projected_line, style_records,
 };
 use crate::reconcile::{
     Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
-    same_line, text, unused_id,
+    reconcile_data, same_line, text, unused_id,
 };
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
@@ -42,7 +42,6 @@ pub enum UnsupportedEdit {
     LockedLineEdited { line: LineId, lock: LockReason },
     LockedLineRemoved { line: LineId, lock: LockReason },
     GroupMarkers { line: LineId },
-    UnknownExtradata { line: LineId, key: Vec<u8> },
     IncludedLinesMoved,
     IncludedStyleRemoved { name: String },
     LineNotKept { line: LineId },
@@ -338,6 +337,8 @@ impl HssBinding {
             }),
         ));
         let mut moved_lines = HashMap::new();
+        let data_before = line_data(&self.hss);
+        let mut data = data_before.clone();
 
         for line in document.lines() {
             let line: &Line = line;
@@ -345,12 +346,12 @@ impl HssBinding {
                 Some(Origin::Own(id)) => {
                     let Some(&at) = index.get(id) else { continue };
                     if let HssBlock::Line(block) = &mut hss.blocks[at] {
-                        let shown = projected_line(block);
+                        let shown = projected_line(block, &data);
                         if !same_line(&shown, line) {
                             if shown.style != line.style {
                                 moved_lines.insert(text(&line.style), text(&shown.style));
                             }
-                            apply_line(block, line, &names, &mut problems);
+                            apply_line(block, line, &names, &mut data, &mut problems);
                         }
                     }
                     order.push(Slot::Existing(at));
@@ -378,6 +379,7 @@ impl HssBinding {
                         id.clone(),
                         line,
                         &names,
+                        &mut data,
                         &mut problems,
                     ))));
                     origins.insert(line.id, Origin::Own(id));
@@ -409,6 +411,12 @@ impl HssBinding {
             &moved_lines,
             &mut problems,
         );
+        for (line, origin) in &self.origins {
+            if matches!(origin, Origin::Own(_)) && !origins.contains_key(line) {
+                data.insert(origin.id().clone(), Vec::new());
+            }
+        }
+        reconcile_data(&mut hss, &data_before, data);
         let info = document_info(document);
         if info != self.baseline_info {
             reconcile_info(&mut hss, &info);

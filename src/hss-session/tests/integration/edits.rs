@@ -45,6 +45,8 @@ comment
 
 [ass]
 info: TLMode: Yes
+data: p7d4n2ce _tool e1#3Astrip
+data: x2b6t7mq _odd zraw
 ";
 
 const OP: &str = "HikariSub Source 1
@@ -110,7 +112,11 @@ fn shown(doc: &SubtitleDocument) -> Shown {
                 text(&l.actor),
                 text(&l.text),
                 text(&l.translation),
-                l.extra.clone(),
+                {
+                    let mut extra = l.extra.clone();
+                    extra.sort_by(|a, b| (&a.key, &a.value).cmp(&(&b.key, &b.value)));
+                    extra
+                },
             )
         })
         .collect();
@@ -151,7 +157,7 @@ fn change(doc: &mut SubtitleDocument, binding: &HssBinding, id: &str, edit: impl
 
 type Edit = fn(&mut SubtitleDocument, &HssBinding);
 
-const KEPT: [(&str, Edit); 14] = [
+const KEPT: [(&str, Edit); 15] = [
     ("nothing", |_, _| {}),
     ("text, without the edited flag", |d, b| {
         change(d, b, "k3m5x2qa", |l| l.text = b"Where to?".to_vec());
@@ -175,6 +181,27 @@ const KEPT: [(&str, Edit); 14] = [
                 key: b"_aegi_perspective_ambient_plane".to_vec(),
                 value: b"1;2;3;4".to_vec(),
             }];
+        });
+    }),
+    ("extradata of tools", |d, b| {
+        let entry = |key: &[u8], value: &[u8]| Extradata {
+            key: key.to_vec(),
+            value: value.to_vec(),
+        };
+        change(d, b, "p7d4n2ce", |l| {
+            l.extra.clear();
+            l.extra
+                .push(entry(b"_aegi_perspective_ambient_plane", b"1;2"));
+        });
+        change(d, b, "k3m5x2qa", |l| {
+            l.extra = vec![
+                entry(b"_tool", b"a,b|c:d #1\n "),
+                entry(b"_tool", b"second"),
+                entry(b"a key", b""),
+                entry(b"_bytes", b"\xff\x00 \xfe"),
+                entry(b"_hikari_tm_order", b"2;later"),
+                entry(b"_hikari_tm_order", b"1;abc;2,1"),
+            ];
         });
     }),
     ("insert, move, delete", |d, b| {
@@ -345,6 +372,8 @@ fn an_edit_keeps_what_the_document_cant_show() {
             _ => None,
         })
         .unwrap();
+    let written = String::from_utf8_lossy(&save.bytes);
+    assert!(written.contains("\ndata: p7d4n2ce _tool e1#3Astrip\ndata: x2b6t7mq _odd zraw\n"));
     assert_eq!(style.srv3.as_deref(), Some("glow - #FFE45C - -"));
     assert_eq!(style.direction, TextDirection::Rtl);
     assert_eq!(style.meta.x_items.len(), 1);

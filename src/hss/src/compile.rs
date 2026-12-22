@@ -950,9 +950,11 @@ fn build_ass_line(
 
     let mut extradata: Vec<Extradata> = ass_data
         .iter()
-        .map(|entry| Extradata {
-            key: entry.key.as_bytes().to_vec(),
-            value: entry.encoded_value.as_bytes().to_vec(),
+        .map(|entry| {
+            entry.decode().unwrap_or_else(|| Extradata {
+                key: entry.key.as_bytes().to_vec(),
+                value: entry.encoded_value.as_bytes().to_vec(),
+            })
         })
         .collect();
     if let Some(order) = &line.run_order {
