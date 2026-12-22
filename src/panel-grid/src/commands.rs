@@ -6,7 +6,7 @@ use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere,
     JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
-    TextMeasurePort, convert_folds_to_groups, copy_rows, copy_rows_extradata,
+    TextMeasurePort, can_move_lines, convert_folds_to_groups, copy_rows, copy_rows_extradata,
     default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
     filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
     make_continuous, make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines,
@@ -457,6 +457,20 @@ fn edit(
     Ok(json!({ "applied": result.is_ok() }))
 }
 
+fn selection_can_move(up: bool, cx: &App) -> bool {
+    let shown = grid_action_lines(cx);
+    let visible = shown
+        .as_ref()
+        .map(|set| move |id: LineId| set.contains(&id));
+    active_session(cx).is_some_and(|session| {
+        can_move_lines(
+            session.read(cx).session(),
+            up,
+            visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool),
+        )
+    })
+}
+
 fn available(need: Need, cx: &App) -> CommandAvailability {
     let ok = active_session(cx).is_some_and(|s| match need {
         Need::Session => true,
@@ -654,12 +668,12 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         register(reg, "GRID_SWAP_LINES", Selection, |cx| {
             edit(cx, |s, _| swap_lines(s))
         });
-        register(reg, "GRID_MOVE_UP", Selection, |cx| {
-            edit(cx, |s, visible| move_lines(s, true, visible))
-        });
-        register(reg, "GRID_MOVE_DOWN", Selection, |cx| {
-            edit(cx, |s, visible| move_lines(s, false, visible))
-        });
+        for (id, up) in [("GRID_MOVE_UP", true), ("GRID_MOVE_DOWN", false)] {
+            register(reg, id, Selection, move |cx| {
+                edit(cx, |s, visible| move_lines(s, up, visible))
+            });
+            reg.set_availability(id, move |cx| enabled_if(selection_can_move(up, cx)));
+        }
         register(reg, "GRID_MAKE_CONTINOUS_PREVIOUS_LINE", Selection, |cx| {
             edit(cx, |s, _| make_continuous(s, true, None))
         });
