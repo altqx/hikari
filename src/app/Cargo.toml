@@ -29,7 +29,6 @@ vcpkg = [
 [dependencies]
 futures.workspace = true
 gpui.workspace = true
-gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
@@ -43,6 +42,7 @@ hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
+gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
@@ -64,6 +64,7 @@ hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
 hikari-onboarding = { path = "../onboarding" }
 hikari-panel-home = { path = "../panel-home" }
+hikari-panel-reference.workspace = true
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-panel-video.workspace = true
 hikari-panel-workspace.workspace = true
@@ -94,7 +95,6 @@ hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
 hikari-workspace = { path = "../workspace" }
 hikari-settings-import = { path = "../settings-import" }
-raw-window-handle.workspace = true
 rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
