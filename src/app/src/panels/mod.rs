@@ -772,7 +772,7 @@ pub(crate) fn show_panel(
         || dock.read(cx).floating_host().read(cx).is_floating(name);
     if !in_side_bar && !placed {
         if DockWorkspace::reopen_floating(dock, name, window, cx) {
-            schedule_save(cx);
+            schedule_save_of(window, cx);
             return;
         }
         DockWorkspace::dock_in_place(dock, &entry, window, cx);
