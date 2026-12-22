@@ -3579,14 +3579,17 @@ impl GridPanelView {
                         ext.problems.insert(id, level);
                     }
                 }
-                if let Some(first) = p.marks_for_line(id).first() {
-                    let sc = match &first.kind {
+                let source_control = p.marks_for_line(id).iter().find_map(|mark| {
+                    Some(match &mark.kind {
                         RowMarkKind::Added => SourceControlMark::Added,
                         RowMarkKind::Changed => SourceControlMark::Changed,
                         RowMarkKind::Removed => SourceControlMark::Removed,
                         RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
-                    };
-                    ext.source_control.insert(id, sc);
+                        RowMarkKind::Noted { .. } => return None,
+                    })
+                });
+                if let Some(mark) = source_control {
+                    ext.source_control.insert(id, mark);
                 }
             }
             (marks, ext)

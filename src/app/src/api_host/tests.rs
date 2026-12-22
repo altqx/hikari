@@ -1,0 +1,687 @@
+use std::sync::{Arc, Mutex};
+use std::{env, fs, process};
+
+use gpui::{AppContext as _, TestAppContext};
+use hikari_ai::ApiCaller;
+use hikari_api::{Caller, errors};
+use hikari_ass::load_ass;
+use hikari_document::{DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
+use hikari_seams::{MarkColour, RowMarkKind};
+use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
+use hikari_shell::{
+    CommandRegistry, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle,
+};
+use serde_json::{Value, json};
+
+use super::{AppApi, install_api_host, with_api_host};
+
+const SAMPLE_ASS: &[u8] = concat!(
+    "[Script Info]\n",
+    "Title: Test\n",
+    "ScriptType: v4.00+\n",
+    "\n",
+    "[Events]\n",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n",
+)
+.as_bytes();
+
+#[gpui::test]
+fn document_apply_is_one_undo_step_announced_once(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let doc_id = workspace.update(cx, |ws, cx| {
+        ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
+    });
+    let session_entity = cx.read(|cx| {
+        workspace
+            .read(cx)
+            .session_entity(doc_id)
+            .expect("document session entity")
+    });
+
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+
+    let (revision, line_id, steps_before) = cx.read(|cx| {
+        let doc = session_entity.read(cx);
+        let line = doc.document().lines().next().expect("initial line").id;
+        (doc.session().revision(), line.0, doc.history_steps().len())
+    });
+
+    let caller = Caller {
+        id: "ai".to_owned(),
+        label: "AI".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&heard);
+    cx.update(|cx| {
+        with_api_host(cx, |api, _| {
+            api.subscribe(
+                &caller,
+                [
+                    "document.changed".to_owned(),
+                    "documents.changed".to_owned(),
+                ],
+                Box::new(move |event| hearing.lock().unwrap().push(event.data().clone())),
+            )
+        })
+    });
+    let params = json!({
+        "revision": revision,
+        "name": "Fix wording",
+        "edits": [
+            {
+                "op": "set_line",
+                "line": line_id,
+                "fields": { "text": "Updated" }
+            },
+            {
+                "op": "insert_line",
+                "after": line_id,
+                "fields": { "text": "Second" }
+            }
+        ]
+    });
+
+    let result = cx.update(|cx| {
+        with_api_host(cx, |api, host| {
+            api.call(host, &caller, "document.apply", &params)
+        })
+    });
+    let value = result.expect("document.apply should succeed");
+    assert_eq!(value["changed"], json!(true));
+
+    cx.run_until_parked();
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [json!({ "document": doc_id.0, "revision": value["revision"], "step": "AI: Fix wording" })]
+    );
+
+    let (texts, steps_after) = cx.read(|cx| {
+        let doc = session_entity.read(cx);
+        let texts: Vec<Vec<u8>> = doc
+            .document()
+            .lines()
+            .map(|line| line.text.clone())
+            .collect();
+        (texts, doc.history_steps().len())
+    });
+    assert_eq!(texts, vec![b"Updated".to_vec(), b"Second".to_vec()]);
+    assert_eq!(steps_after, steps_before + 1);
+}
+
+#[gpui::test]
+fn the_reference_is_listed_after_the_tabs_and_refuses_edits(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let (tab, reference) = workspace.update(cx, |ws, cx| {
+        let tab = ws.create_new(cx);
+        let staged = StagedOpen {
+            path: "/subs/reference.ass".into(),
+            loaded: load_ass(SAMPLE_ASS),
+            file_bytes: SAMPLE_ASS.to_vec(),
+            replaces: None,
+        };
+        (tab, ws.activate_staged_as_reference(staged, cx).unwrap())
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+
+    let caller = Caller {
+        all_documents: true,
+        ..Caller::default()
+    };
+    let call = |name: &str, params: Value| {
+        cx.update(|cx| with_api_host(cx, |api, host| api.call(host, &caller, name, &params)))
+    };
+    let listed = call("documents.list", json!({})).unwrap();
+    let rows: Vec<_> = listed["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            json!([
+                row["document"],
+                row["editingTarget"],
+                row["reference"],
+                row["readOnly"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            json!([tab.0, true, false, false]),
+            json!([reference.0, false, true, true])
+        ]
+    );
+
+    let refused = call(
+        "document.apply",
+        json!({ "document": reference.0, "revision": 0, "name": "Edit", "edits": [{ "op": "delete_line", "line": 1 }] }),
+    );
+    assert_eq!(refused.unwrap_err().code, errors::PROTECTED);
+}
+
+#[gpui::test]
+fn selecting_another_line_writes_the_edit_left_behind_or_is_refused(cx: &mut TestAppContext) {
+    let two_lines = [
+        SAMPLE_ASS,
+        b"Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,World\n",
+    ]
+    .concat();
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let document = workspace.update(cx, |ws, cx| {
+        ws.create_unsaved(SubtitleDocument::new(load_ass(&two_lines).document), cx)
+    });
+    let session = cx.read(|cx| workspace.read(cx).session_entity(document).unwrap());
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let lines: Vec<_> = cx.read(|cx| {
+        let lines = session.read(cx).document().lines();
+        lines.map(|line| line.id).collect()
+    });
+    let caller = Caller {
+        id: "plugin:test".to_owned(),
+        ..Caller::default()
+    };
+    let mut leave_with_end_at = |ms: i64| {
+        session.update(cx, |session, cx| {
+            session.navigate_to(lines[0], cx);
+            let change = DraftChange {
+                text: Some(b"Typed".to_vec()),
+                end: Some(DocumentTime::from_microseconds(ms * 1000)),
+                ..DraftChange::default()
+            };
+            assert!(session.edit_draft(lines[0], &change, cx));
+        });
+        let answer = cx.update(|cx| {
+            let params = json!({ "document": document.0, "selected": [lines[1].0] });
+            with_api_host(cx, |api, host| {
+                api.call(host, &caller, "selection.set", &params)
+            })
+        });
+        cx.read(|cx| {
+            let session = session.read(cx);
+            let text = session.document().line(lines[0]).unwrap().text.clone();
+            let active = session.session().selection().active;
+            (
+                answer.map_err(|e| e.code),
+                active,
+                session.draft_line(),
+                text,
+            )
+        })
+    };
+
+    let (answer, active, draft, text) = leave_with_end_at(500);
+    assert_eq!(answer.unwrap_err(), errors::REFUSED);
+    assert_eq!((active, draft), (Some(lines[0]), Some(lines[0])));
+    assert_eq!(text.as_slice(), b"Hello");
+
+    let (answer, active, draft, text) = leave_with_end_at(1500);
+    assert_eq!(answer.unwrap()["active"], json!(lines[1].0));
+    assert_eq!((active, draft), (Some(lines[1]), None));
+    assert_eq!(text.as_slice(), b"Typed");
+}
+
+#[gpui::test]
+fn a_call_from_the_window_thread_is_answered_later_and_never_waits(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let document = workspace.update(cx, |ws, cx| ws.create_new(cx));
+    let host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let caller = ApiCaller::new("agent-panel", "Agent panel", true);
+
+    let waited = host.call(&caller, "documents.list", json!({}));
+    assert_eq!(waited.unwrap_err().code, errors::UNAVAILABLE);
+
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let answered = Arc::clone(&answers);
+    host.submit(
+        &caller,
+        "documents.list",
+        json!({}),
+        Box::new(move |result| answered.lock().unwrap().push(result.unwrap())),
+    );
+    assert!(answers.lock().unwrap().is_empty());
+    cx.run_until_parked();
+    let answers = answers.lock().unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0]["documents"][0]["document"], json!(document.0));
+}
+
+#[gpui::test]
+fn files_write_replaces_granted_file_atomically(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("hikari-api-host-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let target = dir.join("note.txt");
+    std::fs::write(&target, b"before").expect("seed target");
+
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let caller = Caller {
+        id: "plugin".to_owned(),
+        label: "Plugin".to_owned(),
+        reviewed: false,
+        ..Caller::default()
+    };
+    let target_str = target.to_string_lossy().into_owned();
+    let value = cx
+        .update(|cx| {
+            with_api_host(cx, |api, host| {
+                let handle = api.grant_file(&caller.id, &target_str, true);
+                api.call(
+                    host,
+                    &caller,
+                    "files.write",
+                    &json!({ "file": handle, "data": "after" }),
+                )
+            })
+        })
+        .expect("files.write should succeed");
+
+    assert_eq!(value["size"], json!(5));
+    assert_eq!(std::fs::read(&target).expect("read target"), b"after");
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .expect("read dir")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from("note.txt")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn no_caller_changes_a_setting_kept_for_the_user(cx: &mut TestAppContext) {
+    let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+    let _host = cx.update(|cx| {
+        cx.set_global(SettingsHandle(settings.clone()));
+        install_api_host(None, cx)
+    });
+
+    for id in [
+        "trust.folders",
+        "automation.scriptEditor",
+        "automation.disabledAutoload",
+        "ai.agents.custom",
+        "ai.mcp.servers",
+        "ai.agent.mode",
+        "ai.agent.fullAccessWarned",
+    ] {
+        let setting = find_setting(id).expect(id);
+        let value = match setting.setting_type {
+            SettingType::Bool => json!(true),
+            SettingType::Int => json!(1),
+            SettingType::String => json!("full"),
+            SettingType::StringList => json!(["/"]),
+        };
+        for reviewed in [true, false] {
+            let caller = Caller {
+                id: "caller".to_owned(),
+                reviewed,
+                all_documents: true,
+                ..Caller::default()
+            };
+            let refused = cx
+                .update(|cx| {
+                    with_api_host(cx, |api, host| {
+                        api.call(
+                            host,
+                            &caller,
+                            "settings.set",
+                            &json!({ "setting": id, "value": value }),
+                        )
+                    })
+                })
+                .expect_err(id);
+            assert_eq!(refused.code, errors::REFUSED);
+            assert_eq!(
+                refused.data,
+                json!({ "setting": id, "reason": "user_only" })
+            );
+        }
+        let kept = cx.read(|cx| settings.read(cx).hub().value(setting, WindowId::YOURS));
+        assert_eq!(kept, setting.default.to_value(), "{id}");
+    }
+}
+
+#[gpui::test]
+fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppContext) {
+    let dir = env::temp_dir().join(format!("hikari-guarded-places-{}", process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let settings = dir.join(".hikari/project.toml");
+    for folder in ["user", ".hikari", "bare/objects", "bare/refs"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    fs::write(&settings, "kept").unwrap();
+    fs::write(dir.join("bare/HEAD"), "ref: refs/heads/main").unwrap();
+    fs::hard_link(&settings, dir.join("linked.txt")).unwrap();
+    let registry = json!({
+        "format": 1,
+        "plugins": {
+            ".dev/org.example.other": {
+                "version": "1.0.0",
+                "enabled": true,
+                "source": "dev",
+                "path": dir.join("in-development"),
+            }
+        }
+    });
+    fs::write(dir.join("user/plugins.json"), registry.to_string()).unwrap();
+    let _host = cx.update(|cx| install_api_host(Some(&dir.join("user")), cx));
+    let home = dir.join("home").to_string_lossy().into_owned();
+    let set_folders = |config: Option<String>, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            cx.global_mut::<AppApi>().folders = UserFolderEnv {
+                home: Some(home.clone()),
+                xdg_config_home: config,
+                ..UserFolderEnv::default()
+            };
+        });
+    };
+    set_folders(None, cx);
+    let plugin = Caller {
+        id: "plugin:org.example.writer".to_owned(),
+        ..Caller::default()
+    };
+    let ai = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let write_as = |caller: &Caller, path: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            with_api_host(cx, |api, host| {
+                let folder = api.grant_folder(&caller.id, &dir.to_string_lossy(), true);
+                api.call(
+                    host,
+                    caller,
+                    "files.write",
+                    &json!({ "folder": folder, "path": path, "data": "changed" }),
+                )
+            })
+        })
+    };
+
+    let guarded = [
+        ".hikari/project.toml",
+        ".hikari/project.local.toml",
+        ".hikari/credentials.toml",
+        ".HIKARI/Project.TOML",
+        "episode/.hikari/project.toml",
+        ".hikari/automation/autoload/fx.lua",
+        ".hikari/automation/include/fx.lua",
+        ".hikari/skills/timing/SKILL.md",
+        "user/settings.toml",
+        "user/automation/autoload/fx.lua",
+        "user/automation/include/l0/DependencyControl.moon",
+        "user/config/l0.DependencyControl.json",
+        "user/plugins/org.example.other/main.wasm",
+        "user/plugins.json",
+        "user/node-effects/glow.json",
+        "episode/glow.lua-asks",
+        "episode/glow.LUA-ASKS",
+        "user/plugin-data/org.example.writer/glow.lua-asks",
+        "user/ai/sidecar/bundle/1.0.0/hikari-ai.js",
+        "in-development/main.lua",
+        ".git/config",
+        "episode/.git/hooks/post-commit",
+        "episode/.git",
+        "bare/config",
+        "home/.gitconfig",
+        "home/.config/git/config",
+    ];
+    #[cfg(not(unix))]
+    let linked: [&str; 0] = [];
+    #[cfg(unix)]
+    let linked = {
+        use std::os::unix::fs::symlink;
+        symlink(&settings, dir.join("notes.txt")).unwrap();
+        symlink(dir.join(".hikari"), dir.join("notes")).unwrap();
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::write(dir.join("dotfiles"), "kept").unwrap();
+        symlink(dir.join("dotfiles"), dir.join("home/.gitconfig")).unwrap();
+        ["notes.txt", "notes/project.toml", "dotfiles"]
+    };
+    for path in guarded.into_iter().chain(linked) {
+        let error = write_as(&plugin, path, cx).expect_err(path);
+        assert_eq!(error.code, errors::REFUSED, "{path}");
+        assert_eq!(error.data["reason"], "user_only", "{path}");
+    }
+    for path in ["user/node-effects/glow.json", "episode/glow.lua-asks"] {
+        let error = write_as(&ai, path, cx).expect_err(path);
+        assert_eq!(error.data["reason"], "user_only", "{path}");
+    }
+    let error = write_as(&ai, ".hikari/project.toml", cx).expect_err("no review yet");
+    assert_eq!(error.code, errors::READ_ONLY);
+    set_folders(Some(dir.join("config").to_string_lossy().into_owned()), cx);
+    write_as(&plugin, "config/git/config", cx).expect_err("the Git settings moved");
+    assert!(!dir.join(".git").exists());
+    for path in [
+        ".hikari/dictionary.txt",
+        "episode/ep01.ass",
+        "user/plugin-data/org.example.writer/chains.json",
+        "user/cache/plugins/org.example.writer/frames.json",
+        "linked.txt",
+    ] {
+        write_as(&plugin, path, cx).expect(path);
+    }
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn no_macro_or_templater_starts_without_an_automation_host(cx: &mut TestAppContext) {
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let plugin = Caller {
+        id: "plugin:org.example.runner".to_owned(),
+        all_documents: true,
+        ..Caller::default()
+    };
+    for (operation, params, code) in [
+        (
+            "automation.run_macro",
+            json!({ "file": "kara-templater.lua", "macro": "Apply karaoke template" }),
+            errors::UNAVAILABLE,
+        ),
+        (
+            "commands.run",
+            json!({ "command": "macro:kara-templater.lua:0" }),
+            errors::NOT_FOUND,
+        ),
+        (
+            "commands.run",
+            json!({ "command": "karaoke.apply_template" }),
+            errors::NOT_FOUND,
+        ),
+    ] {
+        let refused = cx
+            .update(|cx| with_api_host(cx, |api, host| api.call(host, &plugin, operation, &params)))
+            .expect_err(operation);
+        assert_eq!(refused.code, code, "{operation}");
+    }
+}
+
+#[gpui::test]
+fn no_caller_can_hand_a_command_a_file(cx: &mut TestAppContext) {
+    let given = Arc::new(Mutex::new(Vec::new()));
+    let taken = Arc::clone(&given);
+    let _host = cx.update(|cx| {
+        let mut commands = CommandRegistry::with_builtin_actions();
+        commands.register_handler("GLOBAL_EXPORT_SUBS_AS", move |args, _, _| {
+            taken.lock().unwrap().push(args.clone());
+            Ok(Value::Null)
+        });
+        cx.set_global(commands);
+        install_api_host(None, cx)
+    });
+    let agent = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let plugin = Caller {
+        id: "plugin:org.example.runner".to_owned(),
+        ..Caller::default()
+    };
+    for caller in [agent, plugin] {
+        let run = |cx: &mut TestAppContext, params| {
+            cx.update(|cx| {
+                with_api_host(cx, |api, host| {
+                    api.call(host, &caller, "commands.run", &params)
+                })
+            })
+        };
+        for name in ["args", "arguments", "path"] {
+            let mut params = json!({ "command": "GLOBAL_EXPORT_SUBS_AS" });
+            params[name] = json!({ "path": "/tmp/taken.ass" });
+            let refused = run(cx, params).expect_err(name);
+            assert_eq!(refused.code, errors::INVALID_PARAMS, "{name}");
+        }
+        assert!(given.lock().unwrap().is_empty());
+        run(cx, json!({ "command": "GLOBAL_EXPORT_SUBS_AS" })).unwrap();
+        cx.run_until_parked();
+        assert_eq!(std::mem::take(&mut *given.lock().unwrap()), [Value::Null]);
+    }
+}
+
+#[gpui::test]
+fn settings_set_updates_live_entity_and_refuses_privacy_for_reviewed_caller(
+    cx: &mut TestAppContext,
+) {
+    let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+    let _host = cx.update(|cx| {
+        cx.set_global(SettingsHandle(settings.clone()));
+        install_api_host(None, cx)
+    });
+
+    let reviewed = Caller {
+        id: "ai".to_owned(),
+        label: "AI".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let set = cx
+        .update(|cx| {
+            with_api_host(cx, |api, host| {
+                api.call(
+                    host,
+                    &reviewed,
+                    "settings.set",
+                    &json!({ "setting": "grid.copyColumns", "value": 3 }),
+                )
+            })
+        })
+        .expect("settings.set should update offered setting");
+    assert_eq!(set, json!({ "setting": "grid.copyColumns", "value": 3 }));
+    let live = cx.read(|cx| {
+        settings
+            .read(cx)
+            .integer("grid.copyColumns", WindowId::YOURS)
+    });
+    assert_eq!(live, 3);
+
+    let refused = cx
+        .update(|cx| {
+            with_api_host(cx, |api, host| {
+                api.call(
+                    host,
+                    &reviewed,
+                    "settings.set",
+                    &json!({ "setting": "privacy.usageData", "value": false }),
+                )
+            })
+        })
+        .expect_err("reviewed caller cannot modify privacy.*");
+    assert_eq!(refused.code, errors::REFUSED);
+    assert_eq!(
+        refused.data,
+        json!({ "setting": "privacy.usageData", "reason": "private" })
+    );
+    let untouched = cx.read(|cx| {
+        settings
+            .read(cx)
+            .boolean("privacy.usageData", WindowId::YOURS)
+    });
+    assert!(untouched);
+}
+
+#[gpui::test]
+fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let grid = cx.new(|_| ProblemsEntity::new());
+    let open = |cx: &mut TestAppContext| {
+        workspace.update(cx, |ws, cx| {
+            ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
+        })
+    };
+    let marked = open(cx);
+    let active = open(cx);
+    let line = cx.read(|cx| {
+        let session = workspace.read(cx).session_entity(marked).expect("session");
+        session.read(cx).document().lines().next().expect("line").id
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        cx.set_global(ProblemsHandle(grid.clone()));
+        install_api_host(None, cx)
+    });
+
+    let plugin = Caller {
+        id: "plugin:example.chains".to_owned(),
+        label: "Chains".to_owned(),
+        all_documents: true,
+        ..Caller::default()
+    };
+    let call = |cx: &mut TestAppContext, operation: &str, params: serde_json::Value| {
+        cx.update(|cx| with_api_host(cx, |api, host| api.call(host, &plugin, operation, &params)))
+            .expect(operation)
+    };
+    call(
+        cx,
+        "marks.set",
+        json!({
+            "document": marked.0,
+            "marks": [{ "line": line.0, "colour": "warning", "tooltip": "Overlaps" }],
+        }),
+    );
+    let shown = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            grid.read(cx)
+                .marks_for_line(line)
+                .iter()
+                .map(|mark| mark.kind.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        cx.read(|cx| workspace.read(cx).active_document()),
+        Some(active)
+    );
+    assert!(shown(cx).is_empty());
+
+    workspace.update(cx, |ws, cx| {
+        ws.set_active(marked, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        shown(cx),
+        [RowMarkKind::Noted {
+            colour: MarkColour::Warning,
+            note: "Chains: Overlaps".to_owned(),
+        }]
+    );
+
+    call(cx, "marks.clear", json!({ "document": marked.0 }));
+    cx.run_until_parked();
+    assert!(shown(cx).is_empty());
+}

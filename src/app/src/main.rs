@@ -9,6 +9,7 @@ mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
+mod api_host;
 mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
@@ -442,7 +443,8 @@ fn install_ai_runtime(
         key_store: Some(key_store),
         ..AiFeaturePorts::default()
     };
-    ai_ports::sidecar_ports(user_folder, &mut ports);
+    let api_host = api_host::install_api_host(user_folder, cx);
+    ai_ports::sidecar_ports(user_folder, Some(Arc::clone(&api_host)), &mut ports);
     let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let turned_on = AiFeatures::settle_off_default(
         &mut settings.lock().unwrap_or_else(|e| e.into_inner()),
@@ -466,7 +468,7 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
-    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new(api_host);
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),

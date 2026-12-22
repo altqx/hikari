@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_api::{
-    Api, ApiHost, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, Caller, DocumentHost,
-    FileHost, MediaHost, OverlayFrame, RenderHost, WorkspaceDocument, errors, validate,
+    Api, ApiHost, ApiResult, AppPlaces, AudioInfo, AudioPeaks, AudioPeaksError, Caller,
+    DocumentHost, FileHost, MediaHost, OverlayFrame, RenderHost, VideoFrameData, WorkspaceDocument,
+    errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_audio_core::{DisplayAudio, audio_peaks};
@@ -182,10 +183,6 @@ impl MediaHost for FakeMedia {
         self.frame_shown
     }
 
-    fn frame_count(&self) -> u64 {
-        100
-    }
-
     fn frame_from_ms(&self, ms: i64) -> Option<u64> {
         self.video_open.then(|| (ms / 40).max(0) as u64)
     }
@@ -198,7 +195,7 @@ impl MediaHost for FakeMedia {
         self.video_open.then(|| vec![0, 10])
     }
 
-    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<Vec<u8>> {
+    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData> {
         self.last_with_subtitles = with_subtitles;
         if !self.video_open || frame > 99 {
             return None;
@@ -214,7 +211,11 @@ impl MediaHost for FakeMedia {
                 out[off + 3] = 255;
             }
         }
-        Some(out)
+        Some(VideoFrameData {
+            width: self.width,
+            height: self.height,
+            bgra: out,
+        })
     }
 
     fn audio_open(&self) -> bool {
@@ -325,6 +326,10 @@ impl FileHost for FakeFiles {
         }
         self.contents.insert(path.to_owned(), bytes.to_vec());
         true
+    }
+
+    fn app_places(&self) -> AppPlaces {
+        AppPlaces::default()
     }
 }
 
