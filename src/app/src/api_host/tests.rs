@@ -412,7 +412,7 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         })
     };
 
-    let mut guarded = vec![
+    let guarded = [
         ".hikari/project.toml",
         ".hikari/project.local.toml",
         ".hikari/credentials.toml",
@@ -440,17 +440,19 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         "home/.gitconfig",
         "home/.config/git/config",
     ];
+    #[cfg(not(unix))]
+    let linked: [&str; 0] = [];
     #[cfg(unix)]
-    {
+    let linked = {
         use std::os::unix::fs::symlink;
         symlink(&settings, dir.join("notes.txt")).unwrap();
         symlink(dir.join(".hikari"), dir.join("notes")).unwrap();
         fs::create_dir_all(dir.join("home")).unwrap();
         fs::write(dir.join("dotfiles"), "kept").unwrap();
         symlink(dir.join("dotfiles"), dir.join("home/.gitconfig")).unwrap();
-        guarded.extend(["notes.txt", "notes/project.toml", "dotfiles"]);
-    }
-    for path in guarded {
+        ["notes.txt", "notes/project.toml", "dotfiles"]
+    };
+    for path in guarded.into_iter().chain(linked) {
         let error = write_as(&plugin, path, cx).expect_err(path);
         assert_eq!(error.code, errors::REFUSED, "{path}");
         assert_eq!(error.data["reason"], "user_only", "{path}");
