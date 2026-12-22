@@ -15,14 +15,20 @@ gpui.workspace = true
 hikari-a11y.workspace = true
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-editor-core = { path = "../editor-core" }
 hikari-i18n.workspace = true
+hikari-motion-data = { path = "../motion-data" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shape.workspace = true
 hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
+hikari-video = { path = "../video" }
 hikari-visual-tools.workspace = true
+hikari-workspace = { path = "../workspace" }
+image.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
