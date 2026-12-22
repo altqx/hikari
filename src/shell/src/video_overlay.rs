@@ -83,9 +83,11 @@ impl VideoFullscreenControl {
     }
 }
 
+pub type VideoToolChromeFn = dyn Fn(WindowId, &mut App) -> VideoToolChrome;
+
 /// Builds a fresh [`VideoToolChrome`] for each Video panel, given the shell window it is in.
 #[derive(Clone)]
-pub struct VideoToolChromeFactory(pub Rc<dyn Fn(WindowId, &mut App) -> VideoToolChrome>);
+pub struct VideoToolChromeFactory(pub Rc<VideoToolChromeFn>);
 
 impl Global for VideoToolChromeFactory {}
 
