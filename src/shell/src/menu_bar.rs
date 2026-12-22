@@ -930,7 +930,12 @@ impl Render for MenuBarHost {
         register_menu_bar(win_id, cx.entity().downgrade(), cx);
         let focus_handle = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         if window.focused(cx).is_none() {
-            window.focus(&focus_handle, cx);
+            let focus = focus_handle.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    window.focus(&focus, cx);
+                }
+            });
         }
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {

@@ -7,7 +7,7 @@ use gpui::{
 };
 use hikari_editor_core::{SAMPLE_GRID_SIZE, TagColour, hsv_to_rgb};
 
-use crate::controls::{ControlColours, focus_ring, rgba, with_tooltip};
+use crate::controls::{ControlColours, focus_outline, rgba, with_tooltip};
 
 pub(crate) const SPECTRUM: f32 = 256.0;
 pub(crate) const HUE_WIDTH: f32 = 20.0;
@@ -316,7 +316,7 @@ impl SwatchGrid {
                             .bg(opaque(colour))
                             .border_1()
                             .border_color(rgba(c.line))
-                            .when(active, |cell| cell.shadow(focus_ring(&c)))
+                            .when(active, |cell| cell.child(focus_outline(2.0, 1.0, &c)))
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             })
