@@ -37,7 +37,6 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
-#[cfg(windows)]
 mod system_appearance;
 mod tab_media;
 mod tab_menu;
@@ -861,8 +860,7 @@ fn install_standard_globals(
     }
     cx.set_global(UiFontResolver(hikari_font_sys::platform_ui_family));
     if !cx.has_global::<SettingsLiveSyncGuard>() {
-        #[cfg(windows)]
-        system_appearance::install(cx);
+        system_appearance::install(settings_folder.is_some(), cx);
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
     }

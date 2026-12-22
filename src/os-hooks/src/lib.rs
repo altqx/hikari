@@ -7,6 +7,8 @@ pub mod freed_memory;
 pub mod hang_watchdog;
 pub mod high_contrast;
 pub mod locale_formats;
+#[cfg(target_os = "linux")]
+pub mod portal_look;
 pub mod private_pipe;
 pub mod protocol_channel;
 pub mod reveal;
