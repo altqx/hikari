@@ -1,21 +1,18 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle,
-    Focusable as _, Global, IntoElement, KeyDownEvent, Render, SharedString, Subscription, Window,
-    anchored, deferred, div, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    Global, IntoElement, KeyDownEvent, Pixels, Render, SharedString, Subscription, Window, canvas,
+    div, prelude::*, px,
 };
-use hikari_editor::{
-    ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
-};
-use hikari_editor_core::TagColour;
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality, SettingsHandle,
-    open_dialog_window,
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, DialogContent, DialogWindowHandle,
+    DialogWindowSpec, I18nHandle, Modality, SettingsHandle, TagColour, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_video::sources::{DummyVideoDecoder, dummy_video_frames, dummy_video_text};
@@ -135,6 +132,7 @@ pub(crate) struct DummyVideoWindow {
     duration: String,
     field: Option<Field>,
     menu: Option<Menu>,
+    swatch: Rc<Cell<Bounds<Pixels>>>,
     picker: Option<Entity<ColourPopover>>,
     _picker_events: Option<Subscription>,
     refused: Option<String>,
@@ -156,6 +154,7 @@ impl DummyVideoWindow {
             duration: "0:25:00.00".to_owned(),
             field: None,
             menu: None,
+            swatch: Rc::default(),
             picker: None,
             _picker_events: None,
             refused: None,
@@ -270,7 +269,7 @@ impl DummyVideoWindow {
         }
     }
 
-    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_picker(&mut self, cx: &mut Context<Self>) {
         let (Some(i18n), Some(settings)) = (
             cx.try_global::<I18nHandle>().map(|h| h.0.clone()),
             cx.try_global::<SettingsHandle>().map(|h| h.0.clone()),
@@ -278,19 +277,12 @@ impl DummyVideoWindow {
             return;
         };
         let picker = match &self.picker {
-            Some(p) => p.clone(),
+            Some(picker) => picker.clone(),
             None => {
-                let backend = cx
-                    .try_global::<ScreenSamplerFactoryGlobal>()
-                    .map(|factory| (factory.0)())
-                    .unwrap_or_else(|| Box::new(FallbackScreenSamplerBackend::from_env()));
-                let picker = cx.new(|cx| {
-                    ColourPopover::new_with_backend(i18n, settings, WindowId(0), backend, cx)
-                });
-                self._picker_events = Some(cx.subscribe_in(
+                let picker = cx.new(|cx| ColourPopover::installed(i18n, settings, WindowId(0), cx));
+                self._picker_events = Some(cx.subscribe(
                     &picker,
-                    window,
-                    |this, _, event: &ColourPopoverEvent, _, cx| {
+                    |this, _, event: &ColourPopoverEvent, cx| {
                         match event {
                             ColourPopoverEvent::Preview(c) | ColourPopoverEvent::Accept(c) => {
                                 this.colour = ass_text(c.r, c.g, c.b);
@@ -298,7 +290,7 @@ impl DummyVideoWindow {
                             ColourPopoverEvent::Cancel => {
                                 this.colour = this.colour_before.clone();
                             }
-                            ColourPopoverEvent::StartScreenSample => {}
+                            ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
                         }
                         cx.notify();
                     },
@@ -307,13 +299,22 @@ impl DummyVideoWindow {
                 picker
             }
         };
+        if let Some(c) = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
+            self.colour = ass_text(c.r, c.g, c.b);
+        }
         self.colour_before = self.colour.clone();
         let (r, g, b) = ass_rgb(&self.colour)
             .or_else(|| ass_rgb(DEFAULT_COLOUR))
             .unwrap_or_default();
-        picker.update(cx, |pop, cx| pop.open_for(1, TagColour::rgb(r, g, b), cx));
-        let focus = picker.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        let options = ColourPickerOptions {
+            title: tr(cx, "video-colour-afb30090"),
+            has_alpha: false,
+            anchor: Some(self.swatch.get()),
+            ..Default::default()
+        };
+        picker.update(cx, |picker, cx| {
+            picker.open_with(TagColour::rgb(r, g, b), options, cx);
+        });
         self.menu = None;
         cx.notify();
     }
@@ -527,13 +528,18 @@ impl Render for DummyVideoWindow {
 
         let swatch_colour = ass_rgb(&self.colour)
             .map(|(r, g, b)| gpui::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)));
-        let picker_open = self
-            .picker
-            .as_ref()
-            .is_some_and(|pop| pop.read(cx).is_open());
+        let swatch_bounds = Rc::clone(&self.swatch);
         let mut swatch = div()
             .id("dummy-colour-swatch")
             .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| swatch_bounds.set(bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .w(px(32.0))
             .h(px(24.0))
             .rounded(px(2.0))
@@ -544,11 +550,11 @@ impl Render for DummyVideoWindow {
                 let tip = tr(cx, "video-choose-the-colour");
                 move |_, cx| cx.new(|_| super::kit::Tip(tip.clone())).into()
             })
-            .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.open_picker(cx)));
         if let Some(c) = swatch_colour {
             swatch = swatch.bg(c);
         }
-        let mut colour_row = div()
+        let colour_row = div()
             .flex()
             .flex_row()
             .items_center()
@@ -564,35 +570,8 @@ impl Render for DummyVideoWindow {
                     &p,
                 )
                 .on_click(self.field_click(Field::Colour, cx)),
-            );
-        if picker_open && let Some(picker) = &self.picker {
-            let pop = picker.clone();
-            colour_row = colour_row.child(
-                deferred(
-                    anchored().snap_to_window_with_margin(px(4.0)).child(
-                        div()
-                            .id("dummy-colour-popover")
-                            .occlude()
-                            .mt(px(28.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(p.line)
-                            .bg(p.panel)
-                            .shadow_md()
-                            .child(picker.clone())
-                            .on_key_down(|ev: &KeyDownEvent, _, cx| {
-                                if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
-                                    cx.stop_propagation();
-                                }
-                            })
-                            .on_mouse_down_out(move |_, _, cx| {
-                                pop.update(cx, |pop, cx| pop.accept(cx));
-                            }),
-                    ),
-                )
-                .with_priority(2),
-            );
-        }
+            )
+            .children(self.picker.clone());
         let colour_col = div()
             .flex()
             .flex_col()
