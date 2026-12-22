@@ -1,7 +1,9 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use hikari_vcs::{JobId, RepoEvent, RepoSession, RepoSnapshot, VcsFailure, VcsProblem};
+use hikari_vcs::{
+    JobId, RepoEvent, RepoSession, RepoSnapshot, VcsFailure, VcsProblem, watch_for_repository,
+};
 
 use crate::guards_tests::Repo;
 
@@ -107,4 +109,16 @@ fn a_change_made_outside_shows_and_closing_skips_what_waits() {
         repo.engine.log(&repo.root, None, 1).is_err(),
         "nothing was committed"
     );
+}
+
+#[test]
+fn a_folder_that_becomes_a_repository_is_noticed() {
+    let around = Repo::new();
+    let folder = around.root.join("season 2");
+    std::fs::create_dir(&folder).unwrap();
+    let (found, finds) = channel();
+    let _watcher = watch_for_repository(&folder, move || found.send(()).unwrap()).unwrap();
+    std::fs::write(folder.join("ep01.ass"), "signs").unwrap();
+    around.engine.init(&folder, "main").unwrap();
+    finds.recv_timeout(Duration::from_secs(60)).unwrap();
 }

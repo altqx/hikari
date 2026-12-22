@@ -74,6 +74,29 @@ impl GitEngine {
     }
 }
 
+/// Calls `on_found` from its own thread when `folder` itself becomes a repository.
+pub fn watch_for_repository(
+    folder: &Path,
+    on_found: impl Fn() + Send + 'static,
+) -> Result<RepoWatcher, VcsFailure> {
+    let (changed, changes) = channel();
+    let mut watcher = RecommendedWatcher::new(
+        move |event: notify::Result<Event>| {
+            let names_git = |path: &PathBuf| path.file_name().is_some_and(|name| name == ".git");
+            if event.is_ok_and(|it| !it.kind.is_access() && it.paths.iter().any(names_git)) {
+                let _ = changed.send(Stale::Everything);
+            }
+        },
+        Config::default().with_follow_symlinks(false),
+    )
+    .map_err(cannot_watch)?;
+    watcher
+        .watch(folder, RecursiveMode::NonRecursive)
+        .map_err(cannot_watch)?;
+    thread::spawn(move || report(&changes, |_| on_found()));
+    Ok(RepoWatcher { _watcher: watcher })
+}
+
 fn report(changes: &Receiver<Stale>, on_change: impl Fn(Stale)) {
     while let Ok(mut stale) = changes.recv() {
         let mut pause = LEAST_BETWEEN_CHANGES;

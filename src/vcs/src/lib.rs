@@ -73,4 +73,4 @@ pub use types::{
     RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,
     VcsFile, VcsPort, VcsRef, VcsRefs,
 };
-pub use watch::RepoWatcher;
+pub use watch::{RepoWatcher, watch_for_repository};
