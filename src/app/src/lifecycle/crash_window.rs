@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, FocusHandle, FontWeight, Global, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, FontWeight, Global,
+    IntoElement, ParentElement, Render, SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
 use gpui::{Entity, Focusable as _, Subscription};
 use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
@@ -16,10 +16,11 @@ use hikari_crash_report::{CrashRecord, CrashReports, CrashReportsConfig, Telemet
 use hikari_os_hooks::RecoveryCallback;
 use hikari_settings::WindowId;
 use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
+use serde_json::Value;
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, open_dialog, palette,
-    plain_button, primary_button, tr, tr_args, tr_count,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
+    open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
 };
 use super::report_issue::check_box;
 use super::telemetry::{self, EntitySettings};
@@ -525,7 +526,32 @@ pub(crate) struct CrashReportWindow {
     kind: String,
     expanded: bool,
     note: Entity<TextareaState>,
-    _note_events: Subscription,
+    work: Option<UnsavedWork>,
+    work_height: f32,
+    _subscriptions: [Subscription; 3],
+}
+
+/// What a crash left that can be opened again; Qt's `StartupOffer` while its kind is "crash".
+#[derive(PartialEq)]
+struct UnsavedWork {
+    detail: SharedString,
+    restorable: bool,
+    has_autosaves: bool,
+}
+
+impl UnsavedWork {
+    fn left(source: &str, cx: &App) -> Option<Self> {
+        let offer = super::session::startup_offer(cx);
+        (source == START && offer["kind"] == "crash").then(|| Self {
+            detail: offer["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
+            restorable: offer["restorable"] == true,
+            has_autosaves: offer["autosave_count"].as_u64() > Some(0),
+        })
+    }
 }
 
 impl CrashReportWindow {
@@ -585,6 +611,10 @@ impl CrashReportWindow {
                     cx.notify();
                 },
             );
+            let offer_events = super::session::observe_startup_offer(cx, Self::refresh_work);
+            let activation = cx.observe_window_activation(window, |this: &mut Self, _, cx| {
+                this.refresh_work(cx);
+            });
             if source == SENT {
                 window.focus(&focus, cx);
             } else {
@@ -601,13 +631,99 @@ impl CrashReportWindow {
                 kind,
                 expanded: source == SENT,
                 note,
-                _note_events: note_events,
+                work: UnsavedWork::left(source, cx),
+                work_height: 0.0,
+                _subscriptions: [note_events, offer_events, activation],
             }
         });
     }
 }
 
+impl CrashReportWindow {
+    fn refresh_work(&mut self, cx: &mut Context<Self>) {
+        let work = UnsavedWork::left(self.source, cx);
+        if work != self.work {
+            self.work = work;
+            cx.notify();
+        }
+    }
+
+    fn work_section(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let work = self.work.as_ref()?;
+        let p = palette(cx);
+        let mut row = div()
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .children(icon(
+                "last-session",
+                16.0,
+                p.raw_text,
+                p.raw_accent,
+                window,
+                cx,
+            ))
+            .child(div().flex_1().min_w_0().child(work.detail.clone()));
+        if work.restorable {
+            row = row.child(icon_text_button(
+                "crashReportRestore",
+                "last-session",
+                tr(cx, "session-restore-session"),
+                true,
+                window,
+                cx,
+                |_, _, cx| run("app.startup_offer.restore", cx),
+            ));
+        }
+        if work.has_autosaves {
+            row = row.child(icon_text_button(
+                "crashReportAutosaves",
+                "autosave",
+                tr(cx, "session-autosaves-924803ce"),
+                true,
+                window,
+                cx,
+                |_, _, cx| run("GLOBAL_OPEN_AUTO_SAVE", cx),
+            ));
+        }
+        let weak = cx.weak_entity();
+        let measured = canvas(
+            move |bounds, _, cx| {
+                let height = f32::from(bounds.size.height).ceil();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.work_height != height {
+                            this.work_height = height;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        );
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(BODY_GAP))
+                .child(section_head(tr(cx, "reports-your-work"), None, cx))
+                .child(row)
+                .child(measured.absolute().size_full())
+                .into_any_element(),
+        )
+    }
+}
+
+fn run(command: &'static str, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = CommandRegistry::dispatch_global(command, &Value::Null, None, cx);
+    });
+}
+
 const CRASH_SIZE: (f32, f32) = (620.0, 280.0);
+const BODY_GAP: f32 = 12.0;
 const NOTE_HEIGHT: f32 = 56.0;
 const CONTENTS_HEIGHT: f32 = 220.0;
 const CONTENTS_EXTRA: f32 = 8.0 + CONTENTS_HEIGHT + 8.0 + 18.0;
@@ -729,7 +845,11 @@ impl Render for CrashReportWindow {
         };
         let expanded = self.expanded;
         let height = px(CRASH_SIZE.1 + if expanded { CONTENTS_EXTRA } else { 0.0 }
-            - if sent { REPORT_SECTION } else { 0.0 });
+            - if sent { REPORT_SECTION } else { 0.0 }
+            + self
+                .work
+                .as_ref()
+                .map_or(0.0, |_| self.work_height + BODY_GAP));
         if window.bounds().size.height != height {
             window.resize(gpui::size(window.bounds().size.width, height));
         }
@@ -808,6 +928,7 @@ impl Render for CrashReportWindow {
         }
 
         let mut body = vec![header.into_any_element()];
+        body.extend(self.work_section(window, cx));
         let mut leading = Vec::new();
         let mut buttons = Vec::new();
         if sent {
