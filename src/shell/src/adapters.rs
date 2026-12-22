@@ -23,6 +23,7 @@ use hikari_settings::{
 };
 use hikari_task_pool::TaskPool;
 
+use crate::I18nHandle;
 use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
@@ -1346,6 +1347,13 @@ pub struct WindowDocumentChanged {
     pub session: Option<Entity<DocumentSessionEntity>>,
 }
 
+/// A tab's name and, with unsaved changes, its place in the undo history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabText {
+    pub name: String,
+    pub unsaved_step: Option<usize>,
+}
+
 struct DocumentMeta {
     destination: Option<PathBuf>,
     imported_from: Option<PathBuf>,
@@ -1433,24 +1441,41 @@ impl WorkspaceEntity {
         true
     }
 
-    /// Computes the truncated tab label for `id` using the current `program.tabTextMaxChars` limit.
-    pub fn tab_label(&self, id: DocumentId, cx: &App) -> Option<String> {
+    /// The file name, else the title, else the translated "Untitled".
+    pub fn tab_name(&self, id: DocumentId, cx: &App) -> Option<String> {
         let meta = self.meta.get(&id)?;
-        let name = meta
-            .destination
-            .as_deref()
-            .and_then(|path| path.file_name())
-            .and_then(|s| s.to_str())
-            .or_else(|| self.titles.get(&id).map(String::as_str))
-            .unwrap_or("Untitled");
-        let full = if let Some(session) = self.session(id, cx)
-            && session.is_dirty()
-        {
-            format!("{}*{name}", session.history_steps().len())
-        } else {
-            name.to_owned()
-        };
-        Some(full.chars().take(self.tab_text_max_chars).collect())
+        let file = meta.destination.as_deref().and_then(Path::file_name);
+        Some(match (file, self.titles.get(&id)) {
+            (Some(file), _) => file.to_string_lossy().into_owned(),
+            (None, Some(title)) => title.clone(),
+            (None, None) => cx
+                .try_global::<I18nHandle>()
+                .map(|i18n| i18n.0.read(cx).get("documents-untitled").into_owned())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// The tab's text, cut to `program.tabTextMaxChars` with the undo step and its star counted in.
+    pub fn tab_text(&self, id: DocumentId, cx: &App) -> Option<TabText> {
+        let name = self.tab_name(id, cx)?;
+        let unsaved_step = self
+            .session(id, cx)
+            .filter(|session| session.is_dirty())
+            .map(|session| session.history_cursor());
+        let mark = unsaved_step.map_or(0, |step| step.to_string().len() + 1);
+        let shown = self.tab_text_max_chars.saturating_sub(mark);
+        Some(TabText {
+            name: name.chars().take(shown).collect(),
+            unsaved_step,
+        })
+    }
+
+    /// [`tab_text`](Self::tab_text) as one string, such as `3*episode.ass`.
+    pub fn tab_label(&self, id: DocumentId, cx: &App) -> Option<String> {
+        self.tab_text(id, cx).map(|text| match text.unsaved_step {
+            Some(step) => format!("{step}*{}", text.name),
+            None => text.name,
+        })
     }
 
     pub fn set_save_options(&mut self, options: SaveOptions) {
