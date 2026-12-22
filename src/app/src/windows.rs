@@ -544,7 +544,7 @@ pub(crate) fn open(
 }
 
 /// Opens another full shell window at a saved place, as a restored session does.
-#[expect(dead_code, reason = "W8 wires session.rs to it")]
+#[cfg_attr(not(test), expect(dead_code, reason = "W8 wires session.rs to it"))]
 pub(crate) fn open_placed(
     place: WindowPlace,
     cx: &mut App,
