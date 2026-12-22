@@ -7,6 +7,7 @@ use crate::model::{
     KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
 };
+use crate::srv3::srv3_field;
 use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
 };
@@ -209,9 +210,10 @@ pub fn import_ass(
                             let id = next_unique_id(&mut used_ids)?;
                             notes.push(parse_hikari_qc_note(id, &val));
                         } else if key.starts_with("Hikari srv3 ") {
-                            if let Some((style_name, opts)) = val.split_once('|') {
-                                srv3_by_style
-                                    .insert(style_name.trim().to_owned(), opts.trim().to_owned());
+                            if let Some((style, field)) = srv3_field(&val) {
+                                srv3_by_style.insert(style, field);
+                            } else {
+                                ass_block.info.push(format!("{key}: {val}"));
                             }
                         } else {
                             ass_block.info.push(format!("{key}: {val}"));

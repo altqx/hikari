@@ -8,6 +8,7 @@ mod includes;
 mod merge;
 mod model;
 mod parser;
+mod srv3;
 mod time;
 mod writer;
 

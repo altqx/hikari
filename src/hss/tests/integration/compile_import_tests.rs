@@ -595,7 +595,7 @@ Hikari Max Lines: 2
 Honya Project: ../honya
 Karaoke Templater: karaok
 Hikari QC 1: 1:15.5|Signs|1|Fix kerning
-Hikari srv3 1: Default|drop+soft|karaoke|#FFFFFF-#000000--
+Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000
 Extra Info Key: Preserve Me
 Last Style Storage: Default
 Active Line: 3
@@ -692,7 +692,7 @@ alpha=beta
     assert_eq!(styles.len(), 3);
     assert_eq!(
         styles[0].srv3.as_deref(),
-        Some("drop+soft|karaoke|#FFFFFF-#000000--")
+        Some("glow+soft karaoke #FFE45C - #000000")
     );
     assert!(styles[1].vertical);
     assert_eq!(styles[1].font_name, "Noto Serif JP");

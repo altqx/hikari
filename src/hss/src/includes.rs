@@ -49,6 +49,8 @@ pub enum IncludeError {
     },
     UnreadableInclude {
         path: String,
+        /// The file's first error.
+        pos: HssPosition,
     },
     DuplicateId {
         id: HssId,
@@ -75,7 +77,7 @@ impl fmt::Display for IncludeError {
             Self::ByteLimitExceeded { limit } => {
                 write!(f, "total included bytes limit ({limit}) exceeded")
             }
-            Self::UnreadableInclude { path } => {
+            Self::UnreadableInclude { path, .. } => {
                 write!(f, "included file is read-only or invalid: {path}")
             }
             Self::DuplicateId {
@@ -214,7 +216,12 @@ impl ResolverState {
 
             let parsed = parse_hss_with_limits(&bytes, self.limits.parse);
             if parsed.document.is_read_only() {
-                return Err(IncludeError::UnreadableInclude { path: target });
+                let pos = parsed
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.severity == HssSeverity::Error)
+                    .map_or_else(HssPosition::default, |d| d.pos);
+                return Err(IncludeError::UnreadableInclude { path: target, pos });
             }
 
             if let (Some(root_pr), Some(inc_pr)) =
@@ -348,6 +355,16 @@ fn is_absolute_path(path: &str) -> bool {
         || (path.len() >= 2
             && path.as_bytes()[0].is_ascii_alphabetic()
             && path.as_bytes()[1] == b':')
+}
+
+/// `path`, relative to `folder`, as a path relative to what `folder` is relative to.
+pub(crate) fn path_from(folder: &str, path: &str) -> String {
+    if folder.is_empty() || is_absolute_path(path) {
+        path.to_owned()
+    } else {
+        let root = &folder[..folder.len() - folder.trim_start_matches('/').len()];
+        format!("{root}{}", resolve_relative(&format!("{folder}/"), path))
+    }
 }
 
 fn resolve_relative(base_file: &str, rel: &str) -> String {

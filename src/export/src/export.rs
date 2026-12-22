@@ -34,6 +34,13 @@ pub enum TtmlProfile {
     Netflix,
 }
 
+/// The direction and writing mode of a style's text, which ASS styles can't say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextLayout {
+    pub right_to_left: Option<bool>,
+    pub vertical: bool,
+}
+
 /// Format-specific options passed to [`export_document`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportOptions {
@@ -44,12 +51,25 @@ pub struct ExportOptions {
     pub vtt_positions: bool,
     pub vtt_styles: bool,
     pub vtt_karaoke: bool,
+    /// Writes comment Lines as `NOTE` blocks.
+    pub vtt_notes: bool,
+    /// By style name, for WebVTT and TTML.
+    pub text_layouts: BTreeMap<Vec<u8>, TextLayout>,
     pub text_times: bool,
     pub text_actors: bool,
     pub ttml_profile: TtmlProfile,
     pub ttml_frames: bool,
     pub language: Vec<u8>,
     pub fps: f64,
+}
+
+impl ExportOptions {
+    pub(crate) fn layout_of(&self, cue: &Flat<'_>) -> TextLayout {
+        self.text_layouts
+            .get(&cue.line.style)
+            .copied()
+            .unwrap_or_default()
+    }
 }
 
 impl Default for ExportOptions {
@@ -62,6 +82,8 @@ impl Default for ExportOptions {
             vtt_positions: true,
             vtt_styles: true,
             vtt_karaoke: false,
+            vtt_notes: false,
+            text_layouts: BTreeMap::new(),
             text_times: false,
             text_actors: false,
             ttml_profile: TtmlProfile::Generic,
@@ -672,16 +694,29 @@ fn vtt_style_rule(style: &StyleValues, name: &[u8]) -> Vec<u8> {
     rule
 }
 
-fn write_vtt(out: &mut Vec<u8>, cues: &[Flat<'_>], o: &ExportOptions, res: PlayRes) {
+fn write_vtt(
+    out: &mut Vec<u8>,
+    cues: &[Flat<'_>],
+    mut notes: Vec<Flat<'_>>,
+    o: &ExportOptions,
+    res: PlayRes,
+) {
+    notes.sort_by_key(|note| note.start_us);
+    let mut notes = notes.iter().peekable();
     let classes = vtt_classes(cues);
     let mut colours: BTreeSet<u32> = BTreeSet::new();
     let mut body = Vec::new();
     for cue in cues {
+        while let Some(note) = notes.next_if(|note| note.start_us <= cue.start_us) {
+            push_vtt_note(&mut body, note);
+        }
         body.push(b'\n');
         body.extend_from_slice(&clock(cue.start_us, 2, b'.'));
         body.extend_from_slice(b" --> ");
         body.extend_from_slice(&clock(cue.end_us, 2, b'.'));
-        if o.vtt_positions {
+        if o.layout_of(cue).vertical {
+            body.extend_from_slice(b" vertical:rl");
+        } else if o.vtt_positions {
             body.extend_from_slice(&vtt_settings(cue, res));
         }
         body.push(b'\n');
@@ -753,6 +788,7 @@ fn write_vtt(out: &mut Vec<u8>, cues: &[Flat<'_>], o: &ExportOptions, res: PlayR
         }));
         body.push(b'\n');
     }
+    notes.for_each(|note| push_vtt_note(&mut body, note));
     out.extend_from_slice(b"WEBVTT\n");
     if o.vtt_styles && (!classes.is_empty() || !colours.is_empty()) {
         out.extend_from_slice(b"\nSTYLE\n");
@@ -774,6 +810,18 @@ fn write_vtt(out: &mut Vec<u8>, cues: &[Flat<'_>], o: &ExportOptions, res: PlayR
         }
     }
     out.extend_from_slice(&body);
+}
+
+fn push_vtt_note(out: &mut Vec<u8>, note: &Flat<'_>) {
+    let rows: Vec<String> = note
+        .rows
+        .iter()
+        .map(|row| String::from_utf8_lossy(&plain_row(row)).replace("-->", "->"))
+        .filter(|row| !row.trim().is_empty())
+        .collect();
+    if !rows.is_empty() {
+        out.extend_from_slice(format!("\nNOTE\n{}\n", rows.join("\n")).as_bytes());
+    }
 }
 
 fn write_sbv(out: &mut Vec<u8>, cues: &[Flat<'_>]) {
@@ -927,6 +975,7 @@ pub fn export_document(
     let direct_notes =
         !merges(format, options) && !matches!(format, ExportFormat::Ttml | ExportFormat::Dfxp);
     let mut flats = Vec::with_capacity(document.lines().size_hint().0);
+    let mut notes = Vec::new();
     let mut losses: BTreeMap<u64, u32> = BTreeMap::new();
     let mut order = 0usize;
     let mut already_sorted = true;
@@ -935,6 +984,10 @@ pub fn export_document(
         if let Some(only) = &options.lines
             && !only.contains(&line.id)
         {
+            continue;
+        }
+        if line.comment && format == ExportFormat::WebVtt && options.vtt_notes {
+            notes.push(flattener.flatten(line, order));
             continue;
         }
         if line.comment || line.unparsed {
@@ -986,7 +1039,7 @@ pub fn export_document(
     let mut out = Vec::new();
     match format {
         ExportFormat::Srt => write_srt(&mut out, &flats, options),
-        ExportFormat::WebVtt => write_vtt(&mut out, &flats, options, play_res(document)),
+        ExportFormat::WebVtt => write_vtt(&mut out, &flats, notes, options, play_res(document)),
         ExportFormat::Sbv => write_sbv(&mut out, &flats),
         ExportFormat::PlainText => write_plain_text(&mut out, &flats, options),
         ExportFormat::MicroDvd => {

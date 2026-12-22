@@ -4242,6 +4242,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-hss-compile"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-export",
+ "hikari-hss",
+ "hikari-hss-session",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hikari-hss-session"
 version = "0.1.0"
 dependencies = [
