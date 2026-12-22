@@ -10,9 +10,10 @@ use hikari_automation::{AutomationRun, AutomationRuns, RunLineLevel, script_file
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptStatus;
+use hikari_shell::controls::HkTooltip as _;
 use hikari_shell::{
-    CommandRegistry, HkTooltip as _, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
-    active_theme, colour_to_rgba,
+    CommandRegistry, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
+    colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
