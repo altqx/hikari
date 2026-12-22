@@ -1,6 +1,9 @@
-use gpui::{App, IntoElement, MouseExitEvent, MouseMoveEvent, Styled as _, Window, canvas};
+use gpui::{
+    App, IntoElement, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Styled as _, Window, canvas,
+};
 
 use crate::focus::workspace_for_window;
+use crate::workspace::DockWorkspaceEvent;
 
 /// Fills a panel body and tells the workspace when the pointer enters or leaves it, in any of
 /// the workspace's windows.
@@ -34,4 +37,19 @@ fn report(panel: &str, inside: bool, pressed: bool, window: &Window, cx: &mut Ap
             workspace.pointer_at_panel(id, panel, inside, pressed, cx);
         });
     }
+}
+
+/// Tells the workspace when a click moves the focus. For the root element of each of its windows.
+pub(crate) fn report_moved_focus(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    let before = window.focused(cx);
+    window.defer(cx, move |window, cx| {
+        let at = window.window_handle();
+        if window.focused(cx) != before
+            && let Some(workspace) = workspace_for_window(at.window_id(), cx)
+        {
+            workspace.update(cx, |_, cx| {
+                cx.emit(DockWorkspaceEvent::ClickMovedFocus { window: at });
+            });
+        }
+    });
 }

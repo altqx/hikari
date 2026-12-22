@@ -142,17 +142,29 @@ fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContex
     assert_eq!(move_to(grid, None, vcx), focused("grid"));
 
     let type_a_key = |vcx: &mut VisualTestContext| vcx.simulate_keystrokes("a");
-    let type_with_input_method =
-        |vcx: &mut VisualTestContext| vcx.update(|window, cx| note_used_text_field(window, cx));
-    for type_text in [
+    let type_with_input_method = |vcx: &mut VisualTestContext| vcx.update(note_used_text_field);
+    let focus_panel = |name: &str, vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| dock.update(cx, |dock, cx| dock.focus_panel(name, window, cx)));
+        vcx.run_until_parked();
+    };
+    let click_from_another_panel = |vcx: &mut VisualTestContext| {
+        focus_panel("grid", vcx);
+        vcx.simulate_click(editor, Modifiers::default());
+    };
+    for use_field in [
         &type_a_key as &dyn Fn(&mut VisualTestContext),
         &type_with_input_method,
+        &click_from_another_panel,
     ] {
         assert_eq!(move_to(editor, None, vcx), focused("Editor"));
-        type_text(vcx);
-        assert_eq!(move_to(grid, None, vcx), focused("Editor"), "typed text");
-        vcx.update(|window, cx| dock.update(cx, |dock, cx| dock.focus_panel("grid", window, cx)));
+        use_field(vcx);
+        assert_eq!(move_to(grid, None, vcx), focused("Editor"), "field in use");
+        focus_panel("grid", vcx);
     }
+
+    vcx.simulate_mouse_move(editor, None, Modifiers::default());
+    focus_panel("Editor", vcx);
+    assert_eq!(move_to(grid, None, vcx), focused("grid"), "not used");
 
     vcx.update(|window, cx| {
         let grid = dock.read(cx).catalog().get("grid").unwrap();

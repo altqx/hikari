@@ -37,6 +37,7 @@ use crate::panel::{
     register_window_catalog, unregister_window_catalog,
 };
 use crate::place::{PanelPlace, docked_rect};
+use crate::pointer::report_moved_focus;
 use crate::sidebars::{
     SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
@@ -68,6 +69,10 @@ pub enum DockWorkspaceEvent {
         panel_name: String,
         /// A mouse button is held.
         pressed: bool,
+    },
+    /// A click moved the focus.
+    ClickMovedFocus {
+        window: AnyWindowHandle,
     },
 }
 
@@ -2266,6 +2271,7 @@ impl Render for DockWorkspace {
             .id("hikari-dock-workspace")
             .relative()
             .size_full()
+            .capture_any_mouse_down(report_moved_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let ks = &event.keystroke;
                 let m = &ks.modifiers;

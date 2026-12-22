@@ -88,15 +88,15 @@ pub fn follows_pointer(cx: &App) -> bool {
 pub fn install_pointer_focus(dock: &Entity<DockWorkspace>, scope_of: PanelScope, cx: &mut App) {
     install_menu_key_interceptor(cx);
     cx.set_global(PanelScopes(scope_of));
-    cx.subscribe(dock, |dock, event: &DockWorkspaceEvent, cx| {
-        if let DockWorkspaceEvent::PanelHovered {
+    cx.subscribe(dock, |dock, event: &DockWorkspaceEvent, cx| match event {
+        DockWorkspaceEvent::PanelHovered {
             panel_name,
             pressed: false,
-        } = event
-            && follows_pointer(cx)
-        {
-            focus_hovered(&dock, panel_name, cx);
+        } if follows_pointer(cx) => focus_hovered(&dock, panel_name, cx),
+        DockWorkspaceEvent::ClickMovedFocus { window } => {
+            let _ = window.update(cx, |_, window, cx| note_used_text_field(window, cx));
         }
+        _ => {}
     })
     .detach();
 }

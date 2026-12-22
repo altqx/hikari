@@ -34,6 +34,7 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
+use crate::pointer::report_moved_focus;
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
 ///
@@ -529,6 +530,7 @@ impl Render for FloatingWindowView {
             .size_full()
             .ui_font(cx)
             .text_color(palette.text)
+            .capture_any_mouse_down(report_moved_focus)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (handler, main_window, active_panel) = {
                     let state = host_for_key.read(cx);
