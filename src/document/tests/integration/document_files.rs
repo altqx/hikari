@@ -5,11 +5,11 @@ use std::rc::Rc;
 use hikari_ass::lyrics_import::{LyricsProblem, LyricsProblemKind};
 use hikari_document::document_files::{
     DeferredSave, DocumentFiles, FileReadPort, HIKARI_LAYOUT_KEY, NewFileStyles, OpenError,
-    ProjectGarbageEdit, ReadError, aegisub_decimal, aspect_garbage,
+    ProjectGarbageEdit, ReadError, aegisub_decimal, aspect_garbage, select_saved_active_line,
 };
 use hikari_document::{
-    ACTIVE_LINE_KEY, DestinationKey, DocumentId, FilePort, PermitId, SaveRefusal, Selection,
-    SubtitleFormat, WriteOutcome,
+    ACTIVE_LINE_KEY, DestinationKey, DocumentId, DocumentSession, FilePort, PermitId, SaveRefusal,
+    Selection, SubtitleFormat, WriteOutcome,
 };
 use hikari_subtitle::{LineId, decode_style, decode_styles};
 
@@ -467,6 +467,33 @@ fn reader_dispatch_follows_the_legacy_loader() {
         fx.service.session(events).unwrap().parts().format,
         SubtitleFormat::Ass
     );
+}
+
+#[test]
+fn opening_selects_the_saved_active_line_as_qt_final_did() {
+    for (info, garbage, row) in [
+        ("", "", 0),
+        ("Active Line: 2\n", "", 2),
+        (
+            "Active Line: 1\n",
+            "\n[Aegisub Project Garbage]\nActive Line: 2\n",
+            2,
+        ),
+        ("Active Line:  +1x\n", "", 1),
+        ("Active Line: 3\n", "", 0),
+        ("Active Line: -1\n", "", 0),
+    ] {
+        let ass = K_ASS.replacen("Title: t\n", &format!("Title: t\n{info}{garbage}"), 1)
+            + "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,three\n";
+        let mut session = DocumentSession::from_loaded(hikari_ass::load_ass(ass.as_bytes()));
+        select_saved_active_line(&mut session);
+        let ids: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+        assert_eq!(
+            session.selection(),
+            &Selection::single(ids[row]),
+            "{info}{garbage}"
+        );
+    }
 }
 
 #[test]
