@@ -78,7 +78,7 @@ use hikari_shell::{
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files,
+    install_shell_globals, launch_files, register_shell_window,
 };
 use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
 use hikari_spelling_ui::{
@@ -1046,6 +1046,15 @@ fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedS
 impl ShellWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let win_id = window.window_handle().window_id();
+        let shell_window = register_shell_window(window, cx);
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if window.is_window_active()
+                && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
+            {
+                workspace.update(cx, |w, cx| w.activate_window(shell_window, cx));
+            }
+        })
+        .detach();
         let i18n = cx.global::<I18nHandle>().0.clone();
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
         let toasts = cx.global::<ToastHandle>().0.clone();

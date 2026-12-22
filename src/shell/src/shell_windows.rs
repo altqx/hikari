@@ -1,0 +1,177 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use gpui::{App, AppContext as _, Entity, Global, Window, WindowId as GpuiWindowId};
+use hikari_settings::WindowId;
+
+use crate::adapters::SharedSessionEntity;
+use crate::seams_adapters::WorkspaceHandle;
+
+#[derive(Default)]
+struct ShellWindows {
+    watches_closing: bool,
+    open: BTreeSet<WindowId>,
+    next: u32,
+    owners: HashMap<GpuiWindowId, WindowId>,
+    shells: HashMap<GpuiWindowId, WindowId>,
+    reported: HashSet<GpuiWindowId>,
+    shared_sessions: HashMap<WindowId, Entity<SharedSessionEntity>>,
+}
+
+impl Global for ShellWindows {}
+
+/// Gives a new main window its number, 0 for the first, which is its key in the settings tiers
+/// and in [`crate::WorkspaceEntity`]. Numbers aren't reused.
+pub fn register_shell_window(window: &mut Window, cx: &mut App) -> WindowId {
+    let windows = cx.default_global::<ShellWindows>();
+    if !std::mem::replace(&mut windows.watches_closing, true) {
+        cx.on_window_closed(forget_window).detach();
+    }
+    let gpui_id = window.window_handle().window_id();
+    let windows = cx.default_global::<ShellWindows>();
+    let id = WindowId(windows.next);
+    windows.next += 1;
+    windows.open.insert(id);
+    windows.owners.insert(gpui_id, id);
+    windows.shells.insert(gpui_id, id);
+    id
+}
+
+/// Makes `child`, a dialog or another window opened from `owner`, belong to `owner`'s shell window.
+pub fn adopt_window(child: &Window, owner: Option<GpuiWindowId>, cx: &mut App) {
+    if let Some(shell) = owner.and_then(|owner| shell_window_of(owner, cx)) {
+        cx.default_global::<ShellWindows>()
+            .owners
+            .insert(child.window_handle().window_id(), shell);
+    }
+}
+
+/// The shell window that a main window, its dialogs and its floating panels belong to.
+pub fn shell_window_of(window: GpuiWindowId, cx: &App) -> Option<WindowId> {
+    let owners = &cx.try_global::<ShellWindows>()?.owners;
+    owners.get(&window).copied().or_else(|| {
+        let dock = hikari_dock::workspace_for_window(window, cx)?;
+        owners.get(&dock.read(cx).main_window_id()).copied()
+    })
+}
+
+/// The shell window a command acts on: `window`'s own, or the active one for a command that came
+/// from no window. A window that belongs to no shell window gives `None`, never the active one.
+pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId> {
+    let Some(window) = window else {
+        return Some(
+            cx.try_global::<WorkspaceHandle>()
+                .map_or(WindowId(0), |workspace| {
+                    workspace.0.read(cx).active_window()
+                }),
+        );
+    };
+    let id = window.window_handle().window_id();
+    let shell = shell_window_of(id, cx);
+    if shell.is_none() && cx.default_global::<ShellWindows>().reported.insert(id) {
+        eprintln!("a command came from {id:?}, which belongs to no shell window");
+    }
+    shell
+}
+
+/// Whether `window` is still open, for work that finishes after its window may have closed.
+pub fn is_shell_window_open(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<ShellWindows>()
+        .is_some_and(|windows| windows.open.contains(&window))
+}
+
+/// The session mirror of `window`'s own document. [`crate::SharedSessionHandle`] mirrors the
+/// active window's.
+pub fn shared_session(window: WindowId, cx: &mut App) -> Option<Entity<SharedSessionEntity>> {
+    let known = cx
+        .default_global::<ShellWindows>()
+        .shared_sessions
+        .get(&window);
+    if let Some(shared) = known {
+        return Some(shared.clone());
+    }
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.clone();
+    let shared = cx.new(|cx| {
+        let mut shared = SharedSessionEntity::new();
+        shared.bind_window(&workspace, window, cx);
+        shared
+    });
+    cx.default_global::<ShellWindows>()
+        .shared_sessions
+        .insert(window, shared.clone());
+    Some(shared)
+}
+
+fn forget_window(cx: &mut App, closed: GpuiWindowId) {
+    let windows = cx.default_global::<ShellWindows>();
+    windows.owners.remove(&closed);
+    windows.reported.remove(&closed);
+    let Some(shell) = windows.shells.remove(&closed) else {
+        return;
+    };
+    windows.open.remove(&shell);
+    windows.shared_sessions.remove(&shell);
+    let heir = windows.open.first().copied();
+    if let Some(heir) = heir
+        && let Some(workspace) = cx.try_global::<WorkspaceHandle>()
+    {
+        let workspace = workspace.0.clone();
+        workspace.update(cx, |workspace, cx| {
+            if workspace.active_window() == shell {
+                workspace.activate_window(heir, cx);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, TestAppContext, WindowHandle};
+
+    use super::*;
+    use crate::WorkspaceEntity;
+
+    fn id(window: WindowHandle<Empty>) -> GpuiWindowId {
+        gpui::AnyWindowHandle::from(window).window_id()
+    }
+
+    #[gpui::test]
+    fn dialogs_act_on_the_shell_window_they_came_from_and_strangers_on_none(
+        cx: &mut TestAppContext,
+    ) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        let [first, second, dialog, nested, stranger] =
+            std::array::from_fn(|_| cx.add_window(|_, _| Empty));
+        for (window, number) in [(first, 0), (second, 1)] {
+            let registered = window.update(cx, |_, window, cx| register_shell_window(window, cx));
+            assert_eq!(registered.expect("open"), WindowId(number));
+        }
+        for (window, owner) in [(dialog, second), (nested, dialog), (stranger, stranger)] {
+            window
+                .update(cx, |_, window, cx| {
+                    adopt_window(window, Some(id(owner)), cx);
+                })
+                .expect("open");
+        }
+        let mut from = |window: WindowHandle<Empty>| {
+            window
+                .update(cx, |_, window, cx| command_window(Some(window), cx))
+                .expect("open")
+        };
+        assert_eq!(from(first), Some(WindowId(0)));
+        assert_eq!(from(nested), Some(WindowId(1)));
+        assert_eq!(from(stranger), None);
+
+        workspace.update(cx, |w, cx| w.activate_window(WindowId(1), cx));
+        assert_eq!(cx.update(|cx| command_window(None, cx)), Some(WindowId(1)));
+
+        second
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!is_shell_window_open(WindowId(1), cx));
+            assert_eq!(command_window(None, cx), Some(WindowId(0)));
+        });
+    }
+}
