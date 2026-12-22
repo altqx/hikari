@@ -1,0 +1,367 @@
+use hikari_hss::{
+    BlockKey, HssChangeKind, HssMergeRefusal, HssResolutionError, Resolution, diff_hss, encode_hss,
+    merge_hss, parse_hss, stage_row,
+};
+
+const BASE: &str = "\
+HikariSub Source 1
+seed: q4m7d2xa
+title: Episode 1
+automation: scripts/a.lua
+
+[style Default]
+font: 72 Gandhi Sans
+margins: 10 10 20
+
+[group gggggggg] Opening
+
+@aaaaaaaa 1 2
+style: Default
+> One
+
+@bbbbbbbb 3 4
+style: Default
+> Two
+
+[karaoke kkkkkkkk] 5 8
+style: Default
+~ 0 hi
+~ 40 ka
+~ 90 ri
+
+@cccccccc 9 10
+style: Default
+> Three
+
+[template tttttttt]
+class: line
+style: Default
+body:
+  first()
+  second()
+  third()
+";
+
+fn edit(changes: &[(&str, &str)]) -> String {
+    changes.iter().fold(BASE.to_owned(), |text, (from, to)| {
+        assert_eq!(text.matches(from).count(), 1, "{from:?}");
+        text.replacen(from, to, 1)
+    })
+}
+
+fn line(id: &str, start: u32, text: &str) -> String {
+    format!("@{id} {start} {start}.5\nstyle: Default\n> {text}\n\n")
+}
+
+const B: &str = "@bbbbbbbb 3 4\nstyle: Default\n> Two\n\n";
+const C: &str = "@cccccccc 9 10\nstyle: Default\n> Three\n\n";
+
+#[test]
+fn edits_in_different_places_merge() {
+    type Edits<'a> = &'a [(&'a str, &'a str)];
+    let before_b = |first: &str| format!("{first}{B}");
+    let (ours_new, theirs_new) = (line("dddddddd", 4, "Ours"), line("eeeeeeee", 3, "Theirs"));
+    let (ours_at_b, theirs_at_b) = (before_b(&ours_new), before_b(&theirs_new));
+    let both_at_b = before_b(&format!("{theirs_new}{ours_new}"));
+    let b_after_c = format!("{C}{B}");
+    let cases: &[(&str, Edits, Edits, Edits)] = &[
+        (
+            "a Line's times and its text",
+            &[("aaaaaaaa 1 2", "aaaaaaaa 1.5 2")],
+            &[("> One", "> Uno")],
+            &[("aaaaaaaa 1 2", "aaaaaaaa 1.5 2"), ("> One", "> Uno")],
+        ),
+        (
+            "a Line's start and its end",
+            &[("aaaaaaaa 1 2", "aaaaaaaa 1.5 2")],
+            &[("aaaaaaaa 1 2", "aaaaaaaa 1 2.5")],
+            &[("aaaaaaaa 1 2", "aaaaaaaa 1.5 2.5")],
+        ),
+        (
+            "a Line's style and its text",
+            &[("style: Default\n> One", "style: Sign\n> One")],
+            &[("> One", "> Uno")],
+            &[("style: Default\n> One", "style: Sign\n> Uno")],
+        ),
+        (
+            "two Lines inserted at one place, by start",
+            &[(B, &ours_at_b)],
+            &[(B, &theirs_at_b)],
+            &[(B, &both_at_b)],
+        ),
+        (
+            "a removed Line and the next one's text",
+            &[(B, "")],
+            &[("> Three", "> Drei")],
+            &[(B, ""), ("> Three", "> Drei")],
+        ),
+        (
+            "a moved Line and its text",
+            &[("> Two", "> Zwei")],
+            &[(B, ""), (C, &b_after_c)],
+            &[(B, ""), (C, &b_after_c.replace("Two", "Zwei"))],
+        ),
+        (
+            "two fields of a style",
+            &[("72 Gandhi Sans", "60 Gandhi Sans")],
+            &[("10 10 20", "10 10 30")],
+            &[
+                ("72 Gandhi Sans", "60 Gandhi Sans"),
+                ("10 10 20", "10 10 30"),
+            ],
+        ),
+        (
+            "two syllables next to each other",
+            &[("~ 40 ka", "~ 45 ka")],
+            &[("~ 90 ri", "~ 95 ri\n  fx: glow")],
+            &[("~ 40 ka", "~ 45 ka"), ("~ 90 ri", "~ 95 ri\n  fx: glow")],
+        ),
+        (
+            "a syllable added and another removed",
+            &[("~ 0 hi\n", "")],
+            &[("~ 90 ri", "~ 90 ri\n~ 120 no")],
+            &[("~ 0 hi\n", ""), ("~ 90 ri", "~ 90 ri\n~ 120 no")],
+        ),
+        (
+            "two places in a template's body",
+            &[("  first()", "  zero()\n  first()")],
+            &[("  third()", "  last()")],
+            &[
+                ("  first()", "  zero()\n  first()"),
+                ("  third()", "  last()"),
+            ],
+        ),
+        (
+            "header fields, and a script added on each side",
+            &[
+                ("Episode 1", "Episode 2"),
+                ("a.lua", "a.lua\nautomation: scripts/b.lua"),
+            ],
+            &[("a.lua", "a.lua\nautomation: scripts/c.lua")],
+            &[
+                ("Episode 1", "Episode 2"),
+                (
+                    "a.lua",
+                    "a.lua\nautomation: scripts/b.lua\nautomation: scripts/c.lua",
+                ),
+            ],
+        ),
+    ];
+    for (name, ours, theirs, expected) in cases {
+        let (ours, theirs) = (edit(ours), edit(theirs));
+        let merge = merge_hss(BASE.as_bytes(), ours.as_bytes(), theirs.as_bytes()).unwrap();
+        assert!(merge.is_clean(), "{name}: {:?}", merge.conflicts);
+        assert!(merge.merged_alone > 0, "{name}");
+        assert_eq!(
+            merge.render_resolved(&[]).unwrap(),
+            edit(expected),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn edits_of_the_same_thing_conflict_and_each_answer_is_written() {
+    let ours = edit(&[
+        ("> One", "> Uno"),
+        ("Episode 1", "Episode 2"),
+        (B, ""),
+        ("cccccccc 9 10", "cccccccc 9.9 10"),
+    ]);
+    let theirs = edit(&[
+        ("style: Default\n> One", "style: Default\nactor: Aki\n> Ein"),
+        ("Episode 1", "Episode 3"),
+        ("> Two", "> Zwei"),
+        ("cccccccc 9 10", "cccccccc 9 9.5"),
+    ]);
+    let merge = merge_hss(BASE.as_bytes(), ours.as_bytes(), theirs.as_bytes()).unwrap();
+    let summary: Vec<_> = merge
+        .conflicts
+        .iter()
+        .map(|c| (c.fields.join(","), c.allows_both, c.ours_row, c.theirs_row))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("title".to_owned(), false, None, None),
+            (">".to_owned(), true, Some(0), Some(0)),
+            (String::new(), false, None, Some(1)),
+            ("start,end".to_owned(), true, Some(2), Some(3)),
+        ]
+    );
+    assert_eq!(merge.conflicts[0].key, BlockKey::Header("title".to_owned()));
+
+    let resolved = merge
+        .render_resolved(&[
+            Resolution::Custom("title: Both".to_owned()),
+            Resolution::Ours,
+            Resolution::Theirs,
+            Resolution::Theirs,
+        ])
+        .unwrap();
+    assert_eq!(
+        resolved,
+        edit(&[
+            ("Episode 1", "Both"),
+            ("style: Default\n> One", "style: Default\nactor: Aki\n> Uno"),
+            ("> Two", "> Zwei"),
+            ("cccccccc 9 10", "cccccccc 9 9.5"),
+        ])
+    );
+
+    let answers = |second| {
+        merge.render_resolved(&[Resolution::Ours, second, Resolution::Ours, Resolution::Ours])
+    };
+    let both = parse_hss(answers(Resolution::Both).unwrap().as_bytes());
+    assert!(both.diagnostics.is_empty(), "{:?}", both.diagnostics);
+    let texts: Vec<_> = both
+        .document
+        .lines_with_ids()
+        .map(|(_, line)| line.text.as_str())
+        .collect();
+    assert_eq!(texts, ["Uno", "Ein", "Three"]);
+    let other_line = "@zzzzzzzz 1 2\nstyle: Default\n> Eins";
+    assert_eq!(
+        answers(Resolution::Custom(other_line.to_owned())),
+        Err(HssResolutionError::InvalidText(1))
+    );
+    assert_eq!(
+        merge.render_resolved(&[Resolution::Both]),
+        Err(HssResolutionError::BothNotAllowed(0))
+    );
+    assert_eq!(
+        merge.render_resolved(&[Resolution::Ours]),
+        Err(HssResolutionError::Unanswered(1))
+    );
+}
+
+#[test]
+fn both_gives_the_second_block_a_new_id_and_leaves_its_comments() {
+    let file = |line: &str| {
+        format!(
+            "HikariSub Source 1\n\n# aaaaaaaa opens the scene.\n@aaaaaaaa 1 2\nstyle: Default\n> {line}\n"
+        )
+    };
+    let [base, ours, theirs] = ["One", "Uno", "Eins"].map(file);
+    let merge = merge_hss(base.as_bytes(), ours.as_bytes(), theirs.as_bytes()).unwrap();
+    let both = merge.render_resolved(&[Resolution::Both]).unwrap();
+    let read = parse_hss(both.as_bytes());
+    assert!(
+        read.diagnostics.is_empty(),
+        "{:?}\n{both}",
+        read.diagnostics
+    );
+    assert_eq!(both.matches("\n@aaaaaaaa ").count(), 1, "{both}");
+    assert_eq!(both.matches("# aaaaaaaa opens the scene.").count(), 2);
+}
+
+#[test]
+fn markers_surround_only_the_conflicting_block() {
+    let merge = merge_hss(
+        BASE.as_bytes(),
+        edit(&[("> One", "> Uno"), ("> Three", "> Tres")]).as_bytes(),
+        edit(&[("> One", "> Ein")]).as_bytes(),
+    )
+    .unwrap();
+    let block = |text: &str| format!("@aaaaaaaa 1 2\nstyle: Default\n> {text}\n");
+    let marked = format!(
+        "<<<<<<< main\n{}=======\n{}>>>>>>> topic\n",
+        block("Uno"),
+        block("Ein")
+    );
+    assert_eq!(
+        merge.render_with_conflict_markers("main", "topic", 7),
+        edit(&[(&block("One"), &marked), ("> Three", "> Tres")])
+    );
+}
+
+#[test]
+fn staging_each_row_of_a_diff_gives_the_new_file() {
+    let added = format!("{B}{}", line("dddddddd", 4, "New"));
+    let c_first = format!("{C}[karaoke kkkkkkkk]");
+    let new = edit(&[
+        ("title: Episode 1\n", ""),
+        ("72 Gandhi Sans", "60 Gandhi Sans"),
+        ("[group gggggggg] Opening\n\n", ""),
+        ("> One", "> Uno"),
+        (B, &added),
+        (C, ""),
+        ("[karaoke kkkkkkkk]", &c_first),
+    ]);
+    let mut staged = BASE.to_owned();
+    let diff = diff_hss(BASE.as_bytes(), new.as_bytes()).unwrap();
+    let kinds: Vec<_> = diff
+        .rows
+        .iter()
+        .map(|row| (row.kind, row.old_row, row.new_row))
+        .collect();
+    use HssChangeKind::{Added, Changed, Moved, Removed};
+    assert_eq!(
+        kinds[..5],
+        [
+            (Removed, None, None),
+            (Changed, None, None),
+            (Removed, None, None),
+            (Changed, Some(0), Some(0)),
+            (Added, None, Some(2)),
+        ]
+    );
+    assert!(kinds[5..].iter().all(|(kind, ..)| *kind == Moved));
+    let text = &diff.rows[3].fields[0];
+    assert_eq!(
+        (text.name.as_str(), text.old.as_deref(), text.new.as_deref()),
+        (">", Some("One"), Some("Uno"))
+    );
+    assert_eq!(
+        (diff.rows[3].old_text_line, diff.rows[3].new_text_line),
+        (Some(12), Some(9))
+    );
+
+    for row in &diff.rows {
+        staged = stage_row(staged.as_bytes(), new.as_bytes(), row).unwrap();
+    }
+    assert_eq!(staged, new);
+}
+
+#[test]
+fn files_that_cannot_be_matched_by_block_are_refused() {
+    let twice = format!("{BASE}\n{B}");
+    let cases = [
+        (
+            BASE.replace("Source 1", "Source 9"),
+            HssMergeRefusal::NewerVersion(9),
+        ),
+        (
+            BASE.replace("seed:", "requires: warp\nseed:"),
+            HssMergeRefusal::UnknownRequires("warp".to_owned()),
+        ),
+        (
+            BASE.replace("aaaaaaaa 1", "aaaaaaaa soon"),
+            HssMergeRefusal::Errors {
+                line: 12,
+                column: 11,
+            },
+        ),
+        (twice, HssMergeRefusal::RepeatedBlock { line: 38 }),
+    ];
+    for (theirs, refusal) in cases {
+        assert_eq!(
+            merge_hss(BASE.as_bytes(), BASE.as_bytes(), theirs.as_bytes()).unwrap_err(),
+            refusal
+        );
+    }
+}
+
+#[test]
+fn each_repeated_field_keeps_its_own_comment() {
+    let source = "HikariSub Source 1
+automation: scripts/a.lua
+# for the signs
+automation: scripts/b.lua
+# for the songs
+automation: scripts/c.lua
+";
+    let mut document = parse_hss(source.as_bytes()).document;
+    document.header.meta.edited = true;
+    assert_eq!(String::from_utf8(encode_hss(&document)).unwrap(), source);
+}

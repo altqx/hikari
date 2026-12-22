@@ -17,7 +17,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
 use hikari_shell::{
     HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    colour_to_rgba, parse_accel,
+    ShowFocusedContextMenu, colour_to_rgba, parse_accel,
 };
 use hikari_subtitle::Document;
 use hikari_task_pool::TaskPool;
@@ -287,7 +287,6 @@ pub enum TabBarFocusKey {
     Left,
     Right,
     Menu,
-    ShiftF10,
 }
 
 #[derive(Clone, Debug)]
@@ -1943,7 +1942,7 @@ impl TabWorkspaceController {
             TabBarFocusKey::Right => {
                 self.focused_tab = Some((cur + 1).min(count - 1));
             }
-            TabBarFocusKey::Menu | TabBarFocusKey::ShiftF10 => {
+            TabBarFocusKey::Menu => {
                 let _ = self.open_tab_menu(Some(cur));
             }
         }
@@ -2499,8 +2498,6 @@ impl TabBarView {
         match ks.key.as_str() {
             "left" => Some(TabBarFocusKey::Left),
             "right" => Some(TabBarFocusKey::Right),
-            "menu" | "contextmenu" => Some(TabBarFocusKey::Menu),
-            "f10" if ks.modifiers.shift => Some(TabBarFocusKey::ShiftF10),
             _ => None,
         }
     }
@@ -2537,6 +2534,12 @@ impl Render for TabBarView {
             .id("document-tab-bar")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(
+                cx.listener(|this, _: &ShowFocusedContextMenu, _window, cx| {
+                    this.controller.handle_tab_bar_key(TabBarFocusKey::Menu);
+                    cx.notify();
+                }),
+            )
             .flex()
             .flex_row_for(dir)
             .w_full()
