@@ -2,16 +2,19 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hikari_base64::{decode as b64_decode, encode as b64_encode};
-use hikari_plugin_protocol::manifest::{Manifest, ProgramRun};
+use hikari_plugin_protocol::manifest::{Confinement, Manifest, ProgramRun};
+use hikari_seams::{ProcessHandle, ProcessStart, SandboxProfile, StartedProcess};
 use serde_json::{Map, Value};
 
+use crate::confinement::{
+    ProgramConfinement, StartRefusal, base_environment, program_profile_name, start_confined,
+};
 use crate::package::this_platform;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
@@ -20,6 +23,7 @@ pub const MAX_EVENT_CHUNK_BYTES: usize = 64 * 1024;
 pub const MAX_STDERR_LINES_PER_MINUTE: usize = 20;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 120_000;
+const EXIT_POLL: Duration = Duration::from_millis(10);
 
 static PROCESS_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -65,14 +69,6 @@ pub struct ProgramRunRequest {
     pub stdin: String,
     pub encoding: ProgramEncoding,
     pub timeout_ms: Option<u64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProgramLaunch {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
-    pub cwd: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,17 +136,6 @@ pub struct PluginProgramContext {
     pub settings: Map<String, Value>,
 }
 
-/// Optional confinement hook invoked before spawning a plugin program with its allowed file paths.
-pub trait ProgramSandbox: Send + Sync {
-    fn configure(&self, cmd: &mut Command, allow_read: &[PathBuf], allow_write: &[PathBuf]);
-}
-
-pub struct NoopSandbox;
-
-impl ProgramSandbox for NoopSandbox {
-    fn configure(&self, _cmd: &mut Command, _allow_read: &[PathBuf], _allow_write: &[PathBuf]) {}
-}
-
 type PluginLookupFn = Arc<dyn Fn(&str) -> Option<PluginProgramContext> + Send + Sync>;
 type DownloadResolveFn = Arc<dyn Fn(&str, &ProgramRun) -> Option<PathBuf> + Send + Sync>;
 type StderrLogFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -183,10 +168,12 @@ impl StderrLimiter {
     }
 }
 
+type SharedChild = Arc<Mutex<Box<dyn ProcessHandle>>>;
+
 struct RunningProcess {
     plugin_id: String,
-    child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    child: SharedChild,
+    stdin: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -225,7 +212,7 @@ fn release_reserved(reserved: &mut BTreeMap<String, usize>, plugin_id: &str) {
 pub struct PluginPrograms {
     lookup: PluginLookupFn,
     download_resolver: DownloadResolveFn,
-    sandbox: Arc<dyn ProgramSandbox>,
+    confinement: ProgramConfinement,
     stderr_log: StderrLogFn,
     event_sink: EventSinkFn,
     limiter: Arc<Mutex<StderrLimiter>>,
@@ -236,14 +223,14 @@ impl PluginPrograms {
     pub fn new(
         lookup: impl Fn(&str) -> Option<PluginProgramContext> + Send + Sync + 'static,
         download_resolver: impl Fn(&str, &ProgramRun) -> Option<PathBuf> + Send + Sync + 'static,
-        sandbox: Arc<dyn ProgramSandbox>,
+        confinement: ProgramConfinement,
         stderr_log: impl Fn(&str, &str) + Send + Sync + 'static,
         event_sink: impl Fn(ProgramEvent) + Send + Sync + 'static,
     ) -> Self {
         Self {
             lookup: Arc::new(lookup),
             download_resolver: Arc::new(download_resolver),
-            sandbox,
+            confinement,
             stderr_log: Arc::new(stderr_log),
             event_sink: Arc::new(event_sink),
             limiter: Arc::new(Mutex::new(StderrLimiter::new())),
@@ -265,11 +252,11 @@ impl PluginPrograms {
         Ok(plugin_id)
     }
 
-    fn prepare_command(
+    fn prepare(
         &self,
         plugin_id: &str,
         req: &ProgramRunRequest,
-    ) -> Result<Command, ProgramError> {
+    ) -> Result<(SandboxProfile, ProcessStart), ProgramError> {
         let ctx = (self.lookup)(plugin_id)
             .ok_or_else(|| ProgramError::NotFound(format!("unknown plugin {plugin_id}")))?;
         let prog = ctx
@@ -287,19 +274,47 @@ impl PluginPrograms {
                 message: format!("{} is not available on {plat}", req.program),
             })?;
 
-        let exe = if run.download.is_some() {
-            (self.download_resolver)(plugin_id, run).ok_or_else(|| ProgramError::Unavailable {
-                reason: "not_downloaded".to_owned(),
-                message: format!("{} is not downloaded", req.program),
-            })?
+        let (exe, folders_above) = if let Some(download) = &run.download {
+            let exe = (self.download_resolver)(plugin_id, run).ok_or_else(|| {
+                ProgramError::Unavailable {
+                    reason: "not_downloaded".to_owned(),
+                    message: format!("{} is not downloaded", req.program),
+                }
+            })?;
+            (exe, download.entry.matches('/').count())
         } else {
-            resolve_bundled_exe(&ctx.package_dir, &run.path).ok_or_else(|| {
+            let exe = resolve_bundled_exe(&ctx.package_dir, &run.path).ok_or_else(|| {
                 ProgramError::Unavailable {
                     reason: "missing".to_owned(),
                     message: format!("bundled program {} is missing", req.program),
                 }
-            })?
+            })?;
+            (exe, 0)
         };
+        let own_folder = exe
+            .ancestors()
+            .nth(folders_above + 1)
+            .map(Path::to_path_buf);
+
+        let network_allowed = (self.confinement.network_allowed)();
+        let mut low_rights_helper = None;
+        if cfg!(windows) && prog.confinement == Confinement::LowIntegrity {
+            if !network_allowed {
+                return Err(ProgramError::Unavailable {
+                    reason: "network_off".to_owned(),
+                    message: format!(
+                        "{} needs “Let plugins connect to the internet” on.",
+                        prog.title
+                    ),
+                });
+            }
+            low_rights_helper = Some(
+                self.confinement
+                    .low_rights_helper
+                    .clone()
+                    .unwrap_or_default(),
+            );
+        }
 
         let mut expanded_args = Vec::with_capacity(run.args.len() + req.args.len());
         for raw in run.args.iter().chain(req.args.iter()) {
@@ -308,40 +323,58 @@ impl PluginPrograms {
 
         let tmp_dir = ctx.cache_dir.join("tmp");
         let _ = fs::create_dir_all(&tmp_dir);
+        let _ = fs::create_dir_all(&ctx.data_dir);
 
-        let mut cmd = Command::new(&exe);
-        cmd.args(&expanded_args);
-        cmd.env_clear();
-        cmd.env("TEMP", &tmp_dir);
-        cmd.env("TMP", &tmp_dir);
-        #[cfg(windows)]
-        {
-            if let Ok(sr) = std::env::var("SystemRoot") {
-                cmd.env("SystemRoot", sr);
-            }
-        }
+        let mut environment = base_environment(&tmp_dir);
         for (k, v) in &run.env {
-            let val = expand_tokens(v, &ctx, &req.files)?;
-            cmd.env(k, val);
+            environment.insert(k.clone(), expand_tokens(v, &ctx, &req.files)?);
         }
 
-        let mut allow_read = vec![
-            ctx.package_dir.clone(),
-            ctx.data_dir.clone(),
-            tmp_dir.clone(),
-        ];
-        let mut allow_write = vec![ctx.data_dir.clone(), tmp_dir];
+        let mut profile = SandboxProfile {
+            name: program_profile_name(plugin_id, &prog.id),
+            read_execute: own_folder.into_iter().collect(),
+            read_write: vec![ctx.data_dir.clone(), ctx.cache_dir.clone()],
+            network: prog.network && network_allowed,
+            low_rights_helper,
+            ..SandboxProfile::default()
+        };
         for file in &req.files {
-            allow_read.push(file.path.clone());
             if file.writable {
-                allow_write.push(file.path.clone());
+                profile.read_write.push(file.path.clone());
+            } else {
+                profile.read.push(file.path.clone());
             }
         }
-        self.sandbox.configure(&mut cmd, &allow_read, &allow_write);
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        Ok(cmd)
+        let start = ProcessStart {
+            program: exe,
+            arguments: expanded_args,
+            environment,
+            working_directory: Some(ctx.data_dir),
+        };
+        Ok((profile, start))
+    }
+
+    fn start_process(
+        &self,
+        plugin_id: &str,
+        req: &ProgramRunRequest,
+    ) -> Result<StartedProcess, ProgramError> {
+        let (profile, start) = self.prepare(plugin_id, req)?;
+        start_confined(self.confinement.launcher.as_ref(), &profile, &start).map_err(|refusal| {
+            match refusal {
+                StartRefusal::Sandbox(why) => {
+                    (self.confinement.refused)(plugin_id, &why);
+                    ProgramError::Unavailable {
+                        reason: "sandbox".to_owned(),
+                        message: format!("The sandbox can’t apply here: {why}"),
+                    }
+                }
+                StartRefusal::Spawn(e) => ProgramError::Unavailable {
+                    reason: "spawn_failed".to_owned(),
+                    message: format!("failed to spawn {}: {e}", req.program),
+                },
+            }
+        })
     }
 
     fn log_stderr_line(&self, plugin_id: &str, line: &str) {
@@ -355,33 +388,15 @@ impl PluginPrograms {
         }
     }
 
-    /// Resolves a declared program into the executable, arguments and environment of a long-lived server.
-    pub fn launch(&self, plugin_id: &str, program: &str) -> Result<ProgramLaunch, ProgramError> {
-        let request = ProgramRunRequest {
-            program: program.to_owned(),
-            ..ProgramRunRequest::default()
-        };
-        let cmd = self.prepare_command(plugin_id, &request)?;
-        let ctx = (self.lookup)(plugin_id)
-            .ok_or_else(|| ProgramError::NotFound(format!("unknown plugin {plugin_id}")))?;
-        let _ = fs::create_dir_all(&ctx.data_dir);
-        Ok(ProgramLaunch {
-            program: PathBuf::from(cmd.get_program()),
-            args: cmd
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect(),
-            env: cmd
-                .get_envs()
-                .filter_map(|(k, v)| {
-                    Some((
-                        k.to_string_lossy().into_owned(),
-                        v?.to_string_lossy().into_owned(),
-                    ))
-                })
-                .collect(),
-            cwd: Some(ctx.data_dir),
-        })
+    /// Starts a declared program as a long-lived server.
+    pub fn launch(&self, plugin_id: &str, program: &str) -> Result<StartedProcess, ProgramError> {
+        self.start_process(
+            plugin_id,
+            &ProgramRunRequest {
+                program: program.to_owned(),
+                ..ProgramRunRequest::default()
+            },
+        )
     }
 
     /// Runs a manifest-declared program to completion with bounded output and timeout.
@@ -401,15 +416,12 @@ impl PluginPrograms {
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(1, MAX_TIMEOUT_MS);
 
-        let mut cmd = self.prepare_command(plugin_id, req)?;
-        let mut child = spawn_retrying_busy(&mut cmd).map_err(|e| ProgramError::Unavailable {
-            reason: "spawn_failed".to_owned(),
-            message: format!("failed to spawn {}: {e}", req.program),
-        })?;
-
-        let stdin_pipe = child.stdin.take();
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
+        let StartedProcess {
+            handle: mut child,
+            stdin: mut stdin_pipe,
+            stdout: stdout_pipe,
+            stderr: stderr_pipe,
+        } = self.start_process(plugin_id, req)?;
         let too_large = Arc::new(AtomicBool::new(false));
 
         let out_flag = Arc::clone(&too_large);
@@ -417,10 +429,8 @@ impl PluginPrograms {
         let err_flag = Arc::clone(&too_large);
         let err_handle = thread::spawn(move || read_bounded_stream(stderr_pipe, &err_flag));
         let in_handle = thread::spawn(move || {
-            if let Some(mut stdin) = stdin_pipe
-                && !stdin_bytes.is_empty()
-            {
-                let _ = stdin.write_all(&stdin_bytes);
+            if !stdin_bytes.is_empty() {
+                let _ = stdin_pipe.write_all(&stdin_bytes);
             }
         });
 
@@ -428,18 +438,20 @@ impl PluginPrograms {
         let mut timed_out = false;
         let status = loop {
             if too_large.load(Ordering::SeqCst) {
-                let _ = child.kill();
+                child.kill_tree();
                 break child.wait();
             }
-            match child.try_wait() {
-                Ok(Some(st)) => break Ok(st),
+            match child.wait_timeout(EXIT_POLL) {
+                Ok(Some(code)) => {
+                    child.kill_tree();
+                    break Ok(code);
+                }
                 Ok(None) => {
                     if Instant::now() >= deadline {
                         timed_out = true;
-                        let _ = child.kill();
+                        child.kill_tree();
                         break child.wait();
                     }
-                    thread::sleep(Duration::from_millis(10));
                 }
                 Err(e) => break Err(e),
             }
@@ -470,7 +482,7 @@ impl PluginPrograms {
             self.log_stderr_line(plugin_id, line);
         }
 
-        let exit_code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
+        let exit_code = status.unwrap_or(-1);
         let (stdout, stderr) = match req.encoding {
             ProgramEncoding::Utf8 => (
                 String::from_utf8_lossy(&stdout_bytes).into_owned(),
@@ -517,15 +529,14 @@ impl PluginPrograms {
             }
         };
 
-        let mut cmd = self.prepare_command(plugin_id, req)?;
-        let mut child = spawn_retrying_busy(&mut cmd).map_err(|e| ProgramError::Unavailable {
-            reason: "spawn_failed".to_owned(),
-            message: format!("failed to spawn {}: {e}", req.program),
-        })?;
+        let StartedProcess {
+            handle: child,
+            stdin,
+            stdout: stdout_pipe,
+            stderr: stderr_pipe,
+        } = self.start_process(plugin_id, req)?;
 
-        let stdin = Arc::new(Mutex::new(child.stdin.take()));
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
         let proc_id = format!("proc-{}", PROCESS_SEQ.fetch_add(1, Ordering::Relaxed));
         let child_arc = Arc::new(Mutex::new(child));
         let stopped = Arc::new(AtomicBool::new(false));
@@ -550,26 +561,24 @@ impl PluginPrograms {
         let pid_out = plugin_id.to_owned();
         let proc_out = proc_id.clone();
         let out_thread = thread::spawn(move || {
-            if let Some(pipe) = stdout_pipe {
-                let mut reader = BufReader::new(pipe);
-                let mut buf = Vec::new();
-                loop {
-                    let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
-                    if n == 0 {
-                        break;
-                    }
-                    let data = match encoding {
-                        ProgramEncoding::Utf8 => String::from_utf8_lossy(&buf).into_owned(),
-                        ProgramEncoding::Base64 => b64_encode(&buf),
-                    };
-                    (sink_out)(ProgramEvent::Output {
-                        plugin_id: pid_out.clone(),
-                        process: proc_out.clone(),
-                        stream: "stdout",
-                        data,
-                        encoding,
-                    });
+            let mut reader = BufReader::new(stdout_pipe);
+            let mut buf = Vec::new();
+            loop {
+                let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
+                if n == 0 {
+                    break;
                 }
+                let data = match encoding {
+                    ProgramEncoding::Utf8 => String::from_utf8_lossy(&buf).into_owned(),
+                    ProgramEncoding::Base64 => b64_encode(&buf),
+                };
+                (sink_out)(ProgramEvent::Output {
+                    plugin_id: pid_out.clone(),
+                    process: proc_out.clone(),
+                    stream: "stdout",
+                    data,
+                    encoding,
+                });
             }
         });
 
@@ -579,35 +588,33 @@ impl PluginPrograms {
         let pid_err = plugin_id.to_owned();
         let proc_err = proc_id.clone();
         let err_thread = thread::spawn(move || {
-            if let Some(pipe) = stderr_pipe {
-                let mut reader = BufReader::new(pipe);
-                let mut buf = Vec::new();
-                loop {
-                    let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
-                    if n == 0 {
-                        break;
-                    }
-                    let text = String::from_utf8_lossy(&buf);
-                    let trimmed = text.trim_end_matches(['\r', '\n']);
-                    let allowed = limiter_err
-                        .lock()
-                        .map(|mut lim| lim.allow(&pid_err, Instant::now()))
-                        .unwrap_or(false);
-                    if allowed {
-                        (log_err)(&pid_err, trimmed);
-                    }
-                    let data = match encoding {
-                        ProgramEncoding::Utf8 => text.into_owned(),
-                        ProgramEncoding::Base64 => b64_encode(&buf),
-                    };
-                    (sink_err)(ProgramEvent::Output {
-                        plugin_id: pid_err.clone(),
-                        process: proc_err.clone(),
-                        stream: "stderr",
-                        data,
-                        encoding,
-                    });
+            let mut reader = BufReader::new(stderr_pipe);
+            let mut buf = Vec::new();
+            loop {
+                let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
+                if n == 0 {
+                    break;
                 }
+                let text = String::from_utf8_lossy(&buf);
+                let trimmed = text.trim_end_matches(['\r', '\n']);
+                let allowed = limiter_err
+                    .lock()
+                    .map(|mut lim| lim.allow(&pid_err, Instant::now()))
+                    .unwrap_or(false);
+                if allowed {
+                    (log_err)(&pid_err, trimmed);
+                }
+                let data = match encoding {
+                    ProgramEncoding::Utf8 => text.into_owned(),
+                    ProgramEncoding::Base64 => b64_encode(&buf),
+                };
+                (sink_err)(ProgramEvent::Output {
+                    plugin_id: pid_err.clone(),
+                    process: proc_err.clone(),
+                    stream: "stderr",
+                    data,
+                    encoding,
+                });
             }
         });
 
@@ -702,7 +709,7 @@ impl PluginPrograms {
         if let Some(entry) = target {
             entry.stopped.store(true, Ordering::SeqCst);
             if let Ok(mut child) = entry.child.lock() {
-                let _ = child.kill();
+                child.kill_tree();
             }
             if let Ok(mut stdin) = entry.stdin.try_lock() {
                 *stdin = None;
@@ -742,7 +749,9 @@ impl PluginPrograms {
         }
         for p in to_kill {
             p.stopped.store(true, Ordering::SeqCst);
-            kill_and_reap(&p.child);
+            if let Ok(mut child) = p.child.lock() {
+                child.kill_tree();
+            }
             if let Ok(mut stdin) = p.stdin.try_lock() {
                 *stdin = None;
             }
@@ -759,7 +768,9 @@ impl PluginPrograms {
         }
         for p in to_kill {
             p.stopped.store(true, Ordering::SeqCst);
-            kill_and_reap(&p.child);
+            if let Ok(mut child) = p.child.lock() {
+                child.kill_tree();
+            }
             if let Ok(mut stdin) = p.stdin.try_lock() {
                 *stdin = None;
             }
@@ -767,51 +778,19 @@ impl PluginPrograms {
     }
 }
 
-fn spawn_retrying_busy(cmd: &mut Command) -> std::io::Result<Child> {
-    for attempt in 0..8 {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 7 => {
-                thread::sleep(Duration::from_millis(5 * (attempt + 1)));
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    cmd.spawn()
-}
-
-fn wait_for_exit_polling(child: &Mutex<Child>) -> i32 {
+fn wait_for_exit_polling(child: &Mutex<Box<dyn ProcessHandle>>) -> i32 {
     loop {
         let step = {
             let Ok(mut guard) = child.lock() else {
                 return -1;
             };
-            guard.try_wait()
+            guard.wait_timeout(Duration::ZERO)
         };
         match step {
-            Ok(Some(status)) => return status.code().unwrap_or(-1),
-            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Ok(Some(code)) => return code,
+            Ok(None) => thread::sleep(EXIT_POLL),
             Err(_) => return -1,
         }
-    }
-}
-
-fn kill_and_reap(child: &Mutex<Child>) {
-    if let Ok(mut guard) = child.lock() {
-        let _ = guard.kill();
-    }
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        let done = {
-            let Ok(mut guard) = child.lock() else {
-                return;
-            };
-            !matches!(guard.try_wait(), Ok(None))
-        };
-        if done {
-            return;
-        }
-        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -844,10 +823,7 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>, max_bytes: u
     out.len()
 }
 
-fn read_bounded_stream<R: Read>(pipe: Option<R>, overflow: &AtomicBool) -> (Vec<u8>, bool) {
-    let Some(mut pipe) = pipe else {
-        return (Vec::new(), false);
-    };
+fn read_bounded_stream(mut pipe: impl Read, overflow: &AtomicBool) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {

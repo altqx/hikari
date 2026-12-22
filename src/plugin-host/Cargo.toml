@@ -14,6 +14,7 @@ layer = "L4-helper"
 hikari-api = { path = "../api" }
 hikari-base64.workspace = true
 hikari-helper-framing.workspace = true
+hikari-os-hooks.workspace = true
 hikari-plugin-host-sys.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }

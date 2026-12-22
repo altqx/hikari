@@ -2,6 +2,7 @@
 
 pub mod api_hosts;
 pub mod archive;
+pub mod confinement;
 pub mod installer;
 pub mod marketplace;
 pub mod media;
@@ -19,7 +20,6 @@ pub mod net;
 pub mod package;
 pub mod popups;
 pub mod program_downloads;
-pub mod program_plugin;
 pub mod programs;
 pub mod qml_imports;
 pub mod secrets;

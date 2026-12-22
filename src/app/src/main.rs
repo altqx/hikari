@@ -4,6 +4,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod ai_ports;
+#[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
 mod audio_wiring;
 mod automation_plugins;
@@ -55,7 +56,7 @@ use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
-    OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
+    OsCredentialStore, OsSandbox, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
     install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
@@ -70,6 +71,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
+use hikari_plugin_runtime::supervisor::ConfinedHostProcessFactory;
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
@@ -1336,7 +1338,10 @@ fn main() -> ExitCode {
     // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
-    let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
+    let plugin_runtime = PluginRuntimeGlobal::with_factory(
+        user_folder_for_app.clone(),
+        Some(Arc::new(ConfinedHostProcessFactory(Arc::new(OsSandbox)))),
+    );
     let (services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
     if let Err(err) =

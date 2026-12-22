@@ -2,6 +2,7 @@ mod plugin_api;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,30 +11,31 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Global};
+use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
     DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblem, LanguageProblemsSink,
     LanguageProblemsStore, LanguageServerConfig, LanguageServers, LanguageServersWiring,
-    LspProcessSpec, OpenDocument, RegisteredLanguageServer, ServerScope, TagHandling,
-    utf16_range_to_byte_range,
+    OpenDocument, RegisteredLanguageServer, ServerScope, TagHandling, utf16_range_to_byte_range,
 };
 use hikari_document::LineId;
+use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::{
     LanguageServerScope, LanguageServerTags, Manifest, setting_values,
 };
 use hikari_plugin_protocol::project_plugins::{ProjectPlugins, project_settings};
 use hikari_plugin_protocol::wire::ServiceCall;
+use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
-use hikari_plugin_runtime::programs::{
-    NoopSandbox, PluginProgramContext, PluginPrograms, ProgramError,
-};
+use hikari_plugin_runtime::programs::{PluginProgramContext, PluginPrograms, ProgramError};
 use hikari_plugin_runtime::secrets::PluginSecrets;
+use hikari_plugin_runtime::supervisor::HostError;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginRuntimeGlobal, answer_service, emit_plugin_event, fire_plugin_timers,
-    plugin_secrets,
+    plugin_secrets, report_sandbox_refusal,
 };
-use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker};
+use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, StartedProcess};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
@@ -67,6 +69,8 @@ struct Shared {
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
+    network_allowed: AtomicBool,
+    sandbox_refusals: Mutex<Vec<(String, String)>>,
     revision: AtomicU64,
     snapshots: Mutex<plugin_api::Snapshots>,
     api: Mutex<plugin_api::ApiState>,
@@ -153,6 +157,8 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let shared = Arc::new(Shared::default());
 
     let lookup_shared = shared.clone();
+    let network_shared = shared.clone();
+    let refused_shared = shared.clone();
     let programs = Arc::new(PluginPrograms::new(
         move |id| {
             let plugins = lock(&lookup_shared.plugins);
@@ -166,7 +172,18 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
             })
         },
         move |id, run| resolver.file(id, run),
-        Arc::new(NoopSandbox),
+        ProgramConfinement {
+            launcher: Arc::new(OsSandbox),
+            network_allowed: Arc::new(move || {
+                network_shared.network_allowed.load(Ordering::SeqCst)
+            }),
+            low_rights_helper: env::current_exe()
+                .ok()
+                .and_then(|own| low_rights_helper_beside(&own)),
+            refused: Arc::new(move |plugin, why| {
+                lock(&refused_shared.sandbox_refusals).push((plugin.to_owned(), why.to_owned()));
+            }),
+        },
         |_, _| {},
         |_| {},
     ));
@@ -179,7 +196,7 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let wiring = LanguageServersWiring {
         servers: Some(Arc::new(move || registered_servers(&servers_shared))),
         start: Some(Arc::new(move |plugin, server| {
-            start_spec(&start_programs, &settings_shared, plugin, server)
+            start_server(&start_programs, &settings_shared, plugin, server)
         })),
         settings: Some(Arc::new({
             let shared = shared.clone();
@@ -269,12 +286,12 @@ fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
     out
 }
 
-fn start_spec(
+fn start_server(
     programs: &PluginPrograms,
     shared: &Shared,
     plugin: &str,
     server: &str,
-) -> Result<LspProcessSpec, String> {
+) -> Result<StartedProcess, String> {
     let program = lock(&shared.plugins)
         .get(plugin)
         .and_then(|p| {
@@ -285,15 +302,9 @@ fn start_spec(
                 .map(|s| s.program.clone())
         })
         .ok_or_else(|| "The plugin isn’t on.".to_owned())?;
-    let launch = programs
+    programs
         .launch(plugin, &program)
-        .map_err(|err| program_error_text(&err))?;
-    Ok(LspProcessSpec {
-        program: launch.program,
-        args: launch.args,
-        env: launch.env,
-        cwd: launch.cwd,
-    })
+        .map_err(|err| program_error_text(&err))
 }
 
 fn program_error_text(err: &ProgramError) -> String {
@@ -308,6 +319,17 @@ fn program_error_text(err: &ProgramError) -> String {
 }
 
 fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
+    let network = cx
+        .try_global::<SettingsHandle>()
+        .is_some_and(|s| s.0.read(cx).boolean(ids::PLUGINS_NETWORK, WindowId(0)));
+    global
+        .shared
+        .network_allowed
+        .store(network, Ordering::SeqCst);
+    let refusals = std::mem::take(&mut *lock(&global.shared.sandbox_refusals));
+    for (plugin, why) in refusals {
+        report_sandbox_refusal(&plugin, &why, cx);
+    }
     let resettled = sync_plugins(global, tracked, cx);
     finish_downloads(global, tracked, cx);
     let docs_before = tracked.docs.clone();
@@ -356,9 +378,12 @@ fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
     };
     let supervisor = rt.with_state(|st| st.supervisor.clone());
     for id in ready {
-        let _ = supervisor.try_with(|sup| {
+        let started = supervisor.try_with(|sup| {
             sup.ensure_started(&id, &mut |plugin, call| answer_service(cx, plugin, call))
         });
+        if let Err(HostError::SandboxUnavailable(why)) = started {
+            report_sandbox_refusal(&id, &why, cx);
+        }
         tracked.started.insert(id);
     }
 }
@@ -531,9 +556,7 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
     global.servers.servers_changed();
 
-    let network = cx
-        .try_global::<SettingsHandle>()
-        .is_none_or(|s| s.0.read(cx).boolean(ids::PLUGINS_NETWORK, WindowId(0)));
+    let network = global.shared.network_allowed.load(Ordering::SeqCst);
     for (id, entry) in &tracked.plugins {
         let missing = lock(&global.downloads).missing(id, &entry.manifest);
         if missing.is_empty() || !tracked.fetching.insert(id.clone()) {

@@ -187,7 +187,7 @@ impl PluginsPanelView {
             );
         }
 
-        if let Some(reason) = &details.revoked_reason {
+        for reason in details.revoked_reason.iter().chain(&details.last_error) {
             pane = pane.child(div().text_xs().text_color(danger).child(reason.clone()));
         }
 

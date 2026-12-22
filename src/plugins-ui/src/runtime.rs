@@ -18,7 +18,7 @@ use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::panel_tree_problem;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::supervisor::{
-    HostLaunchConfig, HostProcessFactory, OsHostProcessFactory, PluginRegistryBridge,
+    HostLaunchConfig, HostProcessFactory, NoHostProcessFactory, PluginRegistryBridge,
     PluginRunState, PluginSupervisor, SupervisorHandle,
 };
 use hikari_seams::{EditorCompletionProvider, NodePluginProvider};
@@ -218,7 +218,7 @@ pub struct PluginRuntimeState {
 impl PluginRuntimeState {
     fn new(user_dir: Option<PathBuf>, factory: Option<Arc<dyn HostProcessFactory>>) -> Self {
         let supervisor = SupervisorHandle::new(PluginSupervisor::new(
-            factory.unwrap_or_else(|| Arc::new(OsHostProcessFactory)),
+            factory.unwrap_or_else(|| Arc::new(NoHostProcessFactory)),
         ));
         Self {
             user_dir,

@@ -12,7 +12,7 @@ use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::InstallReview;
-use hikari_plugin_runtime::supervisor::{BidirectionalHostProcessFactory, HostLaunchConfig};
+use hikari_plugin_runtime::supervisor::{HostError, HostLaunchConfig};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec,
     FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, MenuContributions, MenuItem,
@@ -121,7 +121,7 @@ pub fn load_installed_plugins(rt: &PluginRuntimeGlobal) -> usize {
             plugin_id: id.clone(),
             plugin_root: root.clone(),
             wasm_path: root.join(&manifest.wasm),
-            cache_dir: installer.cache_folder(&id),
+            compiled_dir: installer.compiled_folder(&id),
             data_dir: data_dir.clone(),
             cancel_grace: CANCEL_GRACE,
         });
@@ -187,6 +187,28 @@ pub fn report_error(title_ftl: &str, reason: &str, cx: &mut App) {
     toast(ToastLevel::Error, format!("{title}\n{reason}"), cx);
 }
 
+/// Tells the user, once per reason, that a plugin or its program wasn't started because it can't be sandboxed here.
+pub fn report_sandbox_refusal(plugin_id: &str, why: &str, cx: &mut App) {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
+        return;
+    };
+    let reason = tr(
+        cx,
+        "plugins-sandbox-not-applied",
+        &[("arg1", why.to_owned())],
+    );
+    let name = rt.with_state_mut(|st, _| {
+        let plugin = st.plugins.get_mut(plugin_id)?;
+        let known = plugin.last_error.replace(reason.clone());
+        (known.as_ref() != Some(&reason)).then(|| plugin.name.clone())
+    });
+    if let Some(name) = name {
+        let title = tr(cx, "plugins-didn-t-start-6ba6a093", &[("arg1", name)]);
+        toast(ToastLevel::Error, format!("{title}\n{reason}"), cx);
+        cx.refresh_windows();
+    }
+}
+
 fn plugin_command_id(plugin_id: &str, command: &str) -> String {
     format!("plugin.{plugin_id}.{command}")
 }
@@ -207,6 +229,10 @@ pub fn run_plugin_command(plugin_id: &str, command: &str, cx: &mut App) -> Resul
         )
     });
     result.map_err(|err| {
+        if let HostError::SandboxUnavailable(why) = &err {
+            report_sandbox_refusal(plugin_id, why, cx);
+            return why.clone();
+        }
         let name = rt.with_state(|st| {
             st.plugins
                 .get(plugin_id)
@@ -522,10 +548,6 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
     let (tx, mut rx) = mpsc::unbounded::<ServiceWork>();
     cx.set_global(ServiceWorkTx(tx));
     cx.set_global(StatusItemsTable::default());
-    let supervisor = rt.with_state(|st| st.supervisor.clone());
-    supervisor
-        .lock()
-        .set_factory(Arc::new(BidirectionalHostProcessFactory));
     cx.spawn(async move |cx| {
         while let Some(work) = rx.next().await {
             cx.update(|cx| match work {

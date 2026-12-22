@@ -75,6 +75,8 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 hikari-helper-host.workspace = true
+hikari-plugin-protocol.workspace = true
+hikari-plugin-runtime = { path = "../plugin-runtime" }
 
 [lints]
 workspace = true

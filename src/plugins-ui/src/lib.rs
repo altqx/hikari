@@ -39,7 +39,7 @@ pub use status_items::{
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, ShowPanel,
     answer_service, install_dev_folder, load_installed_plugins, register_plugins_wiring,
-    run_plugin_command, set_plugin_enabled,
+    report_sandbox_refusal, run_plugin_command, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

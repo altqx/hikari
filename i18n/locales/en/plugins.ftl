@@ -296,6 +296,8 @@ plugins-its-tools-that-only-read = Its tools that only read then run without ask
 
 plugins-it-didn-t-start = It didn’t start.
 
+plugins-sandbox-not-applied = It wasn’t started, because HikariSub can’t sandbox it on this computer: { $arg1 }
+
 plugins-it-stopped = It stopped.
 
 plugins-start-again = Start again

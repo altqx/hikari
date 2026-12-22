@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_api::registry::ApiResult;
+use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_runtime::api_hosts::{PluginApiReach, PluginApiSession};
+use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
-use hikari_plugin_runtime::programs::{NoopSandbox, PluginProgramContext, PluginPrograms};
+use hikari_plugin_runtime::programs::{PluginProgramContext, PluginPrograms};
 use serde_json::{Map, Value};
 
 /// Serves `files.*` and `programs.*` to a plugin under test, inside its data folder and the
@@ -22,6 +24,11 @@ fn programs_root() -> PathBuf {
     std::env::var_os("HIKARI_PLUGIN_PROGRAMS")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("hikari-test-plugin-programs"))
+}
+
+fn low_rights_helper() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    cfg!(windows).then(|| own.with_file_name("hikarisub-confine.exe"))
 }
 
 impl HarnessFiles {
@@ -49,7 +56,12 @@ impl HarnessFiles {
         let programs = PluginPrograms::new(
             move |id| (id == plugin_id).then(|| context.clone()),
             move |id, run| resolver.file(id, run),
-            Arc::new(NoopSandbox),
+            ProgramConfinement {
+                launcher: Arc::new(OsSandbox),
+                network_allowed: Arc::new(|| true),
+                low_rights_helper: low_rights_helper(),
+                refused: Arc::new(|_, _| {}),
+            },
             |_, _| {},
             |_| {},
         );

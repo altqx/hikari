@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::fs;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use hikari_helper_framing::{Decoder, Header, encode, kind};
@@ -17,9 +18,11 @@ use hikari_plugin_protocol::wire::{
 };
 use hikari_seams::{
     CompletionItem, EditorCompletionProvider, EditorField, HoverInfo, NodePluginDescriptor,
-    NodePluginProvider,
+    NodePluginProvider, ProcessHandle, ProcessStart, SandboxLauncher, StartedProcess,
 };
 use serde_json::{Value, json};
+
+use crate::confinement::{StartRefusal, base_environment, host_profile, start_confined};
 
 pub const DEFAULT_CANCEL_GRACE_MS: u64 = 500;
 pub const MAX_RESTART_COUNT: u32 = 3;
@@ -44,7 +47,8 @@ pub struct HostLaunchConfig {
     pub plugin_id: String,
     pub plugin_root: PathBuf,
     pub wasm_path: PathBuf,
-    pub cache_dir: PathBuf,
+    /// Where the host keeps the plugin's compiled code; only HikariSub and this host may write there.
+    pub compiled_dir: PathBuf,
     pub data_dir: PathBuf,
     pub cancel_grace: Duration,
 }
@@ -52,6 +56,8 @@ pub struct HostLaunchConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostError {
     NotStarted,
+    /// This machine can't enforce the host's sandbox, so it wasn't started.
+    SandboxUnavailable(String),
     SpawnFailed(String),
     Io(String),
     Protocol(String),
@@ -86,45 +92,44 @@ pub trait HostProcessFactory: Send + Sync {
     fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError>;
 }
 
-/// Default OS child-process implementation speaking `hikari-helper-framing` over stdin/stdout.
+/// A confined plugin host speaking `hikari-helper-framing` over stdin/stdout.
 pub struct ChildHostProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: ChildStdout,
+    child: Box<dyn ProcessHandle>,
+    stdin: Box<dyn Write + Send>,
+    stdout: Box<dyn Read + Send>,
     decoder: Decoder,
     session_id: u64,
     plugin_id: String,
 }
 
 impl ChildHostProcess {
-    pub fn spawn(config: &HostLaunchConfig) -> Result<Self, HostError> {
-        Self::spawn_with(config, false)
-    }
-
-    pub fn spawn_with(config: &HostLaunchConfig, bidirectional: bool) -> Result<Self, HostError> {
-        let mut cmd = Command::new(&config.host_binary);
-        cmd.arg("--serve");
-        if bidirectional {
-            cmd.arg("--bidirectional");
-        }
-        cmd.arg("--cache-dir")
-            .arg(&config.cache_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| HostError::SpawnFailed(e.to_string()))?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| HostError::SpawnFailed("missing stdin pipe".to_owned()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| HostError::SpawnFailed("missing stdout pipe".to_owned()))?;
+    fn spawn(launcher: &dyn SandboxLauncher, config: &HostLaunchConfig) -> Result<Self, HostError> {
+        let temp = config.compiled_dir.join("tmp");
+        fs::create_dir_all(&temp).map_err(|e| HostError::SpawnFailed(e.to_string()))?;
+        let profile = host_profile(
+            &config.host_binary,
+            &config.plugin_id,
+            &config.plugin_root,
+            &config.compiled_dir,
+        );
+        let start = ProcessStart {
+            program: config.host_binary.clone(),
+            arguments: vec!["--serve".to_owned(), "--bidirectional".to_owned()],
+            environment: base_environment(&temp),
+            working_directory: Some(config.compiled_dir.clone()),
+        };
+        let StartedProcess {
+            handle,
+            stdin,
+            stdout,
+            mut stderr,
+        } = start_confined(launcher, &profile, &start).map_err(|refusal| match refusal {
+            StartRefusal::Sandbox(why) => HostError::SandboxUnavailable(why),
+            StartRefusal::Spawn(e) => HostError::SpawnFailed(e.to_string()),
+        })?;
+        thread::spawn(move || io::copy(&mut stderr, &mut io::stderr()));
         Ok(Self {
-            child,
+            child: handle,
             stdin,
             stdout,
             decoder: Decoder::new(),
@@ -236,12 +241,11 @@ impl HostProcess for ChildHostProcess {
     }
 
     fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill_tree();
     }
 
     fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        matches!(self.child.wait_timeout(Duration::ZERO), Ok(None))
     }
 }
 
@@ -251,20 +255,21 @@ impl Drop for ChildHostProcess {
     }
 }
 
-pub struct OsHostProcessFactory;
+/// Starts plugin hosts in the sandbox; they may call back into host services while a request is in flight.
+pub struct ConfinedHostProcessFactory(pub Arc<dyn SandboxLauncher>);
 
-impl HostProcessFactory for OsHostProcessFactory {
+impl HostProcessFactory for ConfinedHostProcessFactory {
     fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError> {
-        Ok(Box::new(ChildHostProcess::spawn(config)?))
+        Ok(Box::new(ChildHostProcess::spawn(self.0.as_ref(), config)?))
     }
 }
 
-/// Spawns bidirectional hosts that may call back into host services while a request is in flight.
-pub struct BidirectionalHostProcessFactory;
+/// Starts nothing, for a runtime that no sandbox was given.
+pub struct NoHostProcessFactory;
 
-impl HostProcessFactory for BidirectionalHostProcessFactory {
-    fn spawn(&self, config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError> {
-        Ok(Box::new(ChildHostProcess::spawn_with(config, true)?))
+impl HostProcessFactory for NoHostProcessFactory {
+    fn spawn(&self, _config: &HostLaunchConfig) -> Result<Box<dyn HostProcess>, HostError> {
+        Err(HostError::NotStarted)
     }
 }
 
@@ -375,7 +380,7 @@ impl PluginSupervisor {
             plugin_id: plugin_id.to_owned(),
             version: managed.manifest.version.clone(),
             wasm_path: managed.config.wasm_path.clone(),
-            cwasm_path: Some(managed.config.cache_dir.join("plugin.cwasm")),
+            cwasm_path: Some(managed.config.compiled_dir.join("plugin.cwasm")),
             plugin_dir: Some(managed.config.plugin_root.clone()),
             locale: String::new(),
             tier: managed.manifest.tier,

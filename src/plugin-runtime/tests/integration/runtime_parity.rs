@@ -341,7 +341,7 @@ fn launch_cfg(id: &str) -> HostLaunchConfig {
         plugin_id: id.to_owned(),
         plugin_root: PathBuf::from("/tmp/p"),
         wasm_path: PathBuf::from("/tmp/p/main.wasm"),
-        cache_dir: PathBuf::from("/tmp/cache"),
+        compiled_dir: PathBuf::from("/tmp/compiled"),
         data_dir: PathBuf::from("/tmp/data"),
         cancel_grace: Duration::from_millis(10),
     }

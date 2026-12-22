@@ -2,8 +2,10 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,22 +14,80 @@ use common::TempDir;
 use hikari_plugin_protocol::manifest::{
     Confinement, Manifest, Program, ProgramDownload, ProgramRun,
 };
+use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::package::this_platform;
 use hikari_plugin_runtime::programs::{
-    PluginProgramContext, PluginPrograms, ProgramCaller, ProgramEncoding, ProgramEvent,
-    ProgramRunRequest, ProgramSandbox,
+    HandedFile, PluginProgramContext, PluginPrograms, ProgramCaller, ProgramEncoding, ProgramEvent,
+    ProgramRunRequest,
+};
+use hikari_seams::{
+    ProcessHandle, ProcessStart, SandboxCoverage, SandboxLauncher, SandboxProfile, StartedProcess,
 };
 use serde_json::{Map, json};
 
 const HELPER_EXE: &str = env!("CARGO_BIN_EXE_hikari-plugin-program-test-helper");
 
-struct EnvAllowlistSandbox;
+struct TestProcess(Child);
 
-impl ProgramSandbox for EnvAllowlistSandbox {
-    fn configure(&self, cmd: &mut Command, allow_read: &[PathBuf], _allow_write: &[PathBuf]) {
-        if let Ok(joined) = std::env::join_paths(allow_read) {
-            cmd.env("HIKARI_TEST_ALLOWED_READ", joined);
+impl ProcessHandle for TestProcess {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn wait(&mut self) -> io::Result<i32> {
+        Ok(self.0.wait()?.code().unwrap_or(-1))
+    }
+
+    fn wait_timeout(&mut self, _: Duration) -> io::Result<Option<i32>> {
+        Ok(self.0.try_wait()?.map(|s| s.code().unwrap_or(-1)))
+    }
+
+    fn kill_tree(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[derive(Debug, Default)]
+struct RecordingLauncher {
+    missing: Mutex<String>,
+    started: Mutex<Vec<(SandboxProfile, ProcessStart)>>,
+}
+
+impl SandboxLauncher for RecordingLauncher {
+    fn system_coverage(&self, _network: bool) -> SandboxCoverage {
+        self.coverage(&SandboxProfile::default())
+    }
+
+    fn coverage(&self, _profile: &SandboxProfile) -> SandboxCoverage {
+        let missing = self.missing.lock().unwrap().clone();
+        SandboxCoverage {
+            files: missing.is_empty(),
+            network: true,
+            missing,
         }
+    }
+
+    fn start(&self, profile: &SandboxProfile, start: &ProcessStart) -> io::Result<StartedProcess> {
+        self.started
+            .lock()
+            .unwrap()
+            .push((profile.clone(), start.clone()));
+        let mut child = Command::new(&start.program)
+            .args(&start.arguments)
+            .env_clear()
+            .envs(&start.environment)
+            .current_dir(start.working_directory.as_ref().unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(StartedProcess {
+            stdin: Box::new(child.stdin.take().unwrap()),
+            stdout: Box::new(child.stdout.take().unwrap()),
+            stderr: Box::new(child.stderr.take().unwrap()),
+            handle: Box::new(TestProcess(child)),
+        })
     }
 }
 
@@ -37,6 +97,9 @@ struct ProgramsFixture {
     log: Arc<Mutex<Vec<String>>>,
     events: Arc<Mutex<Vec<ProgramEvent>>>,
     downloaded: Arc<Mutex<Option<PathBuf>>>,
+    launcher: Arc<RecordingLauncher>,
+    network_allowed: Arc<AtomicBool>,
+    refused: Arc<Mutex<Vec<String>>>,
 }
 
 impl ProgramsFixture {
@@ -93,6 +156,10 @@ impl ProgramsFixture {
             make_prog("flood", &["flood"]),
             make_prog("noisy", &["noisy"]),
             make_prog("sleep", &["sleep"]),
+            Program {
+                network: true,
+                ..make_prog("online", &["echo"])
+            },
         ];
         let mut elsewhere = make_prog("elsewhere", &[]);
         elsewhere.platforms.clear();
@@ -149,10 +216,20 @@ impl ProgramsFixture {
         let log_cb = Arc::clone(&log);
         let events_cb = Arc::clone(&events);
         let dl_cb = Arc::clone(&downloaded);
+        let launcher = Arc::new(RecordingLauncher::default());
+        let network_allowed = Arc::new(AtomicBool::new(true));
+        let network = Arc::clone(&network_allowed);
+        let refused = Arc::new(Mutex::new(Vec::new()));
+        let refused_cb = Arc::clone(&refused);
         let programs = PluginPrograms::new(
             move |id| (id == "tester").then(|| ctx.clone()),
             move |_, _| dl_cb.lock().unwrap().clone(),
-            Arc::new(EnvAllowlistSandbox),
+            ProgramConfinement {
+                launcher: launcher.clone(),
+                network_allowed: Arc::new(move || network.load(Ordering::SeqCst)),
+                low_rights_helper: None,
+                refused: Arc::new(move |_, why| refused_cb.lock().unwrap().push(why.to_owned())),
+            },
             move |_, line| log_cb.lock().unwrap().push(line.to_owned()),
             move |ev| events_cb.lock().unwrap().push(ev),
         );
@@ -163,6 +240,9 @@ impl ProgramsFixture {
             log,
             events,
             downloaded,
+            launcher,
+            network_allowed,
+            refused,
         }
     }
 
@@ -459,5 +539,64 @@ fn a_plugin_keeps_at_most_eight_running() {
     assert_eq!(f.programs.started("tester"), 8);
 
     f.programs.end("tester");
+    assert_eq!(f.programs.started("tester"), 0);
+}
+
+#[test]
+fn a_program_gets_only_its_own_folders_the_handed_files_and_declared_network() {
+    let f = ProgramsFixture::new("prog-profile");
+    let run = |program: &str| {
+        let handed = |name: &str, writable| HandedFile {
+            path: f.root.path.join(name),
+            writable,
+        };
+        f.programs
+            .run(
+                &ProgramsFixture::caller(),
+                &ProgramRunRequest {
+                    program: program.to_owned(),
+                    files: vec![handed("in.txt", false), handed("out.txt", true)],
+                    ..Default::default()
+                },
+            )
+            .expect("runs");
+        f.launcher.started.lock().unwrap().pop().unwrap().0
+    };
+
+    let offline = run("echo");
+    assert_eq!(offline.read_execute, [f.root.path.join("package/bin")]);
+    assert_eq!(offline.read, [f.root.path.join("in.txt")]);
+    assert_eq!(
+        offline.read_write,
+        ["data", "cache", "out.txt"].map(|name| f.root.path.join(name))
+    );
+    assert!(!offline.network);
+
+    let online = run("online");
+    assert!(online.network);
+    assert_ne!(online.name, offline.name);
+    f.network_allowed.store(false, Ordering::SeqCst);
+    assert!(!run("online").network);
+}
+
+#[test]
+fn nothing_starts_where_the_sandbox_cant_apply() {
+    let f = ProgramsFixture::new("prog-no-sandbox");
+    *f.launcher.missing.lock().unwrap() = "no Landlock".to_owned();
+    let request = ProgramRunRequest {
+        program: "echo".to_owned(),
+        ..Default::default()
+    };
+    let caller = ProgramsFixture::caller();
+    let ran = f.programs.run(&caller, &request).unwrap_err();
+    let started = f.programs.start(&caller, &request).unwrap_err();
+    let Err(launched) = f.programs.launch("tester", "echo") else {
+        panic!("a server started without its sandbox");
+    };
+    for err in [ran, started, launched] {
+        assert_eq!(err.reason(), Some("sandbox"));
+    }
+    assert!(f.launcher.started.lock().unwrap().is_empty());
+    assert_eq!(*f.refused.lock().unwrap(), ["no Landlock"; 3]);
     assert_eq!(f.programs.started("tester"), 0);
 }
