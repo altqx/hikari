@@ -1412,7 +1412,6 @@ pub(crate) fn windows_process_mode(version: &str) -> Option<i32> {
         hikari_os_hooks::ask_start_after_setup();
         return Some(0);
     }
-    hikari_os_hooks::hold_running_mutex();
     None
 }
 
