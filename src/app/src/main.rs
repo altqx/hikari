@@ -1160,7 +1160,7 @@ impl ShellWindow {
         let win_id = window.window_handle().window_id();
         let shell_window = register_shell_window(window, cx);
         if shell_window != WindowId(0) {
-            projects::attach_window(shell_window, window, cx);
+            projects::open_launch_folders(shell_window, cx);
         }
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active()
@@ -1524,7 +1524,7 @@ fn main() -> ExitCode {
             let trace_for_frame = trace_path.clone();
             let old_dictionaries_in = user_folder_for_app.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
-                projects::attach_window(WindowId(0), window, cx);
+                projects::open_launch_folders(WindowId(0), cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::telemetry::app_started(window, start.elapsed(), cx);
