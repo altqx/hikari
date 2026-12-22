@@ -32,6 +32,7 @@ impl Default for IncludeLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IncludeError {
     AbsolutePathNotAllowed(String),
+    OutsideProject(String),
     InvalidPath(String),
     NotFound(String),
     Io(String),
@@ -60,6 +61,7 @@ impl fmt::Display for IncludeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AbsolutePathNotAllowed(p) => write!(f, "absolute include path not allowed: {p}"),
+            Self::OutsideProject(p) => write!(f, "included file is outside the project: {p}"),
             Self::InvalidPath(p) => write!(f, "invalid include path: {p}"),
             Self::NotFound(p) => write!(f, "included file not found: {p}"),
             Self::Io(msg) => write!(f, "include I/O error: {msg}"),

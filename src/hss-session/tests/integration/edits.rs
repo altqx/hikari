@@ -1,0 +1,397 @@
+use crate::{MemoryIncludes, line_of, open};
+use hikari_document::SubtitleDocument;
+use hikari_hss::{HssBlock, IncludeError, IncludeResolver, TextDirection, parse_hss};
+use hikari_hss_session::{FsIncludeResolver, HssBinding, HssSaveRefusal, UnsupportedEdit};
+use hikari_subtitle::{AttachmentKind, Extradata, Line, Record, SectionKind, SharedLine};
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+
+const EPISODE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+title: Episode 4
+playres: 1920 1080
+cps: 15 25
+video: ep04.mkv
+automation: tools/fx.lua
+include: op.hss
+
+[style Default]
+font: 72 Gandhi Sans
+
+# Signs read right to left.
+[style Sign, large]
+font: 48 Noto Sans Hebrew
+srv3: glow - #FFE45C - -
+direction: rtl
+x-origin: book
+
+@k3m5x2qa 1:02.3504 1:04.8
+style: Default
+speaker: Mika
+> Where are you going?
+
+@p7d4n2ce 1:05.1 1:07.92
+style: Sign, large
+status: checked
+source: どこへ行くの？
+> To the shrine.
+
+@x2b6t7mq 1:08.2 1:10.5
+style: Default
+comment
+> TODO
+
+[ass]
+info: TLMode: Yes
+";
+
+const OP: &str = "HikariSub Source 1
+
+[style Song]
+font: 40 Arial
+
+@b2b3c4d5 0 1
+style: Song
+> La la
+
+@c2b3c4d5 1 2
+style: Song
+> La
+";
+
+type Shown = (
+    Vec<(
+        bool,
+        i64,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        Vec<Extradata>,
+    )>,
+    Vec<Vec<String>>,
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+);
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn shown(doc: &SubtitleDocument) -> Shown {
+    let section = |wanted: SectionKind| {
+        doc.parts()
+            .sections
+            .iter()
+            .filter(move |s| s.kind == wanted)
+            .flat_map(|s| s.records.iter())
+    };
+    let properties = |wanted: SectionKind| {
+        section(wanted)
+            .filter_map(|r| match r {
+                Record::Property(p) => Some((text(&p.key), text(&p.value))),
+                _ => None,
+            })
+            .filter(|(key, _)| key != "Active Line")
+            .collect()
+    };
+    let lines = doc
+        .lines()
+        .map(|l| -> &Line { l })
+        .map(|l| {
+            (
+                l.comment,
+                l.start.value.microseconds(),
+                l.end.value.microseconds(),
+                text(&l.style),
+                text(&l.actor),
+                text(&l.text),
+                text(&l.translation),
+                l.extra.clone(),
+            )
+        })
+        .collect();
+    let styles = section(SectionKind::Styles)
+        .filter_map(|r| match r {
+            Record::Style(s) => Some(s.fields.iter().map(|f| text(f)).collect()),
+            _ => None,
+        })
+        .collect();
+    (
+        lines,
+        styles,
+        properties(SectionKind::ScriptInfo),
+        properties(SectionKind::Unknown),
+    )
+}
+
+fn style_fields(doc: &SubtitleDocument, index: usize) -> Vec<Vec<u8>> {
+    doc.parts()
+        .sections
+        .iter()
+        .filter(|s| s.kind == SectionKind::Styles)
+        .flat_map(|s| s.records.iter())
+        .filter_map(|r| match r {
+            Record::Style(s) => Some(s.fields.clone()),
+            _ => None,
+        })
+        .nth(index)
+        .unwrap()
+}
+
+fn change(doc: &mut SubtitleDocument, binding: &HssBinding, id: &str, edit: impl Fn(&mut Line)) {
+    let mut line = line_of(doc, binding, id, 0);
+    edit(&mut line);
+    line.edited = false;
+    assert!(doc.replace_line(SharedLine::new(line)));
+}
+
+type Edit = fn(&mut SubtitleDocument, &HssBinding);
+
+const KEPT: [(&str, Edit); 14] = [
+    ("nothing", |_, _| {}),
+    ("text, without the edited flag", |d, b| {
+        change(d, b, "k3m5x2qa", |l| l.text = b"Where to?".to_vec());
+    }),
+    ("every line at once", |d, _| {
+        assert_eq!(
+            d.update_lines(|line| {
+                let mut line: Line = (**line).clone();
+                (line.style != b"Song").then(|| {
+                    line.actor = b"Hana".to_vec();
+                    SharedLine::new(line)
+                })
+            }),
+            3
+        );
+    }),
+    ("translation source and plane", |d, b| {
+        change(d, b, "k3m5x2qa", |l| {
+            l.translation = "どこ？".as_bytes().to_vec();
+            l.extra = vec![Extradata {
+                key: b"_aegi_perspective_ambient_plane".to_vec(),
+                value: b"1;2;3;4".to_vec(),
+            }];
+        });
+    }),
+    ("insert, move, delete", |d, b| {
+        let first = line_of(d, b, "k3m5x2qa", 0);
+        let last = line_of(d, b, "x2b6t7mq", 0).id;
+        assert!(
+            d.insert_line_after(last, &SharedLine::new(first.clone()))
+                .is_some()
+        );
+        assert!(d.move_line(last, Some(first.id)));
+        assert!(d.remove_line(line_of(d, b, "p7d4n2ce", 0).id));
+    }),
+    ("line to the style with a comma", |d, b| {
+        change(d, b, "k3m5x2qa", |l| l.style = b"Sign; large".to_vec());
+    }),
+    ("edit the style with a comma", |d, _| {
+        let mut fields = style_fields(d, 2);
+        fields[2] = b"50".to_vec();
+        assert!(d.edit_style(2, fields));
+    }),
+    ("rename and restyle a style with its lines", |d, b| {
+        let mut fields = style_fields(d, 2);
+        fields[0] = b"Board".to_vec();
+        fields[2] = b"51".to_vec();
+        assert!(d.edit_style(2, fields));
+        change(d, b, "p7d4n2ce", |l| l.style = b"Board".to_vec());
+    }),
+    ("add and remove styles", |d, _| {
+        let mut fields = style_fields(d, 1);
+        fields[0] = b"Note".to_vec();
+        assert!(d.append_style(fields));
+        assert!(d.remove_style(b"Default"));
+    }),
+    ("script info in and out of fields", |d, _| {
+        assert!(d.set_script_info(b"Title", b"Episode 5".to_vec()));
+        assert!(d.set_script_info(b"Hikari CPS Warning", b"18".to_vec()));
+        assert!(d.set_script_info(b"TLMode Style", b"Default".to_vec()));
+        assert!(d.remove_script_info(b"PlayResY"));
+    }),
+    ("override an included style", |d, _| {
+        let mut fields = style_fields(d, 0);
+        fields[7] = b"-1".to_vec();
+        assert!(d.edit_style(0, fields));
+    }),
+    ("project files", |d, _| {
+        assert!(d.set_project_garbage(b"Video File", b"../raws/ep04v2.mkv".to_vec()));
+        assert!(d.set_project_garbage(b"Audio File", b"ep04.flac".to_vec()));
+        assert!(d.set_project_garbage(b"Video AR Mode", b"4".to_vec()));
+        assert!(d.set_project_garbage(b"Video AR Value", b"1.85".to_vec()));
+        assert!(d.set_project_garbage(b"Export Filters", b"Clean tags|Shift".to_vec()));
+        assert!(d.remove_project_garbage(b"Automation Scripts"));
+    }),
+    ("no project files", |d, _| {
+        assert!(d.remove_project_garbage(b"Video File"));
+        assert!(d.remove_project_garbage(b"Automation Scripts"));
+    }),
+    ("the view state Save adds", |d, _| {
+        assert!(d.set_script_info(b"Active Line", b"2".to_vec()));
+        assert!(d.set_project_garbage(b"Active Line", b"2".to_vec()));
+        assert!(d.set_hikari_property(b"Layout", b"{}".to_vec()));
+    }),
+];
+
+fn refused(edit: Edit) -> Vec<UnsupportedEdit> {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let (mut doc, binding) = open(EPISODE, &includes);
+    edit(&mut doc, &binding);
+    match binding.encode(&doc) {
+        Err(HssSaveRefusal::Unsupported(problems)) => problems,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[test]
+fn every_kind_of_edit_reopens_the_same() {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    for (name, edit) in KEPT {
+        let (mut doc, binding) = open(EPISODE, &includes);
+        edit(&mut doc, &binding);
+        let save = binding
+            .encode(&doc)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let written = String::from_utf8(save.bytes.clone()).unwrap();
+        let (reopened, _) = open(&written, &includes);
+        assert_eq!(shown(&reopened), shown(&doc), "{name}\n{written}");
+        assert!(save.local_paths.is_empty(), "{name}");
+        assert_eq!(
+            save.binding.encode(&doc).unwrap().bytes,
+            save.bytes,
+            "{name}, saved again"
+        );
+    }
+}
+
+#[test]
+fn edits_that_dont_fit_refuse_the_save_and_name_what() {
+    let project_key = |key: &str| UnsupportedEdit::ProjectKeyNotKept {
+        key: key.to_owned(),
+    };
+    let line_break = refused(|d, b| {
+        change(d, b, "k3m5x2qa", |l| l.text = b"one\n@two".to_vec());
+    });
+    assert!(
+        matches!(line_break[..], [UnsupportedEdit::LineNotKept { .. }, ..]),
+        "{line_break:?}"
+    );
+    let style_break = refused(|d, _| {
+        let mut fields = style_fields(d, 1);
+        fields[0] = b"a]b".to_vec();
+        assert!(d.append_style(fields));
+    });
+    assert!(
+        style_break.contains(&UnsupportedEdit::StyleNotKept {
+            name: "a]b".to_owned()
+        }),
+        "{style_break:?}"
+    );
+    assert_eq!(
+        refused(|d, _| assert!(d.add_attachment(AttachmentKind::Font, b"a.ttf", b"font"))),
+        [UnsupportedEdit::AttachmentsNotKept]
+    );
+    assert_eq!(
+        refused(|d, _| assert!(d.set_project_garbage(b"Someone's Key", b"1".to_vec()))),
+        [project_key("Someone's Key")]
+    );
+    assert_eq!(
+        refused(|d, _| assert!(d.remove_style(b"Song"))),
+        [UnsupportedEdit::IncludedStyleRemoved {
+            name: "Song".to_owned()
+        }]
+    );
+    assert_eq!(
+        refused(|d, b| {
+            let first = line_of(d, b, "b2b3c4d5", 0).id;
+            let second = line_of(d, b, "c2b3c4d5", 0).id;
+            assert!(d.move_line(second, Some(first)));
+        }),
+        [UnsupportedEdit::IncludedLinesMoved]
+    );
+}
+
+#[test]
+fn an_edit_keeps_what_the_document_cant_show() {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let (mut doc, binding) = open(EPISODE, &includes);
+    let mut fields = style_fields(&doc, 2);
+    fields[0] = b"Board".to_vec();
+    fields[2] = b"51".to_vec();
+    assert!(doc.edit_style(2, fields));
+    change(&mut doc, &binding, "p7d4n2ce", |l| {
+        l.style = b"Board".to_vec();
+    });
+    change(&mut doc, &binding, "k3m5x2qa", |l| l.text = b"Hm?".to_vec());
+    assert!(doc.set_project_garbage(b"Audio File", b"/home/me/ep04.flac".to_vec()));
+
+    let save = binding.encode(&doc).unwrap();
+    assert_eq!(save.local_paths.len(), 1);
+    assert_eq!(save.local_paths[0].key, "Audio File");
+    assert_eq!(save.local_paths[0].path, "/home/me/ep04.flac");
+    assert!(!String::from_utf8_lossy(&save.bytes).contains("/home/me"));
+
+    let hss = parse_hss(&save.bytes).document;
+    let style = hss
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            HssBlock::Style(s) if s.name == "Board" => Some(s),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(style.srv3.as_deref(), Some("glow - #FFE45C - -"));
+    assert_eq!(style.direction, TextDirection::Rtl);
+    assert_eq!(style.meta.x_items.len(), 1);
+    assert_eq!(style.meta.leading_comments, ["# Signs read right to left."]);
+    let line = hss
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            HssBlock::Line(l) if l.id.as_str() == "k3m5x2qa" => Some(l),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(line.speaker.as_deref(), Some("Mika"));
+    assert_eq!(line.style, "Default");
+}
+
+#[test]
+fn includes_stay_inside_the_project() {
+    let base = std::env::temp_dir().join(format!("hikari-hss-includes-{}", std::process::id()));
+    let project = base.join("show");
+    let episode = project.join("ep04/ep04.hss");
+    fs::create_dir_all(project.join("ep04")).unwrap();
+    fs::create_dir_all(project.join("shared")).unwrap();
+    fs::write(project.join("shared/styles.hss"), "shared").unwrap();
+    fs::write(base.join("secret.hss"), "secret").unwrap();
+
+    let inside = FsIncludeResolver::new(&episode, Some(&project));
+    let alone = FsIncludeResolver::new(&episode, None);
+    let elsewhere = FsIncludeResolver::new(&episode, Some(&project.join("shared")));
+    assert_eq!(inside.load("../shared/styles.hss").unwrap(), b"shared");
+    let mut outside = vec![
+        (&alone, "../shared/styles.hss"),
+        (&elsewhere, "../shared/styles.hss"),
+        (&inside, "../../secret.hss"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base.join("secret.hss"), project.join("ep04/link.hss")).unwrap();
+        outside.push((&inside, "link.hss"));
+    }
+    for (resolver, path) in outside {
+        assert_eq!(
+            resolver.load(path),
+            Err(IncludeError::OutsideProject(path.to_owned()))
+        );
+    }
+    assert_eq!(
+        inside.load("../shared"),
+        Err(IncludeError::InvalidPath("../shared".to_owned()))
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
