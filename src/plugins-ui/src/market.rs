@@ -1,30 +1,44 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use futures::channel::oneshot;
-use gpui::{App, AppContext as _, Context, Entity, Global, RenderImage, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, Global, RenderImage, Subscription, Task};
 use hikari_i18n::I18n;
+use hikari_plugin_protocol::registry::{Registry, Source};
+use hikari_plugin_runtime::installer::InstallReview;
 use hikari_plugin_runtime::marketplace::{
-    IndexRefusalKind, MarketIndex, load_highest_serial, save_highest_serial,
+    IndexRefusalKind, ListedVersion, Listing, MarketIndex, load_highest_serial, save_highest_serial,
 };
 use hikari_plugin_runtime::net::HttpTransport;
+use hikari_plugin_runtime::package::PackageFile;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    I18nHandle, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, SettingsHandle,
+    I18nHandle, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, SettingsChanged,
+    SettingsHandle, ToastButton, ToastHandle, ToastLevel,
 };
 
-use crate::installing::{installer, locale, review_listed_package, tell_not_installed, text};
+use crate::installing::{
+    edit_installed, install_update, installer, locale, reload_plugin, review_listed_package,
+    tell_not_installed, text,
+};
 use crate::manifest_text::say;
 use crate::market_client::{IndexProblem, MarketClient, MediaKind};
-use crate::marketplace::{MarketAction, MarketplaceController, ShownListing};
-use crate::processes::on_plugins_changed;
-use crate::wiring::{PLUGIN_API_VERSION, PluginsPanelRequest, ask, show_plugins_panel};
+use crate::marketplace::{
+    MarketAction, MarketplaceController, Offer, RevocationChange, ShownListing, UpdateStep,
+    update_step,
+};
+use crate::processes::{on_plugins_changed, plugin_is_busy};
+use crate::wiring::{
+    PLUGIN_API_VERSION, PluginsPanelRequest, ask, plugin_name, show_plugins_panel, tr,
+};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MEDIA_AT_ONCE: usize = 6;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum MarketStatus {
@@ -54,6 +68,13 @@ pub struct Marketplace {
     media: HashMap<(String, MediaKind), Media>,
     media_queue: VecDeque<(String, MediaKind)>,
     media_fetching: usize,
+    offers: BTreeMap<String, Offer>,
+    updates: usize,
+    update_queue: VecDeque<String>,
+    updating: Option<String>,
+    tried: BTreeSet<(String, String)>,
+    waiting_until_idle: BTreeMap<String, InstallReview>,
+    daily: Option<Task<()>>,
     _watches: Vec<Subscription>,
 }
 
@@ -107,6 +128,41 @@ fn index_problem_text(problem: &IndexProblem, i18n: &I18n) -> String {
     }
 }
 
+fn installed_plugins(cx: &App) -> Registry {
+    let mut installed = installer(cx)
+        .and_then(|installer| installer.registry().ok())
+        .unwrap_or_default();
+    installed.retain(|_, plugin| plugin.source != Source::Dev);
+    installed
+}
+
+pub(crate) fn setting(id: &str, cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_some_and(|settings| settings.0.read(cx).boolean(id, WindowId(0)))
+}
+
+fn tell_revoked(change: &RevocationChange, reason: &str, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    let plugin = change.plugin_id.clone();
+    let title = [("arg1", plugin_name(&plugin, cx))];
+    let title = tr(cx, "plugins-turned-off-104fb34a", &title);
+    let why = [
+        ("arg1", change.version.clone()),
+        ("arg2", reason.to_owned()),
+    ];
+    let why = tr(cx, "plugins-the-marketplace-revoked-version", &why);
+    let show = Arc::new(move |cx: &mut App| {
+        cx.set_global(PluginsPanelRequest::Installed(plugin.clone()));
+        show_plugins_panel(cx);
+    });
+    let actions = vec![ToastButton::new("plugins-show", Some(show))];
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(ToastLevel::Warning, title, why, actions, cx);
+    });
+}
+
 fn tell_not_listed(id: &str, cx: &mut App) {
     let why = text(cx, |i18n| {
         say(i18n, "plugins-isn-t-in-the-marketplace", &[id])
@@ -118,7 +174,14 @@ impl Marketplace {
     pub fn new(client: MarketClient, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
         let rebuild = move |cx: &mut App| {
-            let _ = this.update(cx, Self::rebuild);
+            let _ = this.update(cx, |this, cx| {
+                let waiting: Vec<String> = this.waiting_until_idle.keys().cloned().collect();
+                for plugin in waiting {
+                    this.plugin_idle(&plugin, cx);
+                }
+                this.rebuild(cx);
+                this.fetch_updates(false, cx);
+            });
         };
         let mut watches: Vec<_> = on_plugins_changed(cx, rebuild).into_iter().collect();
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) {
@@ -139,6 +202,13 @@ impl Marketplace {
             media: HashMap::new(),
             media_queue: VecDeque::new(),
             media_fetching: 0,
+            offers: BTreeMap::new(),
+            updates: 0,
+            update_queue: VecDeque::new(),
+            updating: None,
+            tried: BTreeSet::new(),
+            waiting_until_idle: BTreeMap::new(),
+            daily: None,
             _watches: watches,
         }
     }
@@ -196,7 +266,10 @@ impl Marketplace {
         };
         self.controller.set_index(index);
         self.status = MarketStatus::Ready;
+        self.tried.clear();
+        self.apply_revocations(cx);
         self.rebuild(cx);
+        self.fetch_updates(false, cx);
         self.follow_link(cx);
         self.fetch_texts(cx);
     }
@@ -224,9 +297,13 @@ impl Marketplace {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let installed = installer(cx)
-            .and_then(|installer| installer.registry().ok())
-            .unwrap_or_default();
+        self.controller.set_update_switches(
+            setting(ids::PLUGINS_CHECK_UPDATES, cx),
+            setting(ids::PLUGINS_AUTO_UPDATE, cx),
+        );
+        let installed = installed_plugins(cx);
+        self.offers = self.controller.offers(&installed);
+        self.updates = self.controller.available_update_count(&installed);
         let locale = locale(cx);
         let controller = &self.controller;
         let listings = text(cx, |i18n| {
@@ -242,15 +319,179 @@ impl Marketplace {
         cx.notify();
     }
 
+    /// What the marketplace has for the installed plugin `id`.
+    pub fn offer(&self, id: &str) -> Offer {
+        self.offers.get(id).cloned().unwrap_or_default()
+    }
+
+    /// How many updates wait for the user.
+    pub fn updates(&self) -> usize {
+        self.updates
+    }
+
+    /// Checks for updates now and once a day, while the setting is on.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
+            let watch = cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+                let changed = |id| event.full_reload || event.changed_ids.contains(&id);
+                if changed(ids::PLUGINS_CHECK_UPDATES) {
+                    this.schedule(cx);
+                }
+                if changed(ids::PLUGINS_CHECK_UPDATES) || changed(ids::PLUGINS_AUTO_UPDATE) {
+                    this.rebuild(cx);
+                    this.fetch_updates(false, cx);
+                }
+            });
+            self._watches.push(watch);
+        }
+        self.schedule(cx);
+        if self.daily.is_some() {
+            self.refresh(cx);
+        }
+    }
+
+    fn schedule(&mut self, cx: &mut Context<Self>) {
+        if !setting(ids::PLUGINS_CHECK_UPDATES, cx) {
+            self.daily = None;
+        } else if self.daily.is_none() {
+            self.daily = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(DAY).await;
+                    if this.update(cx, Self::refresh).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn apply_revocations(&mut self, cx: &mut Context<Self>) {
+        let Some(installer) = installer(cx) else {
+            return;
+        };
+        for change in self
+            .controller
+            .apply_revocations(&installer)
+            .unwrap_or_default()
+        {
+            reload_plugin(&change.plugin_id, cx);
+            if let Some(reason) = &change.newly_revoked {
+                tell_revoked(&change, reason, cx);
+            }
+        }
+    }
+
+    /// Installs every newer version signed with the installed key. One that asks for more waits for the user.
+    pub fn update_all(&mut self, cx: &mut Context<Self>) {
+        self.fetch_updates(true, cx);
+    }
+
+    fn fetch_updates(&mut self, by_user: bool, cx: &mut Context<Self>) {
+        let installed = installed_plugins(cx);
+        for (id, version) in self.controller.updates_to_fetch(&installed, by_user) {
+            let under_way = self.update_queue.contains(&id)
+                || self.waiting_until_idle.contains_key(&id)
+                || self.updating.as_ref() == Some(&id);
+            if !under_way && (by_user || self.tried.insert((id.clone(), version))) {
+                self.update_queue.push_back(id);
+            }
+        }
+        self.next_update(cx);
+    }
+
+    fn next_update(&mut self, cx: &mut Context<Self>) {
+        if self.updating.is_some() {
+            return;
+        }
+        let Some((listing, listed)) = std::iter::from_fn(|| self.update_queue.pop_front())
+            .find_map(|id| self.controller.runnable(&id))
+            .map(|(listing, listed)| (listing.clone(), listed.clone()))
+        else {
+            return;
+        };
+        self.updating = Some(listing.id.clone());
+        let client = self.client.clone();
+        let wanted = listed.clone();
+        let fetched = on_thread(move || client.package(&wanted));
+        cx.spawn(async move |this, cx| {
+            let files = fetched.await;
+            let _ = this.update(cx, |this, cx| {
+                this.updating = None;
+                if let Ok(Ok(files)) = files {
+                    this.take_update(files, &listing, &listed, cx);
+                }
+                this.next_update(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn take_update(
+        &mut self,
+        files: Vec<PackageFile>,
+        listing: &Listing,
+        listed: &ListedVersion,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(installer) = installer(cx) else {
+            return;
+        };
+        let Ok(review) = installer.review_listed(files, listing, listed, false) else {
+            return;
+        };
+        let id = listing.id.as_str();
+        let current = installer.installed_manifest(id).ok();
+        match update_step(&review, current.as_ref(), plugin_is_busy(id, cx)) {
+            UpdateStep::Hold => {
+                let version = listed.version.clone();
+                let _ = edit_installed(id, cx, |plugin| plugin.held = version);
+            }
+            UpdateStep::WaitUntilIdle => {
+                self.waiting_until_idle.insert(id.to_owned(), review);
+            }
+            UpdateStep::Install => install_update(&review, cx),
+        }
+    }
+
+    fn plugin_idle(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        if !plugin_is_busy(plugin, cx)
+            && let Some(review) = self.waiting_until_idle.remove(plugin)
+        {
+            install_update(&review, cx);
+        }
+    }
+
     /// Downloads the newest version of `id` that runs here, and asks before installing it.
     pub fn download(&mut self, id: &str, cx: &mut Context<Self>) {
+        let newest = self.controller.runnable(id);
+        let newest = newest.map(|(listing, listed)| (listing.clone(), listed.clone()));
+        self.fetch_offer(id, newest, false, cx);
+    }
+
+    /// [`download`](Self::download) for the version the marketplace names in place of a revoked one.
+    pub fn download_last_good(&mut self, id: &str, cx: &mut Context<Self>) {
+        let last_good = installed_plugins(cx)
+            .remove(id)
+            .and_then(|plugin| Some(plugin.revoked?.last_good));
+        let listed = last_good
+            .and_then(|version| self.controller.listed_version(id, &version))
+            .map(|(listing, listed)| (listing.clone(), listed.clone()));
+        self.fetch_offer(id, listed, true, cx);
+    }
+
+    fn fetch_offer(
+        &mut self,
+        id: &str,
+        wanted: Option<(Listing, ListedVersion)>,
+        allow_downgrade: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.downloading.is_some() {
             return;
         }
-        let Some((listing, listed)) = self.controller.runnable(id) else {
+        let Some((listing, listed)) = wanted else {
             return tell_not_listed(id, cx);
         };
-        let (listing, listed) = (listing.clone(), listed.clone());
         self.downloading = Some(id.to_owned());
         cx.notify();
         let client = self.client.clone();
@@ -262,7 +503,7 @@ impl Marketplace {
                 this.downloading = None;
                 cx.notify();
                 if let Ok(files) = files {
-                    review_listed_package(files, &listing, &listed, cx);
+                    review_listed_package(files, &listing, &listed, allow_downgrade, cx);
                 }
             });
         })
@@ -342,6 +583,22 @@ pub fn install_marketplace(transport: Arc<dyn HttpTransport>, cx: &mut App) {
     cx.set_global(MarketplaceHandle(market));
 }
 
+/// Checks for updates from now on. For when the first window is up.
+pub fn start_marketplace(cx: &mut App) {
+    if let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) {
+        market.update(cx, Marketplace::start);
+    }
+}
+
+/// Installs the update that waited for `plugin` to finish what it was doing.
+pub(crate) fn tell_plugin_idle(plugin: &str, cx: &mut App) {
+    let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) else {
+        return;
+    };
+    let plugin = plugin.to_owned();
+    cx.defer(move |cx| market.update(cx, |market, cx| market.plugin_idle(&plugin, cx)));
+}
+
 fn ask_to_turn_on_updates(id: String, market: &Entity<Marketplace>, cx: &mut App) {
     let name = market
         .read(cx)
@@ -395,11 +652,7 @@ pub fn follow_install_link(id: &str, cx: &mut App) {
     let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) else {
         return;
     };
-    let may_check = cx.try_global::<SettingsHandle>().is_some_and(|settings| {
-        let settings = settings.0.read(cx);
-        settings.boolean(ids::PLUGINS_CHECK_UPDATES, WindowId(0))
-    });
-    if !may_check {
+    if !setting(ids::PLUGINS_CHECK_UPDATES, cx) {
         return ask_to_turn_on_updates(id.to_owned(), &market, cx);
     }
     cx.set_global(PluginsPanelRequest::Market {

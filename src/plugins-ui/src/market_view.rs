@@ -20,7 +20,7 @@ use crate::marketplace::{MarketAction, ShownListing};
 const ROW_HEIGHT: f32 = 52.0;
 const FACT_HEIGHT: f32 = 20.0;
 
-fn t(cx: &App, id: &str, args: &[&str]) -> SharedString {
+pub(crate) fn t(cx: &App, id: &str, args: &[&str]) -> SharedString {
     text(cx, |i18n| say(i18n, id, args))
         .unwrap_or_default()
         .into()

@@ -106,7 +106,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
-use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
+use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui, start_marketplace};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
@@ -1575,6 +1575,7 @@ fn main() -> ExitCode {
                                 && let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned()
                             {
                                 rt.mark_first_frame_ready();
+                                start_marketplace(cx);
                             }
 
                             if quit_after_first && idle_ms == 0 {

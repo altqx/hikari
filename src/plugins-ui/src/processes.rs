@@ -16,6 +16,7 @@ use hikari_shell::{I18nHandle, ToastLevel};
 use serde_json::{Map, Value};
 
 use crate::events::PluginEvents;
+use crate::market::tell_plugin_idle;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr};
 
@@ -229,6 +230,11 @@ pub fn plugin_process_state(plugin: &str, cx: &App) -> Option<ProcessState> {
     read_process(plugin, cx, PluginProcess::state)
 }
 
+/// Whether the plugin works on something, or has work waiting.
+pub(crate) fn plugin_is_busy(plugin: &str, cx: &App) -> bool {
+    read_process(plugin, cx, PluginProcess::is_busy).unwrap_or(false)
+}
+
 /// Whether the plugin is answering something the user just did, and so may open a popup.
 pub fn plugin_answers_user(plugin: &str, cx: &App) -> bool {
     read_process(plugin, cx, PluginProcess::answers_user).unwrap_or(false)
@@ -402,6 +408,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
                 }
             };
             set_run_state(plugin, Some(error), cx);
+            tell_plugin_idle(plugin, cx);
         }
         Notice::CommandEnded {
             ticket,
@@ -426,6 +433,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
             if let Some(api) = PluginApiFallback::of(cx) {
                 api.unit_ended(plugin, cx);
             }
+            tell_plugin_idle(plugin, cx);
         }
         Notice::JobBegan { work, title, .. } => {
             let title = if title.is_empty() {

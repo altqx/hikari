@@ -196,10 +196,14 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
     let old_code = manifest
         .has_only_old_code()
         .then(|| tr(cx, "plugins-made-for-an-older-hikarisub", &[]));
-    let snapshot = ManagedPluginSnapshot {
-        last_error: old_code,
-        ..PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir)
-    };
+    let previous_runs = installer
+        .previous_manifest(id)
+        .is_ok_and(|previous| !previous.has_only_old_code());
+    let mut snapshot =
+        PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
+    snapshot.take_choices(installed);
+    snapshot.last_error = old_code;
+    snapshot.rollback_version = snapshot.rollback_version.filter(|_| previous_runs);
     rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
 }
 

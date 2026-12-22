@@ -31,7 +31,7 @@ pub use installing::{
     install_reviewed, pick_plugin_package, plugin_installer,
 };
 pub use manifest_text::{package_read_text, refusal_text};
-pub use market::{MarketplaceHandle, follow_install_link, install_marketplace};
+pub use market::{MarketplaceHandle, follow_install_link, install_marketplace, start_marketplace};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };

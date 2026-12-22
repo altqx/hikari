@@ -9,7 +9,7 @@ use gpui::{App, Global, SharedString};
 use hikari_i18n::I18n;
 use hikari_minisign::MAX_SIGNATURE_BYTES;
 use hikari_plugin_protocol::manifest::Manifest;
-use hikari_plugin_protocol::registry::Source;
+use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::text::{catalog_in_files, localize};
 use hikari_plugin_runtime::installer::{InstallReview, Installer};
 use hikari_plugin_runtime::marketplace::{ListedVersion, Listing};
@@ -20,15 +20,16 @@ use hikari_plugin_runtime::package::{
 use hikari_shell::{
     CommandError, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
     MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest,
-    OpenFolderRequest,
+    OpenFolderRequest, ToastButton, ToastHandle, ToastLevel,
 };
 
 use crate::manager::PluginManagerController;
 use crate::manifest_text::{package_problem_text, refusal_text, say, unreadable_file_text};
 use crate::market_client::DownloadProblem;
+use crate::marketplace::keep_current;
 use crate::processes::sync_processes;
 use crate::question::{
-    INSTALL, InstallQuestion, Origin, UNINSTALL, UNINSTALL_KEEP_DATA, uninstall_question,
+    INSTALL, InstallQuestion, KEEP, Origin, UNINSTALL, UNINSTALL_KEEP_DATA, uninstall_question,
     unload_question,
 };
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
@@ -118,7 +119,7 @@ pub(crate) fn installer(cx: &App) -> Option<Installer> {
     Some(installer)
 }
 
-fn tell(title: &str, message: String, cx: &mut App) {
+pub(crate) fn tell(title: &str, message: String, cx: &mut App) {
     let spec = MessageBoxSpec {
         title: tr(cx, title, &[]),
         text: message,
@@ -277,6 +278,7 @@ pub(crate) fn review_listed_package(
     files: Result<Vec<PackageFile>, DownloadProblem>,
     listing: &Listing,
     listed: &ListedVersion,
+    allow_downgrade: bool,
     cx: &mut App,
 ) {
     let Some(installer) = installer(cx) else {
@@ -289,7 +291,7 @@ pub(crate) fn review_listed_package(
             return tell_not_installed(why, cx);
         }
     };
-    match installer.review_listed(files, listing, listed, false) {
+    match installer.review_listed(files, listing, listed, allow_downgrade) {
         Ok(review) => {
             let origin = Origin::Marketplace {
                 signed_by: listing.author_name.clone(),
@@ -352,13 +354,22 @@ fn ask_install(review: InstallReview, origin: Origin, cx: &mut App) {
         manifest: &localized(&review.package, installer.locale()),
         current: current.as_ref(),
         origin: &origin,
+        held: installer.registry().is_ok_and(|installed| {
+            let held = installed.get(id).map(|plugin| plugin.held.as_str());
+            held == Some(review.package.manifest.version.as_str())
+        }),
     };
     let Some(spec) = text(cx, |i18n| question.message(i18n)) else {
         return;
     };
     let answered = move |answer: &str, cx: &mut App| {
-        if answer == INSTALL {
-            install(&review, &origin, cx);
+        let id = &review.package.manifest.id;
+        match answer {
+            INSTALL => install(&review, &origin, cx),
+            KEEP => {
+                let _ = edit_installed(id, cx, keep_current);
+            }
+            _ => {}
         }
     };
     ask(spec, Box::new(answered), cx);
@@ -401,6 +412,85 @@ fn change_files(
     plugins_changed(cx);
     cx.refresh_windows();
     done.map_err(|why| tr(cx, "plugins-hikarisub-couldn-t-finish", &[("arg1", why)]))
+}
+
+/// Saves a change of what `plugins.json` says of a plugin whose files stay the same.
+pub(crate) fn edit_installed(
+    plugin: &str,
+    cx: &mut App,
+    change: impl FnOnce(&mut InstalledPlugin),
+) -> Result<(), String> {
+    let Some(installer) = installer(cx) else {
+        return Err(no_user_folder(cx));
+    };
+    installer.edit(plugin, change)?;
+    let entry = installer.registry()?.remove(plugin);
+    if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
+        rt.with_state_mut(|st, _| {
+            if let (Some(shown), Some(entry)) = (st.plugins.get_mut(plugin), &entry) {
+                shown.take_choices(entry);
+            }
+        });
+    }
+    plugins_changed(cx);
+    cx.refresh_windows();
+    Ok(())
+}
+
+/// Stops the plugin and starts it again as `plugins.json` says now.
+pub(crate) fn reload_plugin(plugin: &str, cx: &mut App) {
+    let _ = change_files(plugin, cx, |_| Ok(()));
+}
+
+/// Installs an update nobody has to be asked about, unless the installed version changed meanwhile.
+pub(crate) fn install_update(review: &InstallReview, cx: &mut App) {
+    let id = review.package.manifest.id.as_str();
+    let is_current = installer(cx)
+        .and_then(|installer| installer.registry().ok())
+        .is_some_and(|installed| {
+            installed
+                .get(id)
+                .is_some_and(|plugin| plugin.version == review.installed_version)
+        });
+    if is_current {
+        let _ = change_files(id, cx, |installer| installer.install(review, false));
+    }
+}
+
+fn swap_with_previous(plugin: &str, skip_left: bool, cx: &mut App) -> bool {
+    let done = change_files(plugin, cx, |installer| {
+        installer.roll_back(plugin, skip_left).map(|_| ())
+    });
+    if let Err(why) = &done {
+        tell("plugins-plugin-not-rolled-back", why.clone(), cx);
+    }
+    done.is_ok()
+}
+
+/// Goes back to the kept earlier version, and offers to undo that.
+pub(crate) fn roll_back(plugin: &str, cx: &mut App) {
+    if !swap_with_previous(plugin, true, cx) {
+        return;
+    }
+    let version = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
+        rt.with_state(|st| st.plugins.get(plugin).map(|plugin| plugin.version.clone()))
+    });
+    let title = [
+        ("arg1", plugin_name(plugin, cx)),
+        ("arg2", version.unwrap_or_default()),
+    ];
+    let title = tr(cx, "plugins-rolled-back-to", &title);
+    let text = tr(cx, "plugins-automatic-updates-skip-the-version", &[]);
+    let plugin = plugin.to_owned();
+    let undo = Arc::new(move |cx: &mut App| {
+        swap_with_previous(&plugin, false, cx);
+    });
+    let actions = vec![ToastButton::new("plugins-undo", Some(undo))];
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+        toasts.update(cx, |host, cx| {
+            host.push_notice_with_actions(ToastLevel::Info, title, text, actions, cx);
+        });
+    }
 }
 
 /// Asks whether to uninstall a plugin, or to unload a dev plugin.

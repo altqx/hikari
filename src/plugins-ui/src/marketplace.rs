@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use hikari_i18n::I18n;
 use hikari_plugin_protocol::manifest::{
@@ -14,22 +14,50 @@ use hikari_plugin_runtime::marketplace::{
 
 use crate::manifest_text::permission_lines;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UpdateAction {
-    Installed(String),
-    HeldForConsent(String),
-    DeferredBusy(String),
-    Skipped(String),
-    SkippedRevoked(String),
-    SkippedFileInstall(String),
-    UpToDate,
+/// What happens to a downloaded update nobody was asked about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateStep {
+    /// It waits for the user, because it asks for more than the installed version.
+    Hold,
+    /// It waits until the plugin has finished what it is doing.
+    WaitUntilIdle,
+    Install,
 }
 
+/// Decides on `review`, the update of the installed `current`.
+pub fn update_step(review: &InstallReview, current: Option<&Manifest>, busy: bool) -> UpdateStep {
+    let asks_for_more =
+        current.is_none_or(|current| permission_increase(current, &review.package.manifest).any());
+    if review.needs_retrust || asks_for_more {
+        UpdateStep::Hold
+    } else if busy {
+        UpdateStep::WaitUntilIdle
+    } else {
+        UpdateStep::Install
+    }
+}
+
+/// Drops the update that waits for the user, and passes over that version from now on.
+pub fn keep_current(plugin: &mut InstalledPlugin) {
+    plugin.skip = std::mem::take(&mut plugin.held);
+}
+
+/// An installed version whose revocation changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RevokedOffer {
+pub struct RevocationChange {
     pub plugin_id: String,
-    pub reason: String,
-    pub last_good_version: Option<String>,
+    pub version: String,
+    /// Why it is revoked now, if it wasn't before.
+    pub newly_revoked: Option<String>,
+}
+
+/// What the marketplace has for one installed plugin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    /// A newer version of a plugin installed from the marketplace.
+    pub update: Option<String>,
+    /// A plugin installed from a file that can become a marketplace install.
+    pub can_move: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +125,6 @@ pub struct MarketplaceController {
     auto_update: bool,
     index: Option<MarketIndex>,
     texts: MarketTexts,
-    busy_plugins: BTreeSet<String>,
 }
 
 impl MarketplaceController {
@@ -109,7 +136,6 @@ impl MarketplaceController {
             auto_update: false,
             index: None,
             texts: MarketTexts::default(),
-            busy_plugins: BTreeSet::new(),
         }
     }
 
@@ -227,30 +253,44 @@ impl MarketplaceController {
         self.auto_update = auto_update;
     }
 
-    pub fn set_plugin_busy(&mut self, plugin_id: &str, busy: bool) {
-        if busy {
-            self.busy_plugins.insert(plugin_id.to_owned());
-        } else {
-            self.busy_plugins.remove(plugin_id);
-        }
-    }
-
     pub fn index(&self) -> Option<&MarketIndex> {
         self.index.as_ref()
     }
 
-    /// Skips the update that waits for approval, until a newer one is listed.
-    pub fn keep_current_version(installer: &Installer, plugin_id: &str) -> Result<(), String> {
-        installer.edit(plugin_id, |p| p.skip = std::mem::take(&mut p.held))
+    /// The version `version` of `id`, unless it is revoked or doesn't run here.
+    pub fn listed_version(&self, id: &str, version: &str) -> Option<(&Listing, &ListedVersion)> {
+        let listing = self.index.as_ref()?.find(id)?;
+        let listed = listing.versions.iter().find(|v| v.version == version)?;
+        (listing.revoked.is_none()
+            && listed.revoked.is_none()
+            && listed.api <= self.api_version
+            && listed.for_this_computer
+            && listed.needs_newer_hikari(&self.app_version).is_none())
+        .then_some((listing, listed))
     }
 
-    /// Offers moving a sideloaded file install onto the marketplace only when signing keys match.
-    pub fn can_offer_marketplace_move(
-        &self,
-        installed: &InstalledPlugin,
-        listing: &Listing,
-    ) -> bool {
-        installed.source == Source::File && signed_by(installed, listing)
+    /// What the marketplace has for each installed plugin it has something for.
+    pub fn offers(&self, installed: &Registry) -> BTreeMap<String, Offer> {
+        let offer = |id: &str, entry: &InstalledPlugin| {
+            let (listing, newest) = self.runnable(id)?;
+            let order = compare_versions(&newest.version, &entry.version);
+            let offer = match entry.source {
+                Source::Marketplace => Offer {
+                    update: (order == Ordering::Greater).then(|| newest.version.clone()),
+                    can_move: false,
+                },
+                Source::File => Offer {
+                    update: None,
+                    can_move: signed_by(entry, listing) && order != Ordering::Less,
+                },
+                Source::Dev => Offer::default(),
+            };
+            (offer != Offer::default()).then_some(offer)
+        };
+        installed
+            .iter()
+            .filter_map(|(id, entry)| Some((id.clone(), offer(id, entry)?)))
+            .collect()
     }
 
     fn newer_version<'a>(
@@ -271,7 +311,7 @@ impl MarketplaceController {
     }
 
     /// Counts the updates that wait for the user: held ones, and new ones that don't install themselves.
-    pub fn available_update_count(&self, installed: &BTreeMap<String, InstalledPlugin>) -> usize {
+    pub fn available_update_count(&self, installed: &Registry) -> usize {
         installed
             .iter()
             .filter(|(id, entry)| {
@@ -283,14 +323,33 @@ impl MarketplaceController {
             .count()
     }
 
+    /// The updates to download now, as plugin id and version.
+    ///
+    /// Without `by_user`, only those that install themselves. A version the user passed over, or that
+    /// already waits for the user, is left out.
+    pub fn updates_to_fetch(&self, installed: &Registry, by_user: bool) -> Vec<(String, String)> {
+        installed
+            .iter()
+            .filter(|(_, entry)| by_user || self.updates_itself(entry))
+            .filter_map(|(id, entry)| {
+                let (_, newest) = self.newer_version(id, entry)?;
+                (newest.version != entry.skip && newest.version != entry.held)
+                    .then(|| (id.clone(), newest.version.clone()))
+            })
+            .collect()
+    }
+
     /// Brings every installed version's revocation in line with the index, turning newly revoked plugins off.
     ///
     /// Only a listing with the key the plugin was installed with may revoke it.
-    pub fn apply_revocations(&self, installer: &Installer) -> Result<Vec<RevokedOffer>, String> {
+    pub fn apply_revocations(
+        &self,
+        installer: &Installer,
+    ) -> Result<Vec<RevocationChange>, String> {
         let Some(index) = &self.index else {
             return Ok(Vec::new());
         };
-        let mut offers = Vec::new();
+        let mut changes = Vec::new();
         for (id, entry) in installer.registry()? {
             let Some(listing) = index.find(&id) else {
                 continue;
@@ -306,80 +365,15 @@ impl MarketplaceController {
                 p.enabled &= decision.is_none();
                 p.revoked = decision.clone();
             })?;
-            if let Some(revoked) = decision.filter(|_| entry.revoked.is_none()) {
-                offers.push(RevokedOffer {
-                    plugin_id: id,
-                    reason: revoked.reason,
-                    last_good_version: (!revoked.last_good.is_empty()).then_some(revoked.last_good),
-                });
-            }
+            changes.push(RevocationChange {
+                plugin_id: id,
+                version: entry.version,
+                newly_revoked: decision
+                    .filter(|_| entry.revoked.is_none())
+                    .map(|revoked| revoked.reason),
+            });
         }
-        Ok(offers)
-    }
-
-    /// Installs one plugin's update, or holds it for approval when it asks for more than the installed version.
-    pub fn evaluate_update<F>(
-        &self,
-        installer: &Installer,
-        plugin_id: &str,
-        user_triggered: bool,
-        mut load_review: F,
-    ) -> Result<UpdateAction, String>
-    where
-        F: FnMut(&Listing, &str) -> Result<InstallReview, String>,
-    {
-        let reg = installer.registry()?;
-        let Some(installed) = reg.get(plugin_id) else {
-            return Ok(UpdateAction::UpToDate);
-        };
-        if installed.source != Source::Marketplace {
-            return Ok(UpdateAction::SkippedFileInstall(plugin_id.to_owned()));
-        }
-        if installed.revoked.is_some() {
-            return Ok(UpdateAction::SkippedRevoked(plugin_id.to_owned()));
-        }
-        if !user_triggered && !self.updates_itself(installed) {
-            return Ok(UpdateAction::UpToDate);
-        }
-        let Some((listing, newest)) = self.newer_version(plugin_id, installed) else {
-            return Ok(UpdateAction::UpToDate);
-        };
-        let version = newest.version.clone();
-        if installed.skip == version {
-            return Ok(UpdateAction::Skipped(version));
-        }
-        if installed.held == version {
-            return Ok(UpdateAction::HeldForConsent(version));
-        }
-        if self.busy_plugins.contains(plugin_id) {
-            return Ok(UpdateAction::DeferredBusy(version));
-        }
-        let review = load_review(listing, &version)?;
-        let current = installer.installed_manifest(plugin_id)?;
-        if review.needs_retrust || permission_increase(&current, &review.package.manifest).any() {
-            installer.edit(plugin_id, |p| p.held = version.clone())?;
-            return Ok(UpdateAction::HeldForConsent(version));
-        }
-        installer.install(&review, false)?;
-        Ok(UpdateAction::Installed(version))
-    }
-
-    pub fn update_all<F>(
-        &self,
-        installer: &Installer,
-        mut load_review: F,
-    ) -> Result<BTreeMap<String, UpdateAction>, String>
-    where
-        F: FnMut(&Listing, &str) -> Result<InstallReview, String>,
-    {
-        let reg = installer.registry()?;
-        let ids: Vec<String> = reg.keys().cloned().collect();
-        let mut results = BTreeMap::new();
-        for id in ids {
-            let action = self.evaluate_update(installer, &id, true, &mut load_review)?;
-            results.insert(id, action);
-        }
-        Ok(results)
+        Ok(changes)
     }
 }
 
@@ -493,12 +487,18 @@ mod tests {
                 .unwrap_or_else(|refusal| panic!("{version}: {refusal:?}"))
         }
 
-        fn update(&self, user_triggered: bool, extra: &str) -> UpdateAction {
-            self.market
-                .evaluate_update(&self.installer, ID, user_triggered, |_, version| {
-                    Ok(self.review(version, extra))
-                })
-                .unwrap()
+        fn update(&self, by_user: bool, extra: &str) -> Option<UpdateStep> {
+            let installed = self.installer.registry().unwrap();
+            let (_, version) = self.market.updates_to_fetch(&installed, by_user).pop()?;
+            let review = self.review(&version, extra);
+            let current = self.installer.installed_manifest(ID).unwrap();
+            let step = update_step(&review, Some(&current), false);
+            match step {
+                UpdateStep::Hold => self.installer.edit(ID, |p| p.held = version).unwrap(),
+                UpdateStep::Install => self.installer.install(&review, false).unwrap(),
+                UpdateStep::WaitUntilIdle => {}
+            }
+            Some(step)
         }
 
         fn installed(&self) -> InstalledPlugin {
@@ -522,31 +522,22 @@ mod tests {
 
     #[test]
     fn an_update_that_asks_for_more_waits_and_a_kept_version_stays_kept() {
-        let mut f = Fixture::new();
-        f.list(&["1.1.0", "1.0.0"]);
-        for user_triggered in [false, true] {
-            assert_eq!(
-                f.update(user_triggered, ASKS_FOR_MORE),
-                UpdateAction::HeldForConsent("1.1.0".to_owned())
-            );
+        for by_user in [false, true] {
+            let mut f = Fixture::new();
+            f.list(&["1.1.0", "1.0.0"]);
+            assert_eq!(f.update(by_user, ASKS_FOR_MORE), Some(UpdateStep::Hold));
+            assert_eq!(f.update(true, ASKS_FOR_MORE), None);
+            assert_eq!(f.installed().version, "1.0.0");
+            assert_eq!(f.waiting(), 1);
+
+            f.installer.edit(ID, keep_current).unwrap();
+            assert_eq!(f.waiting(), 0);
+            assert_eq!(f.update(true, ""), None);
+
+            f.list(&["1.2.0", "1.1.0", "1.0.0"]);
+            assert_eq!(f.update(false, ""), Some(UpdateStep::Install));
+            assert_eq!(f.installed().version, "1.2.0");
         }
-        assert_eq!(f.installed().version, "1.0.0");
-        assert_eq!(f.installed().held, "1.1.0");
-        assert_eq!(f.waiting(), 1);
-
-        MarketplaceController::keep_current_version(&f.installer, ID).unwrap();
-        assert_eq!(f.waiting(), 0);
-        assert_eq!(
-            f.update(true, ""),
-            UpdateAction::Skipped("1.1.0".to_owned())
-        );
-
-        f.list(&["1.2.0", "1.1.0", "1.0.0"]);
-        assert_eq!(
-            f.update(false, ""),
-            UpdateAction::Installed("1.2.0".to_owned())
-        );
-        assert_eq!(f.installed().version, "1.2.0");
     }
 
     #[test]
@@ -554,12 +545,9 @@ mod tests {
         let mut f = Fixture::new();
         f.list(&["1.1.0", "1.0.0"]);
         f.installer.edit(ID, |p| p.auto_update = false).unwrap();
-        assert_eq!(f.update(false, ""), UpdateAction::UpToDate);
+        assert_eq!(f.update(false, ""), None);
         assert_eq!(f.waiting(), 1);
-        assert_eq!(
-            f.update(true, ""),
-            UpdateAction::Installed("1.1.0".to_owned())
-        );
+        assert_eq!(f.update(true, ""), Some(UpdateStep::Install));
     }
 
     #[test]
@@ -572,14 +560,14 @@ mod tests {
         });
         f.listing().versions[1].revoked = revoked;
         f.listing().public_key.key = [1; 32];
-        assert_eq!(f.update(true, ""), UpdateAction::UpToDate);
+        assert_eq!(f.update(true, ""), None);
         assert!(f.market.apply_revocations(&f.installer).unwrap().is_empty());
         assert!(f.installed().enabled);
 
         f.listing().public_key = KEY;
-        let offers = f.market.apply_revocations(&f.installer).unwrap();
-        assert_eq!(offers.len(), 1);
-        assert_eq!(offers[0].last_good_version.as_deref(), Some("1.1.0"));
+        let changes = f.market.apply_revocations(&f.installer).unwrap();
+        assert_eq!(changes[0].newly_revoked.as_deref(), Some("Broken"));
+        assert_eq!(f.installed().revoked.unwrap().last_good, "1.1.0");
         assert!(!f.installed().enabled);
         assert!(f.market.apply_revocations(&f.installer).unwrap().is_empty());
 

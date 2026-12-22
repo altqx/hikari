@@ -9,6 +9,7 @@ use hikari_shell::{MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSever
 use crate::manifest_text::{contribution_lines, permission_lines, say};
 
 pub(crate) const INSTALL: &str = "install";
+pub(crate) const KEEP: &str = "keepInstalled";
 pub(crate) const UNINSTALL: &str = "remove";
 pub(crate) const UNINSTALL_KEEP_DATA: &str = "keep";
 const CANCEL: &str = "cancel";
@@ -49,6 +50,8 @@ pub(crate) struct InstallQuestion<'a> {
     /// The manifest the user said yes to before.
     pub current: Option<&'a Manifest>,
     pub origin: &'a Origin,
+    /// It is the update that waits for the user.
+    pub held: bool,
 }
 
 impl InstallQuestion<'_> {
@@ -193,6 +196,16 @@ impl InstallQuestion<'_> {
         } else {
             MessageChoiceRole::Accept
         };
+        let mut choices = vec![MessageChoice::new(INSTALL, accept, role, !warn)];
+        if self.held {
+            choices.push(MessageChoice::new(
+                KEEP,
+                say(i18n, "plugins-keep", &[&self.review.installed_version]),
+                MessageChoiceRole::Accept,
+                false,
+            ));
+        }
+        choices.push(cancel(warn, i18n));
         MessageBoxSpec {
             title,
             text: self.text(i18n),
@@ -202,10 +215,7 @@ impl InstallQuestion<'_> {
             } else {
                 NoticeSeverity::Question
             },
-            choices: vec![
-                MessageChoice::new(INSTALL, accept, role, !warn),
-                cancel(warn, i18n),
-            ],
+            choices,
             ..Default::default()
         }
     }
@@ -322,6 +332,7 @@ mod tests {
             manifest: next,
             current: Some(current),
             origin: &Origin::File,
+            held: false,
         }
         .message(&I18n::bundled())
     }

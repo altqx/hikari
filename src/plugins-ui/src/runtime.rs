@@ -124,8 +124,12 @@ pub struct ManagedPluginSnapshot {
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
-    pub update_version: Option<String>,
-    pub update_needs_review: bool,
+    /// The version the marketplace names in place of the revoked one; may be empty.
+    pub last_good: String,
+    /// The update that waits for the user; empty for none.
+    pub held: String,
+    pub auto_update: bool,
+    pub from_marketplace: bool,
     pub rollback_version: Option<String>,
     pub pinned_key: Option<String>,
     pub manifest: Manifest,
@@ -135,6 +139,20 @@ pub struct ManagedPluginSnapshot {
     pub marked_lines: usize,
     pub last_error: Option<String>,
     pub settings: Map<String, Value>,
+}
+
+impl ManagedPluginSnapshot {
+    /// Takes over what the user and the marketplace decided about the installed version.
+    pub fn take_choices(&mut self, installed: &InstalledPlugin) {
+        self.revoked_reason = installed.revoked.as_ref().map(|r| r.reason.clone());
+        self.last_good = installed
+            .revoked
+            .as_ref()
+            .map(|r| r.last_good.clone())
+            .unwrap_or_default();
+        self.held.clone_from(&installed.held);
+        self.auto_update = installed.auto_update;
+    }
 }
 
 const MAX_PLUGIN_ICON_BYTES: u64 = 256 * 1024;
@@ -218,8 +236,6 @@ pub struct PluginRuntimeState {
     pub project_cues: ProjectPluginCues,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
     pub network_enabled: bool,
-    pub check_updates: bool,
-    pub auto_update: bool,
     pub pending_settings_open: Option<String>,
     being_replaced: BTreeSet<String>,
 }
@@ -240,8 +256,6 @@ impl PluginRuntimeState {
             project_cues: ProjectPluginCues::default(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
             network_enabled: false,
-            check_updates: true,
-            auto_update: false,
             pending_settings_open: None,
             being_replaced: BTreeSet::new(),
         }
@@ -584,9 +598,11 @@ impl PluginRuntimeState {
                 plugin_id,
                 installed.key.as_deref().and_then(parse_public_key),
             ),
-            revoked_reason: installed.revoked.as_ref().map(|r| r.reason.clone()),
-            update_version: None,
-            update_needs_review: false,
+            revoked_reason: None,
+            last_good: String::new(),
+            held: String::new(),
+            auto_update: true,
+            from_marketplace: installed.source == Source::Marketplace,
             rollback_version: (!installed.previous.is_empty()).then(|| installed.previous.clone()),
             pinned_key: installed.key.clone(),
             manifest,
