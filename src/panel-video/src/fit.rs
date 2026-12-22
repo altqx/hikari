@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{App, Entity, Global, Modifiers, Pixels, Size, WeakEntity, Window, px, size};
-use hikari_dock::{DockPlacement, DockWorkspace, ScreenRect, find_panel_placement};
+use hikari_dock::{DockPlacement, DockWorkspace, ScreenRect, find_panel_placement, resize_frame};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
 use hikari_video_panel_fit::{
@@ -295,9 +295,9 @@ impl VideoResizeSink for DockVideoResizeSink {
             if applied && let Some(win_handle) = floating_win {
                 let target_size = size(px(target.width as f32), px(target.height as f32));
                 if win_handle.window_id() == window.window_handle().window_id() {
-                    window.resize(target_size);
+                    resize_frame(window, target_size);
                 } else {
-                    let _ = win_handle.update(cx, |_, win, _| win.resize(target_size));
+                    let _ = win_handle.update(cx, |_, win, _| resize_frame(win, target_size));
                 }
             }
             return applied;
