@@ -50,6 +50,7 @@ hikari-hunspell = { path = "../hunspell" }
 hikari-i18n.workspace = true
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
+hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
 hikari-panel-grid.workspace = true

@@ -724,6 +724,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         if from_keyboard && self.state.tag_list().open() {
+            self.context_menu.open = false;
             self.open_tag_list_options(cx);
             return;
         }
@@ -3088,6 +3089,9 @@ impl EditorPanel {
                 ..
             } => {
                 self.open_context_menu_for(role, *offset_utf8, *from_keyboard, cx);
+                if self.context_menu.open {
+                    self.show_text_menu(role, *from_keyboard, window, cx);
+                }
             }
             AssTextInputEvent::DoubleClicked {
                 offset_utf8,
@@ -3377,7 +3381,26 @@ impl EditorPanel {
         });
     }
 
-    fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
+    pub(crate) fn i18n_entity(&self) -> &Entity<I18nEntity> {
+        &self.i18n
+    }
+
+    pub(crate) fn refresh_spelling(&mut self, cx: &mut Context<Self>) {
+        self.refresh_spell_marks(EditorTextRole::Original, cx);
+        self.refresh_spell_marks(EditorTextRole::Translation, cx);
+        self.sync_inputs(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_bool_setting(&mut self, id: &str, value: bool, cx: &mut Context<Self>) {
+        let _ = self.settings.update(cx, |s, cx| s.set(id, value, cx));
+    }
+
+    pub fn active_role(&self) -> EditorTextRole {
+        self.active_role
+    }
+
+    pub(crate) fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,
             EditorTextRole::Translation => &self.translation_input,
@@ -3772,6 +3795,7 @@ impl Render for EditorPanel {
 
         div()
             .id("editor-panel")
+            .key_context(hikari_shell::EDITOR_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
             .flex()

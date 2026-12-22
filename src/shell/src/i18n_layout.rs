@@ -19,6 +19,10 @@ impl LayoutDirection {
         matches!(self, Self::Rtl)
     }
 
+    pub const fn flipped(self) -> Self {
+        Self::from_rtl(!self.is_rtl())
+    }
+
     /// Submenu or forward-navigation chevron pointing in the reading direction.
     pub const fn chevron_forward(self) -> &'static str {
         match self {

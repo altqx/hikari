@@ -10,7 +10,7 @@ use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
     GraphProblem, GraphTarget, GraphWire, NODE_GRAPH_FORMAT, NodeEffectCache, NodeEffectOptions,
-    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph, NodeGraphLibrary,
+    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph, NodeGraphLibrary, NodeSpec,
     NodeValueTrace, PortSpec, PortType, ProblemSeverity, TagValueKind, TemplateExportResult,
     TemplateFormat, WireRefusal, add_graph, apply_node_effect_session, card_fields, copied_nodes,
     delete_graph, document_graphs, edit_graph, export_template_lines_session, field_spec,
@@ -48,129 +48,149 @@ const COMPARE_HOLD_MS: i64 = 300;
 const EXPORT_FORMAT_KEY: &str = "nodeEffects.exportFormat";
 const NODE_GRAPH_GUIDE_URL: &str = "https://hikarisub.org/guide/node-graph";
 
-const PRESET_LABELS: &[(&str, &str, &str)] = &[
+const PRESET_TEXT_IDS: &[(&str, &str, &str)] = &[
     (
-        "classic-fill.ass",
-        "Classic fill",
-        "Each syllable fills from secondary to primary colour as it is sung.",
+        "01-classic-fill.ass",
+        "template-editor-classic-fill",
+        "template-editor-the-karaoke-fills-from-left",
     ),
     (
-        "fade-wipe.ass",
-        "Fade wipe",
-        "Each syllable fades in and wipes across its width as it is sung.",
+        "02-staggered-fade.ass",
+        "template-editor-staggered-fade",
+        "template-editor-syllables-fade-in-one-after",
     ),
     (
-        "bounce-and-glow.ass",
-        "Bounce and glow",
-        "Each syllable lifts and glows while it is sung.",
+        "03-colour-sweep.ass",
+        "template-editor-colour-sweep",
+        "template-editor-a-second-colour-wipes-across",
     ),
     (
-        "letter-cascade.ass",
-        "Letter cascade",
-        "Each character enters with a staggered fade and slide.",
+        "04-scale-pop.ass",
+        "template-editor-scale-pop",
+        "template-editor-each-syllable-swells-as-it",
     ),
     (
-        "lead-in-pop.ass",
-        "Lead-in pop",
-        "Syllables pop in before the line starts and settle into place.",
+        "05-bounce.ass",
+        "template-editor-bounce",
+        "template-editor-each-syllable-hops-up-and",
     ),
     (
-        "sparkle-burst.ass",
-        "Sparkle burst",
-        "Sparkles emit around each syllable while it is sung.",
+        "06-glow.ass",
+        "template-editor-glow",
+        "template-editor-a-soft-halo-flares-behind",
+    ),
+    (
+        "07-sparkles.ass",
+        "template-editor-sparkles",
+        "template-editor-small-sparks-scatter-from-each",
+    ),
+    (
+        "08-echo.ass",
+        "template-editor-echo",
+        "template-editor-a-copy-of-each-syllable",
+    ),
+    (
+        "09-falling-letters.ass",
+        "template-editor-falling-letters",
+        "template-editor-letters-drop-into-place-one",
+    ),
+    (
+        "10-palette.ass",
+        "template-editor-colour-per-line",
+        "template-editor-lines-take-turns-through-a",
     ),
     (
         "gradient-strips",
-        "Gradient strips",
-        "Each line cut into eight strips, coloured from pink to blue.",
+        "node-effects-gradient-strips",
+        "node-effects-each-line-cut-into-eight",
     ),
     (
         "ring-of-copies",
-        "Ring of copies",
-        "Eight copies of each syllable on a circle around it, each turned to its place, while it is sung.",
+        "node-effects-ring-of-copies",
+        "node-effects-eight-copies-of-each-syllable",
     ),
     (
         "particle-burst",
-        "Particle burst",
-        "Twelve copies of each syllable fly out to random places around it and fade.",
+        "node-effects-particle-burst",
+        "node-effects-twelve-copies-of-each-syllable",
     ),
     (
         "audio-pulse",
-        "Audio pulse",
-        "Each syllable grows with how loud the audio is while it is sung. Needs audio open.",
+        "node-effects-audio-pulse",
+        "node-effects-each-syllable-grows-with-how",
     ),
     (
         "highlight-flashes",
-        "Highlight flashes",
-        "An outline flashes on each syllable once for every highlight, as the templater’s multi does.",
+        "node-effects-highlight-flashes",
+        "node-effects-an-outline-flashes-on-each",
     ),
     (
         "paint-and-cloud",
-        "Paint and cloud",
-        "Syllables marked {\\-paint} fill from red to white, those marked {\\-cloud} rise and blur, and the rest stay in place.",
+        "node-effects-paint-and-cloud",
+        "node-effects-syllables-marked-paint-fill-from",
     ),
     (
         "text-outlines",
-        "Text outlines",
-        "Each syllable is drawn as a hollow drawing in its style’s font, and its outline thickens while it is sung.",
+        "node-effects-text-outlines",
+        "node-effects-each-syllable-is-drawn-as",
     ),
     (
         "striped-letters",
-        "Striped letters",
-        "Each syllable’s letters are cut into thin horizontal stripes, which fade in as it is sung.",
+        "node-effects-striped-letters",
+        "node-effects-each-syllable-s-letters-are",
     ),
 ];
 
-const TYPESETTING_LABELS: &[(&str, &str, &str)] = &[
+const TYPESETTING_TEXT_IDS: &[(&str, &str, &str)] = &[
     (
         "shake",
-        "Shake",
-        "One line per frame step, each moved a random distance up to the amplitude from the line’s position.",
+        "node-effects-shake",
+        "node-effects-one-line-per-frame-step",
     ),
     (
         "typewriter",
-        "Typewriter",
-        "Each character appears after the one before it, by grapheme cluster, and stays to the line’s end.",
+        "node-effects-typewriter",
+        "node-effects-each-character-appears-after-the",
     ),
     (
         "fade-by-letter",
-        "Fade by letter",
-        "Each character fades in after the one before it.",
+        "node-effects-fade-by-letter",
+        "node-effects-each-character-fades-in-after",
     ),
     (
         "wobble",
-        "Wobble",
-        "The characters rise and fall in a wave, one line per character and frame step.",
+        "node-effects-wobble",
+        "node-effects-the-characters-rise-and-fall",
     ),
     (
         "bounce",
-        "Bounce",
-        "Each character jumps up after the one before it and comes part of the way back down, as myaa.Bounce does.",
+        "node-effects-bounce",
+        "node-effects-each-character-jumps-up-after",
     ),
     (
         "focus-lines",
-        "Focus lines",
-        "Spikes at random angles around the line’s position, drawn again on every frame step.",
+        "node-effects-focus-lines",
+        "node-effects-spikes-at-random-angles-around",
     ),
     (
         "grain",
-        "Grain",
-        "Random characters in the Grain font over each character, in two colours. Needs the Grain font.",
+        "node-effects-grain",
+        "node-effects-random-characters-in-the-grain",
     ),
     (
         "chromatic-aberration",
-        "Chromatic aberration",
-        "Two coloured copies offset either side of the line, under the line itself.",
+        "node-effects-chromatic-aberration",
+        "node-effects-two-coloured-copies-offset-either",
     ),
     (
         "randomove",
-        "Random move",
-        "The line moves from its position to a random point within the distance.",
+        "node-effects-random-move",
+        "node-effects-the-line-moves-from-its",
     ),
     (
         "karaoke-to-alpha",
-        "Karaoke to alpha",
-        "Each syllable appears at its karaoke time and stays to the line’s end.",
+        "node-effects-karaoke-to-alpha",
+        "node-effects-each-syllable-appears-at-its",
     ),
 ];
 
@@ -192,6 +212,48 @@ fn run_has_errors(run: &NodeEffectRun) -> bool {
         .any(|p| p.severity == ProblemSeverity::Error)
 }
 
+/// A finished action the window confirms in a notice; the delete variants offer Undo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirmation {
+    SavedToLibrary { project: bool },
+    DeletedNodes(usize),
+    DeletedGraph { name: String, lines: usize },
+}
+
+impl Confirmation {
+    pub fn undoable(&self) -> bool {
+        !matches!(self, Self::SavedToLibrary { .. })
+    }
+}
+
+/// Why a proposed graph or library name is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameProblem {
+    Invalid,
+    TakenInLibrary,
+    TakenInFile,
+}
+
+impl NameProblem {
+    pub fn message_id(self) -> &'static str {
+        match self {
+            Self::Invalid => "node-effects-a-graph-name-can-t",
+            Self::TakenInLibrary => "node-effects-another-graph-in-this-library",
+            Self::TakenInFile => "node-effects-another-graph-in-this-file",
+        }
+    }
+}
+
+/// Why a proposed wire between two ports is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireProblem {
+    NoGraph,
+    Types { from: PortType, to: PortType },
+    Loop,
+    SameNode,
+    UnknownPort,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphEntry {
     pub line: LineId,
@@ -204,7 +266,7 @@ pub struct GraphEntry {
 pub struct CanvasPortItem {
     pub name: String,
     pub port_type: String,
-    pub type_title: String,
+    pub type_title_id: &'static str,
     pub wired: bool,
     pub constant: String,
     pub changed: bool,
@@ -321,6 +383,8 @@ pub struct FormFieldRow {
     pub from: String,
     pub from_node: Option<String>,
     pub from_port: Option<String>,
+    /// The wired input's port type, for a `Port` row's marker.
+    pub port_type: String,
     pub tag_rows: Vec<FormTagRow>,
     pub styles: Vec<String>,
 }
@@ -354,6 +418,9 @@ pub struct CatalogueEntry {
     pub summary: String,
     pub inputs: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,
+    pub inside_groups: bool,
+    pub lua: bool,
+    pub plugin: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -588,8 +655,8 @@ pub struct NodeEffectsController {
     last_apply: Option<LastApplySummary>,
     dropped_apply: BTreeSet<LineId>,
     picking_point: String,
-    export_notice: String,
-    last_confirmation: Option<(String, bool)>,
+    export_notice: Option<usize>,
+    last_confirmation: Option<Confirmation>,
     compare: CompareController,
     seed_counter: i64,
 
@@ -670,7 +737,7 @@ impl NodeEffectsController {
             last_apply: None,
             dropped_apply: BTreeSet::new(),
             picking_point: String::new(),
-            export_notice: String::new(),
+            export_notice: None,
             last_confirmation: None,
             compare: CompareController::default(),
             seed_counter: 1,
@@ -755,8 +822,8 @@ impl NodeEffectsController {
         &self.clipboard_text
     }
 
-    pub fn last_confirmation(&self) -> Option<&(String, bool)> {
-        self.last_confirmation.as_ref()
+    pub fn take_confirmation(&mut self) -> Option<Confirmation> {
+        self.last_confirmation.take()
     }
 
     pub fn shown(&self) -> bool {
@@ -949,10 +1016,8 @@ impl NodeEffectsController {
         for section in &doc.parts().sections {
             if section.kind == SectionKind::Styles {
                 for rec in section.records.iter() {
-                    if let Record::Style(st) = rec
-                        && let Some(first) = st.fields.first()
-                    {
-                        out.push(String::from_utf8_lossy(first).into_owned());
+                    if let Record::Style(st) = rec {
+                        out.push(String::from_utf8_lossy(&st.name).into_owned());
                     }
                 }
             }
@@ -2037,7 +2102,7 @@ impl NodeEffectsController {
                     inputs.push(CanvasPortItem {
                         name: p.name.clone(),
                         port_type: port_type_name(p.port_type).to_owned(),
-                        type_title: port_type_title(p.port_type).to_owned(),
+                        type_title_id: port_type_title_id(p.port_type),
                         wired,
                         constant: if wired || !has_field {
                             String::new()
@@ -2059,7 +2124,7 @@ impl NodeEffectsController {
                     outputs.push(CanvasPortItem {
                         name: p.name.clone(),
                         port_type: port_type_name(p.port_type).to_owned(),
-                        type_title: port_type_title(p.port_type).to_owned(),
+                        type_title_id: port_type_title_id(p.port_type),
                         wired: feeds_out(&v, &n.id, &p.name),
                         constant: String::new(),
                         changed: false,
@@ -2081,15 +2146,6 @@ impl NodeEffectsController {
                         .map(|t| format!("\\{t}"))
                         .collect::<Vec<_>>()
                         .join(" ")
-                } else if f.kind == FieldKind::Choice
-                    && let Some(raw_id) = val.as_str()
-                {
-                    let display = choice_title(&n.node_type, &f.name, raw_id, self.i18n.as_ref());
-                    if display.is_empty() {
-                        constant_text(&val)
-                    } else {
-                        display
-                    }
                 } else {
                     constant_text(&val)
                 };
@@ -2536,6 +2592,7 @@ impl NodeEffectsController {
                 .map_or_else(String::new, |e| format!("{} › {}", e.node, e.port)),
             from_node: feed.as_ref().map(|e| e.node.clone()),
             from_port: feed.as_ref().map(|e| e.port.clone()),
+            port_type: String::new(),
             tag_rows,
             styles: styles_out,
         }
@@ -2778,8 +2835,7 @@ impl NodeEffectsController {
         self.selection.clear();
         self.edit_view(v, session);
         self.commit(session);
-        let noun = if count == 1 { "node" } else { "nodes" };
-        self.last_confirmation = Some((format!("Deleted {count} {noun}"), true));
+        self.last_confirmation = Some(Confirmation::DeletedNodes(count));
     }
 
     pub fn wire_problem(
@@ -2788,9 +2844,9 @@ impl NodeEffectsController {
         from_port: &str,
         to_node: &str,
         to_port: &str,
-    ) -> Option<String> {
+    ) -> Option<WireProblem> {
         let Some(v) = self.view() else {
-            return Some("There is no graph to wire.".to_owned());
+            return Some(WireProblem::NoGraph);
         };
         let wire = GraphWire {
             from: GraphEnd {
@@ -2804,19 +2860,18 @@ impl NodeEffectsController {
             via: Vec::new(),
         };
         let refused = wire_refusal(&v, &wire)?;
-        let msg = match refused.reason {
-            WireRefusal::Types => format!(
-                "A {} can’t connect to a {} input.",
-                port_type_title(refused.from),
-                port_type_title(refused.to)
-            ),
-            WireRefusal::Loop => "That wire would make a loop.".to_owned(),
-            WireRefusal::SameNode => "A node can’t take its own output.".to_owned(),
+        let problem = match refused.reason {
+            WireRefusal::Types => WireProblem::Types {
+                from: refused.from,
+                to: refused.to,
+            },
+            WireRefusal::Loop => WireProblem::Loop,
+            WireRefusal::SameNode => WireProblem::SameNode,
             WireRefusal::UnknownNode | WireRefusal::NotAnOutput | WireRefusal::NotAnInput => {
-                "That port doesn’t exist.".to_owned()
+                WireProblem::UnknownPort
             }
         };
-        Some(msg)
+        Some(problem)
     }
 
     pub fn connect_ports(
@@ -2826,7 +2881,7 @@ impl NodeEffectsController {
         to_node: &str,
         to_port: &str,
         session: &DocumentSession,
-    ) -> Option<String> {
+    ) -> Option<WireProblem> {
         if let Some(problem) = self.wire_problem(from_node, from_port, to_node, to_port) {
             return Some(problem);
         }
@@ -2910,50 +2965,33 @@ impl NodeEffectsController {
     }
 
     pub fn catalogue_entries(&self) -> Vec<CatalogueEntry> {
-        let mut out = Vec::new();
-        for spec in node_catalogue() {
-            if matches!(spec.id.as_str(), "groups.input" | "groups.output") {
-                continue;
-            }
-            out.push(CatalogueEntry {
+        let ports = |list: &[PortSpec]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
+                .collect()
+        };
+        let mut specs: Vec<(NodeSpec, String)> = node_catalogue()
+            .iter()
+            .map(|spec| (spec.clone(), String::new()))
+            .collect();
+        for plugin in plugin_nodes() {
+            specs.push((plugin.spec, plugin.plugin_name));
+        }
+        specs
+            .into_iter()
+            .map(|(spec, plugin)| CatalogueEntry {
                 node_type: spec.id.clone(),
                 category: spec.category.clone(),
                 category_title: node_category_title(&spec.category, self.i18n.as_ref()),
                 title: node_title(&spec.id, self.i18n.as_ref()),
                 summary: node_summary(&spec.id, self.i18n.as_ref()),
-                inputs: spec
-                    .inputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-                outputs: spec
-                    .outputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-            });
-        }
-        for plugin in plugin_nodes() {
-            let spec = &plugin.spec;
-            out.push(CatalogueEntry {
-                node_type: spec.id.clone(),
-                category: spec.category.clone(),
-                category_title: plugin.plugin_name.clone(),
-                title: plugin.title.clone(),
-                summary: spec.summary.clone(),
-                inputs: spec
-                    .inputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-                outputs: spec
-                    .outputs
-                    .iter()
-                    .map(|p| (p.name.clone(), port_type_name(p.port_type).to_owned()))
-                    .collect(),
-            });
-        }
-        out
+                inputs: ports(&spec.inputs),
+                outputs: ports(&spec.outputs),
+                inside_groups: matches!(spec.id.as_str(), "groups.input" | "groups.output"),
+                lua: spec.id == "lua.code",
+                plugin,
+            })
+            .collect()
     }
 
     pub fn check_path_expression_syntax(&self, expr: &str) -> Option<String> {
@@ -3614,43 +3652,38 @@ impl NodeEffectsController {
         ok
     }
 
-    pub fn presets() -> Vec<(usize, String, String)> {
+    pub fn presets() -> Vec<(usize, &'static str, &'static str)> {
         node_graph_presets()
             .iter()
             .enumerate()
-            .map(|(i, p)| {
+            .filter_map(|(i, p)| {
                 let key = if !p.example.is_empty() {
                     p.example
                 } else {
                     p.template_file
                 };
-                if let Some((_, title, desc)) = PRESET_LABELS.iter().find(|(k, _, _)| *k == key) {
-                    (i, (*title).to_owned(), (*desc).to_owned())
-                } else {
-                    let fallback_title = key.trim_end_matches(".ass").replace('-', " ");
-                    (i, fallback_title, String::new())
-                }
+                PRESET_TEXT_IDS
+                    .iter()
+                    .find(|(k, _, _)| *k == key)
+                    .map(|(_, title_id, desc_id)| (i, *title_id, *desc_id))
             })
             .collect()
     }
 
-    pub fn typesetting_presets() -> Vec<(usize, String, String)> {
+    pub fn typesetting_presets() -> Vec<(usize, &'static str, &'static str)> {
         typesetting_graphs()
             .iter()
             .enumerate()
-            .map(|(i, p)| {
-                if let Some((_, title, desc)) =
-                    TYPESETTING_LABELS.iter().find(|(k, _, _)| *k == p.id)
-                {
-                    (i, (*title).to_owned(), (*desc).to_owned())
-                } else {
-                    (i, p.id.to_owned(), String::new())
-                }
+            .filter_map(|(i, p)| {
+                TYPESETTING_TEXT_IDS
+                    .iter()
+                    .find(|(k, _, _)| *k == p.id)
+                    .map(|(_, title_id, desc_id)| (i, *title_id, *desc_id))
             })
             .collect()
     }
 
-    pub fn add_preset(&mut self, index: usize, session: &mut DocumentSession) -> bool {
+    pub fn add_preset(&mut self, index: usize, title: &str, session: &mut DocumentSession) -> bool {
         let all = node_graph_presets();
         let Some(preset) = all.get(index) else {
             return false;
@@ -3658,12 +3691,7 @@ impl NodeEffectsController {
         let Ok(graph) = parse_graph(preset.graph) else {
             return false;
         };
-        let title = Self::presets()
-            .into_iter()
-            .find(|(i, _, _)| *i == index)
-            .map(|(_, t, _)| t)
-            .unwrap_or_else(|| "Preset".to_owned());
-        let name = free_graph_name(session.document(), &title);
+        let name = free_graph_name(session.document(), title);
         let style = default_style(session.document(), self.source);
         let laid = laid_out_graph(graph);
         let mut added = None;
@@ -3681,7 +3709,12 @@ impl NodeEffectsController {
         ok
     }
 
-    pub fn add_typesetting_graph(&mut self, index: usize, session: &mut DocumentSession) -> bool {
+    pub fn add_typesetting_graph(
+        &mut self,
+        index: usize,
+        title: &str,
+        session: &mut DocumentSession,
+    ) -> bool {
         let all = typesetting_graphs();
         let Some(preset) = all.get(index) else {
             return false;
@@ -3689,12 +3722,7 @@ impl NodeEffectsController {
         let Ok(graph) = parse_graph(preset.graph) else {
             return false;
         };
-        let title = Self::typesetting_presets()
-            .into_iter()
-            .find(|(i, _, _)| *i == index)
-            .map(|(_, t, _)| t)
-            .unwrap_or_else(|| preset.id.to_owned());
-        let name = free_graph_name(session.document(), &title);
+        let name = free_graph_name(session.document(), title);
         let style = default_style(
             session.document(),
             self.sources.first().copied().or(self.source),
@@ -3812,24 +3840,19 @@ impl NodeEffectsController {
         };
         let saved = NodeGraphLibrary::new(folder).save(&g.name, &graph);
         if saved {
-            let msg = if tier == "project" {
-                "Saved to this project’s library"
-            } else {
-                "Saved to your library"
-            };
-            self.last_confirmation = Some((msg.to_owned(), false));
+            self.last_confirmation = Some(Confirmation::SavedToLibrary {
+                project: tier == "project",
+            });
         }
         saved
     }
 
-    pub fn library_name_problem(&self, tier: &str, from: &str, to: &str) -> Option<String> {
+    pub fn library_name_problem(&self, tier: &str, from: &str, to: &str) -> Option<NameProblem> {
         if !is_graph_name(to) {
-            return Some(
-                "A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \\ : * ? < > |.".to_owned(),
-            );
+            return Some(NameProblem::Invalid);
         }
         if !to.eq_ignore_ascii_case(from) && self.library_holds(tier, to) {
-            return Some("Another graph in this library has that name.".to_owned());
+            return Some(NameProblem::TakenInLibrary);
         }
         None
     }
@@ -3947,18 +3970,16 @@ impl NodeEffectsController {
         ok
     }
 
-    pub fn graph_name_problem(&self, name: &str) -> Option<String> {
+    pub fn graph_name_problem(&self, name: &str) -> Option<NameProblem> {
         if !is_graph_name(name) {
-            return Some(
-                "A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \\ : * ? < > |.".to_owned(),
-            );
+            return Some(NameProblem::Invalid);
         }
         if self
             .graphs
             .iter()
             .any(|g| g.name == name && Some(g.line) != self.current)
         {
-            return Some("Another graph in this file has that name.".to_owned());
+            return Some(NameProblem::TakenInFile);
         }
         None
     }
@@ -4009,13 +4030,10 @@ impl NodeEffectsController {
             return false;
         }
         self.dismiss_export_notice();
-        let msg = if gen_count == 0 {
-            format!("Deleted “{name}”")
-        } else {
-            let noun = if gen_count == 1 { "line" } else { "lines" };
-            format!("Deleted “{name}” and its {gen_count} {noun}")
-        };
-        self.last_confirmation = Some((msg, true));
+        self.last_confirmation = Some(Confirmation::DeletedGraph {
+            name,
+            lines: gen_count,
+        });
         true
     }
 
@@ -4025,12 +4043,12 @@ impl NodeEffectsController {
             .is_none_or(|s| s.text(EXPORT_FORMAT_KEY) != "stock")
     }
 
-    pub fn export_notice(&self) -> &str {
-        &self.export_notice
+    pub fn export_notice(&self) -> Option<usize> {
+        self.export_notice
     }
 
     pub fn dismiss_export_notice(&mut self) {
-        self.export_notice.clear();
+        self.export_notice = None;
     }
 
     pub fn export_as_template(
@@ -4069,14 +4087,8 @@ impl NodeEffectsController {
             }
         });
         self.export_notice = match &exported {
-            Some(res) if res.has_build => {
-                let noun = if res.lines == 1 { "line" } else { "lines" };
-                format!(
-                    "Exported {} template {noun}. Text is measured with HikariSub’s fonts; in Aegisub, pieces may sit slightly differently.",
-                    res.lines
-                )
-            }
-            _ => String::new(),
+            Some(res) if res.has_build => Some(res.lines),
+            _ => None,
         };
         let blocker_items = blockers
             .iter()
@@ -4382,20 +4394,20 @@ fn read_plugin_graph(path: &Path) -> Option<NodeGraph> {
     parse_graph(&text).ok()
 }
 
-fn port_type_title(pt: PortType) -> &'static str {
+pub fn port_type_title_id(pt: PortType) -> &'static str {
     match pt {
-        PortType::Number => "Number",
-        PortType::Text => "Text",
-        PortType::Colour => "Colour",
-        PortType::Alpha => "Alpha",
-        PortType::Time => "Time",
-        PortType::Point => "Point",
-        PortType::Tags => "Tags",
-        PortType::Drawing => "Drawing",
-        PortType::Bool => "Yes or no",
-        PortType::Units => "Units",
-        PortType::Any => "Value",
-        PortType::Texture => "Texture",
+        PortType::Number => "node-effects-number",
+        PortType::Text => "node-effects-text-a933a209",
+        PortType::Colour => "node-effects-colour",
+        PortType::Alpha => "node-effects-alpha-47ae0306",
+        PortType::Time => "node-effects-time-64d916b3",
+        PortType::Point => "node-effects-point",
+        PortType::Tags => "node-effects-tags",
+        PortType::Drawing => "node-effects-drawing",
+        PortType::Bool => "node-effects-yes-or-no",
+        PortType::Units => "node-effects-units",
+        PortType::Any => "node-effects-value-e1c81c0d",
+        PortType::Texture => "node-effects-texture",
     }
 }
 
@@ -4465,10 +4477,8 @@ fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
     for section in &doc.parts().sections {
         if section.kind == SectionKind::Styles {
             for rec in section.records.iter() {
-                if let Record::Style(st) = rec
-                    && let Some(first) = st.fields.first()
-                {
-                    return String::from_utf8_lossy(first).into_owned();
+                if let Record::Style(st) = rec {
+                    return String::from_utf8_lossy(&st.name).into_owned();
                 }
             }
         }

@@ -143,6 +143,7 @@ fn its_json_round_trips_in_a_graph_line() {
     assert_eq!(graph_name_of(&line).as_deref(), Some("bounce"));
     assert!(line.comment);
     let text = std::str::from_utf8(&line.text).unwrap();
+    assert!(text.contains(r#""at":[12.5,-3]"#), "{text}");
     let back = parse_graph(text).unwrap();
     assert_eq!(graph_json(&back), graph_json(&graph));
     assert!(is_graph_name("Sparkle 2"));

@@ -173,6 +173,13 @@ impl BatchResponse {
     }
 }
 
+/// A batch for the caller to post; hand its `ticket` and the response to [`Analytics::finish_flush`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingBatch {
+    pub ticket: u64,
+    pub request: BatchRequest,
+}
+
 /// Injectable transport used by [`Analytics`] to post JSON batches.
 pub trait BatchTransport {
     fn post(&mut self, request: BatchRequest) -> BatchResponse;
@@ -426,6 +433,10 @@ pub struct Analytics<S: SettingsStorage, T: BatchTransport> {
     closed: bool,
     counting: Arc<AtomicBool>,
     frames: Arc<[AtomicI64; 6]>,
+    in_flight: usize,
+    flight_ticket: u64,
+    report_in_flight: bool,
+    queue_changed: bool,
 }
 
 impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
@@ -449,6 +460,10 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
             closed: false,
             counting,
             frames,
+            in_flight: 0,
+            flight_ticket: 0,
+            report_in_flight: false,
+            queue_changed: false,
         };
         let is_active = this.active();
         this.counting.store(is_active, Ordering::Relaxed);
@@ -549,7 +564,18 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
 
     /// Sends `events` immediately in their own batch, even with usage data off (under a one-off ID).
     pub fn send_report(&mut self, events: &[(String, Map<String, Value>)]) -> Option<bool> {
-        if self.config.key.is_empty() || events.is_empty() {
+        let request = self.begin_report(events)?;
+        let response = self.transport.post(request);
+        Some(self.finish_report(response))
+    }
+
+    /// The request [`Self::send_report`] posts; `None` without a key, with a report in flight or
+    /// when an event does not conform. Complete it with [`Self::finish_report`].
+    pub fn begin_report(
+        &mut self,
+        events: &[(String, Map<String, Value>)],
+    ) -> Option<BatchRequest> {
+        if self.config.key.is_empty() || self.report_in_flight || events.is_empty() {
             return None;
         }
         for (event, props) in events {
@@ -594,12 +620,14 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
             "batch": batch,
         }))
         .ok()?;
-        let response = self.transport.post(BatchRequest {
-            endpoint: self.config.endpoint.clone(),
-            user_agent: format!("HikariSub/{}", self.config.version),
-            body,
-        });
-        Some(response.is_success())
+        self.report_in_flight = true;
+        Some(self.request(body))
+    }
+
+    /// Whether the report from [`Self::begin_report`] arrived.
+    pub fn finish_report(&mut self, response: BatchResponse) -> bool {
+        self.report_in_flight = false;
+        response.is_success()
     }
 
     pub fn command_used(&mut self, symbol: &str, via: &str) {
@@ -818,32 +846,75 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
 
     /// Sends up to [`MAX_BATCH_SIZE`] queued events. Returns how many left the queue.
     pub fn flush(&mut self) -> usize {
-        if !self.active() || self.queue.is_empty() {
+        let Some(batch) = self.begin_flush() else {
             return 0;
+        };
+        let response = self.transport.post(batch.request);
+        let count = self.finish_flush(batch.ticket, response);
+        if count > 0 {
+            self.save_queue_now();
+        }
+        count
+    }
+
+    /// The next batch to post, or `None` when sending is off, the queue is empty or a batch is in flight.
+    pub fn begin_flush(&mut self) -> Option<PendingBatch> {
+        if !self.active() || self.in_flight > 0 || self.queue.is_empty() {
+            return None;
         }
         let count = self.queue.len().min(MAX_BATCH_SIZE);
         let batch: Vec<&Value> = self.queue.iter().take(count).map(|(v, _)| v).collect();
-        let Ok(body) = serde_json::to_vec(&json!({
+        let body = serde_json::to_vec(&json!({
             "api_key": self.config.key,
             "batch": batch,
-        })) else {
+        }))
+        .ok()?;
+        self.in_flight = count;
+        self.flight_ticket += 1;
+        Some(PendingBatch {
+            ticket: self.flight_ticket,
+            request: self.request(body),
+        })
+    }
+
+    /// Settles the batch from [`Self::begin_flush`]; returns how many events left the queue.
+    /// A ticket from before the queue was cleared changes nothing.
+    pub fn finish_flush(&mut self, ticket: u64, response: BatchResponse) -> usize {
+        if ticket != self.flight_ticket || self.in_flight == 0 {
             return 0;
+        }
+        let count = if response.drops_batch() {
+            self.in_flight
+        } else {
+            0
         };
-        let response = self.transport.post(BatchRequest {
+        self.in_flight = 0;
+        for _ in 0..count {
+            if let Some((_, len)) = self.queue.pop_front() {
+                self.queue_payload_bytes = self.queue_payload_bytes.saturating_sub(len);
+            }
+        }
+        if count > 0 {
+            self.queue_changed = true;
+        }
+        count
+    }
+
+    /// Whether a batch from [`Self::begin_flush`] awaits its [`Self::finish_flush`].
+    pub fn flushing(&self) -> bool {
+        self.in_flight > 0
+    }
+
+    /// Whether the queue changed since the last call, so it is due to be saved.
+    pub fn take_queue_changed(&mut self) -> bool {
+        std::mem::take(&mut self.queue_changed)
+    }
+
+    fn request(&self, body: Vec<u8>) -> BatchRequest {
+        BatchRequest {
             endpoint: self.config.endpoint.clone(),
             user_agent: format!("HikariSub/{}", self.config.version),
             body,
-        });
-        if response.drops_batch() {
-            for _ in 0..count {
-                if let Some((_, len)) = self.queue.pop_front() {
-                    self.queue_payload_bytes = self.queue_payload_bytes.saturating_sub(len);
-                }
-            }
-            self.save_queue_now();
-            count
-        } else {
-            0
         }
     }
 
@@ -894,6 +965,9 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
     fn clear(&mut self) {
         self.queue.clear();
         self.queue_payload_bytes = 0;
+        self.in_flight = 0;
+        self.flight_ticket += 1;
+        self.queue_changed = false;
         if let Some(path) = &self.config.queue_file {
             let _ = fs::remove_file(path);
         }
@@ -929,6 +1003,7 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         self.queue_payload_bytes += len;
         self.queue.push_back((event, len));
         self.trim();
+        self.queue_changed = true;
     }
 
     fn encoded_queue_bytes(&self) -> usize {
@@ -943,7 +1018,13 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         while self.queue.len() > MAX_EVENTS
             || (self.queue.len() > 1 && self.encoded_queue_bytes() > MAX_BYTES)
         {
-            if let Some((_, len)) = self.queue.pop_front() {
+            let oldest_unsent = if self.in_flight < self.queue.len() {
+                self.queue.remove(self.in_flight)
+            } else {
+                self.in_flight -= 1;
+                self.queue.pop_front()
+            };
+            if let Some((_, len)) = oldest_unsent {
                 self.queue_payload_bytes = self.queue_payload_bytes.saturating_sub(len);
             }
         }
@@ -1613,5 +1694,89 @@ fn property_conforms(event: &str, key: &str, value: &Value) -> bool {
             }
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_settings::MemoryStorage;
+
+    struct NoTransport;
+
+    impl BatchTransport for NoTransport {
+        fn post(&mut self, _request: BatchRequest) -> BatchResponse {
+            BatchResponse::TransportError
+        }
+    }
+
+    fn analytics() -> Analytics<MemoryStorage, NoTransport> {
+        let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
+        let _ = settings
+            .borrow_mut()
+            .set(ENABLED_SETTING, SettingValue::Bool(true));
+        let config = AnalyticsConfig {
+            key: "key".to_owned(),
+            version: "0.1.0".to_owned(),
+            ..AnalyticsConfig::default()
+        };
+        Analytics::new(settings, config, NoTransport)
+    }
+
+    fn batch_len(batch: &PendingBatch) -> usize {
+        let body: Value = serde_json::from_slice(&batch.request.body).unwrap();
+        body["batch"].as_array().unwrap().len()
+    }
+
+    #[test]
+    fn a_batch_in_flight_leaves_only_its_own_events_and_a_stale_one_none() {
+        let mut a = analytics();
+        for _ in 0..3 {
+            assert!(a.capture("getting_started_skipped", Map::new()));
+        }
+        let first = a.begin_flush().unwrap();
+        assert_eq!(batch_len(&first), 3);
+        assert!(a.begin_flush().is_none());
+        a.capture("getting_started_skipped", Map::new());
+        assert_eq!(
+            a.finish_flush(first.ticket, BatchResponse::TransportError),
+            0
+        );
+        assert_eq!(a.queued().len(), 4);
+
+        let second = a.begin_flush().unwrap();
+        a.capture("getting_started_skipped", Map::new());
+        assert_eq!(a.finish_flush(second.ticket, BatchResponse::Status(200)), 4);
+        assert_eq!(a.queued().len(), 1);
+
+        let third = a.begin_flush().unwrap();
+        let _ = a
+            .settings
+            .borrow_mut()
+            .set(ENABLED_SETTING, SettingValue::Bool(false));
+        a.setting_changed(ENABLED_SETTING);
+        let _ = a
+            .settings
+            .borrow_mut()
+            .set(ENABLED_SETTING, SettingValue::Bool(true));
+        a.setting_changed(ENABLED_SETTING);
+        a.capture("getting_started_skipped", Map::new());
+        assert_eq!(a.finish_flush(third.ticket, BatchResponse::Status(200)), 0);
+        assert_eq!(a.queued().len(), 1);
+    }
+
+    #[test]
+    fn trimming_keeps_the_batch_in_flight() {
+        let mut a = analytics();
+        a.capture("getting_started_skipped", Map::new());
+        let batch = a.begin_flush().unwrap();
+        let first = a.queued()[0].clone();
+        for _ in 0..MAX_EVENTS {
+            a.capture("getting_started_skipped", Map::new());
+        }
+        assert_eq!(a.queued().len(), MAX_EVENTS);
+        assert_eq!(a.queued()[0], first);
+        assert_eq!(a.finish_flush(batch.ticket, BatchResponse::Status(204)), 1);
+        assert_eq!(a.queued().len(), MAX_EVENTS - 1);
     }
 }

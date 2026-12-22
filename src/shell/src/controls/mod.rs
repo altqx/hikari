@@ -9,6 +9,7 @@ mod popover;
 mod range;
 mod style;
 mod surface;
+mod tier_save;
 mod toggle;
 mod tooltip;
 
@@ -20,8 +21,8 @@ pub use date_picker::{
     parse_date, short_date_pattern,
 };
 pub use field::{
-    ComboBox, ComboPopupList, DismissHandler, FieldAlign, FieldInput, FieldLook, SelectHandler,
-    SpinBox, SpinBoxEvent, TextField, field_frame, int_input,
+    ComboBox, ComboPopupList, DismissHandler, EditableComboBox, FieldAlign, FieldInput, FieldLook,
+    SelectHandler, SpinBox, SpinBoxEvent, TextField, field_frame, int_input, spin_box_height,
 };
 pub(crate) use focus::push_button_focused;
 pub use focus::{
@@ -37,12 +38,13 @@ pub use range::{
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
     RADIUS, button_height, darker, focus_ring, label_height, over, paint_check_mark, paint_chevron,
-    popover_shadow, rgba, with_opacity,
+    popover_shadow, qt_uniform_cells, rgba, with_opacity,
 };
 pub use surface::{
-    DialogCard, FieldError, FooterRole, GroupBox, footer_order, frame, list_surface,
-    popover_surface,
+    DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
+    frame, list_surface, popover_surface, row_focus_frame,
 };
+pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,

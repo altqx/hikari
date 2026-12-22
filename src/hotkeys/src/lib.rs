@@ -12,7 +12,7 @@ pub use accel::{
     CaptureRefusal, HotkeyCapture, HotkeyPress, LegacyMacroBinding, accel_of_portable,
     accel_of_qt_keys, alias_of_legacy_name, capture_press, display_shortcut, hotkey_key_names,
     invalid_hotkey_key, key_code_of, key_text_of, legacy_name_of, modifiers_of,
-    parse_legacy_script_hotkeys, portable_keys, qt_keys_of_accel, same_chord,
+    parse_legacy_script_hotkeys, portable_keys, qt_keys_of_accel, same_chord, shown_keys,
     text_field_owns_accel, wxk,
 };
 pub use data::{

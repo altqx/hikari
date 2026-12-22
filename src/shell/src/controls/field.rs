@@ -12,8 +12,8 @@ use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused, tab_key_focused, visual_focus};
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, offset_shadow,
-    over, paint_chevron, rgba,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, label_height,
+    offset_shadow, over, paint_chevron, rgba,
 };
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
@@ -128,6 +128,7 @@ pub struct TextField {
     italic: bool,
     filter: Option<InputFilter>,
     left_padding: f32,
+    height: Option<f32>,
     right_padding: f32,
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
@@ -146,6 +147,7 @@ impl TextField {
             italic: false,
             filter: None,
             left_padding: 8.0,
+            height: None,
             right_padding: 8.0,
             leading: None,
             trailing: None,
@@ -212,6 +214,12 @@ impl TextField {
         self.filter = Some(Rc::new(filter));
         self
     }
+
+    /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
 }
 
 impl RenderOnce for TextField {
@@ -257,7 +265,11 @@ impl RenderOnce for TextField {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
-        let mut frame = field_frame(look, &c)
+        let mut frame = field_frame(look, &c);
+        if let Some(height) = self.height {
+            frame = frame.h(px(height));
+        }
+        let mut frame = frame
             .id(self.id)
             .relative()
             .pl(px(self.left_padding))
@@ -541,6 +553,186 @@ impl RenderOnce for ComboBox {
     }
 }
 
+/// qt-final's editable `ComboBox`: a field-coloured [`TextField`]-like box with the same
+/// chevron, whose list replaces the text with the picked row. Typing closes the list.
+#[derive(IntoElement)]
+pub struct EditableComboBox {
+    id: ElementId,
+    state: Entity<InputState>,
+    items: Vec<SharedString>,
+    label: Option<SharedString>,
+    disabled: bool,
+    on_select: Option<SelectHandler>,
+}
+
+struct EditablePopup {
+    open_on: Option<SharedString>,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+impl EditableComboBox {
+    pub fn new(
+        id: impl Into<ElementId>,
+        state: &Entity<InputState>,
+        items: Vec<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            items,
+            label: None,
+            disabled: false,
+            on_select: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Called after a picked row has replaced the text.
+    pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for EditableComboBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let enabled = !self.disabled;
+        let popup =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
+                EditablePopup {
+                    open_on: None,
+                    bounds: None,
+                }
+            });
+        let text = self.state.read(cx).value();
+        let open = enabled && popup.read(cx).open_on.as_ref() == Some(&text);
+        let current = self
+            .items
+            .iter()
+            .position(|item| item.trim() == text.trim());
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = enabled && (open || focus.is_focused(window));
+        let look = FieldLook {
+            disabled: !enabled,
+            editing,
+            keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            error: false,
+            hover_fill: None,
+        };
+        let mut input = Input::new(&self.state)
+            .appearance(false)
+            .disabled(!enabled)
+            .px(px(0.0))
+            .py(px(0.0))
+            .h_full()
+            .text_size(px(BODY_TEXT))
+            .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let chevron = rgba(if enabled { c.muted } else { c.disabled });
+        let recorder = popup.clone();
+        let face_bounds = canvas(
+            move |bounds, _, cx| {
+                recorder.update(cx, |p, _| p.bounds = Some(bounds));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top(px(-1.0))
+        .bottom(px(-1.0))
+        .left(px(-1.0))
+        .right(px(-1.0));
+        let mut opener = div()
+            .id(ElementId::from((self.id.clone(), "opener")))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(26.0))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let at = Bounds::new(
+                            point(
+                                bounds.origin.x + bounds.size.width - px(18.0),
+                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
+                            ),
+                            gpui::size(px(10.0), px(5.0)),
+                        );
+                        paint_chevron(window, at, false, chevron);
+                    },
+                )
+                .size_full(),
+            );
+        if enabled {
+            let toggler = popup.clone();
+            let opened_on = text.clone();
+            opener = opener.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                toggler.update(cx, |p, cx| {
+                    p.open_on = if p.open_on.as_ref() == Some(&opened_on) {
+                        None
+                    } else {
+                        Some(opened_on.clone())
+                    };
+                    cx.notify();
+                });
+                cx.stop_propagation();
+                window.refresh();
+            });
+        }
+        let face = field_frame(look, &c)
+            .id(self.id.clone())
+            .pl(px(8.0))
+            .pr(px(26.0))
+            .child(face_bounds)
+            .child(input)
+            .child(opener);
+
+        let mut root = div().relative().child(face);
+        if open && let Some(anchor) = popup.read(cx).bounds {
+            let closer = popup.clone();
+            let field_focus = focus.clone();
+            let picked_state = self.state.clone();
+            let items: Rc<[SharedString]> = self.items.into();
+            let picked_items = Rc::clone(&items);
+            let on_select = self.on_select;
+            let list = ComboPopupList::new(
+                ElementId::from((self.id.clone(), "list")),
+                anchor,
+                items,
+                current,
+            )
+            .on_dismiss(move |window, cx| {
+                closer.update(cx, |p, _| p.open_on = None);
+                window.focus(&field_focus, cx);
+                window.refresh();
+            })
+            .on_select(move |index, window, cx| {
+                if let Some(item) = picked_items.get(index).cloned() {
+                    picked_state.update(cx, |s, cx| s.set_value(item, window, cx));
+                }
+                if let Some(handler) = &on_select {
+                    handler(index, window, cx);
+                }
+            });
+            root = root.child(list);
+        }
+        root
+    }
+}
+
 pub type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct PopupListState {
@@ -771,6 +963,7 @@ pub struct SpinBox {
     min: i64,
     max: i64,
     step: i64,
+    decimals: u32,
     disabled: bool,
     hovered: Option<SpinArrow>,
     _input_sub: Subscription,
@@ -793,7 +986,7 @@ impl SpinBox {
         cx: &mut Context<Self>,
     ) -> Self {
         let value = value.clamp(min, max);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value_text(value, 0)));
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit_text(window, cx);
@@ -805,6 +998,7 @@ impl SpinBox {
             min,
             max,
             step: 1,
+            decimals: 0,
             disabled: false,
             hovered: None,
             _input_sub: sub,
@@ -819,6 +1013,16 @@ impl SpinBox {
         self.step = step.max(1);
     }
 
+    /// Shows `value / 10^decimals` with that many decimals, as qt-final's `textFromValue` does
+    /// for the lyrics import's centisecond spin boxes; the value stays an integer.
+    pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.decimals = decimals;
+        let text = value_text(self.value, decimals);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         cx.notify();
@@ -828,9 +1032,9 @@ impl SpinBox {
         let value = value.clamp(self.min, self.max);
         let changed = value != self.value;
         self.value = value;
-        self.input.update(cx, |input, cx| {
-            input.set_value(value.to_string(), window, cx)
-        });
+        let text = value_text(value, self.decimals);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
         if changed {
             cx.emit(SpinBoxEvent::Changed(value));
         }
@@ -850,17 +1054,14 @@ impl SpinBox {
 
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
-        let digits: String = text
-            .chars()
-            .filter(|c| c.is_ascii_digit() || *c == '-')
-            .collect();
-        let value = digits.parse::<i64>().unwrap_or(self.value);
+        let value = parse_value(&text, self.decimals).unwrap_or(self.value);
         self.set_value(value, window, cx);
     }
 
     fn arrow(
         &self,
         which: SpinArrow,
+        height: f32,
         c: &ControlColours,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -873,8 +1074,11 @@ impl SpinBox {
             .id(if up { "spin-up" } else { "spin-down" })
             .absolute()
             .right(px(3.0))
-            .when(up, |d| d.top(px(1.0)))
-            .when(!up, |d| d.top(px(11.0)))
+            .top(px(if up {
+                height / 2.0 - 11.0
+            } else {
+                height / 2.0 - 1.0
+            }))
             .w(px(12.0))
             .h(px(10.0))
             .rounded(px(2.0))
@@ -907,6 +1111,7 @@ impl SpinBox {
 impl Render for SpinBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let height = spin_box_height(window, cx);
         let focus = self.input.read(cx).focus_handle(cx);
         let editing = !self.disabled && focus.is_focused(window);
         let look = FieldLook {
@@ -931,6 +1136,7 @@ impl Render for SpinBox {
             .aria_numeric_value(self.value as f64)
             .aria_min_numeric_value(self.min as f64)
             .aria_max_numeric_value(self.max as f64)
+            .h(px(height))
             .min_w(px(60.0))
             .pl(px(8.0))
             .pr(px(20.0))
@@ -959,16 +1165,46 @@ impl Render for SpinBox {
             }));
         if !self.disabled {
             frame = frame
-                .child(self.arrow(SpinArrow::Up, &c, cx))
-                .child(self.arrow(SpinArrow::Down, &c, cx));
+                .child(self.arrow(SpinArrow::Up, height, &c, cx))
+                .child(self.arrow(SpinArrow::Down, height, &c, cx));
         }
         frame
     }
 }
 
+/// qt-final's `SpinBox` is Fusion's, which keeps its 4 px top and bottom padding around the
+/// text, so it stands taller than the 24 px `FieldBackground` it draws.
+pub fn spin_box_height(window: &Window, cx: &App) -> f32 {
+    CONTROL_HEIGHT.max(label_height(window, cx) + 8.0)
+}
+
+fn value_text(value: i64, decimals: u32) -> String {
+    if decimals == 0 {
+        return value.to_string();
+    }
+    let scaled = value as f64 / 10f64.powi(decimals as i32);
+    format!("{scaled:.prec$}", prec = decimals as usize)
+}
+
+fn parse_value(text: &str, decimals: u32) -> Option<i64> {
+    let kept: String = text
+        .chars()
+        .filter_map(|c| match c {
+            '0'..='9' | '-' => Some(c),
+            '.' | ',' if decimals > 0 => Some('.'),
+            _ => None,
+        })
+        .collect();
+    if decimals == 0 {
+        return kept.parse().ok();
+    }
+    let number: f64 = kept.parse().ok()?;
+    Some((number * 10f64.powi(decimals as i32)).round() as i64)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FieldInput, int_input};
+    use super::{FieldInput, int_input, parse_value, value_text};
 
     #[test]
     fn int_input_keeps_partial_values_like_qt_int_validator() {
@@ -988,5 +1224,19 @@ mod tests {
         let from_hundred = |text| int_input(text, 100, 13_000);
         assert_eq!(from_hundred("1"), Intermediate);
         assert_eq!(from_hundred("13001"), Invalid);
+    }
+
+    #[test]
+    fn spin_box_text_keeps_the_integer_value() {
+        assert_eq!(value_text(250, 2), "2.50");
+        assert_eq!(value_text(-5, 2), "-0.05");
+        assert_eq!(value_text(42, 0), "42");
+        for value in [0, 7, 250, 5000, 3_600_000] {
+            assert_eq!(parse_value(&value_text(value, 2), 2), Some(value));
+        }
+        assert_eq!(parse_value("1,25", 2), Some(125));
+        assert_eq!(parse_value("12 frames", 0), Some(12));
+        assert_eq!(parse_value("1.5", 0), Some(15));
+        assert_eq!(parse_value("", 2), None);
     }
 }

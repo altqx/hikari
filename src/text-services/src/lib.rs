@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod collation;
 mod furigana;
 mod text;
 
+pub use collation::collate;
 pub use furigana::{
     FuriganaRun, hiragana, is_kanji, keep_typed_readings, split_reading, suggest_readings,
 };
