@@ -365,19 +365,27 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
                 entity.update(cx, |panel, cx| {
                     assert_eq!(panel.karaoke().count(), 2);
-                    for kind in [AudioMouseType::Press, AudioMouseType::Release] {
-                        let click = AudioMouse {
+                    let clicks =
+                        [AudioMouseType::Press, AudioMouseType::Release].map(|kind| AudioMouse {
                             kind,
                             button: AudioMouseButton::Left,
                             x: 120,
                             y: 80,
                             left_held: kind == AudioMouseType::Press,
                             ..AudioMouse::default()
-                        };
+                        });
+                    for click in clicks {
                         panel.handle_canvas_mouse(click, cx);
                     }
                     panel.set_selection_ms(1200, 2800, cx);
                     assert!(panel.commit_current_timing(cx));
+
+                    panel.set_audio(None, cx);
+                    for click in clicks {
+                        panel.handle_canvas_mouse(click, cx);
+                    }
+                    panel.dispatch_audio_action("AUDIO_LEAD_IN", cx);
+                    panel.dispatch_audio_action("AUDIO_COMMIT", cx);
                 });
             })?;
             let guard = doc_arc.lock().unwrap();

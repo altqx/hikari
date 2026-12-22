@@ -21,10 +21,11 @@ use hikari_audio_core::{
     legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
-use hikari_document::{DocumentSession, Line, LineId, Selection, SessionDiff};
+use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, KeymapChanged, KeymapEntity, KeymapHandle, LocaleChanged, MenuItem,
@@ -358,6 +359,7 @@ pub struct AudioPanelView {
 /// Snapshot of the workspace's active document read by the audio display between session events.
 #[derive(Default)]
 struct LiveSession {
+    document: Option<DocumentId>,
     seen: Option<(EntityId, LineId, u64)>,
     spans: Vec<AudioLineSpan>,
     active_idx: i32,
@@ -778,6 +780,41 @@ impl AudioPanelView {
         true
     }
 
+    /// Shows the selection's start, or its end, when the waveform scrolls by itself.
+    pub fn scroll_to_line(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        if self.display_options.auto_scroll {
+            let ms = if to_end {
+                self.selection_end_ms
+            } else {
+                self.selection_start_ms
+            };
+            self.view.centre_on(ms, SCROLLBAR_THICKNESS);
+            cx.notify();
+        }
+    }
+
+    /// Takes over the line that is active now, then plays its selection.
+    pub fn play_shown_line(&mut self, cx: &mut Context<Self>) {
+        self.on_workspace_session_changed(cx);
+        self.play_mode(PlayMode::Selection, cx);
+    }
+
+    /// Scrolls `ms` to the middle of the waveform, and puts the mark there when `mark` is set.
+    pub fn show_time(&mut self, ms: i32, mark: bool, cx: &mut Context<Self>) {
+        let samples = i64::from(self.view.samples());
+        if !self.view.has_source() || samples <= 0 {
+            return;
+        }
+        if mark {
+            self.timing.set_mark(ms);
+        }
+        let column =
+            self.view.sample_at_ms(i64::from(ms)) / samples - i64::from(self.view.width() / 2);
+        self.view
+            .update_position(column, false, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
     pub fn set_selection_ms(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) {
         self.selection_start_ms = start_ms.max(0);
         self.selection_end_ms = end_ms.max(self.selection_start_ms);
@@ -1099,6 +1136,9 @@ impl AudioPanelView {
 
     /// Writes the times to the active line's draft, and to the document when `commit.save` is set.
     fn commit_changes(&mut self, commit: TimingCommit, cx: &mut Context<Self>) -> bool {
+        if !self.has_audio() {
+            return false;
+        }
         if commit.save {
             self.modified = false;
         }
@@ -1134,6 +1174,7 @@ impl AudioPanelView {
         self.refresh_live_session(cx);
         let outcome = outcome.flatten();
         if outcome.as_ref().is_some_and(|out| out.next.is_some()) {
+            note_line_advanced(cx);
             self.load_active_line_timing();
             self.on_active_line_changed(cx);
         } else {
@@ -1337,9 +1378,9 @@ impl AudioPanelView {
             active_idx: -1,
             ..LiveSession::default()
         };
-        let entity = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity());
+        let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
+        live.document = workspace.and_then(|workspace| workspace.active_document());
+        let entity = workspace.and_then(|workspace| workspace.active_session_entity());
         if let Some(entity) = entity {
             let session = entity.read(cx).session();
             live.active_id = session.selection().active;
@@ -1366,15 +1407,18 @@ impl AudioPanelView {
 
     fn on_workspace_session_changed(&mut self, cx: &mut Context<Self>) {
         let seen = self.live.seen;
-        let (previous, previous_idx) = (self.live.active_id, self.live.active_idx);
+        let previous = (self.live.document, self.live.active_id);
+        let previous_idx = self.live.active_idx;
         self.hidden_lines_stale = true;
         self.refresh_live_session(cx);
-        if self.live.seen.is_some() && self.live.seen != seen {
-            if self.live.active_id != previous {
-                self.previous_active_index = (previous_idx >= 0).then_some(previous_idx);
-            }
+        let line_changed = (self.live.document, self.live.active_id) != previous;
+        if line_changed {
+            self.previous_active_index =
+                (previous_idx >= 0 && self.live.document == previous.0).then_some(previous_idx);
+        }
+        if line_changed || self.live.seen != seen {
             self.load_active_line_timing();
-            if self.display_options.auto_scroll {
+            if self.display_options.auto_scroll && self.live.active_id.is_some() {
                 self.make_dialogue_visible(false, false);
             }
         }
@@ -1625,6 +1669,7 @@ impl AudioPanelView {
                 cx.notify();
                 true
             }
+            "AUDIO_LEAD_IN" | "AUDIO_LEAD_OUT" if !self.has_audio() => true,
             "AUDIO_LEAD_IN" => {
                 self.add_lead(true, false, cx);
                 true
