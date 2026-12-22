@@ -1022,10 +1022,11 @@ impl AudioPanelView {
             return;
         };
         let rate = i64::from(self.view.sample_rate().max(1));
-        let heard_ms = player.0.position_ms().or_else(|| {
-            let range = self.last_play_range?;
-            Some(range.start * 1000 / rate)
-        });
+        let waiting_at = self
+            .last_play_range
+            .map(|range| range.start * 1000 / rate)
+            .filter(|start| (clock.anchor_ms() - start).abs() <= 1);
+        let heard_ms = player.0.position_ms().or(waiting_at);
         let past_end = heard_ms
             .zip(self.output_end_ms)
             .is_some_and(|(heard, end)| heard > end + STOP_AFTER_END_SAMPLES * 1000 / rate);

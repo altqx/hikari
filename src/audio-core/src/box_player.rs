@@ -977,19 +977,28 @@ impl AudioBoxPlayer {
         s.stop_locked(&self.inner.playing);
     }
 
+    /// The sample being heard, or where playback started while nothing is heard.
     pub fn position(&self) -> i64 {
-        let s = self.inner.lock.lock().unwrap();
         if !self.inner.playing.load(Ordering::Acquire) {
             return 0;
         }
-        if !s.started || s.output.is_none() || s.out_format.sample_rate <= 0 {
-            return s.base;
+        self.heard_position()
+            .unwrap_or_else(|| self.inner.lock.lock().unwrap().base)
+    }
+
+    /// The sample being heard, `None` before the sound starts and while the device is silent.
+    pub fn heard_position(&self) -> Option<i64> {
+        let s = self.inner.lock.lock().unwrap();
+        if !self.inner.playing.load(Ordering::Acquire)
+            || !s.started
+            || s.out_format.sample_rate <= 0
+        {
+            return None;
         }
-        let clock = s.output.as_deref().expect("checked").clock();
-        if !clock.valid {
-            return s.base;
-        }
-        s.base + s.source_frames(s.clock_frames(&clock))
+        let clock = s.output.as_deref()?.clock();
+        clock
+            .valid
+            .then(|| s.base + s.source_frames(s.clock_frames(&clock)))
     }
 
     pub fn start_position(&self) -> i64 {
@@ -1471,8 +1480,10 @@ mod tests {
         assert!((f.player.position() - (48_000 + 2720 + 1440)).abs() <= 1);
         f.device.lock().unwrap().now_offset = 0.1;
         assert_eq!(f.player.position(), 48_000 + 5120);
+        assert_eq!(f.player.heard_position(), Some(48_000 + 5120));
         f.device.lock().unwrap().now_offset = 1.0;
         assert_eq!(f.player.position(), 48_000);
+        assert_eq!(f.player.heard_position(), None);
         {
             let mut d = f.device.lock().unwrap();
             d.now_offset = 0.0;

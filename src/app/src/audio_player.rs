@@ -40,6 +40,8 @@ const TEST_SOUND_FADE: f64 = TEST_SOUND_RATE as f64 / 50.0;
 const TEST_SOUND_HZ: f64 = 660.0;
 const TEST_SOUND_AMPLITUDE: f64 = 10_000.0;
 const POSITION_POLL: Duration = Duration::from_millis(5);
+const SOUND_STARTS_WITHIN: Duration = Duration::from_secs(1);
+const SILENT_DEVICE_LIMIT: Duration = Duration::from_secs(3);
 
 const IDLE: u8 = 0;
 const STARTING: u8 = 1;
@@ -52,6 +54,12 @@ struct Heard {
     ms: i64,
     at: Instant,
     speed: f64,
+}
+
+struct Sound {
+    generation: u64,
+    started: bool,
+    last_heard: Instant,
 }
 
 struct ControlShared {
@@ -80,13 +88,18 @@ impl AudioControl {
             .name("hikari-audio-control".into())
             .spawn(move || {
                 let mut was_lost = false;
+                let mut sound = Sound {
+                    generation: 0,
+                    started: false,
+                    last_heard: Instant::now(),
+                };
                 loop {
                     match rx.recv_timeout(POSITION_POLL) {
                         Ok(job) => job(&player),
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
-                    publish_position(&player, &worker_shared);
+                    publish_position(&player, &worker_shared, &mut sound);
                     let lost = player.chosen_device_lost();
                     if lost && !was_lost {
                         let _ = device_lost.unbounded_send(());
@@ -133,7 +146,7 @@ impl AudioControl {
     }
 }
 
-fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared) {
+fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut Sound) {
     if shared.state.load(Ordering::Acquire) != PLAYING {
         return;
     }
@@ -145,13 +158,36 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared) {
     if rate <= 0 {
         return;
     }
-    let heard = Heard {
-        ms: player.position().saturating_mul(1000) / rate,
-        at: Instant::now(),
-        speed: player.speed(),
-    };
+    let now = Instant::now();
+    let generation = shared.generation.load(Ordering::Acquire);
+    if sound.generation != generation {
+        *sound = Sound {
+            generation,
+            started: false,
+            last_heard: now,
+        };
+    }
+    let heard = player.heard_position();
+    if heard.is_some() {
+        sound.started = true;
+        sound.last_heard = now;
+    }
+    let silent = now.duration_since(sound.last_heard);
+    if silent > SILENT_DEVICE_LIMIT {
+        player.stop();
+        let _ = shared
+            .state
+            .compare_exchange(PLAYING, IDLE, Ordering::AcqRel, Ordering::Acquire);
+        return;
+    }
+    let starting = !sound.started && silent < SOUND_STARTS_WITHIN;
+    let position = heard.or_else(|| starting.then(|| player.position()));
     if let Ok(mut slot) = shared.heard.lock() {
-        *slot = Some(heard);
+        *slot = position.map(|samples| Heard {
+            ms: samples.saturating_mul(1000) / rate,
+            at: now,
+            speed: player.speed(),
+        });
     }
 }
 
