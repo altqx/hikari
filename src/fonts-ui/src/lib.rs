@@ -27,6 +27,7 @@ use hikari_fonts::{
     SystemFace,
 };
 use hikari_seams::FontResolver;
+use hikari_shell::font_checks::{FontFamiliesWanted, FontFamilyChecks, FontFamilyChecksHandle};
 use hikari_shell::{
     CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, ServiceRegistryGlobal,
     SettingsHandle, WorkspaceHandle, editbox_selection,
@@ -427,6 +428,32 @@ fn editbox_selection_from_args(args: &serde_json::Value) -> Option<EditboxSelect
     })
 }
 
+fn answer_family_checks(catalogs: &Entity<FontCatalogsEntity>, cx: &mut App) -> Vec<Subscription> {
+    let checks = cx.new(|_| FontFamilyChecks::default());
+    cx.set_global(FontFamilyChecksHandle(checks.clone()));
+    let asked = catalogs.clone();
+    let wanted = cx.subscribe(&checks, move |checks, _: &FontFamiliesWanted, cx| {
+        let families = checks.update(cx, |checks, _| checks.take_wanted());
+        if !families.is_empty() {
+            asked.update(cx, |catalogs, cx| catalogs.check_families(families, cx));
+        }
+    });
+    let answers = cx.subscribe(catalogs, move |_, event: &FontCatalogsEvent, cx| {
+        checks.update(cx, |checks, cx| match event {
+            FontCatalogsEvent::FontsChanged(_) => checks.recheck(cx),
+            FontCatalogsEvent::FamiliesChecked { results, .. } => checks.answer(
+                results.iter().map(|(family, check)| {
+                    let substitute = (!check.installed).then(|| check.shown_in.clone());
+                    (family.clone(), substitute)
+                }),
+                cx,
+            ),
+            _ => {}
+        });
+    });
+    vec![wanted, answers]
+}
+
 /// Installs [`FontServiceGlobal`], [`FontCatalogsHandle`], [`FontCollectorHandle`], and commands.
 pub fn register_fonts_ui(
     cx: &mut App,
@@ -468,7 +495,6 @@ pub fn register_fonts_ui(
             settings.clone(),
             i18n.clone(),
             workspace.clone(),
-            media.clone(),
             cx,
         )
     });
@@ -496,7 +522,8 @@ pub fn register_fonts_ui(
     cx.set_global(FontCatalogWindowHandle(catalog_window));
     let from_subtitles = cx.new(|_| FontsFromSubtitlesState::new(catalogs.clone(), i18n.clone()));
     cx.set_global(FontsFromSubtitlesHandle(from_subtitles));
-    cx.set_global(FontsUiSubscriptions(Vec::new()));
+    let answers = answer_family_checks(&catalogs, cx);
+    cx.set_global(FontsUiSubscriptions(answers));
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
