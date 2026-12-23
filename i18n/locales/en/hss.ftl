@@ -1,4 +1,4 @@
-hss-not-saved = Not saved: a .hss file can’t hold some of the changes. The file on disk is unchanged.
+hss-not-saved = Not saved: a .hss can’t hold everything in this file. The file on disk is unchanged.
 
 hss-not-saved-read-only = Not saved: this file is read-only. The file on disk is unchanged.
 
@@ -27,6 +27,8 @@ hss-lost-included-order = Lines from included files were moved.
 hss-lost-included-style = The style { $name } comes from an included file, so it can’t be removed here.
 
 hss-lost-style = The style { $name } wouldn’t read back the same.
+
+hss-lost-twin-style = Two styles are named { $name }, and a .hss file can hold only one. Rename or delete one of them.
 
 hss-lost-style-order = The order of the styles can’t be kept.
 
@@ -89,7 +91,9 @@ hss-convert-hidden-style = An earlier style with the name { $name }, which a lat
 
 hss-convert-file = Attached file { $name }, which can’t be read
 
-hss-convert-local-path = { $path }, which only this computer has
+hss-convert-local-path = { $path }, as a .hss file can’t hold a full path
+
+hss-convert-unreachable = { $path }, which can’t be reached from the folder of the .hss
 
 hss-convert-unused-extradata = Aegisub’s extra data that no line uses
 
@@ -116,6 +120,8 @@ hss-convert-ass-stays = { $ass } is still in the folder.
 hss-convert-ass-changed = { $ass } isn’t the file HikariSub last read, so it wasn’t deleted.
 
 hss-convert-not-confirmed = The disk didn’t confirm that { $hss } is stored, so { $ass } wasn’t deleted.
+
+hss-file-appeared = Another program made this file meanwhile, so nothing was written.
 
 hss-convert-same-file = { $hss } is a link to { $ass }, so nothing was written. Choose another name.
 

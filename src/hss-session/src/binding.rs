@@ -58,6 +58,7 @@ pub enum UnsupportedEdit {
     IncludedStyleRemoved { name: String },
     LineNotKept { line: LineId },
     StyleNotKept { name: String },
+    StyleNamedTwice { name: String },
     StyleOrderNotKept,
     ScriptInfoNotKept { key: String },
     ProjectKeyNotKept { key: String },

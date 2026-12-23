@@ -1,6 +1,7 @@
 //! Turns the open `.ass` into a `.hss`.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,10 +11,12 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement,
     Render, SharedString, Styled, Window, accesskit, div, prelude::*, px,
 };
+use hikari_document::document_files::{apply_project_garbage_edits, edited_keys};
 use hikari_document::{DocumentId, SubtitleDocument, WriteOutcome};
 use hikari_hss::SOURCE_STAMP_KEY;
 use hikari_hss_session::{
-    Conversion, HSS_EXTENSION, HssBinding, NotCarried, convert_to_hss, hss_save_as_path,
+    Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk, NotCarried,
+    convert_to_hss, hss_save_as_path,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::FooterRole;
@@ -24,9 +27,10 @@ use hikari_shell::{
     SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
     inline_bar_order, post_notice, register_inline_bar_source,
 };
-use hikari_subtitle::SubtitleFormat;
+use hikari_subtitle::{SavePlace, SubtitleFormat};
 use serde_json::{Value, json};
 
+use super::ass_conversion::has_extension;
 use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, handle, open_hosted, palette,
     plain_button, section_label, tr, tr_args, tr_count,
@@ -35,7 +39,7 @@ use super::hss::{NotSaved, tell_not_saved};
 use super::message_box::{DefaultButton, Message, Severity, ask_or};
 use super::saving::{ask_for_encoding, confirm_script_info, either, save_to_within};
 use crate::automation_plugins::formats::document_format;
-use crate::background_save::{Awaited, SaveLimits, after_saves, target_of};
+use crate::background_save::{Awaited, SaveLimits, after_saves, target_of_now};
 use crate::document_commands::{document_to_save, mixes_encodings, window_of};
 use crate::drive::ask_drive;
 
@@ -105,6 +109,8 @@ pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer,
         done(false, cx);
         return;
     };
+    let may_replace = target.as_ref().is_some_and(|target| is_there(target, cx));
+    let target = target.unwrap_or_else(|| source.with_extension(HSS_EXTENSION));
     let document = session.update(cx, |session, cx| session.prepare_save_with_flush(cx));
     let converted = document.ok().and_then(|it| {
         let mut document = SubtitleDocument::new(it.parts);
@@ -112,20 +118,23 @@ pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer,
         document.set_native(Some(conversion.native.clone()));
         Some((document, conversion))
     });
-    let Some((document, conversion)) = converted else {
+    let Some((mut document, conversion)) = converted else {
         let text = tr(cx, "hss-not-converted");
         tell(id, &source, LogSeverity::Error, text, cx);
         done(false, cx);
         return;
     };
-    let refused = HssBinding::of(&document).and_then(|binding| binding.encode(&document).err());
-    if let Some(refusal) = refused {
-        tell_not_saved(id, &document, &source, &NotSaved::Refused(refusal), cx);
-        done(false, cx);
-        return;
-    }
+    let left_paths = match try_save(id, &mut document, &source, &target, cx) {
+        Ok(save) => left_paths(save),
+        Err(refusal) => {
+            tell_not_saved(id, &document, &source, &NotSaved::Refused(refusal), cx);
+            done(false, cx);
+            return;
+        }
+    };
     let folder = source.parent().map(Path::to_path_buf).unwrap_or_default();
-    let named = conversion.scripts.clone();
+    let mut named = conversion.scripts.clone();
+    named.retain(|script| !left_paths.iter().any(|(_, path)| path == script));
     let scripts = ask_drive(
         &source,
         move |_| {
@@ -136,14 +145,59 @@ pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer,
     );
     let plan = Plan {
         id,
-        may_replace: target.is_some(),
-        target: target.unwrap_or_else(|| source.with_extension(HSS_EXTENSION)),
+        may_replace,
+        target,
         source,
         scripts: scripts.unwrap_or_default(),
+        left_paths,
         conversion,
         delete: false,
     };
     ask_to_convert(plan, done, cx);
+}
+
+fn is_there(file: &Path, cx: &mut App) -> bool {
+    let is_there = |file: &Path| file.symlink_metadata().is_ok();
+    ask_drive(file, is_there, cx).unwrap_or(true)
+}
+
+/// What a save of the converted `document` as `target` would write.
+fn try_save(
+    id: DocumentId,
+    document: &mut SubtitleDocument,
+    source: &Path,
+    target: &Path,
+    cx: &mut App,
+) -> Result<HssSave, HssSaveRefusal> {
+    let folder_answers = target.parent() == source.parent()
+        || ask_drive(target, |file| file.symlink_metadata().is_ok(), cx).is_some();
+    let file = if folder_answers { target } else { source };
+    let edits = cx.try_global::<WorkspaceHandle>().map(|ws| {
+        let workspace = ws.0.read(cx);
+        workspace.project_garbage_to_save(id, file, cx)
+    });
+    let edits = edits.unwrap_or_default();
+    let placed_media = edited_keys(&edits);
+    apply_project_garbage_edits(document, edits);
+    let place = SavePlace {
+        file,
+        placed_media: &placed_media,
+    };
+    let binding =
+        HssBinding::of(document).ok_or_else(|| HssSaveRefusal::Unsupported(Vec::new()))?;
+    binding.encode_at(document, place, &|_, _| NameOnDisk::Free)
+}
+
+/// The paths that `save` leaves out or that lead nowhere from its folder, each with the text that says so.
+fn left_paths(save: HssSave) -> Vec<(&'static str, String)> {
+    let local = save.local_paths.into_iter().map(|local| local.path);
+    let unreachable = save.moved.map(|moved| moved.unreachable);
+    let mut left: Vec<_> = local.map(|path| ("hss-convert-local-path", path)).collect();
+    let unreachable = unreachable.into_iter().flatten();
+    left.extend(unreachable.map(|path| ("hss-convert-unreachable", path)));
+    let mut seen = HashSet::new();
+    left.retain(|(_, path)| seen.insert(path.clone()));
+    left
 }
 
 struct Plan {
@@ -153,6 +207,7 @@ struct Plan {
     may_replace: bool,
     conversion: Conversion,
     scripts: Vec<String>,
+    left_paths: Vec<(&'static str, String)>,
     delete: bool,
 }
 
@@ -201,6 +256,11 @@ impl Shown {
                 .not_carried
                 .iter()
                 .map(|left| left_behind(left, cx))
+                .chain(
+                    plan.left_paths
+                        .iter()
+                        .map(|(key, path)| tr_args(cx, key, &[("path", path.clone())])),
+                )
                 .collect(),
             scripts: plan.scripts.iter().map(SharedString::from).collect(),
             delete: tr_args(cx, "hss-convert-delete", &names[1..]),
@@ -214,9 +274,6 @@ fn left_behind(left: &NotCarried, cx: &App) -> SharedString {
             tr_args(cx, "hss-convert-hidden-style", &[("name", name.clone())])
         }
         NotCarried::File { name } => tr_args(cx, "hss-convert-file", &[("name", name.clone())]),
-        NotCarried::LocalPath { path } => {
-            tr_args(cx, "hss-convert-local-path", &[("path", path.clone())])
-        }
         NotCarried::UnusedExtradata => tr(cx, "hss-convert-unused-extradata"),
         NotCarried::Section { header } => {
             tr_args(cx, "hss-convert-section", &[("name", header.clone())])
@@ -382,10 +439,13 @@ impl DialogContent for ConvertDialog {
 }
 
 fn ask_to_replace(plan: Plan, done: SaveAnswer, cx: &mut App) {
-    let exists = |path: &Path| path.symlink_metadata().is_ok();
-    let asks = !plan.may_replace && ask_drive(&plan.target, exists, cx).unwrap_or(true);
-    if !asks {
+    if plan.may_replace || !is_there(&plan.target, cx) {
         write(plan, done, cx);
+        return;
+    }
+    if let Some(open) = handle(REPLACE_QUESTION, cx) {
+        let _ = open.update(cx, |_, window, _| window.activate_window());
+        done(false, cx);
         return;
     }
     let message = Message {
@@ -466,7 +526,7 @@ fn choose_name(mut plan: Plan, done: SaveAnswer, cx: &mut App) {
                 name.push(HSS_EXTENSION);
                 name.into()
             });
-            plan.may_replace = target == chosen;
+            plan.may_replace = target == chosen && is_there(&target, cx);
             plan.target = target;
             ask_to_replace(plan, done, cx);
         }),
@@ -497,7 +557,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         ("hss", name_of(&plan.target)),
         ("ass", name_of(&plan.source)),
     ];
-    if target_of(&plan.source, cx) == target_of(&plan.target, cx) {
+    if target_of_now(&plan.source, cx) == target_of_now(&plan.target, cx) {
         let text = tr_args(cx, "hss-convert-same-file", &names);
         tell(id, &plan.source, LogSeverity::Error, text, cx);
         done(false, cx);
@@ -526,7 +586,8 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
             }
         } else {
             let undo = move |cx: &mut App| {
-                if workspace.read(cx).destination(id) == Some(source.as_path()) {
+                let file = workspace.read(cx).destination(id);
+                if file.is_some_and(|file| !has_extension(file, HSS_EXTENSION)) {
                     session.update(cx, |session, cx| session.set_native(None, cx));
                 }
             };
@@ -689,6 +750,7 @@ mod tests {
             source,
             target,
             scripts: Vec::new(),
+            left_paths: Vec::new(),
             delete: false,
         }
     }
@@ -734,6 +796,21 @@ mod tests {
             write(new, Box::new(|saved, _| assert!(!saved)), cx);
             drain(cx);
             assert_eq!(desk.text("theirs.hss"), "theirs");
+            assert!(can_convert(id, cx));
+
+            let mut new = plan(id, desk.folder.join("theirs.hss"), cx);
+            new.may_replace = false;
+            write(new, Box::new(|saved, _| assert!(!saved)), cx);
+            desk.save(id, "waiting", None, cx);
+            drain(cx);
+            assert_eq!(desk.text("theirs.hss"), "theirs");
+
+            let other = desk.folder.join("other.ass");
+            desk.save(id, "moving", Some("other.ass"), cx);
+            let failing = plan(id, desk.folder.join("taken.hss"), cx);
+            write(failing, Box::new(|saved, _| assert!(!saved)), cx);
+            drain(cx);
+            assert_eq!(desk.file(id, cx), Some(other));
             assert!(can_convert(id, cx));
 
             assert_eq!(run("ep04.hss", cx), Some(true));
