@@ -344,7 +344,15 @@ impl MuxWindow {
         self.reading = Some(video.clone());
         self.problem = None;
         let script = Arc::clone(&self.script);
-        let video = on_own_thread(move || read_video(&tools, video, &script));
+        let of_job = self
+            .taken
+            .as_ref()
+            .map(|plan| plan.added_files(&script.ass));
+        let other = of_job.unwrap_or_else(|| {
+            let picks = self.picks.as_ref();
+            picks.map(FilePicks::other_files).unwrap_or_default()
+        });
+        let video = on_own_thread(move || read_video(&tools, video, &other, &script));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(video) = video.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -478,6 +486,7 @@ impl MuxWindow {
         let known = self.font_inputs.clone();
         let plan = self.plan.clone();
         let script = Arc::clone(&self.script);
+        let fonts = self.video.as_ref().map(|video| video.fonts_with(&script));
         let stop = Arc::clone(&cancel);
         let checked = on_own_thread(move || {
             let inputs = match known {
@@ -486,7 +495,7 @@ impl MuxWindow {
                     &tools,
                     &source,
                     &plan,
-                    &script.fonts,
+                    &fonts.unwrap_or_default(),
                     &script.folder,
                     in_folders,
                     &stop,
@@ -783,6 +792,11 @@ impl MuxWindow {
         let job = NewJob {
             plan,
             script: Arc::clone(&self.script),
+            fonts: self
+                .video
+                .as_ref()
+                .map(|video| video.fonts_with(&self.script))
+                .unwrap_or_default(),
             proves_fonts,
             may_replace: replace,
         };
@@ -1543,6 +1557,10 @@ impl MuxWindow {
         if let Some(PickedVideo::Missing(video)) = &self.picked_video {
             let args = [("file", video.clone())];
             notes.push(tr_args(cx, "matroska-mux-picks-video-missing", &args));
+        }
+        for (file, why) in self.video.iter().flat_map(|video| &video.not_added) {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            notes.push(text::not_added(why, &name, cx));
         }
         let sets_more = self.picks.as_ref().map(FilePicks::sets_more_than_shown);
         let is_left_out = self.picks_left_out.options || self.picks_left_out.files;

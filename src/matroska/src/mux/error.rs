@@ -67,6 +67,10 @@ pub enum MuxError {
     BadRecipe {
         reason: String,
     },
+    /// A file has no path from the folder of the choices that should name it.
+    NotNameable {
+        file: PathBuf,
+    },
     BadMtxcfg {
         reason: String,
     },

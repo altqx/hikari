@@ -162,6 +162,20 @@ impl FilePicks {
         )
     }
 
+    /// The files besides the video that the choices name, except the ones they may not use.
+    pub(super) fn other_files(&self) -> Vec<PathBuf> {
+        let named: BTreeSet<&str> = [&self.own, &self.series]
+            .into_iter()
+            .flat_map(MuxPicks::files)
+            .collect();
+        let folder = self.confined_to.as_deref();
+        let files = named.into_iter().map(|file| named_file(&self.folder, file));
+        files
+            .filter(|file| folder.is_none_or(|folder| stays_inside(file, folder)))
+            .filter(|file| file.is_file())
+            .collect()
+    }
+
     pub(super) fn sets_more_than_shown(&self) -> bool {
         self.own.sets_more_than_the_basics() || self.series.sets_more_than_the_basics()
     }
@@ -172,6 +186,7 @@ impl FilePicks {
             this: &script.ass,
             folder: &self.folder,
             tokens: &video.tokens,
+            added: &video.added,
             confined_to: self.confined_to.as_deref(),
         }
     }

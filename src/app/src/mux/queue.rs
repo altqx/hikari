@@ -34,8 +34,8 @@ use super::hss::FromHss;
 use super::presets::PresetList;
 use super::window::{MUX_WINDOW, MuxWindow, Start};
 use super::{
-    ASS_FILE, CountedMux, Script, chosen_folder, find_tools, fonts_in_folders, on_own_thread, text,
-    window::font_service,
+    ASS_FILE, CountedMux, Script, chosen_folder, find_tools, fonts_in_folders, not_writable,
+    on_own_thread, text, unreadable, window::font_service,
 };
 use crate::lifecycle::dialog_window::{self, tr, tr_args, tr_count};
 use crate::panels;
@@ -408,6 +408,8 @@ pub(super) fn will_write(output: &Path, cx: &App) -> bool {
 pub(super) struct NewJob {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
+    /// The script's fonts and the ones of the files added to it.
+    pub fonts: Vec<FontAttachment>,
     pub proves_fonts: bool,
     pub may_replace: bool,
 }
@@ -431,13 +433,14 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
     let NewJob {
         mut plan,
         script,
+        fonts,
         proves_fonts,
         may_replace,
     } = job;
     let label = script.title.clone();
     let kept = on_own_thread(move || {
         let kept = script
-            .keep_in(&folder, proves_fonts)
+            .keep_in(&folder, &fonts, proves_fonts)
             .and_then(|()| keep_files(&mut plan, &script.folder, &folder));
         if kept.is_err() {
             let _ = fs::remove_dir_all(&folder);
@@ -705,13 +708,6 @@ fn font_file(folder: &Path, index: usize) -> PathBuf {
     folder.join(format!("attached-{index}"))
 }
 
-fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |error| MuxError::NotWritable {
-        file: file.to_path_buf(),
-        reason: error.to_string(),
-    }
-}
-
 impl KeptScript {
     fn read(folder: &Path) -> Result<Self, MuxError> {
         let file = folder.join(SCRIPT_FILE);
@@ -726,10 +722,7 @@ impl KeptScript {
     fn fonts_in(&self, folder: &Path) -> Result<Vec<FontAttachment>, MuxError> {
         let read = |(index, name): (usize, &String)| {
             let file = font_file(folder, index);
-            let bytes = fs::read(&file).map_err(|error| MuxError::Unreadable {
-                file,
-                reason: error.to_string(),
-            })?;
+            let bytes = fs::read(&file).map_err(unreadable(&file))?;
             Ok(FontAttachment {
                 name: name.clone(),
                 bytes: bytes.into(),
@@ -741,9 +734,14 @@ impl KeptScript {
 
 impl Script {
     /// Writes what the script has besides the files that its plan names.
-    fn keep_in(&self, folder: &Path, proves_fonts: bool) -> Result<(), MuxError> {
+    fn keep_in(
+        &self,
+        folder: &Path,
+        fonts: &[FontAttachment],
+        proves_fonts: bool,
+    ) -> Result<(), MuxError> {
         fs::create_dir_all(folder).map_err(not_writable(folder))?;
-        for (index, font) in self.fonts.iter().enumerate() {
+        for (index, font) in fonts.iter().enumerate() {
             let file = font_file(folder, index);
             fs::write(&file, &font.bytes).map_err(not_writable(&file))?;
         }
@@ -753,7 +751,7 @@ impl Script {
             title: self.title.clone(),
             document: self.document.clone(),
             hss: self.hss.clone(),
-            fonts: self.fonts.iter().map(|font| font.name.clone()).collect(),
+            fonts: fonts.iter().map(|font| font.name.clone()).collect(),
             proves_fonts,
         };
         let file = folder.join(SCRIPT_FILE);
@@ -796,7 +794,7 @@ mod tests {
             seed: Some("q4m7d2xa".into()),
             ..FromHss::default()
         });
-        script.keep_in(&folder, true).unwrap();
+        script.keep_in(&folder, &script.fonts, true).unwrap();
         let ass = fs::read(&script.ass).unwrap();
         let hss = script.hss.clone();
         drop(script);

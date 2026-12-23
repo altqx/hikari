@@ -190,9 +190,11 @@ pub fn keep_files(plan: &mut MuxPlan, from: &Path, into: &Path) -> Result<(), Mu
         &mut plan.global_tags_file,
         &mut plan.segment_info_file,
     ];
+    let in_sources = plan.source_attachments.iter_mut();
     let attached = plan.attachments.iter_mut();
     let files = tracks
         .chain(named.into_iter().flatten())
+        .chain(in_sources.map(|attachment| &mut attachment.source_file))
         .chain(attached.map(|attachment| &mut attachment.path));
     for file in files {
         let Ok(place) = file.strip_prefix(from) else {

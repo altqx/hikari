@@ -16,7 +16,7 @@ use hikari_matroska::mux::{
 };
 use hikari_subtitle::{Document, SharedLine, embedding_restricted};
 
-use super::Script;
+use super::{Script, not_writable, unreadable};
 
 const ASS_CODEC: &str = "SubStationAlpha";
 const MATROSKA: &str = "Matroska";
@@ -87,9 +87,18 @@ impl FontInputs {
             inputs.read_video(tools, source, &video.source_file, plan, cancel)?;
         }
         for (track, planned) in plan.tracks.iter().enumerate() {
-            if !planned.from_source {
-                inputs.add_text(track, &planned.source_file)?;
+            if planned.from_source || planned.codec != ASS_CODEC {
+                continue;
             }
+            let file = &planned.source_file;
+            if file.extension().is_some_and(|ending| ending == "ass") {
+                inputs.add_text(track, file)?;
+                continue;
+            }
+            let text = inputs.folder.join(format!("track-{track}.ass"));
+            let part = [(planned.source_track_id, text.clone())];
+            extract_to_files(tools, file, MatroskaPart::Tracks, &part, Some(cancel))?;
+            inputs.add_text(track, &text)?;
         }
         Ok(inputs)
     }
@@ -165,6 +174,21 @@ fn is_font(attachment: &SourceAttachment) -> bool {
         || ending.is_some_and(|e| ENDINGS.iter().any(|known| e.eq_ignore_ascii_case(known)))
 }
 
+/// The fonts that `file` has attached.
+pub(super) fn fonts_in(
+    tools: &MkvToolNixTools,
+    file: &Path,
+    source: &MuxSource,
+    folder: &Path,
+) -> Result<Vec<FontAttachment>, MuxError> {
+    if source.container_type != MATROSKA {
+        return Ok(Vec::new());
+    }
+    let fonts = extract_fonts(tools, file, source, folder, &AtomicBool::new(false))?;
+    let fonts = fonts.iter().map(|(_, font)| font.as_attachment());
+    Ok(fonts.collect())
+}
+
 /// The font attachments of a Matroska file, with their places in its list of attachments.
 fn extract_fonts(
     tools: &MkvToolNixTools,
@@ -201,20 +225,6 @@ fn extract_fonts(
             Ok((index, Font::new(attachment.file_name.clone(), bytes.into())))
         })
         .collect()
-}
-
-fn unreadable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |e| MuxError::Unreadable {
-        file: file.to_path_buf(),
-        reason: e.to_string(),
-    }
-}
-
-fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |e| MuxError::NotWritable {
-        file: file.to_path_buf(),
-        reason: e.to_string(),
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

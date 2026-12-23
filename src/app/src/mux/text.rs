@@ -7,10 +7,10 @@ use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 
-use super::LeftOut;
 use super::batch::NotQueued;
 use super::fonts::{FontCheck, FontCheckError, FontTicks};
 use super::hss::NotCompiled;
+use super::{LeftOut, NotAdded};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
 
 fn name(file: &Path) -> String {
@@ -120,6 +120,10 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
             "matroska-mux-error-bad-queue",
             &[("reason", reason.clone())],
         ),
+        MuxError::NotNameable { file } => with(
+            "matroska-mux-error-not-nameable",
+            &[("file", file.display().to_string())],
+        ),
         MuxError::BadArgument { argument } => with(
             "matroska-mux-error-bad-argument",
             &[("argument", argument.clone())],
@@ -143,6 +147,14 @@ pub(super) fn font_error(why: &FontCheckError, cx: &App) -> SharedString {
         }
         FontCheckError::Renderer(FontError::Cancelled) => tr(cx, "matroska-mux-error-cancelled"),
         FontCheckError::Renderer(FontError::Io(said)) => SharedString::from(said.clone()),
+    }
+}
+
+/// Why the tracks of the file called `name` weren't added.
+pub(super) fn not_added(why: &NotAdded, name: &str, cx: &App) -> SharedString {
+    match why {
+        NotAdded::Mux(why) => error(why, cx),
+        NotAdded::Hss(why) => not_compiled(why, name, cx),
     }
 }
 

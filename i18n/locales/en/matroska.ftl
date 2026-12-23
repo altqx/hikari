@@ -371,6 +371,7 @@ matroska-mux-error-messages-redirected = Additional options can’t redirect MKV
 matroska-mux-error-unknown-track-property = Unknown track property { $name }
 matroska-mux-error-bad-chapters = Could not read the chapters: { $reason }
 matroska-mux-error-bad-recipe = Could not read the mux settings: { $reason }
+matroska-mux-error-not-nameable = { $file } is on another drive, so its path can’t be kept.
 matroska-mux-error-bad-mtxcfg = Could not read the MKVToolNix settings file: { $reason }
 matroska-mux-error-mtxcfg-version = MKVToolNix settings files of version { $version } aren’t supported.
 matroska-mux-error-output-in-queue = { $file } is in the mux queue. Choose another name, or add this mux to the queue.

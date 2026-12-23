@@ -5,16 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{App, SharedString};
 use hikari_ass::load_ass;
-use hikari_document::SubtitleDocument;
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_hss::HssBlock;
-use hikari_hss_session::{HssBinding, open_hss_file};
+use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan, read_input_hashes};
 use hikari_shell::OpenProject;
 use hikari_subtitle::Document;
-use hikari_workspace::nearest_project_root;
 
 use super::fonts::{
     FontCheck, FontCheckError, FontInputs, FontProof, FontTicks, check_fonts, unchecked,
@@ -24,7 +22,9 @@ use super::hss::NotCompiled;
 use super::picks::{FilePicks, PickedVideo};
 use super::presets::AllowedPreset;
 use super::queue::NewJob;
-use super::{LeftOut, NotCopied, Script, Video, plan_for_file, read_video, text};
+use super::{
+    LeftOut, NotCopied, Script, Video, open_saved_hss, plan_for_file, read_video, text, unreadable,
+};
 
 const CRC_TOKEN: &str = "{crc32}";
 const CRC_DIGITS: usize = 8;
@@ -58,6 +58,7 @@ pub(super) struct Prepared {
 pub(super) struct Ready {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
+    pub all_fonts: Vec<FontAttachment>,
     pub fonts: Option<FontCheck>,
     pub proof: Option<FontProof>,
     pub may_replace: bool,
@@ -124,10 +125,7 @@ impl Batch {
         video: Option<PathBuf>,
         needs_recipe: bool,
     ) -> Result<Option<Prepared>, NotQueued> {
-        let bytes = fs::read(file).map_err(|error| MuxError::Unreadable {
-            file: file.to_path_buf(),
-            reason: error.to_string(),
-        })?;
+        let bytes = fs::read(file).map_err(unreadable(file))?;
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let not_copied = |why| match why {
             NotCopied::Hss(why) => NotQueued::NotCompiled(why),
@@ -137,9 +135,7 @@ impl Batch {
             }),
         };
         let (script, picks) = if is_hss(file) {
-            let root = nearest_project_root(file);
-            let opened = open_hss_file(&bytes, file, root.as_deref());
-            let document = SubtitleDocument::new(opened.document);
+            let document = open_saved_hss(&bytes, file);
             let Some(binding) = HssBinding::of(&document) else {
                 return Ok(None);
             };
@@ -165,7 +161,7 @@ impl Batch {
             (Some(video), _) | (None, Some(PickedVideo::Here(video))) => video,
             _ => return Err(NotQueued::NoVideo),
         };
-        let video = read_video(&self.tools, video, &script)?;
+        let video = read_video(&self.tools, video, &picks.other_files(), &script)?;
         let planned = plan_for_file(self.preset.clone(), Some(&picks), &video, &script)?;
         if !planned.picks_left_out.unmatched.is_empty() {
             return Err(NotQueued::TracksGone(planned.picks_left_out.unmatched));
@@ -190,6 +186,7 @@ impl Batch {
             mut plan,
             ..
         } = prepared;
+        let all_fonts = video.fonts_with(&script);
         let ticks = FontTicks::new();
         let mut proof = None;
         let mut fonts = None;
@@ -198,7 +195,7 @@ impl Batch {
                 &self.tools,
                 &video.source,
                 &plan,
-                &script.fonts,
+                &all_fonts,
                 &script.folder,
                 in_folders.clone(),
                 cancel,
@@ -216,6 +213,7 @@ impl Batch {
         Ok(Ready {
             plan,
             script: Arc::new(script),
+            all_fonts,
             fonts,
             proof,
             may_replace: false,
@@ -289,6 +287,7 @@ impl From<Ready> for NewJob {
             proves_fonts: ready.proof.is_some(),
             plan: ready.plan,
             script: ready.script,
+            fonts: ready.all_fonts,
             may_replace: ready.may_replace,
         }
     }

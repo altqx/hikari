@@ -182,6 +182,45 @@ impl MuxSource {
     }
 }
 
+/// A file whose tracks a mux adds to the ones of the video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedFile {
+    /// The file that was chosen.
+    pub file: PathBuf,
+    /// What mkvmerge gets: the same file, or the ASS made of a `.hss`.
+    pub muxed: PathBuf,
+    pub source: MuxSource,
+    /// The language of its tracks that say none.
+    pub language: Option<String>,
+}
+
+impl AddedFile {
+    /// Its tracks as a mux without choices has them: left out.
+    pub fn tracks(&self) -> impl Iterator<Item = MuxTrackPlan> + '_ {
+        self.source.tracks.iter().map(|from| {
+            let mut track = recipes::track_from_source(&self.muxed, from);
+            track.from_source = false;
+            track.keep = false;
+            if track.language.as_deref() == Some("und") && self.language.is_some() {
+                track.language.clone_from(&self.language);
+            }
+            track
+        })
+    }
+
+    /// Its attachments, left out too: the fonts among them go in again when a track needs them.
+    pub fn attachments(&self) -> impl Iterator<Item = SourceAttachmentPlan> + '_ {
+        let attachments = self.source.attachments.iter();
+        attachments.map(|attachment| SourceAttachmentPlan {
+            source_file: self.muxed.clone(),
+            id: attachment.id,
+            name: attachment.file_name.clone(),
+            size: attachment.size,
+            keep: false,
+        })
+    }
+}
+
 /// Which chapter source a mux plan uses (Q931).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -334,6 +373,18 @@ impl MuxPlan {
                     .find(|track| track.track_type == TrackType::Video)
             })
             .map(|track| track.source_file.as_path())
+    }
+
+    /// The files that aren't the video or `this`.
+    pub fn added_files(&self, this: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = Vec::new();
+        for track in &self.tracks {
+            let file = &track.source_file;
+            if !track.from_source && file != this && !files.contains(file) {
+                files.push(file.clone());
+            }
+        }
+        files
     }
 
     /// The files whose tracks go to mkvmerge, in its order. One without a kept track counts only
