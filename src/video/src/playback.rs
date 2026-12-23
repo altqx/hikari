@@ -761,6 +761,7 @@ impl VideoSession {
         self.renderer = Some(renderer);
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
+            self.rerender_current_overlay();
         }
     }
 

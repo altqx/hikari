@@ -13,15 +13,15 @@ use hikari_dock::{
 };
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
-    SettingLink, SettingValue, WindowId, apply_notice_ftl, catalogue_description, catalogue_label,
-    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_setting, ids,
-    options_page_of_id, parse_setting_link, search_catalogue,
+    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_page_of,
+    catalogue_projectable, catalogue_section_of, find_setting, ids, options_page_of_id,
+    parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsEntity,
-    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
-    SettingsTab,
+    LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
+    SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry,
+    SettingsPageState, SettingsTab,
 };
 use serde_json::json;
 
@@ -80,8 +80,6 @@ pub struct VisibleSettingRow {
     pub value: SettingValue,
     pub is_modified: bool,
     pub projectable: bool,
-    pub next_open_notice: bool,
-    pub apply_notice_ftl: Option<&'static str>,
 }
 
 fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
@@ -108,6 +106,9 @@ pub struct SettingsPanelView {
     pub(crate) hovered_row: Option<String>,
     pub(crate) inputs: HashMap<String, crate::qt_page::RowInput>,
     pub(crate) input_subscriptions: Vec<Subscription>,
+    pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
+    pub(crate) output_devices: crate::output_devices::OutputDevices,
+    pub(crate) messages: Entity<MessageHost>,
     pub(crate) content_scroll: ScrollHandle,
     pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
@@ -141,7 +142,7 @@ impl SettingsPanelView {
             focus_setting: None,
         });
 
-        let mut subscriptions = Vec::new();
+        let mut subscriptions = vec![Self::follow_output_devices(cx)];
         subscriptions.push(
             cx.subscribe(&settings, |this, _, _event: &SettingsChanged, cx| {
                 if !this.search_query.is_empty() {
@@ -176,6 +177,7 @@ impl SettingsPanelView {
             "general".to_owned()
         };
 
+        let messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let mut expanded_pages = BTreeSet::new();
         expanded_pages.insert(initial_page.clone());
 
@@ -192,6 +194,9 @@ impl SettingsPanelView {
             hovered_row: None,
             inputs: HashMap::new(),
             input_subscriptions: Vec::new(),
+            style_choices: None,
+            output_devices: crate::output_devices::OutputDevices::default(),
+            messages,
             content_scroll: ScrollHandle::new(),
             project_keys: None,
             search_query: String::new(),
@@ -576,10 +581,11 @@ impl SettingsPanelView {
             {
                 continue;
             }
-            if row.setting == ids::VIDEO_SUBTITLE_PROVIDER && subtitle_renderers(cx).len() < 2 {
+            if !self.row_offered(row.setting)
+                || (row.setting == ids::VIDEO_SUBTITLE_PROVIDER && subtitle_renderers(cx).len() < 2)
+            {
                 continue;
             }
-            let notice = apply_notice_ftl(row.setting);
             rows.push(VisibleSettingRow {
                 id: row.setting.to_owned(),
                 section: row.section.to_owned(),
@@ -588,8 +594,6 @@ impl SettingsPanelView {
                 value: settings.value(row.setting, WindowId::YOURS),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
-                next_open_notice: notice.is_some(),
-                apply_notice_ftl: notice,
             });
         }
 
@@ -759,6 +763,7 @@ impl Render for SettingsPanelView {
             .size_full()
             .child(self.render_qt_sidebar(window, cx))
             .child(self.render_qt_content(window, cx))
+            .child(self.question_box(cx))
     }
 }
 
@@ -800,7 +805,8 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
-    crate::file_notices::post_settings_file_problems(cx);
+    crate::file_notices::report_settings_files(cx);
+    crate::output_devices::watch_output_devices(cx);
 
     if cx.has_global::<AppLinkRouter>() {
         cx.update_global::<AppLinkRouter, _>(|router, _| {
