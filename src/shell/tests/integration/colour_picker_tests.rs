@@ -94,14 +94,17 @@ fn a_host_too_small_for_the_picker_gets_it_in_a_window_of_its_own(cx: &mut TestA
         origin: point(px(600.0), px(160.0)),
         size: size(px(30.0), px(24.0)),
     };
-    let kept = [
-        ColourPopoverEvent::Preview(red),
-        ColourPopoverEvent::Accept(red),
-    ];
+    let faded = TagColour { a: 40, ..white };
+    let kept = |colour| {
+        vec![
+            ColourPopoverEvent::Preview(colour),
+            ColourPopoverEvent::Accept(colour),
+        ]
+    };
     for (keys, wanted) in [
-        ("tab tab right right right right right enter", &kept[..]),
-        ("tab tab right right right right right", &kept[..]),
-        ("escape", &[ColourPopoverEvent::Cancel][..]),
+        ("tab tab right right right right right enter", kept(red)),
+        ("tab tab tab tab tab 4 0", kept(faded)),
+        ("escape", vec![ColourPopoverEvent::Cancel]),
     ] {
         events.borrow_mut().clear();
         picker.update(host, |picker, cx| {
