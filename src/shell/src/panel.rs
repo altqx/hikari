@@ -311,6 +311,9 @@ pub fn api_focus_panel(name: &str, cx: &mut App) -> bool {
 pub struct PluginLayoutFile {
     pub plugin_name: String,
     pub title: String,
+    /// The plugin's own folder.
+    pub folder: PathBuf,
+    /// Relative to `folder`. A file reached through a link counts as unreadable.
     pub file: PathBuf,
 }
 

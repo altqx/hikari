@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,6 +8,7 @@ use hikari_dock::{
     BasePanelView, DEFAULT_MAX_PANELS, DockLayout, RestoreOutcome, WorkspaceEnvelope,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_plugin_runtime::program_downloads::verify_regular_file_no_symlinks;
 use hikari_settings::{
     ClashAction, ClashChoice, Tier, landing_name_by, numbered_name, other_tier, project_path_of,
     write_file_atomically,
@@ -647,8 +649,7 @@ impl PluginLayout {
         let mut args = FluentArgs::new();
         args.set("arg1", FluentValue::from(layout.title.as_str()));
         args.set("arg2", FluentValue::from(layout.plugin_name.as_str()));
-        let small = |raw: &Vec<u8>| raw.len() <= MAX_LAYOUT_BYTES;
-        let arrangement = match fs::read(&layout.file).ok().filter(small) {
+        let arrangement = match read_plugin_file(layout) {
             Some(raw) => usable(&serde_json::from_slice(&raw).unwrap_or_default()),
             None => Err("workspace-the-file-can-t-be"),
         };
@@ -658,6 +659,16 @@ impl PluginLayout {
             arrangement,
         }
     }
+}
+
+fn read_plugin_file(layout: &PluginLayoutFile) -> Option<Vec<u8>> {
+    let path = verify_regular_file_no_symlinks(&layout.folder, &layout.file)?;
+    let file = File::open(path).ok()?;
+    let mut raw = Vec::new();
+    file.take(MAX_LAYOUT_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    (raw.len() <= MAX_LAYOUT_BYTES).then_some(raw)
 }
 
 #[derive(Debug, Default)]
@@ -1158,11 +1169,10 @@ pub(super) mod tests {
         let i18n = I18n::bundled();
         let dir =
             std::env::temp_dir().join(format!("hikari-plugin-layouts-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("a folder");
         let write = |name: &str, text: &str| {
-            let path = dir.join(name);
-            fs::write(&path, text).expect("written");
-            path
+            fs::write(dir.join(name), text).expect("written");
         };
         write(
             SAVED_LAYOUTS_FILE,
@@ -1171,20 +1181,22 @@ pub(super) mod tests {
                 {"name": "Taken (Kit)", "arrangement": {"schema": 1, "preset": "Timing"}}
             ]}"#,
         );
-        let usable = write("usable.json", r#"{"schema": 1, "preset": "Karaoke"}"#);
-        let plugin_layout = |title: &str, file: &Path| PluginLayoutFile {
+        write("usable.json", r#"{"schema": 1, "preset": "Karaoke"}"#);
+        write("broken.json", "[]");
+        let plugin_layout = |title: &str, file: &str| PluginLayoutFile {
             plugin_name: "Kit".into(),
             title: title.into(),
-            file: file.to_path_buf(),
+            folder: dir.clone(),
+            file: file.into(),
         };
         let mut layouts = SavedLayouts::read(Some(&dir), None, &i18n);
         layouts.set_plugin_layouts(
             &[
-                plugin_layout("Karaoke desk", &usable),
-                plugin_layout("Karaoke desk", &usable),
-                plugin_layout("Broken", &write("broken.json", "[]")),
-                plugin_layout("Gone", &dir.join("gone.json")),
-                plugin_layout("Taken", &usable),
+                plugin_layout("Karaoke desk", "usable.json"),
+                plugin_layout("Karaoke desk", "usable.json"),
+                plugin_layout("Broken", "broken.json"),
+                plugin_layout("Gone", "gone.json"),
+                plugin_layout("Taken", "usable.json"),
             ],
             &i18n,
         );
@@ -1215,6 +1227,27 @@ pub(super) mod tests {
         assert_eq!(preset("karaoke desk (kit)").as_deref(), Some("Karaoke"));
         assert_eq!(preset("Taken (Kit)").as_deref(), Some("Timing"));
         assert_eq!(preset("Newer"), None);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(dir.join("usable.json"), dir.join("link.json")).expect("a link");
+            symlink(&dir, dir.join("linked")).expect("a link");
+            layouts.set_plugin_layouts(
+                &[
+                    plugin_layout("Linked file", "link.json"),
+                    plugin_layout("Linked folder", "linked/usable.json"),
+                ],
+                &i18n,
+            );
+            let problems: Vec<_> = layouts
+                .rows()
+                .iter()
+                .filter(|row| row.tier().is_none())
+                .map(|row| row.problem)
+                .collect();
+            assert_eq!(problems, [Some("workspace-the-file-can-t-be"); 2]);
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

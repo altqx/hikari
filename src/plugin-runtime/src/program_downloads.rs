@@ -345,7 +345,8 @@ fn is_safe_plugin_dir_name(id: &str) -> bool {
         && id != ".."
 }
 
-fn verify_regular_file_no_symlinks(base: &Path, rel: &Path) -> Option<PathBuf> {
+/// The regular file `rel` inside `base`, or `None` when it or a folder on the way is a link.
+pub fn verify_regular_file_no_symlinks(base: &Path, rel: &Path) -> Option<PathBuf> {
     let parts: Vec<&std::ffi::OsStr> = rel
         .components()
         .map(|c| match c {
