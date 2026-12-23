@@ -31,7 +31,7 @@ fn pf(path: &str, data: &[u8]) -> PackageFile {
 
 fn manifest_json(id: &str, version: &str, extra: &str) -> String {
     format!(
-        r#"{{"id": "{id}", "name": "Hello", "version": "{version}", "api": 1, "main": "lua/main.lua", "authors": ["Ana"]{extra}}}"#
+        r#"{{"id": "{id}", "name": "Hello", "version": "{version}", "api": 1, "wasm": "plugin.wasm", "authors": ["Ana"]{extra}}}"#
     )
 }
 
@@ -42,7 +42,7 @@ fn package_files(id: &str, version: &str, extra: &str) -> Vec<PackageFile> {
             manifest_json(id, version, extra).as_bytes(),
         ),
         pf(
-            "lua/main.lua",
+            "plugin.wasm",
             format!("return {{ version = '{version}' }}").as_bytes(),
         ),
     ]
@@ -76,7 +76,7 @@ fn an_unsigned_package_installs_unverified() {
     assert!(entry.key.is_none());
     assert!(
         inst.code_folder("com.example.hello")
-            .join("lua/main.lua")
+            .join("plugin.wasm")
             .is_file()
     );
     assert!(inst.data_folder("com.example.hello").is_dir());
@@ -333,4 +333,46 @@ fn installer_refuses_install_and_enable_when_min_hikari_is_newer() {
         .set_enabled("com.example.future", true)
         .expect_err("older HikariSub cannot re-enable plugin");
     assert_eq!(enable_err, "Needs HikariSub 0.2.0");
+}
+
+#[test]
+fn a_package_with_only_old_code_is_refused() {
+    let dir = TempDir::new("inst-old-code");
+    let inst = make_installer(&dir);
+    let lua = r#"{"id": "com.example.hello", "name": "Hello", "version": "1.0.0", "api": 1, "main": "lua/main.lua", "authors": ["Ana"]}"#;
+    let files = vec![
+        pf("hikari-plugin.json", lua.as_bytes()),
+        pf("lua/main.lua", b"return {}"),
+    ];
+    let refused = inst.review(b"pkg", files, None).unwrap_err();
+    assert_eq!(refused.kind, InstallRefusalKind::OldCode);
+}
+
+#[test]
+fn changes_made_at_the_same_time_are_all_kept() {
+    let dir = TempDir::new("inst-parallel");
+    let inst = make_installer(&dir);
+    let ids: Vec<String> = (0..4).map(|n| format!("com.example.p{n}")).collect();
+    let reviews: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let files = package_files(id, "1.0.0", "");
+            inst.review(&package_bytes(id, "1.0.0"), files, None)
+                .unwrap()
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for (id, review) in ids.iter().zip(&reviews) {
+            let inst = &inst;
+            scope.spawn(move || {
+                inst.install(review, false).unwrap();
+                for _ in 0..20 {
+                    inst.edit(id, |plugin| plugin.installed += 1).unwrap();
+                }
+            });
+        }
+    });
+    let kept = inst.registry().unwrap();
+    assert_eq!(kept.len(), ids.len());
+    assert!(kept.values().all(|plugin| plugin.installed >= 21));
 }

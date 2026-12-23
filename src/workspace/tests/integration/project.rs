@@ -1,6 +1,6 @@
 use hikari_workspace::{
-    FolderPlace, OpenKind, WindowRequest, folder_trusted, nearest_project_root, open_kind_of,
-    place_folder, project_key, project_name,
+    FolderPlace, OpenKind, WindowRequest, behind_drive, folder_trusted, nearest_project_root,
+    open_kind_of, place_folder, project_key, project_name, same_path,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -120,6 +120,40 @@ fn a_trusted_folder_covers_its_subfolders() {
         &[r"c:\subs\show".to_owned()],
         true
     ));
+}
+
+#[test]
+fn a_folder_saved_with_a_long_path_prefix_or_a_mapped_drive_is_the_same_folder() {
+    let drives = |drive: char| match drive.to_ascii_uppercase() {
+        'C' => Some(r"\\?\C:\".to_owned()),
+        'S' => Some(r"\\?\C:\real".to_owned()),
+        'Z' => Some(r"\\?\UNC\nas\subs\".to_owned()),
+        _ => None,
+    };
+    let cases = [
+        (r"C:\work\show", r"C:\work\show", true),
+        (r"\\?\C:\work\show", r"C:\work\show", true),
+        ("c:/Work/show", r"C:\work\show", true),
+        (r"C:\work\show", r"\\?\C:\work\show", true),
+        (r"S:\show", r"C:\real\show", true),
+        (r"Z:\show", r"\\nas\subs\show", true),
+        (r"\\?\UNC\nas\subs\show", r"\\nas\subs\show", true),
+        (r"X:\show", r"\\nas\subs\show", false),
+        (r"Z:show", r"\\nas\subs\show", false),
+        (r"Z:\show", r"\\nas\subs\show2", false),
+        (r"C:\work\show", r"D:\work\show", false),
+    ];
+    for (saved, root, same) in cases {
+        let resolved = behind_drive(saved, drives);
+        let spellings: Vec<String> = [saved.to_owned()].into_iter().chain(resolved).collect();
+        let names_root = spellings.iter().any(|s| same_path(s, root, true));
+        assert_eq!(names_root, same, "{saved} | {root}");
+        assert_eq!(
+            folder_trusted(root, &spellings, true),
+            same,
+            "{saved} | {root}"
+        );
+    }
 }
 
 #[test]

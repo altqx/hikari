@@ -10,7 +10,9 @@ use gpui::{
     ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, TextRun, Window,
     div, font, px,
 };
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::LineId;
+use hikari_hss_session::{HSS_EXTENSION, open_hss_file};
 use hikari_i18n::{FluentArgs, FluentValue};
 pub(crate) use hikari_shell::shown_lines;
 use hikari_shell::{
@@ -24,6 +26,7 @@ use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
 use hikari_theme::UiFont;
 use hikari_tools::translation_mode::{TranslationMove, move_translation, paste_translation};
+use hikari_workspace::nearest_project_root;
 use serde_json::json;
 
 use crate::translation_panel::{
@@ -67,6 +70,30 @@ fn notify_error(text: String, cx: &mut App) {
     }
 }
 
+struct TranslationText {
+    text: String,
+    extension: String,
+}
+
+/// A `.hss` gives its Lines, included ones too, as ASS.
+fn read_translation(path: &Path) -> Option<TranslationText> {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !extension.eq_ignore_ascii_case(HSS_EXTENSION) {
+        let text = read_legacy_text_file(path)?;
+        return Some(TranslationText { text, extension });
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let loaded = open_hss_file(&bytes, path, nearest_project_root(path).as_deref());
+    let ass = encode_ass(&loaded.document, SaveOptions::default());
+    Some(TranslationText {
+        text: String::from_utf8(ass).ok()?,
+        extension: "ass".to_owned(),
+    })
+}
+
 /// Pastes a subtitle or text file's lines as the translation of the active file's lines.
 pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
     if !translation_mode_available(cx) {
@@ -75,7 +102,7 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
     let Some(session) = active_session(cx) else {
         return false;
     };
-    let Some(text) = read_legacy_text_file(path) else {
+    let Some(TranslationText { text, extension }) = read_translation(path) else {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -88,10 +115,6 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
         notify_error(message, cx);
         return false;
     };
-    let extension = path
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
     let pasted = session.update(cx, |doc, cx| {
         doc.update_session(cx, |s| {
@@ -139,7 +162,7 @@ fn choose_translation_file(cx: &mut App) -> Result<(), CommandError> {
         prompt_ftl: Cow::Borrowed("translation-choose-subtitle-file"),
         filters: vec![FileFilter::new(
             "translation-subtitle-files-ass-srt-sub",
-            ["ass", "srt", "sub", "txt"],
+            ["hss", "ass", "srt", "sub", "txt"],
         )],
         multiple: false,
         initial_dir: None,
@@ -435,5 +458,50 @@ impl DialogContent for TranslationMatchingView {
                 .on_click(|_, _, cx| close_matching_window(cx))
                 .into_any_element(),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_ass::load_ass;
+    use hikari_document::DocumentSession;
+
+    #[test]
+    fn a_hss_translation_gives_its_lines_and_included_ones_but_no_comments_or_keys() {
+        let dir = std::env::temp_dir().join(format!("hikari-hss-paste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".hikari")).unwrap();
+        std::fs::write(
+            dir.join("op.hss"),
+            "HikariSub Source 1\nseed: b2b3c4d5\n\n@c2b3c4d5 0 1\nstyle: Default\n> Song\n",
+        )
+        .unwrap();
+        let file = dir.join("ep01.hss");
+        std::fs::write(
+            &file,
+            "HikariSub Source 1\nseed: a2b3c4d5\ninclude: op.hss\n\n[style Default]\nfont: 72 Sarabun\n\n\
+             @k3m5x2qa 3 5\nstyle: Default\nspeaker: Mika\n> Where to?\\NTell me.\n\n\
+             @m3m5x2qa 5 6\nstyle: Default\ncomment\n> TODO\n\n\
+             @p7d4n2ce 6 7\nstyle: Default\n> The temple, now.\n",
+        )
+        .unwrap();
+
+        let read = read_translation(&file).unwrap();
+        let script = "[Script Info]\n\n[Events]\n\
+             Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,A\n\
+             Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,B\n\
+             Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,C\n";
+        let mut session = DocumentSession::from_loaded(load_ass(script.as_bytes()));
+        let (text, extension) = (read.text.as_bytes(), read.extension.as_bytes());
+        paste_translation(&mut session, text, extension, None).unwrap();
+        let pasted: Vec<_> = session
+            .document()
+            .lines()
+            .map(|line| String::from_utf8_lossy(&line.translation).into_owned())
+            .collect();
+        assert_eq!(pasted, ["Song", "Where to?\\NTell me.", "The temple, now."]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

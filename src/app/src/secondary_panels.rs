@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, BorrowAppContext as _};
-use hikari_ai::agent_controller::AgentController;
-use hikari_ai_ui::{CMD_NEW_AI_THREAD, PANEL_AGENT};
 use hikari_panel_explorer::{
     EXPLORER_PANEL_NAME, ExplorerPanelRegistration, register_explorer_menu,
 };
@@ -44,15 +42,6 @@ pub(crate) fn install(cx: &mut App) {
         })
         .detach();
     }
-}
-
-pub(crate) fn register_agent_commands(controller: AgentController, cx: &mut App) {
-    cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(CMD_NEW_AI_THREAD, move |_, _, cx| {
-            controller.new_thread();
-            show(PANEL_AGENT, cx)
-        });
-    });
 }
 
 fn show(panel: &str, cx: &mut App) -> Result<Value, CommandError> {

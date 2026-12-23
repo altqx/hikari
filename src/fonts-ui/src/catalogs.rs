@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -9,17 +9,18 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui::{App, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
     FontServiceEnvironment, FontServicePort, LoadAction, LoadChoice, PickerResolution, RenameClash,
     SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, decode_catalog_bytes,
     family_check, filter_characters, font_catalogs_autosave_file, listed_family,
-    load_external_fonts, picker_resolution, scan, write_font_catalog_file,
+    load_external_fonts, memory_fonts, picker_resolution, scan, write_font_catalog_file,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_override_tags::{TokenKind, tokenize};
+use hikari_seams::{MemoryFont, MemoryFontSource};
 use hikari_settings::{ClashChoice, Tier, WindowId, ids};
 use hikari_shell::controls::TierTransfer;
 use hikari_shell::{
@@ -31,6 +32,8 @@ use hikari_workspace::list_files::font_catalogs_from_text;
 
 use crate::catalog_notices::{post_file_news, post_not_saved};
 use crate::decode_document_font_attachments;
+use crate::folder_watch::FolderWatch;
+use crate::project_fonts::{ProjectFontsChanged, ProjectFontsEntity};
 use crate::tiered_catalogs::{
     CatalogClash, CatalogKey, CatalogRow, NotSaved, TieredCatalogs, named_catalogs, same_name,
 };
@@ -566,7 +569,10 @@ pub struct FontCatalogsEntity {
     worker: FontWorker,
     session_fonts: SessionFonts,
     faces: Vec<SystemFace>,
-    external_font_leases: Vec<FontAttachment>,
+    external_watch: Option<FolderWatch>,
+    external_loading: Option<Task<()>>,
+    external_rescan: bool,
+    project_fonts: Entity<ProjectFontsEntity>,
     generation: u64,
     preview_key: u64,
     sample_key: u64,
@@ -574,7 +580,6 @@ pub struct FontCatalogsEntity {
     settings_state: FontCatalogsSettings,
     autosave_next_slot: usize,
     autosave_state: CatalogAutosaveState,
-    last_external_signature: Vec<(String, u64)>,
     last_resolutions: HashMap<u64, PickerResolution>,
     last_checks: HashMap<u64, BTreeMap<String, FamilyCheck>>,
     log_history: Vec<String>,
@@ -625,6 +630,20 @@ impl FontCatalogsEntity {
             }));
         }
 
+        let project_fonts = cx.new(ProjectFontsEntity::new);
+        subs.push(
+            cx.subscribe(&project_fonts, |this, _, _: &ProjectFontsChanged, cx| {
+                if !this.sync_project_fonts(cx) {
+                    cx.emit(FontCatalogsEvent::FontsChanged(this.generation));
+                }
+            }),
+        );
+        if let Some(ref workspace_entity) = workspace {
+            subs.push(cx.observe(workspace_entity, |this, _, cx| {
+                this.sync_project_fonts(cx);
+            }));
+        }
+
         let mut entity = Self {
             catalog_dir,
             tiers,
@@ -632,7 +651,10 @@ impl FontCatalogsEntity {
             worker,
             session_fonts: SessionFonts::new(),
             faces: Vec::new(),
-            external_font_leases: Vec::new(),
+            external_watch: None,
+            external_loading: None,
+            external_rescan: false,
+            project_fonts,
             generation: 0,
             preview_key: 0,
             sample_key: 0,
@@ -640,7 +662,6 @@ impl FontCatalogsEntity {
             settings_state: FontCatalogsSettings::default(),
             autosave_next_slot: 0,
             autosave_state: CatalogAutosaveState::default(),
-            last_external_signature: Vec::new(),
             last_resolutions: HashMap::new(),
             last_checks: HashMap::new(),
             log_history: Vec::new(),
@@ -659,6 +680,7 @@ impl FontCatalogsEntity {
             let active = ws.read(cx).active_session_entity();
             entity.bind_active_document(active, cx);
         }
+        entity.sync_project_fonts(cx);
         entity.follow_project(cx);
         post_file_news(entity.tiers.take_news(), cx);
         if let Some(news_added) = news_added {
@@ -773,8 +795,25 @@ impl FontCatalogsEntity {
         self.session_fonts.to_service_environment(true, "")
     }
 
-    pub fn external_font_leases(&self) -> &[FontAttachment] {
-        &self.external_font_leases
+    pub(crate) fn project_fonts(&self) -> &Entity<ProjectFontsEntity> {
+        &self.project_fonts
+    }
+
+    /// The fonts `window` draws its subtitles with besides the attached ones: its Project's
+    /// folders first, then the external folder.
+    pub fn folder_font_leases(&self, window: WindowId, cx: &App) -> Vec<FontAttachment> {
+        let mut seen = HashSet::new();
+        self.project_fonts
+            .read(cx)
+            .for_session(window)
+            .iter()
+            .chain(self.session_fonts.external_fonts())
+            .filter(|font| seen.insert(font.sha256))
+            .map(|font| FontAttachment {
+                name: font.name.clone(),
+                bytes: Arc::clone(&font.bytes),
+            })
+            .collect()
     }
 
     pub fn log_history(&self) -> &[String] {
@@ -791,8 +830,11 @@ impl FontCatalogsEntity {
 
     pub fn all_fonts(&self) -> Vec<String> {
         let mut names = sorted_unique_families(&self.faces);
-        for ext in &self.external_font_leases {
-            let ext_faces = hikari_fonts::external_faces(ext);
+        for ext in self.session_fonts.external_fonts() {
+            let ext_faces = hikari_fonts::external_faces(&FontAttachment {
+                name: ext.name.clone(),
+                bytes: Arc::clone(&ext.bytes),
+            });
             if ext_faces.is_empty() {
                 let stem = Path::new(&ext.name)
                     .file_name()
@@ -1273,7 +1315,13 @@ impl FontCatalogsEntity {
     }
 
     pub fn refresh_fonts(&mut self, cx: &mut Context<Self>) {
-        self.refresh_fonts_inner(true, cx);
+        self.project_fonts.update(cx, |fonts, cx| fonts.reload(cx));
+        let external = self.settings_state.external_directory.clone();
+        if external.trim().is_empty() {
+            self.refresh_fonts_inner(true, cx);
+        } else {
+            self.load_external_directory(&external, true, cx);
+        }
     }
 
     fn refresh_fonts_inner(&mut self, notify_service: bool, cx: &mut Context<Self>) {
@@ -1281,9 +1329,13 @@ impl FontCatalogsEntity {
             self.service.refresh();
         }
         self.generation += 1;
-        self.sample_key += 1;
         self.worker.enqueue_scan(self.environment());
         self.poll_worker_while_busy(cx);
+        self.announce_fonts(cx);
+    }
+
+    fn announce_fonts(&mut self, cx: &mut Context<Self>) {
+        self.sample_key += 1;
         cx.emit(FontCatalogsEvent::FontsChanged(self.generation));
         cx.emit(FontCatalogsEvent::PreviewChanged {
             preview_key: self.preview_key,
@@ -1416,20 +1468,6 @@ impl FontCatalogsEntity {
         count
     }
 
-    /// Re-scans the configured external fonts folder (called on settings change or periodic watch tick).
-    pub fn poll_external_directory(&mut self, cx: &mut Context<Self>) -> bool {
-        let dir = self.settings_state.external_directory.clone();
-        if dir.trim().is_empty() {
-            return false;
-        }
-        let sig = directory_font_signature(Path::new(&dir));
-        if sig == self.last_external_signature {
-            return false;
-        }
-        self.reload_external_directory(&dir, cx);
-        true
-    }
-
     /// Updates document-attached fonts in [`SessionFonts`] and publishes to [`MediaSessionEntity`].
     pub fn sync_document_attachments(
         &mut self,
@@ -1445,6 +1483,21 @@ impl FontCatalogsEntity {
         self.publish_media_font_environment(cx);
         self.refresh_fonts_inner(false, cx);
         true
+    }
+
+    /// Follows the active window's Project; false when its fonts are the same.
+    fn sync_project_fonts(&mut self, cx: &mut Context<Self>) -> bool {
+        let window = self
+            .workspace
+            .as_ref()
+            .map_or(WindowId(0), |workspace| workspace.read(cx).active_window());
+        let fonts = self.project_fonts.read(cx).for_session(window);
+        let changed = self.session_fonts.set_project_fonts(fonts);
+        if changed {
+            self.publish_media_font_environment(cx);
+            self.announce_fonts(cx);
+        }
+        changed
     }
 
     fn bind_active_document(
@@ -1493,16 +1546,19 @@ impl FontCatalogsEntity {
 
         if self.settings_state.external_directory != ext_dir {
             self.settings_state.external_directory = ext_dir.clone();
-            self.reload_external_directory(&ext_dir, cx);
+            self.load_external_directory(&ext_dir, true, cx);
         }
         cx.notify();
     }
 
-    fn reload_external_directory(&mut self, raw_dir: &str, cx: &mut Context<Self>) {
-        let trimmed = raw_dir.trim();
-        if trimmed.is_empty() {
-            self.last_external_signature.clear();
-            self.external_font_leases.clear();
+    /// Loads the external fonts folder in the background. Without `rescan`, fonts that turn out
+    /// the same change nothing.
+    fn load_external_directory(&mut self, raw_dir: &str, rescan: bool, cx: &mut Context<Self>) {
+        let folder = raw_dir.trim().to_owned();
+        self.watch_external_directory(&folder, cx);
+        if folder.is_empty() {
+            self.external_loading = None;
+            self.external_rescan = false;
             if self.session_fonts.set_external_fonts(Vec::new()) {
                 self.publish_media_font_environment(cx);
                 self.refresh_fonts_inner(true, cx);
@@ -1510,34 +1566,63 @@ impl FontCatalogsEntity {
             return;
         }
 
-        let prefix = if trimmed.ends_with('/') || trimmed.ends_with('\\') {
-            trimmed.to_owned()
+        self.external_rescan |= rescan;
+        let prefix = if folder.ends_with(['/', '\\']) {
+            folder.clone()
         } else {
-            format!("{trimmed}{}", std::path::MAIN_SEPARATOR)
+            format!("{folder}{}", std::path::MAIN_SEPARATOR)
         };
-        let loaded = load_external_fonts(
-            &prefix,
-            default_lower().as_ref(),
-            FontListPlatform::default(),
-        );
-        if !loaded.opened {
-            let prefix = self.tr("fonts-cannot-load-external-font-folder", cx);
-            let msg = format!("{prefix}: {trimmed}");
-            self.log_history.push(msg.clone());
-            self.last_external_signature.clear();
-            self.external_font_leases.clear();
-            self.session_fonts.set_external_fonts(Vec::new());
-            self.publish_media_font_environment(cx);
-            cx.emit(FontCatalogsEvent::LogWarning(msg));
-            self.refresh_fonts_inner(true, cx);
+        self.external_loading = Some(cx.spawn(async move |this, cx| {
+            let (opened, fonts) = cx
+                .background_executor()
+                .spawn(async move {
+                    let loaded = load_external_fonts(
+                        &prefix,
+                        default_lower().as_ref(),
+                        FontListPlatform::default(),
+                    );
+                    let source = MemoryFontSource::ExternalDirectory;
+                    (loaded.opened, memory_fonts(loaded.fonts, source))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.external_directory_loaded(&folder, opened, fonts, cx);
+            });
+        }));
+    }
+
+    fn external_directory_loaded(
+        &mut self,
+        folder: &str,
+        opened: bool,
+        fonts: Vec<MemoryFont>,
+        cx: &mut Context<Self>,
+    ) {
+        let rescan = std::mem::take(&mut self.external_rescan);
+        if !self.session_fonts.set_external_fonts(fonts) && !rescan {
             return;
         }
-
-        self.last_external_signature = directory_font_signature(Path::new(trimmed));
-        self.external_font_leases = loaded.fonts.clone();
-        self.session_fonts.set_external_fonts(loaded.fonts);
+        if !opened {
+            let prefix = self.tr("fonts-cannot-load-external-font-folder", cx);
+            let msg = format!("{prefix}: {folder}");
+            self.log_history.push(msg.clone());
+            cx.emit(FontCatalogsEvent::LogWarning(msg));
+        }
         self.publish_media_font_environment(cx);
         self.refresh_fonts_inner(true, cx);
+    }
+
+    fn watch_external_directory(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let folders: Vec<PathBuf> = (!folder.is_empty())
+            .then(|| PathBuf::from(folder))
+            .into_iter()
+            .collect();
+        if !FolderWatch::covers(&self.external_watch, &folders) {
+            self.external_watch = FolderWatch::new(folders, cx, |this, cx| {
+                let folder = this.settings_state.external_directory.clone();
+                this.load_external_directory(&folder, false, cx);
+            });
+        }
     }
 
     fn publish_media_font_environment(&self, cx: &mut Context<Self>) {
@@ -1614,38 +1699,9 @@ pub fn strip_ass_tags(text: &str) -> String {
     out
 }
 
-fn directory_font_signature(dir: &Path) -> Vec<(String, u64)> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() || !file_type.is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "otc" | "pfb" | "pfm") {
-            continue;
-        }
-        let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
-        out.push((path.to_string_lossy().into_owned(), len));
-    }
-    out.sort();
-    out
-}
-
 /// The font files in a Project's font folders and their faces.
 #[derive(Clone, Debug, Default)]
 pub struct FolderFonts {
-    pub folders: Vec<PathBuf>,
     pub fonts: Vec<FontAttachment>,
     pub faces: Vec<SystemFace>,
 }
@@ -1667,11 +1723,7 @@ impl FolderFonts {
             .iter()
             .flat_map(hikari_fonts::external_faces)
             .collect();
-        Self {
-            folders,
-            fonts,
-            faces,
-        }
+        Self { fonts, faces }
     }
 }
 

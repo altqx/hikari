@@ -60,6 +60,7 @@ impl NoticeSeverity {
 pub enum MessageChoiceRole {
     #[default]
     Accept,
+    Action,
     Reject,
     Destructive,
 }
@@ -330,6 +331,7 @@ impl MessageChoiceRole {
     pub const fn footer_role(self) -> FooterRole {
         match self {
             Self::Accept => FooterRole::Accept,
+            Self::Action => FooterRole::Action,
             Self::Destructive => FooterRole::Destructive,
             Self::Reject => FooterRole::Reject,
         }
@@ -1719,10 +1721,9 @@ impl Render for ListChooser {
         frame = frame.child(div().flex().flex_row().child(list).when(
             self.scrollbar_visible(),
             |row| {
-                row.child(ScrollBar::vertical(
-                    "hikari-list-chooser-scroll",
-                    &self.scroll,
-                ))
+                row.child(
+                    ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
+                )
             },
         ));
 

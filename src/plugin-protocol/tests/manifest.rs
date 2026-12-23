@@ -663,7 +663,7 @@ fn main_is_a_lua_file_a_program_or_nothing() {
 }
 
 #[test]
-fn an_update_asks_again_for_a_new_program_or_one_that_gains_the_network() {
+fn an_update_asks_again_for_a_program_that_gains_the_network_or_low_integrity() {
     let cur = parse(&manifest_with_programs(), 1).unwrap();
     let mut next_v = manifest_with_programs();
     next_v["contributes"]["programs"][1]["network"] = json!(true);
@@ -671,6 +671,11 @@ fn an_update_asks_again_for_a_new_program_or_one_that_gains_the_network() {
     let inc = permission_increase(&cur, &next);
     assert!(inc.any());
     assert_eq!(inc.program_ids, vec!["core"]);
+
+    let mut low = next.clone();
+    low.programs[1].confinement = Confinement::LowIntegrity;
+    assert_eq!(permission_increase(&next, &low).program_ids, vec!["core"]);
+    assert!(!permission_increase(&low, &next).any());
 }
 
 #[test]

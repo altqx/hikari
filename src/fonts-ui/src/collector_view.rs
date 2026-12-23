@@ -735,8 +735,8 @@ fn replace_choices(can_keep: bool, cx: &App) -> Vec<MessageChoice> {
         false,
     )];
     if can_keep {
-        let accept = MessageChoiceRole::Accept;
-        choices.push(choice(KEEP, "fonts-keep-existing", accept, false));
+        let action = MessageChoiceRole::Action;
+        choices.push(choice(KEEP, "fonts-keep-existing", action, false));
     }
     let reject = MessageChoiceRole::Reject;
     choices.push(choice(CANCEL, "fonts-cancel", reject, true));

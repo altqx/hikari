@@ -277,7 +277,7 @@ mod tests {
             I18n::bundled(),
         );
         ctrl.set_background_load_options(BackgroundLoadOptions {
-            import_hook: Some(Arc::new(move |_, ext| {
+            import_hook: Some(Arc::new(move |_, ext, _| {
                 if ext != "ytt" {
                     return None;
                 }

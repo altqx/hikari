@@ -174,6 +174,7 @@ pub const UPDATER_CHECK_FOR_STABLE: &str = "updater.checkForStable";
 pub const UPDATER_NEXT_CHECK: &str = "updater.nextCheck";
 pub const VIDEO_FULL_SCREEN_ON_START: &str = "video.fullScreenOnStart";
 pub const VIDEO_GPU_CONVERSION: &str = "video.gpuConversion";
+pub const VIDEO_HARDWARE_DECODING: &str = "video.hardwareDecoding";
 pub const VIDEO_INDEX: &str = "video.index";
 pub const VIDEO_PAUSE_ON_CLICK: &str = "video.pauseOnClick";
 pub const VIDEO_PROGRESS_BAR: &str = "video.progressBar";
@@ -597,6 +598,7 @@ pub const ALL_IDS: &[&str] = &[
     UPDATER_NEXT_CHECK,
     VIDEO_FULL_SCREEN_ON_START,
     VIDEO_GPU_CONVERSION,
+    VIDEO_HARDWARE_DECODING,
     VIDEO_INDEX,
     VIDEO_PAUSE_ON_CLICK,
     VIDEO_PROGRESS_BAR,
