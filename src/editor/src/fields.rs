@@ -7,6 +7,7 @@ use hikari_editor_core::{
     wheel_number_field, wheel_time_field,
 };
 use hikari_i18n::{FluentArgs, I18n};
+use hikari_subtitle::LockReason;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaskedTimeFieldState {
@@ -906,7 +907,14 @@ pub fn editor_problem_text(i18n: &I18n, problem: EditorProblem) -> String {
         EditorProblem::NothingToSplit => {
             i18n.get("editor-nothing-to-split-both-halves").into_owned()
         }
-        EditorProblem::ReadOnly
+        EditorProblem::LineLocked(LockReason::Included) => {
+            i18n.get("editor-line-from-included-file").into_owned()
+        }
+        EditorProblem::LineLocked(LockReason::Karaoke | LockReason::KaraokePart) => {
+            i18n.get("editor-line-from-karaoke-block").into_owned()
+        }
+        EditorProblem::LineLocked(LockReason::Generated)
+        | EditorProblem::ReadOnly
         | EditorProblem::Protected
         | EditorProblem::ProtectedSpanEdit(_)
         | EditorProblem::CommandRefused(_) => String::new(),

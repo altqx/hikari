@@ -9,6 +9,7 @@ mod fs_includes;
 mod info;
 mod line_details;
 mod media;
+mod moved;
 mod project;
 mod reconcile;
 mod rows;
@@ -18,8 +19,8 @@ mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use binding::{
-    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit, open_hss,
-    open_hss_file,
+    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
+    UnsupportedEdit, open_hss, open_hss_file,
 };
 pub use convert::{
     ConvertCommit, ConvertError, ConvertFile, ConvertPlan, NotCarried, plan_convert,
@@ -27,11 +28,12 @@ pub use convert::{
 };
 pub use edit::{HssEditError, edit_hss};
 pub use fs_includes::FsIncludeResolver;
+pub use hikari_subtitle::LockReason;
 pub use line_details::LineDetails;
 pub use media::LocalPath;
 pub use project::KaraokePart;
 pub use rows::{
-    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, LockReason, RowFacts, RowRef,
+    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef,
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};

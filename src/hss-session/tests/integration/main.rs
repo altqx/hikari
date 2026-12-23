@@ -33,6 +33,7 @@ pub fn open(text: &str, includes: &MemoryIncludes) -> SubtitleDocument {
                 root_path: "ep.hss",
                 resolver: includes,
                 unsaved: false,
+                folder: None,
             }),
         )
         .document,

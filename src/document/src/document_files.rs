@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
 use hikari_ass::lyrics_import::{
@@ -141,6 +142,69 @@ pub struct DocumentSavePlan {
 pub struct ProjectGarbageEdit {
     pub key: Vec<u8>,
     pub value: Option<Vec<u8>>,
+}
+
+/// The keys `edits` change.
+pub fn edited_keys(edits: &[ProjectGarbageEdit]) -> Vec<Vec<u8>> {
+    edits.iter().map(|edit| edit.key.clone()).collect()
+}
+
+/// `QDir(folder).relativeFilePath(file)`: `None` when no relative path exists (another drive).
+pub fn relative_file_path(folder: &Path, file: &Path) -> Option<String> {
+    let folder = clean_components(folder);
+    let file = clean_components(file);
+    let root_len = |parts: &[Component<'_>]| {
+        parts
+            .iter()
+            .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+            .count()
+    };
+    let (folder_root, file_root) = (root_len(&folder), root_len(&file));
+    if folder_root == 0
+        || folder[..folder_root].len() != file[..file_root].len()
+        || !folder[..folder_root]
+            .iter()
+            .zip(&file[..file_root])
+            .all(|(a, b)| same_component(a, b))
+    {
+        return None;
+    }
+    let common = folder[folder_root..]
+        .iter()
+        .zip(&file[file_root..])
+        .take_while(|(a, b)| same_component(a, b))
+        .count();
+    let ups = folder.len() - folder_root - common;
+    let mut parts: Vec<String> = vec!["..".to_owned(); ups];
+    parts.extend(
+        file[file_root + common..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    Some(parts.join("/"))
+}
+
+/// `QDir::cleanPath`'s components: `.` dropped and `..` folded into its parent.
+fn clean_components(path: &Path) -> Vec<Component<'_>> {
+    let mut parts: Vec<Component<'_>> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(parts.last(), Some(Component::Normal(_))) => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts
+}
+
+fn same_component(a: &Component<'_>, b: &Component<'_>) -> bool {
+    if cfg!(windows) {
+        a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+    } else {
+        a == b
+    }
 }
 
 /// Styles and catalog name applied when creating a new untitled ASS document.

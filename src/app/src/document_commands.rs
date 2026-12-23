@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{SaveOptions, encode_subtitle, with_generator_comment};
+use hikari_document::document_files::edited_keys;
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
     SubtitleDocument, SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
@@ -16,10 +17,11 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
     Need, TypingStep, WorkspaceEntity, WorkspaceHandle, command_window, post_notice, step_typing,
 };
+use hikari_subtitle::SavePlace;
 use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
-use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
+use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved, tell_unreachable};
 use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{live_video, open_subtitle_file, shown_script};
 
@@ -282,7 +284,13 @@ pub(crate) fn try_save_document(
     })?;
     let document = document_with_save_extras(&plan)
         .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
-    let (bytes, local_paths) = match encode_for_save(&document, &target) {
+    let save_as = plan.save_as;
+    let placed_media = edited_keys(&plan.project_garbage);
+    let place = SavePlace {
+        file: &plan.destination,
+        placed_media: &placed_media,
+    };
+    let (bytes, local_paths, moved) = match encode_for_save(&document, place) {
         Some(Err(why)) => {
             let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
             let refused = completion_of(plan, WriteOutcome::Failed, None);
@@ -291,7 +299,7 @@ pub(crate) fn try_save_document(
                 text.to_string(),
             )));
         }
-        Some(Ok(save)) => (save.bytes, save.local_paths),
+        Some(Ok(save)) => (save.bytes, save.local_paths, save.moved),
         None => {
             let bytes = encode_save_plan(&plan, &document);
             let source = &plan.snapshot.parts.source;
@@ -305,7 +313,7 @@ pub(crate) fn try_save_document(
                 ws.update(cx, |w, cx| w.apply_save_completion(refused, cx));
                 return Err(SaveFailure::NotWritten(CommandError::Execution(why)));
             }
-            (bytes, Vec::new())
+            (bytes, Vec::new(), None)
         }
     };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
@@ -325,6 +333,9 @@ pub(crate) fn try_save_document(
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     tell_local_paths(id, &saved_to, local_paths, cx);
+    if let Some(moved) = moved.filter(|_| save_as) {
+        tell_unreachable(id, &saved_to, moved, cx);
+    }
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,
