@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
 
+use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_hss_session::{HssBinding, open_hss};
+use hikari_hss_session::{HssBinding, convert_to_hss, karaoke_to_blocks, open_hss};
 use hikari_node_effects::{
-    GraphTarget, NodeEffectOptions, NodeGraph, add_graph, chosen_sources, delete_graph,
-    document_graphs, edit_graph, line_ref_in, parse_graph, rename_graph, run_node_effect,
+    GraphLines, GraphTarget, NodeEffectOptions, NodeGraph, add_graph, chosen_sources, delete_graph,
+    document_graphs, edit_graph, graph_line, line_ref_in, parse_graph, rename_graph,
+    run_node_effect,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Line, SharedLine};
@@ -82,6 +84,38 @@ fn a_chosen_line_stays_chosen_when_its_text_changes_and_its_twin_is_not() {
         ..(*second).clone()
     }));
     assert_eq!(chosen_sources(&document, "Glow", "Sign", &graph), chosen);
+}
+
+#[test]
+fn a_converted_graph_still_leaves_out_the_line_it_left_out() {
+    let mut document = SubtitleDocument::new(
+        load_ass(
+            b"[Script Info]\nScriptType: v4.00+\n\n\
+              [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Sign,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+              [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,{\\k30\\1c&HFF&}ka{\\k50}ze\n\
+              Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k40}ha{\\k60}na\n",
+        )
+        .document,
+    );
+    let mut graph = graph();
+    let left_out = document.lines().next().expect("two Lines").clone();
+    graph.skip = vec![line_ref_in(&document, &left_out)];
+    document.append_lines(&[SharedLine::new(graph_line("Glow", "Sign", &graph))]);
+
+    let converted = convert_to_hss(&document, "ep.ass".as_ref()).expect("it converts");
+    document.set_native(Some(converted.native));
+    let graphs = GraphLines::of(&document);
+    assert_eq!(karaoke_to_blocks(&mut document), 2);
+    assert_eq!(graphs.into_blocks(&mut document), 1);
+
+    let reopened = SubtitleDocument::new(open_hss(saved(&document).as_bytes(), None).document);
+    assert_eq!(reopened.lines().count(), 2, "the graph is no Line any more");
+    let found = document_graphs(&reopened).remove(0);
+    let graph = found.graph.expect("it reads");
+    let runs_on = chosen_sources(&reopened, &found.name, &found.style, &graph);
+    let second = reopened.lines().nth(1).expect("two Lines").id;
+    assert_eq!(runs_on, Some(BTreeSet::from([second])));
 }
 
 struct Boxes;

@@ -20,6 +20,7 @@ use hikari_hss_session::{
     Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk, NotCarried,
     convert_to_hss, hss_save_as_path, karaoke_to_blocks,
 };
+use hikari_node_effects::GraphLines;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
@@ -268,7 +269,7 @@ impl Trial {
         let mut document = self.document;
         let conversion = convert_to_hss(&document, &self.source).ok()?;
         document.set_native(Some(conversion.native.clone()));
-        karaoke_to_blocks(&mut document);
+        makers_to_blocks(&mut document);
         let placed_media = edited_keys(&self.edits);
         apply_project_garbage_edits(&mut document, self.edits);
         let place = SavePlace {
@@ -282,6 +283,13 @@ impl Trial {
             save,
         })
     }
+}
+
+/// Puts what makes Lines in blocks, as ASS import does. `false` when there was nothing.
+fn makers_to_blocks(document: &mut SubtitleDocument) -> bool {
+    let graphs = GraphLines::of(document);
+    let karaoke = karaoke_to_blocks(document);
+    karaoke + graphs.into_blocks(document) > 0
 }
 
 /// The paths that `save` leaves out or that lead nowhere from its folder, each with the text that says so.
@@ -694,7 +702,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
                 session.revision(),
                 BTreeSet::new(),
                 false,
-                |document| karaoke_to_blocks(document) > 0,
+                makers_to_blocks,
             );
             session.run(command).ok().map(|()| session.revision())
         })
