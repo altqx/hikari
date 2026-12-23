@@ -164,7 +164,7 @@ pub(super) fn track_to_add(
     }
 }
 
-fn refuse_hss(file: &Path) -> Result<(), MuxError> {
+pub(super) fn refuse_hss(file: &Path) -> Result<(), MuxError> {
     if !is_hss_path(file) {
         return Ok(());
     }

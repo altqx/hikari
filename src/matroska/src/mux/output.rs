@@ -121,9 +121,16 @@ impl OutputPlaces {
 
     pub fn meet(&self, other: &Self) -> bool {
         match (self.has_parts, other.has_parts) {
-            (true, false) => is_likely_part(&other.place, &self.place),
-            (false, true) => is_likely_part(&self.place, &other.place),
+            (true, false) => self.include(&other.place),
+            (false, true) => other.include(&self.place),
             _ => self.place == other.place,
+        }
+    }
+
+    pub(super) fn include(&self, place: &Path) -> bool {
+        match self.has_parts {
+            true => is_likely_part(place, &self.place),
+            false => self.place == place,
         }
     }
 
@@ -204,7 +211,7 @@ pub(super) fn likely_parts(output: &Path) -> Vec<(usize, PathBuf)> {
 /// What tells a file from another one that took its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStamp {
-    size: u64,
+    pub(super) size: u64,
     modified: Option<Duration>,
 }
 

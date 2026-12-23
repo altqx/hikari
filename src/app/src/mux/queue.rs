@@ -592,6 +592,10 @@ pub(super) fn will_write(plan: &MuxPlan, cx: &App) -> Vec<QueuedOutput> {
     queue(cx).map_or_else(Vec::new, |queue| queue.read(cx).will_write(plan))
 }
 
+pub(super) fn uses(file: &Path, cx: &App) -> bool {
+    queue(cx).is_some_and(|queue| queue.read(cx).uses(file))
+}
+
 /// A mux that the window hands to the queue.
 pub(super) struct NewJob {
     pub plan: MuxPlan,

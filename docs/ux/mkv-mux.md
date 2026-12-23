@@ -55,7 +55,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947). mkvmerge numbers the parts of a split output (`ep04-001.mkv`), the checks before and after the mux look at every part, and a template doesn't keep the split. An empty choice (`split:`, `append:`) turns off what the series file sets. mkvmerge puts a subtitle line that crosses a cut only in the part where it starts; with `parts:`, a line that starts in a gap is in none.
   - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
   - **Chapters:** the [chapter editor](#the-chapter-editor).
-- **Edit this file in place** is in the ⋯ menu ([Edit in place](#edit-in-place)).
+- **Edit this file in place…** is in the Output tab ([Edit in place](#edit-in-place)).
 
 ### Existing tracks
 
@@ -220,12 +220,18 @@ Q944:
 
 ## Edit in place
 
-Q943. **Edit this file in place** (the Advanced view's ⋯) changes an existing MKV with `mkvpropedit`, without a remux:
+Q943. **Edit this file in place…** (the Advanced view's Output tab) changes the chosen MKV itself with `mkvpropedit`, without a remux and whatever the output's name is:
 
-- **Only for header changes:** the title, track names, languages and flags, chapters, tags, and adding, replacing or removing attachments. It is off with "Needs a full mux" when tracks are added, removed or reordered, or when the output isn't the source.
-- **A warning first:** "This changes ep04.mkv itself. If the change doesn't fit, the file may be left changed." with **Edit in place** and **Cancel**.
-- **Every Default flag is set explicitly**, since mkvpropedit doesn't clear the others.
-- The check runs afterwards, as after a mux.
+- **Only for header changes:** the title, track names, languages and flags, chapters, and adding, replacing or removing attachments. It is off with "Needs a full mux" when a track is added, removed or reordered, or something else is set that needs mkvmerge. Tags need it too, because mkvpropedit replaces the video's own.
+- **Only what the user changed in this window** is written. What a template, the file's choices, a series file, an import or the font check set stays out, unless the user clicks it.
+- **A question first:** "Change ep04.mkv itself?" with the file's full path and every change by name, and **Edit in place** and **Cancel**. A video that a job in the queue uses isn't edited.
+- **A copy is changed, never the video.** HikariSub copies the video beside it, changes and checks the copy, and writes it to the disk. Only then the copy takes the video's place. The question says how much free space that needs, and the edit is refused without it. Until the copy is in place, **Cancel** leaves the video as it was.
+- A video that is a link stays a link: the file behind it is changed. When the file has a second name (a hard link), the question says that the other name keeps the old version.
+- **Quitting HikariSub** cancels an edit, or waits when the copy is already taking the video's place.
+- **On Windows** a file that a program or HikariSub's player has open can't be replaced. This is checked before the copy is made: "Close the video first."
+- **Back** after a failed check keeps what was typed.
+- The check runs as after a mux. Everything that wasn't changed has to be as before.
+- An output of HikariSub's that is edited in place still counts as up to date, so **Mux changed** leaves it alone.
 
 ## Recipes
 

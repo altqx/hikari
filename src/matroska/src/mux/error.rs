@@ -116,6 +116,18 @@ pub enum MuxError {
     },
     /// mkvmerge can't stretch files that are appended.
     StretchWithAppended,
+    /// The video isn't what the plan was made for any more.
+    VideoChanged {
+        file: PathBuf,
+    },
+    /// A job in the queue reads or writes the video.
+    VideoInQueue {
+        file: PathBuf,
+    },
+    /// Another program, or the player, keeps the video from being replaced.
+    VideoInUse {
+        file: PathBuf,
+    },
     Cancelled,
 }
 
