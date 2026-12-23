@@ -1,4 +1,4 @@
-use gpui::{Context, FontWeight, IntoElement, Pixels, Window, div, prelude::*, px};
+use gpui::{Context, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::controls::Button;
 use hikari_shell::{
@@ -14,6 +14,7 @@ use crate::qt_controls::{icon, mono_font_family, role_px, text_width_at};
 
 const ROW_HEIGHT: f32 = 22.0;
 const ICON: f32 = 16.0;
+const SCRIPT_ERROR_HEIGHT: f32 = 6.0 * ROW_HEIGHT;
 
 fn with_count(key: &str, step: &ExportStepOutcome, i18n: &I18n) -> String {
     let mut args = FluentArgs::new();
@@ -128,8 +129,14 @@ impl ExportDialogView {
                     .child(div().w(names).flex_none().child(step.name.clone()))
                     .child(
                         div()
+                            .id(SharedString::from(format!(
+                                "before-export-outcome-{}",
+                                step.id
+                            )))
                             .flex_1()
                             .min_w_0()
+                            .max_h(px(SCRIPT_ERROR_HEIGHT))
+                            .overflow_y_scroll()
                             .text_color(colour_to_rgba(ink))
                             .when(failed && !step.error.is_empty(), |text| {
                                 text.font_family(mono_font_family(cx))
