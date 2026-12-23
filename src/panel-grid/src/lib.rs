@@ -33,7 +33,7 @@ pub use colors::{
     comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
 pub use commands::{
-    grid_action_lines, grid_ignores_filter_in_actions, register_grid_commands,
+    column_menu_items, grid_action_lines, grid_ignores_filter_in_actions, register_grid_commands,
     update_grid_original_columns,
 };
 pub use comparison_source::{GridComparisonTables, grid_comparison, set_grid_comparison};

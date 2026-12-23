@@ -20,9 +20,10 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::style_preview::{StyleSample, style_preview};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, ContextMenuHost, DialogButton, DialogButtonRole,
-    DialogHost, DialogSpec, Keymap, KeymapHandle, LayoutDirection, LocaleDirectionExt as _,
-    NoticeSeverity, SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle,
-    active_theme, colour_to_rgba, document_settings_window, program_direction,
+    DialogHost, DialogSpec, Keymap, KeymapHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, NoticeSeverity, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
+    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    program_direction,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -358,7 +359,19 @@ impl StyleManagerView {
                 .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
             self.ui.context_menu = Some(cx.new(|_| ContextMenuHost::new(i18n, keymap)));
             let workspace = self.workspace.clone();
+            let i18n = self.i18n.clone();
             let mut subs = vec![
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    let placeholder = this.t("styles-filter-styles", cx);
+                    let font_label = this.t("styles-font-dfe3b88c", cx);
+                    if let Some(w) = &this.ui.widgets {
+                        w.filter.update(cx, |field, cx| {
+                            field.set_placeholder(placeholder, window, cx)
+                        });
+                        w.font.update(cx, |font, cx| font.set_label(font_label, cx));
+                    }
+                    cx.notify();
+                }),
                 cx.subscribe_in(
                     &workspace,
                     window,
