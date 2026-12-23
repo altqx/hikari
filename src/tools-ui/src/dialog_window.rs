@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Focusable,
-    Global, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size,
-    Styled as _, TitlebarOptions, Window, WindowBounds, WindowId, WindowKind, WindowOptions,
-    canvas, div, prelude::*, px, relative, size,
+    Global, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowId, WindowKind,
+    WindowOptions, canvas, div, prelude::*, px, relative, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::ScrollBar;
 use hikari_shell::{
     DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, LocaleDirectionExt as _, LogSeverity,
     UiFontStyled as _, active_theme, centred_dialog_rect, colour_to_rgba, log_notice,
@@ -71,6 +72,10 @@ impl DialogPlace {
 
     fn widest(&self) -> Pixels {
         px((self.screen.width - 2 * DIALOG_MARGIN_PX).max(1) as f32)
+    }
+
+    fn tallest(&self) -> Pixels {
+        px((self.screen.height - 2 * DIALOG_MARGIN_PX).max(1) as f32)
     }
 }
 
@@ -234,6 +239,7 @@ pub struct DialogLayout {
     flush: bool,
     fill: bool,
     fit_width: bool,
+    scroll: Option<ScrollHandle>,
 }
 
 impl DialogLayout {
@@ -247,6 +253,7 @@ impl DialogLayout {
             flush: false,
             fill: false,
             fit_width: false,
+            scroll: None,
         }
     }
 
@@ -293,6 +300,12 @@ impl DialogLayout {
         self
     }
 
+    /// Scrolls the content of a dialog that would be taller than its screen; the buttons stay.
+    pub fn scrolls(mut self, scroll: &ScrollHandle) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+
     pub fn render<V: 'static>(
         self,
         title: SharedString,
@@ -309,6 +322,9 @@ impl DialogLayout {
         let width = self.width;
         let viewport = window.viewport_size();
         let (fill, fit_width) = (self.fill, self.fit_width);
+        let place = (cx.try_global::<DialogPlaces>())
+            .and_then(|places| places.0.get(&window.window_handle().window_id()))
+            .copied();
         let mut column = div()
             .id("dialog-column")
             .a11y_dialog(title, false, false)
@@ -318,8 +334,6 @@ impl DialogLayout {
             column = column.size_full();
         } else {
             column = if fit_width {
-                let place = (cx.try_global::<DialogPlaces>())
-                    .and_then(|places| places.0.get(&window.window_handle().window_id()));
                 column
                     .flex_none()
                     .when_some(place, |column, place| column.max_w(place.widest()))
@@ -353,16 +367,41 @@ impl DialogLayout {
                 .inset_0(),
             );
         }
-        column = column.child(
-            div()
-                .flex()
-                .flex_col()
-                .when(fill, |d| d.flex_1().min_h(px(0.0)))
-                .gap(px(BODY_SPACING))
-                .px(px(margin))
-                .pt(px(if self.flush { 12.0 } else { margin }))
-                .children(self.body),
-        );
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(BODY_SPACING))
+            .px(px(margin))
+            .pt(px(if self.flush { 12.0 } else { margin }))
+            .children(self.body);
+        column = match self.scroll {
+            Some(scroll) => column
+                .when_some(place, |column, place| column.max_h(place.tallest()))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("dialog-body")
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .child(body),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .end_for(dir, px(0.0))
+                                .h_full()
+                                .child(ScrollBar::vertical("dialog-body-bar", &scroll)),
+                        ),
+                ),
+            None => column.child(body.when(fill, |body| body.flex_1().min_h_0())),
+        };
         if has_footer {
             if self.footer_rule {
                 column = column.child(

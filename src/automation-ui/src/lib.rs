@@ -3,6 +3,7 @@
 pub mod colour;
 pub mod commands;
 pub mod dialog_memory;
+mod filter_settings;
 pub mod hotkeys_ui;
 mod karaoke_report;
 mod macro_keys;
@@ -38,6 +39,7 @@ pub use dialog_memory::{
     accepted_dialog_value, cancel_answer, dialog_geometry_id, dialog_memory_key, dialog_value_of,
     filled_by_name, is_question, last_dialog_answer, named_dialog_values, safe_prefill,
 };
+pub use filter_settings::filter_settings_view;
 pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
     SavedMacroHotkeyRecord,

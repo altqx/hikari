@@ -7,10 +7,10 @@ use gpui::{
 };
 use hikari_theme::{Colour, UiFont};
 
-use crate::I18nHandle;
 use crate::controls::{
     Button, ControlColours, HkTooltip as _, LinkButton, Popover, PopoverHandler, icon_element, rgba,
 };
+use crate::{I18nHandle, LocaleDirectionExt as _, program_direction};
 
 const HEIGHT: f32 = 34.0;
 const WARNING_TINT: f32 = 0.16;
@@ -91,6 +91,7 @@ fn tint(base: Colour, over: Colour, amount: f32) -> Colour {
 impl RenderOnce for LuaTrustBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let open =
             window.use_keyed_state(ElementId::from((self.id.clone(), "details")), cx, |_, _| {
                 false
@@ -114,9 +115,11 @@ impl RenderOnce for LuaTrustBar {
             .w_full()
             .h(px(HEIGHT))
             .flex_shrink_0()
-            .pl(px(10.0))
-            .pr(px(6.0))
+            .ps_for(dir, px(10.0))
+            .pe_for(dir, px(6.0))
             .flex()
+            .flex_row_for(dir)
+            .text_align_for(dir)
             .items_center()
             .gap(px(8.0))
             .bg(rgba(if c.high_contrast {

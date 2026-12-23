@@ -115,20 +115,37 @@ fn karaoke_preview_a_preview_is_what_apply_writes_for_the_line() {
     assert!(asked.iter().all(|&s| is_preview_service(s)));
 }
 
-#[test]
-fn a_stopped_apply_ends_without_a_result() {
-    let script = b"[V4+ Styles]\n\
-        Format: Name, Fontname, Fontsize\n\
-        Style: Default,Arial,20\n\
+fn karaoke_script(template: &str) -> MacroSnapshot {
+    let script = format!(
+        "[V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
         \n\
         [Events]\n\
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-        Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha\n\
-        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,while true do end\n\
-        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\blur2}\n";
-    let document = SubtitleDocument::new(load_ass(script).document);
-    let mut session = DocumentSession::new(document, false);
-    let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
+        Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,karaoke,{{\\k50}}Ha\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,{template}\n"
+    );
+    let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+    snapshot_for_macro(&mut DocumentSession::new(document, false)).expect("snapshot")
+}
+
+#[test]
+fn an_apply_logs_the_problem_its_report_counts() {
+    let h = PreviewHarness::new();
+    let (tx, rx) = mpsc::channel();
+    h.runner.on_logged(Arc::new(move |text, _| {
+        let _ = tx.send(text);
+    }));
+    let run = h.apply(karaoke_script("template syl,!nope()!"), || {});
+    assert_eq!(run.outcome, RunOutcome::Ok, "{}", run.message);
+    let log: String = rx.try_iter().collect();
+    assert!(log.contains("nope"), "{log}");
+}
+
+#[test]
+fn a_stopped_apply_ends_without_a_result() {
+    let snapshot = karaoke_script("code once,while true do end");
     let h = PreviewHarness::new();
     let run = h.apply(snapshot, || h.runner.stop());
     assert!(

@@ -318,6 +318,19 @@ fn the_presets_file_reads_the_settings_files_form() {
         preset_names(&reopened.list("shiftTimes.presets")),
         vec!["Late"]
     );
+    let mut other = reopened.clone();
+    assert!(other.set("export.recipes", &[preset_row("TV", json!({}))]));
+    assert!(file.set("shiftTimes.presets", &[preset_row("Early", json!({}))]));
+    assert_eq!(
+        preset_names(&PresetsFile::open(&project).list("export.recipes")),
+        vec!["TV"]
+    );
+
+    fs::write(&presets_path, "not toml [").unwrap();
+    let mut broken = PresetsFile::open(&project);
+    assert!(!broken.is_readable());
+    assert!(!broken.set("export.recipes", &[preset_row("TV", json!({}))]));
+    assert_eq!(fs::read_to_string(&presets_path).unwrap(), "not toml [");
     assert!(!PresetsFile::empty().set("shiftTimes.presets", &[preset_row("Late", json!({}))]));
     let _ = fs::remove_dir_all(&dir);
 }

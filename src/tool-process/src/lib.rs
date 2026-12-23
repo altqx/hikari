@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-use std::io::{self, Read, Write};
+use std::hash::{BuildHasher as _, RandomState};
+use std::io::{self, PipeWriter, Read, Write as _};
 use std::ops::ControlFlow;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,7 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(10);
-const CLOSED_PIPES_POLL: Duration = Duration::from_millis(2);
+const QUICK_POLL: Duration = Duration::from_millis(2);
+const QUICK_TOOL: Duration = Duration::from_millis(200);
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 #[cfg(unix)]
 const CLEAN_UP_GRACE: Duration = Duration::from_secs(2);
@@ -53,15 +55,20 @@ pub fn run_tool(
     mut on_output: impl FnMut(ToolStream, &[u8]) -> ControlFlow<()>,
 ) -> io::Result<ToolEnd> {
     lead_own_process_tree(&mut command);
+    let ((stdout, to_stdout), (stderr, to_stderr)) = (io::pipe()?, io::pipe()?);
+    let from_tool = (to_stdout.try_clone()?, to_stderr.try_clone()?);
+    let marker = Marker::new();
+    let mut own_ends = Some([to_stdout, to_stderr]);
     command
         .stdin(if stdin.is_empty() {
             Stdio::null()
         } else {
             Stdio::piped()
         })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(from_tool.0)
+        .stderr(from_tool.1);
     let mut child = command.spawn()?;
+    drop(command);
 
     if let Some(mut pipe) = child.stdin.take() {
         thread::spawn(move || {
@@ -69,15 +76,25 @@ pub fn run_tool(
         });
     }
     let (sender, output) = sync_channel(16);
-    forward(child.stdout.take(), ToolStream::Stdout, sender.clone());
-    forward(child.stderr.take(), ToolStream::Stderr, sender);
+    forward(stdout, ToolStream::Stdout, marker, sender.clone());
+    forward(stderr, ToolStream::Stderr, marker, sender);
 
     let started = Instant::now();
     let mut last_output = started;
     let mut exited: Option<(ExitStatus, Instant)> = None;
+    let mut to_read_out = 2;
     loop {
-        let pipes_open = match output.recv_timeout(POLL) {
-            Ok((stream, bytes)) => {
+        let poll = if started.elapsed() < QUICK_TOOL {
+            QUICK_POLL
+        } else {
+            POLL
+        };
+        let pipes_open = match output.recv_timeout(poll) {
+            Ok(FromPipe::ReadOut) => {
+                to_read_out -= 1;
+                true
+            }
+            Ok(FromPipe::Output(stream, bytes)) => {
                 last_output = Instant::now();
                 if on_output(stream, &bytes).is_break() {
                     end_process_tree(&mut child);
@@ -90,7 +107,8 @@ pub fn run_tool(
         };
 
         if let Some((status, at)) = exited {
-            if !pipes_open || last_output.max(at).elapsed() >= DRAIN_AFTER_EXIT {
+            let is_quiet = last_output.max(at).elapsed() >= DRAIN_AFTER_EXIT;
+            if !pipes_open || (to_read_out == 0 && is_quiet) {
                 return Ok(ToolEnd::Exited(status));
             }
             continue;
@@ -116,31 +134,95 @@ pub fn run_tool(
             return Ok(ToolEnd::TimedOut);
         }
         match child.try_wait()? {
-            Some(status) => exited = Some((status, Instant::now())),
-            None if !pipes_open => thread::sleep(CLOSED_PIPES_POLL),
+            Some(status) => {
+                exited = Some((status, Instant::now()));
+                if let Some(own_ends) = own_ends.take() {
+                    thread::spawn(move || mark_ends(own_ends, marker));
+                }
+            }
+            None if !pipes_open => thread::sleep(QUICK_POLL),
             None => {}
         }
     }
 }
 
+enum FromPipe {
+    Output(ToolStream, Vec<u8>),
+    /// All that the tool wrote before it exited came before this.
+    ReadOut,
+}
+
+/// Written into a tool's pipes once it exited, to tell its last output from output still to come.
+#[derive(Debug, Clone, Copy)]
+struct Marker([u8; 16]);
+
+impl Marker {
+    fn new() -> Self {
+        let random = || RandomState::new().hash_one(0).to_ne_bytes();
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&random());
+        bytes[8..].copy_from_slice(&random());
+        Self(bytes)
+    }
+
+    /// Takes the marker out of `read`. Without one, gives how many bytes at the end may start it.
+    fn take_out(&self, read: &mut Vec<u8>) -> Result<(), usize> {
+        let mut windows = read.windows(self.0.len());
+        if let Some(at) = windows.position(|bytes| bytes == self.0) {
+            read.drain(at..at + self.0.len());
+            return Ok(());
+        }
+        let longest = read.len().min(self.0.len() - 1);
+        let starts = |length: &usize| read.ends_with(&self.0[..*length]);
+        Err((0..=longest).rev().find(starts).unwrap_or(0))
+    }
+}
+
+fn mark_ends(own_ends: [PipeWriter; 2], marker: Marker) {
+    for mut end in own_ends {
+        let _ = end.write_all(&marker.0);
+    }
+}
+
 fn forward(
-    pipe: Option<impl Read + Send + 'static>,
+    mut pipe: impl Read + Send + 'static,
     stream: ToolStream,
-    sender: SyncSender<(ToolStream, Vec<u8>)>,
+    marker: Marker,
+    sender: SyncSender<FromPipe>,
 ) {
-    let Some(mut pipe) = pipe else { return };
     thread::spawn(move || {
         let mut chunk = [0u8; 16 * 1024];
+        let mut read = Vec::new();
+        let mut is_read_out = false;
         loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) => break,
+            let has_ended = match pipe.read(&mut chunk) {
+                Ok(0) => true,
                 Ok(n) => {
-                    if sender.send((stream, chunk[..n].to_vec())).is_err() {
-                        break;
-                    }
+                    read.extend_from_slice(&chunk[..n]);
+                    false
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => true,
+            };
+            let mut held_back = 0;
+            let was_read_out = is_read_out;
+            if !is_read_out {
+                match marker.take_out(&mut read) {
+                    Ok(()) => is_read_out = true,
+                    Err(may_be_marker) if !has_ended => held_back = may_be_marker,
+                    Err(_) => {}
+                }
+            }
+            let output: Vec<u8> = read.drain(..read.len() - held_back).collect();
+            if !output.is_empty() && sender.send(FromPipe::Output(stream, output)).is_err() {
+                return;
+            }
+            let is_new = is_read_out && !was_read_out;
+            if is_new && sender.send(FromPipe::ReadOut).is_err() {
+                return;
+            }
+            if has_ended {
+                return;
             }
         }
     });
@@ -205,6 +287,25 @@ fn end_process_tree(child: &mut Child) {
 mod tests {
     use super::*;
     use rustix::process::{Pid, test_kill_process};
+
+    #[test]
+    fn the_marker_after_the_last_output_is_found_however_the_pipe_is_read() {
+        let marker = Marker::new();
+        let written = [&b"last line"[..], &marker.0, b"from a child"].concat();
+        for first in 0..=written.len() {
+            let mut read = written[..first].to_vec();
+            let mut output = Vec::new();
+            if let Err(may_be_marker) = marker.take_out(&mut read) {
+                output.extend(read.drain(..read.len() - may_be_marker));
+                read.extend_from_slice(&written[first..]);
+                assert_eq!(marker.take_out(&mut read), Ok(()), "{first}");
+            } else {
+                read.extend_from_slice(&written[first..]);
+            }
+            output.append(&mut read);
+            assert_eq!(output, b"last linefrom a child", "{first}");
+        }
+    }
 
     fn shell(script: &str) -> Command {
         let mut command = Command::new("sh");

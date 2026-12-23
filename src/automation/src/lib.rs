@@ -7,6 +7,7 @@ pub mod depctrl;
 pub mod document_scripts;
 pub mod export_filter_runner;
 pub mod extents_cache;
+pub mod filter_values;
 pub mod folders;
 pub mod frame_times;
 pub mod frequency_peaks;
@@ -71,8 +72,8 @@ pub use hotkeys::{
 };
 pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
 pub use karaoke_preview_runner::{
-    KaraokePreviewRunner, PreviewDone, ProgressHandler, ReadyChangedHandler, TemplaterDone,
-    TemplaterRun,
+    KaraokePreviewRunner, LogHandler, PreviewDone, ProgressHandler, ReadyChangedHandler,
+    TemplaterDone, TemplaterRun,
 };
 pub use karaoke_report::{KaraokeReport, KaraokeReportTemplate, read_karaoke_report};
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};

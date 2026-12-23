@@ -22,7 +22,8 @@ use hikari_shell::{
     LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged,
     SettingsHandle, TabId, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
     active_project, command_window, document_settings_window, inline_bar_order, load_project_tier,
-    path_to_file_url, post_notice, register_inline_bar_source, set_project_trusted, window_project,
+    path_to_file_url, post_notice, register_inline_bar_source, set_project_trusted,
+    tell_unreadable_settings, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -218,22 +219,8 @@ pub(crate) fn trusted(root: &Path, cx: &App) -> bool {
 }
 
 fn post_file_notices(file: &ProjectFile, cx: &mut App) {
+    tell_unreadable_settings(file, cx);
     let mut notices = Vec::new();
-    for problem in file.problems() {
-        let shown = display(&problem.file);
-        notices.push(match &problem.kept_as {
-            Some(kept) => tr(
-                cx,
-                "project-could-not-be-read-so-0d256481",
-                &[("arg1", shown), ("arg2", display(kept))],
-            ),
-            None => tr(
-                cx,
-                "project-could-not-be-read-so-335d3d13",
-                &[("arg1", shown)],
-            ),
-        });
-    }
     for id in file.refused() {
         notices.push(tr(
             cx,

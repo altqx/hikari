@@ -5,7 +5,8 @@ use crate::toml_file::{
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
-    SettingsStorage, convert, find_setting, load_owned_file, read_owned_file, write_in_project,
+    SettingsStorage, convert, find_setting, load_owned_file_in_place, read_owned_file,
+    write_in_project,
 };
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -81,7 +82,6 @@ pub struct ProjectKeyValue {
 pub struct ProjectFile {
     root: PathBuf,
     tables: [toml::Table; 2],
-    writable: bool,
     write_failed: bool,
     problems: Vec<FileProblem>,
     refused: Vec<String>,
@@ -91,7 +91,7 @@ pub struct ProjectFile {
 impl ProjectFile {
     pub const VERSION: i64 = 1;
 
-    /// Reads the Project's files, and renames one that can't be read so that a new one can take its place.
+    /// Reads the Project's files. One that can't be read stays as it is, and no change is written to it.
     pub fn open(root: impl Into<PathBuf>) -> Self {
         let mut this = Self::empty(root.into());
         this.load(ProjectFileKind::Shared);
@@ -114,7 +114,6 @@ impl ProjectFile {
         Self {
             root,
             tables: [toml::Table::new(), toml::Table::new()],
-            writable: true,
             write_failed: false,
             problems: Vec::new(),
             refused: Vec::new(),
@@ -334,7 +333,8 @@ impl ProjectFile {
             if *kind == ProjectFileKind::Shared && !self.writable {
                 return Err(NotChanged::NotWritten);
             }
-            let text = patch_toml_keys(&self.text_of(*kind), place, old, new);
+            let text = self.text_of(*kind).ok_or(NotChanged::NotWritten)?;
+            let text = patch_toml_keys(&text, place, old, new);
             texts.push((*kind, text.ok_or(NotChanged::WouldLoseText)?));
         }
         let are_written = texts
@@ -482,7 +482,7 @@ impl ProjectFile {
     fn load(&mut self, file: ProjectFileKind) {
         let path = self.path(file);
         let mut parsed_table = None;
-        let loaded = load_owned_file(&path, |text| {
+        let loaded = load_owned_file_in_place(&path, |text| {
             let mut table = parse_toml_file(text, Self::VERSION)?;
             if let Some(renamed) = renamed_export_format(&table)
                 && let Some(export) = table.get_mut("export").and_then(toml::Value::as_table_mut)
@@ -495,12 +495,7 @@ impl ProjectFile {
         if let Some(table) = parsed_table {
             self.tables[file.index()] = table;
         }
-        if let Some(problem) = loaded.problem {
-            if file == ProjectFileKind::Shared {
-                self.writable = problem.kept_as.is_some();
-            }
-            self.problems.push(problem);
-        }
+        self.problems.extend(loaded.problem);
         collect_refused(&self.tables[file.index()], "", &mut self.refused);
         collect_credentials(&self.tables[file.index()], &mut self.credentials);
     }
@@ -519,21 +514,26 @@ impl ProjectFile {
         path: &[String],
         value: Option<&toml::Value>,
     ) -> bool {
-        if kind == ProjectFileKind::Shared && !self.writable {
-            return false;
-        }
-        if value.is_none() && read_owned_file(&self.path(kind)).is_none() {
+        if value.is_none() && !self.path(kind).exists() {
             return true;
         }
-        edit_toml_file(&self.text_of(kind), Self::VERSION, path, value)
+        self.text_of(kind)
+            .and_then(|text| edit_toml_file(&text, Self::VERSION, path, value))
             .is_some_and(|edited| self.write_text(kind, &edited))
     }
 
-    fn text_of(&self, kind: ProjectFileKind) -> String {
-        let text = read_owned_file(&self.path(kind));
-        with_current_export_format(
-            text.unwrap_or_else(|| format_toml_file(&toml::Table::new(), Self::VERSION)),
-        )
+    /// What the file holds now, or a new one without settings; `None` while it can't be read.
+    fn text_of(&self, kind: ProjectFileKind) -> Option<String> {
+        let mut text = format_toml_file(&toml::Table::new(), Self::VERSION);
+        let loaded = load_owned_file_in_place(&self.path(kind), |found| {
+            parse_toml_file(found, Self::VERSION)?;
+            found.clone_into(&mut text);
+            Ok(())
+        });
+        loaded
+            .problem
+            .is_none()
+            .then(|| with_current_export_format(text))
     }
 
     fn write_text(&mut self, kind: ProjectFileKind, text: &str) -> bool {
@@ -548,7 +548,7 @@ impl ProjectFile {
 
     fn store(&mut self, setting: &SettingDefinition, value: Option<SettingValue>) {
         self.write_failed = true;
-        if !setting.projectable() || !self.writable {
+        if !setting.projectable() {
             return;
         }
         if let Some(SettingValue::Text(text)) = &value

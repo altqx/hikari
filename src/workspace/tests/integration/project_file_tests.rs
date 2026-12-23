@@ -340,6 +340,51 @@ fn a_value_where_a_table_belongs_is_never_overwritten() {
 }
 
 #[test]
+fn a_file_that_cant_be_read_stays_byte_for_byte_the_same() {
+    let conflict = b"version = 1\n<<<<<<< HEAD\n[editor]\nspellchecker = false\n=======\n\
+        [ai]\nexclude = [\"notes/*\"]\n>>>>>>> theirs\n";
+    let table = toml::Table::from_iter([("title".to_owned(), toml::Value::from("BD"))]);
+    for unreadable in [
+        &conflict[..],
+        b"version = 1\n# caf\xe9\n",
+        b"version = 99\n",
+    ] {
+        let root = TempProject::new("unreadable");
+        for name in ["project.toml", "project.local.toml"] {
+            root.write(
+                &format!(".hikari/{name}"),
+                "version = 1\n[mux.files.\"a.ass\"]\n",
+            );
+        }
+        let files = [ProjectFileKind::Shared, ProjectFileKind::Local];
+        let mut opened_before = ProjectFile::open(root.path());
+        for file in files {
+            fs::write(opened_before.path(file), unreadable).unwrap();
+        }
+        let mut opened_after = ProjectFile::open(root.path());
+        let problems = opened_after.problems().iter();
+        let named: Vec<&Path> = problems.map(|problem| problem.file.as_path()).collect();
+        assert_eq!(named, files.map(|file| opened_after.path(file)));
+
+        for project in [&mut opened_before, &mut opened_after] {
+            let spelling = setting("editor.spellchecker");
+            project.write(spelling, SettingValue::Bool(true));
+            assert!(project.last_write_failed());
+            project.remove(spelling);
+            assert!(project.last_write_failed());
+            assert!(!project.set_mux_preset(Some("BD"), &table));
+            let written = project.set_mux_file("a.ass", &table);
+            assert_eq!(written, Err(NotChanged::NotWritten));
+        }
+        for file in files {
+            assert_eq!(fs::read(opened_after.path(file)).unwrap(), unreadable);
+        }
+        let folder = fs::read_dir(root.path().join(".hikari")).unwrap();
+        assert_eq!(folder.count(), 2);
+    }
+}
+
+#[test]
 fn plugin_settings_are_written_to_the_shared_file() {
     let root = TempProject::new("plugin_shared");
     let local = "version = 1\n[plugins.\"com.example.kf\"]\nsize = 30\n";
