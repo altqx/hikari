@@ -6,7 +6,8 @@ use serde_json::Value;
 use crate::commands::CommandRegistry;
 use crate::controls::{popover_is_open, tab_focused};
 use crate::key_router::{
-    install_menu_key_interceptor, key_dispatch_context, menu_is_open, records_keys,
+    FULLSCREEN_BAR_COMMAND, install_menu_key_interceptor, key_dispatch_context, menu_is_open,
+    records_keys,
 };
 use crate::keymap::{HotkeyWindow, KeymapHandle, command_id_of};
 use crate::menu_hosts::{dialog_host_for, menu_bar_for};
@@ -177,7 +178,7 @@ fn key_of_hovered_panel(
     let command = scope_of(hovered)
         .and_then(|scope| keymap.resolve_in_scope(scope, ks))
         .map(command_id_of)
-        .filter(|command| registry.has_handler(command));
+        .filter(|&command| command != FULLSCREEN_BAR_COMMAND && registry.has_handler(command));
     if let Some(command) = command {
         return Some(HoveredKey::Run(command.to_owned()));
     }
