@@ -8,7 +8,9 @@ use hikari_ass::load_ass;
 use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument};
 use hikari_export::ExportOptions;
 use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
-use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document,
+};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
@@ -19,6 +21,7 @@ use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
+use super::hss_problem_text::file_text;
 use crate::background_save::{Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
 
@@ -207,6 +210,9 @@ fn compile_problem(failure: &CompileFailure, ass: &str, cx: &App) -> SharedStrin
     if let CompileFailure::Refused { problems, .. } = failure
         && let Some(problem) = problems.first()
     {
+        if let ProblemKind::File(error) = &problem.kind {
+            return file_text(error, cx);
+        }
         let place = [
             ("line", problem.line.to_string()),
             ("file", name_of(&problem.file)),
