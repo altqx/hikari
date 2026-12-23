@@ -55,6 +55,8 @@ pub struct OpenFoundFile(pub fn(PathBuf, WindowId, OpenedFound, &mut App));
 
 impl Global for OpenFoundFile {}
 
+const FIND_PLACEHOLDER: &str = "search-find";
+const REPLACE_PLACEHOLDER: &str = "search-replace-with";
 const COUNT_DELAY: Duration = Duration::from_millis(150);
 
 pub const FIND_PANEL_NAME: &str = "search";
@@ -977,8 +979,9 @@ impl FindReplacePanelView {
     }
 
     fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Fields {
-        if let Some(fields) = &self.fields {
-            return fields.clone();
+        if let Some(fields) = self.fields.clone() {
+            self.translate_placeholders(&fields, window, cx);
+            return fields;
         }
         let mut field = |placeholder: Option<&str>,
                          typed: fn(&mut Self, &str, &mut Context<Self>)| {
@@ -998,11 +1001,11 @@ impl FindReplacePanelView {
             state
         };
         let fields = Fields {
-            find: field(Some("search-find"), |this, text, cx| {
+            find: field(Some(FIND_PLACEHOLDER), |this, text, cx| {
                 this.recent_at = [None; 2];
                 this.set_find_text(text, cx);
             }),
-            replace: field(Some("search-replace-with"), |this, text, cx| {
+            replace: field(Some(REPLACE_PLACEHOLDER), |this, text, cx| {
                 this.recent_at = [None; 2];
                 this.set_replace_text(text, cx);
             }),
@@ -1012,6 +1015,18 @@ impl FindReplacePanelView {
         self.fields = Some(fields.clone());
         self.show_texts(window, cx);
         fields
+    }
+
+    fn translate_placeholders(&self, fields: &Fields, window: &mut Window, cx: &mut Context<Self>) {
+        for (field, key) in [
+            (&fields.find, FIND_PLACEHOLDER),
+            (&fields.replace, REPLACE_PLACEHOLDER),
+        ] {
+            let text = self.i18n.read(cx).get(key).into_owned();
+            if field.read(cx).presentation().placeholder().as_ref() != text {
+                field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
+            }
+        }
     }
 
     fn has_focus(&self, field: RecentField, window: &Window, cx: &App) -> bool {

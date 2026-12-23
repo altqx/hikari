@@ -19,10 +19,9 @@ use hikari_settings::{
 };
 use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
-    AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
-    LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
-    SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry,
-    SettingsPageState, SettingsTab,
+    AppLinkRouter, CommandRegistry, I18nEntity, KeymapHandle, LocaleDirectionExt as _, MessageHost,
+    PanelDescriptor, PanelRegistration, SettingsChanged, SettingsEntity, SettingsHandle,
+    SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState, SettingsTab,
 };
 use serde_json::json;
 
@@ -901,10 +900,6 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
-            reg.register(CommandDescriptor::custom(
-                SETTINGS_COMMAND_ID,
-                HotkeyWindow::Global,
-            ));
             reg.register_handler(SETTINGS_COMMAND_ID, |args, _window, cx| {
                 if let Some(page) = args.get("page").and_then(|v| v.as_str()) {
                     crate::dialog::open_settings_page(page, false, cx);
