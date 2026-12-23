@@ -17,9 +17,9 @@ use hikari_shell::controls::{
     label_height, rgba,
 };
 use hikari_shell::{
-    ProjectValueSource, ProjectValues, SettingsPageId, SettingsPageRegistry, SettingsTab,
-    project_overrides, project_values, put_project_setting, spelling_project_choices,
-    window_project,
+    LocaleDirectionExt as _, ProjectValueSource, ProjectValues, SettingsPageId,
+    SettingsPageRegistry, SettingsTab, program_direction, project_overrides, project_values,
+    put_project_setting, spelling_project_choices, window_project,
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
@@ -578,7 +578,7 @@ impl SettingsPanelView {
             let ids = reset_ids.clone();
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(6.0))
                 .child(
@@ -628,10 +628,11 @@ impl SettingsPanelView {
 
         let name = label.clone();
         let focus = self.row_focus(&id, cx);
+        let dir = program_direction(cx);
         let header = |inline: AnyElement| {
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(6.0))
                 .child(inline)
@@ -696,7 +697,7 @@ impl SettingsPanelView {
                             div()
                                 .mt(px(4.0))
                                 .flex()
-                                .flex_row()
+                                .flex_row_for(program_direction(cx))
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(control_el),
@@ -787,7 +788,7 @@ impl SettingsPanelView {
                 );
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .flex_1()
@@ -805,7 +806,7 @@ impl SettingsPanelView {
                 let local = values.sources.get(id) == Some(&ProjectValueSource::Local);
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .flex_1()
@@ -814,6 +815,7 @@ impl SettingsPanelView {
                             .flex_1()
                             .px(px(FIELD_TEXT_INSET))
                             .text_color(rgba(if enabled { c.text } else { c.disabled }))
+                            .text_align_by(&shown)
                             .child(shown),
                     )
                     .child(

@@ -11,7 +11,7 @@ use gpui::{
 use hikari_i18n::FluentArgs;
 use hikari_settings::catalogue_section_of;
 use hikari_shell::controls::{ControlColours, LinkButton, rgba};
-use hikari_shell::{SettingsPageId, SettingsTab};
+use hikari_shell::{LocaleDirectionExt as _, SettingsPageId, SettingsTab, program_direction};
 
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::ProjectSection;
@@ -649,6 +649,7 @@ impl SettingsPanelView {
             .map(|(name, key)| {
                 div()
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .gap(px(8.0))
                     .child(div().flex_1().min_w_0().child(name))
                     .child(div().text_color(rgba(c.muted)).children(key))
@@ -666,7 +667,7 @@ impl SettingsPanelView {
                 )
                 .children(rows)
                 .child(
-                    div().flex().child(
+                    div().flex().flex_row_for(program_direction(cx)).child(
                         LinkButton::new("settings-all-shortcuts", show_all)
                             .icon("hotkeys")
                             .on_click(cx.listener(move |this, _, window, cx| {
