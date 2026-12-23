@@ -3,9 +3,10 @@ use std::slice::from_ref;
 
 use hikari_automation::{
     AskedFile, AutoloadPlan, DocumentScripts, FolderListing, LoadPermission, ScriptApprovals,
-    WindowProject, WindowScripts, document_scripts_value, include_folders_for, plan_autoload,
-    project_autoload_folder, project_include_folder, script_files_under, script_in_folder,
-    script_info_script_paths, script_info_with_script, set_document_scripts_value,
+    WindowProject, WindowScripts, document_scripts_value, folder_holding, include_folders_for,
+    plan_autoload, project_autoload_folder, project_include_folder, script_files_under,
+    script_in_folder, script_info_script_paths, script_info_with_script,
+    set_document_scripts_value,
 };
 use hikari_document::Command;
 use hikari_shell::{OpenProject, ProjectsHandle};
@@ -116,10 +117,12 @@ fn text(path: &Path) -> String {
 }
 
 /// The window whose open Project holds the file at `path`.
-fn project_window(path: &str, cx: &App) -> Option<WindowId> {
-    let mut open = open_projects(cx).into_iter();
-    open.find(|(_, project)| script_in_folder(path, &text(&project.root), WINDOWS))
-        .map(|(window, _)| window)
+fn project_window(path: &str, behind_drive: Option<BehindDrive>, cx: &App) -> Option<WindowId> {
+    let (windows, roots): (Vec<_>, Vec<_>) = open_projects(cx)
+        .into_iter()
+        .map(|(window, project)| (window, text(&project.root)))
+        .unzip();
+    folder_holding(path, &roots, WINDOWS, behind_drive).map(|at| windows[at])
 }
 
 fn open_projects(cx: &App) -> Vec<(WindowId, OpenProject)> {
@@ -153,14 +156,16 @@ impl Listed {
     /// Makes `manager` load every script through the approvals.
     pub(super) fn new(config: &AutomationRuntimeConfig, manager: &mut AutomationManager) -> Self {
         let folders = config.folders();
+        let behind_drive = config.behind_drive;
         let own_folders = [folders.autoload, folders.include.clone()].concat();
-        let approvals = Arc::new(Mutex::new(ScriptApprovals::new(own_folders)));
+        let approvals = Arc::new(Mutex::new(ScriptApprovals::new(own_folders, behind_drive)));
         let trusted_roots = ProjectRoots::default();
         let rule = Arc::clone(&approvals);
         manager.set_permission_for(Arc::new(move |script| locked(&rule).permission(script)));
         let roots = Arc::clone(&trusted_roots);
         manager.set_includes_for(Arc::new(move |script| {
-            include_folders_for(script, &folders.include, &locked(&roots), WINDOWS).join("\n")
+            let roots = locked(&roots).clone();
+            include_folders_for(script, &folders.include, &roots, WINDOWS, behind_drive).join("\n")
         }));
         Self {
             approvals,
@@ -391,7 +396,7 @@ impl AutomationRuntime {
         }
         let project = files
             .first()
-            .and_then(|file| project_window(&file.path, cx));
+            .and_then(|file| project_window(&file.path, self.config.behind_drive, cx));
         let window = project.unwrap_or_else(|| active_settings_window(cx));
         let about = ScriptQuestion {
             in_project: project.is_some(),
@@ -809,7 +814,7 @@ impl AutomationRuntime {
         files.retain(|file| !asked(file));
         let mut by_project: BTreeMap<Option<WindowId>, Vec<AskedFile>> = BTreeMap::new();
         for file in files {
-            let project = project_window(&file.path, cx);
+            let project = project_window(&file.path, self.config.behind_drive, cx);
             by_project.entry(project).or_default().push(file);
         }
         for (project, files) in by_project {
@@ -942,6 +947,7 @@ mod tests {
                 helper_path: folder.join("no-helper"),
                 shipped_dir: folder.join("shipped"),
                 user_dir: Some(folder.join("user")),
+                behind_drive: None,
             };
             Self {
                 folder,

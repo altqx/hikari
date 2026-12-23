@@ -535,6 +535,10 @@ mod tests {
             OpenPlan::Subtitles(p("a.ass"))
         );
         assert_eq!(
+            plan_open(vec![p("a.hss")], &[]),
+            OpenPlan::Subtitles(p("a.hss"))
+        );
+        assert_eq!(
             plan_open(vec![p("A.SRT")], &[]),
             OpenPlan::Subtitles(p("A.SRT"))
         );

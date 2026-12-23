@@ -683,6 +683,7 @@ mod tests {
                 helper_path: user.join("no-helper"),
                 shipped_dir: user.join("shipped"),
                 user_dir: Some(user.clone()),
+                behind_drive: None,
             };
             register_automation_runtime(config, Arc::new(|_, _| {}), cx)
         });

@@ -1,4 +1,4 @@
-use crate::folders::script_in_folder;
+use crate::folders::{BehindDrive, folder_holding, script_in_folder};
 use crate::registry::is_builtin_script;
 use hikari_lua_protocol::ScriptGuard;
 use sha2::{Digest, Sha256};
@@ -76,6 +76,7 @@ pub struct ScriptApprovals {
     /// Folders whose scripts and includes always run.
     own_folders: Vec<String>,
     pub trusted_folders: Vec<String>,
+    behind_drive: Option<BehindDrive>,
     saved: BTreeSet<String>,
     session: BTreeSet<String>,
     picked: BTreeSet<String>,
@@ -89,9 +90,10 @@ fn in_project(script: &str) -> bool {
 }
 
 impl ScriptApprovals {
-    pub fn new(own_folders: Vec<String>) -> Self {
+    pub fn new(own_folders: Vec<String>, behind_drive: Option<BehindDrive>) -> Self {
         Self {
             own_folders,
+            behind_drive,
             ..Self::default()
         }
     }
@@ -102,9 +104,7 @@ impl ScriptApprovals {
     /// it. Elsewhere a picked script and one in a trusted folder run as they are.
     pub fn permission(&self, script: &str) -> LoadPermission {
         let within = |folders: &[String]| {
-            folders
-                .iter()
-                .any(|folder| script_in_folder(script, folder, WINDOWS))
+            folder_holding(script, folders, WINDOWS, self.behind_drive).is_some()
         };
         if is_builtin_script(script) || within(&self.own_folders) {
             return LoadPermission::Free;

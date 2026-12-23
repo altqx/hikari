@@ -580,7 +580,7 @@ impl RunsView {
                     .child(list(self.log.clone(), line).size_full()),
             )
             .when(overflows, |frame| {
-                frame.child(ScrollBar::for_list("runLogBar", &self.log))
+                frame.child(ScrollBar::vertical("runLogBar", &self.log))
             })
             .when(tab_focused(&self.log_focus, window, cx), |frame| {
                 frame.child(focus_outline(0.0, 0.0, &c))

@@ -275,7 +275,7 @@ python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install
 cargo build --release -p hikari-app --features vcpkg
 ```
 
-To export generated documentation from the binary, run `cargo run --bin hikarisub -- --export-docs <dir>`. Interface translations are Fluent `.ftl` files under [`i18n/locales/`](i18n/locales/). See [ADR 0040](docs/adr/0040-the-app-is-rust-on-gpui.md) and [docs/build.md](docs/build.md) for architecture and native dependency details.
+To export generated documentation from the binary, run `cargo run --bin hikarisub -- --export-docs <dir>`. `hikarisub --check-libraries` uses each linked C library once and fails when one is missing. Interface translations are Fluent `.ftl` files under [`i18n/locales/`](i18n/locales/). See [ADR 0040](docs/adr/0040-the-app-is-rust-on-gpui.md) and [docs/build.md](docs/build.md) for architecture and native dependency details.
 
 ## License
 

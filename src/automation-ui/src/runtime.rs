@@ -11,9 +11,9 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
 };
 use hikari_automation::{
-    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, DialogHandler, DialogReply, MacroRef,
-    RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent, ServiceHandler,
-    ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
+    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogHandler, DialogReply,
+    MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent,
+    ServiceHandler, ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
     macro_snapshot_of, script_file_name,
 };
 use hikari_document::{DocumentId, SessionSerial};
@@ -95,6 +95,7 @@ pub struct AutomationRuntimeConfig {
     pub helper_path: PathBuf,
     pub shipped_dir: PathBuf,
     pub user_dir: Option<PathBuf>,
+    pub behind_drive: Option<BehindDrive>,
 }
 
 impl AutomationRuntimeConfig {
@@ -113,6 +114,7 @@ impl AutomationRuntimeConfig {
             helper_path,
             shipped_dir,
             user_dir,
+            behind_drive: None,
         }
     }
 

@@ -1,13 +1,12 @@
 use hikari_package_info::{compare_semver, parse_semver};
 use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub const AUTOMATION_RESET_VERSION: &str = "0.1.0-beta.4";
-pub const BUNDLED_MANIFEST_NAME: &str = "bundled-files.sha256";
 
 const RECORD_FILE: &str = ".automation-reset";
 const SEED_RECORD_FILE: &str = ".bundled-files";
@@ -206,13 +205,6 @@ pub fn recommended_script_specs() -> &'static [RecommendedScriptSpec] {
 pub struct ReinstallPlan {
     pub queued: Vec<BackupScript>,
     pub built_in: Vec<NativeScript>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SeedReport {
-    pub copied: Vec<String>,
-    pub updated: Vec<String>,
-    pub failed: Vec<String>,
 }
 
 pub fn automation_reset_due(enabled: bool, version: &str) -> bool {
@@ -536,133 +528,6 @@ fn reinstall_plan_with_limit(
     plan
 }
 
-fn seeded_user_path(bundled_path: &str) -> Option<String> {
-    if !is_safe_relative_path(bundled_path) {
-        return None;
-    }
-    let candidate = if let Some(rest) = bundled_path.strip_prefix("Automation/automation/Autoload/")
-    {
-        format!("automation/autoload/{rest}")
-    } else if let Some(rest) = bundled_path.strip_prefix("Automation/automation/Include/") {
-        format!("automation/include/{rest}")
-    } else {
-        let rest = bundled_path.strip_prefix("Automation/automation/")?;
-        format!("automation/{rest}")
-    };
-    is_safe_relative_path(&candidate).then_some(candidate)
-}
-
-fn read_seed_record(path: &Path) -> (String, BTreeMap<String, String>) {
-    let mut manifest = String::new();
-    let mut versions = BTreeMap::new();
-    let Ok(content) = fs::read_to_string(path) else {
-        return (manifest, versions);
-    };
-    for raw in content.lines() {
-        let line = raw.trim();
-        let Some((digest, rel)) = line.split_once(' ') else {
-            continue;
-        };
-        if rel == "*" {
-            manifest = digest.to_ascii_lowercase();
-        } else if !digest.is_empty() && is_safe_relative_path(rel) && rel.starts_with("automation/")
-        {
-            versions.insert(rel.to_owned(), digest.to_ascii_lowercase());
-        }
-    }
-    (manifest, versions)
-}
-
-fn write_seed_record(path: &Path, manifest: &str, versions: &BTreeMap<String, String>) {
-    let mut out = format!("{manifest} *\n");
-    for (rel, digest) in versions {
-        out.push_str(digest);
-        out.push(' ');
-        out.push_str(rel);
-        out.push('\n');
-    }
-    let _ = write_atomic(path, out.as_bytes());
-}
-
-/// Seeds shipped automation files listed in `<program_folder>/bundled-files.sha256` into `root`.
-pub fn seed_bundled_automation(root: &Path, program_folder: &Path) -> SeedReport {
-    let mut report = SeedReport::default();
-    let manifest_path = program_folder.join(BUNDLED_MANIFEST_NAME);
-    let Ok(listing) = fs::read(&manifest_path) else {
-        return report;
-    };
-    let listing_digest = sha256_hex_bytes(&listing);
-    let record_file = root.join(SEED_RECORD_FILE);
-    let (prev_manifest, mut versions) = read_seed_record(&record_file);
-    let same_bundle = prev_manifest == listing_digest;
-    let mut changed = !same_bundle;
-    let mut listed = BTreeSet::new();
-
-    for raw in String::from_utf8_lossy(&listing).lines() {
-        let line = raw.trim();
-        let Some((digest, bundled_path)) = line.split_once(' ') else {
-            continue;
-        };
-        if digest.is_empty() {
-            continue;
-        }
-        let bundled = digest.to_ascii_lowercase();
-        let Some(user_rel) = seeded_user_path(bundled_path) else {
-            continue;
-        };
-        listed.insert(user_rel.clone());
-        let source = program_folder.join(bundled_path);
-        let target = root.join(&user_rel);
-
-        let copy_over = |into: &mut Vec<String>,
-                         versions: &mut BTreeMap<String, String>,
-                         changed: &mut bool,
-                         failed: &mut Vec<String>| {
-            let ok = fs::read(&source)
-                .and_then(|bytes| write_atomic(&target, &bytes))
-                .is_ok();
-            if ok {
-                into.push(user_rel.clone());
-                versions.insert(user_rel.clone(), bundled.clone());
-                *changed = true;
-            } else {
-                failed.push(user_rel.clone());
-            }
-        };
-
-        if !target.exists() {
-            copy_over(
-                &mut report.copied,
-                &mut versions,
-                &mut changed,
-                &mut report.failed,
-            );
-            continue;
-        }
-        if same_bundle || versions.get(&user_rel).map(String::as_str) == Some(bundled.as_str()) {
-            continue;
-        }
-        let have = sha256_hex_file(&target).unwrap_or_default();
-        if have == bundled {
-            versions.insert(user_rel, bundled);
-            changed = true;
-        } else if versions.get(&user_rel).map(String::as_str) == Some(have.as_str()) {
-            copy_over(
-                &mut report.updated,
-                &mut versions,
-                &mut changed,
-                &mut report.failed,
-            );
-        }
-    }
-
-    versions.retain(|rel, _| listed.contains(rel));
-    if changed {
-        write_seed_record(&record_file, &listing_digest, &versions);
-    }
-    report
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,26 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn path_traversal_is_rejected_in_seeded_paths_and_records() {
-        for bad in [
-            "Automation/automation/Autoload/../evil.lua",
-            "Automation/automation/Include/../../outside.lua",
-            "Automation/automation/Autoload/sub\\evil.lua",
-            "Automation/automation/Autoload/bad\0name.lua",
-            "Automation/automation/Autoload/",
-            "/etc/passwd",
-            "Automation/automation/./foo.lua",
-        ] {
-            assert!(
-                seeded_user_path(bad).is_none(),
-                "expected rejection for {bad:?}"
-            );
-        }
-        assert_eq!(
-            seeded_user_path("Automation/automation/Include/karaskel.lua").as_deref(),
-            Some("automation/include/karaskel.lua")
-        );
-
+    fn path_traversal_is_rejected_in_the_record() {
         let dir = temp_dir("traversal");
         let good_digest = sha256_hex_bytes(b"ok");
         let record = format!(

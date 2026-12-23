@@ -158,7 +158,7 @@ jobs:
           set -euo pipefail
           sh packaging/linux/floor/almalinux9.sh
           dnf -y -q install \
-            zstd python3.11 python3.11-pyyaml libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
+            zstd python3.11 python3.11-pyyaml libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel dejavu-sans-mono-fonts > /dev/null
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
           mkdir -p out/evidence
@@ -229,7 +229,7 @@ jobs:
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
           cargo fetch --locked
-          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikarisub --no-default-features
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen -p hikari-app --no-default-features --features vcpkg
           if ldd target/dist/hikarisub | grep -qiE 'webkit|libgtk'; then
             echo "::error::hikarisub on AlmaLinux 9 links WebKitGTK or GTK"
             exit 1
@@ -328,6 +328,7 @@ jobs:
             --version "$before" --out out/dist-old --tools out/packaging-tools \
             --stage out/package-stage-old --formats native $allow
           tests/packaging/linux/make-test-packages.sh --tools out/packaging-tools --out out/dist-old --version "$VERSION"
+          out/package-stage/tree/hikarisub --check-libraries
           rm -rf out/docs
           target/dist/hikarisub --export-docs out/docs
           python3.11 packaging/linux/pack-docs-zip.py \
@@ -460,7 +461,7 @@ jobs:
         run: |
           set -euo pipefail
           tar -xf out/flatpak-input/hikarisub-linux-stripped-tree.tar -C out/flatpak-input
-          python3 tests/packaging/check-helpers.py --dir out/flatpak-input/package-stage/tree
+          python3 tests/packaging/check-helpers.py --dir out/flatpak-input/package-stage/tree --helpers media,plugin,lua
           packaging/linux/make-flatpak.sh \
             --payload out/flatpak-input/package-stage/tree \
             --desktop-dir out/flatpak-input/package-desktop \

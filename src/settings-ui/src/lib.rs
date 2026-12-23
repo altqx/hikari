@@ -1,18 +1,27 @@
 #![forbid(unsafe_code)]
 
 mod catalogue_text;
+mod column;
 mod control_specs;
 pub mod dialog;
 mod file_notices;
+mod landing;
+mod menus;
+mod output_devices;
+mod own_rows;
+mod page_tree;
 pub mod panel;
 mod project_ai_keys;
 mod project_pages;
 mod qt_page;
+mod questions;
 mod renderers;
+mod section_views;
 pub mod shortcuts;
 pub mod shortcuts_page;
 pub mod sidebar;
 pub mod sync;
+mod typed_fields;
 
 pub use catalogue_text::catalogue_text;
 pub use dialog::{open_settings_dialog, open_settings_page, open_shortcut_settings};

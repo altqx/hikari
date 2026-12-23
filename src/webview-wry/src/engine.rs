@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::{Rc, Weak};
 
 use hikari_webview_core::WebViewStart;
@@ -16,7 +17,7 @@ use windows::Win32::Globalization::{
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{HWND_MESSAGE, PostQuitMessage};
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
 
 thread_local! {
     static ENGINE: RefCell<Weak<Engine>> = const { RefCell::new(Weak::new()) };
@@ -39,7 +40,7 @@ enum Progress {
 pub(crate) struct Start(Rc<Engine>);
 
 impl Start {
-    pub(crate) fn begin() -> Self {
+    pub(crate) fn begin(data_folder: &Path) -> Self {
         let started = ENGINE.with_borrow(Weak::upgrade);
         if let Some(engine) = started.filter(|engine| engine.failure().is_none()) {
             return Self(engine);
@@ -48,7 +49,7 @@ impl Start {
             progress: RefCell::new(Progress::Starting),
         });
         ENGINE.set(Rc::downgrade(&engine));
-        if let Err(error) = request_environment(&engine) {
+        if let Err(error) = request_environment(&engine, data_folder) {
             engine.fail(&error);
         }
         Self(engine)
@@ -125,7 +126,9 @@ fn close(view: &ICoreWebView2Controller) {
     let _ = unsafe { view.Close() };
 }
 
-fn request_environment(engine: &Rc<Engine>) -> windows::core::Result<()> {
+fn request_environment(engine: &Rc<Engine>, data_folder: &Path) -> windows::core::Result<()> {
+    std::fs::create_dir_all(data_folder)?;
+    let data_folder = HSTRING::from(std::path::absolute(data_folder)?.as_path());
     let engine = Rc::downgrade(engine);
     let ready = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
         move |result, environment| {
@@ -155,7 +158,7 @@ fn request_environment(engine: &Rc<Engine>) -> windows::core::Result<()> {
         ));
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
-            PCWSTR::null(),
+            &data_folder,
             &ICoreWebView2EnvironmentOptions::from(options),
             &ready,
         )
