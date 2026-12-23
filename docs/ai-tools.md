@@ -19,10 +19,10 @@ HA1 stays the source of truth. `ApiReference.TheSidecarsCopyIsCurrent` in `hikar
 
 A tool's name is its operation's, with `.` as `_` (`lines.find` is `lines_find`), because providers allow only letters, digits, `_` and `-`. Its description is the operation's summary. Its input schema is the operation's parameter schema with every `$ref` inlined and `const` written as a one-value `enum`, since Gemini takes no `const`. Descriptions name tools, not operations. Each tool carries MCP's `readOnlyHint`, taken from the operation's read or write mark, and `_meta["hikari/group"]`.
 
-**The core tools** are always offered. There are 20:
+**The core tools** are always offered. There are 21:
 
 - `documents_list`, `documents_get`;
-- `lines_list`, `lines_get`, `lines_find`;
+- `lines_list`, `lines_get`, `lines_find`, `blocks_list`;
 - `styles_list`, `info_list`;
 - `selection_get`, `selection_set`;
 - `document_apply`;

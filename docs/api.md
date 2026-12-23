@@ -8,7 +8,7 @@ The current version is **1**, and it stays 1 until the first public release.
 
 An operation has a dotted name (`lines.list`), a **read** or **write** mark, a one-line summary, and a JSON Schema for its parameters and its result. A read changes no state at all; a write changes Document content, the selection, a panel, a setting, a file, or runs a command. The mark maps onto MCP's `readOnlyHint` and the AI approval policy.
 
-Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `additionalProperties`, `patternProperties`, `items`, `enum`, `const`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern` (ECMAScript, matched anywhere in the string), `minItems`, `maxItems`, `oneOf`, `anyOf` and `$ref` into the shared `$defs` (`Line`, `Style`, `DocumentId`, `LineId`, `Revision`, `SettingValue`, …). Every operation refuses unknown parameters. `integer` takes only whole JSON numbers written without a fraction or exponent.
+Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `additionalProperties`, `patternProperties`, `items`, `enum`, `const`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern` (ECMAScript, matched anywhere in the string), `minItems`, `maxItems`, `oneOf`, `anyOf` and `$ref` into the shared `$defs` (`Line`, `Block`, `Style`, `DocumentId`, `LineId`, `Revision`, `SettingValue`, …). Every operation refuses unknown parameters. `integer` takes only whole JSON numbers written without a fraction or exponent.
 
 | Operation | Mark | What it gives |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `lines.list` | read | Lines in Document order, by page (`offset`, `limit`), with chosen `fields`. `kind` and `includedFrom` tell [which Lines to leave alone](#line-kinds). |
 | `lines.get` | read | Lines by id. |
 | `lines.find` | read | Lines matching text or a regular expression in one field, an exact Style, Actor or Effect, Comment, and a time window. |
+| `blocks.list` | read | The [blocks of an open `.hss`](#hss-blocks), by page, by kind or by id. |
 | `styles.list` | read | The Styles, with ASS field text and colours as `&HAABBGGRR`. |
 | `info.list` | read | The Script Info properties. |
 | `selection.get` | read | The active Line and the selected Lines, in Document order. |
@@ -632,6 +633,23 @@ A plugin that checks or changes text can ask `lines.list`, `lines.get` and `line
 `includedFrom` is the path of the `.hss` a Line comes from, relative to the open file, and null for the file's own Lines. `kind` says what an included Line is in its own file. An included Line and a `.hss` karaoke block can't be changed from here.
 
 Both are read-only and HikariSub works them out on each call. In an `.ass`, and for Lines a `.hss` doesn't mark, `kind` follows the [ASS import](formats/hss.md#ass-import). Version 1 has both from the first stable release, `0.1.0`.
+
+## `.hss` blocks
+
+`blocks.list` gives what a `.hss` has besides its Lines' ASS fields: who speaks, the status, the source text, notes, chapters, karaoke syllables, templates, `x-` keys and the rest. It gives an empty list for every other format.
+
+- **As it is now.** The blocks are those a save would write, unsaved changes included. When the `.hss` can't hold a change, the answer is `refused` with reason `not_saveable`.
+- **Names are the format's.** `kind` is the word in the block's head (`line` for a Line), and each field's `key` is the one [the format](formats/hss.md#blocks) gives it. A value is the text in the file, and `true` for a flag. A field at its default is left out, and a repeated field comes once for each time.
+- **Order.** The Lines and karaoke of the included files come first, then the file's own blocks in file order. An included file's other blocks aren't listed. Included times have the include's offset.
+- **Included files.** A block of an included file has its `fields` only when the caller could read that file with `files.read`: a plugin needs a grant to it, and an AI gets nothing from a file that `ai.exclude` keeps back.
+- **Size.** A page ends at `limit` blocks or 4 MiB of fields, whichever comes first, so go on at `offset` plus the number of blocks given until you have `total`. A block with more than 4 MiB of fields comes without them.
+- **Left out:** the file's header, comments, and blocks of a kind this version doesn't know.
+
+```json
+{"id": "p7d4n2ce", "kind": "line", "name": null, "start": 65100, "end": 67920, "line": 12, "includedFrom": null,
+ "fields": [{"key": "style", "value": "Default"}, {"key": "speaker", "value": "Hana"}, {"key": "forced", "value": true},
+            {"key": ">", "value": "To the shrine."}]}
+```
 
 ## Versioning
 

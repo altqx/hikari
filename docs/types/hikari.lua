@@ -160,6 +160,28 @@ function Change:set_info(key, value) end
 ---@field kind? hikari.LineKind
 ---@field includedFrom? string|hikari.Null The file the Line is included from, relative to the open .hss, or null. First in 0.1.0.
 
+---The kind of a .hss block, by the word the file has for it; line is a Line. First in 0.1.0.
+---@alias hikari.BlockKind "style"|"group"|"line"|"karaoke"|"note"|"edition"|"chapter"|"template"|"graph"|"effect"|"motion"|"mux"|"mux-track"|"mux-attachment"|"plugin"|"ass"
+
+---A .hss block's id, as the file has it.
+---@alias hikari.BlockId string
+
+---One item of a .hss block, by the name docs/formats/hss.md gives it, x- keys included. The keys >, ~, + and / are a text line, a syllable, a highlight and a word break.
+---@class hikari.BlockField
+---@field key string
+---@field value string|boolean As the file writes it, a body's lines joined with line feeds; true for a flag.
+
+---A block of an open .hss. Times are milliseconds.
+---@class hikari.Block
+---@field id hikari.BlockId|hikari.Null null for the kinds without one: style, mux, mux-track, mux-attachment, plugin and ass.
+---@field kind hikari.BlockKind
+---@field name string|hikari.Null The name of a style, group, graph or attachment, a track's key, a plugin's id or an effect's kind.
+---@field start integer|hikari.Null Of a line, karaoke, chapter or note.
+---@field end integer|hikari.Null Of a line or karaoke.
+---@field line hikari.LineId|hikari.Null The Line a line, karaoke or group block shows in.
+---@field includedFrom string|hikari.Null The file the block is included from, relative to the open .hss, or null.
+---@field fields? hikari.BlockField[] In file order, without those at their default. Left out for an included file the caller may not read, and for a block with more than 4 MiB of them.
+
 ---An ASS v4+ Style. Text fields hold the field's ASS text; colours are &HAABBGGRR.
 ---@class hikari.Style
 ---@field name string
@@ -1583,6 +1605,20 @@ function Change:set_info(key, value) end
 ---@field number integer
 ---@field url string
 
+---The params of blocks.list.
+---@class hikari.BlocksListParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field kinds? hikari.BlockKind[] Only blocks of these kinds.
+---@field ids? hikari.BlockId[] Only the blocks with these ids.
+---@field offset? integer
+---@field limit? integer 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given.
+
+---The result of blocks.list.
+---@class hikari.BlocksListResult
+---@field revision hikari.Revision
+---@field total integer How many blocks match, on all pages.
+---@field blocks hikari.Block[]
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2128,6 +2164,7 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "hosts.pull_requests", params?: hikari.HostsPullRequestsParams): hikari.HostsPullRequestsResult?, hikari.Error?
 ---@overload fun(operation: "hosts.pull_request", params: hikari.HostsPullRequestParams): hikari.HostsPullRequestResult?, hikari.Error?
 ---@overload fun(operation: "hosts.pull_request_create", params: hikari.HostsPullRequestCreateParams): hikari.HostsPullRequestCreateResult?, hikari.Error?
+---@overload fun(operation: "blocks.list", params?: hikari.BlocksListParams): hikari.BlocksListResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result
