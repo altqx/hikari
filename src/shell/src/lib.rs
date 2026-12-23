@@ -308,7 +308,7 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
+    SectionTops, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
