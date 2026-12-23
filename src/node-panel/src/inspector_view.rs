@@ -1493,6 +1493,7 @@ impl NodeInspectorView {
         let view = cx.weak_entity();
         let spin = target.clone();
         field_frame(look, &c)
+            .flex_row_for(pal.dir)
             .id(SharedString::from(id.clone()))
             .role(accesskit::Role::SpinButton)
             .aria_label(spoken)

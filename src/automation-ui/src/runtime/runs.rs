@@ -17,7 +17,7 @@ use super::requested::{FinishedRun, MacroOutcome, add_to_log};
 use super::services::{show_status, status_shown};
 use super::{
     ActiveRun, AutomationRuntime, AutomationRuntimeEvent, MacroNotice, RunOrigin,
-    active_project_root, active_session, limit_megabytes, megabytes, tr, tr_args,
+    active_project_root, active_session, document_title, limit_megabytes, megabytes, tr, tr_args,
 };
 use crate::karaoke_report;
 use crate::progress::MacroFinishKind;
@@ -120,7 +120,7 @@ impl AutomationRuntime {
             self.report_too_large(&run, cx);
             return false;
         }
-        let document = self.document_title(cx);
+        let document = document_title(&session, cx);
         self.progress
             .begin_run(&run.macro_name, script_file_name(path), &document);
         self.last_message.clear();
