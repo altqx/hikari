@@ -8,7 +8,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolValue};
 
-use super::{Item, Popup, VisualSubBar, ordered_segments, popover};
+use super::{Item, Popup, VisualSubBar, ordered_segments, popover, tag_popup};
 use crate::chrome::handle_names;
 use crate::fullscreen_typesetting::{SegmentChoice, segmented, translate_args};
 use crate::guide::render_guide;
@@ -262,9 +262,7 @@ impl VisualSubBar {
             column = column.child(field.child(flow));
         }
 
-        let rows = Self::controller(cx)
-            .map(|c| c.read(cx).handle_rows())
-            .unwrap_or_default();
+        let rows = self.tools.read(cx).handle_rows();
         let names = handle_names(family);
         let marks = handle_marks(family);
         let shown: Vec<usize> = (0..names.len().min(marks.len()))
@@ -315,6 +313,7 @@ impl VisualSubBar {
                 "visual-tools-picked-lines-5480c1d5",
                 &[batch_count.to_string().as_str()],
             );
+            let tools = self.tools.clone();
             let mut apply = div()
                 .w_full()
                 .flex()
@@ -331,16 +330,14 @@ impl VisualSubBar {
                     usize::from(batch_count > 0),
                     enabled,
                     true,
-                    Rc::new(|index: usize, _: &mut Window, cx: &mut App| {
-                        if let Some(ctrl) = VisualSubBar::controller(cx) {
-                            ctrl.update(cx, |c, cx| {
-                                if index == 1 {
-                                    c.pick_selected(cx);
-                                } else {
-                                    c.clear_picked_lines(cx);
-                                }
-                            });
-                        }
+                    Rc::new(move |index: usize, _: &mut Window, cx: &mut App| {
+                        tools.update(cx, |c, cx| {
+                            if index == 1 {
+                                c.pick_selected(cx);
+                            } else {
+                                c.clear_picked_lines(cx);
+                            }
+                        });
                     }),
                     window,
                     cx,
@@ -378,14 +375,9 @@ impl VisualSubBar {
                     root = root.child(self.render_choice_menu(opt, at, window, cx));
                 }
             }
-            Some(Popup::Tags(picker)) => {
-                if let Some(opt) = options.iter().find(|o| o.name == picker.name) {
-                    window.focus(focus, cx);
-                    root = root.child(self.render_tag_picker(opt, &picker, window, cx));
-                }
-            }
+            Some(Popup::Tags { at, picker, .. }) => root = root.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
-                let body = render_guide(family, &hint, cx);
+                let body = render_guide(family, cx);
                 root = root.child(popover(at, "visual-inspector-guide-popover", body, cx));
             }
             None => {}

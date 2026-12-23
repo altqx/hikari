@@ -16,25 +16,28 @@ gpui.workspace = true
 gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-ass.workspace = true
+hikari-audio-core.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-export = { path = "../export" }
+hikari-grid-core.workspace = true
+hikari-hss.workspace = true
 hikari-hss-session = { path = "../hss-session" }
 hikari-i18n.workspace = true
 hikari-line-measures.workspace = true
+hikari-matroska = { path = "../matroska" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-text-encoding = { path = "../text-encoding" }
+hikari-text-services = { path = "../text-services" }
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-workspace = { path = "../workspace" }
-image.workspace = true
 serde_json.workspace = true
-smallvec.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]

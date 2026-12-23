@@ -557,10 +557,6 @@ main-window-don-t-ask-again = Nie pytaj ponownie
 
 main-window-details = Szczegóły
 
-main-window-expanded = Rozwinięte
-
-main-window-collapsed = Zwinięte
-
 main-window-copy-details = Kopiuj szczegóły
 
 main-window-notices = Powiadomienia

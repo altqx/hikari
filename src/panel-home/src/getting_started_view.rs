@@ -23,6 +23,7 @@ use hikari_settings::{
     MemoryStorage, OptionsLists, OptionsState, OutputDeviceChoice, OutputDeviceKind, SettingValue,
     Settings, UserFolder, UserFolderEnv, WindowId, commit_options_dialog, ids,
 };
+use hikari_settings_import::SharedMacroProblemFn;
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
@@ -214,6 +215,8 @@ pub struct GettingStartedSetup {
     pub dictionaries: Vec<(String, String)>,
     pub renderers: Vec<String>,
     pub renderer_labels: Vec<String>,
+    /// Why an imported macro shortcut would run nothing; empty when it works.
+    pub macro_problem: SharedMacroProblemFn,
     pub open_anything_keys: String,
     pub sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
     pub sample_spelling: SampleSpellingMarks,
@@ -349,7 +352,7 @@ impl GettingStartedView {
         let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
             .root()
             .to_path_buf();
-        let imported = BringOver::discover(&user_folder, &setup.renderers, cx);
+        let imported = BringOver::discover(&user_folder, &setup.renderers, setup.macro_problem, cx);
         let opened = getting_started_state(&live, &lists, &BTreeMap::new());
         let mut pages = vec![Page::Language];
         if imported.is_some() {

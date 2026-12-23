@@ -6,6 +6,9 @@ use hikari_hss::{
     AttachmentKind, HashedFile, HssHeader, IncludeError, MAX_TOTAL_INCLUDED_BYTES, attachment_file,
 };
 use hikari_subtitle::{Section, SectionKind, SharedLine, attached_files};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
 use std::sync::Arc;
 
 const KINDS: [AttachmentKind; 2] = [AttachmentKind::Font, AttachmentKind::Graphic];
@@ -25,6 +28,20 @@ pub enum NameOnDisk {
     SameBytes,
     /// Something else, or something that can't be read.
     Taken,
+}
+
+impl NameOnDisk {
+    pub fn find(path: &Path, bytes: &[u8]) -> Self {
+        match fs::read(path) {
+            Ok(held) if held == bytes => Self::SameBytes,
+            Err(_)
+                if fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) =>
+            {
+                Self::Free
+            }
+            _ => Self::Taken,
+        }
+    }
 }
 
 /// Why a `font-file:` or `graphic-file:` isn't in the Document. The entry stays in the file.
@@ -134,14 +151,21 @@ impl Attachments {
             && now.next().is_none()
     }
 
+    pub(crate) fn holds(&self, path: &str) -> bool {
+        self.loaded.iter().any(|loaded| loaded.entry.path == path)
+    }
+
     /// Writes the header's entries for the files `document` holds and gives the ones to add. Missing files keep theirs.
+    ///
+    /// After a move, an entry stays only when its path leads to the same bytes from the new folder.
     pub(crate) fn reconcile(
         &self,
         hss: &mut Draft,
         document: &SubtitleDocument,
+        moved: bool,
         on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Vec<AddedFile> {
-        if !self.unsaved && self.unchanged(document) {
+        if !self.unsaved && !moved && self.unchanged(document) {
             return Vec::new();
         }
         let mut kept = vec![false; self.loaded.len()];
@@ -154,6 +178,7 @@ impl Attachments {
                     && loaded.kind == file.kind
                     && loaded.name == name
                     && loaded.sha256 == hashed.sha256
+                    && (!moved || on_disk(&loaded.entry.path, &file.bytes) == NameOnDisk::SameBytes)
             });
             match held {
                 Some(at) => kept[at] = true,

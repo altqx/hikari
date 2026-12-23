@@ -14,16 +14,16 @@ use hikari_panel_grid::{
 use hikari_panel_reference::{
     ReferenceAction, ReferenceMenuItem, ReferencePanel, also_in, context_menu,
 };
-use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, I18nEntity, LocaleChanged, MenuItem,
-    SettingsHandle, set_status_text, show_context_menu,
+    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, I18nEntity, LinesToReviewHandle,
+    LocaleChanged, MenuItem, SettingsHandle, panel_window, set_status_text, shell_window_of,
+    show_context_menu,
 };
 use serde_json::{Value, json};
 
 use super::dock_panel::{publish_navigation, publish_title};
 use super::{
-    ReferenceState, follow_and_show, reference_session_entity, show_reference_row,
+    ReferenceState, follow_and_show, reference_grids, reference_session_entity, show_reference_row,
     with_linked_source, workspace_entity,
 };
 
@@ -31,20 +31,16 @@ const GRID_CUT: &str = "GRID_CUT";
 const MENU_COPY: &str = "reference.copy";
 const MENU_CHOOSE_OCCURRENCE: &str = "reference.choose_occurrence";
 
-pub(super) fn bind_reference_grid(cx: &mut App) {
-    let Some(grid) = cx
-        .try_global::<ReferenceState>()
-        .and_then(|state| state.grid.as_ref()?.upgrade())
-    else {
-        return;
-    };
-    let session = reference_session_entity(cx);
-    let grid_weak = grid.downgrade();
-    let sub = session.as_ref().map(|entity| {
-        cx.subscribe(entity, move |entity, ev: &DocumentSessionChanged, cx| {
-            let Some(grid) = grid_weak.upgrade() else {
-                return;
-            };
+pub(super) fn bind_reference_grids(cx: &mut App) {
+    follow_reference_session(cx);
+    for grid in reference_grids(cx) {
+        show_reference_in(&grid, cx);
+    }
+}
+
+fn follow_reference_session(cx: &mut App) {
+    let sub = reference_session_entity(cx).map(|entity| {
+        cx.subscribe(&entity, |entity, ev: &DocumentSessionChanged, cx| {
             let (doc, sel, draft) = {
                 let s = entity.read(cx);
                 (
@@ -54,25 +50,29 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
                 )
             };
             let comparison = reference_marks(cx);
-            grid.update(cx, |g, cx| {
-                if let Some(doc) = doc {
-                    g.set_document(doc, comparison.as_deref(), cx);
-                }
-                if let Some(sel) = sel {
-                    let anchor = sel.anchor;
-                    g.set_selection(sel, anchor, cx);
-                }
-                if let Some(draft) = draft {
-                    g.set_draft(draft, cx);
-                }
-            });
+            for grid in reference_grids(cx) {
+                grid.update(cx, |g, cx| {
+                    if let Some(doc) = &doc {
+                        g.set_document(doc.clone(), comparison.as_deref(), cx);
+                    }
+                    if let Some(sel) = &sel {
+                        g.set_selection(sel.clone(), sel.anchor, cx);
+                    }
+                    if let Some(draft) = &draft {
+                        g.set_draft(draft.clone(), cx);
+                    }
+                });
+                mark_lines_to_review(&grid, cx);
+            }
         })
     });
     if cx.has_global::<ReferenceState>() {
         cx.global_mut::<ReferenceState>().reference_session_sub = sub;
     }
+}
 
-    match session {
+fn show_reference_in(grid: &Entity<GridView>, cx: &mut App) {
+    match reference_session_entity(cx) {
         Some(entity) => {
             let (doc, sel, draft) = {
                 let s = entity.read(cx);
@@ -85,7 +85,7 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
             let anchor = sel.anchor;
             let comparison = reference_marks(cx);
             grid.update(cx, |g, cx| {
-                g.reset_original_columns();
+                g.start_document();
                 g.set_document(doc, comparison.as_deref(), cx);
                 g.set_selection(sel, anchor, cx);
                 g.set_draft(draft, cx);
@@ -96,6 +96,12 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
             grid.update(cx, |g, cx| g.clear_document(cx));
         }
     }
+    mark_lines_to_review(&grid, cx);
+}
+
+fn mark_lines_to_review(grid: &Entity<GridView>, cx: &mut App) {
+    let reference = workspace_entity(cx).and_then(|workspace| workspace.read(cx).reference());
+    grid.update(cx, |grid, cx| grid.mark_lines_to_review(reference, cx));
 }
 
 fn reference_marks(cx: &App) -> Option<Arc<[LineComparison]>> {
@@ -105,15 +111,16 @@ fn reference_marks(cx: &App) -> Option<Arc<[LineComparison]>> {
 
 /// Repaints the reference's difference marks after a comparison started, changed or ended.
 pub(super) fn refresh_reference_marks(cx: &mut App) {
-    let grid = cx
-        .try_global::<ReferenceState>()
-        .and_then(|state| state.grid.as_ref()?.upgrade());
-    if let (Some(grid), Some(session)) = (grid, reference_session_entity(cx)) {
-        let document = session.read(cx).document().clone();
-        let comparison = reference_marks(cx);
+    let Some(session) = reference_session_entity(cx) else {
+        return;
+    };
+    let document = session.read(cx).document().clone();
+    let comparison = reference_marks(cx);
+    for grid in reference_grids(cx) {
         grid.update(cx, |g, cx| {
-            g.set_document(document, comparison.as_deref(), cx);
+            g.set_document(document.clone(), comparison.as_deref(), cx);
         });
+        mark_lines_to_review(&grid, cx);
     }
 }
 
@@ -316,7 +323,10 @@ fn run_action(
         ReferenceAction::OpenMenuFromKeyboard => {
             let anchor = cx
                 .try_global::<ReferenceState>()
-                .and_then(|state| state.grid.as_ref()?.upgrade())
+                .and_then(|state| {
+                    let shell = shell_window_of(window.window_id(), cx)?;
+                    state.grids.get(&shell)?.upgrade()
+                })
                 .map(|grid| grid.read(cx).keyboard_menu_anchor());
             if let Some(anchor) = anchor {
                 run_action(ReferenceAction::OpenContextMenu(anchor), i18n, window, cx);
@@ -341,6 +351,7 @@ pub(super) fn build_reference_panel(
     window: &mut Window,
     cx: &mut App,
 ) -> (AnyView, FocusHandle) {
+    let shell_window = panel_window(window, cx);
     let grid = cx.new(GridView::new);
     let announcements = cx
         .try_global::<AnnouncementHostHandle>()
@@ -355,7 +366,7 @@ pub(super) fn build_reference_panel(
             g.set_announcements(host);
         }
         if let Some(settings) = settings {
-            g.bind_settings(settings, WindowId(0), cx);
+            g.bind_settings(settings, shell_window, cx);
         }
     });
 
@@ -367,6 +378,16 @@ pub(super) fn build_reference_panel(
         sync_grid_selection_to_reference(&grid, cx);
     })
     .detach();
+
+    if let Some(lines) = cx.try_global::<LinesToReviewHandle>().map(|h| h.0.clone()) {
+        let marked = grid.downgrade();
+        cx.observe(&lines, move |_, cx| {
+            if let Some(grid) = marked.upgrade() {
+                mark_lines_to_review(&grid, cx);
+            }
+        })
+        .detach();
+    }
 
     let grid_for_locale = grid.downgrade();
     cx.subscribe(i18n, move |i18n, _: &LocaleChanged, cx| {
@@ -383,8 +404,10 @@ pub(super) fn build_reference_panel(
     if !cx.has_global::<ReferenceState>() {
         cx.set_global(ReferenceState::default());
     }
-    cx.global_mut::<ReferenceState>().grid = Some(grid.downgrade());
-    bind_reference_grid(cx);
+    cx.global_mut::<ReferenceState>()
+        .grids
+        .insert(shell_window, grid.downgrade());
+    show_reference_in(&grid, cx);
 
     let i18n_for_panel = i18n.clone();
     let grid_view: AnyView = grid.into();

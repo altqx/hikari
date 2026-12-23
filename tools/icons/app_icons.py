@@ -26,10 +26,11 @@ WINDOWS = "assets/windows"
 STAMP = "tools/icons/app_icons.json"
 
 LINUX = {"apps/hikarisub": "app", "mimetypes/application-x-subrip": "srt", "mimetypes/text-x-ssa": "ass",
-         "mimetypes/text-x-microdvd": "sub"}
+         "mimetypes/text-x-microdvd": "sub", "mimetypes/text-x-hikarisub-source": "hss"}
 LINUX_SIZES = (16, 32, 48, 64, 128, 256)
 ICONS = {"HikariLargeIcon.ico": "app", "HikariSub_ass.ico": "ass", "HikariSub_srt.ico": "srt",
-         "HikariSub_ssa.ico": "ssa", "HikariSub_sub.ico": "sub", "HikariSub_txt.ico": "txt"}
+         "HikariSub_ssa.ico": "ssa", "HikariSub_sub.ico": "sub", "HikariSub_txt.ico": "txt",
+         "HikariSub_hss.ico": "hss"}
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
 SMALL_ICON = ("HikariSmallIcon.ico", "app", 64)
 RENDER_SIZE = 2304

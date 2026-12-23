@@ -67,7 +67,9 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
         .document()
         .lines()
         .filter(|line| {
-            !line.translation.is_empty() || line.unconfirmed || line.original_span.is_some()
+            let translated =
+                !line.translation.is_empty() || line.unconfirmed || line.original_span.is_some();
+            translated && session.line_lock(line.id).is_none()
         })
         .map(|line| line.id)
         .collect();
@@ -132,7 +134,7 @@ pub fn toggle_unconfirmed(session: &mut DocumentSession) -> Result<(), CommandRe
     let revision = session.revision();
     let change_version = session.next_change_version();
     let lines_for_apply = lines.clone();
-    session.run(Command {
+    session.run_on_unlocked(Command {
         name: b"Mark unconfirmed".to_vec(),
         expected_revision: revision,
         touches: lines,
@@ -245,7 +247,7 @@ pub fn paste_translation(
     }
     let revision = session.revision();
     let change_version = session.next_change_version();
-    session.run(Command {
+    session.run_on_unlocked(Command {
         name: b"Pasting translation".to_vec(),
         expected_revision: revision,
         touches: touched,

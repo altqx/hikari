@@ -1,23 +1,10 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_OVERLAY_WIDTH: f64 = 7680.0;
 const MAX_OVERLAY_HEIGHT: f64 = 4320.0;
 const PAN_MARGIN: i32 = 128;
 const RECENT_MERGE_WINDOW: usize = 4;
 const KEPT_BUFFERS: usize = 4;
-
-static FONT_RELOADS: AtomicU64 = AtomicU64::new(0);
-
-/// Increments the global font-reload counter so renderers rebuild their font config on next prepare.
-pub fn reload_subtitle_fonts() {
-    FONT_RELOADS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// Returns the current global font-reload generation.
-pub fn subtitle_fonts_reloads() -> u64 {
-    FONT_RELOADS.load(Ordering::Relaxed)
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PixelRect {
@@ -389,7 +376,7 @@ pub fn overlay_size_for(
 #[derive(Clone, Debug)]
 pub struct FontLease {
     pub family: String,
-    pub bytes: Arc<Vec<u8>>,
+    pub bytes: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug)]

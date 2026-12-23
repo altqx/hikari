@@ -23,8 +23,7 @@ use hikari_panel_tabs::TabReview;
 use hikari_settings::ids;
 use hikari_shell::{
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_shell_window, document_project, document_settings_window,
-    status_bar_in,
+    WorkspaceHandle, active_shell_window, document_project, document_settings_window, status_bars,
 };
 use hikari_tools::translation_mode::translation_mode_on;
 use hikari_tools_ui::{ORIGINAL_PANEL_NAME, translation_mode_on as is_translation_mode_on};
@@ -503,10 +502,8 @@ pub fn install_ai_review(
     let mut was_on = false;
     cx.subscribe(&hub, move |hub, _: &ReviewHubChanged, cx| {
         let (on, waiting) = (hub.read(cx).on(), hub.read(cx).waiting(cx));
-        for window in crate::panels::windows(cx) {
-            if let Some(status_bar) = status_bar_in(window, cx) {
-                status_bar.update(cx, |bar, cx| bar.set_review_waiting(waiting, cx));
-            }
+        for status_bar in status_bars(cx) {
+            status_bar.update(cx, |bar, cx| bar.set_review_waiting(waiting, cx));
         }
         if was_on != on {
             was_on = on;

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, ListAlignment, ListState, Render,
-    SharedString, Subscription, Window, div, list, prelude::*, px,
+    SharedString, Subscription, Window, accesskit, div, list, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
@@ -704,7 +704,16 @@ impl LogPanelView {
             );
         }
         text = text.child(SharedString::from(entry.text.clone()));
+        let spoken = [&entry.title, &entry.text, &entry.details]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(". ");
         div()
+            .id(("log-entry", entry.id as usize))
+            .role(accesskit::Role::ListItem)
+            .aria_label(spoken)
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -917,6 +926,9 @@ impl Render for LogPanelView {
                     .bg(colour_to_rgba(roles.field()))
                     .border_1()
                     .border_color(colour_to_rgba(roles.line()))
+                    .id("log-list")
+                    .role(accesskit::Role::List)
+                    .aria_label(self.title.clone())
                     .child(list),
             )
     }

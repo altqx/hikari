@@ -3,14 +3,14 @@ use std::rc::Rc;
 
 use gpui::{App, BorrowAppContext as _, Entity, Subscription};
 use hikari_document::SubtitleFormat;
-use hikari_panel_video::{ActiveVideoPanelHandle, VideoPanelView};
+use hikari_panel_video::{VideoPanelView, video_panel_in};
 use hikari_seams::Timecodes;
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow, MediaSessionChanged,
     STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionEntity, SourceGeometry, StatusBarInputs,
-    WindowDocumentChanged, WorkspaceHandle, media_session_in, panel_in, shared_session,
-    source_aspect, status_bar_in, toggle_status_bar_item_visibility,
+    WindowDocumentChanged, WorkspaceHandle, media_session_in, shared_session, source_aspect,
+    status_bar_in, toggle_status_bar_item_visibility,
 };
 use hikari_visual_tools::script_resolution;
 
@@ -153,7 +153,7 @@ pub(super) fn register_toggle_item(cx: &mut App) {
 }
 
 fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
-    let panel = panel_in::<VideoPanelView>(feed.borrow().window, cx);
+    let panel = video_panel_in(feed.borrow().window, cx);
     if panel.as_ref().map(Entity::entity_id)
         == feed.borrow().video_panel.as_ref().map(Entity::entity_id)
     {
@@ -209,6 +209,7 @@ fn subscriptions(window: WindowId, cx: &mut App) -> Vec<Subscription> {
         let feed = feed.clone();
         subs.push(
             cx.subscribe(&workspace, move |_, _: &WindowDocumentChanged, cx| {
+                follow_video_panel(&feed, cx);
                 refresh(&feed, cx);
                 follow_document(&feed, cx);
             }),
@@ -216,9 +217,12 @@ fn subscriptions(window: WindowId, cx: &mut App) -> Vec<Subscription> {
     }
     {
         let feed = feed.clone();
-        subs.push(cx.observe_global::<ActiveVideoPanelHandle>(move |cx| {
-            follow_video_panel(&feed, cx);
-            refresh(&feed, cx);
+        subs.push(cx.observe_new::<VideoPanelView>(move |_, _, cx| {
+            let feed = feed.clone();
+            cx.defer(move |cx| {
+                follow_video_panel(&feed, cx);
+                refresh(&feed, cx);
+            });
         }));
     }
     follow_video_panel(&feed, cx);
@@ -229,12 +233,13 @@ fn subscriptions(window: WindowId, cx: &mut App) -> Vec<Subscription> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::{AppContext as _, Empty, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{DocumentId, SubtitleDocument};
+    use hikari_seams::VideoMetadata;
     use hikari_shell::{
-        I18nEntity, I18nHandle, StatusBarHost, WorkspaceEntity, install_shell_globals,
-        install_status_bar,
+        I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle, StatusBarHost,
+        WorkspaceEntity, install_shell_globals, install_status_bar, register_shell_window,
     };
 
     use super::*;
@@ -303,5 +308,58 @@ mod tests {
         open(cx);
         assert_eq!(text(cx), None);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn each_windows_status_bar_names_its_own_video(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(I18nHandle(cx.new(|_| I18nEntity::bundled())));
+            cx.set_global(MediaSessionHandle(cx.new(|_| MediaSessionEntity::new())));
+        });
+        let windows = [0, 1].map(|_| {
+            let shell = cx.add_window(|_, _| Empty).update(cx, |_, window, cx| {
+                let shell = register_shell_window(window, cx);
+                let i18n = cx.global::<I18nHandle>().0.clone();
+                let bar = cx.new(|_| StatusBarHost::new(i18n));
+                install_status_bar(shell, bar, cx);
+                (shell, subscriptions(shell, cx))
+            });
+            shell.expect("an open window")
+        });
+        let names = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            windows.each_ref().map(|(shell, _)| {
+                cx.read(|cx| {
+                    let segments = status_bar_in(*shell, cx)?.read(cx).visible_segments();
+                    let name = segments.iter().find(|segment| segment.id == "video_name")?;
+                    Some(name.text.to_string())
+                })
+            })
+        };
+        let open = |window: usize, file: &str, cx: &mut TestAppContext| {
+            let media = cx.read(|cx| media_session_in(windows[window].0, cx));
+            media.expect("its own video").update(cx, |media, cx| {
+                let video = VideoMetadata {
+                    width: 1920,
+                    height: 1080,
+                    ..VideoMetadata::default()
+                };
+                let timecodes = Timecodes::cfr(24, 1, 48);
+                media.update_timeline(
+                    |timeline| {
+                        timeline.set_video(Some(file.into()), video, timecodes, Vec::new());
+                    },
+                    cx,
+                );
+            });
+        };
+
+        open(1, "second.mkv", cx);
+        assert_eq!(names(cx), [None, Some("second.mkv".to_owned())]);
+        open(0, "first.mkv", cx);
+        assert_eq!(
+            names(cx),
+            ["first.mkv", "second.mkv"].map(|name| Some(name.to_owned()))
+        );
     }
 }

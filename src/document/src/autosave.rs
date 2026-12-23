@@ -1,5 +1,5 @@
 use crate::atomic::atomic_write;
-use crate::document_files::{ProjectGarbageEdit, active_line_to_save};
+use crate::document_files::{ProjectGarbageEdit, active_line_to_save, edited_keys};
 use crate::draft::DraftChange;
 use crate::loader::WakeFn;
 use crate::session::DocumentSession;
@@ -7,7 +7,7 @@ use crate::state::{AutosaveResult, AutosaveStatus, SaveError};
 use crate::store::with_save_extras;
 use hikari_ass::{SaveOptions, encode_subtitle};
 use hikari_subtitle::{
-    DocumentParts, DocumentTime, NativeCopy, NativeSource, SharedLine, SubtitleFormat,
+    DocumentParts, DocumentTime, NativeCopy, NativeSource, SavePlace, SharedLine, SubtitleFormat,
 };
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
@@ -547,7 +547,13 @@ pub fn start_background_autosave(
         );
         let parts = with_extras.as_ref().map_or(&request.parts, |d| d.parts());
         let native = parts.native.as_ref().map(NativeSource::format);
-        let copy = native.and_then(|format| Some((format.extension(), format.copy_of(parts)?)));
+        let placed_media = edited_keys(&request.project_garbage);
+        let place = SavePlace {
+            file: Path::new(&request.original_path),
+            placed_media: &placed_media,
+        };
+        let copy =
+            native.and_then(|format| Some((format.extension(), format.copy_of(parts, place)?)));
         let (extension, copy) = copy.unwrap_or_else(|| {
             let extension = match parts.format {
                 SubtitleFormat::Ass | SubtitleFormat::PlainText => "ass",

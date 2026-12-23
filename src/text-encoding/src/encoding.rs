@@ -274,6 +274,16 @@ pub(crate) fn decode_encoding_rs_strict(enc: &'static Encoding, bytes: &[u8]) ->
     }
 }
 
+/// Whether `bytes` are UTF-16 or UTF-32 text, which bytes of any other encoding break when mixed in.
+pub fn is_wide_text(bytes: &[u8]) -> bool {
+    const BOMS: [&[u8]; 3] = [&[0xFF, 0xFE], &[0xFE, 0xFF], &[0x00, 0x00, 0xFE, 0xFF]];
+    let (pairs, _) = bytes.as_chunks::<2>();
+    const LEAST_SHARE: usize = 20;
+    let half_zero = pairs.iter().filter(|[a, b]| (*a == 0) != (*b == 0)).count();
+    BOMS.iter().any(|bom| bytes.starts_with(bom))
+        || (half_zero > 0 && half_zero * LEAST_SHARE >= pairs.len())
+}
+
 /// Strictly decodes `bytes` from `encoding` into UTF-8 without a leading BOM.
 pub fn utf8_from(bytes: &[u8], encoding: &str) -> Option<Vec<u8>> {
     let codec = resolve_codec(encoding)?;

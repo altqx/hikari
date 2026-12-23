@@ -220,7 +220,19 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
     let action = resolve(&event.keystroke, key_ctx, cx)
         .or_else(|| play_pause_from_any_panel(&event.keystroke, key_ctx, window, cx))?;
-    let id = command_id_of(&action);
+    handled_command(&action, cx)
+}
+
+fn shortcut_command_in(
+    key_ctx: KeyDispatchContext,
+    event: &KeyDownEvent,
+    cx: &App,
+) -> Option<String> {
+    handled_command(&resolve(&event.keystroke, key_ctx, cx)?, cx)
+}
+
+fn handled_command(action: &str, cx: &App) -> Option<String> {
+    let id = command_id_of(action);
     if id == FULLSCREEN_BAR_COMMAND {
         return None;
     }
@@ -237,6 +249,16 @@ fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) ->
         return true;
     }
     let Some(id) = shortcut_command(event, window, cx) else {
+        return false;
+    };
+    let _ = CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx);
+    true
+}
+
+/// Runs a shortcut that works everywhere, for a pop-up over a panel whose own shortcuts must wait.
+pub fn dispatch_global_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let everywhere = KeyDispatchContext::from_preferences(HotkeyWindow::Global, false, cx);
+    let Some(id) = shortcut_command_in(everywhere, event, cx) else {
         return false;
     };
     let _ = CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx);

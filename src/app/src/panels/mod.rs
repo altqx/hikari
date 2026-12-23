@@ -521,10 +521,15 @@ pub(crate) fn build_dock(
     dock
 }
 
-fn follow_restored_layout(restore: Task<Result<RestoreOutcome, DockError>>, cx: &mut App) {
+fn follow_restored_layout(
+    shell: WindowId,
+    restore: Task<Result<RestoreOutcome, DockError>>,
+    cx: &mut App,
+) {
     cx.spawn(async move |cx| {
         let _ = restore.await;
         cx.update(crate::reference_wiring::follow_layout);
+        cx.update(|cx| arrangement_swapped(shell, cx));
     })
     .detach();
 }
@@ -749,6 +754,10 @@ pub(crate) fn is_locked(window: WindowId, cx: &App) -> bool {
 
 pub(crate) fn current_preset(window: WindowId, cx: &App) -> Option<String> {
     panels(window, cx).map(|p| p.preset.clone())
+}
+
+pub(crate) fn in_karaoke_layout(cx: &App) -> bool {
+    current_preset(active_shell_window(cx), cx).as_deref() == Some(PRESET_KARAOKE)
 }
 
 pub(crate) fn in_node_effects(window: WindowId, cx: &App) -> bool {
@@ -1422,7 +1431,7 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
             dock.set_sidebars(restored, cx);
             dock.restore_layout_json(&before, true, None, window, cx)
         });
-        follow_restored_layout(restore, cx);
+        follow_restored_layout(shell, restore, cx);
     }
     schedule_save(shell, cx);
 }
@@ -2360,7 +2369,8 @@ mod tests {
                     .unwrap();
             });
             let workspace = cx.global::<WorkspaceHandle>().0.clone();
-            let document = Document::new(load_ass(b"[Script Info]\n").document);
+            let one_line = b"[Script Info]\n\n[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,line\n";
+            let document = Document::new(load_ass(one_line).document);
             workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
         });
         session

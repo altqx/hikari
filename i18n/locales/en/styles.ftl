@@ -407,17 +407,15 @@ styles-the-document-has-no-styles = The document has no styles to edit.
 
 styles-the-catalogue-no-longer-exists = The catalogue “{ $arg1 }” no longer exists.
 
+styles-could-not-save-the-catalogue = Could not save the catalogue “{ $arg1 }”.
+
+styles-could-not-delete-the-catalogue = Could not delete the catalogue “{ $arg1 }”.
+
 styles-the-project-s-copy-hides = The project’s copy hides this catalogue. Copy it to edit it.
 
 styles-style-named-already-exists = Style named “{ $arg1 }” already exists.
 
 styles-none = None
-
-styles-styles-used-styles-deleted =
-    Styles used:
-    { $arg1 }
-    Styles deleted:
-    { $arg2 }
 
 styles-line = Line { $arg1 } · { $arg2 }
 

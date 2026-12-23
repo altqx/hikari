@@ -9,9 +9,9 @@ use hikari_audio_core::{
     AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTimingSelection, KaraokeMousePort,
     karaoke_label_measure,
 };
-use hikari_shell::{WorkspaceHandle, set_status_text};
+use hikari_shell::{set_status_text, shown_session};
 
-use super::{AudioPanelVideoHandle, AudioPanelView, SCROLLBAR_THICKNESS, TimingCommit};
+use super::{AudioPanelView, SCROLLBAR_THICKNESS, TimingCommit};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct HeldButtons {
@@ -131,9 +131,8 @@ impl AudioPanelView {
         self.modified = selection.modified;
 
         if let Some(ms) = result.seek_video_ms
-            && let Some(video) = cx.try_global::<AudioPanelVideoHandle>()
+            && let Some(video) = self.video(cx)
         {
-            let video = video.0.clone();
             video.show_ms(ms, cx);
         }
         if let Some(sample) = result.play_end {
@@ -169,12 +168,8 @@ impl AudioPanelView {
             let session = session.lock().ok()?;
             return Some(AudioFieldTime::of(session.document()));
         }
-        let session = cx
-            .try_global::<WorkspaceHandle>()?
-            .0
-            .read(cx)
-            .active_session(cx)?;
-        Some(AudioFieldTime::of(session.document()))
+        let session = shown_session(self.shell, cx)?;
+        Some(AudioFieldTime::of(session.read(cx).document()))
     }
 
     fn pointer_event(

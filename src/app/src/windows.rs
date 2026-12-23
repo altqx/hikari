@@ -2,9 +2,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
-    PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowId, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, DisplayEvent, DisplayId, Entity,
+    Global, Pixels, PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds,
+    WindowHandle, WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
@@ -19,11 +19,12 @@ use serde_json::Value;
 
 use crate::ShellWindow;
 
-#[expect(dead_code, reason = "W5's full-screen video window calls it")]
 pub(crate) mod video_fullscreen;
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+/// Lets the window system move its windows first when a screen is removed.
+const SCREENS_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 // MUST KILL: Qt derived this from the default layout's minimum; the dock has no layout minimum yet.
 const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
 /// The desktop file id: the Wayland app id and X11's `_GTK_APPLICATION_ID`.
@@ -75,45 +76,87 @@ fn pixel_bounds(rect: ScreenRect) -> Bounds<Pixels> {
 
 /// The normal-state bounds a saved place opens at. `None` lets the caller centre a default window.
 /// On Wayland only the size comes back, because the compositor places windows.
-pub(crate) fn placed_rect(
+fn placed_rect(
     place: &WindowPlace,
     screens: &[ScreenRect],
+    margins: Margins,
     wayland: bool,
 ) -> Option<ScreenRect> {
     let rect = place.geometry?;
     if wayland {
         return Some(rect);
     }
-    let fallback = screens.first().copied().unwrap_or(rect);
-    let placed = mostly_on_screens(rect, screens, fallback);
-    Some(if title_row_in_reach(placed, screens) {
+    let frame = grown(rect, margins);
+    let fallback = screens.first().copied().unwrap_or(frame);
+    let placed = mostly_on_screens(frame, screens, fallback);
+    let placed = if title_row_in_reach(placed, screens) {
         placed
     } else {
         whole_on_screens(placed, screens, fallback)
-    })
+    };
+    Some(shrunk(placed, margins))
 }
 
-/// The part of `screen` a window's contents can fill with the whole window on it.
-fn room_on(screen: ScreenRect, frame: FrameMode) -> ScreenRect {
-    // MUST KILL: a guess at the system frame, because gpui doesn't report its margins yet.
-    const TITLE: i32 = 32;
-    const BORDER: i32 = 8;
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Margins {
+    top: i32,
+    right: i32,
+    bottom: i32,
+    left: i32,
+}
+
+fn grown(rect: ScreenRect, by: Margins) -> ScreenRect {
+    ScreenRect::new(
+        rect.x - by.left,
+        rect.y - by.top,
+        rect.width + by.left + by.right,
+        rect.height + by.top + by.bottom,
+    )
+}
+
+fn shrunk(rect: ScreenRect, by: Margins) -> ScreenRect {
+    ScreenRect::new(
+        rect.x + by.left,
+        rect.y + by.top,
+        rect.width - by.left - by.right,
+        rect.height - by.top - by.bottom,
+    )
+}
+
+/// How far the system's frame reaches beyond the contents of `window`. Our own frame has no
+/// margins; Windows also counts its invisible resize borders, which may hang off the screen.
+fn frame_margins(window: &Window, cx: &App) -> Margins {
+    if granted_frame(window, cx) == FrameMode::Custom {
+        return Margins::default();
+    }
+    let edges = window.frame_margins();
+    let whole = |margin: Pixels| f32::from(margin).round() as i32;
+    Margins {
+        top: whole(edges.top),
+        right: whole(edges.right),
+        bottom: whole(edges.bottom),
+        left: whole(edges.left),
+    }
+}
+
+// MUST KILL: a guess, because nothing reports the system's frame before the window is shown.
+fn expected_margins(frame: FrameMode) -> Margins {
     match frame {
-        FrameMode::Custom => screen,
-        FrameMode::System => ScreenRect::new(
-            screen.x + BORDER,
-            screen.y + TITLE,
-            screen.width - 2 * BORDER,
-            screen.height - TITLE - BORDER,
-        ),
+        FrameMode::Custom => Margins::default(),
+        FrameMode::System => Margins {
+            top: 32,
+            right: 8,
+            bottom: 8,
+            left: 8,
+        },
     }
 }
 
 /// Where a window with no saved place opens: Qt's `QPlatformWindow::initialGeometry` centres it if
 /// it is under 8/9 of the screen and puts it in the top left corner otherwise. Here it also shrinks
 /// to a screen it is too big for.
-fn first_rect(screen: ScreenRect, frame: FrameMode) -> ScreenRect {
-    let room = room_on(screen, frame);
+fn first_rect(screen: ScreenRect, margins: Margins) -> ScreenRect {
+    let room = shrunk(screen, margins);
     let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), DEFAULT_SIZE));
     let (width, height) = (wanted.width.min(room.width), wanted.height.min(room.height));
     let centred = width < screen.width * 8 / 9 && height < screen.height * 8 / 9;
@@ -130,10 +173,10 @@ fn first_rect(screen: ScreenRect, frame: FrameMode) -> ScreenRect {
 }
 
 /// The smallest a window at `rect` gets: like Qt's, never larger than its screen has room for.
-fn least_size(rect: ScreenRect, screens: &[ScreenRect], frame: FrameMode) -> Size<Pixels> {
+fn least_size(rect: ScreenRect, screens: &[ScreenRect], margins: Margins) -> Size<Pixels> {
     let screens = screens.iter().rev();
     match screens.max_by_key(|screen| screen.intersected(rect).area()) {
-        Some(&screen) => MIN_SIZE.min(&pixel_bounds(room_on(screen, frame)).size),
+        Some(&screen) => MIN_SIZE.min(&pixel_bounds(shrunk(screen, margins)).size),
         None => MIN_SIZE,
     }
 }
@@ -179,12 +222,19 @@ fn screens(cx: &App) -> Vec<ScreenRect> {
 fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
     let wayland = is_wayland(cx);
     let screens = screens(cx);
-    let normal = match (placed_rect(place, &screens, wayland), screens.first()) {
+    let under_mouse = cx
+        .display_under_mouse()
+        .map(|display| screen_rect(display.visible_bounds()));
+    let first = under_mouse.or_else(|| screens.first().copied());
+    let placed = placed_rect(place, &screens, Margins::default(), wayland);
+    let normal = match (placed, first) {
         (Some(rect), _) if wayland => {
             Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx)
         }
         (Some(rect), _) => pixel_bounds(rect),
-        (None, Some(&screen)) if !wayland => pixel_bounds(first_rect(screen, frame_mode(cx))),
+        (None, Some(screen)) if !wayland => {
+            pixel_bounds(first_rect(screen, expected_margins(frame_mode(cx))))
+        }
         (None, _) => Bounds::centered(None, DEFAULT_SIZE, cx),
     };
     if place.maximized {
@@ -194,30 +244,51 @@ fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
     }
 }
 
+/// The display to open a window at `rect` on: gpui ignores bounds outside the one it is given.
+fn display_holding(rect: ScreenRect, cx: &App) -> Option<DisplayId> {
+    if is_wayland(cx) {
+        return None;
+    }
+    let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+    monitors(cx)
+        .iter()
+        .find(|display| screen_rect(display.bounds()).contains_point(x, y))
+        .map(|display| display.id())
+}
+
 fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     let normal = screen_rect(bounds.get_bounds());
     WindowOptions {
         window_bounds: Some(bounds),
+        display_id: display_holding(normal, cx),
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
             appears_transparent: frame_mode(cx) == FrameMode::Custom,
             ..Default::default()
         }),
         app_id: Some(APP_ID.to_owned()),
-        window_min_size: Some(least_size(normal, &screens(cx), frame_mode(cx))),
+        window_min_size: Some(least_size(
+            normal,
+            &screens(cx),
+            expected_margins(frame_mode(cx)),
+        )),
         window_decorations: Some(frame_mode(cx).decorations()),
         ..Default::default()
     }
 }
 
-/// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
-/// saved position except on Wayland, then maximised if it was.
+/// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: out of full screen, the
+/// saved size, the saved position except on Wayland, then maximised if it was.
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
     hold_place(window, place, cx);
-    if is_wayland(cx) && window.is_maximized() {
+    let full_screen = window.is_fullscreen();
+    if full_screen {
+        leave_full_screen(window, cx);
+    }
+    if is_wayland(cx) && (full_screen || window.is_maximized()) {
         window.set_maximized(false);
         let id = window.window_handle().window_id();
-        // Wayland un-maximises on the compositor's next configure, which restores the old size.
+        // Wayland leaves both states on the compositor's next configure, which restores the old size.
         let waits = with_windows(cx, |windows| {
             windows.entry(id).map(|w| w.placing = Some(place))
         });
@@ -228,10 +299,29 @@ pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) 
     place_normal(window, place, cx);
 }
 
+// MUST KILL: gpui can only toggle full screen, and X11 reports the change later, so a second toggle would bring it back.
+fn leave_full_screen(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let leaving = with_windows(cx, |windows| {
+        windows
+            .entry(id)
+            .map(|w| std::mem::replace(&mut w.leaving_full_screen, true))
+    });
+    if leaving.flatten() != Some(true) {
+        window.toggle_fullscreen();
+    }
+}
+
 // MUST KILL: bounds events during a placement report the window manager's interim normal geometry; Qt keeps the placed one.
 fn hold_place(window: &Window, place: WindowPlace, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let geometry = placed_rect(&place, &screens(cx), is_wayland(cx)).or(place.geometry);
+    let geometry = placed_rect(
+        &place,
+        &screens(cx),
+        frame_margins(window, cx),
+        is_wayland(cx),
+    )
+    .or(place.geometry);
     with_windows(cx, |windows| {
         if let Some(entry) = windows.entry(id) {
             entry.place = WindowPlace {
@@ -256,52 +346,50 @@ fn hold_place(window: &Window, place: WindowPlace, cx: &mut App) {
     }
 }
 
-fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
+fn place_normal(window: &mut Window, place: WindowPlace, cx: &App) {
     let wayland = is_wayland(cx);
     if !wayland {
         window.set_maximized(false);
     }
     let screens = screens(cx);
-    if let Some(rect) = placed_rect(&place, &screens, wayland) {
+    let margins = frame_margins(window, cx);
+    if let Some(rect) = placed_rect(&place, &screens, margins, wayland) {
         let target = pixel_bounds(rect);
         if !wayland {
             window.set_position(target.origin);
         }
-        let least = least_size(rect, &screens, granted_frame(window, cx));
+        let least = least_size(rect, &screens, margins);
         window.resize(target.size.max(&least));
     }
     if place.maximized {
-        if wayland {
-            maximize_after_resize(window, cx);
-        } else {
-            window.set_maximized(true);
-        }
+        window.set_maximized(true);
     }
 }
 
-// MUST KILL: gpui's Wayland resize lands a task later; one that lands on a maximised window is a protocol error that ends the app.
-fn maximize_after_resize(window: &Window, cx: &mut App) {
+/// Weston ignores a maximise until the window has drawn its first frame outside full screen.
+fn maximize_after_commit(window: &Window) {
     let id = window.window_handle().window_id();
-    window
-        .spawn(cx, async move |cx| {
-            cx.update(|window, cx| {
-                let wanted = with_windows(cx, |windows| {
-                    windows.entry(id).is_some_and(|w| w.place.maximized)
-                });
-                if wanted == Some(true) {
-                    window.set_maximized(true);
-                }
-            })
-        })
-        .detach();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| {
+            let wanted = with_windows(cx, |windows| {
+                windows.entry(id).is_some_and(|w| w.place.maximized)
+            });
+            if wanted == Some(true) {
+                window.set_maximized(true);
+            }
+        });
+    });
 }
 
 struct OpenShellWindow {
     id: WindowId,
+    shell: Option<hikari_settings::WindowId>,
     handle: AnyWindowHandle,
     place: WindowPlace,
     placing: Option<WindowPlace>,
     settling: bool,
+    leaving_full_screen: bool,
+    frame_counted: bool,
 }
 
 #[derive(Default)]
@@ -352,7 +440,18 @@ fn install(cx: &mut App) {
     if cfg!(debug_assertions) && std::env::var_os(MULTIPLE_WINDOWS_ENV).is_some() {
         cx.set_global(MultipleWindows);
     }
+    video_fullscreen::install(cx);
     cx.on_window_closed(on_window_closed).detach();
+    cx.observe_displays(|event, cx| {
+        if matches!(event, DisplayEvent::Removed(_)) && !is_wayland(cx) {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(SCREENS_SETTLE).await;
+                cx.update(keep_windows_whole);
+            })
+            .detach();
+        }
+    })
+    .detach();
     cx.on_app_quit(|cx| {
         with_windows(cx, |windows| windows.quitting = true);
         async {}
@@ -365,6 +464,55 @@ fn install(cx: &mut App) {
                 Ok(Value::Null)
             });
         });
+    }
+}
+
+/// Qt's `keepShellWindowWhole`: brings each window in the normal state whole onto a screen.
+fn keep_windows_whole(cx: &mut App) {
+    let screens = screens(cx);
+    let Some(&primary) = screens.first() else {
+        return;
+    };
+    let open = with_windows(cx, |windows| {
+        windows.open.iter().map(|w| w.handle).collect::<Vec<_>>()
+    });
+    for handle in open.unwrap_or_default() {
+        let _ = handle.update(cx, |_, window, cx| {
+            let margins = frame_margins(window, cx);
+            let frame = grown(screen_rect(window.bounds()), margins);
+            let whole = whole_on_screens(frame, &screens, primary);
+            if whole != frame && !window.is_maximized() && !window.is_fullscreen() {
+                let client = shrunk(whole, margins);
+                let least = least_size(client, &screens, margins);
+                let client = pixel_bounds(client);
+                window.resize(client.size.max(&least));
+                window.set_position(client.origin);
+            }
+        });
+    }
+}
+
+/// Places an opened window again once the system's frame around it is known.
+fn count_frame(window: &mut Window, cx: &mut App) {
+    let margins = frame_margins(window, cx);
+    if margins == Margins::default() || window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let id = window.window_handle().window_id();
+    let counted = with_windows(cx, |windows| {
+        let entry = windows.entry(id)?;
+        Some(std::mem::replace(&mut entry.frame_counted, true))
+    });
+    if counted.flatten() != Some(false) || is_wayland(cx) {
+        return;
+    }
+    let geometry = Some(screen_rect(window.bounds()));
+    let now = WindowPlace {
+        geometry,
+        maximized: false,
+    };
+    if placed_rect(&now, &screens(cx), margins, false) != geometry {
+        place_normal(window, now, cx);
     }
 }
 
@@ -391,6 +539,10 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
 pub(crate) fn begin_quit(cx: &mut App) {
     with_windows(cx, |windows| windows.quitting = true);
     cx.set_quit_mode(QuitMode::Explicit);
+}
+
+pub(crate) fn is_quitting(cx: &mut App) -> bool {
+    with_windows(cx, |windows| windows.quitting) == Some(true)
 }
 
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
@@ -438,8 +590,7 @@ pub(crate) fn handles(cx: &App) -> Vec<(hikari_settings::WindowId, AnyWindowHand
     cx.try_global::<ShellWindows>()
         .map_or_else(Vec::new, |windows| {
             let open = windows.open.iter();
-            open.filter_map(|w| Some((shell_window_of(w.id, cx)?, w.handle)))
-                .collect()
+            open.filter_map(|w| Some((w.shell?, w.handle))).collect()
         })
 }
 
@@ -465,6 +616,7 @@ fn open_at(
             admit_close(window.window_handle().window_id(), cx)
         });
         hold_place(window, place, cx);
+        count_frame(window, cx);
         shell
     })
 }
@@ -484,13 +636,17 @@ pub(crate) fn title_of(window: &Window, cx: &App) -> String {
 fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let handle = window.window_handle();
+    let number = shell_window_of(id, cx);
     with_windows(cx, |windows| {
         windows.open.push(OpenShellWindow {
             id,
+            shell: number,
             handle,
             place,
             placing: None,
             settling: false,
+            leaving_full_screen: false,
+            frame_counted: false,
         });
         windows.last_active = Some(id);
     });
@@ -504,16 +660,27 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                     return None;
                 }
                 let entry = windows.entry(id)?;
+                let left_full_screen = entry.leaving_full_screen && !full_screen;
+                entry.leaving_full_screen &= full_screen;
                 if !entry.settling {
                     entry.place = noted(entry.place, bounds, maximized, full_screen);
                 } else if maximized {
                     entry.settling = false;
                 }
-                entry.placing.take_if(|_| !maximized)
+                let place = entry.placing.take_if(|_| !maximized && !full_screen)?;
+                Some((place, left_full_screen))
             });
-            if let Some(place) = placing.flatten() {
-                place_normal(window, place, cx);
+            if let Some((place, left_full_screen)) = placing.flatten() {
+                let normal = WindowPlace {
+                    maximized: place.maximized && !left_full_screen,
+                    ..place
+                };
+                place_normal(window, normal, cx);
+                if place.maximized && left_full_screen {
+                    maximize_after_commit(window);
+                }
             }
+            count_frame(window, cx);
         })
         .detach();
         cx.observe_window_activation(window, |shell, window, cx| {
@@ -618,6 +785,11 @@ pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
         .unwrap_or_default()
 }
 
+/// The open shell windows, in the order of [`places`].
+pub(crate) fn shells(cx: &App) -> Vec<hikari_settings::WindowId> {
+    handles(cx).into_iter().map(|(shell, _)| shell).collect()
+}
+
 /// Qt's `placeShellWindow` for shell window `k` (0 = the first), if it is open.
 pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
     let handle = cx
@@ -644,7 +816,7 @@ fn names_only_files(request: &ForwardedRequest) -> bool {
 /// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
 /// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
-    let quitting = with_windows(cx, |windows| windows.quitting) == Some(true);
+    let quitting = is_quitting(cx);
     let mut into_new = false;
     let mut into_active = false;
     for request in requests {
@@ -731,14 +903,17 @@ pub(crate) mod tests {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
         cx.update(|cx| {
             install(cx);
-            let _ = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
+            let shell = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
             with_windows(cx, |windows| {
                 windows.open.push(OpenShellWindow {
                     id: handle.window_id(),
+                    shell: shell.ok(),
                     handle,
                     place: WindowPlace::default(),
                     placing: None,
                     settling: false,
+                    leaving_full_screen: false,
+                    frame_counted: false,
                 });
             })
         });
@@ -835,9 +1010,13 @@ pub(crate) mod tests {
                 rect(0, 0, 1024, 592),
             ),
         ] {
-            assert_eq!(first_rect(screen, frame), opens, "{screen:?} {frame:?}");
+            assert_eq!(
+                first_rect(screen, expected_margins(frame)),
+                opens,
+                "{screen:?} {frame:?}"
+            );
             assert!(screen.contains_rect(opens));
-            let least = least_size(opens, &[screen], frame);
+            let least = least_size(opens, &[screen], expected_margins(frame));
             assert_eq!(
                 pixel_bounds(opens).size.max(&least),
                 pixel_bounds(opens).size
@@ -845,7 +1024,10 @@ pub(crate) mod tests {
         }
         let screens = [rect(0, 0, 1024, 592), rect(1024, 0, 1920, 1040)];
         let on_second = rect(1200, 100, 1280, 800);
-        assert_eq!(least_size(on_second, &screens, FrameMode::Custom), MIN_SIZE);
+        assert_eq!(
+            least_size(on_second, &screens, Margins::default()),
+            MIN_SIZE
+        );
     }
 
     #[test]
@@ -859,27 +1041,51 @@ pub(crate) mod tests {
             geometry: Some(ScreenRect::new(2100, 40, 1280, 800)),
             maximized: true,
         };
-        assert_eq!(placed_rect(&on_screen, &screens, false), on_screen.geometry);
         assert_eq!(
-            placed_rect(&monitor_gone, &screens, false),
+            placed_rect(&on_screen, &screens, Margins::default(), false),
+            on_screen.geometry
+        );
+        assert_eq!(
+            placed_rect(&monitor_gone, &screens, Margins::default(), false),
             Some(ScreenRect::new(640, 40, 1280, 800)),
             "a window whose monitor is gone comes back whole on a screen there is"
         );
         assert_eq!(
-            placed_rect(&monitor_gone, &screens, true),
+            placed_rect(&monitor_gone, &screens, Margins::default(), true),
             monitor_gone.geometry,
             "Wayland keeps only the size, so the rect is not moved"
         );
-        assert_eq!(placed_rect(&WindowPlace::default(), &screens, false), None);
+        assert_eq!(
+            placed_rect(&WindowPlace::default(), &screens, Margins::default(), false),
+            None
+        );
         for (y, restored) in [(-4, -4), (-28, 0), (-40, 0), (1070, 380)] {
             let place = WindowPlace {
                 geometry: Some(ScreenRect::new(300, y, 1100, 700)),
                 maximized: false,
             };
             assert_eq!(
-                placed_rect(&place, &screens, false),
+                placed_rect(&place, &screens, Margins::default(), false),
                 Some(ScreenRect::new(300, restored, 1100, 700)),
                 "a title row at {y} can be reached again"
+            );
+        }
+
+        let openbox = Margins {
+            top: 22,
+            right: 1,
+            bottom: 5,
+            left: 1,
+        };
+        for (y, restored) in [(1000, 375), (-30, 22), (30, 30)] {
+            let place = WindowPlace {
+                geometry: Some(ScreenRect::new(300, y, 1100, 700)),
+                maximized: false,
+            };
+            assert_eq!(
+                placed_rect(&place, &screens, openbox, false),
+                Some(ScreenRect::new(300, restored, 1100, 700)),
+                "the system's title bar at {y} is on the screen again"
             );
         }
 

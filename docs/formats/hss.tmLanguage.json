@@ -1,0 +1,565 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "HikariSub Source",
+  "scopeName": "source.hss",
+  "fileTypes": [
+    "hss"
+  ],
+  "firstLineMatch": "^\\x{FEFF}?HikariSub Source \\d+",
+  "patterns": [
+    {
+      "include": "#head"
+    },
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#graph"
+    },
+    {
+      "include": "#line-head"
+    },
+    {
+      "include": "#karaoke-head"
+    },
+    {
+      "include": "#timed-head"
+    },
+    {
+      "include": "#style-head"
+    },
+    {
+      "include": "#block-head"
+    },
+    {
+      "include": "#text"
+    },
+    {
+      "include": "#syllable"
+    },
+    {
+      "include": "#syllable-field"
+    },
+    {
+      "include": "#word-break"
+    },
+    {
+      "include": "#body"
+    },
+    {
+      "include": "#field"
+    },
+    {
+      "include": "#flag"
+    }
+  ],
+  "repository": {
+    "head": {
+      "match": "^\\x{FEFF}?(HikariSub Source)( \\d+)$",
+      "captures": {
+        "1": {
+          "name": "keyword.control.head.hss"
+        },
+        "2": {
+          "name": "constant.numeric.hss"
+        }
+      }
+    },
+    "comment": {
+      "name": "comment.line.number-sign.hss",
+      "match": "^#.*$"
+    },
+    "line-head": {
+      "name": "meta.block.line.hss",
+      "match": "^(@)([a-z2-7]{8,16}) (-?(?:(?:\\d+:)?\\d{1,2}:)?\\d{1,2}(?:\\.\\d{1,6})?) (-?(?:(?:\\d+:)?\\d{1,2}:)?\\d{1,2}(?:\\.\\d{1,6})?)$",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "2": {
+          "name": "variable.other.id.hss"
+        },
+        "3": {
+          "name": "constant.numeric.time.hss"
+        },
+        "4": {
+          "name": "constant.numeric.time.hss"
+        }
+      }
+    },
+    "karaoke-head": {
+      "name": "meta.block.karaoke.hss",
+      "match": "^(\\[)(karaoke) ([a-z2-7]{8,16})(\\]) (-?(?:(?:\\d+:)?\\d{1,2}:)?\\d{1,2}(?:\\.\\d{1,6})?) (-?(?:(?:\\d+:)?\\d{1,2}:)?\\d{1,2}(?:\\.\\d{1,6})?)$",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "2": {
+          "name": "entity.name.tag.hss"
+        },
+        "3": {
+          "name": "variable.other.id.hss"
+        },
+        "4": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "5": {
+          "name": "constant.numeric.time.hss"
+        },
+        "6": {
+          "name": "constant.numeric.time.hss"
+        }
+      }
+    },
+    "timed-head": {
+      "name": "meta.block.timed.hss",
+      "match": "^(\\[)(note|chapter) ([a-z2-7]{8,16})(\\]) (-?(?:(?:\\d+:)?\\d{1,2}:)?\\d{1,2}(?:\\.\\d{1,6})?)$",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "2": {
+          "name": "entity.name.tag.hss"
+        },
+        "3": {
+          "name": "variable.other.id.hss"
+        },
+        "4": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "5": {
+          "name": "constant.numeric.time.hss"
+        }
+      }
+    },
+    "style-head": {
+      "name": "meta.block.style.hss",
+      "match": "^(\\[)(style) ([^\\]]+)(\\])$",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "2": {
+          "name": "entity.name.tag.hss"
+        },
+        "3": {
+          "name": "entity.name.type.style.hss"
+        },
+        "4": {
+          "name": "punctuation.definition.block.hss"
+        }
+      }
+    },
+    "block-head": {
+      "name": "meta.block.hss",
+      "match": "^(\\[)([a-z][a-z0-9-]*)(?: (?:([a-z2-7]{8,16})|([^\\]]+)))?(\\])(?: (.*))?$",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "2": {
+          "name": "entity.name.tag.hss"
+        },
+        "3": {
+          "name": "variable.other.id.hss"
+        },
+        "4": {
+          "name": "entity.name.section.hss"
+        },
+        "5": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "6": {
+          "name": "string.unquoted.title.hss"
+        }
+      }
+    },
+    "graph": {
+      "name": "meta.block.graph.hss",
+      "begin": "^(\\[)(graph) ([a-z2-7]{8,16})(\\])(?: (.*))?$",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "2": {
+          "name": "entity.name.tag.hss"
+        },
+        "3": {
+          "name": "variable.other.id.hss"
+        },
+        "4": {
+          "name": "punctuation.definition.block.hss"
+        },
+        "5": {
+          "name": "string.unquoted.title.hss"
+        }
+      },
+      "end": "^(?=[\\[@])",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "name": "meta.embedded.block.json",
+          "begin": "^(body)(\\.[A-Za-z0-9][A-Za-z0-9-]*)?(:)$",
+          "beginCaptures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.language.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.hss"
+            }
+          },
+          "end": "^(?=[^ \\r\\n])",
+          "patterns": [
+            {
+              "include": "source.json"
+            }
+          ]
+        },
+        {
+          "include": "#body"
+        },
+        {
+          "include": "#field"
+        },
+        {
+          "include": "#flag"
+        }
+      ]
+    },
+    "text": {
+      "begin": "^(>)(?= |$)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.text.hss"
+        }
+      },
+      "end": "$",
+      "contentName": "string.unquoted.text.hss",
+      "patterns": [
+        {
+          "include": "#ass"
+        }
+      ]
+    },
+    "syllable": {
+      "name": "meta.syllable.hss",
+      "begin": "^(~) (\\d+)(?= |$)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.syllable.hss"
+        },
+        "2": {
+          "name": "constant.numeric.hss"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "match": "([|｜])(.*)$",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.reading.hss"
+            },
+            "2": {
+              "name": "string.unquoted.reading.hss"
+            }
+          }
+        },
+        {
+          "include": "#ass"
+        },
+        {
+          "name": "string.unquoted.syllable.hss",
+          "match": "[^{|｜\\\\ ]+"
+        }
+      ]
+    },
+    "syllable-field": {
+      "patterns": [
+        {
+          "name": "meta.syllable.highlight.hss",
+          "match": "^  (\\+) (\\d+)(?: (\\|)(.*))?$",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.highlight.hss"
+            },
+            "2": {
+              "name": "constant.numeric.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.reading.hss"
+            },
+            "4": {
+              "name": "string.unquoted.reading.hss"
+            }
+          }
+        },
+        {
+          "name": "meta.syllable.field.hss",
+          "match": "^  ([a-z][a-z0-9-]*)(:)(?: (.*))?$",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.hss"
+            },
+            "3": {
+              "name": "string.unquoted.value.hss"
+            }
+          }
+        }
+      ]
+    },
+    "word-break": {
+      "match": "^(/)$",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.word-break.hss"
+        }
+      }
+    },
+    "body": {
+      "patterns": [
+        {
+          "name": "meta.body.track.hss",
+          "begin": "^(track|clip-track)(\\.[A-Za-z0-9][A-Za-z0-9-]*)?(:)$",
+          "beginCaptures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.language.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.hss"
+            }
+          },
+          "end": "^(?=[^ \\r\\n])",
+          "patterns": [
+            {
+              "name": "constant.numeric.hss",
+              "match": "-?\\d+(?:\\.\\d+)?"
+            }
+          ]
+        },
+        {
+          "name": "meta.body.kanji.hss",
+          "begin": "^(kanji)(\\.[A-Za-z0-9][A-Za-z0-9-]*)?(:)$",
+          "beginCaptures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.language.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.hss"
+            }
+          },
+          "end": "^(?=[^ \\r\\n])",
+          "patterns": [
+            {
+              "match": "^  (\\d+) (.*)$",
+              "captures": {
+                "1": {
+                  "name": "constant.numeric.hss"
+                },
+                "2": {
+                  "name": "string.unquoted.kanji.hss"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "meta.body.hss",
+          "begin": "^([a-z][a-z0-9-]*)(\\.[A-Za-z0-9][A-Za-z0-9-]*)?(:)$",
+          "beginCaptures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.language.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.hss"
+            }
+          },
+          "end": "^(?=[^ \\r\\n])",
+          "patterns": [
+            {
+              "begin": "^  ",
+              "end": "$",
+              "contentName": "string.unquoted.body.hss",
+              "patterns": [
+                {
+                  "include": "#ass"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "field": {
+      "patterns": [
+        {
+          "match": "^(group|line|parent|seed)(:) ([a-z2-7]{8,16})$",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.hss"
+            },
+            "3": {
+              "name": "variable.other.id.hss"
+            }
+          }
+        },
+        {
+          "match": "^([a-z][a-z0-9-]*)(\\.[A-Za-z0-9][A-Za-z0-9-]*)?(:) (yes|no|none|auto)$",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.language.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.hss"
+            },
+            "4": {
+              "name": "constant.language.hss"
+            }
+          }
+        },
+        {
+          "match": "^([a-z][a-z0-9-]*)(:) (-?\\d+(?:[.:/]\\d+)*(?: -?\\d+(?:[.:/]\\d+)*)*)$",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.hss"
+            },
+            "3": {
+              "name": "constant.numeric.hss"
+            }
+          }
+        },
+        {
+          "match": "^(font)(:) (\\d+(?:\\.\\d+)?) (.*)$",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.hss"
+            },
+            "3": {
+              "name": "constant.numeric.hss"
+            },
+            "4": {
+              "name": "string.unquoted.value.hss"
+            }
+          }
+        },
+        {
+          "begin": "^([a-z][a-z0-9-]*)(\\.[A-Za-z0-9][A-Za-z0-9-]*)?(:)(?= )",
+          "beginCaptures": {
+            "1": {
+              "name": "support.type.property-name.hss"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.language.hss"
+            },
+            "3": {
+              "name": "punctuation.separator.key-value.hss"
+            }
+          },
+          "end": "$",
+          "contentName": "string.unquoted.value.hss",
+          "patterns": [
+            {
+              "include": "#colour"
+            }
+          ]
+        }
+      ]
+    },
+    "flag": {
+      "match": "^([a-z][a-z0-9-]*)$",
+      "captures": {
+        "1": {
+          "name": "storage.modifier.flag.hss"
+        }
+      }
+    },
+    "colour": {
+      "name": "constant.other.color.hss",
+      "match": "&H[0-9A-Fa-f]{1,8}&?|(?<= )#[0-9A-Fa-f]{6}\\b"
+    },
+    "ass": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.hss",
+          "match": "\\\\[Nnh]"
+        },
+        {
+          "name": "meta.override.ass.hss",
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.override.begin.hss"
+            }
+          },
+          "end": "\\}|$",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.override.end.hss"
+            }
+          },
+          "patterns": [
+            {
+              "match": "(\\\\(?:fn|r))([^\\\\}]*)",
+              "captures": {
+                "1": {
+                  "name": "entity.name.function.tag.hss"
+                },
+                "2": {
+                  "name": "string.unquoted.argument.hss"
+                }
+              }
+            },
+            {
+              "name": "entity.name.function.tag.hss",
+              "match": "\\\\(?:[1-4](?:vc|va|img|c|a)|[A-Za-z]+)"
+            },
+            {
+              "include": "#colour"
+            },
+            {
+              "name": "variable.other.template.hss",
+              "match": "\\$[A-Za-z_]\\w*"
+            },
+            {
+              "name": "constant.numeric.hss",
+              "match": "-?\\d+(?:\\.\\d+)?"
+            }
+          ]
+        },
+        {
+          "name": "variable.other.template.hss",
+          "match": "\\$[A-Za-z_]\\w*"
+        }
+      ]
+    }
+  }
+}

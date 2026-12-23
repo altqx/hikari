@@ -7,7 +7,7 @@ use hikari_ass::load_ass;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::LineId;
 use hikari_tools::{
-    FindAnswer, FindField, FindInText, FindLines, FindLog, FindMatchAt, FindQuestion,
+    FileWrite, FindAnswer, FindField, FindInText, FindLines, FindLog, FindMatchAt, FindQuestion,
     FindQuestionInfo, FindQuestionKind, FindReplace, FindReplaceHost, FindReplaceSettings,
     FindScope, find_replace_from_options,
 };
@@ -63,6 +63,8 @@ struct TestHost {
     writes: Vec<(Vec<u8>, Vec<u16>)>,
     opened: Vec<Vec<u8>>,
     unwritable: BTreeSet<Vec<u8>>,
+    not_copied: BTreeSet<Vec<u8>>,
+    damaged_by_rewriting: BTreeSet<Vec<u8>>,
     hold: bool,
     finished_count: usize,
     open_answer: Option<DocumentId>,
@@ -87,6 +89,8 @@ impl Default for TestHost {
             writes: Vec::new(),
             opened: Vec::new(),
             unwritable: BTreeSet::new(),
+            not_copied: BTreeSet::new(),
+            damaged_by_rewriting: BTreeSet::new(),
             hold: false,
             finished_count: 0,
             open_answer: None,
@@ -258,17 +262,24 @@ impl FindReplaceHost for TestHost {
     }
 
     fn backup_file(&mut self, path: &[u8]) -> bool {
+        if self.not_copied.contains(path) {
+            return false;
+        }
         self.backups.push(path.to_vec());
         true
     }
 
-    fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool {
+    fn write_file(&mut self, path: &[u8], text: &[u16]) -> FileWrite {
         if self.unwritable.contains(path) {
-            return false;
+            return FileWrite::Failed;
         }
         self.writes.push((path.to_vec(), text.to_vec()));
         self.files.insert(path.to_vec(), text.to_vec());
-        true
+        FileWrite::Written
+    }
+
+    fn rewriting_damages(&mut self, path: &[u8]) -> bool {
+        self.damaged_by_rewriting.contains(path)
     }
 
     fn open_file(&mut self, path: &[u8]) -> Option<Option<DocumentId>> {
@@ -283,7 +294,7 @@ impl FindReplaceHost for TestHost {
 fn setup_find() -> (TestHost, FindReplace, FindReplaceSettings) {
     let mut host = TestHost::default();
     host.add(&format!("{K_HEADER}{K_LINES}"), "a.ass");
-    let fr = FindReplace::new(TestRegexEngine::arc(), None);
+    let fr = FindReplace::new(TestRegexEngine::arc());
     let window = FindReplaceSettings {
         replace_shown: false,
         ..FindReplaceSettings::default()
@@ -388,6 +399,7 @@ fn count_follows_what_next_walks_and_places_the_last_match() {
     fr.find(&mut host, &window);
     assert_eq!(fr.count(&mut host, &window).total, 4);
     assert_eq!(fr.count(&mut host, &window).current, 2);
+    assert_eq!(fr.count(&mut host, &window).lines.len(), 3);
     window.include_comments = true;
     assert_eq!(fr.count(&mut host, &window).total, 5);
     window.include_comments = false;
@@ -463,4 +475,79 @@ fn translation_mode_marks_the_original_or_the_translation() {
     let line = host.session_at(1).document().lines().next().unwrap();
     assert_eq!(s(&line.text), "aaa orig");
     assert_eq!(s(&line.translation), "translated b");
+}
+
+#[test]
+fn replace_in_files_changes_only_files_with_a_backup() {
+    let (mut host, mut fr, mut window) = setup_find();
+    let line =
+        |text| format!("[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\r\n");
+    let [first, second, third, damaged, unreadable] = [
+        b"/subs/a.ass",
+        b"/subs/b.ass",
+        b"/subs/c.ass",
+        b"/subs/d.ass",
+        b"/subs/e.ass",
+    ]
+    .map(|p| p.to_vec());
+    for path in [&first, &second, &third, &damaged] {
+        let text = line("cat").encode_utf16().collect();
+        host.files.insert(path.clone(), text);
+        host.listed.push(path.clone());
+    }
+    host.listed.push(unreadable.clone());
+    host.damaged_by_rewriting = BTreeSet::from([damaged, unreadable]);
+    host.not_copied.insert(second.clone());
+    host.unwritable.insert(third.clone());
+    host.answers = VecDeque::from([FindAnswer::Yes]);
+    window.folder = b"/subs".to_vec();
+    window.find = b"cat".to_vec();
+    window.replace = b"dog".to_vec();
+    window.replace_shown = true;
+
+    fr.replace_in_files(&mut host, &window);
+
+    let dog = line("dog").encode_utf16().collect();
+    assert_eq!(host.backups, [first.clone(), third]);
+    assert_eq!(host.writes, [(first, dog)]);
+    assert_eq!(
+        host.logs,
+        [
+            "Cannot back up /subs/b.ass.",
+            "Cannot write /subs/c.ass.",
+            "Cannot keep every byte of /subs/d.ass.",
+            "Cannot keep every byte of /subs/e.ass.",
+        ]
+    );
+    let replaced = host.questions.last().expect("result");
+    assert_eq!(s(&replaced.argument), "1");
+}
+
+#[test]
+fn replacing_in_a_text_file_changes_only_the_found_text() {
+    let path = b"/subs/a.txt".to_vec();
+    let text = |word| {
+        format!(
+            "  {word}, {word}  \r\n\r\n{{10}}{{20}}a {word} \t\nnothing \r\n\n;{word}\nold\rmac {word}\r\nlast {word}"
+        )
+        .encode_utf16()
+        .collect::<Vec<u16>>()
+    };
+    let (mut host, mut fr, mut window) = setup_find();
+    host.files.insert(path.clone(), text("cat"));
+    host.listed.push(path.clone());
+    host.answers = VecDeque::from([FindAnswer::Yes]);
+    window.folder = b"/subs".to_vec();
+    window.find = b"cat".to_vec();
+    window.replace = b"horse".to_vec();
+    window.replace_shown = true;
+    window.include_comments = true;
+
+    fr.replace_in_files(&mut host, &window);
+    assert_eq!(host.files[&path], text("horse"));
+
+    window.find = b"horse".to_vec();
+    fr.find_in_files(&mut host, &window);
+    fr.replace_checked(&mut host, b"ox");
+    assert_eq!(host.files[&path], text("ox"));
 }

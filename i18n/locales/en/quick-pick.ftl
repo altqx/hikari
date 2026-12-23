@@ -50,6 +50,12 @@ quick-pick-open-a-folder-as-a = Open a folder as a project to search its files.
 
 quick-pick-automation = Automation
 
+quick-pick-grid-menu = Grid menu
+
+quick-pick-grid-header-menu = Grid header menu
+
+quick-pick-grid-options = Grid options
+
 quick-pick-not-available-here = Not available here
 
 quick-pick-recently-used = Recently used

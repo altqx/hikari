@@ -17,6 +17,8 @@ use hikari_shell::{active_theme, colour_to_rgba, note_used_text_field};
 use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
+use crate::problem_marks::{MarkedRow, ProblemHover, ProblemMark};
+
 const CARET_WIDTH: Pixels = px(1.0);
 pub const ASS_TEXT_INPUT_CONTEXT: &str = "HikariAssTextInput";
 
@@ -253,6 +255,22 @@ struct ShapedParagraph {
 }
 
 impl ShapedParagraph {
+    fn rows(&self) -> SmallVec<[Range<usize>; 2]> {
+        if let Some(rows) = self.line.bidi_rows() {
+            return rows.iter().map(|row| row.range.clone()).collect();
+        }
+        let layout = &self.line.unwrapped_layout;
+        let mut start = 0;
+        let mut rows = SmallVec::new();
+        for boundary in self.line.wrap_boundaries() {
+            let end = layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index;
+            rows.push(start..end);
+            start = end;
+        }
+        rows.push(start..self.byte_end - self.byte_start);
+        rows
+    }
+
     fn row_offset(&self, y_in_paragraph: Pixels, line_height: Pixels) -> Pixels {
         if self.row_offsets.is_empty() || line_height <= px(0.0) {
             return px(0.0);
@@ -312,6 +330,8 @@ pub struct AssTextInput {
     content: SharedString,
     syntax_runs: Vec<SyntaxRun>,
     spell_marks: Vec<SpellMark>,
+    pub(crate) problem_marks: Vec<ProblemMark>,
+    pub(crate) problem_hover: ProblemHover,
     grammar_marks: Vec<Range<usize>>,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -345,6 +365,8 @@ impl AssTextInput {
             content: SharedString::default(),
             syntax_runs: Vec::new(),
             spell_marks: Vec::new(),
+            problem_marks: Vec::new(),
+            problem_hover: ProblemHover::default(),
             grammar_marks: Vec::new(),
             selected_range: 0..0,
             selection_reversed: false,
@@ -977,6 +999,15 @@ impl AssTextInput {
         self.index_for_local_point(point(position.x - bounds.left(), position.y - bounds.top()))
     }
 
+    /// The character under `position`, when it is on a row of the text.
+    pub(crate) fn text_index_under(&self, position: Point<Pixels>) -> Option<usize> {
+        let bounds = self.last_bounds?;
+        let index = self.index_for_mouse_position(position);
+        let row = bounds.top() + self.position_for_utf8(index)?.y;
+        let middle = row + self.last_line_height * 0.5;
+        ((position.y - middle).abs() <= self.last_line_height).then_some(index)
+    }
+
     fn move_vertical(
         &mut self,
         delta_lines: i32,
@@ -1029,6 +1060,7 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.hover_problem(event.position, cx);
         if !self.selecting_mouse || !event.dragging() {
             return;
         }
@@ -1181,22 +1213,8 @@ impl AssTextInput {
             return 0..self.content.len();
         };
         let local = offset - para.byte_start;
-        let rows: SmallVec<[Range<usize>; 2]> = match para.line.bidi_rows() {
-            Some(rows) => rows.iter().map(|row| row.range.clone()).collect(),
-            None => {
-                let layout = &para.line.unwrapped_layout;
-                let mut start = 0;
-                let mut rows = SmallVec::new();
-                for boundary in para.line.wrap_boundaries() {
-                    let end = layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index;
-                    rows.push(start..end);
-                    start = end;
-                }
-                rows.push(start..para.byte_end - para.byte_start);
-                rows
-            }
-        };
-        rows.into_iter()
+        para.rows()
+            .into_iter()
             .find(|row| row.start <= local && local <= row.end)
             .map_or(para.byte_start..para.byte_end, |row| {
                 para.byte_start + row.start..para.byte_start + row.end
@@ -1718,6 +1736,7 @@ struct AssTextPrepaint {
     cursor_quad: Option<PaintQuad>,
     caret_local: Point<Pixels>,
     selection_quads: Vec<PaintQuad>,
+    marked_rows: Vec<MarkedRow>,
 }
 
 impl Element for AssTextElement {
@@ -1767,7 +1786,7 @@ impl Element for AssTextElement {
         let single_row = self.input.read(cx).kind.single_row();
         let wrap_width = (!single_row).then(|| bounds.size.width.max(px(16.0)));
 
-        let (content, placeholder, selected_range, cursor_utf8, runs) = {
+        let (content, placeholder, selected_range, cursor_utf8, runs, problem_marks) = {
             let input = self.input.read(cx);
             let content = input.content.clone();
             let placeholder = input.placeholder.clone();
@@ -1803,7 +1822,8 @@ impl Element for AssTextElement {
                 }
                 with_selected_text(runs, &selected, theme.roles.on_accent().to_hsla())
             };
-            (content, placeholder, selected, cursor, runs)
+            let marks = input.problem_marks.clone();
+            (content, placeholder, selected, cursor, runs, marks)
         };
 
         let is_placeholder = content.is_empty();
@@ -1893,48 +1913,59 @@ impl Element for AssTextElement {
             ),
             colour_to_rgba(theme.roles.text()),
         ));
-        if !is_placeholder && !selected_range.is_empty() {
-            let sel_bg = theme.roles.accent().to_hsla();
-            let start_pt = pos_for(selected_range.start);
-            let end_pt = pos_for(selected_range.end);
-            if (start_pt.y - end_pt.y).abs() < px(1.0) {
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + start_pt.x, bounds.top() + start_pt.y),
-                        point(
-                            bounds.left() + end_pt.x,
-                            bounds.top() + start_pt.y + line_height,
-                        ),
-                    ),
-                    sel_bg,
-                ));
-            } else {
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + start_pt.x, bounds.top() + start_pt.y),
-                        point(bounds.right(), bounds.top() + start_pt.y + line_height),
-                    ),
-                    sel_bg,
-                ));
-                let mid_top = start_pt.y + line_height;
-                if end_pt.y > mid_top {
-                    selection_quads.push(fill(
-                        Bounds::from_corners(
-                            point(bounds.left(), bounds.top() + mid_top),
-                            point(bounds.right(), bounds.top() + end_pt.y),
-                        ),
-                        sel_bg,
+        let rows_of = |range: &Range<usize>, to_edge: bool| -> Vec<(Point<Pixels>, Pixels)> {
+            let mut out = Vec::new();
+            for para in &paragraphs {
+                for (index, row) in para.rows().into_iter().enumerate() {
+                    let row = para.byte_start + row.start..para.byte_start + row.end;
+                    if range.start >= row.end || range.end <= row.start {
+                        continue;
+                    }
+                    let left = if range.start > row.start {
+                        pos_for(range.start).x
+                    } else {
+                        px(0.0)
+                    };
+                    let last_row = row.end == para.byte_end;
+                    let right = if range.end < row.end || last_row {
+                        pos_for(range.end.min(row.end)).x
+                    } else if to_edge || para.line.bidi_rows().is_some() {
+                        bounds.size.width
+                    } else {
+                        match display[row.clone()].trim_end().len() {
+                            0 => pos_for(row.end).x,
+                            text => pos_for(row.start + text).x,
+                        }
+                    };
+                    let top = para.y_offset + line_height * index as f32;
+                    out.push((
+                        bounds.origin + point(left.min(right), top),
+                        (right - left).abs(),
                     ));
                 }
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left(), bounds.top() + end_pt.y),
-                        point(
-                            bounds.left() + end_pt.x,
-                            bounds.top() + end_pt.y + line_height,
-                        ),
-                    ),
-                    sel_bg,
+            }
+            out
+        };
+        let mut marked_rows = Vec::new();
+        if !is_placeholder {
+            if !selected_range.is_empty() {
+                let colour = theme.roles.accent().to_hsla();
+                selection_quads.extend(
+                    rows_of(&selected_range, false)
+                        .into_iter()
+                        .map(|(at, width)| fill(Bounds::new(at, size(width, line_height)), colour)),
+                );
+            }
+            for mark in &problem_marks {
+                if display.get(mark.range.clone()).is_none_or(str::is_empty) {
+                    continue;
+                }
+                marked_rows.extend(rows_of(&mark.range, true).into_iter().map(
+                    |(origin, width)| MarkedRow {
+                        origin,
+                        width,
+                        severity: mark.severity,
+                    },
                 ));
             }
         }
@@ -1946,6 +1977,7 @@ impl Element for AssTextElement {
             cursor_quad,
             caret_local,
             selection_quads,
+            marked_rows,
         }
     }
 
@@ -1991,6 +2023,11 @@ impl Element for AssTextElement {
                     window,
                     cx,
                 );
+            }
+
+            let roles = active_theme(cx).roles;
+            for row in &prepaint.marked_rows {
+                row.paint(prepaint.line_height, &roles, window);
             }
 
             if focused && let Some(cursor) = prepaint.cursor_quad.take() {
@@ -2128,6 +2165,12 @@ impl Render for AssTextInput {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.leave_problem(cx);
+                }
+            }))
+            .children(self.problem_tip(window, cx))
             .child(AssTextElement {
                 input: cx.entity().clone(),
             });

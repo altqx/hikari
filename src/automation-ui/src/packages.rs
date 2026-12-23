@@ -2,15 +2,13 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use hikari_automation::{
-    AutomationReset, AutomationResetOutcome, ReinstallPlan, native_scripts,
-    recommended_script_specs,
+    AutomationReset, AutomationResetOutcome, RecommendedScriptSpec, ReinstallPlan, native_scripts,
+    recommended_script_specs, script_file_name,
 };
 use hikari_i18n::{FluentArgs, I18n};
-
-use crate::progress::{AutomationProgressController, MacroFinishKind};
 
 const MAX_DEPCTRL_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -40,68 +38,22 @@ fn tr_count(id: &str, count: usize) -> String {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecommendedScript {
-    pub namespace: String,
-    pub file_name: String,
-    pub name: String,
-    pub group: String,
-    pub line: String,
-    pub about: String,
-    pub author: String,
-    pub licence: String,
-    pub requirement: String,
-    pub project: String,
-    pub feed: String,
-}
-
-pub fn recommended_script_groups() -> Vec<String> {
-    vec![
-        tr("automation-typesetting"),
-        tr("automation-editing"),
-        tr("automation-qc"),
-        tr("automation-karaoke"),
-    ]
-}
-
-pub fn recommended_scripts() -> Vec<RecommendedScript> {
-    recommended_script_specs()
-        .iter()
-        .map(|spec| RecommendedScript {
-            namespace: spec.namespace.into(),
-            file_name: spec.file_name.into(),
-            name: spec.name.into(),
-            group: tr(spec.group_ftl_id),
-            line: tr(spec.line_ftl_id),
-            about: spec.about.into(),
-            author: spec.author.into(),
-            licence: spec.licence.into(),
-            requirement: spec.requirement_ftl_id.map(tr).unwrap_or_default(),
-            project: spec.project.into(),
-            feed: spec.feed.into(),
-        })
-        .collect()
-}
-
-/// Maps a DependencyControl status code to its localized user-facing reason.
-pub fn install_error_reason(code: i32) -> String {
-    match code {
-        -1 => tr("automation-dependencycontrol-s-updater-is-turned"),
-        -5 => tr("automation-dependencycontrol-is-busy-with-another"),
-        -6 | -17 => tr("automation-its-feed-has-no-release"),
-        -7 => tr("automation-couldn-t-read-the-feed"),
-        -15 => tr("automation-a-module-it-needs-couldn"),
-        -16 => tr("automation-dependencycontrol-doesn-t-trust-its"),
-        -18 => tr("automation-the-install-was-cancelled"),
-        -19 => tr("automation-dependencycontrol-blocks-its-feed"),
-        -35 => tr("automation-a-downloaded-file-didn-t"),
-        -50 => tr("automation-a-file-couldn-t-be-40b159f8"),
-        -140 | -245 => tr("automation-a-file-couldn-t-be-6246cae1"),
-        other => tr_1(
-            "automation-dependencycontrol-couldn-t-install-it",
-            &other.to_string(),
-        ),
-    }
+/// The message id for why DependencyControl refused an install; `None` for a status without words.
+pub(crate) fn install_error(status: i32) -> Option<&'static str> {
+    Some(match status {
+        -1 => "automation-dependencycontrol-s-updater-is-turned",
+        -5 => "automation-dependencycontrol-is-busy-with-another",
+        -6 | -17 => "automation-its-feed-has-no-release",
+        -7 => "automation-couldn-t-read-the-feed",
+        -15 => "automation-a-module-it-needs-couldn",
+        -16 => "automation-dependencycontrol-doesn-t-trust-its",
+        -18 => "automation-the-install-was-cancelled",
+        -19 => "automation-dependencycontrol-blocks-its-feed",
+        -35 => "automation-a-downloaded-file-didn-t",
+        -50 => "automation-a-file-couldn-t-be-40b159f8",
+        -140 | -245 => "automation-a-file-couldn-t-be-6246cae1",
+        _ => return None,
+    })
 }
 
 /// Lists DependencyControl-managed macro namespaces from `l0.DependencyControl.json`.
@@ -157,334 +109,188 @@ pub enum PackageState {
     Failed,
 }
 
-impl PackageState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Install => "install",
-            Self::Queued => "queued",
-            Self::Installing => "installing",
-            Self::Uninstalling => "uninstalling",
-            Self::Installed => "installed",
-            Self::Manual => "manual",
-            Self::Failed => "failed",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageFailure {
-    pub error: String,
-    pub run_id: i32,
+    pub reason: String,
+    /// The run whose log tells more; 0 for none.
+    pub run: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageEntry {
-    pub script: RecommendedScript,
-    pub state: PackageState,
-    pub path: Option<PathBuf>,
-    pub error: String,
-    pub run_id: Option<i32>,
-    pub can_uninstall: bool,
-    pub manual_note: String,
-}
-
-fn matches_script_file(script: &RecommendedScript, file_name: &str) -> bool {
+pub(crate) fn is_file_of(script: &RecommendedScriptSpec, path: &str) -> bool {
+    let name = script_file_name(path);
     if cfg!(windows) {
-        if script.file_name.is_empty() {
-            Path::new(file_name)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(|stem| stem.eq_ignore_ascii_case(&script.namespace))
-        } else {
-            file_name.eq_ignore_ascii_case(&script.file_name)
-        }
-    } else if script.file_name.is_empty() {
-        Path::new(file_name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .is_some_and(|stem| stem == script.namespace)
+        name.eq_ignore_ascii_case(script.file_name)
     } else {
-        file_name == script.file_name
+        name == script.file_name
     }
 }
 
-/// Manages DependencyControl-backed recommended script installation, queueing, and uninstallation.
-pub struct ScriptPackagesController {
-    scripts: Vec<RecommendedScript>,
-    user_dir: PathBuf,
+/// The recommended scripts: which are installed, and the installs and uninstalls still to run.
+#[derive(Debug, Default)]
+pub struct ScriptPackages {
     records: BTreeSet<String>,
-    autoload_files: BTreeMap<String, PathBuf>,
+    files: Vec<String>,
     current: Option<PackageJob>,
     queue: VecDeque<PackageJob>,
     failures: BTreeMap<String, PackageFailure>,
-    installed_events: Vec<(String, String)>,
 }
 
-impl ScriptPackagesController {
-    pub fn new(user_dir: impl Into<PathBuf>, scripts: Vec<RecommendedScript>) -> Self {
-        let mut this = Self {
-            scripts,
-            user_dir: user_dir.into(),
-            records: BTreeSet::new(),
-            autoload_files: BTreeMap::new(),
-            current: None,
-            queue: VecDeque::new(),
-            failures: BTreeMap::new(),
-            installed_events: Vec::new(),
-        };
-        this.refresh();
-        this
+impl ScriptPackages {
+    pub fn script(namespace: &str) -> Option<&'static RecommendedScriptSpec> {
+        recommended_script_specs()
+            .iter()
+            .find(|script| script.namespace == namespace)
     }
 
-    pub fn autoload_dir(&self) -> PathBuf {
-        self.user_dir.join("automation").join("autoload")
+    /// Takes DependencyControl's records and the scripts in the autoload folders.
+    pub fn set_found(&mut self, records: Vec<String>, files: Vec<String>) {
+        self.records = records.into_iter().collect();
+        self.files = files;
     }
 
-    pub fn depctrl_config_path(&self) -> PathBuf {
-        self.user_dir
-            .join("config")
-            .join("l0.DependencyControl.json")
-    }
-
-    pub fn refresh(&mut self) {
-        self.records = dependency_control_scripts(&self.depctrl_config_path())
-            .into_iter()
-            .collect();
-        self.autoload_files.clear();
-        if let Ok(entries) = fs::read_dir(self.autoload_dir()) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if entry
-                    .file_type()
-                    .is_ok_and(|ft| ft.is_file() && !ft.is_symlink())
-                    && let Some(name) = path.file_name().and_then(|n| n.to_str())
-                {
-                    self.autoload_files.insert(name.to_owned(), path);
-                }
-            }
-        }
-    }
-
-    pub fn current_job(&self) -> Option<&PackageJob> {
-        self.current.as_ref()
-    }
-
-    pub fn queued_jobs(&self) -> &VecDeque<PackageJob> {
-        &self.queue
-    }
-
-    pub fn installed_events(&self) -> &[(String, String)] {
-        &self.installed_events
-    }
-
-    pub fn state_of(&self, namespace: &str) -> PackageState {
-        if let Some(cur) = &self.current
-            && cur.namespace == namespace
+    pub fn state(&self, script: &RecommendedScriptSpec) -> PackageState {
+        let namespace = script.namespace;
+        if let Some(job) = &self.current
+            && job.namespace == namespace
         {
-            return match cur.kind {
+            return match job.kind {
                 PackageJobKind::Install => PackageState::Installing,
                 PackageJobKind::Uninstall => PackageState::Uninstalling,
             };
         }
-        if self.queue.iter().any(|j| j.namespace == namespace) {
-            return PackageState::Queued;
-        }
-        if self.records.contains(namespace) {
-            return PackageState::Installed;
-        }
-        if let Some(script) = self.scripts.iter().find(|s| s.namespace == namespace)
-            && self
-                .autoload_files
-                .keys()
-                .any(|f| matches_script_file(script, f))
-        {
-            return PackageState::Manual;
-        }
-        if self.failures.contains_key(namespace) {
+        if self.queue.iter().any(|job| job.namespace == namespace) {
+            PackageState::Queued
+        } else if self.records.contains(namespace) {
+            PackageState::Installed
+        } else if self.files.iter().any(|file| is_file_of(script, file)) {
+            PackageState::Manual
+        } else if self.failures.contains_key(namespace) {
             PackageState::Failed
         } else {
             PackageState::Install
         }
     }
 
-    pub fn entry(&self, namespace: &str) -> Option<PackageEntry> {
-        let script = self
-            .scripts
-            .iter()
-            .find(|s| s.namespace == namespace)?
-            .clone();
-        let state = self.state_of(namespace);
-        let path = self
-            .autoload_files
-            .iter()
-            .find(|(file, _)| matches_script_file(&script, file))
-            .map(|(_, p)| p.clone());
-        let failure = self.failures.get(namespace);
-        let manual_note = if state == PackageState::Manual {
-            tr("automation-not-installed-by-dependencycontrol-remov")
-        } else {
-            String::new()
-        };
-        Some(PackageEntry {
-            script,
-            state,
-            path,
-            error: failure.map(|f| f.error.clone()).unwrap_or_default(),
-            run_id: failure.map(|f| f.run_id),
-            can_uninstall: state == PackageState::Installed,
-            manual_note,
+    pub fn failure(&self, namespace: &str) -> Option<&PackageFailure> {
+        self.failures.get(namespace)
+    }
+
+    /// Queues an install, unless the script is there or on its way.
+    pub fn install(&mut self, namespace: &str) -> bool {
+        self.add(namespace, PackageJobKind::Install, |state| {
+            matches!(state, PackageState::Install | PackageState::Failed)
         })
     }
 
-    pub fn entries(&self) -> Vec<PackageEntry> {
-        self.scripts
-            .iter()
-            .filter_map(|s| self.entry(&s.namespace))
-            .collect()
+    /// Queues the uninstall of a script that DependencyControl installed.
+    pub fn uninstall(&mut self, namespace: &str) -> bool {
+        self.add(namespace, PackageJobKind::Uninstall, |state| {
+            state == PackageState::Installed
+        })
     }
 
-    pub fn install(
+    fn add(
         &mut self,
         namespace: &str,
-        progress: &mut AutomationProgressController,
+        kind: PackageJobKind,
+        fits: impl Fn(PackageState) -> bool,
     ) -> bool {
-        let Some(script) = self.scripts.iter().find(|s| s.namespace == namespace) else {
-            return false;
-        };
-        if matches!(
-            self.state_of(namespace),
-            PackageState::Installed
-                | PackageState::Manual
-                | PackageState::Installing
-                | PackageState::Queued
-        ) {
+        if !Self::script(namespace).is_some_and(|script| fits(self.state(script))) {
             return false;
         }
         self.failures.remove(namespace);
-        let job = PackageJob {
-            namespace: script.namespace.clone(),
-            kind: PackageJobKind::Install,
-        };
-        if self.current.is_some() || progress.running() {
-            self.queue.push_back(job);
-            return true;
-        }
-        self.start_job(job, progress);
-        true
-    }
-
-    pub fn uninstall(
-        &mut self,
-        namespace: &str,
-        progress: &mut AutomationProgressController,
-    ) -> bool {
-        if self.state_of(namespace) != PackageState::Installed {
-            return false;
-        }
-        let job = PackageJob {
+        self.queue.push_back(PackageJob {
             namespace: namespace.to_owned(),
-            kind: PackageJobKind::Uninstall,
-        };
-        if self.current.is_some() || progress.running() {
-            self.queue.push_back(job);
-            return true;
-        }
-        self.start_job(job, progress);
+            kind,
+        });
         true
     }
 
-    fn start_job(&mut self, job: PackageJob, progress: &mut AutomationProgressController) {
-        let name = self
-            .scripts
-            .iter()
-            .find(|s| s.namespace == job.namespace)
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| job.namespace.clone());
-        let title = match job.kind {
-            PackageJobKind::Install => tr_1("automation-install-6948a562", &name),
-            PackageJobKind::Uninstall => tr_1("automation-uninstall-9ed0f73a", &name),
-        };
-        progress.begin_run(&title, &job.namespace, "");
-        self.current = Some(job);
+    /// Takes the next job off the queue; it is at work until [`Self::ended`].
+    pub fn start_next(&mut self) -> Option<PackageJob> {
+        if self.current.is_none() {
+            self.current = self.queue.pop_front();
+            return self.current.clone();
+        }
+        None
     }
 
-    /// Finishes the active install/uninstall job with `Ok(())` or `Err(depctrl_status_code)` and starts the next queued job.
-    pub fn complete_current_job(
-        &mut self,
-        outcome: Result<Option<PathBuf>, i32>,
-        progress: &mut AutomationProgressController,
-    ) {
-        let Some(job) = self.current.take() else {
-            return;
-        };
-        let run_id = progress.run_id();
-        let name = self
-            .scripts
-            .iter()
-            .find(|s| s.namespace == job.namespace)
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| job.namespace.clone());
-        let file_name = self
-            .scripts
-            .iter()
-            .find(|s| s.namespace == job.namespace)
-            .map(|s| s.file_name.clone())
-            .unwrap_or_else(|| format!("{}.lua", job.namespace));
-
-        match (job.kind, outcome) {
-            (PackageJobKind::Install, Ok(written_path)) => {
-                let target = written_path.unwrap_or_else(|| self.autoload_dir().join(&file_name));
-                self.records.insert(job.namespace.clone());
-                self.autoload_files.insert(file_name, target);
-                self.failures.remove(&job.namespace);
-                self.installed_events
-                    .push((job.namespace.clone(), name.clone()));
-                let msg = tr_1("automation-is-installed", &name);
-                progress.finish_run(MacroFinishKind::Applied, &msg);
-            }
-            (PackageJobKind::Uninstall, Ok(_)) => {
-                self.records.remove(&job.namespace);
-                if let Some(script) = self.scripts.iter().find(|s| s.namespace == job.namespace) {
-                    let matching: Vec<String> = self
-                        .autoload_files
-                        .keys()
-                        .filter(|f| matches_script_file(script, f))
-                        .cloned()
-                        .collect();
-                    let autoload_dir = self.autoload_dir();
-                    for k in matching {
-                        if let Some(path) = self.autoload_files.remove(&k)
-                            && path.starts_with(&autoload_dir)
-                            && !path.components().any(|c| matches!(c, Component::ParentDir))
-                            && fs::symlink_metadata(&path).is_ok_and(|m| {
-                                let ft = m.file_type();
-                                ft.is_file() && !ft.is_symlink()
-                            })
-                        {
-                            let _ = fs::remove_file(path);
-                        }
-                    }
-                }
-                let msg = tr_1("automation-is-uninstalled", &name);
-                progress.finish_run(MacroFinishKind::Applied, &msg);
-            }
-            (_, Err(code)) => {
-                let reason = install_error_reason(code);
-                self.failures.insert(
-                    job.namespace.clone(),
-                    PackageFailure {
-                        error: reason.clone(),
-                        run_id,
-                    },
-                );
-                progress.finish_run(MacroFinishKind::Failed, &reason);
-            }
-        }
-
-        if let Some(next) = self.queue.pop_front() {
-            self.start_job(next, progress);
+    pub fn ended(&mut self, failure: Option<PackageFailure>) {
+        if let (Some(job), Some(failure)) = (self.current.take(), failure) {
+            self.failures.insert(job.namespace, failure);
         }
     }
+}
+
+fn lua_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' | '"' => out.extend(['\\', c]),
+            c if c < ' ' => out.push_str(&format!("\\{:03}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The Lua script that has DependencyControl do `kind`; its only macro is named `title`.
+pub(crate) fn task_script(
+    kind: PackageJobKind,
+    script: &RecommendedScriptSpec,
+    title: &str,
+) -> String {
+    let title = lua_string(title);
+    let namespace = lua_string(script.namespace);
+    let body = match kind {
+        PackageJobKind::Install => {
+            let (name, feed) = (lua_string(script.name), lua_string(script.feed));
+            format!(
+                r#"    local record = {{namespace = {namespace}, name = {name}, feed = {feed}, virtual = true}}
+    local task, status, detail = DepCtrl.updater:addTask(record, nil, nil, nil, nil,
+        DepCtrl.UpdateTask.UpdateReason.UserRequested)
+    if task then
+        status, detail = task:run()
+        DepCtrl.updater:releaseLock()
+    else
+        aegisub.log("%s\n", DepCtrl.UpdateTask.getUpdaterErrorMsg(status, record.name,
+            DepCtrl.Domain.ScriptType.Automation, true, detail))
+    end
+    if type(status) ~= "number" or status < 0 then
+        error("depctrl " .. tostring(status), 0)
+    end
+"#
+            )
+        }
+        PackageJobKind::Uninstall => format!(
+            r#"    local config = DepCtrl.config:getSectionHandler()
+    local record = config.c.macros and config.c.macros[{namespace}]
+    if not record then
+        error("depctrl unmanaged", 0)
+    end
+    local done, details = DepCtrl(record):uninstall()
+    if done == nil then
+        aegisub.log("%s\n", tostring(details))
+        error("depctrl unmanaged", 0)
+    elseif not done then
+        error("depctrl locked", 0)
+    end
+"#
+        ),
+    };
+    format!(
+        "script_name = {title}\nlocal DepCtrl = require(\"l0.DependencyControl\")\n\
+         aegisub.register_macro(script_name, \"\", function()\n{body}end)\n"
+    )
+}
+
+/// What a task's error says after `depctrl `: a status number, `unmanaged` or `locked`.
+pub(crate) fn task_status(message: &str) -> Option<&str> {
+    let rest = &message[message.find("depctrl ")? + "depctrl ".len()..];
+    let end = rest.find(|c: char| c != '-' && !c.is_ascii_alphanumeric());
+    let status = &rest[..end.unwrap_or(rest.len())];
+    (status == "unmanaged" || status == "locked" || status.parse::<i32>().is_ok()).then_some(status)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -610,28 +416,76 @@ impl AutomationResetPopupController {
         tr_count("automation-reinstall-script-s", self.reinstall_rows.len())
     }
 
-    pub fn queue_reinstall(
-        &mut self,
-        packages: &mut ScriptPackagesController,
-        progress: &mut AutomationProgressController,
-    ) -> usize {
-        let mut started = 0;
-        for row in &mut self.reinstall_rows {
-            if packages.install(&row.namespace, progress) {
-                row.state = packages.state_of(&row.namespace);
-                started += 1;
-            }
-        }
+    pub fn queue_reinstall(&mut self, packages: &mut ScriptPackages) -> usize {
+        let started = self
+            .reinstall_rows
+            .iter()
+            .filter(|row| packages.install(&row.namespace))
+            .count();
+        self.sync_from_packages(packages);
         started
     }
 
-    pub fn sync_from_packages(&mut self, packages: &ScriptPackagesController) {
+    pub fn sync_from_packages(&mut self, packages: &ScriptPackages) {
         for row in &mut self.reinstall_rows {
-            row.state = packages.state_of(&row.namespace);
+            if let Some(script) = ScriptPackages::script(&row.namespace) {
+                row.state = packages.state(script);
+            }
         }
     }
 
     pub fn dismiss(&mut self) {
         self.visible = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_job_runs_at_a_time_and_a_failure_can_be_tried_again() {
+        let script = |namespace| ScriptPackages::script(namespace).unwrap();
+        let (signs, lines) = (script("arch.GitSigns"), script("arch.FocusLines"));
+        let mut packages = ScriptPackages::default();
+        packages.set_found(vec![], vec!["/user/arch.RWTools.lua".to_owned()]);
+        assert_eq!(packages.state(script("arch.RWTools")), PackageState::Manual);
+        assert!(!packages.install("arch.RWTools"));
+        assert!(!packages.uninstall("arch.RWTools"));
+
+        assert!(packages.install(signs.namespace));
+        assert!(!packages.install(signs.namespace));
+        assert!(packages.install(lines.namespace));
+        assert_eq!(packages.start_next().unwrap().namespace, signs.namespace);
+        assert_eq!(packages.start_next(), None);
+        assert_eq!(packages.state(signs), PackageState::Installing);
+        assert_eq!(packages.state(lines), PackageState::Queued);
+
+        packages.ended(Some(PackageFailure {
+            reason: "no network".to_owned(),
+            run: 1,
+        }));
+        assert_eq!(packages.state(signs), PackageState::Failed);
+        assert_eq!(packages.start_next().unwrap().namespace, lines.namespace);
+        packages.ended(None);
+        packages.set_found(vec![lines.namespace.to_owned()], vec![]);
+        assert_eq!(packages.state(lines), PackageState::Installed);
+        assert!(packages.uninstall(lines.namespace));
+        assert!(packages.install(signs.namespace));
+        assert_eq!(packages.failure(signs.namespace), None);
+    }
+
+    #[test]
+    fn names_stay_inside_their_lua_strings_and_a_tasks_error_gives_its_status() {
+        assert_eq!(lua_string("a\"\\\n1"), r#""a\"\\\0101""#);
+        for (message, status) in [
+            ("depctrl -35", Some("-35")),
+            ("task.lua:9: depctrl unmanaged\n", Some("unmanaged")),
+            ("depctrl locked", Some("locked")),
+            ("depctrl nil", None),
+            ("module 'l0.DependencyControl' not found", None),
+        ] {
+            assert_eq!(task_status(message), status, "{message}");
+        }
     }
 }

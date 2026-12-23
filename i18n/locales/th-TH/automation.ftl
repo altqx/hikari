@@ -302,10 +302,6 @@ automation-this-subtitle-file-wants-to = ไฟล์คำบรรยายน
 
 automation-scripts-can-read-change-and = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ของคุณได้ โหลดเฉพาะเมื่อคุณเชื่อถือแหล่งที่มาของไฟล์คำบรรยายนี้
 
-automation-always-trust-scripts-in-this = เชื่อถือสคริปต์ในโฟลเดอร์นี้เสมอ
-
-automation-always-trust-scripts-in-these = เชื่อถือสคริปต์ในโฟลเดอร์เหล่านี้เสมอ
-
 automation-don-t-load = ไม่โหลด
 
 automation-select-a-script-editor = เลือกตัวแก้ไขสคริปต์

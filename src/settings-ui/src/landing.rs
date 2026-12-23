@@ -8,7 +8,9 @@ use gpui::{
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_i18n::FluentArgs;
-use hikari_settings::{SettingLink, catalogue_label, catalogue_page_of, catalogue_section_of};
+use hikari_settings::{
+    SettingLink, catalogue_label, catalogue_page_of, catalogue_projectable, catalogue_section_of,
+};
 use hikari_shell::controls::{ControlColours, rgba};
 use hikari_shell::{SettingsTab, context_menu_for};
 
@@ -92,11 +94,37 @@ fn announce(text: String, cx: &mut App) {
 }
 
 impl SettingsPanelView {
-    /// Navigates to the scope, page, section, and setting named by a parsed `hikarisub://settings` link.
+    fn a_project_can_set(&self, setting: &str, cx: &App) -> bool {
+        if setting.is_empty() || catalogue_projectable(setting) {
+            return true;
+        }
+        self.find_external_setting(setting, cx)
+            .is_some_and(|(page, _)| {
+                self.external_page_metas(cx)
+                    .iter()
+                    .any(|meta| meta.id.as_str() == page && meta.supports_project_tab)
+            })
+    }
+
+    /// Follows a parsed `hikarisub://settings` link to its row. One that asks for a Project that
+    /// can't be shown opens the Yours tab with a note.
     pub fn open_link(&mut self, link: &SettingLink, cx: &mut Context<Self>) {
         self.show_search("", cx);
+        let has_project = self.page_state.read(cx).project_root.is_some();
+        let on_project = link.project && has_project && self.a_project_can_set(&link.setting, cx);
+        self.landing_note = (link.project && !on_project).then(|| {
+            if has_project {
+                let mut args = FluentArgs::new();
+                args.set("arg1", link.setting.clone());
+                let i18n = self.i18n.read(cx);
+                i18n.format("options-a-project-can-t-set-06448a36", &args)
+                    .into()
+            } else {
+                self.tr("options-this-window-has-no-project", cx)
+            }
+        });
         self.set_tab(
-            if link.project {
+            if on_project {
                 SettingsTab::Project
             } else {
                 SettingsTab::Yours
@@ -283,7 +311,7 @@ impl SettingsPanelView {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext, size};
-    use hikari_settings::{Defaults, ids};
+    use hikari_settings::{CATALOGUE_ROWS, Defaults, ids};
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
 
     use super::*;
@@ -324,5 +352,59 @@ mod tests {
             panel.open_link(&link("no.such.setting"), cx);
             assert_eq!(panel.search_query(), "no.such.setting");
         });
+    }
+
+    #[gpui::test]
+    fn a_project_link_opens_the_project_tab_only_where_the_project_can_set_it(
+        cx: &mut TestAppContext,
+    ) {
+        let row = |projectable: bool| {
+            CATALOGUE_ROWS
+                .iter()
+                .map(|row| row.setting)
+                .find(|setting| catalogue_projectable(setting) == projectable)
+                .expect("both kinds exist")
+        };
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
+        let no_project = "This window has no project, so the link opens the Yours tab.";
+        let not_settable = format!(
+            "A project can’t set “{}”, so it opens on the Yours tab.",
+            row(false)
+        );
+        let unknown_note = "A project can’t set “no.such”, so it opens on the Yours tab.";
+        let cases = [
+            (None, row(true), SettingsTab::Yours, no_project, ""),
+            (Some("/p"), row(true), SettingsTab::Project, "", ""),
+            (
+                Some("/p"),
+                row(false),
+                SettingsTab::Yours,
+                not_settable.as_str(),
+                "",
+            ),
+            (Some("/p"), "", SettingsTab::Project, "", ""),
+            (
+                Some("/p"),
+                "no.such",
+                SettingsTab::Yours,
+                unknown_note,
+                "no.such",
+            ),
+        ];
+        for (root, setting, tab, note, search) in cases {
+            panel.update(cx, |panel, cx| {
+                panel.set_project_root(root.map(std::path::PathBuf::from), cx);
+                let link = SettingLink {
+                    setting: setting.to_owned(),
+                    project: true,
+                };
+                panel.open_link(&link, cx);
+                let shown = panel.landing_note.clone().unwrap_or_default();
+                let got = (panel.tab(cx), shown.as_ref(), panel.search_query());
+                assert_eq!(got, (tab, note, search), "{root:?} {setting}");
+            });
+        }
     }
 }

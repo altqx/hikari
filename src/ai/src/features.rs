@@ -1,7 +1,7 @@
 use crate::broker::{ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, TokenFileLease};
 use crate::cli::{
-    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, canonical_agent_path,
-    start_agent_update,
+    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS,
+    canonical_agent_path, start_agent_update,
 };
 use crate::http_relay::{HttpRelay, with_registry_targets, with_search_targets};
 use crate::mcp_clients::{
@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const OPENCODE_AGENT_ID: &str = "opencode";
@@ -425,6 +425,13 @@ pub struct ComponentSnapshot {
     pub checked_at: Option<SystemTime>,
 }
 
+/// A file a sign-in is lent in, and the check its folder must pass first.
+#[derive(Clone)]
+pub struct PrivateTokenFile {
+    pub path: PathBuf,
+    pub can_privatize: crate::signin::PrivacyCheck,
+}
+
 impl ComponentSnapshot {
     /// The `ai_*_version` properties of usage data and crash reports; empty without a component.
     pub fn version_properties(&self) -> Map<String, Value> {
@@ -457,7 +464,7 @@ pub struct AiFeaturePorts {
     pub agents: Option<AgentsBinder>,
     pub acp_cli: Option<AcpCliFinder>,
     pub acp_spec: Option<AcpSpecBuilder>,
-    pub antigravity_token_file: Option<PathBuf>,
+    pub antigravity_token: Option<PrivateTokenFile>,
     pub sign_in: Option<SignInFactory>,
     pub agent_on_path: Option<AgentOnPathFn>,
     pub find_agent: Option<FindAgentFn>,
@@ -565,6 +572,15 @@ fn lost_verdict(
     (crashes.len() >= 2).then_some("crashed")
 }
 
+/// Whether `program`, with its links followed, is in one of `folders`.
+pub fn is_inside(program: &str, folders: &[PathBuf]) -> bool {
+    let program = canonical_agent_path(program);
+    folders.iter().any(|folder| {
+        let folder = canonical_agent_path(&folder.to_string_lossy());
+        !folder.is_empty() && (program == folder || program.starts_with(&format!("{folder}/")))
+    })
+}
+
 struct Live {
     keys: Arc<Mutex<DynKeyStore>>,
     updater: Option<Arc<Mutex<AiSidecarUpdater>>>,
@@ -591,6 +607,7 @@ struct Live {
 #[derive(Default)]
 struct AgentCache {
     valid: bool,
+    searched: bool,
     found: HashMap<String, bool>,
     custom: Vec<AcpAgent>,
     acp: Vec<AcpAgent>,
@@ -602,6 +619,7 @@ struct AgentCache {
 
 type BusySourceFn = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type AgentEndingCb = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct FeaturesInner {
     live: Option<Live>,
@@ -622,11 +640,13 @@ struct FeaturesInner {
     on_components_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
     on_rolled_back: Vec<RolledBackCb>,
     on_agents_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
+    on_agent_ending: Vec<AgentEndingCb>,
 }
 
 struct FeaturesState {
     settings: Arc<Mutex<AiSettingsStore>>,
     ports: AiFeaturePorts,
+    web_search_applied: Mutex<u64>,
     inner: Mutex<FeaturesInner>,
 }
 
@@ -636,7 +656,21 @@ pub struct AiFeatures {
     state: Arc<FeaturesState>,
 }
 
+/// Reference to [`AiFeatures`] for callbacks that the features themselves keep.
+#[derive(Clone)]
+pub struct WeakAiFeatures(Weak<FeaturesState>);
+
+impl WeakAiFeatures {
+    pub fn upgrade(&self) -> Option<AiFeatures> {
+        self.0.upgrade().map(|state| AiFeatures { state })
+    }
+}
+
 impl AiFeatures {
+    pub fn downgrade(&self) -> WeakAiFeatures {
+        WeakAiFeatures(Arc::downgrade(&self.state))
+    }
+
     /// Turns AI on, and returns `true`, for a profile that never chose and has a provider or the AI component.
     #[must_use]
     pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) -> bool {
@@ -660,6 +694,7 @@ impl AiFeatures {
             state: Arc::new(FeaturesState {
                 settings,
                 ports,
+                web_search_applied: Mutex::new(0),
                 inner: Mutex::new(FeaturesInner {
                     live: None,
                     check_requested: false,
@@ -679,6 +714,7 @@ impl AiFeatures {
                     on_components_changed: Vec::new(),
                     on_rolled_back: Vec::new(),
                     on_agents_changed: Vec::new(),
+                    on_agent_ending: Vec::new(),
                 }),
             }),
         };
@@ -739,6 +775,32 @@ impl AiFeatures {
             .push(cb);
     }
 
+    pub fn on_agent_ending(&self, cb: AgentEndingCb) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agent_ending
+            .push(cb);
+    }
+
+    /// Ends the chats and every process of `agent`, as after signing out of it.
+    pub fn end_agent(&self, agent: &str) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agent_ending
+            .clone();
+        for cb in cbs {
+            cb(agent);
+        }
+        if let Some(broker) = self.agent_broker() {
+            broker.kill_agent(agent);
+        }
+    }
+
     /// Re-evaluates all `ai.*` settings (call after mutating [`Settings`]).
     pub fn sync_setting(&self, id: &str) {
         match id {
@@ -755,12 +817,13 @@ impl AiFeatures {
                 }
             }
             setting_ids::AI_WEB_SEARCH | setting_ids::AI_SEARCH_SERVICE => {
-                self.apply_web_search();
+                self.apply_web_search_in_background();
             }
             setting_ids::AI_AGENTS_CUSTOM => {
                 self.rebuild_agent_cache();
                 self.sync_acp_agents();
                 self.emit_agents_changed();
+                self.search_catalog();
             }
             setting_ids::AI_MCP_SERVERS | setting_ids::AI_MCP_PLUGIN_SERVERS => {
                 let servers = self.mcp_servers();
@@ -789,20 +852,14 @@ impl AiFeatures {
             return;
         }
         if wanted {
-            let keys = Arc::new(Mutex::new(DynKeyStore(
-                self.state
-                    .ports
-                    .key_store
-                    .as_ref()
-                    .map(|f| f())
-                    .unwrap_or_else(|| Box::new(NullKeyStore)),
-            )));
-            let antigravity = self.state.ports.antigravity_token_file.as_ref().map(|p| {
+            let keys = self.new_key_store();
+            let antigravity = self.state.ports.antigravity_token.as_ref().map(|token| {
                 Arc::new(TokenFileLease::new(
                     Arc::clone(&keys),
                     ANTIGRAVITY_SECRET,
-                    p,
+                    &token.path,
                     "Sign in with Google for Antigravity in Settings first",
+                    Arc::clone(&token.can_privatize),
                 ))
             });
             let configs = DynConfigStore(
@@ -921,7 +978,8 @@ impl AiFeatures {
                     inner.check_requested = true;
                 }
             }
-            self.apply_web_search();
+            self.apply_web_search_in_background();
+            self.search_catalog();
         } else {
             let old_host = {
                 let mut inner = self.state.inner.lock().expect("features");
@@ -1001,6 +1059,21 @@ impl AiFeatures {
             .live
             .as_ref()
             .map(|l| Arc::clone(&l.mcp))
+    }
+
+    /// The key store everything uses while AI is on, or a new one while it is off.
+    pub fn key_store(&self) -> Arc<Mutex<DynKeyStore>> {
+        let inner = self.state.inner.lock().expect("features");
+        match &inner.live {
+            Some(live) => Arc::clone(&live.keys),
+            None => self.new_key_store(),
+        }
+    }
+
+    fn new_key_store(&self) -> Arc<Mutex<DynKeyStore>> {
+        let store = self.state.ports.key_store.as_ref().map(|make| make());
+        let store = store.unwrap_or_else(|| Box::new(NullKeyStore));
+        Arc::new(Mutex::new(DynKeyStore(store)))
     }
 
     pub fn sign_in(&self) -> Option<Arc<AiSignIn<DynKeyStore>>> {
@@ -1139,7 +1212,21 @@ impl AiFeatures {
         out
     }
 
+    /// Turns web search on or off at once and adds its service when that key has been read, which
+    /// waits for a keychain prompt.
     pub fn apply_web_search(&self) {
+        if let Some(read_key) = self.start_web_search() {
+            read_key();
+        }
+    }
+
+    fn apply_web_search_in_background(&self) {
+        if let Some(read_key) = self.start_web_search() {
+            std::thread::spawn(read_key);
+        }
+    }
+
+    fn start_web_search(&self) -> Option<impl FnOnce() + Send + 'static> {
         let (on, service_id) = {
             let s = self.state.settings.lock().expect("settings");
             (
@@ -1147,26 +1234,26 @@ impl AiFeatures {
                 s.text(setting_ids::AI_SEARCH_SERVICE),
             )
         };
-        let service = search_service_from_id(&service_id);
         let (requests, search_keys) = {
             let inner = self.state.inner.lock().expect("features");
-            let Some(ref live) = inner.live else {
-                return;
-            };
+            let live = inner.live.as_ref()?;
             (Arc::clone(&live.requests), Arc::clone(&live.search_keys))
         };
-        if !on {
-            requests.set_web_search(false, None);
-            return;
-        }
-        let chosen = service.filter(|svc| {
-            search_keys
-                .lock()
-                .expect("search keys")
-                .read(*svc)
-                .is_some()
-        });
-        requests.set_web_search(true, chosen);
+        let applied = {
+            let mut applied = self.state.web_search_applied.lock().expect("web search");
+            *applied += 1;
+            requests.set_web_search(on, None);
+            *applied
+        };
+        let service = search_service_from_id(&service_id).filter(|_| on)?;
+        let state = Arc::clone(&self.state);
+        Some(move || {
+            let key = search_keys.lock().expect("search keys").read(service);
+            let latest = state.web_search_applied.lock().expect("web search");
+            if key.is_some() && *latest == applied {
+                requests.set_web_search(true, Some(service));
+            }
+        })
     }
 
     pub fn add_busy_source(&self, source: BusySourceFn) -> u64 {
@@ -1350,9 +1437,7 @@ impl AiFeatures {
                 host.shutdown();
                 return None;
             };
-            let broker = Arc::new(AgentBroker::with_launcher(
-                self.state.ports.sandbox_launcher.clone(),
-            ));
+            let broker = Arc::new(AgentBroker::new(self.state.ports.sandbox_launcher.clone()));
             live.agents = Some(Arc::clone(&broker));
             live.host_version = install.version.clone();
             live.host_ready = false;
@@ -1727,18 +1812,31 @@ impl AiFeatures {
         true
     }
 
+    /// Ends every agent, so each gives back what it was lent, then the sidecar. Call it when the app quits.
+    pub fn close(&self) {
+        let live = self.state.inner.lock().expect("features").live.take();
+        let Some(live) = live else {
+            return;
+        };
+        if let Some(agents) = live.agents {
+            agents.kill_all();
+        }
+        if let Some(host) = live.host {
+            host.shutdown();
+        }
+    }
+
     pub fn replace_host(&self) {
         let old = {
             let mut inner = self.state.inner.lock().expect("features");
-            inner.live.as_mut().and_then(|l| {
+            inner.live.as_mut().map(|l| {
                 l.host_ready = false;
                 l.host_version.clear();
-                l.agents = None;
-                l.host.take()
+                (l.host.take(), l.agents.take())
             })
         };
-        if let Some(h) = old {
-            h.shutdown();
+        if let Some((Some(host), _agents)) = old {
+            host.shutdown();
         }
     }
 
@@ -1912,16 +2010,29 @@ impl AiFeatures {
     }
 
     pub fn refresh_agents(&self) {
+        if self.search_catalog() {
+            return;
+        }
         self.rebuild_agent_cache();
         self.sync_acp_agents();
         self.emit_agents_changed();
+    }
+
+    /// Drops the agents whose program is inside a Project folder that is now open, and offers them
+    /// again once it's closed.
+    pub fn projects_changed(&self) {
+        let offered = self.acp_agents();
+        self.rebuild_agent_cache();
+        if self.acp_agents() != offered {
+            self.sync_acp_agents();
+            self.emit_agents_changed();
+        }
     }
 
     pub fn acp_refusal(&self, program: &str) -> String {
         if program.is_empty() {
             return String::new();
         }
-        let canon_prog = canonical_agent_path(program);
         let roots = self
             .state
             .inner
@@ -1931,14 +2042,8 @@ impl AiFeatures {
             .as_ref()
             .map(|f| f())
             .unwrap_or_default();
-        for root in roots {
-            let root_str = root.to_string_lossy();
-            let canon_root = canonical_agent_path(&root_str);
-            if !canon_root.is_empty()
-                && (canon_prog == canon_root || canon_prog.starts_with(&format!("{canon_root}/")))
-            {
-                return "Custom agent executable is inside an open Project folder.".to_owned();
-            }
+        if is_inside(program, &roots) {
+            return "Custom agent executable is inside an open Project folder.".to_owned();
         }
         String::new()
     }
@@ -2003,10 +2108,30 @@ impl AiFeatures {
     }
 
     fn ensure_agent_cache(&self) {
-        if self.state.inner.lock().expect("features").cache.valid {
-            return;
+        let searched = {
+            let inner = self.state.inner.lock().expect("features");
+            if inner.cache.valid {
+                return;
+            }
+            inner.cache.searched
+        };
+        if !searched {
+            self.search_catalog();
         }
         self.rebuild_agent_cache();
+    }
+
+    /// Where `command` was found: in the catalogue, which searches in the background, or by `search`.
+    fn found_program(&self, command: &str, search: impl FnOnce() -> Option<PathBuf>) -> String {
+        {
+            let inner = self.state.inner.lock().expect("features");
+            if let Some(catalog) = &inner.catalog {
+                return catalog.path(command);
+            }
+        }
+        search().map_or_else(String::new, |program| {
+            program.to_string_lossy().into_owned()
+        })
     }
 
     fn rebuild_agent_cache(&self) {
@@ -2017,38 +2142,31 @@ impl AiFeatures {
 
         if let Some(ref on_path) = self.state.ports.agent_on_path {
             for name in ["claude", "codex"] {
-                found.insert(name.to_owned(), on_path(name));
+                let program = self.found_program(name, || on_path(name).then(|| name.into()));
+                let offered = !program.is_empty() && self.acp_refusal(&program).is_empty();
+                found.insert(name.to_owned(), offered);
             }
         }
         if let Some(ref finder) = self.state.ports.acp_cli {
-            for (id, name, cli) in [
+            let builtin = [
                 (OPENCODE_AGENT_ID, "OpenCode", "opencode"),
                 (ANTIGRAVITY_AGENT_ID, "Antigravity", "agy"),
-            ] {
-                if let Some(prog) = finder(cli) {
-                    let prog_str = prog.to_string_lossy().into_owned();
-                    if self.acp_refusal(&prog_str).is_empty() {
-                        acp.push(AcpAgent {
-                            id: id.to_owned(),
-                            name: name.to_owned(),
-                            command: cli.to_owned(),
-                            arguments: String::new(),
-                            program: prog_str,
-                        });
-                    } else {
-                        refused_in_projects.insert(id.to_owned());
-                    }
+            ]
+            .map(|(id, name, command)| AcpAgent {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                command: command.to_owned(),
+                ..AcpAgent::default()
+            });
+            for mut agent in builtin.into_iter().chain(custom.iter().cloned()) {
+                agent.program = self.found_program(&agent.command, || finder(&agent.command));
+                if agent.program.is_empty() {
+                    continue;
                 }
-            }
-            for mut agent in custom.clone() {
-                if let Some(prog) = finder(&agent.command) {
-                    let prog_str = prog.to_string_lossy().into_owned();
-                    agent.program = prog_str.clone();
-                    if self.acp_refusal(&prog_str).is_empty() {
-                        acp.push(agent);
-                    } else {
-                        refused_in_projects.insert(agent.id.clone());
-                    }
+                if self.acp_refusal(&agent.program).is_empty() {
+                    acp.push(agent);
+                } else {
+                    refused_in_projects.insert(agent.id);
                 }
             }
         }
@@ -2059,6 +2177,33 @@ impl AiFeatures {
         inner.cache.acp = acp;
         inner.cache.refused_in_projects = refused_in_projects;
         inner.cache.valid = true;
+    }
+
+    /// Searches for the agents' programs again in the background. `false` without a catalogue.
+    fn search_catalog(&self) -> bool {
+        let mut commands: Vec<String> = ["claude", "codex", "opencode", "agy"]
+            .map(str::to_owned)
+            .into();
+        for custom in self.parse_custom_agent_specs() {
+            if !commands.contains(&custom.command) {
+                commands.push(custom.command);
+            }
+        }
+        let state = Arc::downgrade(&self.state);
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.cache.searched = true;
+        let Some(catalog) = &inner.catalog else {
+            return false;
+        };
+        catalog.refresh(commands, Vec::new(), move || {
+            if let Some(state) = state.upgrade() {
+                let features = Self { state };
+                features.rebuild_agent_cache();
+                features.sync_acp_agents();
+                features.emit_agents_changed();
+            }
+        });
+        true
     }
 
     fn sync_acp_agents(&self) {
@@ -2757,13 +2902,14 @@ pub fn update_agent_cli(
     install: &AgentInstall,
     current_path: &Path,
     current_version: &str,
-    _cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> (AgentUpdateOutcome, String, String) {
     let handle = start_agent_update(
         install.clone(),
         current_path.to_string_lossy().into_owned(),
         current_version.to_owned(),
-        60_000,
+        UPDATE_TIMEOUT_MS,
+        Arc::clone(cancel),
     );
     let res = handle.wait();
     (res.outcome, res.version, res.last_line)

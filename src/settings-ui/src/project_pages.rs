@@ -67,8 +67,9 @@ fn field_text(
         .when(!enabled, |el| el.text_color(rgba(ink)))
 }
 
-pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
+pub(crate) const EXPORT_FORMATS: [(&str, &str); 12] = [
     ("", "project-not-set"),
+    ("ass", "Advanced SubStation Alpha (ASS)"),
     ("srt", "SubRip (SRT)"),
     ("vtt", "WebVTT"),
     ("sbv", "YouTube SBV"),

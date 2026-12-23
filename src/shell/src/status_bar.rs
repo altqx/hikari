@@ -509,10 +509,16 @@ pub(crate) fn forget_status_bar(window: SettingsWindowId, cx: &mut App) {
 pub fn hide_status_items(hidden: BTreeSet<String>, cx: &mut App) {
     let bars = cx.default_global::<StatusBars>();
     bars.hidden_items.clone_from(&hidden);
-    let bars: Vec<_> = bars.bars.values().cloned().collect();
-    for bar in bars {
+    for bar in status_bars(cx) {
         bar.update(cx, |bar, cx| bar.set_hidden_items(hidden.clone(), cx));
     }
+}
+
+/// The status bar of every shell window.
+pub fn status_bars(cx: &App) -> Vec<Entity<StatusBarHost>> {
+    cx.try_global::<StatusBars>()
+        .map(|bars| bars.bars.values().cloned().collect())
+        .unwrap_or_default()
 }
 
 /// Shows `text` in the active window's status message field until another message replaces it;

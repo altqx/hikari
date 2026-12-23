@@ -204,6 +204,11 @@ fn find_executable(name: &str, search: &[PathBuf]) -> Option<String> {
     None
 }
 
+/// The program that `name` starts from the user's `PATH`.
+pub fn program_on_path(name: &str) -> Option<PathBuf> {
+    find_executable(name, &search_dirs(&[])).map(PathBuf::from)
+}
+
 fn manager_program(manager: ShimManager, shim: &str, search: &[PathBuf]) -> Option<String> {
     match manager {
         ShimManager::None => None,
