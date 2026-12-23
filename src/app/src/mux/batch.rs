@@ -131,7 +131,7 @@ impl Batch {
                 return;
             }
             if let Ok(Some(prepared)) = self.prepare(&file, None, true) {
-                let place = output_place(&prepared.plan.output_path);
+                let place = output_place(&prepared.plan.first_output());
                 *makers.entry(place).or_default() += 1;
             }
         }
@@ -155,11 +155,11 @@ impl Batch {
         if !effects.is_empty() {
             return Err(NotQueued::EffectsLeftOut(effects));
         }
-        let output = &prepared.plan.output_path;
+        let output = &prepared.plan.first_output();
         if self.made_twice.contains(&output_place(output)) {
             return Err(NotQueued::SameOutput);
         }
-        let made = made_before(&prepared.plan.output_path);
+        let made = made_before(output);
         if made.is_none() && episodes == Episodes::Changed {
             return Ok(Looked::NeverMade);
         }
@@ -254,7 +254,7 @@ impl Batch {
             attachments,
             ..
         } = prepared;
-        script.refuse_own_files(&plan.output_path, Some(&video))?;
+        script.refuse_own_files(&plan.first_output(), Some(&video))?;
         let all_fonts = video.fonts_with(&script);
         let mut proof = None;
         let mut fonts = None;

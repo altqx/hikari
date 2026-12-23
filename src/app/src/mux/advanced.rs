@@ -7,6 +7,7 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
+use hikari_matroska::mux::split::{SPLIT_MODES, split_parts};
 use hikari_matroska::mux::track_fields::{FieldGroup, FieldKind, TrackField, field_groups};
 use hikari_matroska::mux::{
     LEGACY_FONT_TYPES_MIN_VERSION, MuxAttachmentPlan, MuxPlan, MuxTrackPlan,
@@ -61,6 +62,7 @@ struct FieldBox {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OutputField {
+    Split,
     GlobalTags,
     SegmentInfo,
     Options,
@@ -79,6 +81,17 @@ enum AttachmentField {
     Mime,
     Description,
 }
+
+/// By their places in [`SPLIT_MODES`].
+const SPLIT_NAMES: [&str; SPLIT_MODES.len()] = [
+    "matroska-mux-split-size",
+    "matroska-mux-split-duration",
+    "matroska-mux-split-timestamps",
+    "matroska-mux-split-parts",
+    "matroska-mux-split-parts-frames",
+    "matroska-mux-split-frames",
+    "matroska-mux-split-chapters",
+];
 
 const ATTACHMENT_FIELDS: [(AttachmentField, &str, f32); 3] = [
     (AttachmentField::Name, "matroska-mux-field-name", 260.0),
@@ -123,6 +136,8 @@ pub(super) struct Advanced {
     track: Option<usize>,
     fields: Vec<FieldBox>,
     outputs: Vec<OutputBox>,
+    /// Its place in [`SPLIT_MODES`].
+    split_mode: Option<usize>,
     attachments: Vec<AttachmentBox>,
     tree_focus: FocusHandle,
     tree_scroll: ScrollHandle,
@@ -154,6 +169,7 @@ impl Advanced {
             track: None,
             fields: Vec::new(),
             outputs: Vec::new(),
+            split_mode: None,
             attachments: Vec::new(),
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
@@ -343,7 +359,12 @@ impl MuxWindow {
             let file = file.as_deref().unwrap_or(Path::new(""));
             file.to_string_lossy().into_owned()
         };
+        let split = self.plan.split.as_deref().and_then(split_parts);
+        let mode_of = |mode: &str| SPLIT_MODES.iter().position(|(known, _)| *known == mode);
+        self.advanced.split_mode = split.and_then(|(mode, _)| mode_of(mode));
+        let places = split.map_or_else(String::new, |(_, places)| places.to_owned());
         let texts = [
+            (OutputField::Split, places),
             (OutputField::GlobalTags, file(&self.plan.global_tags_file)),
             (OutputField::SegmentInfo, file(&self.plan.segment_info_file)),
             (OutputField::Options, self.plan.additional_options_text()),
@@ -422,6 +443,12 @@ impl MuxWindow {
                 is_file_read
             }
             OutputField::Options => self.plan.set_additional_options(text),
+            OutputField::Split => {
+                let mode = self.advanced.split_mode.map(|mode| SPLIT_MODES[mode].0);
+                let split = mode.map(|mode| format!("{mode}:{}", text.trim()));
+                self.plan.split = split.filter(|split| split_parts(split).is_some());
+                self.plan.split.is_some() == mode.is_some()
+            }
         };
         let mut outputs = self.advanced.outputs.iter_mut();
         if let Some(output) = outputs.find(|output| output.field == field) {
@@ -1000,11 +1027,44 @@ impl MuxWindow {
         tick.disabled(!is_known)
     }
 
+    fn split_row(&self, output: &OutputBox, cx: &mut Context<Self>) -> Div {
+        const LABEL: &str = "matroska-mux-field-split";
+        let mut names = vec![tr(cx, "matroska-mux-split-none")];
+        names.extend(SPLIT_NAMES.map(|name| tr(cx, name)));
+        let mode = self.advanced.split_mode;
+        let weak = cx.entity().downgrade();
+        let input = output.input.clone();
+        let picker = ComboBox::new("mux-split", names, Some(mode.map_or(0, |mode| mode + 1)))
+            .aria_label(tr(cx, LABEL))
+            .min_width(FIELD_WIDTH)
+            .on_select(move |index, window, cx| {
+                let mode = index.checked_sub(1);
+                let places = mode.map_or("", |mode| SPLIT_MODES[mode].1);
+                let _ = weak.update(cx, |this, cx| {
+                    this.advanced.split_mode = mode;
+                    this.change_output(OutputField::Split, places);
+                    cx.notify();
+                });
+                input.update(cx, |input, cx| input.set_value(places, window, cx));
+            });
+        let places = TextField::new("mux-split-places", &output.input)
+            .aria_label(tr(cx, "matroska-mux-field-split-places"))
+            .disabled(mode.is_none())
+            .error(!output.is_read);
+        Self::labelled(LABEL, cx)
+            .child(picker)
+            .child(div().flex_1().min_w_0().child(places))
+    }
+
     fn output_page(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
         let column = || div().flex_1().min_w_0().flex().flex_col().gap(px(8.0));
         let mut more = column();
         for output in &self.advanced.outputs {
             let (label, id) = match output.field {
+                OutputField::Split => {
+                    more = more.child(self.split_row(output, cx));
+                    continue;
+                }
                 OutputField::GlobalTags => ("matroska-mux-field-global-tags", "mux-global-tags"),
                 OutputField::SegmentInfo => ("matroska-mux-field-segment-info", "mux-segment-info"),
                 OutputField::Options => ("matroska-mux-field-options", "mux-options"),

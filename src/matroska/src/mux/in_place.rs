@@ -60,7 +60,7 @@ pub fn can_edit_in_place(plan: &MuxPlan, source: &MuxSource) -> bool {
         && kept().all(is_header_only)
         && plan.segment_info_file.is_none()
         && plan.additional_options.is_empty()
-        && plan.split_args.is_empty()
+        && plan.split.is_none()
         && !plan.webm_mode
         && !plan.stop_after_video_ends
 }

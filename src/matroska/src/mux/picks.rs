@@ -155,8 +155,6 @@ pub struct PicksLeftOut {
     pub options: bool,
     pub output: bool,
     pub files: bool,
-    /// Splitting isn't supported yet.
-    pub split: bool,
     /// The names of attachments whose files are missing or have changed.
     pub attachments: Vec<String>,
     /// Track fields that this version doesn't know.
@@ -174,7 +172,6 @@ impl PicksLeftOut {
         self.options |= other.options;
         self.output |= other.output;
         self.files |= other.files;
-        self.split |= other.split;
         self
     }
 }
@@ -332,7 +329,7 @@ pub fn apply_picks(
     plan.global_tags_file = tags.or(plan.global_tags_file.take());
     let info = allowed_file(&picks.segment_info, &mut left_out);
     plan.segment_info_file = info.or(plan.segment_info_file.take());
-    left_out.split = picks.split.is_some();
+    plan.split = picks.split.clone().or(plan.split.take());
     if picks.options.is_some() {
         let options = allowed_options(&picks.options, &mut left_out)?;
         if !left_out.options {
@@ -674,6 +671,11 @@ pub fn changed_picks(
             &without.segment_info_file,
         ],
         &own.segment_info,
+    )?;
+    picks.split = pick(
+        [&plan.split, &with.split, &without.split],
+        &own.split,
+        |split| Ok(split.clone().unwrap_or_default()),
     )?;
     picks.legacy_font_types |= plan.legacy_font_types && !with.legacy_font_types;
     picks.subset_fonts |= plan.subset_fonts && !with.subset_fonts;
@@ -1132,7 +1134,6 @@ mod tests {
         assert_eq!(left_out.fields, ["later-field"]);
         assert_eq!(left_out.name_parts, ["{show}"]);
         assert_eq!(with.title, without.title);
-        assert!(left_out.split && with.split_args.is_empty());
         assert_eq!(with.tracks[0].properties[0].0, "colour-range");
         let before = PicksBefore {
             without: &without,

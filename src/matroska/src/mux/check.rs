@@ -18,9 +18,13 @@ pub(super) fn check_against_plan(
     muxed: &Path,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<MuxMismatch>, MuxError> {
+    let has_every_chapter = !plan.is_cut();
     let read_back = || -> Result<Vec<MuxMismatch>, MuxError> {
         let actual = read_source(tools, muxed, cancel)?;
-        let expected_chapters = expected_chapters(tools, plan, cancel)?;
+        let expected_chapters = match has_every_chapter {
+            true => expected_chapters(tools, plan, cancel)?,
+            false => None,
+        };
         let actual_chapters = expected_chapters
             .is_some()
             .then(|| read_chapters(tools, muxed, cancel))

@@ -70,7 +70,10 @@ pub enum MuxError {
     UnknownTrackProperty {
         name: String,
     },
-    SplittingUnsupported,
+    /// Not one of mkvmerge's ways to split.
+    BadSplit {
+        split: String,
+    },
     /// An option sends the tool's messages to a file, which would replace that file.
     MessagesRedirected,
     BadChapters {

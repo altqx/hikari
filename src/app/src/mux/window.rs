@@ -987,12 +987,12 @@ impl MuxWindow {
         };
         let own = self
             .script
-            .refuse_own_files(&plan.output_path, self.video.as_ref());
+            .refuse_own_files(&plan.first_output(), self.video.as_ref());
         let problem = if let Err(why) = own {
             Some(why)
-        } else if queue::will_write(&plan.output_path, cx) {
+        } else if queue::will_write(&plan.first_output(), cx) {
             Some(MuxError::OutputInQueue {
-                file: plan.output_path.clone(),
+                file: plan.first_output(),
             })
         } else {
             None
@@ -1060,7 +1060,7 @@ impl MuxWindow {
         if !self.can_mux(&plan, cx) {
             return;
         }
-        let output = &plan.output_path;
+        let output = &plan.first_output();
         self.problem = None;
         let own = self.script.refuse_own_files(output, self.video.as_ref());
         if let Err(why) = own {
@@ -1316,7 +1316,7 @@ impl MuxWindow {
                 ChapterSourceChoice::None => tr(cx, "matroska-mux-no-chapters"),
             },
             Step::Output => {
-                let id = if plan.output_path.exists() {
+                let id = if plan.first_output().exists() {
                     "matroska-mux-output-already-exists"
                 } else {
                     "matroska-mux-output-new-file"
@@ -1929,7 +1929,7 @@ impl MuxWindow {
         let p = palette(cx);
         let (role, colour, heading, lines) = match (&self.stage, &self.problem) {
             (Stage::AskingToReplace { .. }, _) => {
-                let output = &plan.output_path;
+                let output = &plan.first_output();
                 let file = output.file_name().unwrap_or_default();
                 let file = file.to_string_lossy().into_owned();
                 let question = if queue::will_write(output, cx) {
