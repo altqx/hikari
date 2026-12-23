@@ -126,7 +126,7 @@ pub use script_properties_dialog::{
     open_script_properties_window, wrap_style_labels,
 };
 pub use select_lines_dialog::{
-    SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView, StyleChooserState,
+    SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView,
     open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
