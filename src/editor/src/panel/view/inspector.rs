@@ -179,10 +179,10 @@ impl EditorPanel {
         let hint = slot
             .filter(|s| !focused && self.margin_hint_visible(*s))
             .map(|s| SharedString::from(self.margin_hint(s).to_owned()));
-        let ink = if !enabled {
-            roles.disabled()
-        } else if hint.is_some() {
+        let ink = if hint.is_some() {
             Colour::from_rgba(0, 0, 0, 0)
+        } else if !enabled {
+            roles.disabled()
         } else if pending {
             roles.warning()
         } else {
