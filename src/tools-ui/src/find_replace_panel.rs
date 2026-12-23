@@ -12,6 +12,7 @@ use gpui::{
     Focusable, Global, IntoElement, Pixels, SharedString, Size, Subscription, Task, Window, px,
     size,
 };
+use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
@@ -1228,6 +1229,7 @@ impl FindReplacePanelView {
     pub fn refresh_probe(&mut self, cx: &mut Context<Self>) {
         self.count_is_old = false;
         self.count_wait = None;
+        let before = self.spoken_count(cx);
         let mut host = ReadOnlyFindHost::from_workspace(self.workspace.read(cx), cx);
         self.pattern_error = self.engine.pattern_error(&mut host, &self.opts);
         self.count = if self.pattern_error.is_empty() {
@@ -1238,6 +1240,13 @@ impl FindReplacePanelView {
                 current: 0,
             }
         };
+        let now = self.spoken_count(cx);
+        if now != before
+            && let Some(announcements) = cx.try_global::<AnnouncementHostHandle>()
+        {
+            let announcements = announcements.0.clone();
+            announcements.update(cx, |host, cx| host.announce_polite(now, cx));
+        }
     }
 
     fn run_with_host(
