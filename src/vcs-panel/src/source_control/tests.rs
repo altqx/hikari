@@ -20,7 +20,7 @@ use serde_json::json;
 use super::actions::Actions;
 use super::{
     AiQuestion, FolderChosen, KeptFromAi, Repository, SourceControl, SourceControlApp,
-    SourceControlHandle, SourceControlPanelView, Trash, do_thread_work,
+    SourceControlHandle, SourceControlPanelView, Tab, Trash, do_thread_work,
 };
 
 const SHELL: WindowId = WindowId(0);
@@ -139,6 +139,48 @@ fn new_repository(root: &Path) -> GitEngine {
         git.config_set_local(root, key, value).unwrap();
     }
     git
+}
+
+#[test]
+fn a_plugin_finds_the_repository_of_an_open_file_before_the_panel_was_shown() {
+    let folder = Folder::new();
+    new_repository(&folder.0);
+    let file = folder.0.join("ep01.ass");
+    fs::write(&file, "signs").unwrap();
+    run_headless_no_gpu(move |session| async move {
+        let source_control = session.update(|cx| {
+            install_shell_globals(cx);
+            let made = cx.new(|cx| SourceControl::new(Rc::new(TestApp), GitEngine::new(), cx));
+            cx.set_global(SourceControlHandle(made.clone()));
+            made
+        });
+        let status = || {
+            let asked = AskedGit {
+                work: GitWork::Status {},
+                repository: None,
+                project: None,
+                file: Some(file.clone()),
+                line: None,
+                by_plugin: true,
+            };
+            session.update(|cx| {
+                cx.spawn(async move |cx| do_thread_work(asked, Arc::new(|| true), cx).await)
+            })
+        };
+        let nothing_open = status().await.map_err(|failure| failure.problem);
+        assert_eq!(nothing_open, Err(VcsProblem::NoRepository));
+        session.update(|cx| {
+            let tab = Tab {
+                document: DocumentId(1),
+                path: file.clone(),
+            };
+            source_control.update(cx, |it, cx| it.set_tabs(SHELL, vec![tab], None, cx));
+        });
+        let told = status().await.unwrap();
+        assert_eq!(told["changes"][0]["path"], "ep01.ass");
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

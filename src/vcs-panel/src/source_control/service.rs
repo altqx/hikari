@@ -162,7 +162,8 @@ pub struct SourceControl {
     chosen: HashSet<PathBuf>,
     /// The commit messages of repositories that aren't open.
     drafts: HashMap<PathBuf, String>,
-    was_shown: bool,
+    is_used: bool,
+    finders: Vec<oneshot::Sender<()>>,
     /// Watches folders without a repository, which `git init` could make one.
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
@@ -195,7 +196,8 @@ impl SourceControl {
             folders: HashMap::new(),
             chosen: HashSet::new(),
             drafts: HashMap::new(),
-            was_shown: false,
+            is_used: false,
+            finders: Vec::new(),
             waiting: BTreeMap::new(),
             _check: Task::ready(()),
             hosts: None,
@@ -396,6 +398,7 @@ impl SourceControl {
                 this.git = git;
                 this.update_engines(cx);
                 this.search_all(cx);
+                this.answer_finders();
                 cx.notify();
             });
         });
@@ -576,13 +579,40 @@ impl SourceControl {
         });
     }
 
-    pub(super) fn was_shown(&self) -> bool {
-        self.was_shown
+    pub(super) fn is_used(&self) -> bool {
+        self.is_used
     }
 
-    pub(super) fn note_shown(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::replace(&mut self.was_shown, true) {
+    pub(super) fn begin_use(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.is_used, true) {
             self.open_and_close_repositories(cx);
+        }
+    }
+
+    /// Resolves once the repositories of all open files and folders are open.
+    pub(super) fn find_repositories(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
+        self.begin_use(cx);
+        let (found, finder) = oneshot::channel();
+        self.finders.push(found);
+        self.answer_finders();
+        finder
+    }
+
+    fn answer_finders(&mut self) {
+        let is_finding = match self.git {
+            GitState::Checking => true,
+            GitState::Ready(_) => {
+                let is_unread =
+                    |folder: &PathBuf| self.folders.get(folder).is_none_or(Option::is_none);
+                self.tab_folders().iter().any(is_unread)
+                    || self.places.keys().any(|window| self.is_searching(*window))
+            }
+            GitState::TooOld(_) | GitState::Missing => false,
+        };
+        if !is_finding {
+            for finder in self.finders.drain(..) {
+                let _ = finder.send(());
+            }
         }
     }
 
@@ -603,7 +633,7 @@ impl SourceControl {
         let found = place.found.as_ref();
         let mut wanted = found.map_or_else(Vec::new, |found| found.inside.clone());
         let around_project = found.and_then(|found| found.around.as_ref());
-        let tabs = place.tabs.iter().filter(|_| self.was_shown);
+        let tabs = place.tabs.iter().filter(|_| self.is_used);
         let around_tabs = tabs.filter_map(|tab| self.around(tab));
         for around in around_project.into_iter().chain(around_tabs) {
             let may_open = !around.is_too_wide || self.chosen.contains(&around.location.root);
@@ -644,6 +674,7 @@ impl SourceControl {
             }
         }
         self.wait_for_repositories(cx);
+        self.answer_finders();
         cx.notify();
     }
 
@@ -651,7 +682,7 @@ impl SourceControl {
         let is_ready = matches!(self.git, GitState::Ready(_));
         let places = self.places.values().filter(|place| place.roots.is_empty());
         let folders: BTreeSet<PathBuf> = places
-            .filter(|_| is_ready && self.was_shown)
+            .filter(|_| is_ready && self.is_used)
             .filter_map(|place| match (&place.project, &place.found) {
                 (Some(_), found) => Some(found.as_ref()?.folder.clone()),
                 (None, _) => Some(self.known_folder(place.current_tab()?)?.real.clone()),

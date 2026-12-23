@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures::channel::mpsc;
+use futures::future::select;
 use gpui::{App, AppContext as _, AsyncApp, Entity};
 use hikari_vcs::hosts::discussion::{Discussion, EventKind};
 use hikari_vcs::hosts::overview::{Overview, PullRequestRow, ReviewState};
@@ -24,6 +26,7 @@ use crate::pull_requests::{Hosted, Whereabouts, pull_requests};
 
 const CHANGING: &str = "source-control-thread-changes";
 const PLUGIN_CHANGING: &str = "source-control-plugin-changes";
+const LONGEST_SEARCH: Duration = Duration::from_secs(10);
 
 /// Whether the one who asked still waits for the work. It isn't begun otherwise.
 pub type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -57,6 +60,16 @@ fn require_idle(busy: &AtomicBool) -> Result<(), VcsFailure> {
     Err(failed(VcsProblem::Locked, message))
 }
 
+async fn find_repositories(cx: &mut AsyncApp) {
+    let found = cx.update(|cx| {
+        let source_control = cx.try_global::<SourceControlHandle>()?.0.clone();
+        Some(source_control.update(cx, |it, cx| it.find_repositories(cx)))
+    });
+    if let Some(found) = found {
+        select(found, cx.background_executor().timer(LONGEST_SEARCH)).await;
+    }
+}
+
 /// Reads what `asked` would do now, before the user is asked.
 pub async fn settle_thread_work(
     asked: AskedGit,
@@ -65,6 +78,7 @@ pub async fn settle_thread_work(
     if let Some(settled) = cx.update(|cx| settle_new_repository(&asked, cx)) {
         return settled;
     }
+    find_repositories(cx).await;
     let work = asked.work.clone();
     let found = cx.update(|cx| find(asked, cx))?;
     let at = if work.is_at_site() {
@@ -147,6 +161,7 @@ pub async fn do_thread_work(
     if let Some(made) = make_new_repository(&asked, &still_wanted, cx).await {
         return made;
     }
+    find_repositories(cx).await;
     let work = asked.work.clone();
     match work {
         GitWork::Repositories {} => return Ok(cx.update(|cx| open_repositories(cx))),

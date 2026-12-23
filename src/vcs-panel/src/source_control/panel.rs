@@ -415,9 +415,9 @@ pub(crate) fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + 
 
 impl Render for SourceControlPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.source_control.read(cx).was_shown() {
+        if !self.source_control.read(cx).is_used() {
             let source_control = self.source_control.clone();
-            cx.defer(move |cx| source_control.update(cx, |it, cx| it.note_shown(cx)));
+            cx.defer(move |cx| source_control.update(cx, |it, cx| it.begin_use(cx)));
         }
         let is_listed = self.is_listed(cx);
         self.focus.follow(is_listed, window, cx);
