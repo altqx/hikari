@@ -119,6 +119,7 @@ pub struct DockWorkspace {
     middle_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
     center_overlay: Option<CenterOverlay>,
+    active_in_side_bars: Vec<String>,
     places: BTreeMap<String, PanelPlace>,
     sidebar_origins: HashMap<String, (SideBarEdge, usize)>,
     closed_floating: BTreeSet<String>,
@@ -289,6 +290,7 @@ impl DockWorkspace {
             middle_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
             center_overlay: None,
+            active_in_side_bars: Vec::new(),
             places: BTreeMap::new(),
             sidebar_origins: HashMap::new(),
             closed_floating: BTreeSet::new(),
@@ -354,6 +356,38 @@ impl DockWorkspace {
                 let _ = self.ensure_entry(&active, window, cx);
             }
         }
+    }
+
+    /// Tells side bar panels when they appear and disappear, as a tab group does for its panels.
+    fn sync_active_in_side_bars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active: Vec<String> = [SideBarEdge::Left, SideBarEdge::Right]
+            .into_iter()
+            .map(|edge| self.sidebars.slot(edge))
+            .filter(|slot| slot.open)
+            .filter_map(|slot| slot.active.clone())
+            .collect();
+        if active == self.active_in_side_bars {
+            return;
+        }
+        let before = std::mem::replace(&mut self.active_in_side_bars, active);
+        let now = &self.active_in_side_bars;
+        let hidden = before
+            .iter()
+            .filter(|name| !now.contains(name) && !self.is_panel_shown(name, cx))
+            .map(|name| (name, false));
+        let shown = now
+            .iter()
+            .filter(|name| !before.contains(name))
+            .map(|name| (name, true));
+        let changes: Vec<_> = hidden
+            .chain(shown)
+            .filter_map(|(name, active)| Some((self.catalog.get(name)?.panel_view(), active)))
+            .collect();
+        window.defer(cx, move |window, cx| {
+            for (panel, active) in changes {
+                panel.set_active(active, window, cx);
+            }
+        });
     }
 
     /// Covers the docked panels with `overlay` or uncovers them. Keyboard focus inside an overlay
@@ -2191,6 +2225,7 @@ fn collect_active_panels(state: &PanelState, out: &mut Vec<String>) {
 impl Render for DockWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_sidebar_actives(window, cx);
+        self.sync_active_in_side_bars(window, cx);
         cx.defer_in(window, |this, window, cx| {
             this.grow_window_to_least(window, cx)
         });
@@ -2553,6 +2588,7 @@ mod tests {
     struct StubPanel {
         name: &'static str,
         focus: FocusHandle,
+        heard: Rc<RefCell<Vec<bool>>>,
     }
 
     impl EventEmitter<PanelEvent> for StubPanel {}
@@ -2566,6 +2602,10 @@ mod tests {
     impl BasePanel for StubPanel {
         fn panel_name(&self) -> &'static str {
             self.name
+        }
+
+        fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+            self.heard.borrow_mut().push(active);
         }
     }
 
@@ -2582,6 +2622,23 @@ mod tests {
     }
 
     #[gpui::test]
+    fn panels_of_one_view_type_keep_their_own_names(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let names = ["plugin:one/notes", "plugin:two/notes"].map(|name| {
+                let view = cx.new(|cx| StubPanel {
+                    name: "plugin-webview",
+                    focus: cx.focus_handle(),
+                    heard: Rc::default(),
+                });
+                DockPanelEntry::new(DockPanelMeta::new(name, "Notes"), view)
+                    .panel_view()
+                    .panel_name(cx)
+            });
+            assert_eq!(names, ["plugin:one/notes", "plugin:two/notes"]);
+        });
+    }
+
+    #[gpui::test]
     fn group_header_layout_forwards_panel_icon_and_reserves_width(cx: &mut TestAppContext) {
         let (ws, vcx) = cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
@@ -2589,10 +2646,12 @@ mod tests {
             let with_icon_entity = cx.new(|cx| StubPanel {
                 name: "plugin.keyframes",
                 focus: cx.focus_handle(),
+                heard: Rc::default(),
             });
             let plain_entity = cx.new(|cx| StubPanel {
                 name: "plain",
                 focus: cx.focus_handle(),
+                heard: Rc::default(),
             });
             catalog.insert(DockPanelEntry::new(
                 DockPanelMeta::new("plugin.keyframes", "Keyframes").with_icon("file-keyframes"),
@@ -2837,6 +2896,7 @@ mod tests {
             let panel = cx.new(|cx| StubPanel {
                 name,
                 focus: cx.focus_handle(),
+                heard: Rc::default(),
             });
             DockPanelEntry::new(DockPanelMeta::new(name, name), panel)
         }
@@ -2924,6 +2984,45 @@ mod tests {
             after.float_bounds.is_empty() && after.closed_floating.is_empty(),
             "the replaced layout's floats don't reach the next one"
         );
+    }
+
+    #[gpui::test]
+    fn side_bar_panels_hear_when_they_appear_and_disappear(cx: &mut TestAppContext) {
+        let heard: HashMap<&str, Rc<RefCell<Vec<bool>>>> = ["Styles", "Search"]
+            .map(|name| (name, Rc::default()))
+            .into();
+        let panels = heard.clone();
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for (name, heard) in panels {
+                let panel = cx.new(|cx| StubPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    heard,
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                |area, _, cx| WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx)),
+                SideBarFrameState::with_defaults(&["Styles", "Search"], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+        for name in ["Search", "Search", "Styles"] {
+            ws.update(vcx, |ws, cx| {
+                ws.sidebars_mut().click_icon(SideBarEdge::Left, name, true);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        }
+        assert_eq!(*heard["Search"].borrow(), [true, false]);
+        assert_eq!(*heard["Styles"].borrow(), [true, false, true]);
     }
 
     #[gpui::test]
@@ -3085,6 +3184,7 @@ mod tests {
                     let panel = cx.new(|cx| StubPanel {
                         name,
                         focus: cx.focus_handle(),
+                        heard: Rc::default(),
                     });
                     let meta = DockPanelMeta::new(name, name);
                     ws.catalog.insert(DockPanelEntry::new(meta, panel));
@@ -3301,6 +3401,7 @@ mod tests {
             let panel = cx.new(|cx| StubPanel {
                 name: "video",
                 focus: cx.focus_handle(),
+                heard: Rc::default(),
             });
             video = Some(panel.clone());
             let entry = DockPanelEntry::new(DockPanelMeta::new("video", "video"), panel);
@@ -3343,6 +3444,7 @@ mod tests {
                 let panel = cx.new(|cx| StubPanel {
                     name,
                     focus: cx.focus_handle(),
+                    heard: Rc::default(),
                 });
                 catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
             }

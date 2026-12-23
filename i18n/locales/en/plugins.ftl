@@ -476,9 +476,13 @@ plugins-is-still-working = { $arg1 } is still working
 
 plugins-a-timer = A timer
 
+plugins-suggestions = Suggestions
+
 plugins-starting = Starting
 
 plugins-the-plugin-is-stopped-start = The plugin is stopped. Start it again in its details.
+
+plugins-has-too-much-to-do = The plugin has too much to do right now. Try again in a moment.
 
 plugins-runs-programs-that-come-with-253dd197 = Runs programs that come with it: { $arg1 }
 

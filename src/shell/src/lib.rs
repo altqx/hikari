@@ -26,6 +26,7 @@ pub mod font_catalog_bar;
 pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
+pub mod header_tools;
 pub mod held_key;
 pub mod hotkey_capture;
 pub mod i18n_layout;
@@ -40,6 +41,7 @@ pub mod line_advance;
 pub mod line_jumps;
 pub mod line_loop;
 pub mod lua_trust;
+pub mod lua_trust_bar;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -52,7 +54,9 @@ pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
+pub mod panel_commands;
 pub mod pending_edits;
+pub mod plugin_content;
 pub mod pointer_focus;
 pub mod popup_dropdown;
 pub mod popup_kit;
@@ -119,8 +123,8 @@ pub use dialog_frame::{
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{
-    fill_open_submenus, refresh_open_submenus, register_submenu_closed, register_submenu_opened,
-    register_submenu_provider,
+    fill_open_submenus, refresh_open_submenus, register_submenu_additions, register_submenu_closed,
+    register_submenu_opened, register_submenu_provider,
 };
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
@@ -153,6 +157,7 @@ pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
 };
+pub use header_tools::{HeaderTool, HeaderToolAction, HeaderTools, header_row};
 pub use held_key::{HeldKey, after_blur};
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
@@ -208,13 +213,14 @@ pub use launch::{
 pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
+pub use lua_trust_bar::LuaTrustBar;
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
     menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
-pub use menu_help::menu_help_text;
+pub use menu_help::{menu_help_text, show_menu_help};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, command_dialog_host, context_menu_for, dialog_host_for,
     dismiss_menus, menu_bar_for, show_context_menu, show_dialog, update_context_menu,
@@ -242,16 +248,21 @@ pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
     PanelActionHandler, PanelApi, PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents,
     PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
-    PanelRegistry, PanelStatus, PanelView, PluginLayoutFile, PluginLayoutFiles, api_close_panel,
-    api_focus_panel, api_open_panel, apply_layout, layout_statuses, panel_menu_rows,
-    panel_statuses, register_catalog_panels, register_panel, register_panel_menu, request_panel,
-    request_panel_in, set_plugin_layouts, show_panel,
+    PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
+    apply_layout, layout_statuses, panel_menu_handler, panel_menu_rows, panel_statuses,
+    register_catalog_panels, register_panel, register_panel_menu, register_panel_menu_handler,
+    request_panel, request_panel_in, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
     empty_state_icon_asset_path, panel_padding_px,
 };
+pub use panel_commands::{PanelCommands, offer_panel_commands, register_panel_commands};
 pub use pending_edits::commit_pending_edits;
+pub use plugin_content::{
+    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginLayoutFile, PluginTextSnippet,
+    plugin_content, set_plugin_content,
+};
 pub use pointer_focus::{
     PanelScope, focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
     watch_pointer,
@@ -311,9 +322,10 @@ pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
     StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
-    StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
-    format_selection_status, hide_status_items, install_status_bar, set_status_text,
-    set_status_text_in, show_status_message, source_aspect, status_bar_in, status_bars,
+    StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
+    format_plugins_busy, format_selection_status, hide_status_items, install_status_bar,
+    set_plugin_status_items, set_review_waiting, set_status_text, set_status_text_in,
+    set_working_plugins, show_status_message, source_aspect, status_bar_in, status_bars,
     toggle_status_bar_item_visibility,
 };
 pub use text_menu::{

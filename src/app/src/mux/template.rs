@@ -1,6 +1,6 @@
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
+    App, AppContext as _, Context, Div, Entity, Focusable as _, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_matroska::mux::presets::{PresetId, is_preset_file_name};
@@ -25,12 +25,21 @@ impl TemplateForm {
         window: &mut Window,
         cx: &mut Context<MuxWindow>,
     ) -> Self {
-        Self {
+        let form = Self {
             replaces: used.cloned(),
             replacing: used.is_some(),
             in_project: presets.has_project(),
             name: cx.new(|cx| InputState::new(window, cx)),
+        };
+        if !form.replacing {
+            form.focus_name(window, cx);
         }
+        form
+    }
+
+    fn focus_name(&self, window: &mut Window, cx: &mut App) {
+        let name = self.name.read(cx).focus_handle(cx);
+        window.focus(&name, cx);
     }
 
     /// Where the template goes, or why it can't be saved yet.
@@ -61,14 +70,14 @@ impl TemplateForm {
 
     pub(super) fn view(&self, presets: &PresetList, cx: &Context<MuxWindow>) -> Div {
         let p = palette(cx);
-        type Choose = fn(&mut TemplateForm);
+        type Choose = fn(&mut TemplateForm, &mut Window, &mut App);
         let radio = |id: &'static str, label: SharedString, checked: bool, choose: Choose| {
             let weak = cx.entity().downgrade();
             RadioButton::radio(id, label)
                 .checked(checked)
-                .on_toggle(move |_, _, cx| {
+                .on_toggle(move |_, window, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        this.change_template(choose);
+                        this.change_template(|form| choose(form, window, cx));
                         cx.notify();
                     });
                 })
@@ -81,13 +90,16 @@ impl TemplateForm {
                     "mux-template-replace",
                     tr_args(cx, "matroska-mux-template-replace", &[("name", name)]),
                     self.replacing,
-                    |form| form.replacing = true,
+                    |form, _, _| form.replacing = true,
                 ))
                 .child(radio(
                     "mux-template-new",
                     tr(cx, "matroska-mux-template-new"),
                     !self.replacing,
-                    |form| form.replacing = false,
+                    |form, window, cx| {
+                        form.replacing = false;
+                        form.focus_name(window, cx);
+                    },
                 ));
         }
         if self.replacing {
@@ -115,13 +127,13 @@ impl TemplateForm {
                         "mux-template-project",
                         tr(cx, "matroska-mux-preset-this-project"),
                         self.in_project,
-                        |form| form.in_project = true,
+                        |form, _, _| form.in_project = true,
                     ))
                     .child(radio(
                         "mux-template-yours",
                         tr(cx, "matroska-mux-preset-yours"),
                         !self.in_project,
-                        |form| form.in_project = false,
+                        |form, _, _| form.in_project = false,
                     )),
             );
         }

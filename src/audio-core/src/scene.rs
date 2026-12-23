@@ -824,57 +824,6 @@ pub fn audio_scene(
     out
 }
 
-pub fn audio_progress_scene(
-    view: &AudioView,
-    progress: f32,
-    options: &AudioDisplayOptions,
-) -> Vec<AudioShape> {
-    let mut out = Vec::new();
-    let w = view.width();
-    let h = view.height();
-    let display_h = h + view.timeline_height();
-    if w < 1 || display_h < 1 {
-        return out;
-    }
-    out.push(fill(
-        0.0,
-        0.0,
-        w as f32,
-        display_h as f32,
-        options.background,
-    ));
-    let half_y = ((h + 20) / 2) as f32;
-    let outer = [20.0, half_y - 20.0, (w - 20) as f32, half_y + 20.0];
-    let inner = [21.0, half_y - 19.0, (w - 21) as f32, half_y + 19.0];
-    for (f, colour) in [(outer, 0xFF00_FFFF), (inner, 0xFFFF_FFFF)] {
-        out.push(line(f[0], f[1], f[2], f[1], colour, 1.0));
-        out.push(line(f[2], f[1], f[2], f[3], colour, 1.0));
-        out.push(line(f[2], f[3], f[0], f[3], colour, 1.0));
-        out.push(line(f[0], f[3], f[0], f[1], colour, 1.0));
-    }
-    let rw = 22.0;
-    out.push(line(
-        rw,
-        half_y,
-        progress * (w - 44) as f32 + rw,
-        half_y,
-        0xFFFF_FFFF,
-        37.0,
-    ));
-    out.push(text_shape(
-        format!("{}%", (progress * 100.0) as i32),
-        20.0,
-        half_y - 20.0,
-        (w - 20) as f32,
-        half_y + 20.0,
-        AudioShapeFont::Cursor,
-        AudioShapeAlign::Center,
-        0xFFFF_FFFF,
-        true,
-    ));
-    out
-}
-
 pub fn audio_cursor(
     view: &AudioView,
     x: f32,
@@ -1170,14 +1119,6 @@ mod tests {
         assert_eq!(last.y1, 127.0);
         let right = &scene[scene.len() - 3];
         assert_eq!(right.x1, 999.0);
-
-        let progress = audio_progress_scene(&view, 0.5, &o);
-        assert_eq!(progress.len(), 1 + 8 + 2);
-        assert_eq!(progress[1].colour, 0xFF00_FFFF);
-        assert_eq!(progress[1].y1, 54.0);
-        assert_eq!(progress[9].width, 37.0);
-        assert_eq!(progress[9].x2, 500.0);
-        assert_eq!(progress[10].text, "50%");
 
         let cursor = audio_cursor(&view, 100.0, false, &o, false);
         assert_eq!(cursor.len(), 2);

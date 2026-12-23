@@ -10,6 +10,7 @@ src/dock/src/chrome.rs	HikariSub	application brand name prefix in DockLabels::fr
 src/theme/src/parse.rs	{fore_path} {} on {back_name} {}{} measures {}:1, below {}:1	theme-author contrast diagnostic log message (non-UI prose)
 src/shell/src/controls/gallery.rs	Control gallery	debug-build-only control gallery window title (HIKARI_CONTROL_GALLERY), never shipped
 src/ai-ui/src/component_section.rs	Bun {}	product name and version, untranslated in qt-final too
+src/plugins-ui/src/dialogs.rs	pluginDialogButton_{id}	element id of a plugin dialog button, never shown
 src/tools-ui/src/export_dialog/srv3_table.rs	YTSubConverter	product name on a style's tag, untranslated as in qt-final ExportDialog.qml
 src/tools-ui/src/export_dialog.rs	en	example language code in the empty Language field, untranslated as in qt-final ExportDialog.qml
 src/tools-ui/src/find_replace_panel/view.rs	Aa	Match case button face, untranslated as in qt-final SearchTool.qml
@@ -21,3 +22,4 @@ src/app/src/api_host/tests.rs	Plugin	test data: API caller label in a unit test,
 src/app/src/api_host/tests.rs	Chains	test data: plugin name in a unit test, never shown
 src/tools-ui/src/minor_dialogs/columns.rs	\\blur, \\bord, \\3c	ASS override tag names, untranslated in qt-final's ColumnsWindow.qml
 src/app/src/api_host/tests.rs	Claude Code	test data: an agent's name in a unit test, never shown
+src/app/src/api_host/automation.rs	Another document became active while the script loaded, so it didn't run.	answer of automation.run to the AI agent, English like the API's other answers

@@ -14,6 +14,7 @@ pub(crate) type SubmenuClosed = Rc<dyn Fn()>;
 #[derive(Default)]
 struct SubmenuProviders {
     by_id: HashMap<String, SubmenuProvider>,
+    additions: HashMap<String, SubmenuProvider>,
     static_rows: HashMap<String, Vec<MenuItem>>,
     opened: HashMap<String, SubmenuOpened>,
     closed: HashMap<String, SubmenuClosed>,
@@ -33,6 +34,18 @@ pub fn register_submenu_provider(
 ) {
     cx.default_global::<SubmenuProviders>()
         .by_id
+        .insert(id.into(), Rc::new(provider));
+}
+
+/// Builds rows that follow the static or provided rows of the submenu `id`, whenever it opens.
+/// A later registration for the same id wins.
+pub fn register_submenu_additions(
+    cx: &mut App,
+    id: impl Into<String>,
+    provider: impl Fn(&mut App) -> Vec<MenuItem> + 'static,
+) {
+    cx.default_global::<SubmenuProviders>()
+        .additions
         .insert(id.into(), Rc::new(provider));
 }
 
@@ -127,13 +140,16 @@ fn fill_children(items: &mut [MenuItem], cx: &mut App) {
         else {
             continue;
         };
-        let Some(provider) = cx
-            .try_global::<SubmenuProviders>()
-            .and_then(|p| p.by_id.get(id.as_ref()).cloned())
-        else {
+        let Some(providers) = cx.try_global::<SubmenuProviders>() else {
             continue;
         };
-        let rows = provider(cx);
+        let provider = providers.by_id.get(id.as_ref()).cloned();
+        let additions = providers.additions.get(id.as_ref()).cloned();
+        if provider.is_none() && additions.is_none() {
+            continue;
+        }
+        let rows = provider.map(|rows| rows(cx)).unwrap_or_default();
+        let added = additions.map(|rows| rows(cx)).unwrap_or_default();
         let static_rows = cx
             .default_global::<SubmenuProviders>()
             .static_rows
@@ -144,5 +160,6 @@ fn fill_children(items: &mut [MenuItem], cx: &mut App) {
         } else {
             rows
         };
+        children.extend(added);
     }
 }

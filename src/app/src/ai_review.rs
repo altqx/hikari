@@ -23,13 +23,15 @@ use hikari_panel_tabs::TabReview;
 use hikari_settings::ids;
 use hikari_shell::{
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, active_shell_window, document_project, document_settings_window, status_bars,
+    WorkspaceHandle, document_project, document_settings_window, set_review_waiting,
+    shell_window_of,
 };
 use hikari_tools::translation_mode::translation_mode_on;
-use hikari_tools_ui::{ORIGINAL_PANEL_NAME, translation_mode_on as is_translation_mode_on};
+use hikari_tools_ui::ORIGINAL_PANEL_NAME;
 use serde_json::json;
 
 use crate::api_host::with_api_host;
+use crate::assistant_wiring::translation_mode_on_in;
 
 pub const INLINE_CALLER_ID: &str = "ai:inline";
 const INLINE_CALLER_LABEL: &str = "AI";
@@ -502,9 +504,7 @@ pub fn install_ai_review(
     let mut was_on = false;
     cx.subscribe(&hub, move |hub, _: &ReviewHubChanged, cx| {
         let (on, waiting) = (hub.read(cx).on(), hub.read(cx).waiting(cx));
-        for status_bar in status_bars(cx) {
-            status_bar.update(cx, |bar, cx| bar.set_review_waiting(waiting, cx));
-        }
+        set_review_waiting(waiting, cx);
         if was_on != on {
             was_on = on;
             cx.refresh_windows();
@@ -538,26 +538,28 @@ pub(crate) fn tab_reviews(hub: &Entity<AiReviewHub>, cx: &App) -> HashMap<Docume
         .collect()
 }
 
-/// While the active window shows its Original text panel, AI translations show there and not over
-/// the Grid. `dock` is one of the windows to follow.
+/// While the window of `dock` shows its Original text panel, AI translations show there and not
+/// over its Grid.
 pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let area = dock.read(cx).dock_area().clone();
     let floating = dock.read(cx).floating_host().clone();
-    cx.observe(dock, |_, cx| place_translations(cx)).detach();
-    cx.observe(&area, |_, cx| place_translations(cx)).detach();
-    cx.observe(&floating, |_, cx| place_translations(cx))
-        .detach();
-}
-
-fn place_translations(cx: &mut App) {
-    let dock = crate::panels::dock(active_shell_window(cx), cx);
-    let (Some(dock), Some(layer)) = (dock, InlineAiLayer::global(cx)) else {
-        return;
+    let main = dock.read(cx).main_window_id();
+    let weak = dock.downgrade();
+    let follow = move |cx: &mut App| {
+        let (Some(dock), Some(layer)) = (weak.upgrade(), InlineAiLayer::global(cx)) else {
+            return;
+        };
+        let shown = shell_window_of(main, cx)
+            .is_some_and(|shell| translation_mode_on_in(shell, cx))
+            && dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
+        layer.update(cx, |layer, cx| {
+            layer.set_translation_shown_elsewhere(main, shown, cx);
+        });
     };
-    let shown = is_translation_mode_on(cx) && dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
-    layer.update(cx, |layer, cx| {
-        layer.set_translation_shown_elsewhere(shown, cx);
-    });
+    let (on_dock, on_area) = (follow.clone(), follow.clone());
+    cx.observe(dock, move |_, cx| on_dock(cx)).detach();
+    cx.observe(&area, move |_, cx| on_area(cx)).detach();
+    cx.observe(&floating, move |_, cx| follow(cx)).detach();
 }
 
 fn follow_project(controller: &InlineAiController, cx: &mut App) {

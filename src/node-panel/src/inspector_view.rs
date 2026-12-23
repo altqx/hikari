@@ -1,22 +1,41 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollHandle, SharedString, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, ScrollHandle, SharedString, Stateful, Subscription, Task, Window,
+    accesskit, canvas, div, prelude::*, px,
 };
+use gpui_component::input::{Input, InputEvent};
 use hikari_dock::{BasePanel, Panel, PanelEvent};
+use hikari_settings::WindowId;
+use hikari_shell::controls::{
+    CheckBox, CheckState, ChoiceDetail, ChoiceSearch, ComboBox, ControlColours, EditableComboBox,
+    FieldLook, Segment, SegmentedButtons, TextArea, TextField, ToolButton, ValueHandler,
+    accessible_slider, control_scope, field_frame, rgba, tab_focused, with_tooltip,
+    with_tooltip_content,
+};
+use hikari_shell::{
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, FontFamilyBoxEvent, FontFamilyBoxView,
+    I18nHandle, SettingsHandle, TagColour, key_dispatch_context, shell_window_of,
+};
+use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::{Map, Value, json};
 
 use crate::controller::{FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow};
+use crate::field_inputs::{
+    CancelTyping, FieldInputs, FieldText, Scrub, StepDown, StepDownFine, StepUp, StepUpFine,
+    VALUE_FIELD_CONTEXT, bind_value_field_keys, value_font,
+};
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
+use crate::text::{dispatch_global_key, field_title, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha, button,
-    code_spans, combo, icon, menu_popup, port_marker, tool_button,
+    CONTROL_HEIGHT, Pal, RADIUS, alpha, button, code_spans, icon, icon_text_button, port_marker,
+    tool_button,
 };
 
 pub const PANEL_NODE_INSPECTOR: &str = "NodeInspector";
@@ -28,59 +47,22 @@ struct FieldColumns<'a> {
     list_type: &'a str,
 }
 
+const SEGMENTED_CHOICES: usize = 4;
 const SMALL_CONTROL: f32 = 22.0;
 const DRAG_DISTANCE: f32 = 10.0;
 const PIXELS_PER_STEP: f32 = 4.0;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Scrub {
-    value: f64,
-    blank: bool,
-    min: Option<f64>,
-    max: Option<f64>,
-    step: f64,
-    fine: f64,
-    decimals: usize,
-}
-
-impl Scrub {
-    fn clamped(&self, v: f64) -> f64 {
-        let v = self.min.map_or(v, |m| v.max(m));
-        self.max.map_or(v, |m| v.min(m))
-    }
-
-    fn rounded(&self, v: f64) -> f64 {
-        let p = 10f64.powi(self.decimals as i32);
-        (v * p).round() / p
-    }
-
-    fn shown(&self, v: f64) -> String {
-        let s = format!("{:.*}", self.decimals, self.rounded(v));
-        if s.contains('.') {
-            s.trim_end_matches('0').trim_end_matches('.').to_owned()
-        } else {
-            s
-        }
-    }
-
-    fn base(&self) -> f64 {
-        if self.blank {
-            self.min.unwrap_or(0.0)
-        } else {
-            self.value
-        }
-    }
-}
+const REPEAT_DELAY: Duration = Duration::from_millis(300);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Where a typed or scrubbed number goes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Slot {
     Whole,
     Index(usize),
 }
 
-/// The control being edited by keystrokes or a drag.
-#[derive(Debug, Clone, PartialEq)]
+/// What a text or number field edits.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Target {
     Name,
     Text {
@@ -122,16 +104,10 @@ enum Target {
     },
 }
 
-struct Editing {
-    target: Target,
-    input: TextInput,
-    retyped: bool,
-    scrub: Option<Scrub>,
-}
-
 struct ScrubDrag {
     target: Target,
     scrub: Scrub,
+    shown: f64,
     press_x: Pixels,
     scrubbing: bool,
 }
@@ -143,33 +119,60 @@ struct SliderDrag {
     alpha: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum MenuTarget {
-    Choice(String),
-    Style(String),
-    TagChoice(String, usize),
-    TagStyle(String, usize),
-}
-
 /// The Node panel of Node effects mode: the selected nodes' fields and last-run values
 /// (`NodeInspector.qml`, `NodeFieldEditor.qml`, `NodeTagListEditor.qml`).
 pub struct NodeInspectorView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    editing: Option<Editing>,
+    fields: FieldInputs<Target>,
+    fonts: HashMap<Target, FontBox>,
+    place: GraphPlace,
     drag: Option<ScrubDrag>,
     slider: Option<SliderDrag>,
+    held_stepper: Option<Task<()>>,
+    stepper_repeated: bool,
     name_refusal: String,
     refusals: HashMap<String, String>,
-    menu: Option<Menu>,
-    menu_target: Option<MenuTarget>,
+    colours: Option<Entity<ColourPopover>>,
+    colour_pick: Option<ColourPick>,
     probes: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     selection: Vec<String>,
+    drawn: Vec<FormFieldRow>,
+    card: Option<CardInput>,
     _subscriptions: Vec<Subscription>,
 }
 
+/// The input that a view on a node's card edits, in place of the selected nodes' fields.
+struct CardInput {
+    node: String,
+    field: FormFieldRow,
+    zoom: f32,
+    width: f32,
+}
+
+struct FontBox {
+    view: Entity<FontFamilyBoxView>,
+    drawn: bool,
+    _events: Subscription,
+}
+
+/// What the colour popover is open for, and the value Cancel puts back.
+struct ColourPick {
+    target: Target,
+    before: Option<Value>,
+}
+
+/// The document, graph and group whose nodes are selected.
+type GraphPlace = (Option<EntityId>, Option<LineId>, Vec<String>);
+
 impl EventEmitter<PanelEvent> for NodeInspectorView {}
+
+fn row_title(f: &FormFieldRow, cx: &App) -> String {
+    f.label
+        .as_deref()
+        .map_or_else(|| field_title(cx, &f.name), label_text)
+}
 
 fn label_text(name: &str) -> String {
     let spaced = name.replace('_', " ");
@@ -177,6 +180,37 @@ fn label_text(name: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+fn choice_label(f: &FormFieldRow, index: usize) -> SharedString {
+    f.choice_items
+        .get(index)
+        .map(|item| item.label.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| label_text(&f.choices[index]))
+        .into()
+}
+
+fn choice_details(f: &FormFieldRow) -> Vec<ChoiceDetail> {
+    f.choices
+        .iter()
+        .enumerate()
+        .map(|(index, id)| ChoiceDetail {
+            id: id.clone().into(),
+            group: f
+                .choice_items
+                .get(index)
+                .and_then(|item| item.group.clone())
+                .map(SharedString::from),
+        })
+        .collect()
+}
+
+fn choice_search(cx: &App) -> ChoiceSearch {
+    ChoiceSearch {
+        placeholder: tr(cx, "nodes-choice-search-placeholder").into(),
+        no_matches: tr(cx, "nodes-choice-no-matches").into(),
     }
 }
 
@@ -206,6 +240,10 @@ fn text_of(v: Option<&Value>) -> String {
     }
 }
 
+fn typed_number(text: &str) -> Option<f64> {
+    text.trim().parse().ok().filter(|n: &f64| n.is_finite())
+}
+
 fn number_value(v: f64) -> Value {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         json!(v as i64)
@@ -218,12 +256,10 @@ fn is_hex_colour(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn hex_rgba(s: &str) -> Option<gpui::Rgba> {
-    if !is_hex_colour(s) {
-        return None;
-    }
-    let n = u32::from_str_radix(&s[1..], 16).ok()?;
-    Some(gpui::rgb(n))
+fn hex_colour(s: &str) -> Option<u32> {
+    is_hex_colour(s)
+        .then(|| u32::from_str_radix(&s[1..], 16).ok())
+        .flatten()
 }
 
 fn fade7_values(v: Option<&Value>) -> Vec<f64> {
@@ -254,47 +290,260 @@ fn wired(f: &FormFieldRow) -> bool {
 
 impl NodeInspectorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let effects = NodeEffects::global(cx);
-        let focus = cx.focus_handle();
-        let subscriptions = vec![
-            cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {
-                if *event == NodeEffectsEvent::Changed {
-                    this.graph_changed(cx);
-                }
-            }),
-            cx.on_blur(&focus, window, |this, _, cx| {
-                this.finish_edit(cx);
-            }),
-        ];
-        Self {
+        bind_value_field_keys(cx);
+        let effects = NodeEffects::of(window, cx);
+        let shell = shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
+        let colours = i18n.zip(settings).map(|(i18n, settings)| {
+            cx.new(|cx| ColourPopover::installed(i18n, settings, shell, cx))
+        });
+        let graph = cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {
+            if *event == NodeEffectsEvent::Changed {
+                this.graph_changed(cx);
+            }
+        });
+        let picks = colours
+            .as_ref()
+            .map(|colours| cx.subscribe_in(colours, window, Self::colour_event));
+        let mut this = Self {
             effects,
-            focus,
+            focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            editing: None,
+            fields: FieldInputs::default(),
+            fonts: HashMap::new(),
+            place: GraphPlace::default(),
             drag: None,
             slider: None,
+            held_stepper: None,
+            stepper_repeated: false,
             name_refusal: String::new(),
             refusals: HashMap::new(),
-            menu: None,
-            menu_target: None,
+            colours,
+            colour_pick: None,
             probes: Rc::new(RefCell::new(HashMap::new())),
             selection: Vec::new(),
-            _subscriptions: subscriptions,
+            drawn: Vec::new(),
+            card: None,
+            _subscriptions: std::iter::once(graph).chain(picks).collect(),
+        };
+        (this.place, this.selection) = this.selected(cx);
+        this
+    }
+
+    /// The editor of `field` on `node`'s card, as qt-final's `NodeFieldEditor.onCard`.
+    pub(crate) fn on_card(
+        node: String,
+        field: FormFieldRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(window, cx);
+        this.colours = None;
+        this.card = Some(CardInput {
+            node,
+            field,
+            zoom: 1.0,
+            width: 0.0,
+        });
+        this
+    }
+
+    pub(crate) fn set_card(&mut self, field: FormFieldRow, zoom: f32, width: f32) {
+        if let Some(card) = &mut self.card {
+            card.field = field;
+            card.zoom = zoom;
+            card.width = width;
         }
     }
 
+    /// Why the value typed on the card was refused.
+    pub(crate) fn card_refusal(&self) -> Option<&str> {
+        let card = self.card.as_ref()?;
+        let refusal = self.refusals.get(&card.field.name)?;
+        (!refusal.is_empty()).then_some(refusal)
+    }
+
+    fn zoom(&self) -> f32 {
+        self.card.as_ref().map_or(1.0, |card| card.zoom)
+    }
+
+    fn scaled(&self, length: f32) -> Pixels {
+        px(length * self.zoom())
+    }
+
+    fn control_height(&self) -> f32 {
+        if self.card.is_some() {
+            SMALL_CONTROL * self.zoom()
+        } else {
+            CONTROL_HEIGHT
+        }
+    }
+
+    fn value_font(&self, mono: bool, cx: &App) -> (SharedString, f32) {
+        let (family, size) = value_font(mono, cx);
+        (family, size * self.zoom())
+    }
+
+    fn selected(&self, cx: &App) -> (GraphPlace, Vec<String>) {
+        let effects = self.effects.read(cx);
+        let c = effects.controller();
+        let document = effects.session_entity().map(Entity::entity_id);
+        (
+            (document, c.current(), c.path().to_vec()),
+            c.selection().to_vec(),
+        )
+    }
+
     fn graph_changed(&mut self, cx: &mut Context<Self>) {
-        let selection = self.effects.read(cx).controller().selection().to_vec();
-        if selection != self.selection {
-            self.selection = selection;
+        if self.card.is_some() {
+            cx.notify();
+            return;
+        }
+        let (place, selection) = self.selected(cx);
+        let same_place = self.place == place;
+        self.place = place;
+        if !same_place || selection != self.selection {
+            let before = std::mem::replace(&mut self.selection, selection);
+            if same_place {
+                self.finish_typing_for(before, cx);
+            }
             self.effects
                 .update(cx, |e, cx| e.controller_mut(cx).cancel_pick());
             self.name_refusal.clear();
             self.refusals.clear();
-            self.editing = None;
-            self.menu = None;
+            self.fields.restart();
+            self.fonts.clear();
         }
         cx.notify();
+    }
+
+    /// Writes what was typed for the nodes in `before`, which another selection has replaced.
+    fn finish_typing_for(&mut self, before: Vec<String>, cx: &mut Context<Self>) {
+        let retyped = self.fields.retyped();
+        let fonts = self.typed_fonts(cx);
+        if retyped.is_empty() && fonts.is_empty() {
+            return;
+        }
+        let effects = self.effects.clone();
+        let select = |nodes: Vec<String>, cx: &mut Context<Self>| {
+            effects.update(cx, |e, cx| e.controller_mut(cx).set_selection(nodes));
+        };
+        select(before.clone(), cx);
+        for target in &retyped {
+            self.finish_edit(target, cx);
+        }
+        for (target, family) in fonts {
+            self.write_font(&target, family, cx);
+        }
+        let after = self.effects.read(cx).controller().selection().to_vec();
+        for (from, to) in before.iter().zip(after) {
+            for node in self.selection.iter_mut().filter(|node| *node == from) {
+                node.clone_from(&to);
+            }
+        }
+        select(self.selection.clone(), cx);
+    }
+
+    fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        for target in self.fields.retyped() {
+            self.finish_edit(&target, cx);
+        }
+        for (target, family) in self.typed_fonts(cx) {
+            self.write_font(&target, family, cx);
+        }
+    }
+
+    fn typed_fonts(&mut self, cx: &mut Context<Self>) -> Vec<(Target, String)> {
+        self.fonts
+            .iter()
+            .filter_map(|(target, font)| {
+                let family = font.view.update(cx, |view, _| view.take_typed())?;
+                Some((target.clone(), family))
+            })
+            .collect()
+    }
+
+    fn write_font(&mut self, target: &Target, family: String, cx: &mut Context<Self>) {
+        match target {
+            Target::Font(field) => {
+                let current = self.field(field, cx).map(|f| text_of(f.value.as_ref()));
+                if current.as_deref() == Some(&family)
+                    || !self.apply(field, Value::String(family), cx)
+                {
+                    return;
+                }
+            }
+            Target::TagText { field, row, .. } => {
+                let current = self.tag_row_value(field, *row, cx);
+                if current.is_none_or(|row| text_of(Some(&row.value)) == family) {
+                    return;
+                }
+                self.set_tag_value(field, *row, Value::String(family), cx);
+            }
+            _ => return,
+        }
+        self.commit(cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn font_box(
+        &mut self,
+        target: Target,
+        text: &str,
+        placeholder: &str,
+        label: String,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (family, size) = self.value_font(false, cx);
+        let height = self.control_height();
+        let state = self.spoken_state_of(&target, cx);
+        let font = self.fonts.entry(target.clone()).or_insert_with(|| {
+            let mut families = cx.text_system().all_font_names();
+            families.retain(|family| !family.starts_with('.'));
+            families.sort_by_key(|family| family.to_lowercase());
+            families.dedup();
+            let view = cx.new(|cx| {
+                FontFamilyBoxView::new(families, window, cx)
+                    .fill()
+                    .with_label(label)
+            });
+            let events = cx.subscribe(&view, move |this, _, event: &FontFamilyBoxEvent, cx| {
+                let (FontFamilyBoxEvent::Picked(family)
+                | FontFamilyBoxEvent::EditingFinished(family)) = event;
+                this.write_font(&target, family.clone(), cx);
+            });
+            FontBox {
+                view,
+                drawn: true,
+                _events: events,
+            }
+        });
+        font.drawn = true;
+        font.view.update(cx, |view, cx| {
+            view.set_font(family, size);
+            view.set_height(height);
+            view.set_disabled(!enabled);
+            view.set_description(state);
+            view.set_placeholder(placeholder, window, cx);
+            view.set_text(text, window, cx);
+        });
+        font.view.clone().into_any_element()
+    }
+
+    pub(crate) fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.fields.typing(window, cx)
+            || self
+                .fonts
+                .values()
+                .any(|font| font.view.focus_handle(cx).is_focused(window))
+    }
+
+    fn drop_undrawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.drop_undrawn(&self.focus, window, cx);
+        self.fonts.retain(|_, font| std::mem::take(&mut font.drawn));
     }
 
     fn editable(&self, cx: &App) -> bool {
@@ -311,6 +560,12 @@ impl NodeInspectorView {
     }
 
     fn field(&self, name: &str, cx: &App) -> Option<FormFieldRow> {
+        if let Some(card) = &self.card {
+            let effects = self.effects.read(cx);
+            return effects
+                .controller()
+                .card_field(&card.node, name, effects.document(cx)?);
+        }
         self.models(cx)
             .1?
             .fields
@@ -319,18 +574,23 @@ impl NodeInspectorView {
     }
 
     fn apply(&mut self, name: &str, value: Value, cx: &mut Context<Self>) -> bool {
-        let refusal = self
-            .effects
-            .read(cx)
-            .controller()
-            .field_refusal(name, &value)
-            .unwrap_or_default();
+        let node = self.card.as_ref().map(|card| card.node.clone());
+        let c = self.effects.read(cx).controller();
+        let refusal = match &node {
+            Some(node) => c.node_field_refusal(node, name, &value),
+            None => c.field_refusal(name, &value),
+        }
+        .unwrap_or_default();
         let ok = refusal.is_empty();
         self.refusals.insert(name.to_owned(), refusal);
         if ok {
-            let name = name.to_owned();
             self.effects.update(cx, |e, cx| {
-                e.with_document(cx, |c, s| c.set_selected_field(&name, &value, s));
+                e.with_document(cx, |c, s| match &node {
+                    Some(node) => c.set_field(node, name, &value, s),
+                    None => {
+                        c.set_selected_field(name, &value, s);
+                    }
+                });
             });
         }
         cx.notify();
@@ -347,9 +607,12 @@ impl NodeInspectorView {
 
     fn reset(&mut self, name: &str, cx: &mut Context<Self>) {
         self.refusals.remove(name);
-        let name = name.to_owned();
+        let node = self.card.as_ref().map(|card| card.node.clone());
         self.effects.update(cx, |e, cx| {
-            e.with_document(cx, |c, s| c.reset_selected_field(&name, s));
+            e.with_document(cx, |c, s| match &node {
+                Some(node) => c.reset_field(node, name, s),
+                None => c.reset_selected_field(name, s),
+            });
         });
         cx.notify();
     }
@@ -570,115 +833,130 @@ impl NodeInspectorView {
         }
     }
 
-    fn step_by(
-        &mut self,
-        target: &Target,
-        scrub: Scrub,
-        count: f64,
-        fine: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let next = scrub.rounded(
-            scrub.clamped(scrub.base() + count * if fine { scrub.fine } else { scrub.step }),
-        );
-        if next != scrub.value || scrub.blank {
+    fn step_by(&mut self, target: &Target, count: f64, fine: bool, cx: &mut Context<Self>) {
+        if let Some(next) = self.fields.step(target, count, fine) {
             self.scrub_edited(target, next, cx);
         }
     }
 
-    fn start_edit(
+    fn hold_stepper(&mut self, target: Target, count: f64, cx: &mut Context<Self>) {
+        self.stepper_repeated = false;
+        self.held_stepper = Some(cx.spawn(async move |this, cx| {
+            let mut wait = REPEAT_DELAY;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = REPEAT_INTERVAL;
+                let stepped = this.update(cx, |this, cx| {
+                    this.stepper_repeated = true;
+                    this.step_by(&target, count, false, cx);
+                });
+                if stepped.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn field_event(
         &mut self,
-        target: Target,
-        text: String,
-        scrub: Option<Scrub>,
-        select_all: bool,
+        target: &Target,
+        event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.finish_edit(cx);
-        let input = if select_all {
-            TextInput::selected_all(text)
-        } else {
-            TextInput::new(text)
-        };
-        self.editing = Some(Editing {
-            target,
-            input,
-            retyped: false,
-            scrub,
-        });
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    fn finish_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.editing.take() else {
-            return;
-        };
-        let text = ed.input.text.clone();
-        match &ed.target {
-            Target::Name => self.finish_name(&text, cx),
-            Target::Text { .. }
-            | Target::Code(_)
-            | Target::ListItem { .. }
-            | Target::TagText { .. }
-            | Target::TagDrawing { .. } => self.commit(cx),
-            Target::Colour(field) | Target::Font(field) => {
-                let current = self
-                    .field(field, cx)
-                    .map(|f| text_of(f.value.as_ref()))
-                    .unwrap_or_default();
-                if text != current && self.apply(field, Value::String(text), cx) {
-                    self.commit(cx);
+        let number = matches!(target, Target::Scrub { .. } | Target::TagScrub { .. });
+        match event {
+            InputEvent::Change => {
+                self.fields.mark_retyped(target);
+                if let Some(text) = self.fields.text(target, cx) {
+                    self.typed(target, text, cx);
                 }
             }
-            Target::Style(field) => {
-                if self.apply(field, Value::String(text), cx) {
-                    self.commit(cx);
-                }
+            InputEvent::PressEnter { .. } if !matches!(target, Target::Code(_)) => {
+                self.finish_edit(target, cx);
             }
-            Target::TagColour { field, row } => {
-                let current = self
-                    .tag_row_value(field, *row, cx)
-                    .map(|r| text_of(Some(&r.value)))
-                    .unwrap_or_default();
-                if is_hex_colour(&text) && text != current {
-                    self.set_tag_value(field, *row, Value::String(text), cx);
-                    self.commit(cx);
-                }
+            InputEvent::PressEnter { .. } => {}
+            InputEvent::Focus if number => {
+                self.fields.start_typing_value(target, window, cx);
             }
-            Target::Scrub { field, slot, typed } => {
-                if ed.retyped && *typed {
-                    match slot {
-                        Slot::Whole => self.apply_typed(field, &text, cx),
-                        Slot::Index(_) => {
-                            let t = text.trim();
-                            let v = t
-                                .parse::<f64>()
-                                .ok()
-                                .filter(|_| !t.is_empty())
-                                .map_or_else(|| Value::String(text.clone()), number_value);
-                            if let Some(f) = self.field(field, cx) {
-                                let value =
-                                    Self::with_slot(&point_values(f.value.as_ref()), slot, v);
-                                self.apply(field, value, cx);
-                            }
-                        }
-                    }
+            InputEvent::Focus => {}
+            InputEvent::Blur => {
+                self.finish_edit(target, cx);
+                if number {
+                    self.fields.show_value(target, window, cx);
                 }
-                self.commit(cx);
-            }
-            Target::TagScrub { .. } => {
-                if ed.retyped
-                    && let Ok(n) = text.trim().parse::<f64>()
-                    && !text.trim().is_empty()
-                {
-                    self.scrub_edited(&ed.target, n, cx);
-                }
-                self.commit(cx);
             }
         }
         cx.notify();
+    }
+
+    fn cancel_typing(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.fields.show_value(target, window, cx);
+        let refused = match target {
+            Target::Scrub { field, .. } => self.refusals.remove(field),
+            _ => None,
+        }
+        .is_some_and(|refusal| !refusal.is_empty());
+        if typed || refused {
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// Ends the typing in a field: text that waited for this is written now.
+    fn finish_edit(&mut self, target: &Target, cx: &mut Context<Self>) {
+        if let Some(text) = self.fields.take_retyped(target, cx) {
+            match target {
+                Target::Name => self.finish_name(&text, cx),
+                Target::Colour(field) | Target::Font(field) | Target::Style(field) => {
+                    let current = self
+                        .field(field, cx)
+                        .map(|f| text_of(f.value.as_ref()))
+                        .unwrap_or_default();
+                    if text != current {
+                        self.apply(field, Value::String(text), cx);
+                    }
+                }
+                Target::TagColour { field, row } => {
+                    if is_hex_colour(&text) {
+                        self.set_tag_value(field, *row, Value::String(text), cx);
+                    }
+                }
+                Target::TagText {
+                    field,
+                    row,
+                    live: false,
+                } => self.set_tag_value(field, *row, Value::String(text), cx),
+                Target::Scrub {
+                    field,
+                    slot,
+                    typed: true,
+                } => match slot {
+                    Slot::Whole => self.apply_typed(field, &text, cx),
+                    Slot::Index(_) => {
+                        let v =
+                            typed_number(&text).map_or_else(|| Value::String(text), number_value);
+                        if let Some(f) = self.field(field, cx) {
+                            let value = Self::with_slot(&point_values(f.value.as_ref()), slot, v);
+                            self.apply(field, value, cx);
+                        }
+                    }
+                },
+                Target::TagScrub { .. } => {
+                    if let Some(n) = typed_number(&text) {
+                        self.scrub_edited(target, n, cx);
+                    }
+                }
+                Target::Text { .. }
+                | Target::Code(_)
+                | Target::Scrub { typed: false, .. }
+                | Target::ListItem { .. }
+                | Target::TagText { live: true, .. }
+                | Target::TagDrawing { .. } => {}
+            }
+        }
+        self.commit(cx);
     }
 
     fn finish_name(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -705,229 +983,93 @@ impl NodeInspectorView {
             self.effects.update(cx, |e, cx| {
                 e.with_document(cx, |c, s| c.rename_node(&id, &to, s));
             });
+            for node in self.selection.iter_mut().filter(|node| **node == id) {
+                node.clone_from(&to);
+            }
         }
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        if let Some(m) = self.menu.as_mut() {
-            match m.handle_key(ks) {
-                MenuKey::Close => self.menu = None,
-                MenuKey::Pick(id) => {
-                    self.menu = None;
-                    self.pick_menu(&id, window, cx);
-                }
-                MenuKey::Handled => {}
-            }
+        let typing = self.typing(window, cx)
+            || key_dispatch_context(&window.context_stack(), cx).in_text_field;
+        if dispatch_global_key(ks, typing, window, cx) {
             cx.stop_propagation();
-            cx.notify();
-            return;
         }
-        let Some(ed) = self.editing.as_mut() else {
-            if dispatch_global_key(ks, window, cx) {
-                cx.stop_propagation();
+    }
+
+    /// Text that goes to the graph with each keystroke.
+    fn typed(&mut self, target: &Target, text: String, cx: &mut Context<Self>) {
+        match target {
+            Target::Text {
+                field, live: true, ..
             }
-            return;
-        };
-        let code = matches!(ed.target, Target::Code(_));
-        if code && ks.key == "enter" && !ks.modifiers.control {
-            ed.input.insert("\n");
-            let text = ed.input.text.clone();
-            if let Target::Code(field) = ed.target.clone() {
-                self.apply(&field, Value::String(text), cx);
+            | Target::Code(field) => {
+                self.apply(field, Value::String(text), cx);
             }
-            cx.stop_propagation();
-            return;
-        }
-        if code && (ks.key == "up" || ks.key == "down") {
-            ed.input.move_line(ks.key == "down");
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if code && ks.key == "tab" {
-            ed.input.insert("    ");
-            let text = ed.input.text.clone();
-            if let Target::Code(field) = ed.target.clone() {
-                self.apply(&field, Value::String(text), cx);
-            }
-            cx.stop_propagation();
-            return;
-        }
-        let result = ed.input.handle_key_with_clipboard(ks, cx);
-        let target = ed.target.clone();
-        let scrub = ed.scrub;
-        match result {
-            TextKey::Edited => {
-                ed.retyped = true;
-                let text = ed.input.text.clone();
-                match &target {
-                    Target::Text {
-                        field, live: true, ..
+            Target::ListItem {
+                field,
+                index,
+                number,
+            } => {
+                if let Some(f) = self.field(field, cx) {
+                    let mut list = f
+                        .value
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let v = match typed_number(&text) {
+                        Some(n) if *number => number_value(n),
+                        _ => Value::String(text),
+                    };
+                    if *index < list.len() {
+                        list[*index] = v;
                     }
-                    | Target::Code(field) => {
-                        self.apply(field, Value::String(text), cx);
-                    }
-                    Target::ListItem {
-                        field,
-                        index,
-                        number,
-                    } => {
-                        if let Some(f) = self.field(field, cx) {
-                            let mut list = f
-                                .value
-                                .as_ref()
-                                .and_then(Value::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            let v = match text.trim().parse::<f64>() {
-                                Ok(n) if *number && !text.trim().is_empty() => number_value(n),
-                                _ => Value::String(text),
-                            };
-                            if *index < list.len() {
-                                list[*index] = v;
-                            }
-                            self.apply(field, Value::Array(list), cx);
-                        }
-                    }
-                    Target::TagText {
-                        field,
-                        row,
-                        live: true,
-                    } => {
-                        self.set_tag_value(field, *row, Value::String(text), cx);
-                    }
-                    Target::TagDrawing { field, row } => {
-                        let value = if text.is_empty() {
-                            self.tag_row_value(field, *row, cx)
-                                .and_then(|r| r.value.as_array().cloned())
-                                .filter(|a| a.len() == 4)
-                                .map_or(json!([0, 0, 0, 0]), Value::Array)
-                        } else {
-                            Value::String(text)
-                        };
-                        self.set_tag_value(field, *row, value, cx);
-                    }
-                    Target::Name => self.name_refusal.clear(),
-                    _ => {}
+                    self.apply(field, Value::Array(list), cx);
                 }
             }
-            TextKey::Accept => {
-                self.finish_edit(cx);
-            }
-            TextKey::Cancel => {
-                let field = match &target {
-                    Target::Scrub { field, .. } | Target::TagScrub { field, .. } => {
-                        Some(field.clone())
-                    }
-                    _ => None,
+            Target::TagText {
+                field,
+                row,
+                live: true,
+            } => self.set_tag_value(field, *row, Value::String(text), cx),
+            Target::TagDrawing { field, row } => {
+                let value = if text.is_empty() {
+                    self.tag_row_value(field, *row, cx)
+                        .and_then(|r| r.value.as_array().cloned())
+                        .filter(|a| a.len() == 4)
+                        .map_or(json!([0, 0, 0, 0]), Value::Array)
+                } else {
+                    Value::String(text)
                 };
-                if let Some(field) = field {
-                    self.refusals.remove(&field);
-                }
-                self.editing = None;
+                self.set_tag_value(field, *row, value, cx);
             }
-            TextKey::Up | TextKey::Down => {
-                if let Some(s) = scrub {
-                    let count = if result == TextKey::Up { 1.0 } else { -1.0 };
-                    self.step_by(&target, s, count, ks.modifiers.shift, cx);
-                    let shown = self.current_scrub(&target, cx).map(|s| s.shown(s.value));
-                    if let (Some(ed), Some(t)) = (self.editing.as_mut(), shown) {
-                        ed.input.set_text(t);
-                    }
-                }
-            }
-            TextKey::Ignored if !dispatch_global_key(ks, window, cx) => return,
+            Target::Name => self.name_refusal.clear(),
             _ => {}
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 
-    fn current_scrub(&self, target: &Target, cx: &App) -> Option<Scrub> {
-        match target {
-            Target::Scrub { field, slot, .. } => {
-                let f = self.field(field, cx)?;
-                let v = match slot {
-                    Slot::Whole => number_of(f.value.as_ref()),
-                    Slot::Index(i) => {
-                        if f.kind == "Fade7" {
-                            fade7_values(f.value.as_ref())[*i]
-                        } else {
-                            point_values(f.value.as_ref())[*i]
-                        }
-                    }
-                };
-                Some(Scrub {
-                    value: v,
-                    blank: false,
-                    min: None,
-                    max: None,
-                    step: 1.0,
-                    fine: 0.1,
-                    decimals: 3,
-                })
-            }
-            _ => None,
+    fn pick_choice(&mut self, field: &str, index: usize, cx: &mut Context<Self>) {
+        let choice = self
+            .field(field, cx)
+            .and_then(|f| f.choices.get(index).cloned());
+        if let Some(choice) = choice {
+            self.apply(field, Value::String(choice), cx);
         }
     }
 
-    fn pick_menu(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.menu_target.take() else {
-            return;
-        };
-        let Ok(index) = id.parse::<usize>() else {
-            return;
-        };
-        match target {
-            MenuTarget::Choice(field) => {
-                if let Some(f) = self.field(&field, cx)
-                    && let Some(c) = f.choices.get(index)
-                {
-                    self.apply(&field, Value::String(c.clone()), cx);
-                }
-            }
-            MenuTarget::Style(field) => {
-                if let Some(f) = self.field(&field, cx)
-                    && let Some(c) = f.choices.get(index)
-                    && self.apply(&field, Value::String(c.clone()), cx)
-                {
-                    self.commit(cx);
-                }
-            }
-            MenuTarget::TagChoice(field, row) => {
-                if let Some(f) = self.field(&field, cx)
-                    && let Some(c) = f.choices.get(index).cloned()
-                {
-                    self.set_tag(&field, row, &c, cx);
-                }
-            }
-            MenuTarget::TagStyle(field, row) => {
-                if let Some(f) = self.field(&field, cx)
-                    && let Some(c) = f.styles.get(index).cloned()
-                {
-                    self.set_tag_value(&field, row, Value::String(c), cx);
-                    self.commit(cx);
-                }
-            }
+    fn pick_tag(&mut self, field: &str, row: usize, index: usize, cx: &mut Context<Self>) {
+        let tag = self
+            .field(field, cx)
+            .and_then(|f| f.choices.get(index).cloned());
+        if let Some(tag) = tag {
+            self.set_tag(field, row, &tag, cx);
         }
-    }
-
-    fn open_menu(
-        &mut self,
-        target: MenuTarget,
-        key: &str,
-        items: Vec<String>,
-        current: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        let bounds = self.probes.borrow().get(key).copied().unwrap_or_default();
-        self.menu = Some(Menu::combo_list("inspector-combo", items, bounds, current));
-        self.menu_target = Some(target);
-        cx.notify();
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let pixels_per_step = PIXELS_PER_STEP * self.zoom();
         if let Some(d) = self.drag.as_mut() {
             if ev.pressed_button != Some(MouseButton::Left) {
                 return;
@@ -938,9 +1080,13 @@ impl NodeInspectorView {
             }
             d.scrubbing = true;
             let s = d.scrub;
-            let steps = (f32::from(dx) / PIXELS_PER_STEP).round() as f64;
+            let steps = (f32::from(dx) / pixels_per_step).round() as f64;
             let fine = ev.modifiers.shift;
-            let next = s.rounded(s.clamped(s.base() + steps * if fine { s.fine } else { s.step }));
+            let next = s.stepped(steps, fine).unwrap_or(s.value);
+            if next == d.shown {
+                return;
+            }
+            d.shown = next;
             let target = d.target.clone();
             self.scrub_edited(&target, next, cx);
             return;
@@ -968,12 +1114,7 @@ impl NodeInspectorView {
             if d.scrubbing {
                 self.commit(cx);
             } else {
-                let text = if d.scrub.blank {
-                    String::new()
-                } else {
-                    d.scrub.shown(d.scrub.value)
-                };
-                self.start_edit(d.target, text, Some(d.scrub), true, window, cx);
+                self.fields.focus(&d.target, window, cx);
             }
         }
         if self.slider.take().is_some() {
@@ -1027,14 +1168,98 @@ impl NodeInspectorView {
             )
             .into_any_element()
     }
+    /// What a screen reader says about `field` after its value.
+    fn spoken_state(&self, field: &FormFieldRow, cx: &App) -> String {
+        let changed = field
+            .changed
+            .then(|| tr(cx, "node-effects-changed-from-the-default"));
+        let refusal = self
+            .refusals
+            .get(&field.name)
+            .filter(|refusal| !refusal.is_empty())
+            .or(field.problem.as_ref())
+            .cloned();
+        [changed, refusal]
+            .into_iter()
+            .flatten()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 
-    fn is_editing(&self, target: &Target) -> bool {
-        self.editing.as_ref().is_some_and(|e| e.target == *target)
+    fn spoken_state_of(&self, target: &Target, cx: &App) -> String {
+        let (Target::Text { field, .. }
+        | Target::Colour(field)
+        | Target::Font(field)
+        | Target::Style(field)
+        | Target::Code(field)
+        | Target::Scrub { field, .. }) = target
+        else {
+            return String::new();
+        };
+        self.drawn
+            .iter()
+            .find(|row| row.name == *field)
+            .map_or_else(String::new, |row| self.spoken_state(row, cx))
+    }
+
+    /// What a screen reader calls the field for `target`.
+    fn spoken(&self, target: &Target, cx: &App) -> String {
+        let field = |name: &String| self.drawn.iter().find(|f| f.name == *name);
+        let title =
+            |name: &String| field(name).map_or_else(|| field_title(cx, name), |f| row_title(f, cx));
+        let tag = |name: &String, row: usize| field(name).and_then(|f| f.tag_rows.get(row));
+        let numbered = |id: &str, n: usize| tr_args(cx, id, &[&n.to_string()]);
+        let part = |kind: &str, slot: usize| match (kind, slot) {
+            ("Fade7", 0..3) => numbered("node-effects-alpha-103424a1", slot + 1),
+            ("Fade7", _) => numbered("node-effects-time-a3f45c76", slot - 2),
+            ("Clip", 0) => tr(cx, "node-effects-left"),
+            ("Clip", 1) => tr(cx, "node-effects-top"),
+            ("Clip", 2) => tr(cx, "node-effects-right"),
+            ("Clip", _) => tr(cx, "node-effects-bottom"),
+            (_, 0) => tr(cx, "node-effects-x-position"),
+            _ => tr(cx, "node-effects-y-position"),
+        };
+        match target {
+            Target::Name => tr(cx, "node-effects-name"),
+            Target::Code(name) if name == "code" => tr(cx, "node-effects-lua-code"),
+            Target::Text { field: name, .. }
+            | Target::Colour(name)
+            | Target::Font(name)
+            | Target::Style(name)
+            | Target::Code(name)
+            | Target::Scrub {
+                field: name,
+                slot: Slot::Whole,
+                ..
+            } => title(name),
+            Target::Scrub {
+                field: name,
+                slot: Slot::Index(slot),
+                ..
+            } => part(field(name).map_or("", |f| f.kind.as_str()), *slot),
+            Target::ListItem { index, .. } => numbered("node-effects-value-77936790", index + 1),
+            Target::TagScrub {
+                field: name,
+                row,
+                slot: Slot::Index(slot),
+            } => part(tag(name, *row).map_or("", |r| r.meta.kind.as_str()), *slot),
+            Target::TagScrub {
+                field: name, row, ..
+            }
+            | Target::TagText {
+                field: name, row, ..
+            }
+            | Target::TagColour { field: name, row } => {
+                tag(name, *row).map_or_else(String::new, |r| r.meta.tag.clone())
+            }
+            Target::TagDrawing { .. } => tr(cx, "node-effects-drawing-commands"),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn text_box(
-        &self,
+        &mut self,
         id: String,
         target: Target,
         text: String,
@@ -1042,71 +1267,71 @@ impl NodeInspectorView {
         mono: bool,
         refused: bool,
         enabled: bool,
-        pal: &Pal,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let editing = self.editing.as_ref().filter(|e| e.target == target);
-        let mut b = div()
-            .id(SharedString::from(id))
-            .h(px(CONTROL_HEIGHT))
-            .w_full()
-            .min_w_0()
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .rounded(px(RADIUS))
-            .bg(pal.field)
-            .border_px(px(if editing.is_some() || refused {
-                2.0
-            } else {
-                1.0
-            }))
-            .border_color(if refused {
-                pal.danger
-            } else if editing.is_some() {
-                pal.accent
-            } else if enabled {
-                pal.control
-            } else {
-                pal.disabled
-            })
-            .overflow_hidden()
-            .type_role(TypeRole::SMALL, cx)
-            .when(mono, |d| d.font_family(UiFont::mono_family(cx)));
-        b = match editing {
-            Some(ed) => b.child(ed.input.render(true, &placeholder, pal.text, pal)),
-            None if text.is_empty() => b.child(
-                div()
-                    .text_color(pal.muted)
-                    .whitespace_nowrap()
-                    .child(SharedString::from(placeholder)),
-            ),
-            None => b.child(
-                div()
-                    .text_color(if enabled { pal.text } else { pal.muted })
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(SharedString::from(text.clone())),
-            ),
+    ) -> TextField {
+        let state = self.fields.line(
+            &target,
+            FieldText {
+                text,
+                placeholder,
+                scrub: None,
+            },
+            Self::field_event,
+            window,
+            cx,
+        );
+        let (family, size) = self.value_font(mono, cx);
+        TextField::new(SharedString::from(id), &state)
+            .font(family, size)
+            .height(self.control_height())
+            .aria_label(self.spoken(&target, cx))
+            .aria_description(self.spoken_state_of(&target, cx))
+            .error(refused)
+            .disabled(!enabled)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn style_box(
+        &mut self,
+        id: String,
+        target: Target,
+        text: String,
+        placeholder: String,
+        styles: &[String],
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let text = FieldText {
+            text,
+            placeholder,
+            scrub: None,
         };
-        if enabled {
-            b = b.cursor(CursorStyle::IBeam).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    if !this.is_editing(&target) {
-                        this.start_edit(target.clone(), text.clone(), None, false, window, cx);
-                    }
-                }),
-            );
-        }
-        b
+        let state = self
+            .fields
+            .line(&target, text, Self::field_event, window, cx);
+        let items = styles.iter().map(SharedString::from).collect();
+        let (family, size) = self.value_font(false, cx);
+        let view = cx.weak_entity();
+        EditableComboBox::new(SharedString::from(id), &state, items)
+            .aria_label(self.spoken(&target, cx))
+            .aria_description(self.spoken_state_of(&target, cx))
+            .font(family, size)
+            .height(self.control_height())
+            .disabled(!enabled)
+            .on_select(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.fields.mark_retyped(&target);
+                    this.finish_edit(&target, cx);
+                });
+            })
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
     fn scrub_field(
-        &self,
+        &mut self,
         id: String,
         target: Target,
         scrub: Scrub,
@@ -1115,19 +1340,34 @@ impl NodeInspectorView {
         refused: bool,
         enabled: bool,
         pal: &Pal,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let editing = self.editing.as_ref().filter(|e| e.target == target);
-        let hovered_border = pal.text;
-        let border = if refused {
-            pal.danger
-        } else if !enabled {
-            pal.disabled
-        } else if editing.is_some() {
-            pal.accent
-        } else {
-            pal.control
+        let state = self.fields.line(
+            &target,
+            FieldText {
+                text: String::new(),
+                placeholder,
+                scrub: Some(scrub),
+            },
+            Self::field_event,
+            window,
+            cx,
+        );
+        let c = ControlColours::active(cx);
+        let focus = state.read(cx).focus_handle(cx);
+        let editing = enabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: !enabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: refused,
+            hover_fill: None,
         };
+        let (family, size) = self.value_font(false, cx);
+        let step_width = self.scaled(16.0);
+        let spoken = SharedString::from(self.spoken(&target, cx));
+        let spoken_state = SharedString::from(self.spoken_state_of(&target, cx));
         let stepper = |dir: f64, target: Target, cx: &mut Context<Self>| {
             let hover = pal.hover;
             div()
@@ -1135,102 +1375,151 @@ impl NodeInspectorView {
                     "{id}-{}",
                     if dir < 0.0 { "down" } else { "up" }
                 )))
-                .w(px(16.0))
+                .role(accesskit::Role::Button)
+                .aria_label(tr(
+                    cx,
+                    if dir < 0.0 {
+                        "node-effects-step-down"
+                    } else {
+                        "node-effects-step-up"
+                    },
+                ))
+                .w(step_width)
                 .h_full()
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS))
-                .type_role(TypeRole::SMALL, cx)
+                .text_size(px(size))
                 .text_color(if enabled { pal.muted } else { pal.disabled })
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
                 .child(if dir < 0.0 { "‹" } else { "›" })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        if enabled {
-                            let current = this.live_scrub(&target, scrub, cx);
-                            this.step_by(&target, current, dir, ev.modifiers.shift, cx);
-                        }
-                    }),
-                )
+                .when(enabled, |d| {
+                    let held = target.clone();
+                    d.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.hold_stepper(held.clone(), dir, cx);
+                        }),
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if !std::mem::take(&mut this.stepper_repeated) {
+                                this.step_by(&target, dir, false, cx);
+                            }
+                        },
+                    ))
+                })
         };
-        let shown = if scrub.blank {
-            placeholder.clone()
-        } else {
-            scrub.shown(scrub.value)
+        let ink = if enabled { c.text } else { c.muted };
+        let drag = target.clone();
+        let cancel = target.clone();
+        let steps = || {
+            let target = target.clone();
+            move |this: &mut Self, count: f64, fine: bool, cx: &mut Context<Self>| {
+                this.step_by(&target, count, fine, cx);
+            }
         };
-        let middle = match editing {
-            Some(ed) => div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(ed.input.render(true, "", pal.text, pal)),
-            None => {
-                let t = target.clone();
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_color(if scrub.blank || !enabled {
-                        pal.muted
-                    } else {
-                        pal.text
+        let (up, up_fine, down, down_fine) = (steps(), steps(), steps(), steps());
+        let middle = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .key_context(VALUE_FIELD_CONTEXT)
+            .on_action(cx.listener(move |this, _: &StepUp, _, cx| up(this, 1.0, false, cx)))
+            .on_action(cx.listener(move |this, _: &StepUpFine, _, cx| up_fine(this, 1.0, true, cx)))
+            .on_action(cx.listener(move |this, _: &StepDown, _, cx| down(this, -1.0, false, cx)))
+            .on_action(
+                cx.listener(move |this, _: &StepDownFine, _, cx| down_fine(this, -1.0, true, cx)),
+            )
+            .on_action(cx.listener(move |this, _: &CancelTyping, window, cx| {
+                this.cancel_typing(&cancel, window, cx);
+            }))
+            .child(
+                Input::new(&state)
+                    .aria_label(spoken.clone())
+                    .when(!spoken_state.is_empty(), |input| {
+                        input.aria_description(spoken_state.clone())
                     })
-                    .child(SharedString::from(shown))
-                    .when(enabled, |d| {
-                        d.cursor(CursorStyle::ResizeLeftRight).on_mouse_down(
+                    .appearance(false)
+                    .disabled(!enabled)
+                    .px(px(0.0))
+                    .py(px(0.0))
+                    .h_full()
+                    .text_center()
+                    .font_family(family)
+                    .text_size(px(size))
+                    .text_color(rgba(ink)),
+            )
+            .when(enabled && !editing, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .occlude()
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.finish_edit(cx);
                                 this.drag = Some(ScrubDrag {
-                                    target: t.clone(),
+                                    target: drag.clone(),
                                     scrub,
+                                    shown: scrub.value,
                                     press_x: ev.position.x,
                                     scrubbing: false,
                                 });
                             }),
-                        )
-                    })
-            }
-        };
-        div()
+                        ),
+                )
+            });
+        let view = cx.weak_entity();
+        let spin = target.clone();
+        field_frame(look, &c)
             .id(SharedString::from(id.clone()))
-            .h(px(CONTROL_HEIGHT))
-            .w_full()
-            .min_w(px(60.0))
-            .px(px(1.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(RADIUS))
-            .bg(pal.field)
-            .border_1()
-            .border_color(border)
-            .when(enabled && editing.is_none() && !refused, move |d| {
-                d.hover(move |s| s.border_color(hovered_border))
+            .role(accesskit::Role::SpinButton)
+            .aria_label(spoken)
+            .when(!spoken_state.is_empty(), |d| {
+                d.aria_description(spoken_state)
             })
-            .type_role(TypeRole::SMALL, cx)
+            .when(!scrub.blank, |d| d.aria_numeric_value(scrub.value))
+            .when_some(scrub.min, |d, min| d.aria_min_numeric_value(min))
+            .when_some(scrub.max, |d, max| d.aria_max_numeric_value(max))
+            .aria_numeric_value_step(scrub.step)
+            .when(enabled, |d| {
+                [
+                    (accesskit::Action::Increment, 1.0),
+                    (accesskit::Action::Decrement, -1.0),
+                ]
+                .into_iter()
+                .fold(d, |d, (action, count)| {
+                    let (view, spin) = (view.clone(), spin.clone());
+                    d.on_a11y_action(action, move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.step_by(&spin, count, false, cx);
+                            this.commit(cx);
+                        });
+                    })
+                })
+            })
+            .w_full()
+            .h(px(self.control_height()))
+            .min_w(self.scaled(60.0))
+            .when(self.card.is_some() && refused, |d| d.border_2())
             .child(stepper(-1.0, target.clone(), cx))
             .child(middle)
             .when(!unit.is_empty(), |d| {
                 d.child(
                     div()
-                        .mr(px(2.0))
-                        .type_role(TypeRole::SMALL, cx)
+                        .mr(self.scaled(2.0))
+                        .text_size(px(size))
                         .text_color(pal.muted)
                         .child(SharedString::from(unit.clone())),
                 )
@@ -1239,33 +1528,129 @@ impl NodeInspectorView {
             .into_any_element()
     }
 
-    fn live_scrub(&self, target: &Target, fallback: Scrub, cx: &App) -> Scrub {
-        let mut s = fallback;
-        if let Some(cur) = self.current_scrub(target, cx) {
-            s.value = cur.value;
+    fn colour_event(
+        &mut self,
+        _: &Entity<ColourPopover>,
+        event: &ColourPopoverEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ColourPopoverEvent::Preview(colour) => self.colour_picked(*colour, cx),
+            ColourPopoverEvent::Accept(_) => {
+                self.colour_pick = None;
+                window.focus(&self.focus, cx);
+            }
+            ColourPopoverEvent::Cancel => {
+                if let Some(ColourPick {
+                    target,
+                    before: Some(before),
+                }) = self.colour_pick.take()
+                {
+                    self.set_colour(&target, before, cx);
+                }
+                window.focus(&self.focus, cx);
+            }
+            ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
         }
-        s
     }
 
-    fn swatch(&self, value: &str, pal: &Pal) -> AnyElement {
+    fn colour_picked(&mut self, colour: TagColour, cx: &mut Context<Self>) {
+        if let Some(pick) = &self.colour_pick {
+            let target = pick.target.clone();
+            let hex = format!("#{:02X}{:02X}{:02X}", colour.r, colour.g, colour.b);
+            self.set_colour(&target, Value::String(hex), cx);
+        }
+    }
+
+    fn set_colour(&mut self, target: &Target, value: Value, cx: &mut Context<Self>) {
+        match target {
+            Target::Colour(field) => {
+                self.apply(field, value, cx);
+            }
+            Target::ListItem { .. } => self.typed(target, text_of(Some(&value)), cx),
+            Target::TagColour { field, row } => {
+                self.set_tag_value(field, *row, value, cx);
+                self.commit(cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn choose_colour(
+        &mut self,
+        target: Target,
+        shown: &str,
+        before: Option<Value>,
+        anchor: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(colours) = self.colours.clone() else {
+            return;
+        };
+        if let Some(colour) = colours.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
+            self.colour_picked(colour, cx);
+        }
+        self.finish_typing(cx);
+        self.colour_pick = Some(ColourPick { target, before });
+        let options = ColourPickerOptions {
+            title: tr(cx, "node-effects-choose-a-colour").into(),
+            has_alpha: false,
+            anchor,
+            ..ColourPickerOptions::default()
+        };
+        let [_, r, g, b] = hex_colour(shown).unwrap_or_default().to_be_bytes();
+        colours.update(cx, |picker, cx| {
+            picker.open_with(TagColour::rgb(r, g, b), options, cx);
+        });
+        cx.notify();
+    }
+
+    fn swatch(
+        &self,
+        target: Target,
+        value: String,
+        mixed: bool,
+        enabled: bool,
+        pal: &Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bounds = Rc::new(Cell::new(None));
+        let probe = Rc::clone(&bounds);
+        let before = (!mixed).then(|| Value::String(value.clone()));
+        let colour = hex_colour(&value).map(gpui::rgb);
         div()
-            .size(px(CONTROL_HEIGHT))
+            .id(SharedString::from(format!("{target:?}")))
+            .role(accesskit::Role::Button)
+            .aria_label(tr(cx, "node-effects-choose-a-colour"))
+            .relative()
+            .size(px(self.control_height()))
             .flex_shrink_0()
             .rounded(px(RADIUS))
             .border_1()
             .border_color(pal.line)
-            .when_some(hex_rgba(value), |d, c| d.bg(c))
+            .when_some(colour, |d, c| d.bg(c))
+            .child(
+                canvas(move |b, _, _| probe.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .when(enabled && self.colours.is_some(), |d| {
+                d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.choose_colour(target.clone(), &value, before.clone(), bounds.get(), cx);
+                }))
+            })
             .into_any_element()
     }
 
     #[allow(clippy::too_many_lines)]
     fn field_editor(
-        &self,
+        &mut self,
         f: &FormFieldRow,
         insp: Option<&InspectorModel>,
         columns: FieldColumns<'_>,
         pal: &Pal,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let FieldColumns {
@@ -1283,19 +1668,14 @@ impl NodeInspectorView {
         };
         let mixed = f.mixed;
         let mixed_text = tr(cx, "node-effects-mixed");
+        let title = row_title(f, cx);
         let is_wired = wired(f);
         let port = f.kind == "Port";
         let random = insp.is_some_and(|i| i.random);
         let shows_new_seed = random && name == "seed" && !is_wired;
-        let segmented = f.kind == "Choice" && f.choices.len() <= 4 && !is_wired && !port;
+        let segmented =
+            f.kind == "Choice" && f.choices.len() <= SEGMENTED_CHOICES && !is_wired && !port;
         let top_aligned = f.code || f.kind == "List" || f.kind == "Fade7";
-        let choice_text = |i: usize, c: &str| {
-            f.choice_items
-                .get(i)
-                .map(|it| it.label.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| label_text(c))
-        };
 
         let editor: AnyElement = if is_wired || port {
             let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
@@ -1319,8 +1699,7 @@ impl NodeInspectorView {
                         .child(
                             div()
                                 .min_w_0()
-                                .font_family(UiFont::mono_family(cx))
-                                .type_role(TypeRole::SMALL, cx)
+                                .mono_role(TypeRole::SMALL, cx)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1344,7 +1723,7 @@ impl NodeInspectorView {
                         tool_button(
                             format!("goto-{name}"),
                             "go-to-selection",
-                            None,
+                            tr_args(cx, "node-effects-go-to", &[&from]),
                             true,
                             false,
                             pal,
@@ -1359,7 +1738,7 @@ impl NodeInspectorView {
                         tool_button(
                             format!("disc-{name}"),
                             "node-disconnect",
-                            None,
+                            tr(cx, "node-effects-disconnect"),
                             editable,
                             false,
                             pal,
@@ -1386,54 +1765,35 @@ impl NodeInspectorView {
             row.into_any_element()
         } else if f.code {
             let target = Target::Code(name.clone());
-            let editing = self.editing.as_ref().filter(|e| e.target == target);
             let text = text_of(f.value.as_ref());
-            let placeholder = f.placeholder.clone().unwrap_or_default();
-            let compact = name == "path_expression";
-            let lines = text.lines().count().max(1) as f32;
-            let natural = lines * 16.0 + 12.0;
-            let height = if compact {
-                natural.clamp(60.0, 120.0)
+            let (family, size) = value_font(true, cx);
+            let line_height = f32::from(UiFont::current(cx).mono_text_line_height(px(size), cx));
+            let lines = text.split('\n').count() as f32;
+            let natural = lines * line_height + 12.0;
+            let height = if name == "path_expression" {
+                natural.clamp(line_height * 3.0 + 12.0, 120.0)
             } else {
                 natural.max(120.0)
             };
-            let body = match editing {
-                Some(ed) => ed.input.render_lines(true, &placeholder, pal.text, pal),
-                None => {
-                    TextInput::new(text.clone()).render_lines(false, &placeholder, pal.text, pal)
-                }
-            };
-            let t = target.clone();
-            div()
-                .id(SharedString::from(format!("code-{name}")))
-                .w_full()
-                .h(px(height))
-                .px(px(6.0))
-                .py(px(6.0))
-                .rounded(px(RADIUS))
-                .bg(pal.field)
-                .border_px(px(if editing.is_some() { 2.0 } else { 1.0 }))
-                .border_color(if editing.is_some() {
-                    pal.accent
-                } else {
-                    pal.control
-                })
-                .font_family(UiFont::mono_family(cx))
-                .type_role(TypeRole::SMALL, cx)
-                .overflow_hidden()
-                .cursor(CursorStyle::IBeam)
-                .child(body)
-                .when(editable, |d| {
-                    d.on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            if !this.is_editing(&t) {
-                                this.start_edit(t.clone(), text.clone(), None, false, window, cx);
-                            }
-                        }),
-                    )
-                })
+            let id = SharedString::from(name.clone());
+            let state = self.fields.code(
+                &target,
+                FieldText {
+                    text,
+                    placeholder: f.placeholder.clone().unwrap_or_default(),
+                    scrub: None,
+                },
+                Self::field_event,
+                window,
+                cx,
+            );
+            TextArea::new(id, &state)
+                .aria_label(self.spoken(&target, cx))
+                .aria_description(self.spoken_state(f, cx))
+                .font(family, size)
+                .line_height(px(line_height))
+                .height(height)
+                .disabled(!editable)
                 .into_any_element()
         } else if f.kind == "TagList" {
             self.tag_list(f, pal, window, cx)
@@ -1449,11 +1809,16 @@ impl NodeInspectorView {
                 let text = text_of(Some(v));
                 let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
                 if list_type == "colour" {
-                    row = row.child(self.swatch(&text, pal));
+                    let target = Target::ListItem {
+                        field: name.clone(),
+                        index: i,
+                        number: false,
+                    };
+                    row = row.child(self.swatch(target, text.clone(), false, editable, pal, cx));
                 }
                 let remove = name.clone();
                 row = row
-                    .child(self.text_box(
+                    .child(div().flex_1().min_w_0().child(self.text_box(
                         format!("list-{name}-{i}"),
                         Target::ListItem {
                             field: name.clone(),
@@ -1465,14 +1830,14 @@ impl NodeInspectorView {
                         true,
                         false,
                         editable,
-                        pal,
+                        window,
                         cx,
-                    ))
+                    )))
                     .child(
                         tool_button(
                             format!("list-remove-{name}-{i}"),
                             "remove",
-                            None,
+                            tr_args(cx, "node-effects-remove-value", &[&(i + 1).to_string()]),
                             editable,
                             false,
                             pal,
@@ -1502,12 +1867,11 @@ impl NodeInspectorView {
             let list_type = list_type.to_owned();
             col.child(
                 div().child(
-                    tool_button(
+                    icon_text_button(
                         format!("list-add-{name}"),
                         "add",
-                        Some(tr(cx, "node-effects-add-value").into()),
+                        tr(cx, "node-effects-add-value"),
                         editable,
-                        false,
                         pal,
                         window,
                         cx,
@@ -1535,28 +1899,33 @@ impl NodeInspectorView {
             .into_any_element()
         } else if f.kind == "Fade7" {
             let vals = fade7_values(f.value.as_ref());
-            let cell =
-                |i: usize, unit: String, scrub: Scrub, this: &Self, cx: &mut Context<Self>| {
-                    this.scrub_field(
-                        format!("fade-{name}-{i}"),
-                        Target::Scrub {
-                            field: name.clone(),
-                            slot: Slot::Index(i),
-                            typed: false,
-                        },
-                        scrub,
-                        if mixed {
-                            mixed_text.clone()
-                        } else {
-                            String::new()
-                        },
-                        unit,
-                        false,
-                        editable,
-                        pal,
-                        cx,
-                    )
-                };
+            let cell = |i: usize,
+                        unit: String,
+                        scrub: Scrub,
+                        this: &mut Self,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| {
+                this.scrub_field(
+                    format!("fade-{name}-{i}"),
+                    Target::Scrub {
+                        field: name.clone(),
+                        slot: Slot::Index(i),
+                        typed: false,
+                    },
+                    scrub,
+                    if mixed {
+                        mixed_text.clone()
+                    } else {
+                        String::new()
+                    },
+                    unit,
+                    false,
+                    editable,
+                    pal,
+                    window,
+                    cx,
+                )
+            };
             let mut col = div().w_full().flex().flex_col().gap(px(4.0));
             let mut alphas = div().w_full().flex().flex_row().gap(px(4.0));
             for (i, &value) in vals.iter().enumerate().take(3) {
@@ -1569,12 +1938,14 @@ impl NodeInspectorView {
                     fine: 0.1,
                     decimals: 0,
                 };
-                alphas =
-                    alphas.child(
-                        div()
-                            .flex_1()
-                            .child(cell(i, format!("a{}", i + 1), s, self, cx)),
-                    );
+                alphas = alphas.child(div().flex_1().child(cell(
+                    i,
+                    format!("a{}", i + 1),
+                    s,
+                    self,
+                    window,
+                    cx,
+                )));
             }
             col = col.child(alphas);
             for r in 0..2 {
@@ -1595,6 +1966,7 @@ impl NodeInspectorView {
                         format!("t{}", slot + 1),
                         s,
                         self,
+                        window,
                         cx,
                     )));
                 }
@@ -1612,12 +1984,32 @@ impl NodeInspectorView {
                 0.0
             } as f32;
             let key = format!("slider:{name}");
+            let spoken_state = self.spoken_state(f, cx);
             let field = name.clone();
+            let height = self.control_height();
+            let knob = 16.0 * self.zoom();
+            let view = cx.weak_entity();
+            let spoken_field = name.clone();
+            let speak: ValueHandler = Rc::new(move |value, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.apply(&spoken_field, number_value(value), cx);
+                    this.commit(cx);
+                });
+            });
+            let slider_step = if alpha_kind { 1.0 } else { 0.01 };
             let slider = div()
                 .id(SharedString::from(key.clone()))
+                .aria_label(title.clone())
+                .when(!spoken_state.is_empty(), |d| {
+                    d.aria_description(spoken_state)
+                })
+                .map(|d| {
+                    let speak = editable.then_some(speak);
+                    accessible_slider(d, value, (min, max), slider_step, speak)
+                })
                 .relative()
                 .flex_1()
-                .h(px(CONTROL_HEIGHT))
+                .h(px(height))
                 .flex()
                 .items_center()
                 .child(self.probe(key.clone()))
@@ -1625,8 +2017,8 @@ impl NodeInspectorView {
                     div()
                         .relative()
                         .w_full()
-                        .h(px(4.0))
-                        .rounded(px(2.0))
+                        .h(self.scaled(4.0))
+                        .rounded(self.scaled(2.0))
                         .bg(pal.control)
                         .child(
                             div()
@@ -1635,17 +2027,17 @@ impl NodeInspectorView {
                                 .top_0()
                                 .h_full()
                                 .w(gpui::relative(t))
-                                .rounded(px(2.0))
+                                .rounded(self.scaled(2.0))
                                 .bg(if editable { pal.accent } else { pal.disabled }),
                         ),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(CONTROL_HEIGHT / 2.0 - 8.0))
+                        .top(px((height - knob) / 2.0))
                         .left(gpui::relative(t))
-                        .ml(px(-8.0))
-                        .size(px(16.0))
+                        .ml(px(-knob / 2.0))
+                        .size(px(knob))
                         .rounded_full()
                         .bg(pal.raised)
                         .border_1()
@@ -1654,9 +2046,10 @@ impl NodeInspectorView {
                 .when(editable, |d| {
                     d.on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            this.finish_edit(cx);
+                            this.finish_typing(cx);
+                            window.focus(&this.focus, cx);
                             this.slider = Some(SliderDrag {
                                 field: field.clone(),
                                 min,
@@ -1677,7 +2070,7 @@ impl NodeInspectorView {
                 blank: mixed,
                 min: f.minimum,
                 max: f.maximum,
-                step: if alpha_kind { 1.0 } else { 0.01 },
+                step: slider_step,
                 fine: if alpha_kind { 1.0 } else { 0.001 },
                 decimals: if alpha_kind { 0 } else { 3 },
             };
@@ -1686,27 +2079,33 @@ impl NodeInspectorView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(self.scaled(8.0))
                 .child(slider)
-                .child(div().w(px(72.0)).flex_shrink_0().child(self.scrub_field(
-                    format!("value-{name}"),
-                    Target::Scrub {
-                        field: name.clone(),
-                        slot: Slot::Whole,
-                        typed: true,
-                    },
-                    scrub,
-                    if mixed {
-                        mixed_text.clone()
-                    } else {
-                        String::new()
-                    },
-                    String::new(),
-                    !refusal.is_empty(),
-                    editable,
-                    pal,
-                    cx,
-                )))
+                .child(
+                    div()
+                        .w(self.scaled(72.0))
+                        .flex_shrink_0()
+                        .child(self.scrub_field(
+                            format!("value-{name}"),
+                            Target::Scrub {
+                                field: name.clone(),
+                                slot: Slot::Whole,
+                                typed: true,
+                            },
+                            scrub,
+                            if mixed {
+                                mixed_text.clone()
+                            } else {
+                                String::new()
+                            },
+                            String::new(),
+                            !refusal.is_empty(),
+                            editable,
+                            pal,
+                            window,
+                            cx,
+                        )),
+                )
                 .into_any_element()
         } else if scrubbed(&f.kind) {
             let blank = mixed || f.value.as_ref().is_none_or(Value::is_null);
@@ -1742,152 +2141,76 @@ impl NodeInspectorView {
                 !refusal.is_empty(),
                 editable,
                 pal,
+                window,
                 cx,
             )
         } else if f.kind == "Bool" {
-            let on = f.value.as_ref().and_then(Value::as_bool) == Some(true);
-            let field = name.clone();
-            div()
-                .id(SharedString::from(format!("bool-{name}")))
-                .size(px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(if editable {
-                    if on { pal.accent } else { pal.control }
-                } else {
-                    pal.disabled
-                })
-                .bg(if on && editable {
-                    pal.accent
-                } else {
-                    pal.field
-                })
-                .when(on || mixed, |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(if editable {
-                                pal.on_accent
-                            } else {
-                                pal.disabled
-                            })
-                            .child(if mixed { "–" } else { "✓" }),
-                    )
-                })
-                .when(editable, |d| {
-                    d.cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let next = mixed || !on;
-                            this.apply(&field, Value::Bool(next), cx);
-                        }))
-                })
-                .into_any_element()
-        } else if segmented && self.segments_fit(f, label_width, trail_width, window, cx) {
-            let current = if mixed {
-                None
+            let state = if mixed {
+                CheckState::Partial
             } else {
-                f.choices
-                    .iter()
-                    .position(|c| *c == text_of(f.value.as_ref()))
+                CheckState::from(f.value.as_ref().and_then(Value::as_bool) == Some(true))
             };
-            let mut group = div()
-                .h(px(CONTROL_HEIGHT))
-                .flex()
-                .flex_row()
-                .rounded(px(RADIUS))
-                .border_1()
-                .border_color(if editable { pal.control } else { pal.line });
-            let n = f.choices.len();
-            for (i, c) in f.choices.iter().enumerate() {
-                let checked = current == Some(i);
-                let field = name.clone();
-                let value = c.clone();
-                let raised = pal.raised;
-                let mut cell = div()
-                    .id(SharedString::from(format!("seg-{name}-{i}")))
-                    .flex_1()
-                    .h_full()
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .whitespace_nowrap()
-                    .type_role(TypeRole::SMALL, cx)
-                    .text_color(if editable { pal.text } else { pal.disabled })
-                    .when(i > 0, |d| {
-                        d.border_l_1()
-                            .border_color(if editable { pal.control } else { pal.line })
-                    })
-                    .when(i == 0, |d| d.rounded_l(px(RADIUS - 1.0)))
-                    .when(i + 1 == n, |d| d.rounded_r(px(RADIUS - 1.0)))
-                    .child(SharedString::from(choice_text(i, c)));
-                if checked {
-                    cell = cell.bg(pal.select);
-                } else if editable {
-                    cell = cell
-                        .hover(move |s| s.bg(alpha(raised, 0.6)))
-                        .cursor_pointer();
-                }
-                if editable && !checked {
-                    cell = cell.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.apply(&field, Value::String(value.clone()), cx);
-                    }));
-                }
-                group = group.child(cell);
-            }
-            group.into_any_element()
-        } else if f.kind == "Choice" {
-            let current = f
-                .choices
-                .iter()
-                .position(|c| *c == text_of(f.value.as_ref()));
-            let shown = if mixed {
-                mixed_text.clone()
-            } else {
-                current
-                    .map(|i| choice_text(i, &f.choices[i]))
-                    .unwrap_or_default()
-            };
-            let key = format!("choice:{name}");
-            let items: Vec<String> = f
-                .choices
-                .iter()
-                .enumerate()
-                .map(|(i, c)| choice_text(i, c))
-                .collect();
             let field = name.clone();
-            let open =
-                self.menu_target == Some(MenuTarget::Choice(name.clone())) && self.menu.is_some();
+            let toggle = cx.listener(move |this, _: &(), _, cx| {
+                this.apply(&field, Value::Bool(state != CheckState::Checked), cx);
+            });
             div()
-                .relative()
                 .w_full()
                 .child(
-                    combo(
-                        SharedString::from(key.clone()),
-                        shown,
-                        0.0,
-                        editable,
-                        open,
-                        pal,
-                    )
-                    .w_full()
-                    .when(f.mono, |d| d.font_family(UiFont::mono_family(cx)))
-                    .when(editable, |d| {
-                        d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_menu(
-                                MenuTarget::Choice(field.clone()),
-                                &key,
-                                items.clone(),
-                                current,
-                                cx,
-                            );
-                        }))
-                    }),
+                    CheckBox::new(format!("bool-{name}"), "")
+                        .aria_label(title.clone())
+                        .aria_description(self.spoken_state(f, cx))
+                        .state(state)
+                        .zoom(self.zoom())
+                        .disabled(!editable)
+                        .on_toggle(move |_, window, cx| toggle(&(), window, cx)),
                 )
-                .child(self.probe(format!("choice:{name}")))
+                .into_any_element()
+        } else if f.kind == "Choice" {
+            let current = (!mixed)
+                .then(|| text_of(f.value.as_ref()))
+                .and_then(|value| f.choices.iter().position(|c| *c == value));
+            let items = (0..f.choices.len()).map(|index| choice_label(f, index));
+            let field = name.clone();
+            let pick = cx.listener(move |this, i: &usize, _, cx| this.pick_choice(&field, *i, cx));
+            let on_pick = move |i, window: &mut Window, cx: &mut App| pick(&i, window, cx);
+            let id = format!("choice-{name}");
+            let segments = segmented && self.segments_fit(f, label_width, trail_width, window, cx);
+            let (family, size) = self.value_font(f.mono && !segments, cx);
+            let height = self.control_height() / self.zoom();
+            let chooser = if segments {
+                SegmentedButtons::new(
+                    id,
+                    items.map(Segment::new).collect(),
+                    current.unwrap_or(usize::MAX),
+                )
+                .aria_label(title.clone())
+                .aria_description(self.spoken_state(f, cx))
+                .height(height)
+                .zoom(self.zoom())
+                .disabled(!editable)
+                .on_activate(on_pick)
+                .into_any_element()
+            } else {
+                ComboBox::new(id, items.collect(), current)
+                    .when(mixed, |combo| combo.display_text(mixed_text.clone()))
+                    .aria_label(title.clone())
+                    .aria_description(self.spoken_state(f, cx))
+                    .min_width(0.0)
+                    .height(height)
+                    .zoom(self.zoom())
+                    .disabled(!editable)
+                    .when(f.choices.len() > SEGMENTED_CHOICES, |combo| {
+                        combo.searchable(choice_details(f), choice_search(cx))
+                    })
+                    .on_select(on_pick)
+                    .into_any_element()
+            };
+            div()
+                .w_full()
+                .font_family(family)
+                .text_size(px(size))
+                .child(chooser)
                 .into_any_element()
         } else if f.kind == "Colour" {
             let text = if mixed {
@@ -1900,8 +2223,15 @@ impl NodeInspectorView {
                 .flex()
                 .flex_row()
                 .gap(px(4.0))
-                .child(self.swatch(&text, pal))
-                .child(self.text_box(
+                .child(self.swatch(
+                    Target::Colour(name.clone()),
+                    text.clone(),
+                    mixed,
+                    editable,
+                    pal,
+                    cx,
+                ))
+                .child(div().flex_1().min_w_0().child(self.text_box(
                     format!("colour-{name}"),
                     Target::Colour(name.clone()),
                     text,
@@ -1913,9 +2243,9 @@ impl NodeInspectorView {
                     true,
                     false,
                     editable,
-                    pal,
+                    window,
                     cx,
-                ))
+                )))
                 .into_any_element()
         } else if f.kind == "Point" {
             let vals = point_values(f.value.as_ref());
@@ -1954,22 +2284,23 @@ impl NodeInspectorView {
                     !refusal.is_empty(),
                     editable,
                     pal,
+                    window,
                     cx,
                 )));
+            }
+            if self.card.is_some() {
+                return row.into_any_element();
             }
             let picking = self.effects.read(cx).controller().picking_point() == name;
             let field = name.clone();
             row.child(
-                tool_button(
+                ToolButton::new(
                     format!("pick-{name}"),
                     "tool-crosshair",
-                    None,
-                    editable,
-                    picking,
-                    pal,
-                    window,
-                    cx,
+                    tr(cx, "node-effects-pick-on-the-video"),
                 )
+                .checked(picking)
+                .disabled(!editable)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.effects.update(cx, |e, cx| e.toggle_pick(&field, cx));
                 })),
@@ -1981,75 +2312,35 @@ impl NodeInspectorView {
             } else {
                 text_of(f.value.as_ref())
             };
-            let key = format!("style:{name}");
-            let items = f.choices.clone();
-            let field = name.clone();
-            let current = items.iter().position(|c| *c == text);
-            div()
-                .relative()
-                .w_full()
-                .flex()
-                .flex_row()
-                .child(self.text_box(
-                    format!("style-{name}"),
-                    Target::Style(name.clone()),
-                    text,
-                    String::new(),
-                    false,
-                    false,
-                    editable,
-                    pal,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("style-open-{name}")))
-                        .absolute()
-                        .right(px(6.0))
-                        .top_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .text_color(pal.muted)
-                        .child("⌄")
-                        .when(editable, |d| {
-                            d.cursor_pointer().on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.open_menu(
-                                        MenuTarget::Style(field.clone()),
-                                        &key,
-                                        items.clone(),
-                                        current,
-                                        cx,
-                                    );
-                                },
-                            ))
-                        }),
-                )
-                .child(self.probe(format!("style:{name}")))
-                .into_any_element()
-        } else if f.kind == "Font" {
-            let text = if mixed {
-                String::new()
-            } else {
-                text_of(f.value.as_ref())
-            };
-            self.text_box(
-                format!("font-{name}"),
-                Target::Font(name.clone()),
+            self.style_box(
+                format!("style-{name}"),
+                Target::Style(name.clone()),
                 text,
                 if mixed {
                     mixed_text.clone()
                 } else {
                     String::new()
                 },
-                false,
-                false,
+                &f.choices,
                 editable,
-                pal,
+                window,
                 cx,
             )
-            .into_any_element()
+        } else if f.kind == "Font" {
+            let text = if mixed {
+                String::new()
+            } else {
+                text_of(f.value.as_ref())
+            };
+            self.font_box(
+                Target::Font(name.clone()),
+                &text,
+                if mixed { &mixed_text } else { "" },
+                row_title(f, cx),
+                editable,
+                window,
+                cx,
+            )
         } else {
             let text = if mixed {
                 String::new()
@@ -2072,11 +2363,15 @@ impl NodeInspectorView {
                 f.mono,
                 false,
                 editable,
-                pal,
+                window,
                 cx,
             )
             .into_any_element()
         };
+
+        if self.card.is_some() {
+            return editor;
+        }
 
         let show_trail = !port
             && f.kind != "TagList"
@@ -2109,7 +2404,7 @@ impl NodeInspectorView {
                     tool_button(
                         "node-new-seed",
                         "refresh",
-                        None,
+                        tr(cx, "node-effects-new-seed"),
                         editable,
                         false,
                         pal,
@@ -2135,14 +2430,14 @@ impl NodeInspectorView {
             row = row.child(trail);
         }
         if !port && f.kind != "TagList" {
-            let mut slot = div().size(px(CONTROL_HEIGHT)).flex_shrink_0();
+            let mut slot = div().size(px(CONTROL_HEIGHT)).flex_shrink_0().self_center();
             if f.changed && !is_wired {
                 let field = name.clone();
                 slot = slot.child(
                     tool_button(
                         format!("reset-{name}"),
                         "undo",
-                        None,
+                        tr(cx, "node-effects-reset-to-the-default"),
                         editable,
                         false,
                         pal,
@@ -2189,24 +2484,19 @@ impl NodeInspectorView {
     }
 
     fn segments_width(&self, f: &FormFieldRow, window: &Window, cx: &App) -> f32 {
-        let widest = f
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let t = f
-                    .choice_items
-                    .get(i)
-                    .map(|it| it.label.clone())
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| label_text(c));
-                measure(window, cx, &t, FontWeight::BOLD, false).ceil() + 20.0
+        let widest = (0..f.choices.len())
+            .map(|index| {
+                let label = choice_label(f, index);
+                measure(window, cx, &label, FontWeight::SEMIBOLD, false).ceil() + 20.0
             })
             .fold(0.0, f32::max);
         widest * f.choices.len() as f32 + 2.0
     }
 
     fn choice_room(&self, label_width: f32) -> f32 {
+        if let Some(card) = &self.card {
+            return card.width;
+        }
         let width = self
             .probes
             .borrow()
@@ -2245,7 +2535,7 @@ impl NodeInspectorView {
         pal: &Pal,
         cx: &App,
     ) -> AnyElement {
-        let title = label_text(f.label.as_deref().unwrap_or(&f.name));
+        let title = row_title(f, cx);
         let mut inner = div()
             .flex_1()
             .min_w_0()
@@ -2268,14 +2558,14 @@ impl NodeInspectorView {
             inner = inner.child(
                 div()
                     .flex_shrink_0()
-                    .font_family(UiFont::mono_family(cx))
-                    .type_role(TypeRole::SMALL, cx)
+                    .mono_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .whitespace_nowrap()
                     .child(SharedString::from(f.name.clone())),
             );
         }
-        div()
+        let label = div()
+            .id(SharedString::from(format!("label-{}", f.name)))
             .w(px(width))
             .flex_shrink_0()
             .flex()
@@ -2294,16 +2584,21 @@ impl NodeInspectorView {
                         alpha(pal.accent, 0.0)
                     }),
             )
-            .child(inner)
+            .child(inner);
+        if f.summary.is_empty() {
+            return label.into_any_element();
+        }
+        let (summary, ink, fill) = (f.summary.clone(), pal.text, pal.raised);
+        with_tooltip_content(label, move |cx| code_spans(&summary, ink, fill, cx))
             .into_any_element()
     }
 
     #[allow(clippy::too_many_lines)]
     fn tag_list(
-        &self,
+        &mut self,
         f: &FormFieldRow,
         pal: &Pal,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let editable = self.editable(cx);
@@ -2314,39 +2609,31 @@ impl NodeInspectorView {
             let kind = r.meta.kind.clone();
             let is_wired = !r.from.is_empty();
             let multi = !is_wired && matches!(kind.as_str(), "Point" | "Clip" | "Fade7");
-            let key = format!("tagchoice:{name}:{i}");
             let current = f.choices.iter().position(|c| *c == tag);
-            let items = f.choices.clone();
             let field = name.clone();
-            let open = self.menu_target == Some(MenuTarget::TagChoice(name.clone(), i))
-                && self.menu.is_some();
+            let pick =
+                cx.listener(move |this, tag: &usize, _, cx| this.pick_tag(&field, i, *tag, cx));
+            let (family, size) = self.value_font(true, cx);
             let chooser = div()
-                .relative()
                 .w(px(74.0))
                 .flex_shrink_0()
+                .font_family(family)
+                .text_size(px(size))
                 .child(
-                    combo(
-                        SharedString::from(key.clone()),
-                        tag.clone(),
-                        74.0,
-                        editable,
-                        open,
-                        pal,
+                    ComboBox::new(
+                        format!("tag-choice-{name}-{i}"),
+                        (0..f.choices.len())
+                            .map(|index| choice_label(f, index))
+                            .collect(),
+                        current,
                     )
-                    .font_family(UiFont::mono_family(cx))
-                    .when(editable, |d| {
-                        d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_menu(
-                                MenuTarget::TagChoice(field.clone(), i),
-                                &key,
-                                items.clone(),
-                                current,
-                                cx,
-                            );
-                        }))
-                    }),
-                )
-                .child(self.probe(format!("tagchoice:{name}:{i}")));
+                    .searchable(choice_details(f), choice_search(cx))
+                    .display_text(tag.clone())
+                    .aria_label(tr_args(cx, "node-effects-tag", &[&(i + 1).to_string()]))
+                    .min_width(0.0)
+                    .disabled(!editable)
+                    .on_select(move |tag, window, cx| pick(&tag, window, cx)),
+                );
             let value_el: AnyElement = if is_wired {
                 let from = r.from_node.clone().unwrap_or_default();
                 let node_port = tag.clone();
@@ -2378,8 +2665,7 @@ impl NodeInspectorView {
                             )
                             .child(
                                 div()
-                                    .font_family(UiFont::mono_family(cx))
-                                    .type_role(TypeRole::SMALL, cx)
+                                    .mono_role(TypeRole::SMALL, cx)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
@@ -2391,7 +2677,7 @@ impl NodeInspectorView {
                         tool_button(
                             format!("tag-goto-{i}"),
                             "go-to-selection",
-                            None,
+                            tr_args(cx, "node-effects-go-to", &[&from]),
                             true,
                             false,
                             pal,
@@ -2406,7 +2692,7 @@ impl NodeInspectorView {
                         tool_button(
                             format!("tag-disc-{i}"),
                             "node-disconnect",
-                            None,
+                            tr(cx, "node-effects-disconnect"),
                             editable,
                             false,
                             pal,
@@ -2439,8 +2725,18 @@ impl NodeInspectorView {
                     .flex()
                     .flex_row()
                     .gap(px(4.0))
-                    .child(self.swatch(&text, pal))
-                    .child(self.text_box(
+                    .child(self.swatch(
+                        Target::TagColour {
+                            field: name.clone(),
+                            row: i,
+                        },
+                        text.clone(),
+                        false,
+                        editable,
+                        pal,
+                        cx,
+                    ))
+                    .child(div().flex_1().min_w_0().child(self.text_box(
                         format!("tagcolour-{name}-{i}"),
                         Target::TagColour {
                             field: name.clone(),
@@ -2451,76 +2747,55 @@ impl NodeInspectorView {
                         true,
                         false,
                         editable,
-                        pal,
+                        window,
                         cx,
-                    ))
+                    )))
                     .into_any_element()
             } else if kind == "Style" {
                 let text = text_of(Some(&r.value));
-                let key = format!("tagstyle:{name}:{i}");
-                let items = f.styles.clone();
-                let current = items.iter().position(|c| *c == text);
-                let field = name.clone();
-                div()
-                    .relative()
-                    .w_full()
-                    .child(self.text_box(
-                        format!("tagstyle-{name}-{i}"),
-                        Target::TagText {
-                            field: name.clone(),
-                            row: i,
-                            live: false,
-                        },
-                        text,
-                        String::new(),
-                        false,
-                        false,
-                        editable,
-                        pal,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("tagstyle-open-{i}")))
-                            .absolute()
-                            .right(px(6.0))
-                            .top_0()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .text_color(pal.muted)
-                            .child("⌄")
-                            .when(editable, |d| {
-                                d.cursor_pointer().on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        this.open_menu(
-                                            MenuTarget::TagStyle(field.clone(), i),
-                                            &key,
-                                            items.clone(),
-                                            current,
-                                            cx,
-                                        );
-                                    },
-                                ))
-                            }),
-                    )
-                    .child(self.probe(format!("tagstyle:{name}:{i}")))
-                    .into_any_element()
-            } else if kind == "Text" || kind == "Font" {
+                self.style_box(
+                    format!("tagstyle-{name}-{i}"),
+                    Target::TagText {
+                        field: name.clone(),
+                        row: i,
+                        live: false,
+                    },
+                    text,
+                    String::new(),
+                    &f.styles,
+                    editable,
+                    window,
+                    cx,
+                )
+            } else if kind == "Font" {
+                self.font_box(
+                    Target::TagText {
+                        field: name.clone(),
+                        row: i,
+                        live: false,
+                    },
+                    &text_of(Some(&r.value)),
+                    "",
+                    r.meta.tag.clone(),
+                    editable,
+                    window,
+                    cx,
+                )
+            } else if kind == "Text" {
                 let text = text_of(Some(&r.value));
                 self.text_box(
                     format!("tagtext-{name}-{i}"),
                     Target::TagText {
                         field: name.clone(),
                         row: i,
-                        live: kind == "Text",
+                        live: true,
                     },
                     text,
                     String::new(),
-                    kind == "Text",
+                    true,
                     false,
                     editable,
-                    pal,
+                    window,
                     cx,
                 )
                 .into_any_element()
@@ -2551,6 +2826,7 @@ impl NodeInspectorView {
                     false,
                     editable,
                     pal,
+                    window,
                     cx,
                 )
             };
@@ -2566,26 +2842,41 @@ impl NodeInspectorView {
                 .child(chooser)
                 .child(div().flex_1().min_w_0().child(value_el))
                 .child(
-                    tool_button(
-                        format!("tag-input-{i}"),
-                        "link",
-                        None,
-                        can_input,
-                        false,
-                        pal,
-                        window,
-                        cx,
-                    )
-                    .when(r.input, |d| d.border_2().border_color(pal.accent))
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| this.toggle_tag_input(&toggle, i, cx),
-                    )),
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .child(
+                            ToolButton::new(
+                                format!("tag-input-{i}"),
+                                "link",
+                                tr(cx, "node-effects-show-as-input"),
+                            )
+                            .checked(r.input)
+                            .disabled(!can_input)
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.toggle_tag_input(&toggle, i, cx);
+                                },
+                            )),
+                        )
+                        .when(r.input, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .rounded(px(RADIUS))
+                                    .border_2()
+                                    .border_color(pal.accent),
+                            )
+                        }),
                 )
                 .child(
                     tool_button(
                         format!("tag-remove-{i}"),
                         "remove",
-                        None,
+                        tr_args(cx, "node-effects-remove-tag", &[&(i + 1).to_string()]),
                         editable,
                         false,
                         pal,
@@ -2610,7 +2901,8 @@ impl NodeInspectorView {
                             max: Option<f64>,
                             step: f64,
                             decimals: usize,
-                            this: &Self,
+                            this: &mut Self,
+                            window: &mut Window,
                             cx: &mut Context<Self>| {
                     div().flex_1().child(this.scrub_field(
                         format!("tagmulti-{name}-{i}-{slot}"),
@@ -2633,6 +2925,7 @@ impl NodeInspectorView {
                         false,
                         editable,
                         pal,
+                        window,
                         cx,
                     ))
                 };
@@ -2658,6 +2951,7 @@ impl NodeInspectorView {
                                     1.0,
                                     3,
                                     self,
+                                    window,
                                     cx,
                                 ))
                                 .child(cell(
@@ -2669,6 +2963,7 @@ impl NodeInspectorView {
                                     1.0,
                                     3,
                                     self,
+                                    window,
                                     cx,
                                 )),
                         );
@@ -2696,6 +2991,7 @@ impl NodeInspectorView {
                                         1.0,
                                         3,
                                         self,
+                                        window,
                                         cx,
                                     ))
                                     .child(cell(
@@ -2707,6 +3003,7 @@ impl NodeInspectorView {
                                         1.0,
                                         3,
                                         self,
+                                        window,
                                         cx,
                                     )),
                             );
@@ -2723,7 +3020,7 @@ impl NodeInspectorView {
                             true,
                             false,
                             editable,
-                            pal,
+                            window,
                             cx,
                         ));
                     }
@@ -2744,6 +3041,7 @@ impl NodeInspectorView {
                                 1.0,
                                 0,
                                 self,
+                                window,
                                 cx,
                             ));
                         }
@@ -2761,6 +3059,7 @@ impl NodeInspectorView {
                                     10.0,
                                     0,
                                     self,
+                                    window,
                                     cx,
                                 ));
                             }
@@ -2774,12 +3073,11 @@ impl NodeInspectorView {
         let add = name.clone();
         col.child(
             div().child(
-                tool_button(
+                icon_text_button(
                     "node-tag-add",
                     "add",
-                    Some(tr(cx, "node-effects-add-a-tag").into()),
+                    tr(cx, "node-effects-add-a-tag"),
                     editable,
-                    false,
                     pal,
                     window,
                     cx,
@@ -2796,6 +3094,32 @@ fn rand_seed() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     i64::from(nanos.wrapping_mul(2_654_435_761) % 1_000_000)
+}
+
+/// A port's name, with a tool tip when it is wider than `room`.
+fn port_name(
+    row: &'static str,
+    name: &str,
+    room: f32,
+    pal: &Pal,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let cut_off = measure(window, cx, name, FontWeight::NORMAL, false) > room;
+    let name = SharedString::from(name.to_owned());
+    let label = div()
+        .id(SharedString::from(format!("{row}-{name}")))
+        .min_w_0()
+        .type_role(TypeRole::SMALL, cx)
+        .text_color(pal.muted)
+        .child(
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(name.clone()),
+        );
+    with_tooltip(label, cut_off.then_some(name))
 }
 
 fn measure(window: &Window, cx: &App, text: &str, weight: FontWeight, mono: bool) -> f32 {
@@ -2840,9 +3164,71 @@ impl BasePanel for NodeInspectorView {
     }
 }
 
+impl NodeInspectorView {
+    fn render_on_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let field = self.card.as_ref()?.field.clone();
+        self.drawn = vec![field.clone()];
+        let pal = Pal::of(cx);
+        let columns = FieldColumns {
+            label_width: 0.0,
+            trail_width: 0.0,
+            list_type: "",
+        };
+        let editor = self.field_editor(&field, None, columns, &pal, window, cx);
+        self.drop_undrawn(window, cx);
+        Some(
+            control_scope(div())
+                .w_full()
+                .text_color(pal.text)
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::key_down))
+                .child(editor)
+                .child(Self::pointer_tracker(cx)),
+        )
+    }
+
+    /// Follows the pointer outside the view while a value is dragged or a step button is held.
+    fn pointer_tracker(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let mv = view.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Bubble {
+                        return;
+                    }
+                    let _ = mv.update(cx, |this, cx| {
+                        if this.drag.is_some() || this.slider.is_some() {
+                            this.mouse_move(ev, cx);
+                        }
+                    });
+                });
+                let up = view.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Bubble {
+                        return;
+                    }
+                    let _ = up.update(cx, |this, cx| {
+                        this.held_stepper = None;
+                        if this.drag.is_some() || this.slider.is_some() {
+                            this.mouse_up(window, cx);
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+}
+
 impl Render for NodeInspectorView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(card) = self.render_on_card(window, cx) {
+            return card.into_any_element();
+        }
         let pal = Pal::of(cx);
         let (insp, form) = self.models(cx);
         let count = form.as_ref().map_or(0, |f| f.count);
@@ -2852,7 +3238,7 @@ impl Render for NodeInspectorView {
         let has_graph = c.has_graph();
         let graph_name = c.name();
         let node_count = c.nodes().len();
-        let mut root = div()
+        let root = div()
             .id("node-inspector")
             .relative()
             .size_full()
@@ -2860,11 +3246,8 @@ impl Render for NodeInspectorView {
             .type_role(TypeRole::BODY, cx)
             .text_color(pal.text)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.finish_edit(cx)),
-            );
+            .on_key_down(cx.listener(Self::key_down));
+        let mut root = control_scope(root);
         if count == 0 {
             let mut col = div().size_full().p(px(12.0)).flex().flex_col().gap(px(4.0));
             if has_graph {
@@ -2898,10 +3281,12 @@ impl Render for NodeInspectorView {
                         "node-effects-select-a-node-to-see",
                     ))),
             );
+            self.drop_undrawn(window, cx);
             return root.child(col).into_any_element();
         }
         let form = form.unwrap_or_else(unreachable_form);
         let fields = form.fields.clone();
+        self.drawn.clone_from(&fields);
         let wired_rows: Vec<WiredInputRow> = if one { form.wired.clone() } else { Vec::new() };
         let list_type = fields
             .iter()
@@ -2923,14 +3308,10 @@ impl Render for NodeInspectorView {
             } else {
                 ""
             };
-            probe(
-                &label_text(f.label.as_deref().unwrap_or(&f.name)),
-                port,
-                10.0,
-            );
+            probe(&row_title(f, cx), port, 10.0);
         }
         for w in &wired_rows {
-            probe(&label_text(&w.name), "", 10.0);
+            probe(&field_title(cx, &w.name), "", 10.0);
         }
         if let Some(i) = insp.as_ref().filter(|_| one) {
             for (p, _) in &i.values {
@@ -3006,10 +3387,9 @@ impl Render for NodeInspectorView {
                 window,
                 cx,
                 &self
-                    .editing
-                    .as_ref()
-                    .filter(|e| e.target == Target::Name)
-                    .map_or(id.clone(), |e| e.input.text.clone()),
+                    .fields
+                    .text(&Target::Name, cx)
+                    .unwrap_or_else(|| id.clone()),
                 FontWeight::NORMAL,
                 true,
             );
@@ -3037,7 +3417,7 @@ impl Render for NodeInspectorView {
                             true,
                             !self.name_refusal.is_empty(),
                             editable,
-                            &pal,
+                            window,
                             cx,
                         )),
                 );
@@ -3057,8 +3437,7 @@ impl Render for NodeInspectorView {
             body = body.child(
                 div()
                     .w_full()
-                    .font_family(UiFont::mono_family(cx))
-                    .type_role(TypeRole::SMALL, cx)
+                    .mono_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -3190,22 +3569,15 @@ impl Render for NodeInspectorView {
                         .flex_row()
                         .gap(px(8.0))
                         .child(
-                            div()
+                            port_name("value", port, label_width, &pal, window, cx)
                                 .w(px(label_width))
-                                .flex_shrink_0()
-                                .type_role(TypeRole::SMALL, cx)
-                                .text_color(pal.muted)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(SharedString::from(port.clone())),
+                                .flex_shrink_0(),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .font_family(UiFont::mono_family(cx))
-                                .type_role(TypeRole::SMALL, cx)
+                                .mono_role(TypeRole::SMALL, cx)
                                 .line_clamp(3)
                                 .child(SharedString::from(text.clone())),
                         ),
@@ -3246,16 +3618,14 @@ impl Render for NodeInspectorView {
                                     .items_center()
                                     .gap(px(4.0))
                                     .child(port_marker(t, false, &pal))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .type_role(TypeRole::SMALL, cx)
-                                            .text_color(pal.muted)
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(SharedString::from(name.clone())),
-                                    ),
+                                    .child(port_name(
+                                        "output",
+                                        name,
+                                        label_width - 14.0,
+                                        &pal,
+                                        window,
+                                        cx,
+                                    )),
                             )
                             .child(
                                 div()
@@ -3354,7 +3724,7 @@ impl Render for NodeInspectorView {
                     text = text.child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(label_text(&w.port))),
+                            .child(SharedString::from(field_title(cx, &w.port))),
                     );
                 }
                 text = text.child(
@@ -3376,6 +3746,7 @@ impl Render for NodeInspectorView {
             }
         }
 
+        self.drop_undrawn(window, cx);
         root = root.child(
             div()
                 .id("node-inspector-scroll")
@@ -3384,51 +3755,8 @@ impl Render for NodeInspectorView {
                 .track_scroll(&self.scroll)
                 .child(body.relative()),
         );
-        if let Some(m) = &self.menu {
-            root = root.child(menu_popup(
-                m,
-                &pal,
-                window,
-                cx,
-                |v: &mut Self| &mut v.menu,
-                |this, id, window, cx| {
-                    this.pick_menu(id, window, cx);
-                },
-            ));
-        }
-        let view = cx.entity().downgrade();
-        root.child(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    let mv = view.clone();
-                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                        if phase != gpui::DispatchPhase::Bubble {
-                            return;
-                        }
-                        let _ = mv.update(cx, |this, cx| {
-                            if this.drag.is_some() || this.slider.is_some() {
-                                this.mouse_move(ev, cx);
-                            }
-                        });
-                    });
-                    let up = view.clone();
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                        if phase != gpui::DispatchPhase::Bubble {
-                            return;
-                        }
-                        let _ = up.update(cx, |this, cx| {
-                            if this.drag.is_some() || this.slider.is_some() {
-                                this.mouse_up(window, cx);
-                            }
-                        });
-                    });
-                },
-            )
-            .absolute()
-            .size_0(),
-        )
-        .into_any_element()
+        root = root.children(self.colours.clone());
+        root.child(Self::pointer_tracker(cx)).into_any_element()
     }
 }
 
@@ -3441,5 +3769,84 @@ fn unreachable_form() -> FormModel {
         title: String::new(),
         fields: Vec::new(),
         wired: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_shell::{WorkspaceEntity, WorkspaceHandle, register_shell_window};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_typed_number_goes_to_the_node_it_was_typed_for(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+        });
+        workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            register_shell_window(window, cx);
+            NodeInspectorView::new(window, cx)
+        });
+        let effects = view.read_with(cx, |v, _| v.effects.clone());
+        cx.run_until_parked();
+        let [first, second] = effects.update(cx, |e, cx| {
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, s| c.new_graph(s)), Some(true));
+            [(); 2].map(|()| {
+                e.with_document(cx, |c, s| {
+                    c.add_node("values.number", 0.0, 0.0, None, None, s)
+                })
+                .flatten()
+                .expect("added")
+            })
+        });
+        let select = |node: &str, cx: &mut TestAppContext| {
+            effects.update(cx, |e, cx| {
+                e.controller_mut(cx).set_selection(vec![node.to_owned()]);
+                e.request(NodeEffectsEvent::Changed, cx);
+            });
+            cx.run_until_parked();
+        };
+        select(&first, cx);
+        cx.run_until_parked();
+
+        let number = Target::Scrub {
+            field: "value".to_owned(),
+            slot: Slot::Whole,
+            typed: true,
+        };
+        view.update_in(cx, |v, window, cx| {
+            window.activate_window();
+            v.fields.focus(&number, window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_input("42");
+        select(&second, cx);
+        let value = |cx: &TestAppContext| {
+            view.read_with(cx, |v, cx| {
+                number_of(v.field("value", cx).expect("shown").value.as_ref())
+            })
+        };
+        assert_eq!(value(cx), 0.0);
+        select(&first, cx);
+        assert_eq!(value(cx), 42.0);
+
+        let field = |node: &str, cx: &App| {
+            let effects = effects.read(cx);
+            let document = effects.document(cx).expect("open");
+            effects.controller().card_field(node, "value", document)
+        };
+        let card = view.update_in(cx, |_, window, cx| {
+            let field = field(&second, cx).expect("a field");
+            cx.new(|cx| NodeInspectorView::on_card(second.clone(), field, window, cx))
+        });
+        card.update(cx, |card, cx| card.apply_typed("value", "7", cx));
+        assert_eq!(value(cx), 42.0);
+        let on_card = cx.read(|cx| field(&second, cx)).expect("a field");
+        assert_eq!(number_of(on_card.value.as_ref()), 7.0);
     }
 }

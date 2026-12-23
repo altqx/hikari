@@ -1,14 +1,9 @@
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::formats::all_formats;
-use crate::host::{
-    ApiHost, PluginFile, PluginHost, PluginReview, PluginRun, StatusItemChange, StatusItemSet,
-};
-use crate::registry::{API_VERSION, Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
+use crate::host::{ApiHost, PluginHost, PluginReview, PluginRun, StatusItemChange, StatusItemSet};
+use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
 use crate::schema::parse_strict_json;
-
-const MAX_PACKAGE_TEXT: usize = 1024 * 1024;
 
 fn no_plugins() -> ApiResult {
     fail(errors::UNAVAILABLE, "Plugins are not available.")
@@ -104,156 +99,14 @@ pub(crate) fn op_plugins_manifest(host: &ApiHost<'_>, params: &Value) -> ApiResu
     Ok(json!({ "plugin": id, "manifest": manifest }))
 }
 
-fn lua_string(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\n' => out.push_str("\\n"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+pub(crate) fn op_plugins_scaffold() -> ApiResult {
+    fail(
+        errors::UNAVAILABLE,
+        "HikariSub can't build a plugin from source in this version; it runs plugins built to WebAssembly.",
+    )
 }
 
-fn template_main(commands: &Value) -> String {
-    commands
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|command| {
-            let id = lua_string(command["id"].as_str().unwrap_or(""));
-            let title = lua_string(&format!("{}: ", command["title"].as_str().unwrap_or("")));
-            format!(
-                "hikari.commands.register({id}, function()\n    \
-                 local info = hikari.call(\"documents.get\", {{}})\n    \
-                 hikari.notify({title} .. info.title .. \" has \" .. info.lineCount .. \" lines.\")\n\
-                 end)\n"
-            )
-        })
-        .collect()
-}
-
-#[derive(Serialize)]
-struct Contributes<'a> {
-    commands: &'a Value,
-}
-
-#[derive(Serialize)]
-struct ScaffoldManifest<'a> {
-    id: &'a Value,
-    name: &'a Value,
-    version: &'a str,
-    api: i64,
-    main: &'a str,
-    authors: [&'a str; 1],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tier: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    permissions: Option<&'a Value>,
-    contributes: Contributes<'a>,
-}
-
-fn scaffold_manifest<'a>(caller: &'a Caller, params: &'a Value) -> ScaffoldManifest<'a> {
-    let text = |key: &str| params.get(key).and_then(Value::as_str);
-    ScaffoldManifest {
-        id: &params["plugin"],
-        name: &params["name"],
-        version: text("version").unwrap_or("0.1.0"),
-        api: API_VERSION,
-        main: "main.lua",
-        authors: [if caller.label.is_empty() {
-            "HikariSub AI"
-        } else {
-            caller.label.as_str()
-        }],
-        description: params.get("description"),
-        tier: text("tier").filter(|tier| *tier == "unrestricted"),
-        permissions: params.get("permissions"),
-        contributes: Contributes {
-            commands: &params["commands"],
-        },
-    }
-}
-
-pub(crate) fn op_plugins_scaffold(
-    host: &mut ApiHost<'_>,
-    caller: &Caller,
-    params: &Value,
-) -> ApiResult {
-    let Some(plugins) = host.plugins.as_deref_mut() else {
-        return no_plugins();
-    };
-    let manifest = scaffold_manifest(caller, params);
-    let (Ok(manifest_text), Ok(manifest)) = (
-        serde_json::to_string_pretty(&manifest),
-        serde_json::to_value(&manifest),
-    ) else {
-        return fail(errors::INVALID_PARAMS, "The manifest cannot be written.");
-    };
-    let main = match params.get("code").and_then(Value::as_str) {
-        Some(code) => code.to_owned(),
-        None => template_main(&params["commands"]),
-    };
-    let mut files = vec![
-        PluginFile {
-            path: "hikari-plugin.json".to_owned(),
-            content: manifest_text + "\n",
-        },
-        PluginFile {
-            path: "main.lua".to_owned(),
-            content: main,
-        },
-    ];
-    for more in params
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let path = more["path"].as_str().unwrap_or("");
-        if files.iter().any(|known| known.path == path) {
-            return fail_with(
-                errors::INVALID_PARAMS,
-                format!("Two files are named {path}."),
-                json!({ "path": path }),
-            );
-        }
-        files.push(PluginFile {
-            path: path.to_owned(),
-            content: more["text"].as_str().unwrap_or("").to_owned(),
-        });
-    }
-    if files.iter().map(|f| f.content.len()).sum::<usize>() > MAX_PACKAGE_TEXT {
-        return fail(errors::INVALID_PARAMS, "The plugin is larger than 1 MiB.");
-    }
-    let id = params["plugin"].as_str().unwrap_or("");
-    let made = match plugins.scaffold(id, &files) {
-        Ok(made) => made,
-        Err(why) => return fail(errors::INVALID_PARAMS, why),
-    };
-    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    Ok(json!({
-        "plugin": id,
-        "folder": made.folder,
-        "package": made.package,
-        "files": paths,
-        "manifest": manifest,
-    }))
-}
-
-fn package_of(
-    api: &Api,
-    plugins: &dyn PluginHost,
-    caller: &Caller,
-    params: &Value,
-) -> Result<String, Box<ApiError>> {
+fn package_of(api: &Api, caller: &Caller, params: &Value) -> Result<String, Box<ApiError>> {
     if let Some(handle) = params.get("file").and_then(Value::as_str) {
         return api
             .granted_path(&caller.id, handle)
@@ -267,13 +120,11 @@ fn package_of(
             });
     }
     let plugin = params["plugin"].as_str().unwrap_or("");
-    plugins.scaffolded_package(plugin).ok_or_else(|| {
-        Box::new(ApiError::with_data(
-            errors::NOT_FOUND,
-            format!("Nothing was scaffolded as \"{plugin}\"; plugins.scaffold makes it."),
-            json!({ "plugin": plugin }),
-        ))
-    })
+    Err(Box::new(ApiError::with_data(
+        errors::NOT_FOUND,
+        format!("There is no package for \"{plugin}\"; give a granted .hikariplugin as file."),
+        json!({ "plugin": plugin }),
+    )))
 }
 
 fn review_json(review: PluginReview) -> Value {
@@ -308,7 +159,7 @@ pub(crate) fn op_plugins_review(
     let Some(plugins) = host.plugins.as_deref_mut() else {
         return no_plugins();
     };
-    let package = package_of(api, plugins, caller, params)?;
+    let package = package_of(api, caller, params)?;
     match plugins.review(&package) {
         Ok(review) => Ok(review_json(review)),
         Err(why) => fail_with(errors::REFUSED, why, json!({ "reason": "not_installable" })),
@@ -330,7 +181,7 @@ pub(crate) fn op_plugins_install(
     let Some(plugins) = host.plugins.as_deref_mut() else {
         return no_plugins();
     };
-    let package = package_of(api, plugins, caller, params)?;
+    let package = package_of(api, caller, params)?;
     match plugins.install(&package, &caller.approved_package) {
         Ok(review) => {
             let mut out = review_json(review);

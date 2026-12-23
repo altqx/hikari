@@ -2,12 +2,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Window};
 use hikari_api::{CommandHost, CommandState, EventBus};
 use hikari_hotkeys::{hotkey_id_of, hotkey_window_of};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, KeymapHandle, PanelHost as ShellPanelHost,
-    active_shell_window,
+    CommandAvailability, CommandError, CommandRegistry, KeymapHandle, active_shell_window,
+    shell_window_handle,
 };
 use serde_json::Value;
 
@@ -70,15 +70,18 @@ pub(super) fn watch_commands(cx: &mut App) {
 
 /// Runs `id` in the active main window, waiting for the window when it is being updated.
 pub(super) fn dispatch_in_main_window(id: &'static str, args: Value, cx: &mut App) {
-    let Some(window) = cx
-        .try_global::<ShellPanelHost>()
-        .and_then(|host| host.window(active_shell_window(cx)))
-    else {
-        let _ = CommandRegistry::dispatch_global(id, &args, None, cx);
+    in_main_window(cx, move |window, cx| {
+        let _ = CommandRegistry::dispatch_global(id, &args, window, cx);
+    });
+}
+
+fn in_main_window(cx: &mut App, run: impl Fn(Option<&mut Window>, &mut App) + 'static) {
+    let Some(window) = shell_window_handle(active_shell_window(cx), cx) else {
+        run(None, cx);
         return;
     };
-    let run = move |window: &mut gpui::Window, cx: &mut App| {
-        let _ = CommandRegistry::dispatch_global(id, &args, Some(window), cx);
+    let run = move |window: &mut Window, cx: &mut App| {
+        run(Some(window), cx);
         announce_ran(cx);
     };
     let run = std::rc::Rc::new(run);
@@ -125,9 +128,17 @@ impl CommandHost for CommandsPort<'_, '_> {
                 })
                 .filter(|accel| !accel.is_empty())
         });
+        let refused = self.cx.read(|cx| {
+            let registry = cx.try_global::<CommandRegistry>()?;
+            match registry.check_api(command, cx).err()? {
+                CommandError::Execution(why) => Some(why),
+                other => Some(other.to_string()),
+            }
+        });
+        let available = matches!(self.availability(command), CommandAvailability::Enabled);
         Some(CommandState {
-            enabled: matches!(self.availability(command), CommandAvailability::Enabled),
-            disabled_reason: String::new(),
+            enabled: available && refused.is_none(),
+            disabled_reason: refused.unwrap_or_default(),
             keys: keys.into_iter().collect(),
         })
     }
@@ -139,7 +150,9 @@ impl CommandHost for CommandsPort<'_, '_> {
         match self.availability(command) {
             CommandAvailability::Enabled => {
                 self.after.borrow_mut().push(Box::new(move |cx| {
-                    dispatch_in_main_window(symbol, Value::Null, cx);
+                    in_main_window(cx, move |window, cx| {
+                        let _ = CommandRegistry::dispatch_for_api(symbol, window, cx);
+                    });
                 }));
                 true
             }

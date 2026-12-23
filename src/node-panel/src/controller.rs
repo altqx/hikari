@@ -4,9 +4,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::{with_bundled_i18n, words};
 use hikari_automation::SharedLuaTrust;
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
@@ -33,6 +34,7 @@ use hikari_seams::{
     NodeValue, TextMeasurePort,
 };
 use hikari_settings::{MemoryStorage, Settings};
+use hikari_shell::{GuideSurface, guide_url};
 use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
 use serde_json::{Map, Value};
 
@@ -42,13 +44,12 @@ use crate::catalogue_text::{
 };
 use crate::field_values::{
     TagFieldMeta, active_tag_spec, field_json, field_refusal, kind_name, meta_for_tag,
-    node_name_refusal, range_text, tag_field_meta, tag_kind_name,
+    node_name_refusal, range_text, tag_field_meta, tag_kind_name, unit_text,
 };
 
 const RECENT_LIMIT: usize = 5;
 const COMPARE_HOLD_MS: i64 = 300;
 const EXPORT_FORMAT_KEY: &str = "nodeEffects.exportFormat";
-const NODE_GRAPH_GUIDE_URL: &str = "https://hikarisub.org/guide/node-graph";
 
 const PRESET_TEXT_IDS: &[(&str, &str, &str)] = &[
     (
@@ -595,11 +596,78 @@ struct BackgroundApplyJob {
     handle: Option<thread::JoinHandle<()>>,
 }
 
-struct BackgroundPreviewJob {
+/// One preview run on a copy of the document, for a background thread.
+pub struct PreviewJob {
+    document: SubtitleDocument,
+    new_document: bool,
+    name: String,
+    style: String,
+    graph: NodeGraph,
+    source: LineId,
+    measure: Option<Arc<dyn TextMeasurePort>>,
+    glyphs: Option<Arc<dyn GlyphOutlinePort>>,
+    lua: Option<Arc<dyn LuaNodeExecutor>>,
+    trust_lua: bool,
+    audio: Option<(Arc<dyn AudioPeaksPort>, String)>,
+    video: Option<Resolution>,
+    cache: Arc<NodeEffectCache>,
     progress: Arc<NodeEffectProgress>,
     generation: u64,
-    result: Arc<Mutex<Option<(NodeEffectRun, NodeValueTrace)>>>,
-    handle: Option<thread::JoinHandle<()>>,
+}
+
+pub struct PreviewResult {
+    generation: u64,
+    stopped: bool,
+    run: NodeEffectRun,
+    trace: NodeValueTrace,
+}
+
+impl PreviewJob {
+    /// Blocks until the run ends or the controller stops it.
+    pub fn run(self) -> PreviewResult {
+        let run = self.run_graph(true, None);
+        let mut trace = NodeValueTrace::default();
+        if !self.stopped() && run.ran && !run_has_errors(&run) {
+            self.run_graph(false, Some(&mut trace));
+        }
+        PreviewResult {
+            generation: self.generation,
+            stopped: self.stopped(),
+            run,
+            trace,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.progress.stop.load(Ordering::Relaxed)
+    }
+
+    fn run_graph(&self, cached: bool, trace: Option<&mut NodeValueTrace>) -> NodeEffectRun {
+        let options = NodeEffectOptions {
+            measure: self.measure.as_deref(),
+            lua: self.lua.as_deref(),
+            audio: self.audio.as_ref().map(|(port, identity)| AudioPeaksInput {
+                port: port.as_ref(),
+                identity: identity.clone(),
+            }),
+            glyphs: self.glyphs.as_deref(),
+            video: self.video,
+            sources: Some(BTreeSet::from([self.source])),
+            trust_lua: self.trust_lua,
+            new_document: self.new_document,
+            threads: 1,
+            cache: cached.then_some(self.cache.as_ref()),
+            trace,
+            progress: Some(self.progress.as_ref()),
+        };
+        run_node_effect(
+            &self.document,
+            &self.name,
+            &self.style,
+            &self.graph,
+            options,
+        )
+    }
 }
 
 pub type UrlOpener = Box<dyn Fn(&str) -> bool>;
@@ -668,12 +736,14 @@ pub struct NodeEffectsController {
     export_notice: Option<usize>,
     last_confirmation: Option<Confirmation>,
     compare: CompareController,
-    seed_counter: i64,
 
     applying: Option<BackgroundApplyJob>,
-    preview_job: Option<BackgroundPreviewJob>,
+    preview_running: Option<Arc<NodeEffectProgress>>,
     preview_generation: u64,
     preview_pending: bool,
+    preview_due: bool,
+    preview_waits: u64,
+    previews: u64,
 }
 
 impl Default for NodeEffectsController {
@@ -754,11 +824,13 @@ impl NodeEffectsController {
             export_notice: None,
             last_confirmation: None,
             compare: CompareController::default(),
-            seed_counter: 1,
             applying: None,
-            preview_job: None,
+            preview_running: None,
             preview_generation: 0,
             preview_pending: false,
+            preview_due: false,
+            preview_waits: 0,
+            previews: 0,
         }
     }
 
@@ -808,14 +880,15 @@ impl NodeEffectsController {
         self.lua_port_cached = None;
     }
 
-    /// Returns whether the graph's preview is made from other audio now.
-    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) -> bool {
+    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) {
         let heard = |audio: &Option<(Arc<dyn AudioPeaksPort>, String)>| {
             audio.as_ref().map(|(_, identity)| identity.clone())
         };
         let changed = heard(&self.audio_port) != heard(&audio);
         self.audio_port = audio;
-        changed && self.uses_audio()
+        if changed && self.uses_audio() {
+            self.schedule_preview();
+        }
     }
 
     pub fn set_video_fps(&mut self, fps: f64) {
@@ -859,13 +932,12 @@ impl NodeEffectsController {
             if let Some(s) = session {
                 self.commit(s);
             }
-            self.cancel_preview();
-            self.preview_pending = false;
+            self.stop_preview();
             self.compare.reset();
         } else if let Some(s) = session {
             self.grid_selection = s.selection().selected.clone();
             self.refresh(s);
-            self.run_preview_sync(s);
+            self.schedule_preview();
         }
     }
 
@@ -881,8 +953,8 @@ impl NodeEffectsController {
             && (!self.graphs.is_empty() == self.current.is_some())
         {
             self.check_trust(session);
-            if self.follow_active_line(session) && self.shown {
-                self.run_preview_sync(session);
+            if self.follow_active_line(session) {
+                self.schedule_preview();
             }
             return;
         }
@@ -898,8 +970,7 @@ impl NodeEffectsController {
 
     fn start_over(&mut self, serial: Option<SessionSerial>) {
         self.drop_pending();
-        self.cancel_preview();
-        self.preview_pending = false;
+        self.stop_preview();
         self.compare.reset();
         self.seen_serial = serial;
         self.seen_revision = None;
@@ -1113,9 +1184,7 @@ impl NodeEffectsController {
             self.selection.clear();
         }
         self.update_sources(session);
-        if self.shown {
-            self.run_preview_sync(session);
-        }
+        self.schedule_preview();
     }
 
     fn candidate_lines<'a>(&self, doc: &'a SubtitleDocument) -> Vec<&'a Line> {
@@ -1249,6 +1318,7 @@ impl NodeEffectsController {
         } else {
             self.targets = lines;
         }
+        self.schedule_preview();
     }
 
     fn change_choice<F>(&mut self, session: &DocumentSession, change: F)
@@ -1405,14 +1475,12 @@ impl NodeEffectsController {
         self.source
     }
 
-    pub fn set_source(&mut self, id: LineId, session: &DocumentSession) {
+    pub fn set_source(&mut self, id: LineId) {
         if self.source == Some(id) || !self.candidates.contains(&id) {
             return;
         }
         self.source = Some(id);
-        if self.shown {
-            self.run_preview_sync(session);
-        }
+        self.schedule_preview();
     }
 
     pub fn source_selection(&self) -> Vec<LineId> {
@@ -1428,12 +1496,9 @@ impl NodeEffectsController {
     }
 
     pub fn source_number(&self, doc: &SubtitleDocument) -> usize {
-        let Some(src) = self.source else {
-            return 0;
-        };
-        doc.lines()
-            .position(|l| l.id == src)
-            .map_or(0, |idx| idx + 1)
+        self.source
+            .and_then(|source| doc.row(source))
+            .map_or(0, |row| row + 1)
     }
 
     pub fn source_start_ms(&self, doc: &SubtitleDocument) -> i64 {
@@ -1516,8 +1581,8 @@ impl NodeEffectsController {
     pub fn trust_changed(&mut self, session: &DocumentSession) {
         let was_trusted = self.lua_trusted;
         self.check_trust(session);
-        if self.shown && self.lua_trusted != was_trusted {
-            self.run_preview_sync(session);
+        if self.lua_trusted != was_trusted {
+            self.schedule_preview();
         }
     }
 
@@ -1596,7 +1661,7 @@ impl NodeEffectsController {
         };
         self.commit(session);
         let cmd = hikari_document::Command::new(
-            b"Set script resolution",
+            b"Setting the script resolution",
             session.revision(),
             BTreeSet::new(),
             false,
@@ -1694,8 +1759,13 @@ impl NodeEffectsController {
             return;
         }
         self.source = Some(found);
-        self.cancel_preview();
-        self.run_preview_sync(session);
+        self.schedule_preview();
+    }
+
+    /// What [`Self::video_document`] depends on besides the document; `None` when it shows nothing.
+    pub fn video_state(&self) -> Option<(u64, Option<LineId>, bool)> {
+        self.video_preview()
+            .then_some((self.previews, self.source, self.compare.comparing_source))
     }
 
     /// Produces the preview/compare SubtitleDocument shown on the video surface.
@@ -1769,227 +1839,97 @@ impl NodeEffectsController {
         self.lua_port_cached.clone()
     }
 
-    fn make_options<'a>(
-        &'a self,
-        lua: Option<&'a dyn LuaNodeExecutor>,
-        session: &DocumentSession,
-        sources: Option<BTreeSet<LineId>>,
-        progress: Option<&'a NodeEffectProgress>,
-        trace: Option<&'a mut NodeValueTrace>,
-        use_cache: bool,
-    ) -> NodeEffectOptions<'a> {
-        let audio = self
-            .audio_port
-            .as_ref()
-            .map(|(port, identity)| AudioPeaksInput {
-                port: port.as_ref(),
-                identity: identity.clone(),
-            });
-        NodeEffectOptions {
-            measure: self.measure.as_deref(),
-            lua,
-            audio,
-            glyphs: if self.draws_text() {
-                self.glyphs.as_deref()
-            } else {
-                None
-            },
-            video: self.video_resolution,
-            sources,
-            trust_lua: self.trusted(),
-            new_document: session.is_new_document(),
-            threads: 1,
-            cache: use_cache.then_some(self.cache.as_ref()),
-            trace,
-            progress,
-        }
-    }
-
-    pub fn cancel_preview(&mut self) {
+    fn cancel_preview(&mut self) {
         self.preview_generation += 1;
-        if let Some(job) = &self.preview_job {
-            job.progress.stop.store(true, Ordering::Relaxed);
+        if let Some(progress) = &self.preview_running {
+            progress.stop.store(true, Ordering::Relaxed);
         }
     }
 
-    pub fn stop_preview(&mut self) {
+    fn stop_preview(&mut self) {
         self.cancel_preview();
         self.preview_pending = false;
-        if let Some(mut job) = self.preview_job.take()
-            && let Some(handle) = job.handle.take()
-        {
-            let _ = handle.join();
+        self.preview_due = false;
+    }
+
+    fn schedule_preview(&mut self) {
+        self.cancel_preview();
+        if self.shown {
+            self.preview_due = true;
+            self.preview_waits += 1;
         }
     }
 
-    /// Runs preview synchronously on the current source Line.
-    pub fn run_preview_sync(&mut self, session: &DocumentSession) {
-        if self.applying.is_some() {
-            return;
+    /// While a preview is due: a number that changes when the wait before it starts again.
+    pub fn preview_wait(&self) -> Option<u64> {
+        self.preview_due.then_some(self.preview_waits)
+    }
+
+    /// The run a due preview needs, for a background thread; give its result to
+    /// [`Self::finish_preview`]. While another run is still stopping, the new one follows it.
+    pub fn start_preview(&mut self, session: &DocumentSession) -> Option<PreviewJob> {
+        self.preview_due = false;
+        if self.applying.is_some() || !self.shown {
+            return None;
         }
-        let (Some(g), Some(graph), Some(src)) = (
+        let (Some(g), Some(graph), Some(source)) = (
             self.current_graph().cloned(),
             self.graph.clone(),
             self.source,
         ) else {
-            self.cancel_preview();
-            self.preview = None;
-            self.trace = NodeValueTrace::default();
-            self.run_problems.clear();
-            self.run_failed = false;
-            self.compare.reset();
-            return;
+            self.stop_preview();
+            self.clear_preview();
+            return None;
         };
-
-        let lua_arc = self.ensure_lua_port();
-        let mut src_set = BTreeSet::new();
-        src_set.insert(src);
-        let run = {
-            let opts = self.make_options(
-                lua_arc.as_deref(),
-                session,
-                Some(src_set.clone()),
-                None,
-                None,
-                true,
-            );
-            run_node_effect(session.document(), &g.name, &g.style, &graph, opts)
-        };
-        let mut trace = NodeValueTrace::default();
-        if run.ran && !run_has_errors(&run) {
-            let opts = self.make_options(
-                lua_arc.as_deref(),
-                session,
-                Some(src_set),
-                None,
-                Some(&mut trace),
-                false,
-            );
-            let _ = run_node_effect(session.document(), &g.name, &g.style, &graph, opts);
-        }
-        self.apply_preview_result(run, trace);
-    }
-
-    /// Starts preview on a background thread; calling again cancels the in-progress run and replaces it.
-    pub fn start_preview_async(&mut self, session: &DocumentSession) {
-        if self.applying.is_some() {
-            return;
-        }
-        let (Some(g), Some(graph), Some(src)) = (
-            self.current_graph().cloned(),
-            self.graph.clone(),
-            self.source,
-        ) else {
-            self.run_preview_sync(session);
-            return;
-        };
-        if self.preview_job.is_some() {
+        if self.preview_running.is_some() {
             self.cancel_preview();
             self.preview_pending = true;
-            return;
+            return None;
         }
-
         self.preview_generation += 1;
-        let generation = self.preview_generation;
+        self.preview_pending = false;
         let progress = Arc::new(NodeEffectProgress::default());
-        let progress_clone = Arc::clone(&progress);
-        let result_slot = Arc::new(Mutex::new(None));
-        let result_clone = Arc::clone(&result_slot);
-        let doc = session.document().clone();
-        let new_doc = session.is_new_document();
-        let trust_lua = self.trusted();
-        let video = self.video_resolution;
-        let cache = Arc::clone(&self.cache);
-        let measure = self.measure.clone();
-        let glyphs = if self.draws_text() {
-            self.glyphs.clone()
-        } else {
-            None
-        };
-        let lua_arc = self.ensure_lua_port();
-        let audio_port = self.audio_port.clone();
-
-        let handle = thread::spawn(move || {
-            let mut src_set = BTreeSet::new();
-            src_set.insert(src);
-            let make_audio = || {
-                audio_port.as_ref().map(|(port, identity)| AudioPeaksInput {
-                    port: port.as_ref(),
-                    identity: identity.clone(),
-                })
-            };
-            let opts = NodeEffectOptions {
-                measure: measure.as_deref(),
-                lua: lua_arc.as_deref(),
-                audio: make_audio(),
-                glyphs: glyphs.as_deref(),
-                video,
-                sources: Some(src_set.clone()),
-                trust_lua,
-                new_document: new_doc,
-                threads: 1,
-                cache: Some(cache.as_ref()),
-                trace: None,
-                progress: Some(progress_clone.as_ref()),
-            };
-            let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
-            let mut trace = NodeValueTrace::default();
-            if !progress_clone.stop.load(Ordering::Relaxed) && run.ran && !run_has_errors(&run) {
-                let opts2 = NodeEffectOptions {
-                    measure: measure.as_deref(),
-                    lua: lua_arc.as_deref(),
-                    audio: make_audio(),
-                    glyphs: glyphs.as_deref(),
-                    video,
-                    sources: Some(src_set),
-                    trust_lua,
-                    new_document: new_doc,
-                    threads: 1,
-                    cache: None,
-                    trace: Some(&mut trace),
-                    progress: Some(progress_clone.as_ref()),
-                };
-                let _ = run_node_effect(&doc, &g.name, &g.style, &graph, opts2);
-            }
-            if let Ok(mut guard) = result_clone.lock() {
-                *guard = Some((run, trace));
-            }
-        });
-
-        self.preview_job = Some(BackgroundPreviewJob {
+        self.preview_running = Some(Arc::clone(&progress));
+        Some(PreviewJob {
+            document: session.document().clone(),
+            new_document: session.is_new_document(),
+            name: g.name,
+            style: g.style,
+            graph,
+            source,
+            measure: self.measure.clone(),
+            glyphs: self.draws_text().then(|| self.glyphs.clone()).flatten(),
+            lua: self.ensure_lua_port(),
+            trust_lua: self.trusted(),
+            audio: self.audio_port.clone(),
+            video: self.video_resolution,
+            cache: Arc::clone(&self.cache),
             progress,
-            generation,
-            result: result_slot,
-            handle: Some(handle),
-        });
+            generation: self.preview_generation,
+        })
     }
 
-    pub fn poll_preview(&mut self, session: &DocumentSession) -> bool {
-        let finished = self
-            .preview_job
-            .as_ref()
-            .is_some_and(|job| job.result.lock().is_ok_and(|g| g.is_some()));
-        if !finished {
-            return false;
-        }
-        let mut job = self.preview_job.take().unwrap();
-        if let Some(h) = job.handle.take() {
-            let _ = h.join();
-        }
-        let stale = job.generation != self.preview_generation
-            || job.progress.stop.load(Ordering::Relaxed)
+    /// Shows the result unless something changed since the run started. Returns whether another
+    /// preview waited for this one to end.
+    pub fn finish_preview(&mut self, result: PreviewResult) -> bool {
+        self.preview_running = None;
+        let stale = result.stopped
+            || result.generation != self.preview_generation
             || self.applying.is_some()
             || !self.shown;
-        if !stale
-            && let Ok(mut guard) = job.result.lock()
-            && let Some((run, trace)) = guard.take()
-        {
-            self.apply_preview_result(run, trace);
+        if !stale {
+            self.apply_preview_result(result.run, result.trace);
         }
-        if std::mem::take(&mut self.preview_pending) && self.applying.is_none() && self.shown {
-            self.start_preview_async(session);
-        }
-        true
+        std::mem::take(&mut self.preview_pending) && self.applying.is_none() && self.shown
+    }
+
+    fn clear_preview(&mut self) {
+        self.preview = None;
+        self.previews += 1;
+        self.trace = NodeValueTrace::default();
+        self.run_problems.clear();
+        self.run_failed = false;
+        self.compare.reset();
     }
 
     fn apply_preview_result(&mut self, run: NodeEffectRun, trace: NodeValueTrace) {
@@ -1999,6 +1939,7 @@ impl NodeEffectsController {
             self.trace = trace;
             self.preview_seconds = run.seconds;
             self.preview = Some(run);
+            self.previews += 1;
             self.preview_kept = false;
         } else {
             self.preview_kept = self.preview.is_some();
@@ -2020,9 +1961,7 @@ impl NodeEffectsController {
         self.pending = true;
         self.edits += 1;
         self.check_trust(session);
-        if self.shown {
-            self.run_preview_sync(session);
-        }
+        self.schedule_preview();
     }
 
     fn edit_view(&mut self, v: NodeGraph, session: &DocumentSession) {
@@ -2211,12 +2150,12 @@ impl NodeEffectsController {
                         constant: if wired || !has_field {
                             String::new()
                         } else {
-                            constant_text(&node_field(n, &p.name))
+                            constant_text(self.i18n.as_ref(), &node_field(n, &p.name))
                         },
                         changed,
                         fallback: if has_field {
                             let empty = new_graph_node(n.id.clone(), n.node_type.clone(), None);
-                            constant_text(&node_field(&empty, &p.name))
+                            constant_text(self.i18n.as_ref(), &node_field(&empty, &p.name))
                         } else {
                             String::new()
                         },
@@ -2237,6 +2176,15 @@ impl NodeEffectsController {
                         shown: false,
                     });
                 }
+            } else {
+                for wire in &v.wires {
+                    if wire.to.node == n.id {
+                        add_wired_port(&mut inputs, &wire.to.port);
+                    }
+                    if wire.from.node == n.id {
+                        add_wired_port(&mut outputs, &wire.from.port);
+                    }
+                }
             }
             let mut field_rows = Vec::new();
             for f in card_fields(n) {
@@ -2251,7 +2199,13 @@ impl NodeEffectsController {
                         .collect::<Vec<_>>()
                         .join(" ")
                 } else {
-                    constant_text(&val)
+                    let choice = (f.kind == FieldKind::Choice)
+                        .then(|| val.as_str())
+                        .flatten()
+                        .map(|id| choice_title(&n.node_type, &f.name, id, self.i18n.as_ref()));
+                    choice
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| constant_text(self.i18n.as_ref(), &val))
                 };
                 let label = field_display_name(&f.name, self.i18n.as_ref());
                 field_rows.push(CanvasCardField {
@@ -2265,12 +2219,12 @@ impl NodeEffectsController {
             let mut title = node_title(&n.node_type, self.i18n.as_ref());
             if n.node_type == "tags.tag" {
                 title.push_str(" \\");
-                title.push_str(&constant_text(&node_field(n, "tag")));
+                title.push_str(&constant_text(self.i18n.as_ref(), &node_field(n, "tag")));
             }
             let code = if n.node_type == "lua.code" {
-                constant_text(&node_field(n, "code"))
+                constant_text(self.i18n.as_ref(), &node_field(n, "code"))
             } else if is_lua_node(n) {
-                constant_text(&node_field(n, "path_expression"))
+                constant_text(self.i18n.as_ref(), &node_field(n, "path_expression"))
             } else {
                 String::new()
             };
@@ -2364,7 +2318,7 @@ impl NodeEffectsController {
             if let Some(traced) = self.trace.values.get(&full) {
                 for p in &ps.outputs {
                     if let Some(val) = traced.get(&p.name) {
-                        values.push((p.name.clone(), node_value_text(val)));
+                        values.push((p.name.clone(), node_value_text(self.i18n.as_ref(), val)));
                     }
                 }
             }
@@ -2484,8 +2438,7 @@ impl NodeEffectsController {
                 && let Some(val) = row.value.as_ref().and_then(Value::as_f64)
             {
                 let frames = (val * self.video_fps / 1_000.0).round() as i64;
-                let noun = if frames == 1 { "frame" } else { "frames" };
-                row.suffix = Some(format!("≈ {frames} {noun}"));
+                row.suffix = Some(frames_text(self.i18n.as_ref(), frames));
             }
             if node_type == "tags.move"
                 && f.name == "path_expression"
@@ -2534,6 +2487,34 @@ impl NodeEffectsController {
         })
     }
 
+    /// The field of an input that `node` shows on its card, for editing it there.
+    pub fn card_field(
+        &self,
+        node: &str,
+        input: &str,
+        doc: &SubtitleDocument,
+    ) -> Option<FormFieldRow> {
+        let v = self.view()?;
+        let node = v.nodes.iter().find(|n| n.id == node)?;
+        let spec = node_spec(&node.node_type)?;
+        let field = field_spec(&spec, input)?;
+        Some(self.build_field_row(&v, &[node], field, &self.styles(doc)))
+    }
+
+    fn choice_items(&self, node_type: &str, field: &str, ids: &[String]) -> Vec<FormChoiceItem> {
+        let i18n = self.i18n.as_ref();
+        ids.iter()
+            .map(|id| {
+                let label = choice_title(node_type, field, id, i18n);
+                FormChoiceItem {
+                    id: id.clone(),
+                    label: if label.is_empty() { id.clone() } else { label },
+                    group: choice_group_title(node_type, field, id, i18n),
+                }
+            })
+            .collect()
+    }
+
     fn build_field_row(
         &self,
         graph: &NodeGraph,
@@ -2546,19 +2527,7 @@ impl NodeEffectsController {
             .iter()
             .any(|n| !same_json(&node_field(n, &f.name), &first));
         let mut choices = f.choices.clone();
-        let mut choice_items: Vec<FormChoiceItem> = f
-            .choices
-            .iter()
-            .map(|c| {
-                let lbl = choice_title(&nodes[0].node_type, &f.name, c, self.i18n.as_ref());
-                let group = choice_group_title(&nodes[0].node_type, &f.name, c, self.i18n.as_ref());
-                FormChoiceItem {
-                    id: c.clone(),
-                    label: if lbl.is_empty() { c.clone() } else { lbl },
-                    group,
-                }
-            })
-            .collect();
+        let mut choice_items = self.choice_items(&nodes[0].node_type, &f.name, &f.choices);
 
         let (mut min, mut max) = if f.kind == FieldKind::Alpha {
             (Some(0.0), Some(255.0))
@@ -2567,9 +2536,9 @@ impl NodeEffectsController {
         };
         let mut kind = kind_name(f.kind).to_owned();
         let mut unit = if f.kind == FieldKind::Time {
-            "ms".to_owned()
+            unit_text("ms", self.i18n.as_ref())
         } else {
-            f.unit.clone()
+            unit_text(&f.unit, self.i18n.as_ref())
         };
         let mut mono = (nodes[0].node_type == "drawings.shape" && f.name == "shape")
             || (nodes[0].node_type == "tags.tag" && matches!(f.name.as_str(), "tag" | "drawing"));
@@ -2578,7 +2547,7 @@ impl NodeEffectsController {
             if f.name == "value" && matches!(ts.kind, TagValueKind::Number | TagValueKind::Integer)
             {
                 kind = tag_kind_name(ts.kind).to_owned();
-                unit = ts.unit.to_owned();
+                unit = unit_text(ts.unit, self.i18n.as_ref());
                 min = ts.minimum;
                 max = ts.maximum;
             } else if f.name == "text" {
@@ -2625,6 +2594,7 @@ impl NodeEffectsController {
         if nodes[0].node_type == "tags.tags" && f.name == "tags" {
             kind = "TagList".to_owned();
             choices = node_tag_names();
+            choice_items = self.choice_items("tags.tag", "tag", &choices);
             styles_out = style_names.to_vec();
             if !mixed && let Some(arr) = first.as_array() {
                 for entry in arr {
@@ -2633,7 +2603,7 @@ impl NodeEffectsController {
                     };
                     let tag_name = obj.get("tag").and_then(Value::as_str).unwrap_or("an");
                     let meta = node_tag_spec(tag_name)
-                        .map(meta_for_tag)
+                        .map(|spec| meta_for_tag(spec, self.i18n.as_ref()))
                         .unwrap_or(TagFieldMeta {
                             tag: tag_name.to_owned(),
                             kind: "Number".to_owned(),
@@ -2681,7 +2651,7 @@ impl NodeEffectsController {
             choice_items,
             minimum: min,
             maximum: max,
-            range: range_text(min, max),
+            range: range_text(min, max, self.i18n.as_ref()),
             unit,
             suffix: None,
             mono,
@@ -2709,21 +2679,22 @@ impl NodeEffectsController {
             .iter()
             .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
             .collect();
-        field_refusal(&nodes, field, value)
+        field_refusal(&nodes, field, value).map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn node_field_refusal(&self, node_id: &str, field: &str, value: &Value) -> Option<String> {
         let v = self.view()?;
         let node = v.nodes.iter().find(|n| n.id == node_id)?;
-        field_refusal(&[node], field, value)
+        field_refusal(&[node], field, value).map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn tag_field_meta(&self, tag: &str) -> Option<TagFieldMeta> {
-        tag_field_meta(tag)
+        tag_field_meta(tag, self.i18n.as_ref())
     }
 
     pub fn node_name_refusal(&self, from: &str, to: &str) -> Option<String> {
         node_name_refusal(self.view().as_ref(), from, to)
+            .map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn set_selected_field(
@@ -3673,7 +3644,10 @@ impl NodeEffectsController {
 
     pub fn node_guide_url(&self, node_type: &str) -> String {
         let anchor = node_type.replace('.', "-");
-        format!("{NODE_GRAPH_GUIDE_URL}#node-{anchor}")
+        format!(
+            "{}#node-{anchor}",
+            guide_url(GuideSurface::Panel, "NodeGraph")
+        )
     }
 
     pub fn open_node_guide(&self, node_type: &str) -> bool {
@@ -3682,7 +3656,7 @@ impl NodeEffectsController {
     }
 
     pub fn open_trust_guide(&self) -> bool {
-        let url = format!("{NODE_GRAPH_GUIDE_URL}#lua-trust");
+        let url = format!("{}#lua-trust", guide_url(GuideSurface::Panel, "NodeGraph"));
         self.url_opener.as_ref().is_some_and(|open| open(&url))
     }
 
@@ -3696,9 +3670,11 @@ impl NodeEffectsController {
     }
 
     pub fn new_seed(&mut self, session: &DocumentSession) {
-        self.seed_counter = (self.seed_counter * 1_103_515_245 + 12_345) & 0x7fff_ffff;
-        let next = (self.seed_counter % 999_999) + 1;
-        self.set_seed(next, session);
+        let mut random = [0; 4];
+        if getrandom::fill(&mut random).is_ok() {
+            let seed = i64::from(u32::from_le_bytes(random) % 999_999) + 1;
+            self.set_seed(seed, session);
+        }
     }
 
     pub fn set_all_styles(&mut self, all: bool, session: &DocumentSession) {
@@ -3745,7 +3721,10 @@ impl NodeEffectsController {
             via: Vec::new(),
         });
         let laid = laid_out_graph(graph);
-        let name = free_graph_name(session.document(), "New graph");
+        let name = free_graph_name(
+            session.document(),
+            &words(self.i18n.as_ref(), "node-effects-new-graph", &[]),
+        );
         let style = default_style(session.document(), self.source);
         let mut added = None;
         let ok = self.run_graph_command(session, |s| {
@@ -4109,7 +4088,10 @@ impl NodeEffectsController {
         let (Some(g), Some(graph)) = (self.current_graph().cloned(), self.graph.clone()) else {
             return false;
         };
-        let name = free_graph_name(session.document(), &format!("{} copy", g.name));
+        let name = free_graph_name(
+            session.document(),
+            &words(self.i18n.as_ref(), "node-effects-copy-dbdb9455", &[&g.name]),
+        );
         let mut added = None;
         let ok = self.run_graph_command(session, |s| {
             if let Ok(line) = add_graph(s, &name, &g.style, &graph, Some("Duplicate graph")) {
@@ -4341,7 +4323,7 @@ impl NodeEffectsController {
                     sources: None,
                     trust_lua,
                     new_document: new_doc,
-                    threads: 1,
+                    threads: 0,
                     cache: Some(cache.as_ref()),
                     trace: None,
                     progress: Some(op.as_ref()),
@@ -4359,7 +4341,7 @@ impl NodeEffectsController {
                 sources: (!every_line).then_some(lines_bg),
                 trust_lua,
                 new_document: new_doc,
-                threads: 1,
+                threads: 0,
                 cache: Some(cache.as_ref()),
                 trace: None,
                 progress: Some(rp.as_ref()),
@@ -4435,8 +4417,8 @@ impl NodeEffectsController {
         if edited {
             self.seen_revision = None;
             self.refresh(session);
-        } else if self.shown {
-            self.run_preview_sync(session);
+        } else {
+            self.schedule_preview();
         }
     }
 }
@@ -4521,18 +4503,53 @@ pub fn port_type_title_id(pt: PortType) -> &'static str {
     }
 }
 
-fn constant_text(j: &Value) -> String {
+fn add_wired_port(ports: &mut Vec<CanvasPortItem>, name: &str) {
+    if ports.iter().any(|port| port.name == name) {
+        return;
+    }
+    ports.push(CanvasPortItem {
+        name: name.to_owned(),
+        port_type: port_type_name(PortType::Any).to_owned(),
+        type_title_id: port_type_title_id(PortType::Any),
+        wired: true,
+        constant: String::new(),
+        changed: false,
+        fallback: String::new(),
+        has_field: false,
+        shown: false,
+    });
+}
+
+fn frames_text(i18n: Option<&I18n>, frames: i64) -> String {
+    let mut args = FluentArgs::new();
+    args.set("count", frames);
+    match i18n {
+        Some(i18n) => i18n.format("node-effects-frame-s", &args),
+        None => with_bundled_i18n(|i18n| i18n.format("node-effects-frame-s", &args)),
+    }
+}
+
+fn yes_or_no(i18n: Option<&I18n>, yes: bool) -> String {
+    let id = if yes {
+        "node-effects-yes"
+    } else {
+        "node-effects-no"
+    };
+    words(i18n, id, &[])
+}
+
+fn constant_text(i18n: Option<&I18n>, j: &Value) -> String {
     if let Some(d) = j.as_f64() {
         return format_number(d);
     }
     if let Some(b) = j.as_bool() {
-        return if b { "yes" } else { "no" }.to_owned();
+        return yes_or_no(i18n, b);
     }
     if let Some(s) = j.as_str() {
         return s.to_owned();
     }
     if let Some(arr) = j.as_array() {
-        let parts: Vec<String> = arr.iter().map(constant_text).collect();
+        let parts: Vec<String> = arr.iter().map(|part| constant_text(i18n, part)).collect();
         return format!("({})", parts.join(", "));
     }
     String::new()
@@ -4549,10 +4566,10 @@ fn format_number(v: f64) -> String {
     }
 }
 
-fn node_value_text(v: &NodeValue) -> String {
+fn node_value_text(i18n: Option<&I18n>, v: &NodeValue) -> String {
     match v {
         NodeValue::Number(d) => format_number(*d),
-        NodeValue::Bool(b) => if *b { "yes" } else { "no" }.to_owned(),
+        NodeValue::Bool(b) => yes_or_no(i18n, *b),
         NodeValue::Text(s) => s.clone(),
         NodeValue::Colour(c) => format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b),
         NodeValue::Point(p) => format!("({}, {})", format_number(p.x), format_number(p.y)),

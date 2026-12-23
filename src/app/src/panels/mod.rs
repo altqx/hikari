@@ -7,6 +7,7 @@ mod layout_dialogs;
 mod layout_files;
 mod menu;
 mod notices;
+mod plugin_panels;
 mod saved;
 mod side_bars;
 mod status;
@@ -43,9 +44,9 @@ use hikari_panel_video::active_video_panel;
 use hikari_settings::{ClashChoice, Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, PluginLayoutFiles, ProjectChanged,
-    ProjectsHandle, SettingsHandle, active_shell_window, dispatch_floating_shortcut,
-    install_pointer_focus, resize_edges, shell_window_of, watch_pointer, window_project,
+    PanelAction, PanelHost, PanelRegistrationStore, PluginContent, ProjectChanged, ProjectsHandle,
+    SettingsHandle, active_shell_window, dispatch_floating_shortcut, install_pointer_focus,
+    resize_edges, shell_window_of, watch_pointer, window_project,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -124,6 +125,19 @@ pub(crate) struct ShellPanels {
 }
 
 impl Global for ShellPanels {}
+
+impl ShellPanels {
+    pub(crate) fn new(i18n: Entity<I18nEntity>, folder: Option<PathBuf>) -> Self {
+        Self {
+            i18n,
+            folder,
+            layout_locked: false,
+            node_effects_layout: None,
+            windows: BTreeMap::new(),
+            tabs: tab_layouts::TabStore::default(),
+        }
+    }
+}
 
 fn panels(window: WindowId, cx: &App) -> Option<&Panels> {
     cx.try_global::<ShellPanels>()?.windows.get(&window)
@@ -333,7 +347,7 @@ fn add_panel_notice(window: WindowId, notice: LayoutNotice, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn startup_restore_rejected(window: WindowId, cx: &mut App) {
+fn startup_restore_rejected(window: WindowId, refused: &Value, cx: &mut App) {
     let Some(folder) = folder(cx) else {
         return;
     };
@@ -347,6 +361,7 @@ fn startup_restore_rejected(window: WindowId, cx: &mut App) {
         panels.preset = PRESET_EDITING.to_owned();
         panels.name_layout(None);
     }
+    tab_layouts::replace_refused(window, refused, cx);
     add_panel_notice(window, notice, cx);
 }
 
@@ -499,9 +514,10 @@ pub(crate) fn build_dock(
 
     let restoring = saved.map(|(arrangement, value)| {
         let restored = install_arrangement(arrangement, window, cx);
+        let refused = value.clone();
         let told = cx.spawn(async move |cx| {
             if !restored.await {
-                cx.update(|cx| startup_restore_rejected(shell, cx));
+                cx.update(|cx| startup_restore_rejected(shell, &refused, cx));
             }
         });
         (value, told)
@@ -536,14 +552,8 @@ fn follow_restored_layout(
 
 /// What the windows share. It is installed with the first one.
 fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
-    cx.set_global(ShellPanels {
-        i18n: i18n.clone(),
-        folder: user_folder(cx),
-        layout_locked: false,
-        node_effects_layout: None,
-        windows: BTreeMap::new(),
-        tabs: tab_layouts::TabStore::default(),
-    });
+    let shared = ShellPanels::new(i18n.clone(), user_folder(cx));
+    cx.set_global(shared);
     hikari_dock::set_space_sharing(ids::shares_space_with, cx);
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
@@ -553,10 +563,11 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
     PanelHost::install(run_panel_action, cx);
     commands::register(cx);
     view_menu::register(cx);
+    plugin_panels::register(cx);
     notices::register_layout_bar(cx);
     notices::open_log_from_toasts(cx);
     side_bars::follow_setting(cx);
-    cx.observe_global::<PluginLayoutFiles>(read_plugin_layouts)
+    cx.observe_global::<PluginContent>(read_plugin_layouts)
         .detach();
     follow_projects(cx);
     install_pointer_focus(ids::shortcut_scope, cx);
@@ -601,6 +612,7 @@ pub(crate) fn save_closing(window: WindowId, cx: &mut App) {
 /// Saves the layout of a window that closed, then lets go of it. Its floating windows go with it.
 fn forget_window(window: WindowId, cx: &mut App) {
     save_closing(window, cx);
+    tab_layouts::keep_shown(window, cx);
     forget_mode_of(window, cx);
     let Some(dock) = dock(window, cx) else {
         return;
@@ -637,12 +649,12 @@ fn read_project_layouts(window: WindowId, cx: &mut App) {
 
 fn read_plugin_layouts(cx: &mut App) {
     cx.update_global::<ShellPanels, _>(|shell, cx| {
-        let Some(files) = cx.try_global::<PluginLayoutFiles>() else {
+        let Some(content) = cx.try_global::<PluginContent>() else {
             return;
         };
         let i18n = shell.i18n.read(cx).runtime();
         for panels in shell.windows.values_mut() {
-            panels.saved.set_plugin_layouts(&files.0, i18n);
+            panels.saved.set_plugin_layouts(&content.layouts, i18n);
             panels.saved_layout = panels.saved_layout.take().or(panels.awaited_layout.take());
             panels.keep_known_layout();
         }
@@ -849,12 +861,34 @@ pub(crate) fn show_panel(
     });
 }
 
+fn is_plugin_panel(name: &str) -> bool {
+    name.starts_with("plugin:")
+}
+
+/// The side bar a plugin's panel first opens in; one that belongs at the bottom opens in no side bar.
+fn plugin_side_bar(entry: &DockPanelEntry, bars: &SideBarFrameState) -> Option<SideBarEdge> {
+    if !is_plugin_panel(entry.name()) {
+        return None;
+    }
+    match entry.meta().preferred_placement {
+        DockPlacement::Left => Some(visual_edge(bars, true)),
+        DockPlacement::Right => Some(visual_edge(bars, false)),
+        _ => None,
+    }
+}
+
 fn open_at_first_place(
     dock: &Entity<DockWorkspace>,
     entry: &DockPanelEntry,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let Some(edge) = plugin_side_bar(entry, dock.read(cx).sidebars()) {
+        dock.update(cx, |dock, cx| {
+            let _ = dock.move_panel_to_sidebar(entry.name(), edge, window, cx);
+        });
+        return;
+    }
     let catalog = dock.read(cx).catalog().clone();
     let area = dock.read(cx).dock_area().clone();
     let least = panel_least_map(dock.read(cx), cx);
@@ -877,7 +911,7 @@ fn open_at_first_place(
                 && let Some(node) = editor.and_then(node_of)
             {
                 FirstPlace::TabOf(node)
-            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) {
+            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) || is_plugin_panel(&name) {
                 let row = bottom_row.iter().find_map(|id| node_of(*id));
                 match (row, grid_node) {
                     (Some(node), _) => FirstPlace::TabOf(node),
@@ -1402,7 +1436,7 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
         return;
     }
     if on {
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         if !effects.read(cx).can_enter() {
             return;
         }
@@ -1456,6 +1490,8 @@ fn enter_node_effects_tree(
     let restore = dock.update(cx, |dock, cx| {
         dock.restore_layout_json(&raw, false, None, window, cx)
     });
+    let shell = shell_of(window, cx);
+    let dock = dock.downgrade();
     cx.spawn(async move |cx| {
         if !matches!(restore.await, Ok(RestoreOutcome::Restored(_))) {
             cx.update(|cx| {
@@ -1474,7 +1510,7 @@ fn drop_node_effects(shell: WindowId, cx: &mut App) -> Option<(String, SideBarFr
     }
     write_node_effects_layout(shell, When::InBackground, cx);
     let before = panels_mut(shell, cx)?.before_node_effects.take();
-    if let Some(effects) = NodeEffects::try_global(cx) {
+    if let Some(effects) = NodeEffects::in_window(shell, cx) {
         effects.update(cx, |effects, cx| effects.set_mode(false, cx));
     }
     before

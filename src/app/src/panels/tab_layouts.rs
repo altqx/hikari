@@ -223,6 +223,25 @@ fn live_arrangement(window: WindowId, cx: &mut App) -> Option<Value> {
     serde_json::to_value(shown_envelope(window, cx)?).ok()
 }
 
+/// Keeps the arrangement of the tab that `window`, which is closing, shows.
+pub(super) fn keep_shown(window: WindowId, cx: &mut App) {
+    let showing = panels(window, cx).and_then(|panels| panels.tabs.showing);
+    if let Some((document, live)) = showing.zip(live_arrangement(window, cx)) {
+        store(cx).stored.insert(document, live);
+    }
+}
+
+/// Gives the tabs that were to show `refused`, which `window` could not show, what it shows now.
+pub(super) fn replace_refused(window: WindowId, refused: &Value, cx: &mut App) {
+    let shown = shown_envelope(window, cx).and_then(|shown| serde_json::to_value(shown).ok());
+    let shown = shown.unwrap_or_else(|| preset_only(PRESET_EDITING));
+    for value in store(cx).stored.values_mut() {
+        if value == refused {
+            value.clone_from(&shown);
+        }
+    }
+}
+
 fn show(window: WindowId, value: Value, cx: &mut App) {
     let Some(tabs) = window_tabs(window, cx) else {
         return;

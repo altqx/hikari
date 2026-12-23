@@ -12,9 +12,9 @@ use hikari_shell::menu_ids::{
     panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelAction, SettingsHandle, active_settings_window, active_shell_window, command_window,
-    needs_met, request_panel_in,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
+    I18nHandle, LogSeverity, Need, PanelAction, SettingsHandle, active_settings_window,
+    active_shell_window, command_window, log_notice, needs_met, request_panel_in,
 };
 use hikari_tools_ui::{
     FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,
@@ -38,6 +38,8 @@ const TOGGLE_LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
 const TOGGLE_RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
 const SWAP_SIDE_BARS: &str = "GLOBAL_SWAP_SIDE_BARS";
 const NODE_EFFECTS_COMMANDS: [&str; 2] = ["GLOBAL_NODE_EFFECTS", "GLOBAL_TOGGLE_NODE_EFFECTS"];
+
+const TYPESETTING_GRAPH: &str = "GLOBAL_TYPESETTING_GRAPH";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opens {
@@ -473,13 +475,39 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(id, |cx| {
                 if in_node_effects(active_shell_window(cx), cx) {
                     CommandAvailability::Enabled
-                } else if !NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).can_enter()) {
+                } else if !NodeEffects::active(cx).is_some_and(|e| e.read(cx).can_enter()) {
                     CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
                 } else {
                     locked_reason(cx)
                 }
             });
         }
+
+        ensure(reg, TYPESETTING_GRAPH);
+        reg.register_handler(TYPESETTING_GRAPH, |_, window, cx| {
+            let shell = target(window.as_deref(), cx)?;
+            in_shell_window(shell, cx, |_, window, cx| {
+                if NodeEffects::of(window, cx).update(cx, NodeEffects::target_selected_lines) {
+                    set_node_effects(true, window, cx);
+                    return;
+                }
+                let title = cx
+                    .global::<I18nHandle>()
+                    .0
+                    .read(cx)
+                    .get("node-effects-select-the-lines-a-typesetting")
+                    .into_owned();
+                log_notice(cx, LogSeverity::Info, title, "");
+            });
+            ok()
+        });
+        reg.set_availability(TYPESETTING_GRAPH, |cx| {
+            if needs_met(&[Need::Document], cx) {
+                locked_reason(cx)
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
 
         for command in PANEL_COMMANDS {
             ensure(reg, command.id);
@@ -508,63 +536,49 @@ pub(super) fn register(cx: &mut App) {
         }
 
         for panel in super::view_menu::panels() {
-            let show = panel_show_command(panel);
-            ensure(reg, &show);
-            reg.register_handler(&show, move |_, window, cx| {
-                request_panel_in(target(window.as_deref(), cx)?, panel, PanelAction::Show, cx);
-                ok()
-            });
-            reg.set_availability(&show, move |cx| {
-                if panel == ids::ORIGINAL && !in_translation_mode(cx) {
-                    CommandAvailability::Disabled(Some("main-window-only-in-translation-mode"))
-                } else if !registered(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else {
-                    locked_reason(cx)
-                }
-            });
-
-            let float = panel_float_command(panel);
-            ensure(reg, &float);
-            reg.register_handler(&float, move |_, window, cx| {
-                request_panel_in(
-                    target(window.as_deref(), cx)?,
-                    panel,
-                    PanelAction::Float,
-                    cx,
-                );
-                ok()
-            });
-            reg.set_availability(&float, move |cx| {
-                if !panel_shown(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else {
-                    locked_reason(cx)
-                }
-            });
-
-            let close = panel_close_command(panel);
-            ensure(reg, &close);
-            reg.register_handler(&close, move |_, window, cx| {
-                request_panel_in(
-                    target(window.as_deref(), cx)?,
-                    panel,
-                    PanelAction::Close,
-                    cx,
-                );
-                ok()
-            });
-            reg.set_availability(&close, move |cx| {
-                if !panel_shown(panel, cx) {
-                    CommandAvailability::Disabled(None)
-                } else {
-                    locked_reason(cx)
-                }
-            });
+            register_panel_commands(reg, panel);
         }
 
         register_panel_menu(reg);
     });
+}
+
+type PanelAvailability = fn(&str, &App) -> CommandAvailability;
+
+fn openable(panel: &str, cx: &App) -> CommandAvailability {
+    if panel == ids::ORIGINAL && !in_translation_mode(cx) {
+        CommandAvailability::Disabled(Some("main-window-only-in-translation-mode"))
+    } else if registered(panel, cx) {
+        locked_reason(cx)
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+fn movable(panel: &str, cx: &App) -> CommandAvailability {
+    if panel_shown(panel, cx) {
+        locked_reason(cx)
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+pub(super) fn register_panel_commands(reg: &mut CommandRegistry, panel: &str) {
+    let commands: [(String, PanelAction, PanelAvailability); 3] = [
+        (panel_show_command(panel), PanelAction::Show, openable),
+        (panel_float_command(panel), PanelAction::Float, movable),
+        (panel_close_command(panel), PanelAction::Close, movable),
+    ];
+    for (id, action, available) in commands {
+        ensure(reg, &id);
+        let name = panel.to_owned();
+        reg.register_handler(&id, move |_, window, cx| {
+            request_panel_in(target(window.as_deref(), cx)?, &name, action, cx);
+            ok()
+        });
+        let name = panel.to_owned();
+        reg.set_availability(&id, move |cx| available(&name, cx));
+    }
 }
 
 fn register_panel_menu(reg: &mut CommandRegistry) {

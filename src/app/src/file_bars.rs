@@ -23,6 +23,7 @@ use crate::background_open::load_options;
 
 mod chooser;
 
+use crate::automation_plugins::formats::{document_format, import_candidates, import_file};
 use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
@@ -128,7 +129,8 @@ fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
         let always_utf8 = ws
             .session(id, cx)
             .is_some_and(|session| session.document().parts().native.is_some());
-        let suggestion = suggested_encoding(bytes).filter(|_| !always_utf8);
+        let is_text = document_format(id, cx).is_none();
+        let suggestion = suggested_encoding(bytes).filter(|_| is_text && !always_utf8);
         update_bars(cx, |bars| match suggestion {
             Some(name) => bars.encodings.insert(id, name),
             None => bars.encodings.remove(&id),
@@ -222,35 +224,36 @@ fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         &[("arg1", &file_title(&path))],
         cx,
     );
+    let reload = InlineBarAction {
+        icon_role: Some("refresh".into()),
+        label: tr("documents-reload", cx),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(RELOAD),
+    };
+    let compare = InlineBarAction {
+        icon_role: Some("compare".into()),
+        label: tr("documents-compare", cx),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(crate::comparison::COMPARE_WITH_FILE_ON_DISK),
+    };
+    let keep_mine = InlineBarAction {
+        icon_role: None,
+        label: tr("documents-keep-mine", cx),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(KEEP_MINE),
+    };
+    let is_text = document_format(id, cx).is_none();
+    let actions = [Some(reload), is_text.then_some(compare), Some(keep_mine)];
     vec![InlineBarSpec {
         key: "disk-change-bar".into(),
         severity: severity(dirty),
         icon_role: None,
         text,
         progress: None,
-        actions: vec![
-            InlineBarAction {
-                icon_role: Some("refresh".into()),
-                label: tr("documents-reload", cx),
-                kind: PushButtonKind::Normal,
-                enabled: true,
-                command: BarCommand::new(RELOAD),
-            },
-            InlineBarAction {
-                icon_role: Some("compare".into()),
-                label: tr("documents-compare", cx),
-                kind: PushButtonKind::Normal,
-                enabled: true,
-                command: BarCommand::new(crate::comparison::COMPARE_WITH_FILE_ON_DISK),
-            },
-            InlineBarAction {
-                icon_role: None,
-                label: tr("documents-keep-mine", cx),
-                kind: PushButtonKind::Normal,
-                enabled: true,
-                command: BarCommand::new(KEEP_MINE),
-            },
-        ],
+        actions: actions.into_iter().flatten().collect(),
         close: None,
     }]
 }
@@ -323,15 +326,34 @@ fn reload(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> 
     let Some((id, path)) = target(window, cx) else {
         return Ok(Value::Null);
     };
-    let staged = reload_target(id, cx)
+    let target = reload_target(id, cx);
+    if document_format(id, cx).is_some() {
+        let read = move |file: Result<StagedOpen, String>, cx: &mut App| {
+            let file = file.ok().zip(target);
+            let staged = file.map(|(staged, target)| StagedOpen {
+                replaces: Some(target),
+                ..staged
+            });
+            show_reloaded(id, staged, cx);
+        };
+        let candidates = import_candidates(&path, cx);
+        import_file(path, candidates, None, Box::new(read), cx);
+        return Ok(Value::Null);
+    }
+    let staged = target
         .and_then(|target| load_subtitle_file_sync(&path, Some(target), &load_options()).ok());
+    show_reloaded(id, staged, cx);
+    Ok(Value::Null)
+}
+
+fn show_reloaded(id: DocumentId, staged: Option<StagedOpen>, cx: &mut App) {
     let Some(staged) = staged else {
         warn(
             "documents-reload-subtitles",
             "documents-could-not-reload-the-subtitles",
             cx,
         );
-        return Ok(Value::Null);
+        return;
     };
     if let Err(err) = activate(staged, cx) {
         let body = if err == LoadError::StaleTarget {
@@ -340,10 +362,9 @@ fn reload(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> 
             "documents-could-not-reload-the-subtitles"
         };
         warn("documents-reload-subtitles", body, cx);
-        return Ok(Value::Null);
+        return;
     }
     remember(id, false, cx);
-    Ok(Value::Null)
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing

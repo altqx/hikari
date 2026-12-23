@@ -160,8 +160,12 @@ fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
         return;
     }
     let sub = panel.as_ref().map(|panel| {
-        let feed = feed.clone();
-        cx.observe(panel, move |_, cx| refresh(&feed, cx))
+        let feed = Rc::downgrade(feed);
+        cx.observe(panel, move |_, cx| {
+            if let Some(feed) = feed.upgrade() {
+                refresh(&feed, cx);
+            }
+        })
     });
     let mut state = feed.borrow_mut();
     state.video_panel = panel;

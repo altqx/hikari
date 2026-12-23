@@ -4,13 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask,
-    Context, CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window, div, fill,
-    font, outline, point, prelude::*, px, relative, size,
+    AnchoredPositionMode, AnyView, App, AppContext as _, BorrowAppContext as _, Bounds,
+    ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render,
+    ScrollEvent, ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window,
+    anchored, deferred, div, fill, font, outline, point, prelude::*, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
@@ -37,11 +37,12 @@ use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView,
     GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump,
     LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
-    SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, ShowFocusedContextMenu, WindowDocumentChanged, WindowSpelling,
-    WorkspaceHandle, active_theme, controls::TextField, shell_window_of, show_context_menu,
-    shown_lines_changed, status_bar_in, window_spell_checker,
+    MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
+    ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
+    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, WindowDocumentChanged,
+    WindowSpelling, WorkspaceHandle, active_theme,
+    controls::{TextField, tooltip_body},
+    shell_window_of, show_context_menu, shown_lines_changed, status_bar_in, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
@@ -89,6 +90,7 @@ const REVIEW_FILL_ALPHA: u8 = 56;
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CELL_PAD_X: f32 = 4.0;
+const HOVER_TOOLTIP_GAP: f32 = 2.0;
 const KEYBOARD_MENU_INSET: f32 = 12.0;
 const HEADER_TOOLS_GAP: f32 = 8.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
@@ -1772,7 +1774,8 @@ impl GridView {
                 .is_some_and(|session| has_aegisub_folds(&session, cx)),
         };
         let selected = self.selected_count();
-        let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
     }
@@ -1995,6 +1998,8 @@ impl GridView {
         let dy = wheel_rows_distance(event.delta, event.modifiers.shift, row_height);
         if dy != 0.0 {
             self.wheel_scroll(0.0, dy, cx);
+            let (x, y) = self.local_point(event.position);
+            self.update_hover(x, y, cx);
         }
     }
 
@@ -2213,6 +2218,11 @@ impl GridView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                if !inside {
+                    this.clear_hover(cx);
+                }
+            }))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
             .when(self.own_menus, |grid| {
@@ -2222,7 +2232,17 @@ impl GridView {
             })
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
-            });
+            })
+            .children(self.hover_tooltip_cell.map(|cell| {
+                let below = point(cell.left(), cell.bottom() + px(HOVER_TOOLTIP_GAP));
+                let text = SharedString::from(self.hover_tooltip.clone());
+                let tip = anchored()
+                    .position(below)
+                    .position_mode(AnchoredPositionMode::Local)
+                    .snap_to_window()
+                    .child(tooltip_body(text, window, cx));
+                div().absolute().top_0().left_0().child(deferred(tip))
+            }));
 
         if !window.is_a11y_active() {
             return root.into_any_element();

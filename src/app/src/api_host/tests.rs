@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
-use hikari_ai::ApiCaller;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
 use hikari_ai::review_controller::ReviewController;
+use hikari_ai::{ApiCaller, StillWaiting};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
@@ -14,17 +14,26 @@ use hikari_automation_ui::{
     FinishedRun, MacroOutcome,
 };
 use hikari_document::{DocumentId, DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
+use hikari_os_hooks::OsSandbox;
+use hikari_plugin_protocol::manifest::Manifest;
+use hikari_plugin_runtime::api_hosts::plugin_caller;
+use hikari_plugin_runtime::confinement::ProgramConfinement;
+use hikari_plugin_runtime::programs::PluginPrograms;
+use hikari_plugins_ui::{PLUGIN_SERVICES, PluginRuntimeGlobal};
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{
     Defaults, MemoryStorage, SettingType, UserFolderEnv, WindowId, find_setting, ids,
 };
 use hikari_shell::{
     CommandRegistry, LinesToReviewHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
-    SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    SettingsHandle, SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
-use super::{AppApi, holds_code_or_settings, install_api_host, with_api_host};
+use super::{
+    AppApi, PluginAnswer, call_api, call_for_plugin, end_open_group, forget_caller,
+    holds_code_or_settings, install_api_host, marks_of_caller, with_api_host,
+};
 
 const SAMPLE_ASS: &[u8] = concat!(
     "[Script Info]\n",
@@ -659,6 +668,26 @@ fn no_caller_can_hand_a_command_a_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ai_and_mcp_callers_reach_no_plugin_service(cx: &mut TestAppContext) {
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let callers = ["ai", "mcp:client"].map(|id| Caller {
+        id: id.to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    });
+    for (caller, service) in callers
+        .iter()
+        .flat_map(|caller| PLUGIN_SERVICES.iter().map(move |service| (caller, service)))
+    {
+        let answer = cx.update(|cx| {
+            with_api_host(cx, |api, host| api.call(host, caller, service, &json!({})))
+        });
+        let error = answer.expect_err(service);
+        assert_eq!(error.code, errors::UNKNOWN_OPERATION, "{service}");
+    }
+}
+
+#[gpui::test]
 fn settings_set_updates_live_entity_and_refuses_privacy_for_reviewed_caller(
     cx: &mut TestAppContext,
 ) {
@@ -788,6 +817,195 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
     call(cx, "marks.clear", json!({ "document": marked.0 }));
     cx.run_until_parked();
     assert!(shown(cx).is_empty());
+}
+
+fn no_programs() -> Arc<PluginPrograms> {
+    Arc::new(PluginPrograms::new(
+        |_| None,
+        |_, _| None,
+        ProgramConfinement {
+            launcher: Arc::new(OsSandbox),
+            network_allowed: Arc::new(|| false),
+            low_rights_helper: None,
+            refused: Arc::new(|_, _| {}),
+        },
+        |_, _| {},
+        |_| {},
+    ))
+}
+
+#[gpui::test]
+fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
+    cx: &mut TestAppContext,
+) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let (other, open) = workspace.update(cx, |ws, cx| {
+        let mut sample =
+            || ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx);
+        (sample(), sample())
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let caller = plugin_caller(&Manifest {
+        id: "org.example.writer".to_owned(),
+        ..Manifest::default()
+    });
+    let programs = no_programs();
+    let call = |operation: &str, params: Value, cx: &mut TestAppContext| {
+        let answer =
+            cx.update(|cx| call_for_plugin(caller.clone(), &programs, None, operation, params, cx));
+        match answer {
+            PluginAnswer::Now(result) => result,
+            PluginAnswer::Later(work) => work(),
+            PluginAnswer::Slow(..) => unreachable!("nothing slow is asked for"),
+        }
+    };
+    let steps = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let session = workspace.read(cx).session_entity(open).unwrap();
+            session.read(cx).history_steps().len()
+        })
+    };
+    let before = steps(cx);
+
+    let refused = call("documents.get", json!({ "document": other.0 }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+    let refused = call("vcs.refs", json!({}), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+    let refused = call("programs.start", json!({ "program": "tool" }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+    let refused = call("karaoke.align", json!({ "program": "mfa" }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::REFUSED);
+
+    call("document.group_begin", json!({ "name": "Tidy" }), cx).unwrap();
+    for text in ["One", "Two"] {
+        let line = call("lines.list", json!({}), cx).unwrap();
+        let edit = json!({
+            "op": "set_line",
+            "line": line["lines"][0]["id"],
+            "fields": { "text": text }
+        });
+        let params = json!({ "revision": line["revision"], "name": text, "edits": [edit] });
+        call("document.apply", params, cx).unwrap();
+    }
+    assert_eq!(steps(cx), before + 2);
+    cx.update(|cx| end_open_group(&caller.id, cx));
+    assert_eq!(steps(cx), before + 1);
+
+    let listed = call("lines.list", json!({}), cx).unwrap();
+    let mark = json!({ "line": listed["lines"][0]["id"], "colour": "warning", "tooltip": "New" });
+    call("marks.set", json!({ "marks": [mark] }), cx).unwrap();
+    let marked = |cx: &mut TestAppContext| {
+        cx.read(|cx| marks_of_caller(&caller.id, cx))
+            .iter()
+            .map(|marks| (marks.document, marks.lines))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(cx), [(open, 1)]);
+
+    let handle =
+        cx.update(|cx| with_api_host(cx, |api, _| api.grant_file(&caller.id, "/subs/a.txt", true)));
+    cx.update(|cx| forget_caller(&caller.id, cx));
+    assert_eq!(marked(cx), []);
+    let refused = call("files.read", json!({ "file": handle }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::NOT_GRANTED);
+}
+
+#[gpui::test]
+fn only_the_package_the_user_approved_is_installed(cx: &mut TestAppContext) {
+    let root = env::temp_dir().join(format!("hikari-agent-package-{}", process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let package = root.join("hello.hikariplugin");
+    fs::write(&package, include_bytes!("fixtures/hello.hikariplugin")).unwrap();
+    let runtime = PluginRuntimeGlobal::new(Some(root.join("user")));
+    let host = cx.update(|cx| {
+        cx.set_global(runtime.clone());
+        install_api_host(None, cx)
+    });
+    let path = package.to_string_lossy().into_owned();
+    let file = cx.update(|cx| with_api_host(cx, |api, _| api.grant_file("ai", &path, false)));
+    let ask = |operation: &str, approved: Option<&str>, cx: &mut TestAppContext| {
+        let mut caller = ApiCaller::new("ai", "AI", true);
+        caller.approved_package = approved.map(str::to_owned);
+        let (answer, heard) = mpsc::channel();
+        let done = Box::new(move |result| answer.send(result).unwrap());
+        host.submit(&caller, operation, json!({ "file": file }), done);
+        cx.run_until_parked();
+        heard.try_recv().unwrap()
+    };
+    let installed = || runtime.with_state(|state| state.plugins.contains_key("org.example.hello"));
+
+    let review = ask("plugins.review", None, cx).unwrap();
+    assert_eq!(review["change"], "install");
+    assert!(!installed());
+
+    let other = ask("plugins.install", Some("another digest"), cx).unwrap_err();
+    assert_eq!(other.data, Some(json!({ "reason": "not_installed" })));
+    assert!(!installed());
+
+    ask("plugins.install", review["digest"].as_str(), cx).unwrap();
+    assert!(installed());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[gpui::test]
+async fn an_agents_script_runs_only_when_approved_and_is_unloaded_after(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let user = env::temp_dir().join(format!("hikari-agent-script-{}", process::id()));
+    let _ = fs::remove_dir_all(&user);
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    workspace.update(cx, |ws, cx| {
+        ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
+    });
+    let shared = cx.new(|cx| {
+        let mut entity = SharedSessionEntity::new();
+        entity.bind_workspace(&workspace, cx);
+        entity
+    });
+    let runtime = cx.new(|cx| {
+        let config = AutomationRuntimeConfig {
+            helper_path: user.join("no-helper"),
+            shipped_dir: user.join("shipped"),
+            user_dir: Some(user.clone()),
+            behind_drive: None,
+        };
+        AutomationRuntime::new(config, None, cx)
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        cx.set_global(SharedSessionHandle(shared));
+        cx.set_global(AutomationRuntimeHandle(runtime.clone()));
+        install_api_host(Some(&user), cx)
+    });
+    let saved = user.join("ai").join("scripts").join("Fade.lua");
+    let params = json!({ "name": "Fade", "script": "aegisub.register_macro()" });
+    let mut agent = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let mut call = cx.to_async();
+    let waiting: StillWaiting = Arc::new(|| true);
+    let refused = call_api(&agent, "automation.run", &params, &waiting, &mut call).await;
+    assert_eq!(refused.unwrap_err().code, errors::NOT_GRANTED);
+    assert!(!saved.exists());
+
+    agent.script_approved = true;
+    for _ in 0..2 {
+        let ran = call_api(&agent, "automation.run", &params, &waiting, &mut call).await;
+        let ran = ran.expect("the call ends though the script's helper can't start");
+        assert_eq!(ran["outcome"], "failed");
+        assert_eq!(ran["file"], "Fade.lua");
+        assert_eq!(
+            fs::read_to_string(&saved).unwrap(),
+            "aegisub.register_macro()"
+        );
+        cx.run_until_parked();
+        assert!(runtime.read_with(cx, |runtime, _| runtime.scripts().is_empty()));
+    }
+    let _ = fs::remove_dir_all(&user);
 }
 
 #[gpui::test]

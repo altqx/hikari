@@ -4,7 +4,7 @@ use gpui::{App, Global, Subscription};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{SettingsChanged, SettingsHandle, active_settings_window};
 
-use crate::panels::{PRESET_KARAOKE, PRESET_TRANSLATION};
+use crate::panels::{PRESET_KARAOKE, PRESET_TRANSLATION, windows};
 use crate::translation_question::ask_translation_mode;
 
 const KARAOKE_SETTINGS: [&str; 2] = [ids::AUDIO_KARAOKE, ids::GRID_FOLD_GENERATED];
@@ -60,16 +60,7 @@ pub(crate) fn choose_mode_of(preset: &str, window: WindowId, cx: &mut App) {
         return;
     }
     let chosen = LayoutMode::of_preset(preset);
-    let modes = &mut cx.global_mut::<LayoutModes>().chosen;
-    let left = modes.remove(&window);
-    modes.extend(chosen.map(|mode| (window, mode)));
-    let in_karaoke = modes.values().any(|mode| *mode == LayoutMode::Karaoke);
-    if left == Some(LayoutMode::Karaoke) && !in_karaoke {
-        for id in turned_on_by_karaoke(cx) {
-            turn(&id, false, cx);
-        }
-        set_turned_on_by_karaoke(Vec::new(), cx);
-    }
+    set_mode(window, chosen, cx);
     match chosen {
         Some(LayoutMode::Translation) => ask_translation_mode(window, cx),
         Some(LayoutMode::Karaoke) => {
@@ -86,9 +77,28 @@ pub(crate) fn choose_mode_of(preset: &str, window: WindowId, cx: &mut App) {
     }
 }
 
+/// Forgets a window that closed. The last one leaves its Karaoke settings on for the next start.
 pub(crate) fn forget_mode_of(window: WindowId, cx: &mut App) {
-    if cx.has_global::<LayoutModes>() {
+    if !cx.has_global::<LayoutModes>() {
+        return;
+    }
+    if windows(cx).iter().any(|open| *open != window) {
+        set_mode(window, None, cx);
+    } else {
         cx.global_mut::<LayoutModes>().chosen.remove(&window);
+    }
+}
+
+fn set_mode(window: WindowId, mode: Option<LayoutMode>, cx: &mut App) {
+    let modes = &mut cx.global_mut::<LayoutModes>().chosen;
+    let left = modes.remove(&window);
+    modes.extend(mode.map(|mode| (window, mode)));
+    let in_karaoke = modes.values().any(|mode| *mode == LayoutMode::Karaoke);
+    if left == Some(LayoutMode::Karaoke) && !in_karaoke {
+        for id in turned_on_by_karaoke(cx) {
+            turn(&id, false, cx);
+        }
+        set_turned_on_by_karaoke(Vec::new(), cx);
     }
 }
 

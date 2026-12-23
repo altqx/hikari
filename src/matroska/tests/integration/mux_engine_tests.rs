@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_matroska::mux::chapters::{
-    chapters_every_interval, chapters_from_marked_lines, parse_chapters_ogm, parse_chapters_xml,
-    shift_chapters, snap_chapters_to_frames, write_chapters_xml,
+    ChapterEdition, chapters_every_interval, chapters_from_marked_lines, parse_chapters_ogm,
+    parse_chapters_xml, shift_chapters, snap_chapters_to_frames, write_chapters_xml,
 };
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::presets::preset_from_plan;
@@ -204,6 +204,10 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
     assert_eq!(parsed.editions[0].displays[0].title, "Main");
     let for_54 = write_chapters_xml(&parsed, MIN_MKVTOOLNIX_VERSION).unwrap();
     assert!(!for_54.contains("EditionDisplay"));
+    let mut with_empty_edition = parsed.clone();
+    with_empty_edition.editions.push(ChapterEdition::default());
+    let written = write_chapters_xml(&with_empty_edition, NEWEST).unwrap();
+    assert_eq!(parse_chapters_xml(written.as_bytes()).unwrap(), parsed);
 
     let ogm = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Intro\nCHAPTER02=00:01:30.050\nCHAPTER02NAME=Part A\n";
     let mut from_ogm = parse_chapters_ogm(ogm, "en").unwrap();
