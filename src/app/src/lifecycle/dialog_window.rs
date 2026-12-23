@@ -11,7 +11,7 @@ use hikari_shell::controls::{
     self, Button, CheckBox, FooterRole, LinkButton, ScrollBar, footer_order,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, active_theme,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, LocaleChanged, active_theme,
     is_user_guide_key, open_dialog_window,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
@@ -298,6 +298,21 @@ pub(crate) fn open_dialog<V: Render + 'static>(
         if opened.await.is_err() {
             let _ = cx.update(|cx| cx.default_global::<OpenDialogs>().opening.remove(id));
         }
+    })
+    .detach();
+}
+
+pub(crate) fn retitle_with_language<V: 'static>(
+    title: impl Fn(&App) -> SharedString + 'static,
+    window: &Window,
+    cx: &mut Context<V>,
+) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    cx.subscribe_in(&i18n, window, move |_, _, _: &LocaleChanged, window, cx| {
+        window.set_window_title(&title(cx));
+        cx.notify();
     })
     .detach();
 }

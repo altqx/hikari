@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
-    open_dialog, palette, plain_button, primary_button, tr, tr_args,
+    open_dialog, palette, plain_button, primary_button, retitle_with_language, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
@@ -856,15 +856,17 @@ impl UpdateAvailableDialog {
         let Some(updates) = updates(cx) else {
             return;
         };
+        let title = |cx: &App| tr(cx, "main-window-a-new-version-is-available");
         let spec = DialogSpec {
             id: "updateAvailable",
-            title: tr(cx, "main-window-a-new-version-is-available"),
+            title: title(cx),
             width: AVAILABLE_SIZE.0,
             height: AVAILABLE_SIZE.1,
             resizable: true,
             activate: !quiet,
         };
         open_dialog(spec, cx, move |window, cx| {
+            retitle_with_language(title, window, cx);
             let focus = cx.focus_handle();
             if !quiet {
                 window.focus(&focus, cx);
@@ -1287,15 +1289,17 @@ struct UpdateInstallingWindow {
 
 impl UpdateInstallingWindow {
     fn open(version: String, cx: &mut App) {
+        let title = |cx: &App| tr(cx, "main-window-install-update");
         let spec = DialogSpec {
             id: INSTALLING,
-            title: tr(cx, "main-window-install-update"),
+            title: title(cx),
             width: 440.0,
             height: 120.0,
             resizable: false,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
+            retitle_with_language(title, window, cx);
             window.on_window_should_close(cx, |_, _| false);
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
@@ -1500,15 +1504,17 @@ impl WhatsNewDialog {
             return;
         };
         updates.read(cx).fetch_whats_new();
+        let title = |cx: &App| tr(cx, "main-window-what-s-new-9a41af47");
         let spec = DialogSpec {
             id: "whatsNew",
-            title: tr(cx, "main-window-what-s-new-9a41af47"),
+            title: title(cx),
             width: 620.0,
             height: 530.0,
             resizable: true,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
+            retitle_with_language(title, window, cx);
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             let observe = cx.observe(&updates, |_, _, cx| cx.notify());

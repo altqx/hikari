@@ -28,7 +28,8 @@ use serde_json::Value;
 
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
-    open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
+    open_dialog, palette, plain_button, primary_button, retitle_with_language, tr, tr_args,
+    tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 use super::report_issue::check_box;
@@ -484,17 +485,17 @@ impl CrashReportWindow {
             reports.borrow().pending().to_owned()
         };
         let title = if source == SENT {
-            tr(cx, "reports-crash-report")
+            "reports-crash-report"
         } else if kind == "crash" {
-            tr(cx, "reports-hikarisub-closed-unexpectedly")
+            "reports-hikarisub-closed-unexpectedly"
         } else if source == FREEZE {
-            tr(cx, "reports-report-a-freeze")
+            "reports-report-a-freeze"
         } else {
-            tr(cx, "reports-hikarisub-stopped-responding")
+            "reports-hikarisub-stopped-responding"
         };
         let spec = DialogSpec {
             id: "crashReport",
-            title,
+            title: tr(cx, title),
             width: CRASH_SIZE.0,
             height: CRASH_SIZE.1,
             resizable: false,
@@ -506,6 +507,7 @@ impl CrashReportWindow {
             "reports-what-were-you-doing-when-0eeebbe4"
         };
         open_dialog(spec, cx, move |window, cx| {
+            retitle_with_language(move |cx| tr(cx, title), window, cx);
             let focus = cx.focus_handle();
             let note = super::report_issue::text_area_state(tr(cx, placeholder), window, cx);
             let note_events = cx.subscribe_in(
