@@ -5,7 +5,7 @@ use gpui::App;
 use hikari_api::registry::ApiResult;
 use hikari_api::{
     Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
-    ProjectState, Registry,
+    ProjectState, Registry, project_of_call,
 };
 use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
@@ -24,10 +24,15 @@ pub(crate) enum PluginAnswer {
     Later(Box<dyn FnOnce() -> ApiResult + Send>),
 }
 
-struct OpenProject(Option<ProjectState>);
+/// The Project of the one call it is made for.
+struct ProjectOfCall(Option<ProjectState>);
 
-impl ProjectHost for OpenProject {
+impl ProjectHost for ProjectOfCall {
     fn project(&self) -> Option<ProjectState> {
+        self.0.clone()
+    }
+
+    fn project_of(&self, _: DocumentId) -> Option<ProjectState> {
         self.0.clone()
     }
 
@@ -53,12 +58,14 @@ fn copy_to_read(documents: &dyn DocumentHost) -> DocumentsPort {
 /// Git may take its time, so it reads a copy of what is open.
 fn read_git(caller: Caller, operation: String, params: Value, cx: &mut App) -> PluginAnswer {
     let (documents, project) = with_api_host(cx, |_, host| {
-        let project = host.project.and_then(ProjectHost::project);
+        let project = host
+            .project
+            .and_then(|projects| project_of_call(projects, &params));
         (host.documents.as_deref().map(copy_to_read), project)
     });
     PluginAnswer::Later(Box::new(move || {
         let mut documents = documents;
-        let project = OpenProject(project);
+        let project = ProjectOfCall(project);
         let git = GitEngine::new();
         let mut host = ApiHost {
             documents: documents.as_mut().map(|port| port as &mut dyn DocumentHost),

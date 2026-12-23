@@ -5,8 +5,9 @@ use hikari_api::{
     Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
     CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
     MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginHost, PluginReview, PluginRun,
-    PluginState, Problems, RowMarks, SmallFrames, StatusItemChange, StatusItemSet, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument, errors,
+    PluginState, Problems, ProjectHost, ProjectState, RowMarks, SmallFrames, StatusItemChange,
+    StatusItemSet, VcsFailure, VcsFile, VcsPort, VcsRefs, VideoFrameData, VideoFrameRequest,
+    WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
 use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
@@ -936,5 +937,64 @@ fn set_keyframes_sorts_them_and_writes_only_a_granted_writable_file() {
         assert_eq!(err_reason(&answer), reason, "{path}");
         let written = f.keyframes.written.as_deref();
         assert_eq!(written, reason.is_empty().then_some(path));
+    }
+}
+
+/// Two main windows: document 2 is in the second one, and the first was used last.
+struct TwoWindows;
+
+impl ProjectHost for TwoWindows {
+    fn project(&self) -> Option<ProjectState> {
+        self.project_of(DocumentId(1))
+    }
+
+    fn project_of(&self, document: DocumentId) -> Option<ProjectState> {
+        Some(ProjectState {
+            root: format!("/project-{}", document.0),
+            ..ProjectState::default()
+        })
+    }
+
+    fn ai_exclude(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+struct EchoGit;
+
+impl VcsPort for EchoGit {
+    fn refs(&self, at: &str, _: usize) -> Result<VcsRefs, VcsFailure> {
+        Ok(VcsRefs {
+            root: at.to_owned(),
+            ..VcsRefs::default()
+        })
+    }
+
+    fn show(&self, _: &str, _: &str) -> Result<VcsFile, VcsFailure> {
+        unreachable!("only refs is asked")
+    }
+}
+
+#[test]
+fn git_reads_the_project_of_the_window_an_unsaved_document_is_in() {
+    let mut docs = FakeDocs::new();
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        project: Some(&TwoWindows),
+        vcs: Some(&EchoGit),
+        ..ApiHost::default()
+    };
+    let caller = Caller {
+        id: "plugin:git".to_owned(),
+        vcs_read: true,
+        all_documents: true,
+        ..Caller::default()
+    };
+    for (params, root) in [
+        (json!({}), "/project-1"),
+        (json!({ "document": 2 }), "/project-2"),
+    ] {
+        let refs = Api::new().call(&mut host, &caller, "vcs.refs", &params);
+        assert_eq!(refs.unwrap()["root"], root);
     }
 }

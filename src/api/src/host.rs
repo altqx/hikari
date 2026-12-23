@@ -113,7 +113,10 @@ pub struct ProjectState {
 }
 
 pub trait ProjectHost {
+    /// The Project of the main window used last.
     fn project(&self) -> Option<ProjectState>;
+    /// The Project of the main window that has `document` open.
+    fn project_of(&self, document: DocumentId) -> Option<ProjectState>;
     fn ai_exclude(&self, project_root: &str) -> Vec<String>;
 }
 

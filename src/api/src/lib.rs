@@ -80,3 +80,4 @@ pub use skill_check::{
     MAX_SKILL_DESCRIPTION, SkillCheck, SkillProblem, SkillText, check_skill, parse_skill,
 };
 pub use undo_groups::{UndoGroupBegin, UndoGroups};
+pub use vcs_ops::project_of_call;
