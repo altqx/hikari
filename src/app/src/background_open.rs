@@ -16,11 +16,13 @@ use hikari_document::{
 use hikari_export::{ass_from_srv3, is_srv3_extension};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_panel_tabs::{CancelOpenCallback, OpenToastSync};
+use hikari_plugins_ui::PluginFormat;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    I18nHandle, OpenFileRequest, SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel,
-    WorkspaceHandle, command_window, is_shell_window_open, picker_start_folder, subtitles_filters,
+    FileFilter, I18nHandle, OpenFileRequest, SettingsHandle, TaskPoolGlobal, ToastHandle,
+    ToastLevel, WorkspaceHandle, command_window, is_shell_window_open, picker_start_folder,
+    subtitles_filters,
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
@@ -29,6 +31,10 @@ use hikari_workspace::{
 };
 use serde_json::json;
 
+use crate::automation_plugins::formats::{
+    import_candidates, import_file, only_plugins_open, open_filters, plugin_extensions,
+    set_file_format,
+};
 use crate::lifecycle::hss::{is_hss_extension, load_hss};
 use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
@@ -114,6 +120,7 @@ pub struct BackgroundOpenService {
     async_launch: bool,
     requests: Vec<OpenRequest>,
     pending_cancels: Arc<Mutex<Vec<OpenJobId>>>,
+    left_to_plugins: Vec<String>,
     wake_tx: UnboundedSender<()>,
     _wake_task: Task<()>,
     _toast_timer_task: Option<Task<()>>,
@@ -143,6 +150,7 @@ impl BackgroundOpenService {
             async_launch: false,
             requests: Vec::new(),
             pending_cancels: Arc::new(Mutex::new(Vec::new())),
+            left_to_plugins: Vec::new(),
             wake_tx,
             _wake_task: wake_task,
             _toast_timer_task: None,
@@ -216,6 +224,12 @@ impl BackgroundOpenService {
         now: Instant,
         cx: &mut Context<Self>,
     ) -> OpenJobId {
+        let left_to_plugins = plugin_extensions(cx);
+        if left_to_plugins != self.left_to_plugins {
+            self.left_to_plugins.clone_from(&left_to_plugins);
+            self.coordinator
+                .set_load_options(load_options_without(left_to_plugins));
+        }
         let pool = task_pool(cx);
         let wake = self.worker_wake();
         let job = self
@@ -286,44 +300,68 @@ impl BackgroundOpenService {
         let completions = self.coordinator.poll_completions();
         for (job, entry_point, completion) in &completions {
             let file = match completion {
-                LoadCompletion::Loaded(staged) if *entry_point == OpenEntryPoint::OpenReference => {
-                    open_reference(staged.clone(), cx);
-                    continue;
+                LoadCompletion::Loaded(staged) => {
+                    set_file_format(&staged.path, None, cx);
+                    LoadedFile::Staged(Box::new(staged.clone()))
                 }
-                LoadCompletion::Loaded(staged) => LoadedFile::Staged(Box::new(staged.clone())),
                 LoadCompletion::Failed { path, error } => {
-                    LoadedFile::Failed(load_error_message(path, error, cx))
+                    let candidates = import_candidates(path, cx);
+                    let problem = load_error_message(path, error, cx);
+                    if !candidates.is_empty() {
+                        let problem = (!only_plugins_open(path, cx)).then_some(problem);
+                        ask_plugins(*job, *entry_point, path.clone(), candidates, problem, cx);
+                        continue;
+                    }
+                    LoadedFile::Failed(problem)
                 }
                 LoadCompletion::Cancelled { .. } => LoadedFile::Cancelled,
             };
-            let mut asked = false;
-            for request in &mut self.requests {
-                if request.jobs.contains(job) {
-                    request.done.insert(*job, file.clone());
-                    asked = true;
-                }
-            }
-            if !asked {
-                self.requests.push(OpenRequest {
-                    jobs: vec![*job],
-                    done: HashMap::from([(*job, file)]),
-                    target: OpenTarget::default(),
-                });
-            }
+            self.loaded(*job, *entry_point, file, cx);
         }
-        for request in self
-            .requests
-            .extract_if(.., |r| r.done.len() == r.jobs.len())
-            .collect::<Vec<_>>()
-        {
-            show_loaded(request, cx);
-        }
+        self.show_complete_requests(cx);
 
         if self.coordinator.active_count() == 0 {
             self._toast_timer_task = None;
         }
         self.sync_toasts(now, cx);
         completions
+    }
+
+    fn loaded(
+        &mut self,
+        job: OpenJobId,
+        entry_point: OpenEntryPoint,
+        file: LoadedFile,
+        cx: &mut Context<Self>,
+    ) {
+        if entry_point == OpenEntryPoint::OpenReference
+            && let LoadedFile::Staged(staged) = file
+        {
+            open_reference(*staged, cx);
+            return;
+        }
+        let mut asked = false;
+        for request in &mut self.requests {
+            if request.jobs.contains(&job) {
+                request.done.insert(job, file.clone());
+                asked = true;
+            }
+        }
+        if !asked {
+            self.requests.push(OpenRequest {
+                jobs: vec![job],
+                done: HashMap::from([(job, file)]),
+                target: OpenTarget::default(),
+            });
+        }
+    }
+
+    fn show_complete_requests(&mut self, cx: &mut Context<Self>) {
+        let complete = |request: &mut OpenRequest| request.done.len() == request.jobs.len();
+        let requests: Vec<_> = self.requests.extract_if(.., complete).collect();
+        for request in requests {
+            show_loaded(request, cx);
+        }
     }
 
     fn sync_toasts(&mut self, now: Instant, cx: &mut Context<Self>) {
@@ -344,6 +382,28 @@ impl BackgroundOpenService {
     }
 }
 
+fn ask_plugins(
+    job: OpenJobId,
+    entry_point: OpenEntryPoint,
+    path: PathBuf,
+    candidates: Vec<PluginFormat>,
+    problem: Option<String>,
+    cx: &mut Context<BackgroundOpenService>,
+) {
+    let service = cx.weak_entity();
+    let done = move |file: Result<StagedOpen, String>, cx: &mut App| {
+        let file = match file {
+            Ok(staged) => LoadedFile::Staged(Box::new(staged)),
+            Err(problem) => LoadedFile::Failed(problem),
+        };
+        let _ = service.update(cx, |service, cx| {
+            service.loaded(job, entry_point, file, cx);
+            service.show_complete_requests(cx);
+        });
+    };
+    import_file(path, candidates, problem, Box::new(done), cx);
+}
+
 fn task_pool(cx: &App) -> Arc<TaskPool> {
     cx.try_global::<TaskPoolGlobal>()
         .map(|g| Arc::clone(&g.0))
@@ -352,13 +412,21 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
 
 /// How the app reads every file it opens as a subtitle document.
 pub(crate) fn load_options() -> BackgroundLoadOptions {
+    load_options_without(Vec::new())
+}
+
+/// Files with an extension in `left_to_plugins` aren't read as text.
+fn load_options_without(left_to_plugins: Vec<String>) -> BackgroundLoadOptions {
     BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
         })),
-        import_hook: Some(Arc::new(|bytes, extension, path| {
+        import_hook: Some(Arc::new(move |bytes, extension, path| {
             if is_hss_extension(extension) {
                 return Some(Ok(load_hss(bytes, path)));
+            }
+            if left_to_plugins.iter().any(|left| left == extension) {
+                return Some(Err(LoadError::InvalidFormat));
             }
             is_srv3_extension(extension).then(|| {
                 ass_from_srv3(bytes)
@@ -567,6 +635,14 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     }
 }
 
+/// The file kinds Open subtitles offers, with those of plugins before "All files".
+pub(crate) fn open_subtitles_filters(cx: &App) -> Vec<FileFilter> {
+    let mut filters = subtitles_filters();
+    let plugins_at = filters.len().saturating_sub(1);
+    filters.splice(plugins_at..plugins_at, open_filters(cx));
+    filters
+}
+
 /// Installs [`BackgroundOpenHandle`], registers `GLOBAL_OPEN_SUBS`, and cancels in-flight opens on app quit.
 pub fn install_background_open(cx: &mut App) {
     if !cx.has_global::<BackgroundOpenHandle>() {
@@ -622,7 +698,7 @@ pub fn install_background_open(cx: &mut App) {
                 let request = OpenFileRequest {
                     role: FileDialogRole::Subtitles,
                     prompt_ftl: Cow::Borrowed("documents-open-subtitles"),
-                    filters: subtitles_filters(),
+                    filters: open_subtitles_filters(cx),
                     multiple: false,
                     initial_dir: None,
                 };

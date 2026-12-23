@@ -19,7 +19,7 @@ use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
     WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
-    session_save_filters, subtitles_filters, timecodes_filters, video_filters,
+    session_save_filters, timecodes_filters, video_filters,
 };
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
 use hikari_workspace::{decode_session_bytes, parse_session};
@@ -29,7 +29,10 @@ use serde_json::{Value, json};
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::read_only;
-use crate::background_open::load_options;
+use crate::automation_plugins::formats::{
+    import_candidates, import_file, only_plugins_open, set_file_format,
+};
+use crate::background_open::{load_options, open_subtitles_filters};
 use crate::document_commands::save_failed_notice;
 use crate::media_tabs::reopen_tab_media;
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
@@ -393,6 +396,8 @@ struct Unresolved {
     path: String,
     active_line: i64,
     position: i64,
+    /// A plugin is reading the file, so nothing is asked about it yet.
+    is_opening: bool,
 }
 
 impl Global for SessionState {}
@@ -536,6 +541,18 @@ fn active_row(document: DocumentId, cx: &App) -> Option<usize> {
     let session = workspace.session(document, cx)?;
     let active = session.selection().active?;
     session.document().lines().position(|l| l.id == active)
+}
+
+/// The tab of a missing file, as long as nothing else is in it.
+fn reload_target(document: DocumentId, cx: &App) -> Option<ReloadTarget> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = ws.session(document, cx)?;
+    let is_empty = !session.is_dirty() && ws.destination(document).is_none();
+    is_empty.then(|| ReloadTarget {
+        document,
+        expected_generation: ws.generation(document),
+        expected_revision: session.revision(),
+    })
 }
 
 fn select_row(document: DocumentId, row: i64, cx: &mut App) {
@@ -703,6 +720,7 @@ pub(super) fn apply_pending(cx: &mut App) {
     let first_place = session.windows.first().map(place_of);
     cx.global_mut::<SessionState>().windows = session.windows;
     let (mut active, mut last) = (None, None);
+    let mut for_plugins = Vec::new();
     for tab in session.tabs {
         let path = PathBuf::from(&tab.subtitles);
         let opened = (!tab.subtitles.is_empty() && path.is_file())
@@ -717,6 +735,7 @@ pub(super) fn apply_pending(cx: &mut App) {
                 let id = ws.update(cx, |ws, cx| ws.create_new(cx));
                 if !tab.subtitles.is_empty() {
                     unresolve(id, "subtitles", &tab.subtitles, &tab, cx);
+                    for_plugins.push(id);
                 }
                 id
             }
@@ -740,6 +759,9 @@ pub(super) fn apply_pending(cx: &mut App) {
     }
     if let Some(place) = first_place {
         windows::place_window(0, place, cx);
+    }
+    for document in for_plugins {
+        open_with_plugins(document, cx);
     }
     unresolved_changed(cx);
     if opening.is_empty() {
@@ -797,12 +819,15 @@ fn unresolve(document: DocumentId, kind: &'static str, path: &str, tab: &TabJson
         path: path.to_owned(),
         active_line: tab.active_line,
         position: tab.position,
+        is_opening: false,
     });
 }
 
 /// Reads and parses `path` now, opening it as a new tab or in place of `replaces`.
 fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
-    let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
+    if only_plugins_open(path, cx) {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
     let loaded = parse_subtitle_file(&bytes, path, &load_options()).ok()?;
     let staged = StagedOpen {
@@ -811,13 +836,87 @@ fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Opt
         file_bytes: bytes,
         replaces,
     };
+    set_file_format(path, None, cx);
+    show_staged(staged, cx)
+}
+
+fn show_staged(staged: StagedOpen, cx: &mut App) -> Option<DocumentId> {
+    let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
+    let path = staged.path.clone();
     let id = ws
         .update(cx, |ws, cx| ws.activate_staged(staged, cx))
         .ok()?;
-    ws.update(cx, |ws, cx| {
-        ws.set_destination(id, Some(path.to_path_buf()), cx)
-    });
+    ws.update(cx, |ws, cx| ws.set_destination(id, Some(path), cx));
     Some(id)
+}
+
+fn unresolved_subtitles(document: DocumentId, cx: &mut App) -> Option<(usize, &mut Unresolved)> {
+    let unresolved = &cx.try_global::<SessionState>()?.unresolved;
+    let row = unresolved
+        .iter()
+        .position(|u| u.document == document && u.kind == "subtitles")?;
+    Some((row, &mut cx.global_mut::<SessionState>().unresolved[row]))
+}
+
+/// Has plugins read a file of the restored session that HikariSub can't read itself. Gives false
+/// when there is no such file or plugin.
+fn open_with_plugins(document: DocumentId, cx: &mut App) -> bool {
+    let Some(target) = reload_target(document, cx) else {
+        return false;
+    };
+    let Some((_, entry)) = unresolved_subtitles(document, cx) else {
+        return false;
+    };
+    let entry = entry.clone();
+    let path = PathBuf::from(&entry.path);
+    let candidates = import_candidates(&path, cx);
+    if candidates.is_empty() || !path.is_file() {
+        return false;
+    }
+    if let Some((_, entry)) = unresolved_subtitles(document, cx) {
+        entry.is_opening = true;
+    }
+    let opened = move |file: Result<StagedOpen, String>, cx: &mut App| {
+        let Some((row, waiting)) = unresolved_subtitles(document, cx) else {
+            return;
+        };
+        waiting.is_opening = false;
+        let shown = file.map(|staged| {
+            let replaces = Some(target);
+            show_in_its_tab(StagedOpen { replaces, ..staged }, cx)
+        });
+        match shown {
+            Ok(Some(_)) => {
+                select_row(document, entry.active_line, cx);
+                cx.global_mut::<SessionState>().unresolved.remove(row);
+                save_last_session(false, cx);
+            }
+            Ok(None) => {}
+            Err(problem) => restore_notice(problem.into(), cx),
+        }
+        unresolved_changed(cx);
+    };
+    import_file(path, candidates, None, Box::new(opened), cx);
+    unresolved_changed(cx);
+    true
+}
+
+/// Fills the staged file's own tab, and leaves the tabs shown in the windows as they are.
+fn show_in_its_tab(staged: StagedOpen, cx: &mut App) -> Option<DocumentId> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.clone();
+    let (active, beside) = {
+        let ws = ws.read(cx);
+        let document = staged.replaces?.document;
+        let window = ws.window_of(document)?;
+        (ws.active_document(), ws.active_in(window))
+    };
+    let opened = show_staged(staged, cx);
+    ws.update(cx, |ws, cx| {
+        for shown in beside.into_iter().chain(active) {
+            ws.set_active(shown, cx);
+        }
+    });
+    opened
 }
 
 fn unresolved_changed(cx: &mut App) {
@@ -849,9 +948,6 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
     else {
         return false;
     };
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
-        return false;
-    };
     if !media_exists(entry.kind, &entry.path) {
         let text = tr_args(
             cx,
@@ -862,21 +958,7 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
         return false;
     }
     if entry.kind == "subtitles" {
-        let target = {
-            let w = ws.read(cx);
-            let session = w.session(entry.document, cx);
-            match session {
-                Some(s) if !s.is_dirty() && w.destination(entry.document).is_none() => {
-                    Some(ReloadTarget {
-                        document: entry.document,
-                        expected_generation: w.generation(entry.document),
-                        expected_revision: s.revision(),
-                    })
-                }
-                _ => None,
-            }
-        };
-        let Some(target) = target else {
+        let Some(target) = reload_target(entry.document, cx) else {
             let text = tr_args(
                 cx,
                 "session-the-tab-of-has-other",
@@ -887,6 +969,9 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
         };
         let path = PathBuf::from(&entry.path);
         if open_staged(&path, Some(target), cx).is_none() {
+            if open_with_plugins(entry.document, cx) {
+                return true;
+            }
             let text = tr_args(
                 cx,
                 "session-could-not-open-nothing-was",
@@ -938,7 +1023,7 @@ fn relink_restore(row: usize, cx: &mut App) -> Result<Value, CommandError> {
         .map(|s| Arc::clone(s.backend()))
         .ok_or_else(|| CommandError::Execution("no file dialog".into()))?;
     let (role, filters) = match entry.kind {
-        "subtitles" => (FileDialogRole::Subtitles, subtitles_filters()),
+        "subtitles" => (FileDialogRole::Subtitles, open_subtitles_filters(cx)),
         "video" => (FileDialogRole::Video, video_filters()),
         "audio" => (FileDialogRole::Audio, audio_filters()),
         "keyframes" => (FileDialogRole::Keyframes, keyframes_filters()),
@@ -1002,7 +1087,7 @@ pub(crate) fn unresolved_bars(cx: &App) -> Value {
         .unresolved
         .iter()
         .enumerate()
-        .filter(|(_, u)| Some(u.document) == current)
+        .filter(|(_, u)| Some(u.document) == current && !u.is_opening)
         .map(|(row, u)| {
             let text_id = match u.kind {
                 "subtitles" => "session-this-tab-s-subtitles-was",

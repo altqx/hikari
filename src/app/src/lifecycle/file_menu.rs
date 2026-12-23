@@ -27,7 +27,8 @@ use super::saving::{
     confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
 };
 use super::view_close;
-use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
+use crate::automation_plugins::formats::document_format;
+use crate::document_commands::{SaveFailure, close_document, document_to_save, save_and_then};
 use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
@@ -336,29 +337,75 @@ pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
     }
 }
 
+type ChosenSaved = Box<dyn FnOnce(Result<(), SharedString>, &mut App)>;
+
 /// Saves the chosen documents; `Err` is qt-final's text for why none may close.
-fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
-    let mut kept = Vec::new();
-    for choice in choices.iter().filter(|c| c.save) {
-        if !apply_unapplied_work(choice.doc.id, cx) {
-            return Err(tr(cx, "documents-a-document-could-not-be"));
-        }
-        match try_save_document(choice.doc.id, choice.path.clone(), cx) {
+fn save_chosen(choices: &[Choice], done: ChosenSaved, cx: &mut App) {
+    let chosen: Vec<Choice> = choices.iter().filter(|c| c.save).cloned().collect();
+    save_next_chosen(chosen.into_iter(), Vec::new(), done, cx);
+}
+
+fn save_next_chosen(
+    mut chosen: std::vec::IntoIter<Choice>,
+    mut kept: Vec<String>,
+    done: ChosenSaved,
+    cx: &mut App,
+) {
+    let Some(Choice { doc, path, .. }) = chosen.next() else {
+        let saved = if kept.is_empty() {
+            Ok(())
+        } else {
+            let kept = [("arg1", kept.join(", "))];
+            Err(tr_args(
+                cx,
+                "documents-not-closed-because-saving-failed",
+                &kept,
+            ))
+        };
+        done(saved, cx);
+        return;
+    };
+    if !apply_unapplied_work(doc.id, cx) {
+        let why = tr(cx, "documents-a-document-could-not-be");
+        done(Err(why), cx);
+        return;
+    }
+    let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
+        match saved {
             Ok(_) => {}
             Err(SaveFailure::Refused(_)) => {
-                return Err(tr(cx, "documents-a-document-could-not-be"));
+                let why = tr(cx, "documents-a-document-could-not-be");
+                done(Err(why), cx);
+                return;
             }
-            Err(SaveFailure::NotWritten(_)) => kept.push(choice.doc.title.clone()),
+            Err(SaveFailure::NotWritten(_)) => kept.push(doc.title),
         }
+        save_next_chosen(chosen, kept, done, cx);
+    };
+    save_and_then(doc.id, path, Box::new(saved), cx);
+}
+
+/// What `kind` would lose although the user chose to save: a plugin takes its time to write a file,
+/// and the user can work on meanwhile.
+fn edited_while_saving(kind: CloseKind, choices: &[Choice], cx: &mut App) -> Vec<Unsaved> {
+    let waited = |choice: &Choice| choice.save && document_format(choice.doc.id, cx).is_some();
+    if !choices.iter().any(waited) {
+        return Vec::new();
     }
-    if kept.is_empty() {
-        return Ok(());
-    }
-    Err(tr_args(
-        cx,
-        "documents-not-closed-because-saving-failed",
-        &[("arg1", kept.join(", "))],
-    ))
+    let mut edited = unsaved_documents(cx);
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
+    edited.retain(|doc| {
+        let choice = choices.iter().find(|choice| choice.doc.id == doc.id);
+        match (choice, kind) {
+            (Some(choice), _) => choice.save,
+            (None, CloseKind::Quit | CloseKind::Session) => true,
+            (None, CloseKind::Window(window)) => {
+                workspace.and_then(|ws| ws.window_of(doc.id)) == Some(window)
+            }
+            (None, _) => false,
+        }
+    });
+    edited
 }
 
 fn close_without_saving(
@@ -470,6 +517,17 @@ fn cancel_unless_reviewing(cx: &mut App) {
     }
 }
 
+fn close_saved(kind: CloseKind, choices: &[Choice], cx: &mut App) {
+    let edited = edited_while_saving(kind, choices, cx);
+    if edited.is_empty() {
+        let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
+        close_without_saving(kind, dropped, cx);
+    } else {
+        super::dialog_window::accept(REVIEW, cx);
+        cx.defer(move |cx| review(kind, edited, cx));
+    }
+}
+
 fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
     let single = (choices.len() == 1).then(|| choices[0].doc.clone());
     pick_untitled(
@@ -501,12 +559,13 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                 Box::new(move |cx| {
                     confirm_script_info(
                         saving,
-                        Box::new(move |cx| match save_chosen(&choices, cx) {
-                            Ok(()) => {
-                                let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
-                                close_without_saving(kind, dropped, cx);
-                            }
-                            Err(problem) => show_problem(kind, choices, problem, cx),
+                        Box::new(move |cx| {
+                            let listed = choices.clone();
+                            let saved = move |saved, cx: &mut App| match saved {
+                                Ok(()) => close_saved(kind, &choices, cx),
+                                Err(problem) => show_problem(kind, choices, problem, cx),
+                            };
+                            save_chosen(&listed, Box::new(saved), cx);
                         }),
                         Box::new(cancel_unless_reviewing),
                         cx,

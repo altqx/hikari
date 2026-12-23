@@ -8,7 +8,7 @@ use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Subscription, Tas
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::ServiceReply;
 use hikari_plugin_runtime::process::{
-    HostLaunchConfig, HostLauncher, HostMessage, HostMessageSink, Notice, PendingCall,
+    Ask, HostLaunchConfig, HostLauncher, HostMessage, HostMessageSink, Notice, PendingCall,
     PluginProcess, ProcessState, RunRefusal, StopReason, Via, Work,
 };
 use hikari_plugin_runtime::programs::ProgramEvent;
@@ -29,6 +29,8 @@ use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 pub type CommandDone = Box<dyn FnOnce(Result<Value, String>, &mut App)>;
+
+type OnceStarted = Box<dyn FnOnce(&mut App)>;
 
 /// A plugin's service call that waits for its answer. Every call must be answered once.
 #[derive(Clone, Debug)]
@@ -85,6 +87,7 @@ struct PluginProcesses {
     turn: EditTurn,
     pumping: bool,
     wake: Option<Task<()>>,
+    waiting_for_start: Vec<OnceStarted>,
 }
 
 impl Global for PluginProcesses {}
@@ -104,6 +107,7 @@ pub fn install_plugin_processes(launcher: Arc<dyn HostLauncher>, cx: &mut App) {
         turn: EditTurn::default(),
         pumping: false,
         wake: None,
+        waiting_for_start: Vec::new(),
     });
     cx.spawn(async move |cx| {
         while let Some(message) = rx.next().await {
@@ -240,6 +244,28 @@ fn may_start(cx: &App) -> bool {
         .is_some_and(PluginRuntimeGlobal::is_first_frame_ready)
 }
 
+/// Lets plugins start from now on, once the first frame is drawn, and runs what waited for that.
+pub fn let_plugins_start(cx: &mut App) {
+    if let Some(runtime) = cx.try_global::<PluginRuntimeGlobal>() {
+        runtime.mark_first_frame_ready();
+    }
+    if cx.has_global::<PluginProcesses>() {
+        for then in std::mem::take(&mut cx.global_mut::<PluginProcesses>().waiting_for_start) {
+            then(cx);
+        }
+    }
+}
+
+/// Runs `then` as soon as plugins may start, or at once where there are none.
+pub fn once_plugins_may_start(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if may_start(cx) || !cx.has_global::<PluginProcesses>() {
+        then(cx);
+    } else {
+        let processes = cx.global_mut::<PluginProcesses>();
+        processes.waiting_for_start.push(Box::new(then));
+    }
+}
+
 /// Starts a plugin that doesn't run, also after a failed load. Does nothing before the first frame.
 pub fn start_plugin(plugin: &str, cx: &mut App) {
     if !may_start(cx) {
@@ -326,14 +352,39 @@ pub fn queue_plugin_command(
     Ok(())
 }
 
-/// The main window a plugin works in: the one its running command was started in, else the one used last.
+/// The main window a plugin works in: the one its running command or request was started in, else the one used last.
 pub(crate) fn window_of_work(plugin: &str, cx: &App) -> WindowId {
     let started_in = cx.try_global::<PluginProcesses>().and_then(|processes| {
-        let ticket = processes.processes.get(plugin)?.running_command()?;
+        let ticket = processes.processes.get(plugin)?.running_ticket()?;
         let command = processes.commands.get(&(plugin.to_owned(), ticket))?;
         Some(command.window)
     });
     started_in.unwrap_or_else(|| active_settings_window(cx))
+}
+
+/// Asks a plugin for suggestions or for a file. `done` gets the answer, or why there is none.
+pub(crate) fn ask_plugin(
+    plugin: &str,
+    ask: Ask,
+    done: CommandDone,
+    cx: &mut App,
+) -> Result<(), RunRefusal> {
+    if !may_start(cx) || !cx.has_global::<PluginProcesses>() {
+        return Err(RunRefusal::NotRunning);
+    }
+    let window = active_settings_window(cx);
+    let processes = cx.global_mut::<PluginProcesses>();
+    let process = processes
+        .processes
+        .get_mut(plugin)
+        .ok_or(RunRefusal::NotRunning)?;
+    let ticket = process.ask(ask, Instant::now())?;
+    let done = Some(done);
+    processes
+        .commands
+        .insert((plugin.to_owned(), ticket), QueuedCommand { window, done });
+    pump(cx);
+    Ok(())
 }
 
 pub(crate) fn takes_commands(plugin: &str, cx: &App) -> bool {
@@ -496,6 +547,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
             }
             command_ended(plugin, ticket, result, cx);
         }
+        Notice::Answered { ticket, result } => command_ended(plugin, ticket, result, cx),
         Notice::CommandDropped { ticket, message } => {
             command_ended(plugin, ticket, Err(message), cx);
         }

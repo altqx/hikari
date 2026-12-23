@@ -11,6 +11,7 @@ use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
     SubtitleDocument, SubtitleFormat, atomic_write, document_with_save_extras,
 };
+use hikari_hss_session::LocalPath;
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
@@ -18,7 +19,11 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+use crate::automation_plugins::formats::{
+    FileBytes, bytes_to_save, format_to_save, set_file_format,
+};
 use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
+use crate::lifecycle::{tr, tr_args};
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
@@ -179,47 +184,151 @@ fn unsafe_to_write(
     (owner == Some(id) && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
 }
 
+fn refuse_unsafe_write(
+    id: DocumentId,
+    destination: &Path,
+    ws: &gpui::Entity<WorkspaceEntity>,
+    cx: &mut App,
+) -> Result<(), SaveFailure> {
+    let Some(why) = unsafe_to_write(id, destination, ws, cx) else {
+        return Ok(());
+    };
+    tell_not_written(id, destination, why, cx);
+    Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+        "nothing was written to {}: {why}",
+        destination.display()
+    ))))
+}
+
 /// Writes `id` to its destination, or to `save_as`, and marks the document saved.
-pub(crate) fn try_save_document(
+fn try_save_document(
     id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
-    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
-    let destination = save_as
-        .clone()
-        .or_else(|| ws.read(cx).destination(id).map(Path::to_path_buf));
-    if let Some(destination) = destination {
-        if let Some(why) = unsafe_to_write(id, &destination, &ws, cx) {
-            tell_not_written(id, &destination, why, cx);
-            return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
-                "nothing was written to {}: {why}",
-                destination.display()
-            ))));
+    let plan = start_save(id, save_as, cx)?;
+    let (bytes, local_paths) = encode_own_format(&plan, cx)?;
+    let path = plan.destination.clone();
+    let saved = write_save(plan, bytes, cx)?;
+    set_file_format(&path, None, cx);
+    tell_local_paths(id, &path, local_paths, cx);
+    Ok(saved)
+}
+
+/// The bytes HikariSub writes for `plan`, and the paths a `.hss` file leaves out.
+fn encode_own_format(
+    plan: &SavePlan,
+    cx: &mut App,
+) -> Result<(Vec<u8>, Vec<LocalPath>), SaveFailure> {
+    let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
+    let document = document_with_save_extras(plan)
+        .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
+    match encode_for_save(&document, &target) {
+        Some(Err(why)) => {
+            let text = tell_not_saved(plan.document, &document, &plan.destination, &why, cx);
+            Err(SaveFailure::NotWritten(CommandError::Execution(
+                text.to_string(),
+            )))
         }
+        Some(Ok(save)) => Ok((save.bytes, save.local_paths)),
+        None => Ok((encode_save_plan(plan, &document), Vec::new())),
+    }
+}
+
+fn destination_of(id: DocumentId, save_as: Option<&Path>, cx: &App) -> Option<PathBuf> {
+    let ws = workspace_entity(cx).ok()?;
+    let destination = save_as.or_else(|| ws.read(cx).destination(id));
+    destination.map(Path::to_path_buf)
+}
+
+pub(crate) fn is_saved_by_plugin(id: DocumentId, save_as: Option<&Path>, cx: &App) -> bool {
+    destination_of(id, save_as, cx)
+        .is_some_and(|path| format_to_save(id, &path, save_as.is_some(), cx).is_some())
+}
+
+pub(crate) type Saved = Box<dyn FnOnce(Result<Value, SaveFailure>, &mut App)>;
+
+/// Saves `id`. A file of a plugin's format is written once the plugin has answered; `done` runs then.
+pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Saved, cx: &mut App) {
+    let format = destination_of(id, save_as.as_deref(), cx)
+        .and_then(|path| format_to_save(id, &path, save_as.is_some(), cx));
+    let Some(format) = format else {
+        let saved = try_save_document(id, save_as, cx);
+        done(saved, cx);
+        return;
+    };
+    let plan = match start_save(id, save_as, cx) {
+        Ok(plan) => plan,
+        Err(failure) => {
+            done(Err(failure), cx);
+            return;
+        }
+    };
+    let path = plan.destination.clone();
+    let format_id = format.clone();
+    let answered: FileBytes = Box::new(move |bytes, cx| {
+        let saved = match bytes {
+            Ok(bytes) => write_plugin_save(plan, format, bytes, cx),
+            Err(why) => Err(tell_plugin_failed(&plan, &why, cx)),
+        };
+        done(saved, cx);
+    });
+    bytes_to_save(id, &format_id, &path, answered, cx);
+}
+
+fn write_plugin_save(
+    plan: SavePlan,
+    format: String,
+    bytes: Vec<u8>,
+    cx: &mut App,
+) -> Result<Value, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let path = plan.destination.clone();
+    refuse_unsafe_write(plan.document, &path, &ws, cx)?;
+    let saved = write_save(plan, bytes, cx)?;
+    set_file_format(&path, Some(format), cx);
+    Ok(saved)
+}
+
+fn tell_plugin_failed(plan: &SavePlan, why: &str, cx: &mut App) -> SaveFailure {
+    let name = plan.destination.file_name().unwrap_or_default();
+    let args = [
+        ("arg1", name.to_string_lossy().into_owned()),
+        ("arg2", why.to_owned()),
+    ];
+    let text = tr_args(cx, "documents-could-not-be-saved-4243307c", &args);
+    let title = tr(cx, "documents-save-b54d7141");
+    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
+    notice.window = workspace_entity(cx)
+        .ok()
+        .and_then(|ws| ws.read(cx).window_of(plan.document));
+    post_notice(cx, notice);
+    SaveFailure::NotWritten(CommandError::Execution(text.to_string()))
+}
+
+fn start_save(
+    id: DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<SavePlan, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    if let Some(destination) = destination_of(id, save_as.as_deref(), cx) {
+        refuse_unsafe_write(id, &destination, &ws, cx)?;
         crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
     }
     crate::lifecycle::before_save(id, cx);
-    let plan = ws
-        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
+    ws.update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
         .map_err(|err| {
             SaveFailure::Refused(CommandError::Execution(format!(
                 "cannot save document: {err:?}"
             )))
-        })?;
+        })
+}
+
+fn write_save(plan: SavePlan, bytes: Vec<u8>, cx: &mut App) -> Result<Value, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let id = plan.document;
     let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
-    let document = document_with_save_extras(&plan)
-        .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
-    let (bytes, local_paths) = match encode_for_save(&document, &target) {
-        Some(Err(why)) => {
-            let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
-            return Err(SaveFailure::NotWritten(CommandError::Execution(
-                text.to_string(),
-            )));
-        }
-        Some(Ok(save)) => (save.bytes, save.local_paths),
-        None => (encode_save_plan(&plan, &document), Vec::new()),
-    };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
         tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
@@ -248,7 +357,6 @@ pub(crate) fn try_save_document(
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
-    tell_local_paths(id, &saved_to, local_paths, cx);
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,

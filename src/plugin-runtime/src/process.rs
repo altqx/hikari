@@ -600,12 +600,9 @@ impl PluginProcess {
         self.running.as_ref().map(|r| r.unit.work())
     }
 
-    /// The number [`Self::run`] gave the command that runs now.
-    pub fn running_command(&self) -> Option<u64> {
-        match self.running.as_ref()?.unit {
-            Unit::Command { ticket, .. } => Some(ticket),
-            _ => None,
-        }
+    /// The number [`Self::run`] or [`Self::ask`] gave what runs now.
+    pub fn running_ticket(&self) -> Option<u64> {
+        self.running.as_ref()?.unit.ticket()
     }
 
     /// The running unit has worked for [`STILL_WORKING_AFTER`] and isn't a job.

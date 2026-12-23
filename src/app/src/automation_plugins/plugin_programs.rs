@@ -39,7 +39,7 @@ use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginRuntimeGlobal,
-    emit_plugin_event, emit_program_event, plugin_process_state, plugin_secrets,
+    emit_plugin_event, emit_program_event, let_plugins_start, plugin_process_state, plugin_secrets,
     report_program_refusal, set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
@@ -302,11 +302,7 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut tracked = Tracked::default();
         cx.background_executor().timer(TICK).await;
-        cx.update(|cx| {
-            if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() {
-                rt.mark_first_frame_ready();
-            }
-        });
+        cx.update(let_plugins_start);
         loop {
             cx.background_executor().timer(TICK).await;
             cx.update(|cx| tick(&global, &mut tracked, cx));

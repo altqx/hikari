@@ -1,4 +1,5 @@
 mod content;
+pub(crate) mod formats;
 mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
@@ -84,6 +85,7 @@ pub(crate) fn install(
     cx.set_global(CommandConditions(Arc::new(window_facts)));
     plugin_programs::install(user_folder.map(Path::to_path_buf), cx);
     content::install(cx);
+    formats::install(cx);
 }
 
 fn window_facts(cx: &App) -> ConditionFacts {

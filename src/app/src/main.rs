@@ -106,7 +106,9 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
-use hikari_plugins_ui::{PluginQuickInput, PluginRuntimeGlobal, register_plugins_ui};
+use hikari_plugins_ui::{
+    PluginQuickInput, PluginRuntimeGlobal, let_plugins_start, register_plugins_ui,
+};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
@@ -1598,10 +1600,8 @@ fn main() -> ExitCode {
                     let finish_after_commands = {
                         let trace_for_idle = trace_for_frame.clone();
                         Box::new(move |_window: &mut Window, cx: &mut App| {
-                            if !quit_after_first
-                                && let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned()
-                            {
-                                rt.mark_first_frame_ready();
+                            if !quit_after_first {
+                                let_plugins_start(cx);
                             }
 
                             if quit_after_first && idle_ms == 0 {

@@ -6,6 +6,7 @@ pub mod coordination;
 mod dialogs;
 pub mod events;
 pub mod files;
+mod formats;
 pub mod installing;
 mod jobs;
 pub mod manager;
@@ -36,6 +37,9 @@ pub use controller::{
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use files::{PluginFileAccess, PluginFileAccessHandle, forget_plugin_folder};
+pub use formats::{
+    FormatProblem, PluginFormat, export_through_plugin, import_through_plugin, plugin_formats,
+};
 pub use installing::{PluginContentChecks, PluginFilesGuard, install_reviewed, plugin_installer};
 pub use manifest_text::{package_read_text, refusal_text};
 pub use package_files::package_file;
@@ -48,8 +52,9 @@ pub use panels::{
 };
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
-    end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,
-    plugin_process_state, queue_plugin_command, set_start_settings, start_plugin,
+    end_all_processes, force_stop_plugin, let_plugins_start, on_plugins_changed,
+    once_plugins_may_start, plugin_answers_user, plugin_process_state, queue_plugin_command,
+    set_start_settings, start_plugin,
 };
 pub use quick_input::PluginQuickInput;
 pub use runtime::{

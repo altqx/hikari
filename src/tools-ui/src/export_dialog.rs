@@ -1,3 +1,4 @@
+mod plugin_formats;
 mod run;
 mod srv3_table;
 
@@ -46,6 +47,10 @@ use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
 
+use plugin_formats::plugin_formats;
+pub use plugin_formats::{
+    PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
+};
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
@@ -957,6 +962,7 @@ pub struct ExportDialogView {
     document_id: Option<DocumentId>,
     document_key: String,
     format: ExportFormat,
+    plugin_format: Option<PluginExportFormat>,
     destination: String,
     line_scope: ExportLineScope,
     shown_lines: Option<BTreeSet<LineId>>,
@@ -1018,6 +1024,7 @@ impl ExportDialogView {
             document_id: None,
             document_key: String::new(),
             format: ExportFormat::Srt,
+            plugin_format: None,
             destination: String::new(),
             line_scope: ExportLineScope::All,
             shown_lines: None,
@@ -1065,8 +1072,33 @@ impl ExportDialogView {
         self.format
     }
 
-    pub fn format_id(&self) -> &'static str {
-        format_meta(self.format).id
+    pub fn format_id(&self) -> &str {
+        match &self.plugin_format {
+            Some(plugin) => &plugin.id,
+            None => format_meta(self.format).id,
+        }
+    }
+
+    fn extension(&self) -> &str {
+        match &self.plugin_format {
+            Some(plugin) => &plugin.extension,
+            None => format_meta(self.format).extension,
+        }
+    }
+
+    fn format_name(&self, cx: &App) -> String {
+        match &self.plugin_format {
+            Some(plugin) => plugin.name.clone(),
+            None => format_choice_label(format_meta(self.format), cx),
+        }
+    }
+
+    fn writes(&self, format: ExportFormat) -> bool {
+        self.plugin_format.is_none() && self.format == format
+    }
+
+    fn writes_ttml(&self) -> bool {
+        self.plugin_format.is_none() && is_ttml_format(self.format)
     }
 
     pub fn destination(&self) -> &str {
@@ -1092,42 +1124,43 @@ impl ExportDialogView {
     }
 
     pub fn encoding_visible(&self) -> bool {
-        format_takes_encoding(self.format)
+        self.plugin_format.is_none() && format_takes_encoding(self.format)
     }
 
     pub fn ttml_netflix_visible(&self) -> bool {
-        is_ttml_format(self.format)
+        self.writes_ttml()
     }
 
     pub fn ttml_frames_visible(&self) -> bool {
-        is_ttml_format(self.format) && self.options.ttml_profile != TtmlProfile::Netflix
+        self.writes_ttml() && self.options.ttml_profile != TtmlProfile::Netflix
     }
 
     pub fn language_visible(&self) -> bool {
-        is_ttml_format(self.format)
+        self.writes_ttml()
     }
 
     pub fn fps_visible(&self) -> bool {
-        format_uses_frames(self.format, &self.options)
+        self.plugin_format.is_none() && format_uses_frames(self.format, &self.options)
     }
 
     pub fn merge_visible(&self) -> bool {
-        matches!(
-            self.format,
-            ExportFormat::Srt | ExportFormat::Sbv | ExportFormat::MicroDvd | ExportFormat::Mpl2
-        )
+        self.plugin_format.is_none()
+            && matches!(
+                self.format,
+                ExportFormat::Srt | ExportFormat::Sbv | ExportFormat::MicroDvd | ExportFormat::Mpl2
+            )
     }
 
     pub fn srv3_hint_visible(&self) -> bool {
-        self.format == ExportFormat::Srv3
+        self.writes(ExportFormat::Srv3)
     }
 
     pub fn srv3_styles_visible(&self) -> bool {
-        self.format == ExportFormat::Srv3 && !self.srv3_rows.is_empty()
+        self.writes(ExportFormat::Srv3) && !self.srv3_rows.is_empty()
     }
 
     pub fn srv3_show_all_visible(&self) -> bool {
-        self.format == ExportFormat::Srv3
+        self.writes(ExportFormat::Srv3)
             && self
                 .srv3_rows
                 .iter()
@@ -1275,12 +1308,11 @@ impl ExportDialogView {
         self.before_export = BeforeExportState::new(&self.scripts);
 
         let remembered = self.load_remembered_choice(&doc_key, cx);
-        let mut chosen_format = ExportFormat::Srt;
+        self.format = ExportFormat::Srt;
+        self.plugin_format = None;
         if let Some(obj) = remembered.as_object() {
-            if let Some(id) = obj.get("format").and_then(Value::as_str)
-                && let Some(meta) = format_meta_by_id(id)
-            {
-                chosen_format = meta.format;
+            if let Some(id) = obj.get("format").and_then(Value::as_str) {
+                self.choose_format(id, cx);
             }
             if let Some(v) = obj.get("mergeOverlaps").and_then(Value::as_bool) {
                 self.options.merge_overlaps = v;
@@ -1335,11 +1367,9 @@ impl ExportDialogView {
                 self.encoding_index = idx;
             }
         }
-        self.format = chosen_format;
-
-        let ext = format_meta(self.format).extension;
+        let ext = self.extension().to_owned();
         self.destination = match doc_path {
-            Some(path) => path.with_extension(ext).to_string_lossy().into_owned(),
+            Some(path) => path.with_extension(&ext).to_string_lossy().into_owned(),
             None => format!("subtitles.{ext}"),
         };
 
@@ -1387,7 +1417,7 @@ impl ExportDialogView {
 
     fn save_remembered_choice(&self, cx: &mut Context<Self>) {
         let choice = json!({
-            "format": format_meta(self.format).id,
+            "format": self.format_id(),
             "mergeOverlaps": self.options.merge_overlaps,
             "srtFontColour": self.options.srt_font_colour,
             "srtAlignmentTags": self.options.srt_alignment_tags,
@@ -1442,14 +1472,21 @@ impl ExportDialogView {
         destination: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(meta) = format_meta_by_id(format_id) {
-            self.format = meta.format;
-        }
+        self.choose_format(format_id, cx);
         self.destination = destination.into();
         self.question = None;
         self.problem.clear();
         self.write_failed = false;
         cx.notify();
+    }
+
+    fn choose_format(&mut self, id: &str, cx: &App) {
+        if let Some(meta) = format_meta_by_id(id) {
+            self.format = meta.format;
+            self.plugin_format = None;
+        } else if let Some(plugin) = plugin_formats(cx).into_iter().find(|known| known.id == id) {
+            self.plugin_format = Some(plugin);
+        }
     }
 
     pub fn set_destination(&mut self, destination: impl Into<String>, cx: &mut Context<Self>) {
@@ -1747,9 +1784,12 @@ impl ExportDialogView {
         self.problem_details.clear();
         self.before_export.failed_step_index = None;
         self.before_export.failed_step_title.clear();
-        match self.export_job(consent, cx) {
-            Ok(job) => self.start(job, cx),
-            Err(problem) => self.problem = problem,
+        match self.plugin_format.clone() {
+            Some(format) => self.export_with_plugin(format, consent, cx),
+            None => match self.export_job(consent, cx) {
+                Ok(job) => self.start(job, cx),
+                Err(problem) => self.problem = problem,
+            },
         }
         cx.notify();
     }
@@ -1810,7 +1850,7 @@ impl ExportDialogView {
         })
     }
 
-    fn start(&mut self, job: ExportJob, cx: &mut Context<Self>) {
+    fn show_running(&mut self, cx: &mut Context<Self>) -> Arc<RunSignals> {
         let signals = Arc::new(RunSignals::default());
         let progress = cx.spawn(async move |this, cx| {
             loop {
@@ -1831,6 +1871,11 @@ impl ExportDialogView {
             progress_shown: false,
             _progress: progress,
         });
+        signals
+    }
+
+    fn start(&mut self, job: ExportJob, cx: &mut Context<Self>) {
+        let signals = self.show_running(cx);
         let this = cx.entity();
         cx.default_global::<RunsOn>().0 = Some(this.clone());
         let run_signals = Arc::clone(&signals);
@@ -1866,12 +1911,7 @@ impl ExportDialogView {
                 self.ask(ExportQuestionKind::ReplaceExisting, detail, job);
             }
             ExportOutcome::WriteFailed(error) => {
-                self.write_failed = true;
-                self.write_failed_text = error.text(&job.destination, cx);
-                self.problem_details = match error {
-                    ExportWriteError::System(reason) => format!("{}\n{reason}", self.destination),
-                    ExportWriteError::Other => self.destination.clone(),
-                };
+                self.show_write_error(&job.destination, error, cx);
             }
             ExportOutcome::Written(written) => self.show_report(&job, &written, cx),
         }
@@ -2405,22 +2445,22 @@ impl ExportDialogView {
         };
         let path = PathBuf::from(&self.destination);
         let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let meta = format_meta(self.format);
+        let extension = self.extension().to_owned();
         let mut args = FluentArgs::new();
-        args.set("arg1", FluentValue::from(format_choice_label(meta, cx)));
-        args.set("arg2", FluentValue::from(meta.extension));
+        args.set("arg1", FluentValue::from(self.format_name(cx)));
+        args.set("arg2", FluentValue::from(extension.as_str()));
         let files = crate::with_app_i18n(cx, |i| i.format("export-files", &args));
         let request = SaveFileRequest {
             role: FileDialogRole::Export,
             prompt_ftl: "export-export-as".into(),
             filters: vec![
-                FileFilter::labelled(files, [meta.extension]),
+                FileFilter::labelled(files, [extension.clone()]),
                 all_files_filter(),
             ],
             suggested_name: path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
-            default_extension: Some(meta.extension.to_owned()),
+            default_extension: Some(extension),
             initial_dir: Some(folder.clone()),
         };
         let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
@@ -2482,6 +2522,9 @@ impl ExportDialogView {
             .flex()
             .flex_col()
             .gap(px(8.0));
+        if self.plugin_format.is_some() {
+            return col;
+        }
         if self.srv3_styles_visible() {
             col = col.child(self.srv3_table(window, cx));
             if self.srv3_show_all_visible() {
@@ -2817,11 +2860,13 @@ impl ExportDialogView {
                             .text_color(colour_to_rgba(roles.text())),
                     )
                     .child(export_hint(closing, cx).w_auto().flex_none())
-                    .child(
-                        Button::new("exportStop", t("export-stop", cx))
-                            .flat()
-                            .on_click(cx.listener(|this, _, _, cx| this.stop_export(cx))),
-                    ),
+                    .when(self.plugin_format.is_none(), |row| {
+                        row.child(
+                            Button::new("exportStop", t("export-stop", cx))
+                                .flat()
+                                .on_click(cx.listener(|this, _, _, cx| this.stop_export(cx))),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -2884,9 +2929,11 @@ impl Render for ExportDialogView {
                 .ceil()
                 + px(36.0)
         };
+        let plugins = plugin_formats(cx);
         let format_items: Vec<SharedString> = EXPORT_FORMATS
             .iter()
             .map(|m| SharedString::from(format_choice_label(m, cx)))
+            .chain(plugins.iter().map(|plugin| plugin.name.clone().into()))
             .collect();
         let format_w = widest(&format_items, window, cx);
         let encoding_items: Vec<SharedString> = EXPORT_ENCODINGS
@@ -2895,7 +2942,12 @@ impl Render for ExportDialogView {
             .collect();
         let encoding_w = widest(&encoding_items, window, cx);
         let weak = cx.entity().downgrade();
-        let format_index = EXPORT_FORMATS.iter().position(|m| m.format == self.format);
+        let choices: Vec<(String, String)> = EXPORT_FORMATS
+            .iter()
+            .map(|m| (m.id.to_owned(), m.extension.to_owned()))
+            .chain(plugins.into_iter().map(|p| (p.id, p.extension)))
+            .collect();
+        let format_index = choices.iter().position(|(id, _)| id == self.format_id());
         let format_box = ComboBox::new("exportFormat", format_items, format_index)
             .aria_label(labels[0].clone())
             .track_focus(&self.focus_handle)
@@ -2903,9 +2955,9 @@ impl Render for ExportDialogView {
                 let weak = weak.clone();
                 move |i, window, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        if let Some(meta) = EXPORT_FORMATS.get(i) {
-                            let dest = with_extension(&this.destination, meta.extension);
-                            this.choose(meta.id, dest, cx);
+                        if let Some((id, extension)) = choices.get(i) {
+                            let dest = with_extension(&this.destination, extension);
+                            this.choose(id, dest, cx);
                             this.sync_text_widgets(window, cx);
                         }
                     });
@@ -3002,13 +3054,15 @@ impl Render for ExportDialogView {
                     true,
                     self.options_column(window, cx).into_any_element(),
                     cx,
-                ))
-                .child(row(
+                ));
+            if self.plugin_format.is_none() {
+                form = form.child(row(
                     labels[5].clone(),
                     true,
                     self.before_export_column(cx).into_any_element(),
                     cx,
                 ));
+            }
         }
         let mut layout = DialogLayout::new(760.0);
         layout = if self.exporting() {

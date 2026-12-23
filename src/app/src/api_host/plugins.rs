@@ -2,13 +2,13 @@ use std::fs::File;
 use std::io::Read as _;
 
 use hikari_api::host::{
-    PluginCommandInfo, PluginHost, PluginReview, PluginRun, PluginState, StatusItemChange,
-    StatusItemSet,
+    FormatInfo, PluginCommandInfo, PluginHost, PluginReview, PluginRun, PluginState,
+    StatusItemChange, StatusItemSet,
 };
 use hikari_plugin_protocol::conditions::ConditionFacts;
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugins_ui::{
-    ManagedPluginSnapshot, PluginRuntimeGlobal, StatusItemOutcome, api_commands,
+    ManagedPluginSnapshot, PluginRuntimeGlobal, StatusItemOutcome, api_commands, plugin_formats,
     queue_plugin_command, set_status_item,
 };
 use serde_json::{Value, json};
@@ -76,6 +76,20 @@ impl PluginHost for PluginsPort<'_, '_> {
                 })
                 .collect()
         })
+    }
+
+    fn formats(&self) -> Vec<FormatInfo> {
+        let formats = self.cx.read(plugin_formats).into_iter();
+        formats
+            .map(|known| FormatInfo {
+                id: known.id,
+                plugin: known.plugin,
+                name: known.format.title,
+                extensions: known.format.extensions,
+                can_import: known.format.imports,
+                can_export: known.format.exports,
+            })
+            .collect()
     }
 
     fn manifest(&self, plugin: &str) -> Option<String> {

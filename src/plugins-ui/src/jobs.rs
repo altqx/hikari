@@ -13,6 +13,7 @@ use hikari_shell::{
     LocaleDirectionExt as _, StatusBarHandle, ToastHandle, WorkingPlugin, program_direction,
 };
 
+use crate::formats::format_title;
 use crate::processes::{
     PluginWork, cancel_plugin_job, command_title, force_stop_plugin, plugins_at_work,
 };
@@ -84,6 +85,8 @@ fn title_of(plugin: &str, work: &Work, cx: &App) -> String {
         Work::Load => tr(cx, "plugins-starting", &[]),
         Work::Timer => tr(cx, "plugins-a-timer", &[]),
         Work::Command(id) | Work::Event(id) => command_title(plugin, id, cx),
+        Work::Format(id) => format_title(plugin, id, cx),
+        Work::Provider => tr(cx, "plugins-suggestions", &[]),
     }
 }
 

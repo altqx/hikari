@@ -36,6 +36,7 @@ use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
 use serde_json::Value;
 
+use crate::automation_plugins::formats::file_format;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
@@ -146,7 +147,7 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
             id,
             title,
             path: path.as_ref().map(|path| path.to_string_lossy().into()),
-            plugin_format: None,
+            plugin_format: path.as_deref().and_then(|path| file_format(path, cx)),
         });
         if let Some(path) = path {
             paths.insert(id, path);

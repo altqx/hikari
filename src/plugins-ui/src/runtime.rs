@@ -113,6 +113,8 @@ pub struct ManagedPluginSnapshot {
     pub marked_lines: usize,
     pub last_error: Option<String>,
     pub settings: Map<String, Value>,
+    /// Its place in the order plugins were installed.
+    pub installed: i64,
 }
 
 impl ManagedPluginSnapshot {
@@ -460,6 +462,7 @@ impl PluginRuntimeState {
             })
             .collect();
         ManagedPluginSnapshot {
+            installed: installed.installed,
             id: plugin_id.to_owned(),
             name: if manifest.name.is_empty() {
                 plugin_id.to_owned()
