@@ -843,6 +843,8 @@ impl MuxChaptersSource {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MuxBlock {
     pub source: Option<String>,
+    /// `append:`, repeated.
+    pub append: Vec<String>,
     pub output: Option<String>,
     pub title: Option<String>,
     pub chapters: Option<MuxChaptersSource>,

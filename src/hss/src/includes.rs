@@ -298,6 +298,11 @@ impl ResolverState {
                     if is_included {
                         let paths = [&mut m.source, &mut m.global_tags, &mut m.segment_info];
                         make_relative_to_root(paths, file_path);
+                        for file in m.append.iter_mut().filter(|file| !file.is_empty()) {
+                            if !is_absolute_path(file) {
+                                *file = resolve_relative(file_path, file);
+                            }
+                        }
                     }
                     self.mux = Some(match self.mux.take() {
                         Some(base) => merge_mux(base, &m),
@@ -436,6 +441,10 @@ fn make_relative_to_root<const N: usize>(paths: [&mut Option<String>; N], file_p
 fn merge_mux(base: MuxBlock, over: &MuxBlock) -> MuxBlock {
     MuxBlock {
         source: over.source.clone().or(base.source),
+        append: match over.append.is_empty() {
+            true => base.append,
+            false => over.append.clone(),
+        },
         output: over.output.clone().or(base.output),
         title: over.title.clone().or(base.title),
         chapters: over.chapters.or(base.chapters),

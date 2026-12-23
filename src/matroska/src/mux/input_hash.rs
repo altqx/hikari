@@ -114,6 +114,9 @@ pub fn compute_mux_input_hash(
             file.as_mut().map(&mut use_content).transpose()?;
         }
     }
+    for file in &mut recipe.appended {
+        use_content(file)?;
+    }
     for attachment in &mut recipe.source_attachments {
         attachment.source_file = PathBuf::new();
     }

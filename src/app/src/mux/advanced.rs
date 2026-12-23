@@ -8,6 +8,7 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
+use hikari_matroska::mux::split::{SPLIT_MODES, split_parts};
 use hikari_matroska::mux::track_fields::{FieldGroup, FieldKind, TrackField, field_groups};
 use hikari_matroska::mux::{
     LEGACY_FONT_TYPES_MIN_VERSION, MuxAttachmentPlan, MuxPlan, MuxTrackPlan,
@@ -18,6 +19,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size, program_direction,
+    video_filters,
 };
 
 use super::text;
@@ -69,6 +71,7 @@ fn unread_text<F: PartialEq>(boxes: &[FieldBox<F>], field: &F, cx: &App) -> Opti
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OutputField {
+    Split,
     GlobalTags,
     SegmentInfo,
     Options,
@@ -80,6 +83,17 @@ enum AttachmentField {
     Mime,
     Description,
 }
+
+/// By their places in [`SPLIT_MODES`].
+const SPLIT_NAMES: [&str; SPLIT_MODES.len()] = [
+    "matroska-mux-split-size",
+    "matroska-mux-split-duration",
+    "matroska-mux-split-timestamps",
+    "matroska-mux-split-parts",
+    "matroska-mux-split-parts-frames",
+    "matroska-mux-split-frames",
+    "matroska-mux-split-chapters",
+];
 
 const ATTACHMENT_FIELDS: [(AttachmentField, &str, f32); 3] = [
     (AttachmentField::Name, "matroska-mux-field-name", 260.0),
@@ -123,6 +137,7 @@ pub(super) struct Advanced {
     track: Option<usize>,
     fields: Vec<FieldBox<TrackField>>,
     outputs: Vec<FieldBox<OutputField>>,
+    split_mode: Option<usize>,
     attachments: Vec<AttachmentBox>,
     tree_focus: FocusHandle,
     tree_scroll: ScrollHandle,
@@ -154,6 +169,7 @@ impl Advanced {
             track: None,
             fields: Vec::new(),
             outputs: Vec::new(),
+            split_mode: None,
             attachments: Vec::new(),
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
@@ -343,7 +359,12 @@ impl MuxWindow {
             let file = file.as_deref().unwrap_or(Path::new(""));
             file.to_string_lossy().into_owned()
         };
+        let split = self.plan.split.as_deref().and_then(split_parts);
+        let mode_of = |mode: &str| SPLIT_MODES.iter().position(|(known, _)| *known == mode);
+        self.advanced.split_mode = split.and_then(|(mode, _)| mode_of(mode));
+        let places = split.map_or_else(String::new, |(_, places)| places.to_owned());
         let texts = [
+            (OutputField::Split, places),
             (OutputField::GlobalTags, file(&self.plan.global_tags_file)),
             (OutputField::SegmentInfo, file(&self.plan.segment_info_file)),
             (OutputField::Options, self.plan.additional_options_text()),
@@ -434,6 +455,12 @@ impl MuxWindow {
                 is_file_read
             }
             OutputField::Options => self.plan.set_additional_options(text),
+            OutputField::Split => {
+                let mode = self.advanced.split_mode.map(|mode| SPLIT_MODES[mode].0);
+                let split = mode.map(|mode| format!("{mode}:{}", text.trim()));
+                self.plan.split = split.filter(|split| split_parts(split).is_some());
+                self.plan.split.is_some() == mode.is_some()
+            }
         };
         let mut outputs = self.advanced.outputs.iter_mut();
         if let Some(output) = outputs.find(|output| output.field == field) {
@@ -711,6 +738,37 @@ impl MuxWindow {
             .into_any_element()
     }
 
+    fn appended_rows(
+        &self,
+        plan: &MuxPlan,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let p = palette(cx);
+        let muted = active_theme(cx).roles.muted();
+        let rows = plan.appended.iter().enumerate().map(|(at, file)| {
+            let weak = cx.entity().downgrade();
+            let removed = file.clone();
+            let label = tr(cx, "matroska-mux-remove-file");
+            let remove =
+                Button::new(("mux-remove-appended", at), label).on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.remove_appended(&removed, cx));
+                });
+            let name = tr_args(cx, "matroska-mux-appended", &[("file", name_of(file))]);
+            row(cx)
+                .items_center()
+                .gap(px(6.0))
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .px(px(8.0))
+                .children(icon("file-video", 14.0, muted, p.raw_accent, window, cx))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(remove)
+                .into_any_element()
+        });
+        rows.collect()
+    }
+
     fn tree(&self, plan: &MuxPlan, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
         let muted = active_theme(cx).roles.muted();
@@ -748,6 +806,9 @@ impl MuxWindow {
             for index in tracks {
                 rows.push(self.tree_track(index, plan, window, cx));
             }
+            if at == 0 {
+                rows.extend(self.appended_rows(plan, window, cx));
+            }
         }
         let scroll = &self.advanced.tree_scroll;
         let bar = ScrollBar::vertical("mux-tree-bar", scroll);
@@ -771,6 +832,18 @@ impl MuxWindow {
                 let _ = weak.update(cx, |this, cx| this.browse_files(window, cx));
             },
         );
+        let weak = cx.entity().downgrade();
+        let append = icon_text_button(
+            "mux-append-files",
+            "add",
+            tr(cx, "matroska-mux-append-files"),
+            self.is_read(),
+            window,
+            cx,
+            move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.browse_appended(window, cx));
+            },
+        );
         div()
             .w(px(TREE_WIDTH))
             .flex_none()
@@ -788,8 +861,10 @@ impl MuxWindow {
                     .justify_between()
                     .px(px(8.0))
                     .py(px(6.0))
+                    .flex_wrap()
+                    .gap(px(6.0))
                     .child(section_label(tr(cx, "matroska-mux-tracks"), cx))
-                    .child(add),
+                    .child(row(cx).flex_wrap().gap(px(6.0)).child(add).child(append)),
             )
             .child(
                 div()
@@ -1024,11 +1099,44 @@ impl MuxWindow {
         tick.disabled(!is_known)
     }
 
+    fn split_row(&self, output: &FieldBox<OutputField>, cx: &mut Context<Self>) -> Div {
+        const LABEL: &str = "matroska-mux-field-split";
+        let mut names = vec![tr(cx, "matroska-mux-split-none")];
+        names.extend(SPLIT_NAMES.map(|name| tr(cx, name)));
+        let mode = self.advanced.split_mode;
+        let weak = cx.entity().downgrade();
+        let input = output.input.clone();
+        let picker = ComboBox::new("mux-split", names, Some(mode.map_or(0, |mode| mode + 1)))
+            .aria_label(tr(cx, LABEL))
+            .min_width(FIELD_WIDTH)
+            .on_select(move |index, window, cx| {
+                let mode = index.checked_sub(1);
+                let places = mode.map_or("", |mode| SPLIT_MODES[mode].1);
+                let _ = weak.update(cx, |this, cx| {
+                    this.advanced.split_mode = mode;
+                    this.change_output(OutputField::Split, places);
+                    cx.notify();
+                });
+                input.update(cx, |input, cx| input.set_value(places, window, cx));
+            });
+        let places = TextField::new("mux-split-places", &output.input)
+            .aria_label(tr(cx, "matroska-mux-field-split-places"))
+            .disabled(mode.is_none())
+            .error(!output.is_read);
+        Self::labelled(LABEL, cx)
+            .child(picker)
+            .child(div().flex_1().min_w_0().child(places))
+    }
+
     fn output_page(&self, cx: &mut Context<Self>) -> Div {
         let column = || div().flex_1().min_w_0().flex().flex_col().gap(px(8.0));
         let mut more = column();
         for output in &self.advanced.outputs {
             let (label, id) = match output.field {
+                OutputField::Split => {
+                    more = more.child(self.split_row(output, cx));
+                    continue;
+                }
                 OutputField::GlobalTags => ("matroska-mux-field-global-tags", "mux-global-tags"),
                 OutputField::SegmentInfo => ("matroska-mux-field-segment-info", "mux-segment-info"),
                 OutputField::Options => ("matroska-mux-field-options", "mux-options"),
@@ -1281,6 +1389,12 @@ impl MuxWindow {
         if let Some(dialogs) = dialogs(cx) {
             dialogs.open_files(request, start, prompt, cx, done);
         }
+    }
+
+    fn browse_appended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.browse(true, video_filters(), window, cx, |this, files, _, cx| {
+            this.append_files(files, cx);
+        });
     }
 
     pub(super) fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {

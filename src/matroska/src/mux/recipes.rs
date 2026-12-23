@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::mux::error::refuse_redirected_messages;
+use crate::mux::split::split_parts;
 use crate::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MkvToolNixVersion, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
@@ -264,7 +265,12 @@ pub fn build_mkvmerge_options(
         needs(LEGACY_FONT_TYPES_MIN_VERSION)?;
         options.push_alone("--enable-legacy-font-mime-types");
     }
-    options.0.extend(plan.split_args.iter().cloned());
+    if let Some(split) = &plan.split {
+        split_parts(split).ok_or_else(|| MuxError::BadSplit {
+            split: split.clone(),
+        })?;
+        options.push("--split", split.clone());
+    }
     if let Some(tags) = &plan.global_tags_file {
         options.push_file("--global-tags", tags);
     }
@@ -278,6 +284,7 @@ pub fn build_mkvmerge_options(
     }
 
     let files = plan.track_files();
+    let video = plan.video_file();
     for file in &files {
         refuse_hss(file)?;
         if is_same_file(file, &plan.output_path) {
@@ -292,9 +299,21 @@ pub fn build_mkvmerge_options(
                 push_track(&mut options, track, version >= ENABLED_FLAG_MIN_VERSION)?;
             }
         }
-        options.push_alone("(");
-        options.push_alone(&path_str(file));
-        options.push_alone(")");
+        options.push_input(file);
+        if Some(*file) == video {
+            for appended in &plan.appended {
+                refuse_hss(appended)?;
+                if is_same_file(appended, &plan.output_path) {
+                    return Err(MuxError::OutputReplacesInput);
+                }
+                push_tracks(&mut options, plan, file);
+                push_delays(&mut options, plan, file)?;
+                push_chapters(&mut options, plan, file);
+                options.push_alone("--no-attachments");
+                options.push_alone("+");
+                options.push_input(appended);
+            }
+        }
     }
 
     for attachment in plan.attachments.iter().filter(|a| a.keep) {
@@ -319,13 +338,32 @@ pub fn build_mkvmerge_options(
         .tracks
         .iter()
         .filter(|track| track.keep)
-        .filter_map(|track| {
-            let file = files.iter().position(|file| track.source_file == *file)?;
-            Some(format!("{file}:{}", track.source_track_id))
+        .map(|track| {
+            let before = files.iter().take_while(|file| track.source_file != **file);
+            let places = before.map(|file| match Some(*file) == video {
+                true => 1 + plan.appended.len(),
+                false => 1,
+            });
+            let place: usize = places.sum();
+            format!("{place}:{}", track.source_track_id)
         })
         .collect();
     if !order.is_empty() {
         options.push("--track-order", order.join(","));
+    }
+    let of_tracks = plan
+        .tracks
+        .iter()
+        .flat_map(|track| &track.additional_options);
+    let twice = plan
+        .additional_options
+        .iter()
+        .filter(|_| plan.split.is_some());
+    let mut misplaced = of_tracks.chain(twice);
+    if let Some(split) = misplaced.find(|option| *option == "--split") {
+        return Err(MuxError::BadArgument {
+            argument: split.clone(),
+        });
     }
     options.0.extend(plan.additional_options.iter().cloned());
     refuse_redirected_messages(&options.0)?;
@@ -334,6 +372,20 @@ pub fn build_mkvmerge_options(
 
 /// Which tracks, attachments and chapters mkvmerge takes from `file`.
 fn push_selection(options: &mut Options, plan: &MuxPlan, file: &Path) {
+    push_tracks(options, plan, file);
+    let attachments = || {
+        plan.source_attachments
+            .iter()
+            .filter(|attachment| attachment.source_file == file)
+    };
+    if attachments().any(|attachment| !attachment.keep) {
+        let kept = attachments().filter(|a| a.keep).map(|a| a.id);
+        options.push_ids("--attachments", "--no-attachments", kept);
+    }
+    push_chapters(options, plan, file);
+}
+
+fn push_tracks(options: &mut Options, plan: &MuxPlan, file: &Path) {
     for (track_type, some, none) in [
         (TrackType::Video, "--video-tracks", "--no-video"),
         (TrackType::Audio, "--audio-tracks", "--no-audio"),
@@ -347,15 +399,24 @@ fn push_selection(options: &mut Options, plan: &MuxPlan, file: &Path) {
             .map(|t| t.source_track_id);
         options.push_ids(some, none, kept);
     }
-    let attachments = || {
-        plan.source_attachments
-            .iter()
-            .filter(|attachment| attachment.source_file == file)
-    };
-    if attachments().any(|attachment| !attachment.keep) {
-        let kept = attachments().filter(|a| a.keep).map(|a| a.id);
-        options.push_ids("--attachments", "--no-attachments", kept);
+}
+
+// mkvmerge starts an appended file where the one before it ended, without that one's delay. It
+// would stretch the place where the file starts too, so a stretch can't go on.
+fn push_delays(options: &mut Options, plan: &MuxPlan, file: &Path) -> Result<(), MuxError> {
+    let kept = plan.tracks.iter().filter(|track| track.keep);
+    for track in kept.filter(|track| track.source_file == file) {
+        if track.stretch_by.is_some() {
+            return Err(MuxError::StretchWithAppended);
+        }
+        if let Some(delay) = track.delay_ms.filter(|delay| *delay != 0) {
+            options.push("--sync", format!("{}:{delay}", track.source_track_id));
+        }
     }
+    Ok(())
+}
+
+fn push_chapters(options: &mut Options, plan: &MuxPlan, file: &Path) {
     let takes_chapters =
         plan.chapters_choice == ChapterSourceChoice::Video && plan.video_file() == Some(file);
     if !takes_chapters {
@@ -443,6 +504,12 @@ impl Options {
 
     fn push(&mut self, option: &str, value: String) {
         self.0.extend([option.to_owned(), value]);
+    }
+
+    fn push_input(&mut self, file: &Path) {
+        for part in ["(", &path_str(file), ")"] {
+            self.push_alone(part);
+        }
     }
 
     fn push_file(&mut self, option: &str, file: &Path) {
