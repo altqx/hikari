@@ -193,7 +193,9 @@ mod tests {
 
     #[test]
     fn a_token_goes_to_its_own_site_and_never_to_the_users_credential_helper() {
-        let folder = Folder(env::temp_dir().join(format!("hikari-hosts-{}", process::id())));
+        let list_separator = if cfg!(windows) { ';' } else { ':' };
+        let name = format!("hikari-hosts{list_separator}{}", process::id());
+        let folder = Folder(env::temp_dir().join(name));
         let root = &folder.0;
         fs::create_dir_all(root).unwrap();
         let mut git = GitEngine::new();

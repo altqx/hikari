@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::address::without_credentials;
 use crate::engine::{GitEngine, TimeLimit, check_output, split_lines, svec, validate_ref_syntax};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::guards::RunningWrite;
 use crate::progress::without_progress;
 use crate::runner::GitCommandOutput;
 use crate::types::PushTarget;
@@ -68,11 +69,13 @@ impl GitEngine {
         let mut fields = line.trim_end().split('\0');
         let mut next = || fields.next().unwrap_or("").to_owned();
         let (mut configured, tracking, mut upstream_remote) = (next(), next(), next());
+        let follows_local_branch = upstream_remote == THIS_REPOSITORY;
         for remote in [&mut configured, &mut upstream_remote] {
             if remote == THIS_REPOSITORY {
                 remote.clear();
             }
         }
+        let keeps_upstream = follows_local_branch && !configured.is_empty();
         let remote = if configured.is_empty() {
             self.only_or_first_remote(repo)?
         } else {
@@ -84,7 +87,7 @@ impl GitEngine {
                 .filter(|_| !upstream_remote.is_empty());
             PushTarget {
                 branch: set_in_git.unwrap_or(branch).to_owned(),
-                sets_upstream: upstream_remote.is_empty()
+                sets_upstream: (upstream_remote.is_empty() && !keeps_upstream)
                     || (upstream_remote == remote && set_in_git.is_none()),
                 remote,
             }
@@ -181,11 +184,12 @@ impl GitEngine {
                 format!("{} can't be created: {e}", dest.display()),
             )
         })?;
-        Ok(self.outside_repositories_around(dest))
+        Ok(self.before_clone_into(dest))
     }
 
     /// Clones into the empty folder that [`Self::begin_clone`] made.
     pub fn clone_into(&self, address: &str, dest: &Path) -> Result<(), VcsFailure> {
+        let _until_removed = RunningWrite::begin(dest);
         let address = without_credentials(address);
         let args = svec(&["clone", "--progress", "--", &address, "."]);
         let result = self

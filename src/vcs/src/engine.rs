@@ -68,6 +68,7 @@ pub struct GitEngine {
     cancel: Option<Arc<AtomicBool>>,
     on_progress: Option<ProgressHandler>,
     home_override: Option<PathBuf>,
+    clones_into: Option<PathBuf>,
 }
 
 impl Default for GitEngine {
@@ -90,6 +91,7 @@ impl GitEngine {
             cancel: None,
             on_progress: None,
             home_override: None,
+            clones_into: None,
         }
     }
 
@@ -204,7 +206,11 @@ impl GitEngine {
         };
         let asked = format!("protocol={scheme}\nhost={host}\n\n");
         let args = svec(&["credential", "fill"]);
-        let git = self.without_prompts();
+        let mut git = self.without_prompts();
+        if let Some(clone) = &self.clones_into {
+            let not_yet_there = clone.join(".git").to_string_lossy().into_owned();
+            git = git.with_environment("GIT_DIR", not_yet_there);
+        }
         let found = git.run_trusted(folder, &args, asked.as_bytes(), TimeLimit::Read);
         found.is_ok_and(|found| found.exit_code == 0)
     }
@@ -230,12 +236,10 @@ impl GitEngine {
         self.prompts_open.is_some()
     }
 
-    pub(crate) fn outside_repositories_around(&self, folder: &Path) -> Self {
-        let above = folder.parent().unwrap_or(folder);
-        self.with_environment(
-            "GIT_CEILING_DIRECTORIES",
-            above.to_string_lossy().into_owned(),
-        )
+    pub(crate) fn before_clone_into(&self, folder: &Path) -> Self {
+        let mut engine = self.clone();
+        engine.clones_into = Some(folder.to_path_buf());
+        engine
     }
 
     pub(crate) fn not_cancelled(&self) -> Self {
