@@ -133,6 +133,8 @@ video-change-aspect-ratio-95545b04 = Change aspect ratio…
 
 video-full-screen = Full screen
 
+video-show-generated-lines = Show generated lines
+
 video-open-editor = Open editor
 
 video-open-video-2904ad10 = Open video

@@ -24,6 +24,18 @@ How the Grid shows the [HikariSub Source File](../formats/hss.md)'s kinds of dat
 - **Marks** on a row's # column: a note is the `qc-notes` glyph (a review note in `accent`, a QC note as today), a bookmark as today, and a source with an effect or motion block has the tool's glyph (`tool-gradient`, `motion-apply`). A click on that glyph opens the tool on its block. Source control's row marks sit beside them ([source-control.md](source-control.md#row-marks)).
 - **Columns.** Karaoke rows leave CPS and Wraps empty. Generated runs show their earliest Start and latest End.
 
+## Generated or source Lines
+
+A switch for each tab, **Show generated lines**, on at first. It is for everything that makes Lines: templates, graphs, gradient, layers, frames and motion.
+
+- **On:** the picture shows the generated Lines, and the Grid has their folded runs under each source. A source whose Lines aren't there (not allowed, failed, being made for the first time) shows as itself.
+- **Off:** the picture shows the sources as they are without a generator: karaoke as its plain `\k` Lines, a Line without its gradient or motion. The Grid leaves the runs out.
+- **The sources can be edited in both**, and the picture follows the typing.
+- **Switching is immediate.** The made Lines are kept, and nothing is made again. The selection, the active Line, the Grid's scroll place and the video frame stay.
+- **It only changes what is shown**, never the file, undo, the unsaved mark, Export, `hikarisub compile`, muxing or the `.ass` beside the file.
+- **The tab remembers it** across restarts.
+- **Where:** a toggle button in the Grid's header and one in the Video panel's bar, both only while the file makes Lines; Subtitles › Generated lines › Show generated lines, with a tick; and Ctrl+Shift+L. A screen reader hears its name and whether it is on.
+
 ## The Bake bar
 
 Typing in, pasting into or deleting a Generated Line doesn't change it. The shared bar under the tabs shows instead ([hss-app.md](hss-app.md#the-bars-3)):

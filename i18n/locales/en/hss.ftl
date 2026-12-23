@@ -61,7 +61,12 @@ hss-ass-is-another-file = { $ass } wasn’t made from a .hss file, so it stays a
 
 hss-ass-not-written = { $ass } couldn’t be written. If there was one before, it is unchanged.
 
-hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
+hss-making-lines = { $count ->
+    [one] Making { $count } line…
+   *[other] Making { $count } lines…
+}
+
+hss-stop-making-lines = Cancel
 
 hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
@@ -237,3 +242,59 @@ hss-problem-chapters-dropped = The chapters of this included file aren’t used.
 hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
 
 hss-problem-script-found = The script { $file } was found beside the file.
+
+hss-bar-no-include = { $file } can’t be found, so its lines and styles are missing here.
+
+hss-bar-include-unused = { $file } can’t be used, so its lines and styles are missing here. { $why }
+
+hss-bar-find-file = Find file…
+
+hss-bar-remove-include = Remove from this file
+
+hss-include-not-changed = Nothing was changed. { $why }
+
+hss-include-must-be-inside = Included files must be in the project folder.
+
+hss-include-stale = The document changed meanwhile. Try again.
+
+hss-step-find-include = Find an included file
+
+hss-step-remove-include = Remove an included file
+
+hss-problem-unreadable = This file can’t be read.
+
+hss-problem-no-file = There is no file { $file }.
+
+hss-problem-full-path = { $file } is a full path. A .hss names its files from its own folder.
+
+hss-problem-outside = { $file } is outside the project folder, so it isn’t read.
+
+hss-problem-not-a-file = { $file } isn’t a file.
+
+hss-problem-includes-too-large = The included files are too many or too large.
+
+hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
+
+hss-compile-warning = Warning: { $text }
+
+hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.
+
+hss-compile-only-for-ass = { $option } works only for ASS.
+
+hss-compile-over-its-source = The .hss is made of this file, so it wasn’t replaced. Choose another name.
+
+hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
+
+hss-problem-cant-make-lines = HikariSub can’t make lines from this block yet.
+
+hss-problem-lua-not-allowed = This block runs Lua that hasn’t been allowed for this file.
+
+hss-problem-lines-stopped = Making the lines of this block was stopped.
+
+hss-problem-no-frame-times = This block needs the frame times of a video. Open the video of this file.
+
+hss-problem-bad-field = The “{ $field }” of this block is missing or can’t be used.
+
+hss-problem-script = This block’s script failed: { $text }
+
+hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.

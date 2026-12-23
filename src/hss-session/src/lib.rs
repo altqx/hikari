@@ -9,6 +9,7 @@ mod edit;
 mod effects;
 mod fs_includes;
 mod generated;
+mod includes;
 mod info;
 mod line_details;
 mod line_kinds;
@@ -36,6 +37,7 @@ pub use effects::{
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;
+pub use includes::ChangedIncludes;
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;

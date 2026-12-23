@@ -160,7 +160,10 @@ pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
 };
-pub use generated_lines::{GeneratedLinesChanged, GeneratedLinesStore, generated_lines};
+pub use generated_lines::{
+    GeneratedLinesChanged, GeneratedLinesStore, SHOW_GENERATED_LINES, generated_lines,
+    ready_generated_lines, shows_generated_lines,
+};
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,

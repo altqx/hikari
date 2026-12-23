@@ -2711,7 +2711,8 @@ impl ExportDialogView {
     }
 }
 
-pub(crate) fn refusal_text(reason: &str, cx: &App) -> String {
+/// Why YouTube Timed Text can't hold a Document, from an export's refusal.
+pub fn refusal_text(reason: &str, cx: &App) -> String {
     let mut args = FluentArgs::new();
     args.set("arg1", FluentValue::from(reason));
     crate::with_app_i18n(cx, |i| {

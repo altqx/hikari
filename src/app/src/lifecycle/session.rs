@@ -17,9 +17,10 @@ use hikari_settings::{
 };
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
-    session_save_filters, timecodes_filters, video_filters, window_project,
+    GeneratedLinesStore, LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceHandle, audio_filters, keyframes_filters, post_notice,
+    session_load_filters, session_save_filters, shows_generated_lines, timecodes_filters,
+    video_filters, window_project,
 };
 use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
@@ -81,6 +82,9 @@ struct TabJson {
     /// What the Grid marks changed rows against, when that isn't the last commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     marks_since: Option<String>,
+    /// The tab shows the Lines that generated ones are made from.
+    #[serde(default, skip_serializing_if = "is_false")]
+    source_lines: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Value>,
 }
@@ -698,6 +702,7 @@ fn current_session(cx: &mut App) -> SessionJson {
                 .try_global::<RowMarksHandle>()
                 .and_then(|marks| marks.0.read(cx).since(id))
                 .map(str::to_owned);
+            tab.source_lines = !shows_generated_lines(id, cx);
             tab.subtitles = path.to_string_lossy().into_owned();
             tab
         })
@@ -959,6 +964,10 @@ fn media_exists(kind: &str, path: &str) -> bool {
 /// Gives a restored tab its media, to open when the tab is shown, and lists the files that are gone.
 fn restore_media(document: DocumentId, tab: &TabJson, cx: &mut App) {
     record_grid_scroll_position(document, usize::try_from(tab.scroll).unwrap_or(0), cx);
+    if tab.source_lines {
+        GeneratedLinesStore::global(cx)
+            .update(cx, |store, cx| store.set_shown(document, false, cx));
+    }
     if let (Some(since), Some(marks)) = (&tab.marks_since, cx.try_global::<RowMarksHandle>()) {
         let marks = marks.0.clone();
         marks.update(cx, |marks, cx| {
