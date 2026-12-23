@@ -11,11 +11,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
     FontWeight, Global, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels, Render,
-    SharedString, Styled as _, Subscription, Window, canvas, div, point, prelude::*, px, size,
+    SharedString, Styled as _, Subscription, Window, canvas, div, point, prelude::*, px, relative,
+    size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
+use hikari_shell::font_scan::{FontScan, FontScanHandle};
 use hikari_shell::style_preview::{
     PreviewChip, StyleSample, style_preview, style_preview_on_video,
 };
@@ -2395,6 +2397,17 @@ impl StyleManagerView {
         })
     }
 
+    fn finding_fonts(&self, scan: FontScan, cx: &App) -> SharedString {
+        let Some(percent) = scan.percent else {
+            return self.t("styles-finding-fonts", cx);
+        };
+        let args = [
+            ("count", FluentValue::from(scan.files as i64)),
+            ("arg1", FluentValue::from(i64::from(percent))),
+        ];
+        self.tf("styles-finding-fonts-reading-font-file", &args, cx)
+    }
+
     fn editor_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
@@ -2479,6 +2492,8 @@ impl StyleManagerView {
             }
             None => style_preview("styleEditorPreview", sample, window, cx),
         };
+        let font_scan = cx.try_global::<FontScanHandle>();
+        let font_scan = font_scan.and_then(|scan| *scan.0.read(cx));
         let header = div()
             .px(px(24.0))
             .pt(px(12.0))
@@ -2488,6 +2503,7 @@ impl StyleManagerView {
             .gap(px(8.0))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_row_for(dir)
                     .items_center()
@@ -2501,7 +2517,17 @@ impl StyleManagerView {
                             .child(title),
                     )
                     .children(lines.map(|l| div().text_size(small).text_color(muted).child(l)))
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_align_for(dir.flipped())
+                            .text_size(small)
+                            .text_color(muted)
+                            .children(font_scan.map(|scan| self.finding_fonts(scan, cx))),
+                    )
+                    .children(font_scan.map(|scan| finding_fonts_line(scan, cx)))
                     .child(
                         Button::new("styleEditorRevert", self.t("styles-revert-style", cx))
                             .flat()
@@ -2554,6 +2580,29 @@ fn preview_label(text: SharedString, cx: &App) -> gpui::Div {
         .line_height(UiFont::current(cx).role_line_height(TypeRole::CAPTION))
         .whitespace_nowrap()
         .child(text)
+}
+
+fn finding_fonts_line(scan: FontScan, cx: &App) -> impl IntoElement + use<> {
+    let theme = active_theme(cx);
+    let roles = &theme.roles;
+    let track = if theme.theme_type.is_high_contrast() {
+        roles.line()
+    } else {
+        roles.raised()
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(-5.0))
+        .h(px(2.0))
+        .bg(colour_to_rgba(track))
+        .children(scan.percent.map(|percent| {
+            div()
+                .h_full()
+                .w(relative(f32::from(percent) / 100.0))
+                .bg(colour_to_rgba(roles.accent()))
+        }))
 }
 
 /// qt-final's editor grid: four `uniformCellWidths` columns, 12 px apart.
