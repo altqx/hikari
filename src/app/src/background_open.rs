@@ -1,8 +1,8 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -111,8 +111,19 @@ type FileForTab = Box<dyn FnOnce(LoadedFile, &mut App)>;
 /// Gets the last document that opened; dropped when nothing did.
 type OpenedSender = Option<oneshot::Sender<DocumentId>>;
 
+/// The tab that waits for a file, until the file is shown in it.
+#[derive(Clone, Copy)]
+struct LoadingTab {
+    document: DocumentId,
+    /// It took the place of an untouched tab, which comes back when the file doesn't open.
+    replaced_untouched: bool,
+}
+
 struct OpenRequest {
     jobs: Vec<OpenJobId>,
+    /// Of each job.
+    paths: Vec<PathBuf>,
+    tabs: HashMap<OpenJobId, LoadingTab>,
     done: HashMap<OpenJobId, LoadedFile>,
     target: OpenTarget,
     opened: OpenedSender,
@@ -120,8 +131,13 @@ struct OpenRequest {
     writes: u64,
 }
 
+struct FileToShow {
+    staged: StagedOpen,
+    tab: Option<LoadingTab>,
+}
+
 struct StagedFiles {
-    files: Vec<StagedOpen>,
+    files: Vec<FileToShow>,
     window: WindowId,
     replaces: Option<DocumentId>,
     target: OpenTarget,
@@ -142,6 +158,8 @@ pub struct BackgroundOpenService {
     async_launch: bool,
     requests: Vec<OpenRequest>,
     for_tabs: HashMap<OpenJobId, FileForTab>,
+    /// Jobs whose tab closed before a plugin or the loader was done.
+    dropped: HashSet<OpenJobId>,
     pending_cancels: Arc<Mutex<Vec<OpenJobId>>>,
     left_to_plugins: Vec<String>,
     wake_tx: UnboundedSender<()>,
@@ -173,6 +191,7 @@ impl BackgroundOpenService {
             async_launch: false,
             requests: Vec::new(),
             for_tabs: HashMap::new(),
+            dropped: HashSet::new(),
             pending_cancels: Arc::new(Mutex::new(Vec::new())),
             left_to_plugins: Vec::new(),
             wake_tx,
@@ -280,6 +299,28 @@ impl BackgroundOpenService {
             self.for_tabs.remove(&job);
             self.sync_toasts(Instant::now(), cx);
         }
+        let waits_in = |request: &OpenRequest| {
+            let mut tabs = request.tabs.iter();
+            let (&job, _) = tabs.find(|(_, tab)| tab.document == document)?;
+            Some(job)
+        };
+        let closed = self.requests.iter_mut().find_map(|request| {
+            let job = waits_in(request)?;
+            request.tabs.remove(&job);
+            request.done.insert(job, LoadedFile::Cancelled);
+            Some(job)
+        });
+        let Some(job) = closed else {
+            return;
+        };
+        let still_wanted =
+            |request: &OpenRequest| request.jobs.contains(&job) && !request.done.contains_key(&job);
+        if !self.requests.iter().any(still_wanted) {
+            self.coordinator.cancel(job);
+            self.dropped.insert(job);
+        }
+        self.show_complete_requests(cx);
+        self.sync_toasts(Instant::now(), cx);
     }
 
     fn give_to_tab(&self, completion: LoadCompletion, done: FileForTab, cx: &mut Context<Self>) {
@@ -311,15 +352,20 @@ impl BackgroundOpenService {
     ) -> Vec<OpenJobId> {
         let writes = writes_so_far(cx);
         let mut jobs = Vec::with_capacity(paths.len());
+        let mut loading = Vec::with_capacity(paths.len());
         for path in paths {
-            let job = self.open_file(path, entry_point, cx);
+            let job = self.open_file(path.clone(), entry_point, cx);
             if !jobs.contains(&job) {
                 jobs.push(job);
+                loading.push(path);
             }
         }
         if !jobs.is_empty() {
+            show_loading_tabs_soon(jobs.clone(), cx);
             self.requests.push(OpenRequest {
                 jobs: jobs.clone(),
+                paths: loading,
+                tabs: HashMap::new(),
                 done: HashMap::new(),
                 target,
                 opened: None,
@@ -408,16 +454,21 @@ impl BackgroundOpenService {
             open_reference(*staged, cx);
             return;
         }
+        if self.dropped.remove(&job) {
+            return;
+        }
         let mut asked = false;
         for request in &mut self.requests {
             if request.jobs.contains(&job) {
-                request.done.insert(job, file.clone());
+                request.done.entry(job).or_insert_with(|| file.clone());
                 asked = true;
             }
         }
         if !asked {
             self.requests.push(OpenRequest {
                 jobs: vec![job],
+                paths: Vec::new(),
+                tabs: HashMap::new(),
                 done: HashMap::from([(job, file)]),
                 target: OpenTarget::default(),
                 opened: None,
@@ -636,6 +687,86 @@ fn replaced_tab(place: OpenPlace, window: WindowId, cx: &App) -> Option<Document
     replaces.then_some(shown)
 }
 
+/// Files that load faster open without a loading tab, which would only flash.
+const LOADING_TAB_DELAY: Duration = Duration::from_millis(100);
+
+fn show_loading_tabs_soon(jobs: Vec<OpenJobId>, cx: &mut Context<BackgroundOpenService>) {
+    cx.spawn(async move |service, cx| {
+        cx.background_executor().timer(LOADING_TAB_DELAY).await;
+        cx.update(|cx| {
+            let show = move |cx: &mut App| {
+                if let Some(service) = service.upgrade() {
+                    show_loading_tabs(&service, &jobs, cx);
+                }
+            };
+            after_review(show, cx);
+        });
+    })
+    .detach();
+}
+
+/// Gives each file that still loads its tab, unless the files go into a tab that is in use.
+fn show_loading_tabs(service: &Entity<BackgroundOpenService>, jobs: &[OpenJobId], cx: &mut App) {
+    let asked = |request: &OpenRequest| request.jobs == jobs && request.tabs.is_empty();
+    let Some(request) = service.read(cx).requests.iter().find(|r| asked(r)) else {
+        return;
+    };
+    let has_failed = |file: &LoadedFile| matches!(file, LoadedFile::Failed(_));
+    if request.done.values().any(has_failed) {
+        return;
+    }
+    let is_cancelled =
+        |job: &OpenJobId| matches!(request.done.get(job), Some(LoadedFile::Cancelled));
+    let files = request.jobs.iter().copied().zip(request.paths.clone());
+    let files: Vec<_> = files.filter(|(job, _)| !is_cancelled(job)).collect();
+    let target = request.target.clone();
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let window = window_for(&target, cx);
+    let mut replaces = replaced_tab(target.place, window, cx);
+    if replaces.is_some() && !shows_untouched_tab(window, cx) {
+        return;
+    }
+    let mut tabs = HashMap::new();
+    let mut last = None;
+    for (job, path) in files {
+        let document = ws.update(cx, |ws, cx| ws.open_loading_in(window, &path, cx));
+        let untouched = replaces.take();
+        if let Some(old) = untouched {
+            ws.update(cx, |ws, cx| ws.replace_tab(old, document, cx));
+            carry_tab_media(old, document, cx);
+        }
+        let tab = LoadingTab {
+            document,
+            replaced_untouched: untouched.is_some(),
+        };
+        tabs.insert(job, tab);
+        last = Some(document);
+    }
+    if let Some(last) = last {
+        ws.update(cx, |ws, cx| ws.set_active(last, cx));
+    }
+    service.update(cx, |service, _| {
+        if let Some(request) = service.requests.iter_mut().find(|r| asked(r)) {
+            request.tabs = tabs;
+        }
+    });
+}
+
+fn give_up_loading_tab(tab: LoadingTab, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    ws.update(cx, |ws, cx| {
+        if tab.replaced_untouched {
+            ws.stop_loading(tab.document, cx);
+        } else if ws.is_loading(tab.document) {
+            ws.close(tab.document, cx);
+        }
+    });
+}
+
 /// Shows a finished request's files, first asking about unsaved work in the tab they replace.
 /// Like qt-final, files after one that failed to load aren't opened.
 fn show_loaded(mut request: OpenRequest, cx: &mut App) {
@@ -643,7 +774,10 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     let mut files = Vec::with_capacity(request.jobs.len());
     for job in &request.jobs {
         match request.done.remove(job) {
-            Some(LoadedFile::Staged(staged)) => files.push(*staged),
+            Some(LoadedFile::Staged(staged)) => files.push(FileToShow {
+                staged: *staged,
+                tab: request.tabs.remove(job),
+            }),
             Some(LoadedFile::Failed(message)) => {
                 report_failed_open(message, cx);
                 target.tab_videos.truncate(files.len());
@@ -656,6 +790,9 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
             }
         }
     }
+    for tab in request.tabs.into_values() {
+        give_up_loading_tab(tab, cx);
+    }
     if files.is_empty() && target.tab_videos.is_empty() {
         return;
     }
@@ -663,21 +800,27 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     after_review(move |cx| place_files(files, target, opened, writes, cx), cx);
 }
 
+/// The window opened files go to.
+fn window_for(target: &OpenTarget, cx: &App) -> WindowId {
+    let open = target.window.filter(|&w| is_shell_window_open(w, cx));
+    open.unwrap_or_else(|| {
+        cx.try_global::<WorkspaceHandle>()
+            .map_or(WindowId(0), |ws| ws.0.read(cx).active_window())
+    })
+}
+
 fn place_files(
-    files: Vec<StagedOpen>,
+    files: Vec<FileToShow>,
     target: OpenTarget,
     opened: OpenedSender,
     writes: u64,
     cx: &mut App,
 ) {
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let window = target
-        .window
-        .filter(|&w| is_shell_window_open(w, cx))
-        .unwrap_or_else(|| ws.read(cx).active_window());
-    let replaces = replaced_tab(target.place, window, cx);
+    let window = window_for(&target, cx);
+    let has_own_tabs = files.iter().any(|file| file.tab.is_some());
+    let replaces = (!has_own_tabs)
+        .then(|| replaced_tab(target.place, window, cx))
+        .flatten();
     let wording = if files.len() == 1 && target.tab_videos.is_empty() {
         Wording::Open
     } else {
@@ -700,11 +843,34 @@ fn place_files(
     }
 }
 
+/// Shows `file` in the tab that waits for it, or in a new one. Gives `None` when that tab has closed.
+fn show_file(
+    file: FileToShow,
+    window: WindowId,
+    cx: &mut App,
+) -> Option<Result<DocumentId, String>> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.clone();
+    let path = file.staged.path.clone();
+    let shown = match file.tab {
+        Some(tab) if !ws.read(cx).is_loading(tab.document) => return None,
+        Some(tab) => ws
+            .update(cx, |ws, cx| {
+                ws.finish_loading(tab.document, file.staged, cx)
+            })
+            .map(|()| tab.document),
+        None => ws.update(cx, |ws, cx| ws.activate_staged_in(window, file.staged, cx)),
+    };
+    if let (Err(_), Some(tab)) = (&shown, file.tab) {
+        give_up_loading_tab(tab, cx);
+    }
+    Some(shown.map_err(|err| load_error_message(&path, &err, cx)))
+}
+
 fn show_staged(staged: StagedFiles, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let mut paths = staged.files.iter().map(|file| file.path.clone());
+    let mut paths = staged.files.iter().map(|file| file.staged.path.clone());
     if paths.any(|path| was_written_since(&path, staged.writes, cx)) {
         load_again(staged, cx);
         return;
@@ -716,13 +882,20 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     let mut last = None;
     let mut videos = tab_videos.into_iter();
     let several = staged.files.len() > 1;
+    let mut had_loading_tab = false;
+    let mut took_over = false;
     let mut files = staged.files.into_iter();
     for _ in 0..files.len().max(videos.len()) {
         let opened = match files.next() {
             Some(file) => {
-                let path = file.path.clone();
-                ws.update(cx, |w, cx| w.activate_staged_in(staged.window, file, cx))
-                    .map_err(|err| load_error_message(&path, &err, cx))
+                let tab = file.tab;
+                let Some(opened) = show_file(file, staged.window, cx) else {
+                    videos.next();
+                    continue;
+                };
+                had_loading_tab = tab.is_some();
+                took_over = tab.is_some_and(|tab| tab.replaced_untouched);
+                opened
             }
             None => Ok(ws.update(cx, |w, cx| w.create_new_in(staged.window, cx))),
         };
@@ -740,13 +913,18 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         }
         if let Some(video) = videos.next() {
             give_tab_video(id, video, cx);
-        } else if (replaced.is_some() || several) && video.is_none() {
+        } else if (replaced.is_some() || took_over || several) && video.is_none() {
             offer_associations(id, cx);
         }
         last = Some(id);
     }
+    for tab in files.filter_map(|file| file.tab) {
+        give_up_loading_tab(tab, cx);
+    }
     if let Some(id) = last {
-        ws.update(cx, |w, cx| w.set_active(id, cx));
+        if !had_loading_tab {
+            ws.update(cx, |w, cx| w.set_active(id, cx));
+        }
         if let Some(row) = staged.target.row {
             select_row(id, row, cx);
         }
@@ -768,7 +946,8 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
 
 /// Loads the files again once no save writes them, as they were read before one did.
 fn load_again(staged: StagedFiles, cx: &mut App) {
-    let paths: Vec<PathBuf> = staged.files.into_iter().map(|file| file.path).collect();
+    let files = staged.files.into_iter();
+    let (paths, tabs): (Vec<_>, Vec<_>) = files.map(|file| (file.staged.path, file.tab)).unzip();
     let targets = paths.iter().map(|path| target_of(path, cx)).collect();
     let target = OpenTarget {
         window: Some(staged.window),
@@ -780,9 +959,11 @@ fn load_again(staged: StagedFiles, cx: &mut App) {
             return;
         };
         handle.update(cx, |service, cx| {
-            service.open_files(paths, OpenEntryPoint::FileOpen, target, cx);
+            let jobs = service.open_files(paths, OpenEntryPoint::FileOpen, target, cx);
             if let Some(request) = service.requests.last_mut() {
                 request.opened = opened;
+                let tabs = jobs.into_iter().zip(tabs);
+                request.tabs = tabs.filter_map(|(job, tab)| Some((job, tab?))).collect();
             }
         });
     };
@@ -1147,6 +1328,63 @@ pub(crate) mod tests {
         service.update(cx, |s, cx| s.cancel_all(cx));
         assert_eq!(service.read_with(cx, |s, _| s.active_count()), 0);
         toasts.read_with(cx, |h, _| assert!(h.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_slow_file_has_its_tab_at_once_and_closing_that_stops_only_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = TempDir::new("loading-tabs");
+        let paths = ["closed.ass", "kept.ass"].map(|name| dir.path().join(name));
+        for path in &paths {
+            fs::write(path, SAMPLE_ASS).unwrap();
+        }
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let (workspace, service) = cx.update(|cx| {
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            load_in_background(1, cx);
+            let service = cx.global::<BackgroundOpenHandle>().0.clone();
+            service.update(cx, |service, cx| {
+                service.set_load_options(BackgroundLoadOptions {
+                    import_hook: Some(Arc::new(move |_, _, _| {
+                        let _ = released.lock().map(|released| released.recv());
+                        None
+                    })),
+                    ..BackgroundLoadOptions::default()
+                });
+                let target = OpenTarget::default();
+                service.open_files(paths.to_vec(), OpenEntryPoint::FileOpen, target, cx);
+            });
+            (ws, service)
+        });
+        cx.executor().advance_clock(LOADING_TAB_DELAY);
+        cx.run_until_parked();
+
+        let kept = cx.update(|cx| {
+            let ws = workspace.read(cx);
+            let [closed, kept] = ws.open_documents()[..] else {
+                panic!("two tabs");
+            };
+            assert!(ws.is_loading(closed) && ws.is_loading(kept));
+            assert_eq!(ws.active_document(), Some(kept));
+            assert!(!shows_untouched_tab(ws.active_window(), cx));
+            workspace.update(cx, |ws, cx| ws.close(closed, cx));
+            kept
+        });
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+        wait_for_files(cx);
+
+        workspace.read_with(cx, |ws, cx| {
+            assert_eq!(ws.open_documents(), [kept]);
+            assert_eq!(ws.destination(kept), Some(paths[1].as_path()));
+            let session = ws.session(kept, cx).expect("session");
+            assert_eq!(session.document().lines().count(), 2);
+            assert!(!session.is_read_only() && !session.is_dirty());
+        });
+        assert!(service.read_with(cx, |service, _| service.requests.is_empty()));
     }
 
     #[gpui::test]

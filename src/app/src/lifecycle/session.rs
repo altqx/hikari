@@ -619,18 +619,23 @@ pub(crate) fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     });
 }
 
-/// The documents whose tabs the session lists, in its order.
+/// The documents whose tabs the session lists, in its order. A tab whose file is only being opened
+/// isn't among them.
 fn session_documents(cx: &App) -> Vec<DocumentId> {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return Vec::new();
     };
     let shells = windows::shells(cx);
-    if shells.len() > 1 {
+    let mut documents: Vec<_> = if shells.len() > 1 {
         let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
         in_windows.collect()
     } else {
         ws.open_documents().to_vec()
-    }
+    };
+    let restored = cx.try_global::<SessionState>().map(|s| &s.unresolved);
+    let is_restored = |id| restored.is_some_and(|files| files.iter().any(|u| u.document == id));
+    documents.retain(|&id| !ws.is_loading(id) || is_restored(id));
+    documents
 }
 
 /// The open tabs, each starting from the record it was loaded with.
