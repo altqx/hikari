@@ -1118,6 +1118,15 @@ fn the_open_manager_follows_changes_made_elsewhere(cx: &mut TestAppContext) {
     undo(cx);
     undo(cx);
     edit(cx, |main| main.shadow = b"7".to_vec(), false);
+    let duplicate_sign = StyleStep::Duplicate {
+        store: false,
+        row: Some(1),
+    };
+    manager
+        .update(cx, |view, window, cx| {
+            view.leave_for(duplicate_sign, window, cx);
+        })
+        .expect("the manager is open");
     cx.update(|cx| {
         assert_eq!(sizes(cx)[0], row("Main", "48", &shadow), "undone");
         session.update(cx, |session, cx| {
@@ -1129,6 +1138,13 @@ fn the_open_manager_follows_changes_made_elsewhere(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
+    manager
+        .update(cx, |view, window, cx| {
+            view.answer_unsaved(Some("apply"), window, cx);
+            assert_eq!(view.editor().row, Some(1), "Main, where it is now");
+            assert_eq!(view.editor().draft.shadow, b"7", "still to be applied");
+        })
+        .expect("the manager is open");
     edit(cx, |_| {}, true);
     cx.update(|cx| assert_eq!(sizes(cx), [row("Main", "48", "7")]));
 }

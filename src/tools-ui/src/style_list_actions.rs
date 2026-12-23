@@ -111,7 +111,7 @@ impl StyleManagerView {
         let Some(result) = delete_unused_styles(&session, cx) else {
             return;
         };
-        self.see_document_styles(cx);
+        self.see_document(cx);
         let stays = |row: usize| !result.deleted.contains(&before[row].name);
         let still_chosen: Vec<usize> = self
             .doc_selected()
@@ -156,7 +156,7 @@ impl StyleManagerView {
                 })
             })
         };
-        self.see_document_styles(cx);
+        self.see_document(cx);
         if let Some(rows) = moved {
             self.follow_rows(store, rows, window, cx);
         }
@@ -174,7 +174,7 @@ impl StyleManagerView {
                 })
             })
         };
-        self.see_document_styles(cx);
+        self.see_document(cx);
         if let Some(order) = order {
             let chosen = self.selected_rows(store);
             let rows = (0..order.len())
