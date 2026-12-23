@@ -177,7 +177,10 @@ fn a_plugin_finds_the_repository_of_an_open_file_before_the_panel_was_shown() {
             source_control.update(cx, |it, cx| it.set_tabs(SHELL, vec![tab], None, cx));
         });
         let told = status().await.unwrap();
-        assert_eq!(told["changes"][0]["path"], "ep01.ass");
+        assert_eq!(
+            (&told["branch"], &told["leftOut"]),
+            (&json!("main"), &json!(1))
+        );
         Ok(())
     })
     .unwrap();
