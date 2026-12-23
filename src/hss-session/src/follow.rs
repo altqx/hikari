@@ -24,14 +24,14 @@ fn effect_sources(hss: &HssDocument) -> HashSet<&HssId> {
     hss.blocks.iter().flat_map(sources_of).collect()
 }
 
-/// How many times a whole effect was copied: every source as often. Else the copies join the block itself.
-fn whole_copies(effect: &EffectBlock, copies: &Copies) -> Option<usize> {
-    let mut counts = effect
-        .sources
-        .iter()
-        .map(|source| copies.get(source).map_or(0, Vec::len));
-    let first = counts.next().filter(|&count| count > 0)?;
-    counts.all(|count| count == first).then_some(first)
+/// The sources of each copy of a whole effect: every source was copied as often. Else the copies join the block itself.
+fn whole_copies(effect: &EffectBlock, copies: &Copies) -> Option<Vec<Vec<HssId>>> {
+    let made = effect.sources.iter().map(|source| copies.get(source));
+    let made: Vec<&Vec<HssId>> = made.collect::<Option<_>>()?;
+    let count = made.first()?.len();
+    let nth = |nth: usize| made.iter().map(|copies| copies[nth].clone()).collect();
+    let is_whole = made.iter().all(|copies| copies.len() == count);
+    is_whole.then(|| (0..count).map(nth).collect())
 }
 
 fn with_copies(sources: &mut Vec<HssId>, copies: &Copies) {
@@ -108,13 +108,12 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
             match &mut block {
                 HssBlock::Motion(motion) => with_copies(&mut motion.sources, &copies),
                 HssBlock::Effect(effect) => match whole_copies(effect, &copies) {
-                    Some(count) => {
-                        for nth in 0..count {
+                    Some(copied) => {
+                        for sources in copied {
                             let id = block_ids.pop().ok_or(())?;
-                            let sources = effect.sources.iter().map(|of| copies[of][nth].clone());
                             added.push(HssBlock::Effect(EffectBlock {
                                 id,
-                                sources: sources.collect(),
+                                sources,
                                 meta: BlockMeta::edited_default(),
                                 ..effect.clone()
                             }));
