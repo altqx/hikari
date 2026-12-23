@@ -121,8 +121,8 @@ impl<T: PresetItem> Default for PresetList<T> {
 }
 
 impl<T: PresetItem> PresetList<T> {
-    pub(crate) fn set_user_file(&mut self, file: Arc<ListFile>) {
-        self.user_file = Some(file);
+    pub(crate) fn set_user_file(&mut self, file: Option<Arc<ListFile>>) {
+        self.user_file = file;
         self.load();
     }
 
@@ -168,7 +168,7 @@ impl<T: PresetItem> PresetList<T> {
         }
     }
 
-    fn load(&mut self) {
+    pub(crate) fn load(&mut self) {
         let mine = T::user_items(self.user_file.as_ref().and_then(T::read));
         let project = self
             .project_file

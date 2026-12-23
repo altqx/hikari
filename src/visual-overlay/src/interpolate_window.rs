@@ -1,16 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Global, IntoElement,
-    KeyDownEvent, Render, Rgba, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
-    px, rgb,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    Render, Rgba, SharedString, Subscription, Window, div, prelude::*, px, rgb,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec,
-    I18nHandle, Modality, PreviewSource, WorkspaceHandle, hide_from_video, open_dialog_window,
-    show_on_video,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality,
+    PreviewSource, WorkspaceHandle, hide_from_video, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -21,19 +20,14 @@ use hikari_tools::tag_lerp::{Kind, tag_spec};
 use serde_json::json;
 
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
-use crate::host::{editable_session_entity, line_texts};
-use crate::typeset_commands::{has_editing_target, hidden_lines};
+use crate::grid_lines::ShownLines;
+use crate::host::{commit_typed_text, editable_session_entity, line_texts};
+use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder};
+use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in};
 
 const COMMAND: &str = "GLOBAL_INTERPOLATE_LINES";
-
-struct OpenInterpolate {
-    handle: DialogWindowHandle,
-    view: WeakEntity<InterpolateLinesWindow>,
-}
-
-impl Global for OpenInterpolate {}
 
 fn format(cx: &App, id: &str, count: Option<i64>, args: &[(&'static str, String)]) -> String {
     let mut fa = FluentArgs::new();
@@ -89,16 +83,16 @@ fn accel_of(text: &str) -> f64 {
     }
 }
 
-fn shown_run(cx: &App) -> Option<Run> {
-    let entity = editable_session_entity(cx)?;
-    let hidden = hidden_lines(cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+fn shown_run(shell: WindowId, cx: &App) -> Option<Run> {
+    let entity = editable_session_entity(shell, cx)?;
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
     Some(selected_run(entity.read(cx).session(), Some(&shown)))
 }
 
-fn active_document(cx: &App) -> Option<DocumentId> {
+fn active_document(shell: WindowId, cx: &App) -> Option<DocumentId> {
     cx.try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_document())
+        .and_then(|h| h.0.read(cx).active_in(shell))
 }
 
 fn selected_count(cx: &App) -> usize {
@@ -130,6 +124,7 @@ struct PlanView {
 }
 
 pub struct InterpolateLinesWindow {
+    shell: WindowId,
     focus: FocusHandle,
     apply_focus: FocusHandle,
     handle: DialogHandle,
@@ -153,26 +148,27 @@ impl Focusable for InterpolateLinesWindow {
 }
 
 impl InterpolateLinesWindow {
-    fn new(handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+    fn new(shell: WindowId, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.observe(&workspace, |this, _, cx| {
-                if this.document != active_document(cx) {
+            subscriptions.push(cx.observe(&workspace, move |this, _, cx| {
+                if this.document != active_document(shell, cx) {
                     this.reject(cx);
                     return;
                 }
                 this.replan(cx);
             }));
         }
-        if let Some(session) = editable_session_entity(cx) {
+        if let Some(session) = editable_session_entity(shell, cx) {
             subscriptions.push(cx.observe(&session, |this, _, cx| this.replan(cx)));
         }
         subscriptions.push(cx.on_release(|this, cx| {
             if this.preview_shown {
-                set_preview(None, cx);
+                set_preview(this.shell, None, cx);
             }
         }));
         let mut this = Self {
+            shell,
             focus: cx.focus_handle(),
             apply_focus: cx.focus_handle().tab_stop(true),
             handle,
@@ -199,7 +195,7 @@ impl InterpolateLinesWindow {
         self.editing_accel = false;
         self.shortest = false;
         self.cascade = false;
-        self.document = active_document(cx);
+        self.document = active_document(self.shell, cx);
         self.replan(cx);
     }
 
@@ -229,16 +225,16 @@ impl InterpolateLinesWindow {
         self.plan = view;
         if preview.is_some() || self.preview_shown {
             self.preview_shown = preview.is_some();
-            set_preview(preview, cx);
+            set_preview(self.shell, preview, cx);
         }
         cx.notify();
     }
 
     fn plan_now(&self, cx: &App) -> (PlanView, Option<Vec<(LineId, String)>>) {
-        let Some(entity) = editable_session_entity(cx) else {
+        let Some(entity) = editable_session_entity(self.shell, cx) else {
             return (PlanView::default(), None);
         };
-        let Some(run) = shown_run(cx) else {
+        let Some(run) = shown_run(self.shell, cx) else {
             return (PlanView::default(), None);
         };
         let rows: std::collections::HashMap<LineId, usize> = entity
@@ -304,7 +300,7 @@ impl InterpolateLinesWindow {
         self.closing = true;
         if self.preview_shown {
             self.preview_shown = false;
-            set_preview(None, cx);
+            set_preview(self.shell, None, cx);
         }
         if let Some(handle) = self.handle.borrow().clone() {
             handle.reject(cx);
@@ -312,12 +308,12 @@ impl InterpolateLinesWindow {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
-        if !self.can_apply() || active_document(cx) != self.document {
+        if !self.can_apply() || active_document(self.shell, cx) != self.document {
             return;
         }
         if self.preview_shown {
             self.preview_shown = false;
-            set_preview(None, cx);
+            set_preview(self.shell, None, cx);
         }
         self.failure = self.apply_now(cx);
         if self.failure.is_empty() {
@@ -328,7 +324,10 @@ impl InterpolateLinesWindow {
     }
 
     fn apply_now(&self, cx: &mut App) -> String {
-        let (Some(entity), Some(run)) = (editable_session_entity(cx), shown_run(cx)) else {
+        let (Some(entity), Some(run)) = (
+            editable_session_entity(self.shell, cx),
+            shown_run(self.shell, cx),
+        ) else {
             return problem_text(Problem::TooFewLines, cx).to_string();
         };
         let plan = match interpolate::plan(&run.lines, &self.options()) {
@@ -742,31 +741,31 @@ impl DialogContent for InterpolateLinesWindow {
     }
 }
 
-fn set_preview(texts: Option<Vec<(LineId, String)>>, cx: &mut App) {
-    match (texts, editable_session_entity(cx)) {
+fn set_preview(shell: WindowId, texts: Option<Vec<(LineId, String)>>, cx: &mut App) {
+    match (texts, editable_session_entity(shell, cx)) {
         (Some(texts), Some(session)) => {
             let texts = texts.into_iter().map(|(id, text)| (id, text.into_bytes()));
             let change = line_texts(texts.collect());
-            show_on_video(PreviewSource::Interpolate, &session, change, cx);
+            show_on_video(PreviewSource::Interpolate(shell), &session, change, cx);
         }
-        _ => hide_from_video(PreviewSource::Interpolate, cx),
+        _ => hide_from_video(PreviewSource::Interpolate(shell), cx),
     }
 }
 
 fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
-    if let Some((handle, view)) = cx
-        .try_global::<OpenInterpolate>()
-        .map(|open| (open.handle.clone(), open.view.clone()))
-        && handle.is_open(cx)
-    {
-        handle.raise(cx);
-        if let Some(view) = view.upgrade() {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    commit_typed_text(shell, cx);
+    if let Some(open) = open_dialog(shell, ToolDialog::Interpolate, cx) {
+        open.raise(cx);
+        if let Some(view) = view_in::<InterpolateLinesWindow>(shell, cx) {
             view.update(cx, |w, cx| w.open_dialog(cx));
         }
         return true;
     }
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| InterpolateLinesWindow::new(handle.clone(), cx));
+    let view = cx.new(|cx| InterpolateLinesWindow::new(shell, handle.clone(), cx));
     let enter = view.downgrade();
     let weak = view.downgrade();
     let mut spec = DialogWindowSpec::new(
@@ -781,17 +780,15 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
             view.update(cx, |this, cx| this.apply(cx));
         }
     }));
-    spec.on_reject = Some(Rc::new(|_, cx| {
-        set_preview(None, cx);
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        set_preview(shell, None, cx);
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenInterpolate {
-        handle: opened,
-        view: weak,
-    });
+    dialog_opened(shell, ToolDialog::Interpolate, opened, cx);
+    set_view_in(shell, weak, cx);
     true
 }
 

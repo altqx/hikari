@@ -5,8 +5,8 @@ mod kit;
 mod new_fps;
 
 use gpui::{App, BorrowAppContext as _};
-use hikari_panel_video::active_video_panel;
-use hikari_shell::CommandRegistry;
+use hikari_panel_video::video_panel_in;
+use hikari_shell::{CommandRegistry, command_window};
 use serde_json::json;
 
 pub(crate) fn install(cx: &mut App) {
@@ -27,7 +27,8 @@ pub(crate) fn install(cx: &mut App) {
             Ok(json!({ "opened": opened }))
         });
         reg.register_handler("video.aspect_ratio_dialog", |_args, window, cx| {
-            let full_screen = active_video_panel(cx)
+            let full_screen = command_window(window.as_deref(), cx)
+                .and_then(|shell| video_panel_in(shell, cx))
                 .and_then(|panel| panel.read(cx).fullscreen_window())
                 .filter(|full| window.as_ref().is_none_or(|w| w.window_handle() != *full));
             let opened = match (full_screen, window) {

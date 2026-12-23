@@ -7,8 +7,8 @@ use gpui::{
 };
 use hikari_i18n::FluentValue;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionHandle, Modality,
-    WorkspaceHandle, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionHandle,
+    Modality, WorkspaceHandle, open_dialog_window,
 };
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
@@ -257,14 +257,19 @@ impl VideoDetailsWindow {
             .try_global::<MediaSessionHandle>()
             .map(|h| h.0.clone())
             .map(|media| {
-                cx.observe(&media, |this, _, cx| match gather(cx) {
-                    Some(details) => {
-                        this.details = details;
-                        cx.notify();
+                cx.subscribe(&media, |this, _, event: &MediaSessionChanged, cx| {
+                    if !event.timeline_changed {
+                        return;
                     }
-                    None => {
-                        if let Some(handle) = this.handle.borrow().clone() {
-                            handle.reject(cx);
+                    match gather(cx) {
+                        Some(details) => {
+                            this.details = details;
+                            cx.notify();
+                        }
+                        None => {
+                            if let Some(handle) = this.handle.borrow().clone() {
+                                handle.reject(cx);
+                            }
                         }
                     }
                 })
