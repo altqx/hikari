@@ -1,30 +1,31 @@
 use std::rc::Rc;
 
+use gpui::accesskit;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, FillOptions,
-    FillRule, FocusHandle, Focusable, HighlightStyle, Hsla, IntoElement, KeyDownEvent, Keystroke,
-    LineJoin, PathBuilder, PathStyle, Pixels, Point, Render, Rgba, SharedString, Stateful,
-    StrokeOptions, StyledText, Subscription, Window, WindowId as GpuiWindowId, canvas, div, point,
-    prelude::*, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FillOptions, FillRule,
+    FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, LineJoin, PathBuilder, PathStyle,
+    Pixels, Point, Render, Rgba, SharedString, StrokeOptions, Subscription, Window, canvas, div,
+    point, prelude::*, px, size,
 };
-use hikari_a11y::ControlA11yExt;
+use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality, colour_to_rgba,
-    open_dialog_window,
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ControlColours, FieldInput, Segment, SegmentedButtons, TextField,
+    ToolButton, padded_text_area, rgba,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_shell::{
+    CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
+    Modality, TextMenu, colour_to_rgba, open_dialog_window,
+};
 use hikari_visual_tools::{
     ShapeNameCheck, ShapesEdition, Tier, default_shape_presets, script::line_text,
 };
 
-use crate::dialog_kit::{DialogHandle, push_button};
+use crate::dialog_kit::{DialogHandle, ask, history_buttons, question_button};
 use crate::host::editable_session_entity;
 use crate::views::{translate, translate_count};
-use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
-};
+use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of, visual_tools};
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
@@ -44,22 +45,9 @@ fn current_edition(shell: WindowId, cx: &mut App) -> ShapesEdition {
     })
 }
 
-pub(crate) fn new_inspector_shapes(
-    shell: WindowId,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<ShapesWindow> {
+pub(crate) fn new_inspector_shapes(shell: WindowId, cx: &mut App) -> Entity<ShapesWindow> {
     let edition = current_edition(shell, cx);
-    cx.new(|cx| {
-        ShapesWindow::new_with_host(
-            shell,
-            edition,
-            Host::Inspector,
-            Rc::default(),
-            Some(window),
-            cx,
-        )
-    })
+    cx.new(|cx| ShapesWindow::new_with_host(shell, edition, Host::Inspector, Rc::default(), cx))
 }
 
 /// Opens qt-final's "Edit shapes" window for the Drawing tool's presets, or raises it when open.
@@ -83,10 +71,7 @@ pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| ShapesWindow::new(shell, edition, handle.clone(), cx));
     let enter = handle.clone();
-    let mut spec = DialogWindowSpec::new(
-        "shapesEdition",
-        translate(cx, "visual-tools-edit-shapes-ecc46347"),
-    );
+    let mut spec = DialogWindowSpec::new("shapesEdition", translate(cx, TITLE));
     spec.modality = Modality::None;
     spec.resizable = true;
     spec.smallest_width = Some(px(WINDOW_WIDTH));
@@ -106,6 +91,7 @@ pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+const TITLE: &str = "visual-tools-edit-shapes-ecc46347";
 const WINDOW_WIDTH: f32 = 989.0;
 const WINDOW_HEIGHT: f32 = 516.0;
 const LIST_WIDTH: f32 = 220.0;
@@ -519,185 +505,16 @@ fn paint_preview(
     ));
 }
 
-#[derive(Default)]
-struct Field {
-    text: String,
-    caret: usize,
-    all: bool,
-}
-
-enum FieldKey {
-    Edited,
-    Moved,
-    Ignored,
-}
-
-impl Field {
-    fn set(&mut self, text: &str) {
-        text.clone_into(&mut self.text);
-        self.caret = self.text.len();
-        self.all = false;
-    }
-
-    fn select_all(&mut self) {
-        self.all = !self.text.is_empty();
-        self.caret = self.text.len();
-    }
-
-    fn take_selection(&mut self) -> bool {
-        if !self.all {
-            return false;
-        }
-        self.text.clear();
-        self.caret = 0;
-        self.all = false;
-        true
-    }
-
-    fn insert(&mut self, s: &str) {
-        self.take_selection();
-        self.text.insert_str(self.caret, s);
-        self.caret += s.len();
-    }
-
-    fn prev(&self) -> usize {
-        self.text[..self.caret]
-            .char_indices()
-            .last()
-            .map_or(0, |(i, _)| i)
-    }
-
-    fn next(&self) -> usize {
-        self.text[self.caret..]
-            .char_indices()
-            .nth(1)
-            .map_or(self.text.len(), |(i, _)| self.caret + i)
-    }
-
-    fn key(&mut self, ks: &Keystroke, multiline: bool, cx: &mut App) -> FieldKey {
-        let ctrl = ks.modifiers.control || ks.modifiers.platform;
-        match ks.key.as_str() {
-            "a" if ctrl => {
-                self.select_all();
-                FieldKey::Moved
-            }
-            "c" | "x" if ctrl => {
-                if !self.all {
-                    return FieldKey::Moved;
-                }
-                cx.write_to_clipboard(ClipboardItem::new_string(self.text.clone()));
-                if ks.key == "x" {
-                    self.take_selection();
-                    return FieldKey::Edited;
-                }
-                FieldKey::Moved
-            }
-            "v" if ctrl => {
-                let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) else {
-                    return FieldKey::Moved;
-                };
-                let text = if multiline {
-                    text
-                } else {
-                    text.replace(['\r', '\n'], " ")
-                };
-                self.insert(&text);
-                FieldKey::Edited
-            }
-            "backspace" => {
-                if !self.take_selection() {
-                    if self.caret == 0 {
-                        return FieldKey::Moved;
-                    }
-                    let prev = self.prev();
-                    self.text.replace_range(prev..self.caret, "");
-                    self.caret = prev;
-                }
-                FieldKey::Edited
-            }
-            "delete" => {
-                if !self.take_selection() {
-                    if self.caret >= self.text.len() {
-                        return FieldKey::Moved;
-                    }
-                    let next = self.next();
-                    self.text.replace_range(self.caret..next, "");
-                }
-                FieldKey::Edited
-            }
-            "left" => {
-                self.all = false;
-                self.caret = self.prev();
-                FieldKey::Moved
-            }
-            "right" => {
-                self.all = false;
-                self.caret = self.next();
-                FieldKey::Moved
-            }
-            "home" => {
-                self.all = false;
-                self.caret = 0;
-                FieldKey::Moved
-            }
-            "end" => {
-                self.all = false;
-                self.caret = self.text.len();
-                FieldKey::Moved
-            }
-            "enter" if multiline => {
-                self.insert("\n");
-                FieldKey::Edited
-            }
-            _ => {
-                let plain = !ctrl && !ks.modifiers.alt;
-                match ks.key_char.as_deref() {
-                    Some(ch) if plain && !ch.is_empty() && !ch.chars().any(char::is_control) => {
-                        self.insert(ch);
-                        FieldKey::Edited
-                    }
-                    _ => FieldKey::Ignored,
-                }
-            }
-        }
-    }
-
-    fn styled(&self, focused: bool, p: &Palette) -> StyledText {
-        if !focused {
-            return StyledText::new(SharedString::from(self.text.clone()));
-        }
-        if self.all {
-            let len = self.text.len();
-            return StyledText::new(SharedString::from(self.text.clone())).with_highlights([(
-                0..len,
-                HighlightStyle {
-                    background_color: Some(Hsla::from(p.select)),
-                    ..Default::default()
-                },
-            )]);
-        }
-        let mut shown = self.text.clone();
-        shown.insert(self.caret, '▏');
-        let caret = self.caret..self.caret + '▏'.len_utf8();
-        StyledText::new(SharedString::from(shown)).with_highlights([(
-            caret,
-            HighlightStyle {
-                color: Some(Hsla::from(p.accent)),
-                ..Default::default()
-            },
-        )])
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Host {
     Window,
     Inspector,
 }
 
-enum Ask {
-    Replace(String),
-    Restore,
+#[derive(Clone)]
+struct Inputs {
+    name: Entity<InputState>,
+    text: Entity<TextareaState>,
 }
 
 /// qt-final `ShapesEditionDialog`: the Drawing tool's shape presets, edited live with undo.
@@ -705,28 +522,24 @@ pub struct ShapesWindow {
     shell: WindowId,
     host: Host,
     handle: DialogHandle,
-    focus: FocusHandle,
     list_focus: FocusHandle,
-    name_focus: FocusHandle,
-    text_focus: FocusHandle,
     close_focus: FocusHandle,
     edition: ShapesEdition,
     published: u64,
-    name: Field,
+    inputs: Option<Inputs>,
+    fields_stale: bool,
     name_error: String,
     taken: String,
-    text: Field,
     text_error: String,
     more_at: Option<Point<Pixels>>,
     more_cell: BoundsCell,
-    ask: Option<Ask>,
-    blur_window: Option<GpuiWindowId>,
+    asking: bool,
     _subs: Vec<Subscription>,
 }
 
 impl Focusable for ShapesWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
+        self.list_focus.clone()
     }
 }
 
@@ -737,7 +550,7 @@ impl ShapesWindow {
         handle: DialogHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_with_host(shell, edition, Host::Window, handle, None, cx)
+        Self::new_with_host(shell, edition, Host::Window, handle, cx)
     }
 
     fn new_with_host(
@@ -745,57 +558,87 @@ impl ShapesWindow {
         edition: ShapesEdition,
         host: Host,
         handle: DialogHandle,
-        window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name_focus = cx.focus_handle();
-        let text_focus = cx.focus_handle();
-        let (blur_window, subs) = match window {
-            Some(window) => (
-                Some(window.window_handle().window_id()),
-                vec![
-                    cx.on_blur(&name_focus, window, |this, _, cx| this.name_left(cx)),
-                    cx.on_blur(&text_focus, window, |this, _, cx| this.text_left(cx)),
-                ],
-            ),
-            None => (None, Vec::new()),
-        };
         let published = edition.revision();
-        let mut this = Self {
+        Self {
             shell,
             host,
             handle,
-            focus: cx.focus_handle(),
-            list_focus: cx.focus_handle(),
-            name_focus,
-            text_focus,
+            list_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle().tab_stop(true),
             edition,
             published,
-            name: Field::default(),
+            inputs: None,
+            fields_stale: true,
             name_error: String::new(),
             taken: String::new(),
-            text: Field::default(),
             text_error: String::new(),
             more_at: None,
             more_cell: BoundsCell::default(),
-            ask: None,
-            blur_window,
-            _subs: subs,
-        };
-        this.show_fields(cx);
-        this
+            asking: false,
+            _subs: Vec::new(),
+        }
     }
 
-    fn ensure_blur_subs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = window.window_handle().window_id();
-        if self.blur_window != Some(id) {
-            self.blur_window = Some(id);
-            self._subs = vec![
-                cx.on_blur(&self.name_focus, window, |this, _, cx| this.name_left(cx)),
-                cx.on_blur(&self.text_focus, window, |this, _, cx| this.text_left(cx)),
-            ];
+    fn inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Inputs {
+        if let Some(inputs) = &self.inputs {
+            return inputs.clone();
         }
+        let name = cx.new(|cx| InputState::new(window, cx));
+        let text = cx.new(|cx| TextareaState::new(window, cx));
+        self._subs = vec![
+            cx.subscribe_in(
+                &name,
+                window,
+                |this, name, event: &InputEvent, window, cx| {
+                    let typed = name.read(cx).value().to_string();
+                    match event {
+                        InputEvent::Change => this.name_typed(&typed, cx),
+                        InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                            this.name_left(typed, window, cx);
+                        }
+                        InputEvent::Focus => {}
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &text,
+                window,
+                |this, text, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => this.text_typed(&text.read(cx).value().to_string(), cx),
+                    InputEvent::Blur => this.text_left(cx),
+                    InputEvent::Focus | InputEvent::PressEnter { .. } => {}
+                },
+            ),
+        ];
+        self.inputs.insert(Inputs { name, text }).clone()
+    }
+
+    fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Inputs {
+        let inputs = self.inputs(window, cx);
+        if std::mem::take(&mut self.fields_stale) {
+            let current = self.edition.current().clone();
+            if *inputs.name.read(cx).value() != *current.name {
+                inputs
+                    .name
+                    .update(cx, |input, cx| input.set_value(current.name, window, cx));
+            }
+            if *inputs.text.read(cx).value() != *current.shape {
+                inputs
+                    .text
+                    .update(cx, |input, cx| input.set_value(current.shape, window, cx));
+            }
+        }
+        inputs
+    }
+
+    fn edit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.sync_inputs(window, cx).name;
+        name.update(cx, |name, cx| {
+            name.focus(window, cx);
+            name.select_all(window, cx);
+        });
     }
 
     pub(crate) fn first_focus(&self) -> FocusHandle {
@@ -818,11 +661,9 @@ impl ShapesWindow {
     }
 
     fn show_fields(&mut self, cx: &mut Context<Self>) {
-        let current = self.edition.current().clone();
-        self.name.set(&current.name);
         self.name_error.clear();
-        self.text.set(&current.shape);
         self.text_error.clear();
+        self.fields_stale = true;
         cx.notify();
     }
 
@@ -839,12 +680,12 @@ impl ShapesWindow {
         });
     }
 
-    fn set_name(&mut self, cx: &mut Context<Self>) -> ShapeNameCheck {
-        if self.name.text == self.edition.current().name {
+    fn set_name(&mut self, name: &str, cx: &mut Context<Self>) -> ShapeNameCheck {
+        if name == self.edition.current().name {
             return ShapeNameCheck::Ok;
         }
         let mut taken = String::new();
-        let check = self.edition.set_name(&self.name.text, Some(&mut taken));
+        let check = self.edition.set_name(name, Some(&mut taken));
         self.taken = taken;
         if check == ShapeNameCheck::Ok {
             self.kept(cx);
@@ -852,8 +693,8 @@ impl ShapesWindow {
         check
     }
 
-    fn name_typed(&mut self, cx: &mut Context<Self>) {
-        self.name_error = match self.set_name(cx) {
+    fn name_typed(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.name_error = match self.set_name(name, cx) {
             ShapeNameCheck::Ok => String::new(),
             ShapeNameCheck::Empty => translate(cx, "visual-tools-type-a-name").to_string(),
             ShapeNameCheck::Separator => {
@@ -866,27 +707,83 @@ impl ShapesWindow {
         cx.notify();
     }
 
-    fn name_left(&mut self, cx: &mut Context<Self>) {
-        if self.ask.is_some() || self.name_error.is_empty() {
+    fn name_left(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asking || self.name_error.is_empty() {
             self.edition.end_typing();
             return;
         }
-        if self.set_name(cx) != ShapeNameCheck::Taken {
+        if self.set_name(&name, cx) != ShapeNameCheck::Taken {
             self.show_fields(cx);
             return;
         }
-        self.ask = Some(Ask::Replace(self.name.text.clone()));
-        cx.notify();
+        let current = self.edition.current().name.clone();
+        let spec = DialogSpec::new("shapesReplace", TITLE)
+            .message(format_arg(
+                cx,
+                "visual-tools-replace-the-shape",
+                &self.taken,
+            ))
+            .detail(format_arg(
+                cx,
+                "visual-tools-takes-its-name-and-its",
+                &current,
+            ))
+            .buttons(vec![
+                question_button("replace", "visual-tools-replace", DialogButtonRole::Danger),
+                question_button(
+                    "keep",
+                    "visual-tools-keep-editing",
+                    DialogButtonRole::Cancel,
+                ),
+            ]);
+        self.asking = ask(spec, window, cx, move |this, accepted, window, cx| {
+            this.asking = false;
+            if accepted {
+                this.edition.replace_named(&name);
+                this.kept(cx);
+                this.show_fields(cx);
+            } else {
+                this.edit_name(window, cx);
+            }
+        });
     }
 
-    fn text_typed(&mut self, cx: &mut Context<Self>) {
-        if self.text.text == self.edition.current().shape {
+    fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.own_count();
+        let first = if own > 0 {
+            translate_count(cx, "visual-tools-your-shape-s-are-removed", own)
+        } else {
+            translate(cx, "visual-tools-the-five-default-shapes-come").to_string()
+        };
+        let undo = translate(cx, "visual-tools-undo-brings-yours-back-while");
+        let spec = DialogSpec::new("shapesRestore", TITLE)
+            .message(translate(cx, "visual-tools-restore-the-default-shapes"))
+            .detail(format!("{first} {undo}"))
+            .buttons(vec![
+                question_button(
+                    "restore",
+                    "visual-tools-restore-defaults",
+                    DialogButtonRole::Danger,
+                ),
+                question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
+            ]);
+        ask(spec, window, cx, |this, accepted, _, cx| {
+            if accepted {
+                this.edition.restore_defaults(default_shape_presets());
+                this.kept(cx);
+                this.show_fields(cx);
+            }
+        });
+    }
+
+    fn text_typed(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text == self.edition.current().shape {
             return;
         }
-        if self.edition.set_shape(&self.text.text) {
+        if self.edition.set_shape(text) {
             self.text_error.clear();
             self.kept(cx);
-        } else if self.text.text.contains(';') {
+        } else if text.contains(';') {
             self.text_error = translate(cx, "visual-tools-a-drawing-can-t-contain").to_string();
         } else {
             self.text_error = translate(cx, "visual-tools-a-shape-needs-a-drawing").to_string();
@@ -915,8 +812,7 @@ impl ShapesWindow {
         self.edition.add_shape(&line, Tier::Mine);
         self.kept(cx);
         self.show_fields(cx);
-        window.focus(&self.name_focus, cx);
-        self.name.select_all();
+        self.edit_name(window, cx);
     }
 
     fn duplicate(&mut self, cx: &mut Context<Self>) {
@@ -981,120 +877,27 @@ impl ShapesWindow {
             .count()
     }
 
-    fn answer(&mut self, accept: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ask) = self.ask.take() else {
-            return;
-        };
-        match (ask, accept) {
-            (Ask::Replace(name), true) => {
-                self.edition.replace_named(&name);
-                self.kept(cx);
-                self.show_fields(cx);
-            }
-            (Ask::Replace(_), false) => {
-                window.focus(&self.name_focus, cx);
-                self.name.select_all();
-            }
-            (Ask::Restore, true) => {
-                self.edition.restore_defaults(default_shape_presets());
-                self.kept(cx);
-                self.show_fields(cx);
-            }
-            (Ask::Restore, false) => {}
-        }
-        cx.notify();
-    }
-
-    fn cycle_focus(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let order = [
-            self.list_focus.clone(),
-            self.name_focus.clone(),
-            self.text_focus.clone(),
-        ];
-        let at = order.iter().position(|f| f.is_focused(window)).unwrap_or(0);
-        let next = if back { (at + 2) % 3 } else { (at + 1) % 3 };
-        window.focus(&order[next], cx);
-        cx.notify();
-    }
-
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
-        if self.ask.is_some() {
-            if matches!(ks.key.as_str(), "escape" | "enter") {
-                self.answer(false, window, cx);
-                cx.stop_propagation();
-            }
-            return;
-        }
-        if self.more_at.is_some() {
-            if ks.key == "escape" {
+        let inputs = self.inputs(window, cx);
+        let typing = inputs.name.focus_handle(cx).is_focused(window)
+            || inputs.text.focus_handle(cx).is_focused(window);
+        let in_list = self.list_focus.is_focused(window);
+        let selection = self.edition.selection();
+        match ks.key.as_str() {
+            "escape" if self.more_at.is_some() => {
                 self.more_at = None;
                 cx.notify();
-                cx.stop_propagation();
             }
-            return;
-        }
-        if ctrl && ks.key == "z" && !ks.modifiers.shift {
-            self.undo(cx);
-            cx.stop_propagation();
-            return;
-        }
-        if ctrl && (ks.key == "y" || (ks.key == "z" && ks.modifiers.shift)) {
-            self.redo(cx);
-            cx.stop_propagation();
-            return;
-        }
-        match ks.key.as_str() {
-            "escape" if self.is_column() => {
-                self.close_editor(window, cx);
-                cx.stop_propagation();
-                return;
-            }
-            "escape" => return,
-            "tab" => {
-                self.cycle_focus(ks.modifiers.shift, window, cx);
-                cx.stop_propagation();
-                return;
-            }
-            _ => {}
-        }
-        if self.name_focus.is_focused(window) {
-            if ks.key == "enter" {
-                self.name_left(cx);
-            } else {
-                let before = self.name.text.clone();
-                let limit = ShapesEdition::NAME_MAX_LENGTH.max(before.chars().count());
-                match self.name.key(ks, false, cx) {
-                    FieldKey::Edited if self.name.text.chars().count() > limit => {
-                        let caret = self.name.caret.min(before.len());
-                        self.name.text = before;
-                        self.name.caret = caret;
-                    }
-                    FieldKey::Edited => self.name_typed(cx),
-                    FieldKey::Moved => {}
-                    FieldKey::Ignored => return,
-                }
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.text_focus.is_focused(window) {
-            match self.text.key(ks, true, cx) {
-                FieldKey::Edited => self.text_typed(cx),
-                FieldKey::Moved => {}
-                FieldKey::Ignored => return,
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        let sel = self.edition.selection();
-        match ks.key.as_str() {
-            "up" => self.select_row(sel - 1, cx),
-            "down" => self.select_row(sel + 1, cx),
-            "enter" if self.is_column() => self.close_editor(window, cx),
+            "escape" if self.is_column() => self.close_editor(window, cx),
+            "z" | "y" if ctrl && typing => {}
+            "z" if ctrl && !ks.modifiers.shift => self.undo(cx),
+            "z" | "y" if ctrl => self.redo(cx),
+            "enter" if typing => {}
+            "enter" if in_list && self.is_column() => self.close_editor(window, cx),
+            "up" if in_list => self.select_row(selection - 1, cx),
+            "down" if in_list => self.select_row(selection + 1, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1132,41 +935,6 @@ fn field_error(text: &str, p: &Palette, window: &Window, cx: &App) -> Option<Any
     )
 }
 
-fn icon_text_button(
-    id: &'static str,
-    role: &str,
-    text: SharedString,
-    enabled: bool,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
-    let p = Palette::of(cx);
-    let tint = if enabled {
-        p.roles.text()
-    } else {
-        p.roles.disabled()
-    };
-    let hover = p.hover;
-    div()
-        .id(id)
-        .flex_shrink_0()
-        .h(px(28.0))
-        .px(px(12.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(ThemeMetrics::RADIUS))
-        .border_1()
-        .border_color(if enabled { p.control } else { p.line })
-        .bg(p.raised)
-        .text_color(if enabled { p.text } else { p.disabled })
-        .when(enabled, move |d| d.hover(move |s| s.bg(hover)))
-        .a11y_button(text.clone())
-        .children(icon(role, 16.0, tint, window, cx))
-        .child(text)
-}
-
 impl ShapesWindow {
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
@@ -1175,7 +943,8 @@ impl ShapesWindow {
         let mut rows = div()
             .id("shape-list")
             .track_focus(&self.list_focus)
-            .a11y_static_text(translate(cx, "visual-tools-shapes"))
+            .role(accesskit::Role::List)
+            .aria_label(translate(cx, "visual-tools-shapes"))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -1197,7 +966,17 @@ impl ShapesWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .a11y_button(SharedString::from(preset.name.clone()))
+                .role(accesskit::Role::ListItem)
+                .aria_label(if preset.mark.hidden {
+                    format_arg(
+                        cx,
+                        "visual-tools-hidden-by-the-project-s-d69aeb14",
+                        &preset.name,
+                    )
+                } else {
+                    preset.name.clone()
+                })
+                .aria_selected(selected)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_row(i as i32, cx)));
             if selected {
                 row = row.bg(p.select).child(
@@ -1250,62 +1029,44 @@ impl ShapesWindow {
             .items_center()
             .gap(px(2.0))
             .child(
-                tool_button("shapes-add", "add", 24.0, false, true, window, cx)
-                    .tooltip(tip_builder(translate(cx, "visual-tools-new-shape")))
+                ToolButton::new("shapes-add", "add", translate(cx, "visual-tools-new-shape"))
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             )
             .child(
-                tool_button(
+                ToolButton::new(
                     "shapes-duplicate",
                     "duplicate",
-                    24.0,
-                    false,
-                    true,
-                    window,
-                    cx,
+                    translate(cx, "visual-tools-duplicate"),
                 )
-                .tooltip(tip_builder(translate(cx, "visual-tools-duplicate")))
                 .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))),
             )
-            .child({
-                let b = tool_button(
+            .child(
+                ToolButton::new(
                     "shapes-delete",
                     "delete",
-                    24.0,
-                    false,
-                    can_remove,
-                    window,
-                    cx,
+                    translate(cx, "visual-tools-delete"),
                 )
-                .tooltip(tip_builder(delete_tip));
-                if can_remove {
-                    b.on_click(cx.listener(|this, _, _, cx| this.remove(cx)))
-                } else {
-                    b
-                }
-            })
+                .tip(delete_tip)
+                .disabled(!can_remove)
+                .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+            )
             .child(div().flex_1())
             .child(
-                tool_button(
-                    "shapes-more",
-                    "panel-menu",
-                    24.0,
-                    self.more_at.is_some(),
-                    true,
-                    window,
-                    cx,
-                )
-                .relative()
-                .child(bounds_probe(self.more_cell.clone(), None))
-                .tooltip(tip_builder(translate(cx, "visual-tools-more-options")))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.more_at = if this.more_at.is_some() {
-                        None
-                    } else {
-                        Some(below(more_cell.get()))
-                    };
-                    cx.notify();
-                })),
+                div()
+                    .relative()
+                    .child(bounds_probe(self.more_cell.clone(), None))
+                    .child(
+                        ToolButton::new(
+                            "shapes-more",
+                            "panel-menu",
+                            translate(cx, "visual-tools-more-options"),
+                        )
+                        .checked(self.more_at.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.more_at = Some(below(more_cell.get()));
+                            cx.notify();
+                        })),
+                    ),
             );
 
         let box_el = if self.is_column() {
@@ -1328,170 +1089,83 @@ impl ShapesWindow {
     fn render_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
         let read_only = self.edition.read_only();
-        let name_focused = self.name_focus.is_focused(window);
-        let text_focused = self.text_focus.is_focused(window);
-        let focus_colour = colour_to_rgba(p.roles.focus());
-        let field_border = |focused: bool, error: bool| {
-            if error {
-                (p.danger, true)
-            } else if focused {
-                (focus_colour, true)
-            } else {
-                (p.line, false)
-            }
-        };
-
-        let (name_border, name_thick) =
-            match field_border(name_focused, !self.name_error.is_empty()) {
-                (_, false) => (p.control, false),
-                thick => thick,
-            };
+        let inputs = self.sync_inputs(window, cx);
         let column_mode = self.is_column();
-        let name_field = div()
-            .id("shape-name")
-            .track_focus(&self.name_focus)
-            .a11y_text_field(
-                translate(cx, "visual-tools-name"),
-                SharedString::from(self.name.text.clone()),
-                false,
-            )
-            .when(column_mode, |d| d.w_full())
-            .when(!column_mode, |d| d.w(px(220.0)))
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(p.field)
-            .when(name_thick, |d| d.border_2())
-            .when(!name_thick, |d| d.border_1())
-            .border_color(name_border)
-            .cursor_text()
-            .child(self.name.styled(name_focused, &p));
+        let longest =
+            ShapesEdition::NAME_MAX_LENGTH.max(inputs.name.read(cx).value().encode_utf16().count());
+        let name_field = div().when(!column_mode, |d| d.w(px(220.0))).child(
+            TextField::new("shape-name", &inputs.name)
+                .aria_label(translate(cx, "visual-tools-name"))
+                .aria_description(self.name_error.clone())
+                .disabled(read_only)
+                .filter(move |name| {
+                    if name.encode_utf16().count() > longest {
+                        FieldInput::Invalid
+                    } else {
+                        FieldInput::Acceptable
+                    }
+                }),
+        );
 
-        let mode = self.edition.current().mode;
-        let labels = [
-            translate(cx, "visual-tools-width-and-height"),
-            translate(cx, "visual-tools-keep-aspect-ratio"),
-            translate(cx, "visual-tools-width-only"),
+        let modes = [
+            "visual-tools-width-and-height",
+            "visual-tools-keep-aspect-ratio",
+            "visual-tools-width-only",
         ];
-        let enabled = !read_only;
-        let mut segments = div()
-            .when(column_mode, |d| {
-                d.min_h(px(ThemeMetrics::CONTROL_HEIGHT)).items_stretch()
-            })
-            .when(!column_mode, |d| d.h(px(ThemeMetrics::CONTROL_HEIGHT)))
-            .w_full()
-            .flex()
-            .flex_row()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(if enabled { p.control } else { p.line });
-        let corner = px(ThemeMetrics::RADIUS - 1.0);
-        let last = labels.len() - 1;
-        for (i, label) in labels.into_iter().enumerate() {
-            let checked = i as i32 == mode;
-            let mut hover = p.raised;
-            hover.a *= 0.6;
-            let mut cell = div()
-                .id(("shape-mode", i))
-                .relative()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(if enabled { p.text } else { p.disabled })
-                .a11y_checkbox(label.clone(), checked)
-                .when(column_mode, |d| {
-                    d.min_w_0().px(px(6.0)).py(px(3.0)).text_center().child(
-                        div()
-                            .w_full()
-                            .text_center()
-                            .line_clamp(2)
-                            .child(label.clone()),
-                    )
-                })
-                .when(!column_mode, |d| {
-                    d.h_full()
-                        .px(px(10.0))
-                        .whitespace_nowrap()
-                        .child(label.clone())
-                })
-                .when(i == 0, |d| d.rounded_tl(corner).rounded_bl(corner))
-                .when(i == last, |d| d.rounded_tr(corner).rounded_br(corner))
-                .when(checked, |d| {
-                    d.bg(p.select).font_weight(gpui::FontWeight::SEMIBOLD)
-                })
-                .when(!checked && enabled, move |d| d.hover(move |s| s.bg(hover)));
-            if i > 0 {
-                cell = cell.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w(px(1.0))
-                        .h_full()
-                        .bg(if enabled { p.control } else { p.line }),
-                );
-            }
-            if checked {
-                cell = cell.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .bottom_0()
-                        .w_full()
-                        .h(px(2.0))
-                        .bg(p.accent),
-                );
-            }
-            if enabled {
-                cell =
-                    cell.on_click(cx.listener(move |this, _, _, cx| this.set_mode(i as i32, cx)));
-            }
-            segments = segments.child(cell);
-        }
+        let modes = modes.map(|id| Segment::new(translate(cx, id))).to_vec();
+        let mode = usize::try_from(self.edition.current().mode).unwrap_or(0);
+        let segments = SegmentedButtons::new("shape-mode", modes, mode)
+            .aria_label(translate(cx, "visual-tools-scale-from-the-cursor"))
+            .wraps_labels(column_mode)
+            .disabled(read_only)
+            .on_activate(cx.processor(|this, mode: usize, _, cx| this.set_mode(mode as i32, cx)));
 
-        let (text_border, text_thick) = field_border(text_focused, !self.text_error.is_empty());
-        let text_area = div()
-            .id("shape-text")
-            .track_focus(&self.text_focus)
-            .a11y_text_field(
-                translate(cx, "visual-tools-drawing"),
-                SharedString::from(self.text.text.clone()),
-                true,
-            )
-            .when(column_mode, |d| d.w_full().h(px(90.0)).flex_shrink_0())
-            .when(!column_mode, |d| d.flex_1().min_h(px(90.0)))
-            .p(px(6.0))
-            .overflow_y_scroll()
-            .bg(p.field)
-            .when(text_thick, |d| d.border_2())
-            .when(!text_thick, |d| d.border_1())
-            .border_color(text_border)
-            .font_family("monospace")
-            .cursor_text()
-            .child(self.text.styled(text_focused, &p));
-
-        let take = icon_text_button(
-            "shape-from-line",
-            "tool-drawing",
-            translate(cx, "visual-tools-take-from-the-active-line"),
-            enabled,
-            window,
-            cx,
-        )
-        .tooltip(tip_builder(translate(
-            cx,
-            "visual-tools-put-the-active-line-s",
-        )));
-        let take = if enabled {
-            take.on_click(cx.listener(|this, _, _, cx| this.take_from_line(cx)))
+        let text_focused = inputs.text.focus_handle(cx).is_focused(window);
+        let (text_border, text_width) = if !self.text_error.is_empty() {
+            (p.danger, px(2.0))
+        } else if text_focused {
+            (colour_to_rgba(p.roles.focus()), px(2.0))
         } else {
-            take
+            (p.line, px(1.0))
         };
+        let colours = ControlColours::active(cx);
+        let drawing = padded_text_area(Textarea::new(&inputs.text))
+            .appearance(false)
+            .bordered(false)
+            .disabled(read_only)
+            .dims_disabled(false)
+            .selection_colors(rgba(colours.accent), rgba(colours.on_accent))
+            .text_size(px(BODY_TEXT))
+            .text_color(if read_only { p.disabled } else { p.text })
+            .font_family("monospace")
+            .aria_label(translate(cx, "visual-tools-drawing"))
+            .aria_description(self.text_error.clone())
+            .h_full();
+        let text_menu = TextMenu::new(&inputs.text, window, cx);
+        let text_frame = div()
+            .absolute()
+            .inset_0()
+            .px(px(8.0))
+            .bg(p.field)
+            .border(text_width)
+            .border_color(text_border)
+            .child(drawing);
+        let text_area = div()
+            .relative()
+            .min_h(px(90.0))
+            .when(column_mode, |d| d.w_full().h(px(90.0)).flex_shrink_0())
+            .when(!column_mode, |d| d.flex_1())
+            .child(text_menu.attach(text_frame, cx));
+
+        let take = Button::new(
+            "shape-from-line",
+            translate(cx, "visual-tools-take-from-the-active-line"),
+        )
+        .icon("tool-drawing")
+        .min_width(0.0)
+        .tooltip(translate(cx, "visual-tools-put-the-active-line-s"))
+        .disabled(read_only)
+        .on_click(cx.listener(|this, _, _, cx| this.take_from_line(cx)));
 
         let mut column = if column_mode {
             div().w_full().flex().flex_col().gap(px(8.0))
@@ -1579,186 +1253,17 @@ impl ShapesWindow {
             )
     }
 
-    fn render_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let ask = self.ask.as_ref()?;
-        let p = Palette::of(cx);
-        let title = translate(cx, "visual-tools-edit-shapes-ecc46347");
-        let (text, detail, accept, reject) = match ask {
-            Ask::Replace(_) => (
-                format_arg(cx, "visual-tools-replace-the-shape", &self.taken),
-                format_arg(
-                    cx,
-                    "visual-tools-takes-its-name-and-its",
-                    &self.edition.current().name,
-                ),
-                translate(cx, "visual-tools-replace"),
-                translate(cx, "visual-tools-keep-editing"),
-            ),
-            Ask::Restore => {
-                let own = self.own_count();
-                let first = if own > 0 {
-                    translate_count(cx, "visual-tools-your-shape-s-are-removed", own)
-                } else {
-                    translate(cx, "visual-tools-the-five-default-shapes-come").to_string()
-                };
-                (
-                    translate(cx, "visual-tools-restore-the-default-shapes").to_string(),
-                    format!(
-                        "{first} {}",
-                        translate(cx, "visual-tools-undo-brings-yours-back-while")
-                    ),
-                    translate(cx, "visual-tools-restore-defaults"),
-                    translate(cx, "visual-tools-cancel"),
-                )
-            }
-        };
-        let danger_on = p.on_accent;
-        let accept_button = div()
-            .id("shapes-ask-accept")
-            .h(px(28.0))
-            .min_w(px(80.0))
-            .px(px(14.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(p.danger)
-            .bg(p.danger)
-            .text_color(danger_on)
-            .a11y_button(accept.clone())
-            .child(accept)
-            .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx)));
-        let reject_button = push_button("shapes-ask-reject", reject, true, true, &p)
-            .on_click(cx.listener(|this, _, window, cx| this.answer(false, window, cx)));
-        let card = div()
-            .id("shapes-ask")
-            .occlude()
-            .a11y_dialog(title, true, true)
-            .w(px(440.0))
-            .p(px(24.0))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.line)
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(16.0))
-                    .children(icon("notice-warning", 32.0, p.roles.warning(), window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(SharedString::from(text)),
-                            )
-                            .child(div().text_color(p.muted).child(SharedString::from(detail))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .child(accept_button)
-                    .child(reject_button),
-            );
-        let mut shade = p.panel;
-        shade.a = 0.5;
-        if self.is_column() {
-            let viewport = window.viewport_size();
-            return Some(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position_mode(gpui::AnchoredPositionMode::Window)
-                        .position(point(px(0.0), px(0.0)))
-                        .child(
-                            div()
-                                .id("shapes-ask-backdrop")
-                                .occlude()
-                                .w(viewport.width)
-                                .h(viewport.height)
-                                .bg(shade)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(card),
-                        ),
-                )
-                .with_priority(3)
-                .into_any_element(),
-            );
-        }
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(shade)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(card)
-                .into_any_element(),
-        )
-    }
-    fn undo_redo_buttons(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let can_undo = self.edition.can_undo();
-        let can_redo = self.edition.can_redo();
-        let mut undo = icon_text_button(
-            "shapes-undo",
-            "undo",
-            translate(cx, "visual-tools-undo-cab41851"),
-            can_undo,
-            window,
-            cx,
-        );
-        if can_undo {
-            let tip = format_arg(
-                cx,
-                "visual-tools-undo-b8788a30",
-                &step_text(self.edition.undo_step(), cx),
-            );
-            undo = undo
-                .tooltip(tip_builder(tip))
-                .on_click(cx.listener(|this, _, _, cx| this.undo(cx)));
-        }
-        let mut redo = icon_text_button(
-            "shapes-redo",
-            "redo",
-            translate(cx, "visual-tools-redo-f18ba330"),
-            can_redo,
-            window,
-            cx,
-        );
-        if can_redo {
-            let tip = format_arg(
-                cx,
-                "visual-tools-redo-35cf688a",
-                &step_text(self.edition.redo_step(), cx),
-            );
-            redo = redo
-                .tooltip(tip_builder(tip))
-                .on_click(cx.listener(|this, _, _, cx| this.redo(cx)));
-        }
-        vec![undo.into_any_element(), redo.into_any_element()]
+    fn undo_redo_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let edition = &self.edition;
+        let step = |allowed: bool, step: i32| allowed.then(|| step_text(step, cx));
+        let undo = step(edition.can_undo(), edition.undo_step());
+        let redo = step(edition.can_redo(), edition.redo_step());
+        history_buttons("shapes", undo, redo, Self::undo, Self::redo, cx)
     }
 }
 
 impl Render for ShapesWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_blur_subs(window, cx);
         let column_mode = self.is_column();
         let list = self.render_list(window, cx);
         let fields = self.render_fields(window, cx);
@@ -1770,7 +1275,7 @@ impl Render for ShapesWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .children(self.undo_redo_buttons(window, cx));
+                .children(self.undo_redo_buttons(cx));
             div()
                 .w_full()
                 .flex()
@@ -1794,7 +1299,6 @@ impl Render for ShapesWindow {
 
         let mut root = div()
             .id("shapes-edition")
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .relative()
             .w_full()
@@ -1818,11 +1322,10 @@ impl Render for ShapesWindow {
                 "shapes-more-menu",
                 at,
                 vec![restore, undo_all],
-                Rc::new(move |ix, _, cx| {
+                Rc::new(move |ix, window, cx| {
                     let _ = this.update(cx, |w, cx| {
                         if ix == 0 {
-                            w.ask = Some(Ask::Restore);
-                            cx.notify();
+                            w.ask_restore(window, cx);
                         } else {
                             w.undo_all(cx);
                         }
@@ -1839,26 +1342,20 @@ impl Render for ShapesWindow {
                 cx,
             ));
         }
-        root.children(self.render_ask(window, cx))
+        root
     }
 }
 
 impl DialogContent for ShapesWindow {
-    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.undo_redo_buttons(window, cx)
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.undo_redo_buttons(cx)
     }
 
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let close = push_button(
-            "shapes-close",
-            translate(cx, "visual-tools-close"),
-            true,
-            true,
-            &p,
-        )
-        .track_focus(&self.close_focus)
-        .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx)));
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let close = Button::new("shapes-close", translate(cx, "visual-tools-close"))
+            .primary()
+            .track_focus(&self.close_focus)
+            .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx)));
         vec![close.into_any_element()]
     }
 }

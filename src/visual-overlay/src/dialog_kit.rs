@@ -3,14 +3,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Div, ElementId, Entity, SharedString, Stateful, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, SharedString, Stateful, Subscription, Window,
+    div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::DialogWindowHandle;
-use hikari_shell::controls::{SpinBox, SpinBoxEvent};
+use hikari_shell::controls::{Button, SpinBox, SpinBoxEvent};
+use hikari_shell::{
+    DialogButton, DialogButtonRole, DialogSpec, DialogWindowHandle, NoticeSeverity, show_dialog,
+};
 use hikari_theme::ThemeMetrics;
 
+use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::Palette;
 
@@ -219,4 +222,84 @@ pub(crate) fn sync_spin(
             spin.set_value_quiet(value, window, cx);
         }
     });
+}
+
+pub(crate) fn question_button(
+    id: &'static str,
+    label: &'static str,
+    role: DialogButtonRole,
+) -> DialogButton {
+    DialogButton {
+        id: id.into(),
+        label_ftl: label.into(),
+        role,
+    }
+}
+
+/// Asks the warning `spec`, whose last button refuses, as Escape does. Returns whether it was shown.
+pub(crate) fn ask<V: 'static>(
+    spec: DialogSpec,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    answered: impl FnOnce(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
+) -> bool {
+    let refusal = spec.buttons.last().map(|button| button.id.to_string());
+    let (view, host) = (cx.weak_entity(), window.window_handle());
+    let spec = spec
+        .severity(NoticeSeverity::Warning)
+        .on_close(move |answer, cx| {
+            let accepted = answer.is_some_and(|answer| Some(answer) != refusal.as_deref());
+            cx.defer(move |cx| {
+                let _ = host.update(cx, |_, window, cx| {
+                    view.update(cx, |view, cx| {
+                        answered(view, accepted, window, cx);
+                        cx.notify();
+                    })
+                });
+            });
+        });
+    show_dialog(window, cx, spec)
+}
+
+/// qt-final `EditionUndoRedo`: `undo` and `redo` name the steps, or are `None` when there is none.
+pub(crate) fn history_buttons<V: 'static>(
+    id: &'static str,
+    undo: Option<SharedString>,
+    redo: Option<SharedString>,
+    on_undo: fn(&mut V, &mut Context<V>),
+    on_redo: fn(&mut V, &mut Context<V>),
+    cx: &Context<V>,
+) -> Vec<AnyElement> {
+    let button =
+        |icon: &str, label, tip, step: Option<SharedString>, act: fn(&mut V, &mut Context<V>)| {
+            let button = Button::new(
+                SharedString::from(format!("{id}-{icon}")),
+                translate(cx, label),
+            )
+            .icon(icon.to_owned())
+            .min_width(0.0)
+            .disabled(step.is_none())
+            .on_click(cx.listener(move |view, _, _, cx| act(view, cx)));
+            match step {
+                Some(step) => button.tooltip(tr(cx, tip, None, &[("arg1", step.to_string())])),
+                None => button,
+            }
+            .into_any_element()
+        };
+    vec![
+        button(
+            "undo",
+            "visual-tools-undo-cab41851",
+            "visual-tools-undo-b8788a30",
+            undo,
+            on_undo,
+        ),
+        button(
+            "redo",
+            "visual-tools-redo-f18ba330",
+            "visual-tools-redo-35cf688a",
+            redo,
+            on_redo,
+        ),
+    ]
 }

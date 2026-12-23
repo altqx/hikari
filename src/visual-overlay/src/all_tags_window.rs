@@ -16,8 +16,8 @@ use hikari_shell::controls::{
     focus_outline, tab_focused,
 };
 use hikari_shell::{
-    CommandRegistry, DialogButton, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec,
-    I18nHandle, Modality, NoticeSeverity, WorkspaceHandle, open_dialog_window, show_dialog,
+    CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
+    Modality, WorkspaceHandle, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
@@ -25,7 +25,7 @@ use hikari_visual_tools::{
     all_tags_set_preview, all_tags_value_names, default_all_tags, line_text, num_ctrl_text,
 };
 
-use crate::dialog_kit::DialogHandle;
+use crate::dialog_kit::{DialogHandle, ask, history_buttons, question_button};
 use crate::dialogs::AllTagsEditorState;
 use crate::host::{editable_session_entity, session_entity};
 use crate::views::{entry_text, translate, translate_count};
@@ -629,7 +629,7 @@ impl AllTagsWindow {
                     DialogButtonRole::Cancel,
                 ),
             ]);
-        self.asking = self.ask(spec, window, cx, move |this, accepted, window, cx| {
+        self.asking = ask(spec, window, cx, move |this, accepted, window, cx| {
             this.asking = false;
             if accepted {
                 this.mutate(cx, |e| e.replace_named(&name));
@@ -666,37 +666,12 @@ impl AllTagsWindow {
                 ),
                 question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
             ]);
-        self.ask(spec, window, cx, |this, accepted, _, cx| {
+        ask(spec, window, cx, |this, accepted, _, cx| {
             if accepted {
                 this.mutate(cx, AllTagsEdition::restore_defaults);
                 this.show_fields();
             }
         });
-    }
-
-    fn ask(
-        &self,
-        spec: DialogSpec,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        answered: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
-    ) -> bool {
-        let refusal = spec.buttons.last().map(|button| button.id.to_string());
-        let (this, host) = (cx.weak_entity(), window.window_handle());
-        let spec = spec
-            .severity(NoticeSeverity::Warning)
-            .on_close(move |answer, cx| {
-                let accepted = answer.is_some_and(|answer| Some(answer) != refusal.as_deref());
-                cx.defer(move |cx| {
-                    let _ = host.update(cx, |_, window, cx| {
-                        this.update(cx, |this, cx| {
-                            answered(this, accepted, window, cx);
-                            cx.notify();
-                        })
-                    });
-                });
-            });
-        show_dialog(window, cx, spec)
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -865,14 +840,6 @@ fn form_row(label: Option<SharedString>, content: impl IntoElement, p: &Palette)
             None => div().w(px(80.0)).flex_shrink_0(),
         })
         .child(content)
-}
-
-fn question_button(id: &'static str, label: &'static str, role: DialogButtonRole) -> DialogButton {
-    DialogButton {
-        id: id.into(),
-        label_ftl: label.into(),
-        role,
-    }
 }
 
 impl AllTagsWindow {
@@ -1559,31 +1526,13 @@ impl AllTagsWindow {
 
     fn undo_redo_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let edition = self.edition();
-        let step_text = |tip: &'static str, step: i32| {
-            let id = usize::try_from(step).ok().and_then(|s| STEP_IDS.get(s))?;
-            Some(with_arg(cx, tip, &translate(cx, id)))
+        let step = |allowed: bool, step: i32| {
+            let id = STEP_IDS.get(usize::try_from(step).ok()?)?;
+            allowed.then(|| translate(cx, id))
         };
-        let undo_tip = step_text("visual-tools-undo-b8788a30", edition.undo_step());
-        let redo_tip = step_text("visual-tools-redo-35cf688a", edition.redo_step());
-        let button = |id, icon, label, tip: Option<String>| {
-            let button = Button::new(id, translate(cx, label))
-                .icon(icon)
-                .min_width(0.0);
-            match tip {
-                Some(tip) => button.tooltip(tip),
-                None => button,
-            }
-        };
-        let undo = button("tags-undo", "undo", "visual-tools-undo-cab41851", undo_tip)
-            .disabled(!edition.can_undo());
-        let redo = button("tags-redo", "redo", "visual-tools-redo-f18ba330", redo_tip)
-            .disabled(!edition.can_redo());
-        vec![
-            undo.on_click(cx.listener(|this, _, _, cx| this.undo(cx)))
-                .into_any_element(),
-            redo.on_click(cx.listener(|this, _, _, cx| this.redo(cx)))
-                .into_any_element(),
-        ]
+        let undo = step(edition.can_undo(), edition.undo_step());
+        let redo = step(edition.can_redo(), edition.redo_step());
+        history_buttons("tags", undo, redo, Self::undo, Self::redo, cx)
     }
 }
 

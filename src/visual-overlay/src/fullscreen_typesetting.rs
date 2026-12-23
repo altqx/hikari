@@ -160,7 +160,7 @@ impl InspectorHost {
                     window.focus(&focus, cx);
                     return;
                 }
-                let view = crate::shapes_window::new_inspector_shapes(shell, window, cx);
+                let view = crate::shapes_window::new_inspector_shapes(shell, cx);
                 let focus = view.read(cx).first_focus();
                 self.active = Some(ActiveTool::Shapes(view));
                 window.focus(&focus, cx);

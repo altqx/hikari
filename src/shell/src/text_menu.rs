@@ -336,7 +336,7 @@ impl<S: TextMenuInput> TextMenu<S> {
 
     /// Opens the menu from a right click on `frame`, which no parent sees then, and from the
     /// Menu key and Shift+F10.
-    pub(crate) fn attach<E: InteractiveElement + ParentElement>(&self, frame: E, cx: &App) -> E {
+    pub fn attach<E: InteractiveElement + ParentElement>(&self, frame: E, cx: &App) -> E {
         let (pressed, released) = (self.clone(), self.clone());
         let on_release = cfg!(target_os = "windows");
         let frame = frame
