@@ -46,6 +46,9 @@ const SMALL_GAP: f32 = ThemeMetrics::SPACING[0];
 const GAP: f32 = ThemeMetrics::SPACING[1];
 const MESSAGE_LINES: (usize, usize) = (3, 8);
 
+const WRITE_BUTTON_SIDE: f32 = 20.0;
+const MESSAGE_TEXT_LEFT: f32 = 8.0;
+const MESSAGE_TEXT_TOP: f32 = 6.0;
 const COMMIT_KEY: &str = if cfg!(target_os = "macos") {
     "⌘Enter"
 } else {
@@ -89,6 +92,7 @@ impl SourceControlPanelView {
             state
         });
         let mut subscriptions = vec![
+            cx.observe(&message, |_, _, cx| cx.notify()),
             cx.observe_in(&source_control, window, |this, _, window, cx| {
                 this.sync(window, cx);
             }),
@@ -146,18 +150,11 @@ impl SourceControlPanelView {
         self.rows = current.map_or_else(Vec::new, |repo| rows(repo, &self.folded));
         let root = current.map(|repo| repo.root.clone());
         let text = current.map(|repo| repo.message.clone()).unwrap_or_default();
-        let head = current.and_then(Repository::head).unwrap_or_default();
-        let placeholder = tr_args(
-            cx,
-            "source-control-message-placeholder",
-            [("key", COMMIT_KEY.into()), ("branch", head.into())],
-        );
         self.message_of = root;
         self.message.update(cx, |message, cx| {
             if *message.value() != *text {
                 message.set_value(text, window, cx);
             }
-            message.set_placeholder(placeholder, window, cx);
         });
         cx.notify();
     }
@@ -717,6 +714,7 @@ impl SourceControlPanelView {
         };
         let button = bar.commit_button(&repo.message);
         let (can_write, is_busy) = (bar.can_write(), repo.is_busy);
+        let head = repo.head().unwrap_or_default();
         let label = match button.action {
             CommitAction::Commit => "source-control-commit",
             CommitAction::CommitAll => "source-control-commit-all",
@@ -761,17 +759,41 @@ impl SourceControlPanelView {
             .child(more);
         column()
             .gap(px(SMALL_GAP))
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        TextArea::new("commit-message", &self.message)
-                            .aria_label(tr(cx, "source-control-message"))
-                            .disabled(!can_write),
-                    )
-                    .children(self.write_message_button(cx)),
-            )
+            .child(self.message_box(head, can_write, cx))
             .child(split)
+    }
+
+    fn message_box(&self, head: String, can_write: bool, cx: &mut Context<Self>) -> Div {
+        let hint = tr_args(
+            cx,
+            "source-control-message-placeholder",
+            [("key", COMMIT_KEY.into()), ("branch", head.into())],
+        );
+        let button = self.write_message_button(cx);
+        let at_end = if button.is_some() {
+            WRITE_BUTTON_SIDE + SMALL_GAP
+        } else {
+            MESSAGE_TEXT_LEFT
+        };
+        let (left, right) = match direction(cx) {
+            LayoutDirection::Ltr => (MESSAGE_TEXT_LEFT, at_end),
+            LayoutDirection::Rtl => (at_end, MESSAGE_TEXT_LEFT),
+        };
+        let muted = rgba(ControlColours::active(cx).muted);
+        let is_empty = self.message.read(cx).value().is_empty();
+        div()
+            .relative()
+            .child(
+                TextArea::new("commit-message", &self.message)
+                    .aria_label(tr(cx, "source-control-message"))
+                    .aria_description(hint.clone())
+                    .disabled(!can_write),
+            )
+            .when(is_empty, |message_box| {
+                let hint = one_line(hint).absolute().top(px(MESSAGE_TEXT_TOP));
+                message_box.child(hint.left(px(left)).right(px(right)).text_color(muted))
+            })
+            .children(button)
     }
 
     fn write_message_button(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -786,7 +808,7 @@ impl SourceControlPanelView {
             ("ai-assistant", "source-control-write-message")
         };
         let button = ToolButton::new("write-message", icon, tr(cx, label))
-            .side(20.0)
+            .side(WRITE_BUTTON_SIDE)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.actions().write_message(window, cx);
             }));
