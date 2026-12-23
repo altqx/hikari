@@ -16,8 +16,8 @@ use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
     Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
     ScrollBar, ToolButton, control_focus, control_scope, focus_as_tab, focus_outline, footer_order,
-    is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
-    tab_focused,
+    is_space_click, note_push_button, push_button_focused, rgba, scroll_area, space_activates,
+    space_held, tab_focused,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::menu_hosts::dialog_host_for;
@@ -561,7 +561,7 @@ impl MessageBoxView {
                 )
                 .into_any_element()
         });
-        let rows = (!spec.rows.is_empty()).then(|| message_rows(&spec.rows, dir, &c));
+        let rows = (!spec.rows.is_empty()).then(|| message_rows(&spec.rows, dir, window, cx));
         let has_below = rows.is_some() || dont_ask.is_some();
         let below = div().children(rows).children(dont_ask);
         let message = message_body(
@@ -835,23 +835,32 @@ fn message_icon_role(
 fn message_rows(
     rows: &[(String, String)],
     dir: LayoutDirection,
-    c: &ControlColours,
+    window: &mut Window,
+    cx: &mut gpui::App,
 ) -> impl IntoElement + use<> {
+    let c = ControlColours::active(cx);
+    let scroll = window.use_keyed_state("hikari-message-box-rows-scroll", cx, |_, _| {
+        ScrollHandle::new()
+    });
+    let scroll = scroll.read(cx).clone();
     let rows = rows.iter().cloned().map(|(name, text)| {
         let text = div().text_align_by(&text).child(text);
         div()
             .pb(px(6.0))
             .child(div().text_color(rgba(c.muted)).child(name))
             .child(match dir {
-                LayoutDirection::Ltr => text.pl(px(16.0)),
-                LayoutDirection::Rtl => text.pr(px(16.0)),
+                LayoutDirection::Ltr => text.pl(px(16.0)).pr(px(12.0)),
+                LayoutDirection::Rtl => text.pr(px(16.0)).pl(px(12.0)),
             })
     });
-    div()
+    let list = div()
         .id("hikari-message-box-rows")
         .max_h(px(MESSAGE_BOX_ROWS_MAX_HEIGHT_PX))
         .overflow_y_scroll()
-        .children(rows.collect::<Vec<_>>())
+        .track_scroll(&scroll)
+        .children(rows.collect::<Vec<_>>());
+    let bar = ScrollBar::vertical("hikari-message-box-rows-bar", &scroll).always_on();
+    scroll_area(div(), list, bar)
 }
 
 /// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
