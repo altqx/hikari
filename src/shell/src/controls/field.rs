@@ -591,6 +591,7 @@ struct ComboPresets {
     i18n: Entity<I18nEntity>,
     tiers: Rc<[ComboTier]>,
     show_tiers: bool,
+    accent: bool,
 }
 
 impl ComboPresets {
@@ -620,6 +621,7 @@ impl ComboPresets {
         id: &ElementId,
         index: usize,
         name: &SharedString,
+        on_accent: bool,
         c: &ControlColours,
         cx: &App,
     ) -> Stateful<Div> {
@@ -651,9 +653,12 @@ impl ComboPresets {
             .text_ellipsis()
             .text_align_by(name)
             .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
+            .when(on_accent, |label| label.text_color(rgba(c.on_accent)))
             .child(name.clone());
         let chip = self.show_tiers.then(|| {
-            TierChip::new((id.clone(), format!("tier-{index}")), &self.i18n, tier).disabled(hidden)
+            TierChip::new((id.clone(), format!("tier-{index}")), &self.i18n, tier)
+                .disabled(hidden)
+                .on_accent(on_accent)
         });
         let row = row
             .relative()
@@ -701,6 +706,7 @@ pub struct ComboBox {
     focus: Option<FocusHandle>,
     search: Option<(Rc<[ChoiceDetail]>, ChoiceSearch)>,
     presets: Option<ComboPresets>,
+    list_min_width: f32,
     on_select: Option<SelectHandler>,
 }
 
@@ -717,13 +723,30 @@ impl ComboBox {
             i18n: i18n.clone(),
             tiers: tiers.into(),
             show_tiers,
+            accent: false,
         });
+        self
+    }
+
+    /// Fills the highlighted row of [`Self::presets`] with the accent colour.
+    pub fn accent_rows(mut self) -> Self {
+        if let Some(presets) = &mut self.presets {
+            presets.accent = true;
+        }
+        self
+    }
+
+    /// The open list is at least this wide, even when the face is narrower.
+    pub fn list_min_width(mut self, width: f32) -> Self {
+        self.list_min_width = width;
         self
     }
 
     pub const ROW_HEIGHT: f32 = 24.0;
     /// qt-final's `FieldBackground` implicit width, the narrowest a combo box draws by default.
     pub const MIN_WIDTH: f32 = 120.0;
+    /// What the face adds to the width of its text.
+    pub const TEXT_MARGINS: f32 = COMBO_TEXT_LEFT + COMBO_TEXT_RIGHT;
 
     pub fn new(id: impl Into<ElementId>, items: Vec<SharedString>, current: Option<usize>) -> Self {
         Self {
@@ -741,6 +764,7 @@ impl ComboBox {
             focus: None,
             search: None,
             presets: None,
+            list_min_width: 0.0,
             on_select: None,
         }
     }
@@ -1024,6 +1048,7 @@ impl RenderOnce for ComboBox {
                     .details(self.details)
                     .on_dismiss(dismiss);
                 list.presets = self.presets;
+                list.min_width = self.list_min_width;
                 if let Some(handler) = on_select {
                     list = list.on_select(move |index, window, cx| handler(index, window, cx));
                 }
@@ -1322,6 +1347,7 @@ pub struct ComboPopupList {
     details: Rc<[SharedString]>,
     current: Option<usize>,
     presets: Option<ComboPresets>,
+    min_width: f32,
     on_select: Option<SelectHandler>,
     on_dismiss: Option<DismissHandler>,
 }
@@ -1341,6 +1367,7 @@ impl ComboPopupList {
             details: Rc::default(),
             current,
             presets: None,
+            min_width: 0.0,
             on_select: None,
             on_dismiss: None,
         }
@@ -1422,17 +1449,18 @@ impl RenderOnce for ComboPopupList {
         let key_dismiss = Rc::clone(&dismiss);
         let key_items = Rc::clone(&items);
         let page = ((height / ComboBox::ROW_HEIGHT).floor() as isize).max(1);
+        let accent = self.presets.as_ref().is_some_and(|presets| presets.accent);
         let mut list = div()
             .id(self.id.clone())
             .track_focus(&focus)
             .track_scroll(&scroll)
             .role(accesskit::Role::ListBox)
             .occlude()
-            .w(self.anchor.size.width)
+            .w(self.anchor.size.width.max(px(self.min_width)))
             .h(px(height))
             .overflow_y_scroll()
             .p(px(1.0))
-            .bg(rgba(c.panel))
+            .bg(rgba(if accent { c.field } else { c.panel }))
             .border_1()
             .border_color(rgba(c.line))
             .rounded(px(POPUP_RADIUS))
@@ -1504,7 +1532,10 @@ impl RenderOnce for ComboPopupList {
                     }
                 });
             row = match &self.presets {
-                Some(presets) => presets.row(row, &self.id, index, text, &c, cx),
+                Some(presets) => {
+                    let on_accent = accent && Some(index) == highlighted;
+                    presets.row(row, &self.id, index, text, on_accent, &c, cx)
+                }
                 None => row.child(plain_row_label(text)),
             };
             if Some(index) == current && self.presets.is_none() {
@@ -1519,8 +1550,9 @@ impl RenderOnce for ComboPopupList {
                 );
             }
             if Some(index) == highlighted {
-                let pressed = over(c.pressed, Some(c.select));
-                row = row.bg(rgba(c.select)).active(move |s| s.bg(rgba(pressed)));
+                let fill = if accent { c.accent } else { c.select };
+                let pressed = over(c.pressed, Some(fill));
+                row = row.bg(rgba(fill)).active(move |s| s.bg(rgba(pressed)));
             }
             let row_pick = Rc::clone(&pick);
             row = row.on_click(move |_, window, cx| row_pick(index, window, cx));

@@ -526,7 +526,6 @@ impl ResampleDialogView {
         };
         let enabled = source.is_some_and(|s| s != current);
         Button::new(id, text)
-            .min_width(0.0)
             .disabled(!enabled)
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(res) = source else {
@@ -709,26 +708,29 @@ impl Render for ResampleDialogView {
             let aspect =
                 FormSection::new("resampleAspectSection", t("conversion-aspect-ratio", cx))
                     .child(
-                        SegmentedButtons::new(
-                            "resampleAspect",
-                            [
-                                t("conversion-keep-it", cx),
-                                t("conversion-stretch", cx),
-                                t("conversion-letterbox", cx),
-                                t("conversion-crop", cx),
-                            ]
-                            .into_iter()
-                            .map(Segment::new)
-                            .collect(),
-                            aspect_index.unwrap_or(usize::MAX),
-                        )
-                        .on_activate({
-                            let weak = weak.clone();
-                            move |i, window, cx| {
-                                let _ = weak
-                                    .update(cx, |this, cx| this.set_aspect(ASPECTS[i], window, cx));
-                            }
-                        }),
+                        div().flex().flex_row_for(dir).child(
+                            SegmentedButtons::new(
+                                "resampleAspect",
+                                [
+                                    t("conversion-keep-it", cx),
+                                    t("conversion-stretch", cx),
+                                    t("conversion-letterbox", cx),
+                                    t("conversion-crop", cx),
+                                ]
+                                .into_iter()
+                                .map(Segment::new)
+                                .collect(),
+                                aspect_index.unwrap_or(usize::MAX),
+                            )
+                            .on_activate({
+                                let weak = weak.clone();
+                                move |i, window, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.set_aspect(ASPECTS[i], window, cx)
+                                    });
+                                }
+                            }),
+                        ),
                     )
                     .child(hint(
                         tf(
@@ -804,24 +806,31 @@ impl Render for ResampleDialogView {
                 .child(edge_row((left, Spin::Left), (right, Spin::Right), self, cx))
                 .child(edge_row((top, Spin::Top), (bottom, Spin::Bottom), self, cx))
                 .child(
-                    CheckBox::new(
-                        "resampleSameOnBothSides",
-                        t("conversion-same-on-both-sides", cx),
-                    )
-                    .checked(self.same_on_both_sides)
-                    .on_toggle({
-                        let weak = weak.clone();
-                        move |on, window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.same_on_both_sides = on;
-                                this.sync_edge_enabled(cx);
-                                if on {
-                                    this.edge_edited(window, cx);
+                    div()
+                        .h(px(24.0))
+                        .flex()
+                        .flex_row_for(dir)
+                        .items_center()
+                        .child(
+                            CheckBox::new(
+                                "resampleSameOnBothSides",
+                                t("conversion-same-on-both-sides", cx),
+                            )
+                            .checked(self.same_on_both_sides)
+                            .on_toggle({
+                                let weak = weak.clone();
+                                move |on, window, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.same_on_both_sides = on;
+                                        this.sync_edge_enabled(cx);
+                                        if on {
+                                            this.edge_edited(window, cx);
+                                        }
+                                        cx.notify();
+                                    });
                                 }
-                                cx.notify();
-                            });
-                        }
-                    }),
+                            }),
+                        ),
                 )
                 .child(hint(t("conversion-added-to-or-cut-from", cx), cx))
                 .render(cx);

@@ -371,7 +371,8 @@ impl EventEmitter<PanelEvent> for StyleManagerView {}
 
 impl Focusable for StyleManagerView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+        self.edited_list_focus()
+            .unwrap_or_else(|| self.focus_handle.clone())
     }
 }
 
