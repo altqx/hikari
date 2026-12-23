@@ -2223,7 +2223,6 @@ impl<'a> Run<'a> {
         }
         self.report_run("all", generated, |w| w.number)?;
         self.delete_added_furigana()?;
-        set_undo_point(self.lua)?;
         self.problem_selection()
     }
 
@@ -2583,8 +2582,16 @@ pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {
     let shared_all = shared.clone();
     let apply_all = wrap_plain_fn(lua, move |lua, args: MultiValue| -> Result<MultiValue> {
         let subs = args.front().cloned().unwrap_or(Value::Nil);
-        let mut run = Run::new(lua, &shared_all, subs);
-        run.whole_run()
+        let selection = Run::new(lua, &shared_all, subs).whole_run()?;
+        set_undo_point(lua)?;
+        Ok(selection)
+    })?;
+
+    let shared_export = shared.clone();
+    let apply_on_export = wrap_plain_fn(lua, move |lua, args: MultiValue| -> Result<()> {
+        let subs = args.front().cloned().unwrap_or(Value::Nil);
+        Run::new(lua, &shared_export, subs).whole_run()?;
+        Ok(())
     })?;
 
     let shared_val_all = shared.clone();
@@ -2631,7 +2638,7 @@ pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {
         lua,
         gettext(lua, "Apply karaoke template")?,
         gettext(lua, "Applies karaoke effects from templates")?,
-        apply_all.clone(),
+        apply_all,
         Some(validate_all),
     )?;
     shared.register_builtin_macro(
@@ -2653,7 +2660,7 @@ pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {
             "Apply karaoke effect templates to the subtitles.\n\nSee the help file for information on how to use this.",
         )?,
         2000,
-        apply_all,
+        apply_on_export,
     )?;
     Ok(())
 }
