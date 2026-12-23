@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cache;
 mod frames;
 mod gradient;
 mod gradient_edit;
@@ -19,6 +20,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use cache::{
+    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
+};
 pub use gradient::settled_gradient;
 pub use gradient_edit::{kept_gradients, set_gradient};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};

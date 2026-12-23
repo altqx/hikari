@@ -20,6 +20,7 @@ hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
 hikari-visual-tools.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

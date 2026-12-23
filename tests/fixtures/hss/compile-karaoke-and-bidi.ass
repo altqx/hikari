@@ -3,7 +3,7 @@ ScriptType: v4.00+
 PlayResX: 1920
 PlayResY: 1080
 ScaledBorderAndShadow: yes
-HikariSub Source: ef66bd15d60e0fed1a3e588290558bcfc7eccf97980140c38d3c11197385ee71 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+HikariSub Source: 321cc0f017a81047981d14e912d9ddab0043be0b343090ca3d880a1c80022bd4 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding

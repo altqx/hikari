@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod bake;
 mod binding;
 mod blocks;
 mod convert;
@@ -8,6 +9,7 @@ mod draft;
 mod edit;
 mod effects;
 mod fs_includes;
+mod generated;
 mod info;
 mod line_details;
 mod line_kinds;
@@ -22,6 +24,9 @@ mod styles;
 mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
+pub use bake::{
+    Baked, GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,
@@ -33,6 +38,7 @@ pub use effects::{
     EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
 };
 pub use fs_includes::FsIncludeResolver;
+pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};

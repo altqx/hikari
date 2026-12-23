@@ -163,6 +163,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("convert.styleCatalog", ApplyMode::OnAction { owner: "hikari-tools::conversion" }),
     entry("convert.timePerCharacter", ApplyMode::OnAction { owner: "hikari-tools::conversion + hikari-tools-ui::shift_times_panel" }),
     entry("documents.alsoWriteAss", ApplyMode::OnAction { owner: "hikarisub::lifecycle::hss_saved" }),
+    entry("documents.generatedLines", ApplyMode::OnAction { owner: "hikarisub::lifecycle::hss_finished" }),
     entry("documents.newFormat", ApplyMode::OnAction { owner: "hikari-shell::adapters" }),
     entry("editing.cycleValues.alpha", ApplyMode::Live { owner: "hikari-editor-core::cycle_values + hikari-editor::panel" }),
     entry("editing.cycleValues.an", ApplyMode::Live { owner: "hikari-editor-core::cycle_values + hikari-editor::panel" }),
