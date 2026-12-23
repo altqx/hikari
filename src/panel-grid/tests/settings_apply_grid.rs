@@ -856,14 +856,18 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
             )
         })
     };
+    let window = cx.add_window(|_, _| gpui::Empty);
     let press = |x: f32, y: f32, shift: bool, cx: &mut TestAppContext| {
-        grid.update(cx, |grid, cx| {
-            let modifiers = gpui::Modifiers {
-                shift,
-                ..Default::default()
-            };
-            grid.handle_press_at(x, y, modifiers, false, cx);
+        let modifiers = gpui::Modifiers {
+            shift,
+            ..Default::default()
+        };
+        let pressed = window.update(cx, |_, window, cx| {
+            grid.update(cx, |grid, cx| {
+                grid.handle_press_at(x, y, modifiers, false, window, cx);
+            });
         });
+        pressed.unwrap();
         cx.run_until_parked();
     };
     let row_height = cx.read(grid_row_height);
@@ -1114,11 +1118,12 @@ body:
     };
     let source = HssId::parse("r6m2q4za").unwrap();
     let made = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];
-    let view = GeneratedView {
-        lines: Arc::new([(source.clone(), made)].into()),
-        sources: Arc::new([(source, SourceState::Ready)].into()),
+    let view_of = |made: &[GeneratedAssLine]| GeneratedView {
+        lines: Arc::new([(source.clone(), made.to_vec())].into()),
+        sources: Arc::new([(source.clone(), SourceState::Ready)].into()),
         ..GeneratedView::default()
     };
+    let view = view_of(&made);
     cx.update(|window, cx| {
         let log = Arc::clone(&asked);
         cx.update_global(|commands: &mut CommandRegistry, _| {
@@ -1126,6 +1131,13 @@ body:
                 log.lock().unwrap().push(args.clone());
                 Ok(serde_json::Value::Null)
             });
+            for id in [
+                "GRID_PASTE_COLUMNS",
+                "GLOBAL_PREVIOUS_FRAME",
+                "GLOBAL_NEXT_FRAME",
+            ] {
+                commands.register_handler(id, move |_, _, _| panic!("{id} ran"));
+            }
         });
         let store = GeneratedLinesStore::global(cx);
         store.update(cx, |store, cx| store.set(document, Some(view), cx));
@@ -1165,6 +1177,11 @@ body:
         [karaoke].into()
     );
     cx.simulate_keystrokes("ctrl-x backspace down enter");
+    cx.update(|window, cx| {
+        let paste = "GRID_PASTE_COLUMNS";
+        CommandRegistry::dispatch_global(paste, &serde_json::Value::Null, Some(window), cx).unwrap()
+    });
+    cx.run_until_parked();
     let typed = |index: usize, key: &str, text: Option<&str>| serde_json::json!({ "line": karaoke.0, "index": index, "key": key, "text": text });
     assert_eq!(
         *asked.lock().unwrap(),
@@ -1172,6 +1189,7 @@ body:
             serde_json::json!({ "line": karaoke.0, "index": 0, "then": "GRID_CUT" }),
             typed(0, "backspace", None),
             typed(1, "enter", Some("\n")),
+            serde_json::json!({ "line": karaoke.0, "index": 1, "then": "GRID_PASTE_COLUMNS" }),
         ]
     );
     assert!(cx.read(|cx| session.read(cx).document().lines().eq(before.lines())));
@@ -1190,7 +1208,17 @@ body:
     show(true, cx);
     assert_eq!(cells(GridColumn::Text, cx), unfolded, "it stays unfolded");
 
-    cx.simulate_keystrokes("down left");
+    cx.simulate_keystrokes("down down");
+    cx.update(|_, cx| {
+        let store = GeneratedLinesStore::global(cx);
+        let fewer = view_of(&made[..1]);
+        store.update(cx, |store, cx| store.set(document, Some(fewer), cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi", "mi"]);
+    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(2));
+
+    cx.simulate_keystrokes("left");
     assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
     assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
 }

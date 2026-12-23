@@ -85,7 +85,8 @@ use crate::group_description::GroupDescriptionEdit;
 use crate::hss_rows::{same_source_rows, source_rows};
 use crate::karaoke_strip::{KARAOKE_ICON, KaraokeStrip, StripCache, paint_source_glyph};
 use crate::made_rows::{
-    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, tool_icon,
+    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, run_after_press,
+    tool_command, tool_icon,
 };
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
@@ -1598,6 +1599,7 @@ impl GridView {
         local_y: f32,
         modifiers: Modifiers,
         double_click: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<GridClickEvent> {
         if self.layout.on_horizontal_bar(local_y) {
@@ -1652,7 +1654,7 @@ impl GridView {
         let line_id = self.line_at_row(proxy_row)?;
         if self.made_label_at(local_x, proxy_row).is_some() {
             if !double_click {
-                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, cx);
+                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, window, cx);
             }
             return None;
         }
@@ -1669,9 +1671,10 @@ impl GridView {
                 self.toggle_fold(first, cx);
                 return None;
             }
-            if let Some(tool) = self.source_tool_at(local_x, proxy_row) {
+            let tool = self.source_tool_at(local_x, proxy_row);
+            if let Some(command) = tool.and_then(tool_command) {
                 self.apply_row_click(proxy_row, modifiers, cx);
-                self.open_source_tool(tool, cx);
+                run_after_press(command, json!({ "edit": true }), window, cx);
                 return None;
             }
         }
@@ -2207,7 +2210,7 @@ impl GridView {
         let double_click = event.click_count >= 2;
         if self.layout.on_horizontal_bar(y) {
             window.prevent_default();
-            self.handle_press_at(x, y, event.modifiers, double_click, cx);
+            self.handle_press_at(x, y, event.modifiers, double_click, window, cx);
             return;
         }
         window.focus(&self.focus_handle, cx);
@@ -2230,7 +2233,7 @@ impl GridView {
             });
         }
         if self
-            .handle_press_at(x, y, event.modifiers, double_click, cx)
+            .handle_press_at(x, y, event.modifiers, double_click, window, cx)
             .is_some()
             && !event.modifiers.shift
             && !event.modifiers.control
@@ -2310,6 +2313,25 @@ impl GridView {
         }
     }
 
+    /// Folds or unfolds with Left and Right. True when the key did something.
+    fn fold_with_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let foldable = match ks.key.as_str() {
+            "left" => GridFoldState::Unfolded,
+            "right" => GridFoldState::Folded,
+            _ => return false,
+        };
+        if ks.modifiers.modified() {
+            return false;
+        }
+        match self.fold_at_active_row(foldable) {
+            Some(first) => {
+                self.toggle_fold(first, cx);
+                true
+            }
+            None => self.made_row_key(&ks.key, cx),
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         if (ks.modifiers.control || ks.modifiers.platform)
@@ -2332,15 +2354,8 @@ impl GridView {
         }
         match ks.key.as_str() {
             "left" | "right" => {
-                let (foldable, delta) = if ks.key == "left" {
-                    (GridFoldState::Unfolded, -1)
-                } else {
-                    (GridFoldState::Folded, 1)
-                };
-                match self.fold_at_active_row(foldable) {
-                    Some(first) if !ks.modifiers.modified() => self.toggle_fold(first, cx),
-                    _ if !ks.modifiers.modified() && self.made_row_key(&ks.key, cx) => {}
-                    _ => self.move_column(delta, cx),
+                if !self.fold_with_key(ks, cx) {
+                    self.move_column(if ks.key == "left" { -1 } else { 1 }, cx);
                 }
             }
             "up" | "down" | "pageup" | "pagedown" | "home" | "end" => {
@@ -4973,6 +4988,15 @@ impl GridPanelView {
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
             .is_some_and(|p| p.allow_numpad_hotkeys);
+        let own = cx.try_global::<KeymapHandle>().is_some_and(|h| {
+            let keymap = h.0.read(cx).keymap();
+            keymap.own_shortcut(HotkeyWindow::Grid, ks).is_some()
+        });
+        if !own && grid.is_focused(window) && self.grid.update(cx, |g, cx| g.fold_with_key(ks, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let action_id = cx.try_global::<KeymapHandle>().and_then(|h| {
             h.0.read(cx)
                 .keymap()

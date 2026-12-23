@@ -21,7 +21,7 @@ How the Grid shows the [HikariSub Source File](../formats/hss.md)'s kinds of dat
 | Generated Line | Unfolded: at 60 % opacity, indented 12 units under its source line, with no row number (the # column shows `↳`). One that the user changed has a dot | Enter and typing go to the source line first ([below](#typing-in-a-generated-line)) |
 | Included Line | `muted`, with the file name ("op.hss") in the # column's tooltip and a 3-unit `line` stripe at the leading edge | Read-only. **Open include** opens the file |
 
-- **Marks** on a row's # column: a note is the `qc-notes` glyph (a review note in `accent`, a QC note as today), a bookmark as today, and a source with an effect or motion block has the tool's glyph (`tool-gradient`, `motion-apply`). A click on that glyph opens the tool on its block. Source control's row marks sit beside them ([source-control.md](source-control.md#row-marks)).
+- **Marks** on a row's # column: a note is the `qc-notes` glyph (a review note in `accent`, a QC note as today), a bookmark as today, and a source with an effect or motion block has the tool's glyph (`tool-gradient`, `motion-apply`). A click on that glyph opens the tool on its block; `split-frames` has no settings, so a click there only selects the row. Source control's row marks sit beside them ([source-control.md](source-control.md#row-marks)).
 - **Columns.** Karaoke rows leave CPS and Wraps empty.
 
 ## The label of a source line

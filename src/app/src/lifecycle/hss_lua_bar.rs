@@ -23,6 +23,8 @@ use crate::projects;
 
 /// Allows the Lua of the document as it is now.
 pub(crate) const RUN_TEMPLATES: &str = "app.hss.run_templates";
+/// Asks whether the Lua of the document may run.
+const ASK_ABOUT_LUA: &str = "app.hss.ask_about_lua";
 const TRUST_FOLDER: &str = "app.hss.trust_folder";
 const CLOSE_BAR: &str = "app.hss.close_templates_bar";
 /// Opens the Template editor on `block`, or on the first template of the active karaoke Line.
@@ -170,6 +172,9 @@ pub(super) fn register(cx: &mut App) {
         });
         for (command, run) in [
             (RUN_TEMPLATES, allow_hss_lua as fn(DocumentId, &mut App)),
+            (ASK_ABOUT_LUA, |id, cx| {
+                ask_before_compile(id, Box::new(|_, _| {}), cx);
+            }),
             (TRUST_FOLDER, ask_to_trust_folder),
             (CLOSE_BAR, close_hss_lua_bar),
         ] {
