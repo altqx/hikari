@@ -5,6 +5,7 @@ use hikari_automation::{
     native_scripts, recommended_script_specs, reinstall_plan, reset_automation_folder,
 };
 use hikari_hotkeys::{hotkey_id_of, hotkey_symbol};
+use hikari_settings::{OldAppFolders, UserFolder};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -84,6 +85,7 @@ fn fill_user_folder(dir: &TempDir) {
     write_file(&dir.at("automation/notes.txt"), b"notes");
     write_file(&dir.at("config/l0.DependencyControl.json"), b"{}");
     write_file(&dir.at("settings.toml"), b"[automation]\n");
+    write_file(&dir.at(".bundled-files"), b"0 *\n");
 }
 
 #[cfg(unix)]
@@ -139,6 +141,81 @@ fn the_first_run_moves_everything_and_records_it() {
     assert!(is_dir_empty(&dir.at("automation")));
     assert!(!dir.at("config").exists());
     assert_eq!(read_bytes(&dir.at("settings.toml")), b"[automation]\n");
+    assert!(dir.at(".automation-reset").exists());
+}
+
+#[test]
+fn upgrading_from_an_old_beta_keeps_every_file_of_the_user() {
+    let dir = TempDir::new("upgrade");
+    let old = dir.path.join("old");
+    let mut record = String::from("0 *\n");
+    for (rel, bundled, now) in [
+        ("automation/autoload/kara-templater.lua", "old", "old"),
+        ("automation/autoload/changed.lua", "old", "mine"),
+        ("dictionaries/en_US.dic", "old", "old"),
+        ("dictionaries/de_DE.dic", "old", "mine"),
+    ] {
+        write_file(&old.join(rel), now.as_bytes());
+        record.push_str(&format!("{} {rel}\n", sha256_hex(bundled.as_bytes())));
+    }
+    write_file(&old.join("automation/autoload/own.lua"), b"own");
+    write_file(&old.join(".bundled-files"), record.as_bytes());
+
+    let program = dir.path.join("program");
+    let mut listing = String::new();
+    for rel in [
+        "Automation/automation/Autoload/changed.lua",
+        "Dictionary/en_US.dic",
+        "Dictionary/de_DE.dic",
+    ] {
+        write_file(&program.join(rel), b"new");
+        listing.push_str(&format!("{} {rel}\n", sha256_hex(b"new")));
+    }
+    write_file(&program.join("bundled-files.sha256"), listing.as_bytes());
+
+    let folder = UserFolder::new(dir.root(), dir.path.join("cache"));
+    let earlier = OldAppFolders {
+        data: Some(old),
+        ..Default::default()
+    };
+    assert!(folder.move_in(&earlier, false).any_moved);
+    let reset = reset_automation_folder(folder.root(), TODAY);
+    let seeded = folder
+        .seed_automation(&program)
+        .and(folder.seed_dictionaries(&program));
+
+    assert_eq!(reset.outcome, AutomationResetOutcome::Moved);
+    assert!(seeded.failed.is_empty());
+    let backup = |rel: &str| read_bytes(&dir.backup(&format!("/automation/autoload/{rel}")));
+    assert_eq!(backup("own.lua"), b"own");
+    assert_eq!(backup("changed.lua"), b"mine");
+    assert_eq!(
+        read_bytes(&dir.at("automation/autoload/changed.lua")),
+        b"new"
+    );
+    assert!(!dir.at("automation/autoload/kara-templater.lua").exists());
+    assert_eq!(read_bytes(&dir.at("dictionaries/en_US.dic")), b"new");
+    assert_eq!(read_bytes(&dir.at("dictionaries/de_DE.dic")), b"mine");
+    assert_eq!(
+        reset_automation_folder(folder.root(), TODAY).outcome,
+        AutomationResetOutcome::None
+    );
+}
+
+#[test]
+fn a_folder_without_a_record_of_copied_scripts_keeps_its_scripts() {
+    let dir = TempDir::new("no-record");
+    fs::create_dir_all(dir.root()).unwrap();
+    fill_user_folder(&dir);
+    fs::remove_file(dir.at(".bundled-files")).unwrap();
+
+    let report = reset_automation_folder(&dir.root(), TODAY);
+    assert_eq!(report.outcome, AutomationResetOutcome::None);
+    assert_eq!(
+        read_bytes(&dir.at("automation/autoload/mine.lua")),
+        b"-- mine"
+    );
+    assert!(dir.at("config/l0.DependencyControl.json").exists());
     assert!(dir.at(".automation-reset").exists());
 }
 
