@@ -356,7 +356,10 @@ impl EditorPanel {
         let sub_shared = cx.subscribe(&shared, |this, _, _diff, cx| {
             this.reload_from_active(cx);
         });
-        let sub_settings = cx.subscribe(&settings, |this, _, _event: &SettingsChanged, cx| {
+        let sub_settings = cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+            if event.is_only_about("audio.") {
+                return;
+            }
             this.load_settings(cx);
             this.reload_from_active(cx);
         });
@@ -4384,15 +4387,14 @@ impl Render for EditorPanel {
         let inspector = self.render_inspector(window, cx);
         let weak = cx.entity().downgrade();
         let measure = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let width = f32::from(bounds.size.width);
-                cx.defer(move |cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if (this.panel_width - width).abs() > 0.5 {
-                            this.panel_width = width;
-                            cx.notify();
-                        }
-                    });
+                let _ = weak.update(cx, |this, cx| {
+                    if (this.panel_width - width).abs() > 0.5 {
+                        this.panel_width = width;
+                        window.redraw_before_present();
+                        cx.notify();
+                    }
                 });
             },
             |_, _, _, _| {},

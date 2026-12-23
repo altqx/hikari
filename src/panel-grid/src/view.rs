@@ -357,6 +357,9 @@ impl GridView {
                 this.pending_self_writes = this.pending_self_writes.saturating_sub(1);
                 return;
             }
+            if ev.is_only_about("audio.") {
+                return;
+            }
             let next = GridPreferences::from_settings(entity.read(cx), window);
             let filter_event = if ev.full_reload {
                 this.prefs.filter_differs(&next)

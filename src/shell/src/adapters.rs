@@ -46,6 +46,14 @@ pub struct SettingsChanged {
     pub full_reload: bool,
 }
 
+impl SettingsChanged {
+    pub fn is_only_about(&self, prefix: &str) -> bool {
+        !self.full_reload
+            && !self.changed_ids.is_empty()
+            && self.changed_ids.iter().all(|id| id.starts_with(prefix))
+    }
+}
+
 enum SettingsBackend {
     File(Box<FileStore>),
     Memory {
