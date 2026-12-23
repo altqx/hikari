@@ -461,7 +461,7 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
     let mut options = effects.options();
     options.trust_lua = false;
     restrict_sources(&mut options, params);
-    let candidates = graph_candidates(document, &name, &style, &graph);
+    let candidates = graph_candidates(document, &style, &graph);
     let sources: Vec<_> = candidates.iter().map(|line| line.id).collect();
     let file_run = graph_at.and_then(|line| file_run(document, line, graph.seed, sources));
     if let Some(run) = &file_run {

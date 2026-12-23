@@ -69,7 +69,7 @@ fn run_graph(
         return Err(GeneratorFailure::Stopped);
     }
     let is_error = |problem: &&NodeEffectProblem| problem.severity == ProblemSeverity::Error;
-    let mut errors = run.problems.iter().filter(is_error);
+    let errors = run.problems.iter().filter(is_error);
     if let Some(problem) = errors.clone().find(|problem| problem.line.is_none()) {
         return Err(failure(problem));
     }
@@ -92,7 +92,7 @@ fn run_graph(
             lines.push(generated_line(line));
         }
     }
-    while let Some(problem) = errors.next() {
+    for problem in errors {
         if let Some(source) = problem.line.and_then(|line| block_of.get(&line)) {
             by_source
                 .entry((*source).clone())
@@ -290,7 +290,8 @@ mod tests {
     #[test]
     fn a_preview_in_the_document_draws_what_the_file_makes() {
         let graph = SPARKLES.replace("SCOPE", "line");
-        let template = "[template t5w7r2ba]\nclass: line\nstyle: Plain\ntemplater: karaok\nbody:\n  x\n\n";
+        let template =
+            "[template t5w7r2ba]\nclass: line\nstyle: Plain\ntemplater: karaok\nbody:\n  x\n\n";
         let lines = karaoke("p7d4n2ce", "1") + &karaoke("p7d4n2cf", "2");
         let source = file(&graph, &(template.to_owned() + &lines));
         let made = compiled(&source, LuaPermission::Denied).expect("it compiles");
