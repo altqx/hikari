@@ -20,6 +20,7 @@ use crate::dialogs::close_dialogs_of;
 use crate::events::PluginEvents;
 use crate::files::forget_files;
 use crate::jobs::{job_began, job_ended, job_progressed, work_changed};
+use crate::market::tell_plugin_idle;
 use crate::panels::announce_shown_panels;
 use crate::quick_input::forget_popups;
 use crate::runtime::PluginRuntimeGlobal;
@@ -320,6 +321,11 @@ pub(crate) fn plugin_load_error(plugin: &str, cx: &App) -> String {
     read_process(plugin, cx, |process| process.load_error().to_owned()).unwrap_or_default()
 }
 
+/// Whether the plugin works on something, or has work waiting.
+pub(crate) fn plugin_is_busy(plugin: &str, cx: &App) -> bool {
+    read_process(plugin, cx, PluginProcess::is_busy).unwrap_or(false)
+}
+
 /// Whether the plugin is answering something the user just did, and so may open a popup.
 pub fn plugin_answers_user(plugin: &str, cx: &App) -> bool {
     read_process(plugin, cx, PluginProcess::answers_user).unwrap_or(false)
@@ -534,6 +540,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
                 }
             };
             set_run_state(plugin, Some(error), cx);
+            tell_plugin_idle(plugin, cx);
         }
         Notice::CommandEnded {
             ticket,
@@ -559,6 +566,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
             if let Some(api) = PluginApiFallback::of(cx) {
                 api.unit_ended(plugin, cx);
             }
+            tell_plugin_idle(plugin, cx);
         }
         Notice::JobBegan { work, title, .. } => {
             job_began(plugin, &work, title, cx);

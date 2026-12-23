@@ -115,6 +115,7 @@ use hikari_perf::command::{
 };
 use hikari_plugins_ui::{
     PluginQuickInput, PluginRuntimeGlobal, let_plugins_start, register_plugins_ui,
+    start_marketplace,
 };
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
@@ -1667,6 +1668,7 @@ fn run() -> ExitCode {
                         Box::new(move |_window: &mut Window, cx: &mut App| {
                             if !quit_after_first {
                                 let_plugins_start(cx);
+                                start_marketplace(cx);
                             }
 
                             if quit_after_first && idle_ms == 0 {

@@ -611,6 +611,13 @@ impl PluginProcess {
         self.running.as_ref().is_some_and(|r| r.still_working)
     }
 
+    pub fn is_busy(&self) -> bool {
+        self.running.is_some()
+            || self.job.is_some()
+            || !self.queue.is_empty()
+            || !self.program_events.is_empty()
+    }
+
     pub fn in_job(&self) -> bool {
         self.job.is_some()
     }

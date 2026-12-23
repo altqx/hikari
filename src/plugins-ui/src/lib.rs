@@ -7,15 +7,20 @@ mod dialogs;
 pub mod events;
 pub mod files;
 mod formats;
+mod installed_icon;
 pub mod installing;
 mod jobs;
 pub mod manager;
 mod manifest_text;
+pub mod market;
+pub mod market_client;
+mod market_view;
 pub mod marketplace;
 mod package_files;
 pub mod panel;
 pub mod panels;
 pub mod processes;
+mod question;
 pub mod quick_input;
 pub mod runtime;
 pub mod settings_page;
@@ -33,20 +38,21 @@ pub use commands::{
     palette_commands, run_palette_command,
 };
 pub use controller::{
-    InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
-    SelectedPluginTarget,
+    PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use files::{PluginFileAccess, PluginFileAccessHandle, forget_plugin_folder};
 pub use formats::{
     FormatProblem, PluginFormat, export_through_plugin, import_through_plugin, plugin_formats,
 };
-pub use installing::{PluginContentChecks, PluginFilesGuard, install_reviewed, plugin_installer};
-pub use manifest_text::{package_read_text, refusal_text};
-pub use package_files::package_file;
-pub use panel::{
-    CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
+pub use installing::{
+    PluginContentChecks, PluginFilesGuard, ask_uninstall, install_dev_folder, install_package_file,
+    install_reviewed, pick_plugin_package, plugin_installer,
 };
+pub use manifest_text::{package_read_text, refusal_text};
+pub use market::{MarketplaceHandle, follow_install_link, install_marketplace, start_marketplace};
+pub use package_files::package_file;
+pub use panel::{PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView};
 pub use panels::{
     COMMAND_PANEL_MENU, PluginPanel, plugin_panel_about, plugin_panel_menu, plugin_panel_missing,
     plugin_panels,
@@ -74,10 +80,10 @@ pub use suggestions::{
 };
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
-    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PLUGIN_SERVICES, PluginApi,
-    PluginApiFallback, PluginMarks, PluginsUnsandboxed, ShowPanel, clear_plugin_marks,
-    install_dev_folder, load_installed_plugins, open_plugins_panel, plugin_marks, plugins_changed,
-    register_plugins_wiring, report_program_refusal, report_sandbox_refusal, set_plugin_enabled,
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, COMMAND_PLUGINS, PLUGIN_SERVICES,
+    PluginApi, PluginApiFallback, PluginMarks, PluginsUnsandboxed, QuestionAnswer, ShowPanel,
+    clear_plugin_marks, open_plugins_panel, plugin_marks, plugins_changed, register_plugins_wiring,
+    report_program_refusal, report_sandbox_refusal, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

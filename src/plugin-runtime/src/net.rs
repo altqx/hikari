@@ -18,6 +18,13 @@ pub const MAX_REDIRECTS: usize = 5;
 const MAX_HEADERS: usize = 64;
 const MAX_HEADER_BYTES: usize = 8192;
 
+const SLOWEST_BYTES_PER_MS: u64 = 32;
+
+/// The time to allow a download of `bytes`, down to 32 kB/s.
+pub fn transfer_timeout_ms(bytes: usize) -> u64 {
+    2 * TIMEOUT_MS + bytes as u64 / SLOWEST_BYTES_PER_MS
+}
+
 const ALLOWED_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 /// The headers a plugin can't set, besides `proxy-…`.
 const APP_HEADERS: &[&str] = &[
@@ -444,6 +451,10 @@ impl HttpTransport for UreqTransport {
         } else {
             &self.direct
         };
+        let http_req = agent
+            .configure_request(http_req)
+            .timeout_global(Some(Duration::from_millis(request.timeout_ms)))
+            .build();
         let response = send_through(agent, proxy.as_ref(), http_req).map_err(|err| match err {
             ureq::Error::Timeout(_) => NetError::refused("timeout", "the request timed out"),
             ureq::Error::HostNotFound => NetError::refused("failed", "the host was not found"),

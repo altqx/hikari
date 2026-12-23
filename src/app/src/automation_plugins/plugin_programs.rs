@@ -93,9 +93,9 @@ struct Shared {
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
-    replaced: Mutex<BTreeSet<String>>,
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
+    replaced: Mutex<BTreeSet<String>>,
     revision: AtomicU64,
     problem_sets: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
@@ -168,13 +168,12 @@ struct Tracked {
     started: BTreeSet<String>,
 }
 
-pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
+pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: &mut App) {
     let Some(user_folder) = user_folder else {
         return;
     };
     log_missing_sandbox(cx);
     let programs_root = user_folder.join("plugin-programs");
-    let transport = Arc::new(UreqTransport::new());
     let installed = Arc::new(PluginProgramDownloads::new(
         programs_root.clone(),
         transport.clone(),
@@ -636,7 +635,6 @@ fn sync_plugins(
         .retain(|id| wanted.contains(id) && !replaced.contains(id));
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
-            tracked.started.remove(id);
             global.programs.end(id);
         }
     }

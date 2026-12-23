@@ -1,22 +1,19 @@
-use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, BorrowAppContext as _, Global, SharedString};
+use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
-use hikari_plugin_runtime::installer::{InstallReview, Installer};
+use hikari_plugin_runtime::installer::Installer;
 use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec,
-    FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, OpenFolderRequest,
-    ToastHandle, ToastLevel,
+    CommandAvailability, CommandError, CommandRegistry, I18nHandle, MessageBoxSpec, ToastHandle,
+    ToastLevel,
 };
 use serde_json::{Value, json};
 
@@ -24,8 +21,11 @@ use crate::commands::refresh_plugin_commands;
 use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
 use crate::files::serve_files;
+use crate::installing::{
+    install_dev_folder, install_package_file, pick_dev_folder, pick_plugin_package,
+    plugin_installer,
+};
 use crate::manager::PluginManagerController;
-use crate::manifest_text::refusal_text;
 use crate::panel::PANEL_PLUGINS;
 use crate::panels::{COMMAND_PANEL_MENU, choose_panel_menu, dock_id};
 use crate::processes::{
@@ -39,17 +39,32 @@ use crate::status_items::{self, StatusItemOutcome};
 use crate::surface::values::text;
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
+pub const COMMAND_INSTALL_FILE: &str = "PLUGINS_INSTALL_FILE";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
 pub(crate) const PLUGIN_API_VERSION: i64 = 1;
 
 /// Shows a dock panel by id; supplied by the app, which owns the dock.
 pub type ShowPanel = Arc<dyn Fn(&str, &mut App) + Send + Sync>;
-/// Opens a modal question in the active main window.
-pub type AskQuestion = Arc<dyn Fn(DialogSpec, &mut App) + Send + Sync>;
+/// Gets the id of the choice that closed a question.
+pub type QuestionAnswer = Box<dyn FnOnce(&str, &mut App)>;
+/// Asks a question over the active main window.
+pub type AskQuestion = Arc<dyn Fn(MessageBoxSpec, QuestionAnswer, &mut App) + Send + Sync>;
 
-/// The installed plugin the Plugins panel shows next, asked for from elsewhere.
-#[derive(Clone, Default)]
-pub struct PluginsPanelRequest(pub Option<String>);
+/// What the Plugins panel shows next, asked for from elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PluginsPanelRequest {
+    #[default]
+    None,
+    Installed(String),
+    /// Chooses a plugin in the Installed view, but doesn't leave the Marketplace view.
+    Choose(String),
+    /// The Marketplace view. An unknown `category` shows them all.
+    Market {
+        search: String,
+        category: String,
+        listing: Option<String>,
+    },
+}
 
 impl Global for PluginsPanelRequest {}
 
@@ -133,6 +148,18 @@ struct PluginsUiHooks {
 
 impl gpui::Global for PluginsUiHooks {}
 
+pub(crate) fn ask(spec: MessageBoxSpec, answer: QuestionAnswer, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() {
+        (hooks.ask)(spec, answer, cx);
+    }
+}
+
+pub(crate) fn show_plugins_panel(cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() {
+        (hooks.show_panel)(PANEL_PLUGINS, cx);
+    }
+}
+
 fn host_binary() -> PathBuf {
     let name = format!("hikari-plugin-host{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
@@ -146,35 +173,26 @@ pub(crate) fn manager_for(rt: &PluginRuntimeGlobal) -> PluginManagerController {
     PluginManagerController::new(user_dir, PLUGIN_API_VERSION)
 }
 
-/// Registers every plugin in the user folder's `plugins.json` with the runtime; returns how many.
-pub fn load_installed_plugins(rt: &PluginRuntimeGlobal) -> usize {
-    let mut manager = manager_for(rt);
-    let Ok(registry) = manager.registry() else {
-        return 0;
+/// Registers every plugin in the user folder's `plugins.json` with the runtime.
+pub(crate) fn load_installed_plugins(rt: &PluginRuntimeGlobal, cx: &App) {
+    let Some(installer) = plugin_installer(cx) else {
+        return;
     };
-    let Some(installer) = manager.installer() else {
-        return 0;
-    };
-    registry
-        .keys()
-        .filter(|id| load_plugin(rt, installer, id))
-        .count()
+    for id in installer.registry().unwrap_or_default().keys() {
+        load_plugin(rt, &installer, id, cx);
+    }
 }
 
-/// Registers the plugin with the runtime as `plugins.json` has it; returns whether it is there.
-pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &str) -> bool {
+/// Registers what `plugins.json` says of one plugin with the runtime. Does nothing if it isn't installed.
+pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &str, cx: &App) {
     let Ok(registry) = installer.registry() else {
-        return false;
+        return;
     };
     let (Some(installed), Ok(manifest)) = (registry.get(id), installer.installed_manifest(id))
     else {
-        return false;
+        return;
     };
-    let root = if installed.source == Source::Dev && !installed.path.is_empty() {
-        PathBuf::from(&installed.path)
-    } else {
-        installer.code_folder(id)
-    };
+    let root = installer.code_folder(id);
     let data_dir = installer.data_folder(id);
     let launch = (!manifest.wasm.is_empty()).then(|| HostLaunchConfig {
         host_binary: host_binary(),
@@ -186,9 +204,18 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
         compiled_dir: installer.compiled_folder(id),
         background: manifest.permissions.background.is_some(),
     });
-    let snapshot = PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
+    let old_code = manifest
+        .has_only_old_code()
+        .then(|| tr(cx, "plugins-made-for-an-older-hikarisub", &[]));
+    let previous_runs = installer
+        .previous_manifest(id)
+        .is_ok_and(|previous| !previous.has_only_old_code());
+    let mut snapshot =
+        PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
+    snapshot.take_choices(installed);
+    snapshot.last_error = old_code;
+    snapshot.rollback_version = snapshot.rollback_version.filter(|_| previous_runs);
     rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
-    true
 }
 
 /// Turns a plugin on or off, saves it in `plugins.json` and updates its contributions.
@@ -196,17 +223,17 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return Err("plugin runtime is not installed".to_owned());
     };
-    let key = rt.with_state(|st| {
-        st.plugins.get(plugin_id).map(|p| {
-            if p.is_dev {
-                dev_key(plugin_id)
-            } else {
-                plugin_id.to_owned()
-            }
-        })
-    });
-    if let Some(key) = key {
-        manager_for(&rt).set_enabled(&key, enabled)?;
+    if rt.with_state(|st| st.plugins.contains_key(plugin_id)) {
+        let installer = plugin_installer(cx)
+            .ok_or_else(|| tr(cx, "plugins-plugins-need-a-user-folder", &[]))?;
+        let revoked = installer
+            .registry()?
+            .get(plugin_id)
+            .is_some_and(|plugin| plugin.revoked.is_some());
+        if enabled && revoked {
+            return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+        }
+        installer.set_enabled(plugin_id, enabled)?;
     }
     rt.with_state_mut(|st, bridge| st.set_plugin_enabled(bridge, plugin_id, enabled));
     rt.sync_plugin_shortcuts_to_keymap(plugin_id, cx);
@@ -285,13 +312,10 @@ fn report_not_started(plugin_id: &str, title: &str, reason: String, cx: &mut App
 
 /// Shows the Plugins panel, at `plugin` when given.
 pub fn open_plugins_panel(plugin: Option<&str>, cx: &mut App) {
-    let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() else {
-        return;
-    };
     if let Some(plugin) = plugin {
-        cx.set_global(PluginsPanelRequest(Some(plugin.to_owned())));
+        cx.set_global(PluginsPanelRequest::Installed(plugin.to_owned()));
     }
-    (hooks.show_panel)(PANEL_PLUGINS, cx);
+    show_plugins_panel(cx);
 }
 
 pub(crate) fn plugin_name(plugin: &str, cx: &App) -> String {
@@ -312,119 +336,6 @@ pub(crate) fn notice(plugin: &str, level: ToastLevel, title: &str, detail: &str,
         toasts.update(cx, |host, cx| {
             host.push_notice(level, name, text, cx);
         });
-    }
-}
-
-fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
-    let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() else {
-        return;
-    };
-    let manifest = &review.package.manifest;
-    let name = if manifest.name.is_empty() {
-        manifest.id.clone()
-    } else {
-        manifest.name.clone()
-    };
-    let question = tr(
-        cx,
-        "plugins-load-from-its-folder",
-        &[("arg1", name.clone()), ("arg2", manifest.version.clone())],
-    );
-    let detail = tr(
-        cx,
-        "plugins-a-dev-plugin-runs-from",
-        &[("arg1", folder.display().to_string())],
-    );
-    let spec = DialogSpec {
-        message: Some(SharedString::from(format!("{question}\n\n{detail}"))),
-        buttons: vec![
-            DialogButton {
-                id: Cow::Borrowed("install"),
-                label_ftl: Cow::Borrowed("plugins-load-dev-plugin"),
-                role: DialogButtonRole::Primary,
-            },
-            DialogButton {
-                id: Cow::Borrowed("cancel"),
-                label_ftl: Cow::Borrowed("plugins-cancel"),
-                role: DialogButtonRole::Cancel,
-            },
-        ],
-        on_close: Some(Box::new(move |choice, cx| {
-            if choice != Some("install") {
-                return;
-            }
-            let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
-                return;
-            };
-            match manager_for(&rt).load_dev(&folder) {
-                Ok(_) => {
-                    load_installed_plugins(&rt);
-                    plugins_changed(cx);
-                }
-                Err(err) => toast(
-                    ToastLevel::Error,
-                    format!("{}\n{err}", tr(cx, "plugins-plugin-not-installed", &[])),
-                    cx,
-                ),
-            }
-        })),
-        ..DialogSpec::new("pluginInstallQuestion", "plugins-load-dev-plugin")
-    };
-    (hooks.ask)(spec, cx);
-}
-
-fn pick_dev_folder(cx: &mut App) -> Result<(), CommandError> {
-    let backend = cx
-        .try_global::<FileDialogService>()
-        .map(|s| Arc::clone(s.backend()))
-        .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
-    let prompt = SharedString::from(tr(cx, "plugins-install-dev-plugin", &[]));
-    backend.open_folders(
-        OpenFolderRequest {
-            role: FileDialogRole::Custom("pluginDev"),
-            prompt_ftl: Cow::Borrowed("plugins-install-dev-plugin"),
-            multiple: false,
-            initial_dir: None,
-        },
-        PathBuf::new(),
-        prompt,
-        cx,
-        Box::new(|outcome, cx| {
-            let FileDialogOutcome::Selected(paths) = outcome else {
-                return;
-            };
-            let Some(folder) = paths.into_iter().next() else {
-                return;
-            };
-            install_dev_folder(&folder, cx);
-        }),
-    );
-    Ok(())
-}
-
-/// Reviews the plugin in `folder` and asks before loading it as a dev plugin.
-pub fn install_dev_folder(folder: &Path, cx: &mut App) {
-    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
-        return;
-    };
-    let manager = manager_for(&rt);
-    let Some(installer) = manager.installer() else {
-        toast(
-            ToastLevel::Error,
-            tr(cx, "plugins-plugins-need-a-user-folder", &[]),
-            cx,
-        );
-        return;
-    };
-    match installer.review_dev(folder) {
-        Ok(review) => ask_install(review, folder.to_path_buf(), cx),
-        Err(refusal) => {
-            let why = cx
-                .try_global::<I18nHandle>()
-                .map(|i18n| refusal_text(&refusal, i18n.0.read(cx).runtime()))
-                .unwrap_or_default();
-            report_error("plugins-plugin-not-installed", &why, cx);
-        }
     }
 }
 
@@ -729,20 +640,25 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
 
 /// Installs the plugin commands, loads installed plugins and wires `GLOBAL_PLUGINS` to the Plugins panel.
 pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut App) {
-    cx.set_global(PluginsUiHooks {
-        show_panel: Arc::clone(&show_panel),
-        ask,
-    });
+    cx.set_global(PluginsUiHooks { show_panel, ask });
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         if let Some(sandbox) = rt.sandbox() {
             install_plugin_processes(Arc::new(ConfinedHostLauncher(sandbox)), cx);
         }
-        load_installed_plugins(&rt);
+        load_installed_plugins(&rt, cx);
     }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
             registry.register_handler(COMMAND_PLUGINS, |args, _, cx| {
-                open_plugins_panel(args.get("plugin").and_then(Value::as_str), cx);
+                let given = |name: &str| args.get(name).and_then(Value::as_str);
+                if given("view") == Some("market") {
+                    cx.set_global(PluginsPanelRequest::Market {
+                        search: given("search").unwrap_or_default().to_owned(),
+                        category: given("category").unwrap_or_default().to_owned(),
+                        listing: None,
+                    });
+                }
+                open_plugins_panel(given("plugin"), cx);
                 Ok(Value::Null)
             });
             registry.register_handler(COMMAND_PANEL_MENU, |args, _, cx| {
@@ -751,22 +667,29 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
             });
             registry.register_handler(COMMAND_INSTALL_DEV, |args, _, cx| {
                 if let Some(folder) = args.get("folder").and_then(Value::as_str) {
-                    install_dev_folder(Path::new(folder), cx);
+                    install_dev_folder(PathBuf::from(folder), cx);
                     return Ok(Value::Null);
                 }
                 pick_dev_folder(cx)?;
                 Ok(Value::Null)
             });
-            registry.set_availability(COMMAND_INSTALL_DEV, |cx| {
-                let has_folder = cx
-                    .try_global::<PluginRuntimeGlobal>()
-                    .is_some_and(|rt| rt.with_state(|st| st.user_dir.is_some()));
-                if has_folder {
-                    CommandAvailability::Enabled
-                } else {
-                    CommandAvailability::Disabled(None)
+            registry.register_handler(COMMAND_INSTALL_FILE, |args, _, cx| {
+                if let Some(file) = args.get("file").and_then(Value::as_str) {
+                    install_package_file(PathBuf::from(file), None, cx);
+                    return Ok(Value::Null);
                 }
+                pick_plugin_package(None, cx)?;
+                Ok(Value::Null)
             });
+            for command in [COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE] {
+                registry.set_availability(command, |cx| {
+                    if plugin_installer(cx).is_some() {
+                        CommandAvailability::Enabled
+                    } else {
+                        CommandAvailability::Disabled(None)
+                    }
+                });
+            }
         });
     }
     if cx.has_global::<PluginRuntimeGlobal>() {

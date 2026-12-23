@@ -4881,6 +4881,7 @@ dependencies = [
  "hikari-shell",
  "hikari-theme",
  "hikari-workspace",
+ "image",
  "ring",
  "serde",
  "serde_json",

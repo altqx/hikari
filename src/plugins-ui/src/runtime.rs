@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -10,12 +10,14 @@ use hikari_hotkeys::{
     CustomShortcutKind, HotkeyMap, HotkeyWindow, RegisteredPluginCommand, SavedScriptBinding,
     ScriptCommandEntry, ScriptShortcutRegistry,
 };
+use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
     DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
 };
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::{input_values, panel_tree_problem};
 use hikari_plugin_runtime::installer::keeps_its_key;
+use hikari_plugin_runtime::marketplace::OfficialAuthor;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
@@ -102,8 +104,12 @@ pub struct ManagedPluginSnapshot {
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
-    pub update_version: Option<String>,
-    pub update_needs_review: bool,
+    /// The version the marketplace names in place of the revoked one; may be empty.
+    pub last_good: String,
+    /// The update that waits for the user; empty for none.
+    pub held: String,
+    pub auto_update: bool,
+    pub from_marketplace: bool,
     pub rollback_version: Option<String>,
     pub pinned_key: Option<String>,
     pub manifest: Manifest,
@@ -123,6 +129,20 @@ impl ManagedPluginSnapshot {
         self.enabled
             && self.revoked_reason.is_none()
             && keeps_its_key(self.pinned_key.as_deref(), &self.manifest)
+    }
+}
+
+impl ManagedPluginSnapshot {
+    /// Takes over what the user and the marketplace decided about the installed version.
+    pub fn take_choices(&mut self, installed: &InstalledPlugin) {
+        self.revoked_reason = installed.revoked.as_ref().map(|r| r.reason.clone());
+        self.last_good = installed
+            .revoked
+            .as_ref()
+            .map(|r| r.last_good.clone())
+            .unwrap_or_default();
+        self.held.clone_from(&installed.held);
+        self.auto_update = installed.auto_update;
     }
 }
 
@@ -181,10 +201,7 @@ pub struct PluginRuntimeState {
     pub project_cues: ProjectPluginCues,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
     pub network_enabled: bool,
-    pub check_updates: bool,
-    pub auto_update: bool,
-    pub pending_settings_open: Option<String>,
-    being_replaced: BTreeSet<String>,
+    being_replaced: BTreeMap<String, Option<ManagedPluginSnapshot>>,
 }
 
 impl PluginRuntimeState {
@@ -202,10 +219,7 @@ impl PluginRuntimeState {
             project_cues: ProjectPluginCues::default(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
             network_enabled: false,
-            check_updates: true,
-            auto_update: false,
-            pending_settings_open: None,
-            being_replaced: BTreeSet::new(),
+            being_replaced: BTreeMap::new(),
         }
     }
 
@@ -271,7 +285,7 @@ impl PluginRuntimeState {
         launch: Option<HostLaunchConfig>,
     ) {
         let plugin_id = snapshot.id.clone();
-        if self.being_replaced.contains(&plugin_id) {
+        if self.being_replaced.contains_key(&plugin_id) {
             return;
         }
         snapshot.package_root = package_root.clone();
@@ -379,13 +393,25 @@ impl PluginRuntimeState {
 
     /// Stops and forgets a plugin and keeps it out until [`Self::end_replacing`]; `false` if it already is.
     pub fn begin_replacing(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) -> bool {
-        if !self.being_replaced.insert(plugin_id.to_owned()) {
+        if self.being_replaced.contains_key(plugin_id) {
             return false;
         }
         self.unregister_plugin_contributions(bridge, plugin_id);
-        self.plugins.remove(plugin_id);
+        self.launches.remove(plugin_id);
+        let shown = self.plugins.remove(plugin_id);
+        self.being_replaced.insert(plugin_id.to_owned(), shown);
         self.shortcuts.resolve(&self.built_in_hotkeys);
         true
+    }
+
+    /// The installed plugins, with those whose files are being changed as they were before.
+    pub fn listed_plugins(&self) -> BTreeMap<&str, &ManagedPluginSnapshot> {
+        let changing = self.being_replaced.values().flatten();
+        self.plugins
+            .values()
+            .chain(changing)
+            .map(|plugin| (plugin.id.as_str(), plugin))
+            .collect()
     }
 
     /// Lets a plugin whose files have changed be registered again.
@@ -480,10 +506,15 @@ impl PluginRuntimeState {
             tier: manifest.tier,
             enabled: installed.enabled,
             is_dev: installed.source == Source::Dev,
-            official: installed.source == Source::Marketplace,
-            revoked_reason: installed.revoked.as_ref().map(|r| r.reason.clone()),
-            update_version: None,
-            update_needs_review: false,
+            official: OfficialAuthor::hikarisub().owns(
+                plugin_id,
+                installed.key.as_deref().and_then(parse_public_key),
+            ),
+            revoked_reason: None,
+            last_good: String::new(),
+            held: String::new(),
+            auto_update: true,
+            from_marketplace: installed.source == Source::Marketplace,
             rollback_version: (!installed.previous.is_empty()).then(|| installed.previous.clone()),
             pinned_key: installed.key.clone(),
             manifest,

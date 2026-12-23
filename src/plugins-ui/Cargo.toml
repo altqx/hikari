@@ -28,6 +28,7 @@ hikari-settings = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
 hikari-workspace = { path = "../workspace" }
+image = { workspace = true, features = ["jpeg", "png"] }
 serde_json = { workspace = true }
 svgtypes = { workspace = true }
 

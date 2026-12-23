@@ -326,6 +326,7 @@ pub struct SegmentedButtons {
     label: SharedString,
     disabled: bool,
     wraps_labels: bool,
+    shortens: bool,
     on_activate: Option<IndexHandler>,
 }
 
@@ -338,8 +339,15 @@ impl SegmentedButtons {
             label: SharedString::default(),
             disabled: false,
             wraps_labels: false,
+            shortens: false,
             on_activate: None,
         }
+    }
+
+    /// Shortens the labels where the parent is too narrow for them.
+    pub fn shortens(mut self) -> Self {
+        self.shortens = true;
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -420,6 +428,7 @@ impl RenderOnce for SegmentedButtons {
                 .relative()
                 .flex_1()
                 .flex_basis(px(0.0))
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -466,7 +475,7 @@ impl RenderOnce for SegmentedButtons {
                 && let Some(icon) =
                     super::button::icon_element(role, 16.0, c.text, !enabled, window, cx)
             {
-                cell = cell.child(icon);
+                cell = cell.child(div().flex_none().child(icon));
             }
             cell = if self.wraps_labels {
                 cell.child(
@@ -477,7 +486,7 @@ impl RenderOnce for SegmentedButtons {
                         .child(segment.text.clone()),
                 )
             } else {
-                cell.child(segment.text.clone())
+                cell.child(div().min_w_0().truncate().child(segment.text.clone()))
             };
             if let Some(focus) = &focus {
                 cell = cell.track_focus(focus);
@@ -504,12 +513,14 @@ impl RenderOnce for SegmentedButtons {
         });
         div()
             .relative()
-            .map(|frame| {
-                if self.wraps_labels {
-                    frame.min_h(px(CONTROL_HEIGHT)).min_w_0()
-                } else {
-                    frame.h(px(CONTROL_HEIGHT)).min_w(px(least_width))
-                }
+            .map(|frame| match self.wraps_labels {
+                true => frame.min_h(px(CONTROL_HEIGHT)).min_w_0(),
+                false => frame
+                    .h(px(CONTROL_HEIGHT))
+                    .map(|frame| match self.shortens {
+                        true => frame.w(px(least_width)).max_w_full(),
+                        false => frame.min_w(px(least_width)),
+                    }),
             })
             .child(strip)
             .children(outline)
