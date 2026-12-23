@@ -7,7 +7,7 @@ use gpui::{
 use hikari_dock::{BasePanel, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_panel_reference::{
     COMPARE_WITH_REFERENCE_COMMAND_ID, PANEL_REFERENCE, ReferenceAction, ReferenceToolbar,
-    TOOLBAR_COMMANDS, ToolbarState, dock_title, file_title,
+    TOOLBAR_COMMANDS, ToolbarState, dock_title, file_title, pane_name,
 };
 use hikari_shell::{
     CommandRegistry, DockPanelEntry, I18nEntity, I18nHandle, MenuItem, PanelDescriptor,
@@ -165,7 +165,7 @@ pub(super) fn publish_navigation(cx: &mut App) {
     toolbar.update(cx, |toolbar, cx| toolbar.set_state(state, cx));
 }
 
-/// Names the reference file in the dock title, "Reference · <file>".
+/// Names the reference file in the dock title and for screen readers.
 pub(super) fn publish_title(cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return;
@@ -181,9 +181,11 @@ pub(super) fn publish_title(cx: &mut App) {
         return;
     };
     let title = dock_title(&file, i18n.read(cx));
+    let name = pane_name(&file, i18n.read(cx));
     if let Some(dock) = crate::panels::dock(cx) {
         dock.update(cx, |dock, cx| {
-            dock.set_panel_title(PANEL_REFERENCE, title, cx)
+            dock.set_panel_title(PANEL_REFERENCE, title, cx);
+            dock.set_pane_name(PANEL_REFERENCE, name, cx);
         });
     }
 }
