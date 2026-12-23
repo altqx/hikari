@@ -1,56 +1,39 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, EntityId, FocusHandle,
-    Focusable, Global, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, Render, RenderImage, Rgba, SharedString, Stateful, Subscription, Task, Window,
-    div, prelude::*, px,
+    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
+    SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
 use hikari_motion_data::{
     ExtendAt, ExtendFailure, ExtendProblem, ExtendTrackingOptions, FitConfidence, FrameTimes,
     MotionProblem, MotionSettings, PolynomialFit, SeriesFits, Track as MotionTrack, apply_motion,
-    check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines, revert_motion,
-    worst_confidence,
+    check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
+    extrapolate_moves, revert_motion, worst_confidence,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality, PreviewSource,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, colour_to_rgba, hide_from_video,
-    media_session_in, open_dialog_window, show_on_video,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality,
+    SettingsHandle, WorkspaceHandle, colour_to_rgba, media_session_in, open_dialog_window,
 };
-use hikari_subtitle::LineId;
-use hikari_video::analysis::{
-    AegisubFrameTimes, ColourTrackOptions, FramePoint, KeyColour, LineFrames, PointPath,
-    colour_track_tags, line_frames, replace_texts, with_colour_track,
-};
-use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use serde_json::json;
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{
-    DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
+    DialogHandle, Number, NumberBoxes, check_box, combo_box, icon_push_button, push_button,
 };
-use crate::host::{editable_session_entity, line_texts};
+use crate::grid_lines::ShownLines;
+use crate::host::{commit_typed_text, editable_session_entity};
 use crate::tracking_file::choose_tracking_file;
+use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, fit, fitted_picture, icon, popup_menu,
-    tip_builder,
+    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder,
 };
-use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
-
-/// Opens video files for Track colour, which reads frames apart from the playing decoder.
-#[derive(Clone)]
-pub struct AnalysisDecoders(pub Arc<dyn VideoDecoderFactory>);
-
-impl Global for AnalysisDecoders {}
+use crate::window_tools::{ToolDialog, active_shell, dialog_opened, open_dialog, shell_of};
 
 pub(crate) fn tr(
     cx: &App,
@@ -78,7 +61,7 @@ fn trim_zeros(s: &str) -> String {
     }
 }
 
-fn general(value: f64, precision: i32) -> String {
+pub(crate) fn general(value: f64, precision: i32) -> String {
     if !value.is_finite() {
         return value.to_string();
     }
@@ -113,10 +96,11 @@ fn motion_times(shell: WindowId, cx: &App) -> Option<FrameTimes> {
     FrameTimes::from_frame_starts(frame_starts(shell, cx)?)
 }
 
-pub(crate) fn lines_label(session: &DocumentSession, cx: &App) -> String {
+pub(crate) fn lines_label(shell: WindowId, session: &DocumentSession, cx: &App) -> String {
+    let filter = ShownLines::now(shell, cx);
     let (mut first, mut last) = (0, 0);
     for (row, line) in session.document().lines().enumerate() {
-        if !session.selection().selected.contains(&line.id) {
+        if !session.selection().selected.contains(&line.id) || !filter.contains(line.id) {
             continue;
         }
         if first == 0 {
@@ -184,23 +168,23 @@ fn extend_problem_text(failure: ExtendFailure, frames: i32, cx: &App) -> String 
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
     Idle,
     Ok,
     Warning,
     Error,
 }
 
-#[derive(Clone)]
-struct Status {
-    kind: Kind,
-    text: String,
-    can_apply: bool,
+#[derive(Clone, Debug)]
+pub(crate) struct Status {
+    pub kind: Kind,
+    pub text: String,
+    pub can_apply: bool,
 }
 
 impl Status {
-    fn new(kind: Kind, text: impl ToString, can_apply: bool) -> Self {
+    pub fn new(kind: Kind, text: impl ToString, can_apply: bool) -> Self {
         Self {
             kind,
             text: text.to_string(),
@@ -208,12 +192,12 @@ impl Status {
         }
     }
 
-    fn idle() -> Self {
+    pub fn idle() -> Self {
         Self::new(Kind::Idle, String::new(), false)
     }
 }
 
-fn status_row(kind: Kind, text: String, window: &Window, cx: &App) -> Div {
+pub(crate) fn status_row(kind: Kind, text: String, window: &Window, cx: &App) -> Div {
     let p = Palette::of(cx);
     let (tint, tint_colour) = match kind {
         Kind::Error => (p.danger, p.roles.danger()),
@@ -263,17 +247,13 @@ fn toggle<T: 'static>(
     p: &Palette,
     cx: &mut Context<T>,
     flip: fn(&mut T),
-) -> AnyElement {
-    let b = check(id, text, checked, enabled, p);
-    if enabled {
+) -> Stateful<Div> {
+    check(id, text, checked, enabled, p).when(enabled, |b| {
         b.on_click(cx.listener(move |this, _, _, cx| {
             flip(this);
             cx.notify();
         }))
-        .into_any_element()
-    } else {
-        b.into_any_element()
-    }
+    })
 }
 
 fn rule(p: &Palette) -> Div {
@@ -293,7 +273,7 @@ fn row(gap: f32) -> Div {
     div().flex().flex_row().items_center().gap(px(gap))
 }
 
-fn clipboard_text(cx: &App) -> String {
+pub(crate) fn clipboard_text(cx: &App) -> String {
     cx.read_from_clipboard()
         .and_then(|item| item.text())
         .unwrap_or_default()
@@ -425,7 +405,9 @@ fn opening(shell: WindowId, cx: &App) -> Option<Opening> {
     let entity = editable_session_entity(shell, cx)?;
     let times = motion_times(shell, cx)?;
     let session = entity.read(cx).session();
-    let check = check_motion(session, &times, 0, None);
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
+    let check = check_motion(session, &times, 0, Some(&shown));
     if check.problem == Some(MotionProblem::NoLines) || check.frames <= 0 {
         return None;
     }
@@ -436,7 +418,7 @@ fn opening(shell: WindowId, cx: &App) -> Option<Opening> {
         session: entity.entity_id(),
         frames: check.frames,
         first_frame: check.first_frame,
-        lines: lines_label(session, cx),
+        lines: lines_label(shell, session, cx),
         times,
         current_frame,
     })
@@ -467,6 +449,7 @@ struct MotionStatus {
 
 /// qt-final `MotionDataWindow`: applies After Effects keyframe data to the selected lines.
 pub struct MotionDataWindow {
+    numbers: NumberBoxes<Self>,
     focus: FocusHandle,
     apply_focus: FocusHandle,
     handle: DialogHandle,
@@ -562,7 +545,14 @@ impl MotionDataWindow {
             );
         };
         let count = track.frames();
-        let check = check_motion(entity.read(cx).session(), &self.at.times, count, None);
+        let filter = ShownLines::now(self.at.shell, cx);
+        let shown = |id| filter.contains(id);
+        let check = check_motion(
+            entity.read(cx).session(),
+            &self.at.times,
+            count,
+            Some(&shown),
+        );
         if check.problem == Some(MotionProblem::NoLines) {
             return finish(
                 Status::new(
@@ -746,6 +736,9 @@ impl MotionDataWindow {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
+        }
         if !self.status(cx).main.can_apply {
             return;
         }
@@ -769,11 +762,13 @@ impl MotionDataWindow {
             };
             clip = Some(parsed);
         }
+        let filter = ShownLines::now(self.at.shell, cx);
+        let shown = |id| filter.contains(id);
         let settings = self.settings();
         let mut options = settings.to_motion_options(self.relative_frame);
         let start = self.data_start();
         if start > 0 {
-            let check = check_motion(entity.read(cx).session(), &self.at.times, 0, None);
+            let check = check_motion(entity.read(cx).session(), &self.at.times, 0, Some(&shown));
             let before = start - 1;
             let after = check.frames - track.frames() - before;
             if track.frames() < check.frames && after >= 0 {
@@ -787,7 +782,9 @@ impl MotionDataWindow {
         }
         let times = self.at.times.clone();
         let result = entity.update(cx, |e, ecx| {
-            e.update_session(ecx, |s| apply_motion(s, &times, &track, &options, None))
+            e.update_session(ecx, |s| {
+                apply_motion(s, &times, &track, &options, Some(&shown))
+            })
         });
         if result.is_err() {
             self.failure = translate(cx, "tracking-the-data-doesn-t-cover").to_string();
@@ -798,15 +795,19 @@ impl MotionDataWindow {
         self.accept(cx);
     }
 
-    fn step(&mut self, which: u8, dir: i32, cx: &mut Context<Self>) {
-        match which {
-            0 => self.relative_frame = (self.relative_frame + dir).clamp(1, self.at.frames.max(1)),
-            1 => self.o.blur_percent = (self.o.blur_percent + dir).clamp(0, 200),
-            _ => {
-                let short = self.short_by(&self.status(cx));
-                self.data_start = (self.data_start + dir).clamp(1, short + 1);
-            }
-        }
+    fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
+        self.relative_frame = frame.clamp(1, self.at.frames.max(1));
+        cx.notify();
+    }
+
+    fn set_blur_percent(&mut self, percent: i32, cx: &mut Context<Self>) {
+        self.o.blur_percent = percent.clamp(0, 200);
+        cx.notify();
+    }
+
+    fn set_data_start(&mut self, frame: i32, cx: &mut Context<Self>) {
+        let short = self.short_by(&self.status(cx));
+        self.data_start = frame.clamp(1, short + 1);
         cx.notify();
     }
 
@@ -818,17 +819,6 @@ impl MotionDataWindow {
             set_field(self, index, text, cx);
             cx.stop_propagation();
         }
-    }
-}
-
-fn stepper<T: 'static>(
-    which: u8,
-    cx: &mut Context<T>,
-    step: fn(&mut T, u8, i32, &mut Context<T>),
-) -> impl Fn(i32, &mut Window, &mut App) + Clone + 'static {
-    let this = cx.entity().downgrade();
-    move |dir, _, cx| {
-        let _ = this.update(cx, |w, cx| step(w, which, dir, cx));
     }
 }
 
@@ -878,11 +868,16 @@ impl Render for MotionDataWindow {
             .child(
                 row(10.0)
                     .child(translate(cx, "tracking-relative-to-frame"))
-                    .child(spin_box(
-                        "motion-data-frame",
-                        self.relative_frame,
-                        &p,
-                        stepper(0, cx, Self::step),
+                    .child(self.numbers.show(
+                        Number {
+                            id: "motion-data-frame",
+                            name_id: "tracking-relative-to-frame",
+                            value: self.relative_frame,
+                            enabled: true,
+                        },
+                        Self::set_relative_frame,
+                        window,
+                        cx,
                     ))
                     .child(div().text_size(px(12.0)).text_color(p.muted).child(
                         SharedString::from(tr(
@@ -922,34 +917,40 @@ impl Render for MotionDataWindow {
             .child(
                 row(12.0)
                     .pl(px(24.0))
-                    .child(toggle(
-                        "motion-data-x",
-                        "x".into(),
-                        self.o.x,
-                        position,
-                        &p,
-                        cx,
-                        |w| {
-                            w.o.x = !w.o.x;
-                            if !w.o.x && !w.o.y {
-                                w.o.y = true;
-                            }
-                        },
-                    ))
-                    .child(toggle(
-                        "motion-data-y",
-                        "y".into(),
-                        self.o.y,
-                        position,
-                        &p,
-                        cx,
-                        |w| {
-                            w.o.y = !w.o.y;
-                            if !w.o.x && !w.o.y {
-                                w.o.x = true;
-                            }
-                        },
-                    )),
+                    .child(
+                        toggle(
+                            "motion-data-x",
+                            "x".into(),
+                            self.o.x,
+                            position,
+                            &p,
+                            cx,
+                            |w| {
+                                w.o.x = !w.o.x;
+                                if !w.o.x && !w.o.y {
+                                    w.o.y = true;
+                                }
+                            },
+                        )
+                        .aria_label(translate(cx, "tracking-position-x")),
+                    )
+                    .child(
+                        toggle(
+                            "motion-data-y",
+                            "y".into(),
+                            self.o.y,
+                            position,
+                            &p,
+                            cx,
+                            |w| {
+                                w.o.y = !w.o.y;
+                                if !w.o.x && !w.o.y {
+                                    w.o.x = true;
+                                }
+                            },
+                        )
+                        .aria_label(translate(cx, "tracking-position-y")),
+                    ),
             )
             .child(
                 row(12.0)
@@ -1011,19 +1012,17 @@ impl Render for MotionDataWindow {
                         cx,
                         |w| w.o.blur = !w.o.blur,
                     ));
-                let spin = spin_box(
-                    "motion-data-blur-percent",
-                    self.o.blur_percent,
-                    &p,
-                    stepper(1, cx, Self::step),
-                )
-                .w(px(84.0));
+                let percent = Number {
+                    id: "motion-data-blur-percent",
+                    name_id: "tracking-blur-factor-percent",
+                    value: self.o.blur_percent,
+                    enabled: scale && self.o.blur,
+                };
+                let percent = self
+                    .numbers
+                    .show(percent, Self::set_blur_percent, window, cx);
                 blur_row = blur_row
-                    .child(if scale && self.o.blur {
-                        spin
-                    } else {
-                        spin.opacity(0.45)
-                    })
+                    .child(percent.w(px(84.0)))
                     .child(div().text_color(p.muted).child("%"));
                 blur_row
             })
@@ -1122,11 +1121,16 @@ impl Render for MotionDataWindow {
                 row(6.0)
                     .pl(px(24.0))
                     .child(translate(cx, "tracking-data-starts-at-frame"))
-                    .child(spin_box(
-                        "motion-data-start",
-                        self.data_start,
-                        &p,
-                        stepper(2, cx, Self::step),
+                    .child(self.numbers.show(
+                        Number {
+                            id: "motion-data-start",
+                            name_id: "tracking-data-starts-at-frame",
+                            value: self.data_start,
+                            enabled: true,
+                        },
+                        Self::set_data_start,
+                        window,
+                        cx,
                     )),
             );
         }
@@ -1188,6 +1192,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
         open.raise(cx);
         return true;
     }
+    commit_typed_text(shell, cx);
     let Some(at) = opening(shell, cx) else {
         return false;
     };
@@ -1217,6 +1222,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
                 })
             });
         MotionDataWindow {
+            numbers: NumberBoxes::default(),
             focus: cx.focus_handle(),
             apply_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
@@ -1260,6 +1266,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
 
 /// qt-final `ExtendTrackingWindow`: extrapolates frame-by-frame tracked lines.
 pub struct ExtendTrackingWindow {
+    numbers: NumberBoxes<Self>,
     focus: FocusHandle,
     extend_focus: FocusHandle,
     handle: DialogHandle,
@@ -1293,8 +1300,15 @@ impl ExtendTrackingWindow {
             return Status::idle();
         };
         let session = entity.read(cx).session();
-        let fits = match check_extend(session, &self.at.times, self.frames, self.extend_at(), None)
-        {
+        let filter = ShownLines::now(self.at.shell, cx);
+        let shown = |id| filter.contains(id);
+        let fits = match check_extend(
+            session,
+            &self.at.times,
+            self.frames,
+            self.extend_at(),
+            Some(&shown),
+        ) {
             Ok(fits) => fits,
             Err(failure) => {
                 return Status::new(
@@ -1307,7 +1321,7 @@ impl ExtendTrackingWindow {
         let lines = session
             .document()
             .lines()
-            .filter(|l| session.selection().selected.contains(&l.id) && !l.comment)
+            .filter(|l| session.selection().selected.contains(&l.id) && shown(l.id) && !l.comment)
             .count();
         let position = position_fit(&fits);
         let mut text = tr(
@@ -1349,6 +1363,9 @@ impl ExtendTrackingWindow {
     }
 
     fn extend(&mut self, cx: &mut Context<Self>) {
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
+        }
         if !self.status(cx).can_apply {
             return;
         }
@@ -1358,10 +1375,12 @@ impl ExtendTrackingWindow {
             return;
         };
         let times = self.at.times.clone();
+        let filter = ShownLines::now(self.at.shell, cx);
+        let shown = |id| filter.contains(id);
         let (frames, at, origin) = (self.frames, self.extend_at(), self.origin);
         let result = entity.update(cx, |e, ecx| {
             e.update_session(ecx, |s| {
-                extend_tracked_lines(s, &times, frames, at, origin, None)
+                extend_tracked_lines(s, &times, frames, at, origin, Some(&shown))
             })
         });
         if let Err(failure) = result {
@@ -1378,8 +1397,8 @@ impl ExtendTrackingWindow {
         self.accept(cx);
     }
 
-    fn step(&mut self, _which: u8, dir: i32, cx: &mut Context<Self>) {
-        self.frames = (self.frames + dir).clamp(1, 999);
+    fn set_frames(&mut self, frames: i32, cx: &mut Context<Self>) {
+        self.frames = frames.clamp(1, 999);
         self.failure.clear();
         cx.notify();
     }
@@ -1419,11 +1438,16 @@ impl Render for ExtendTrackingWindow {
             .child(
                 row(10.0).child(translate(cx, "tracking-add")).child(
                     row(6.0)
-                        .child(spin_box(
-                            "extend-tracking-frames",
-                            self.frames,
-                            &p,
-                            stepper(0, cx, Self::step),
+                        .child(self.numbers.show(
+                            Number {
+                                id: "extend-tracking-frames",
+                                name_id: "tracking-frames-to-add",
+                                value: self.frames,
+                                enabled: true,
+                            },
+                            Self::set_frames,
+                            window,
+                            cx,
                         ))
                         .child(translate(cx, "tracking-frames-00d2b19d"))
                         .child(
@@ -1434,6 +1458,8 @@ impl Render for ExtendTrackingWindow {
                                 self.menu_at.is_some(),
                                 &p,
                             )
+                            .role(gpui::accesskit::Role::ComboBox)
+                            .aria_label(translate(cx, "tracking-where-to-add-them"))
                             .relative()
                             .child(bounds_probe(self.combo_cell.clone(), None))
                             .on_click(cx.listener(
@@ -1545,6 +1571,7 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
         open.raise(cx);
         return true;
     }
+    commit_typed_text(shell, cx);
     let Some(at) = opening(shell, cx) else {
         return false;
     };
@@ -1564,6 +1591,7 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
                 })
             });
         ExtendTrackingWindow {
+            numbers: NumberBoxes::default(),
             focus: cx.focus_handle(),
             extend_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
@@ -1600,22 +1628,50 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
 }
 
 fn revert_motion_data(shell: WindowId, cx: &mut App) -> Result<(), String> {
+    commit_typed_text(shell, cx);
     let refused = || translate(cx, "tracking-no-selected-line-has-motion").to_string();
     let Some(entity) = editable_session_entity(shell, cx) else {
         return Err(refused());
     };
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
     let done = entity.update(cx, |e, ecx| {
-        e.update_session(ecx, |s| revert_motion(s, None))
+        e.update_session(ecx, |s| revert_motion(s, Some(&shown)))
     });
     done.map_err(|_| translate(cx, "tracking-no-selected-line-has-motion").to_string())
 }
 
+fn extrapolate_selected_moves(shell: WindowId, cx: &mut App) -> Result<String, String> {
+    commit_typed_text(shell, cx);
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
+    let changed = editable_session_entity(shell, cx).and_then(|entity| {
+        entity
+            .update(cx, |e, ecx| {
+                e.update_session(ecx, |s| extrapolate_moves(s, Some(&shown)))
+            })
+            .ok()
+    });
+    match changed {
+        Some(lines) => Ok(tr(
+            cx,
+            "tracking-extrapolated-move-on-line-s",
+            Some(i64::from(lines)),
+            &[],
+        )),
+        None => Err(translate(cx, "tracking-no-selected-line-has-a").to_string()),
+    }
+}
+
 fn copy_motion_data(shell: WindowId, cx: &mut App) -> Result<String, String> {
+    commit_typed_text(shell, cx);
     let (Some(entity), Some(times)) = (editable_session_entity(shell, cx), motion_times(shell, cx))
     else {
         return Err(translate(cx, "tracking-open-a-video-first-motion").to_string());
     };
-    let track = derive_motion(entity.read(cx).session(), &times, None).map_err(|f| {
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
+    let track = derive_motion(entity.read(cx).session(), &times, Some(&shown)).map_err(|f| {
         let row = vec![("arg1", f.row.to_string())];
         match f.problem {
             hikari_motion_data::DeriveProblem::TooFewLines => {
@@ -1639,1124 +1695,14 @@ fn copy_motion_data(shell: WindowId, cx: &mut App) -> Result<String, String> {
     ))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Problem {
-    NoVideo,
-    NoLine,
-    DecodeFailed,
-    ReadOnly,
-    NoTrack,
-    TrackLength,
-}
-
-impl Problem {
-    fn ftl(self) -> &'static str {
-        match self {
-            Self::NoVideo => "video-open-a-video-first",
-            Self::NoLine => "video-select-the-lines-to-track",
-            Self::DecodeFailed => "video-a-frame-of-the-video",
-            Self::ReadOnly => "video-the-subtitles-are-read-only",
-            Self::NoTrack => "video-the-clipboard-holds-no-after",
-            Self::TrackLength => "video-the-tracking-data-doesn-t-0a083b2b",
-        }
+pub(crate) fn when_video_and_editing(cx: &App) -> CommandAvailability {
+    let has_video = media_session_in(active_shell(cx), cx)
+        .is_some_and(|media| media.read(cx).timeline().video().is_some());
+    if has_video {
+        when_editing(cx)
+    } else {
+        CommandAvailability::Disabled(Some("main-window-open-a-video-first"))
     }
-}
-
-struct TrackLine {
-    id: LineId,
-    frames: LineFrames,
-    start_ms: i64,
-    end_ms: i64,
-}
-
-struct Still {
-    image: Arc<RenderImage>,
-    bgra: Vec<u8>,
-    width: i32,
-    height: i32,
-}
-
-impl Still {
-    fn colour(&self, x: i32, y: i32) -> Option<KeyColour> {
-        pixel(
-            &self.bgra,
-            self.width,
-            self.height,
-            (self.width * 4) as usize,
-            x,
-            y,
-        )
-    }
-}
-
-fn pixel(bgra: &[u8], width: i32, height: i32, stride: usize, x: i32, y: i32) -> Option<KeyColour> {
-    if x < 0 || y < 0 || x >= width || y >= height {
-        return None;
-    }
-    let at = y as usize * stride + x as usize * 4;
-    let px = bgra.get(at..at + 3)?;
-    Some(KeyColour {
-        r: px[2],
-        g: px[1],
-        b: px[0],
-    })
-}
-
-fn packed(bgra: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
-    let row = width as usize * 4;
-    if stride == row {
-        return bgra;
-    }
-    let mut out = Vec::with_capacity(row * height as usize);
-    for y in 0..height as usize {
-        if let Some(line) = bgra.get(y * stride..y * stride + row) {
-            out.extend_from_slice(line);
-        }
-    }
-    out
-}
-
-fn time_text(ms: i64) -> String {
-    let cs = (ms / 10) % 100;
-    let s = (ms / 1000) % 60;
-    let m = (ms / 60_000) % 60;
-    let h = ms / 3_600_000;
-    format!("{h}:{m:02}:{s:02}.{cs:02}")
-}
-
-fn hex(c: KeyColour) -> String {
-    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
-}
-
-fn parse_hex(text: &str) -> Option<KeyColour> {
-    let digits = text.strip_prefix('#').unwrap_or(text);
-    if digits.len() != 6 {
-        return None;
-    }
-    let v = u32::from_str_radix(digits, 16).ok()?;
-    Some(KeyColour {
-        r: (v >> 16) as u8,
-        g: (v >> 8) as u8,
-        b: v as u8,
-    })
-}
-
-fn key_rgba(c: KeyColour) -> Rgba {
-    Rgba {
-        r: f32::from(c.r) / 255.0,
-        g: f32::from(c.g) / 255.0,
-        b: f32::from(c.b) / 255.0,
-        a: 1.0,
-    }
-}
-
-type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
-
-/// qt-final `TrackColourDialog`: reads a picked point on every frame of the selected lines
-/// and writes the colours as `\t` steps.
-pub struct TrackColourWindow {
-    shell: WindowId,
-    focus: FocusHandle,
-    apply_focus: FocusHandle,
-    handle: DialogHandle,
-    session: EntityId,
-    times: AegisubFrameTimes,
-    current: i64,
-    decoder: Option<SharedDecoder>,
-    still: Option<Still>,
-    still_cell: BoundsCell,
-    point: FramePoint,
-    lines: Vec<TrackLine>,
-    frames: Vec<i64>,
-    colours: BTreeMap<i64, Option<KeyColour>>,
-    track: Option<MotionTrack>,
-    options: ColourTrackOptions,
-    reading: bool,
-    frames_read: usize,
-    generation: u64,
-    problem: Option<Problem>,
-    preview: Vec<(LineId, Vec<u8>)>,
-    preview_shown: bool,
-    result: String,
-    hex_edit: Option<(bool, String)>,
-    _loader: Option<Task<()>>,
-    _debounce: Option<Task<()>>,
-    _reader: Option<Task<()>>,
-}
-
-impl Focusable for TrackColourWindow {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl TrackColourWindow {
-    fn new(
-        shell: WindowId,
-        session: EntityId,
-        times: AegisubFrameTimes,
-        lines: Vec<TrackLine>,
-        frames: Vec<i64>,
-        cx: &App,
-    ) -> Self {
-        Self {
-            shell,
-            focus: cx.focus_handle(),
-            apply_focus: cx.focus_handle().tab_stop(true),
-            handle: Rc::default(),
-            session,
-            times,
-            current: 0,
-            decoder: None,
-            still: None,
-            still_cell: Rc::new(Cell::new(Bounds::default())),
-            point: FramePoint::default(),
-            lines,
-            frames,
-            colours: BTreeMap::new(),
-            track: None,
-            options: ColourTrackOptions::default(),
-            reading: false,
-            frames_read: 0,
-            generation: 0,
-            problem: None,
-            preview: Vec::new(),
-            preview_shown: false,
-            result: String::new(),
-            hex_edit: None,
-            _loader: None,
-            _debounce: None,
-            _reader: None,
-        }
-    }
-
-    fn load_still(
-        path: PathBuf,
-        factory: Arc<dyn VideoDecoderFactory>,
-        frame: i64,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            let exec = cx.background_executor().clone();
-            let loaded = exec
-                .spawn(async move {
-                    let mut decoder = factory.open(&path).ok()?;
-                    let mut buf = Vec::new();
-                    let (w, h, stride) = decoder.decode_bgra(frame, &mut buf).ok()?;
-                    Some((decoder, packed(buf, w, h, stride), w, h))
-                })
-                .await;
-            let _ = this.update(cx, |w, cx| match loaded {
-                Some((decoder, bgra, width, height)) => {
-                    w.set_still(decoder, bgra, width, height, cx)
-                }
-                None => w.stop(Problem::DecodeFailed, cx),
-            });
-        })
-    }
-
-    fn set_still(
-        &mut self,
-        decoder: Box<dyn VideoDecoder>,
-        bgra: Vec<u8>,
-        width: u32,
-        height: u32,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(buffer) = image::RgbaImage::from_raw(width, height, bgra.clone()) else {
-            self.stop(Problem::DecodeFailed, cx);
-            return;
-        };
-        self.decoder = Some(Arc::new(Mutex::new(decoder)));
-        self.still = Some(Still {
-            image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
-            bgra,
-            width: width as i32,
-            height: height as i32,
-        });
-        let point = self.point;
-        self.pick(point.x, point.y, cx);
-    }
-
-    fn ready(&self) -> bool {
-        self.still.is_some()
-    }
-
-    fn colour(&self) -> Option<KeyColour> {
-        self.still.as_ref()?.colour(self.point.x, self.point.y)
-    }
-
-    fn pick(&mut self, x: i32, y: i32, cx: &mut Context<Self>) {
-        let Some(still) = self.still.as_ref() else {
-            return;
-        };
-        let point = FramePoint {
-            x: x.clamp(0, still.width - 1),
-            y: y.clamp(0, still.height - 1),
-        };
-        if point == self.point && (self.reading || !self.colours.is_empty()) {
-            return;
-        }
-        self.point = point;
-        self.generation += 1;
-        self.reading = !self.frames.is_empty();
-        self.colours.clear();
-        self.frames_read = 0;
-        self.recompute(cx);
-        let generation = self.generation;
-        self._debounce = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(150))
-                .await;
-            let _ = this.update(cx, |w, cx| {
-                if w.generation == generation {
-                    w.read_frames(cx);
-                }
-            });
-        }));
-    }
-
-    fn path(&self) -> PointPath {
-        match (&self.track, self.lines.first()) {
-            (Some(track), Some(line)) => {
-                PointPath::tracked(self.point, track.clone(), line.frames.first, self.current)
-            }
-            _ => PointPath::fixed(self.point),
-        }
-    }
-
-    fn read_frames(&mut self, cx: &mut Context<Self>) {
-        self._debounce = None;
-        self.generation += 1;
-        self.colours.clear();
-        self.frames_read = 0;
-        self.reading = !self.frames.is_empty();
-        if !matches!(self.problem, Some(Problem::NoTrack | Problem::TrackLength)) {
-            self.problem = None;
-        }
-        self.recompute(cx);
-        let Some(decoder) = self.decoder.clone() else {
-            return;
-        };
-        let generation = self.generation;
-        let frames = self.frames.clone();
-        let path = self.path();
-        self._reader = Some(cx.spawn(async move |this, cx| {
-            for frame in frames {
-                let exec = cx.background_executor().clone();
-                let decoder = decoder.clone();
-                let at = path.at(frame);
-                let decoded = exec
-                    .spawn(async move {
-                        let mut buf = Vec::new();
-                        let mut decoder = decoder.lock().unwrap_or_else(|e| e.into_inner());
-                        let (w, h, stride) = decoder.decode_bgra(frame, &mut buf).ok()?;
-                        Some(at.and_then(|p| pixel(&buf, w as i32, h as i32, stride, p.x, p.y)))
-                    })
-                    .await;
-                let go_on = this
-                    .update(cx, |w, cx| {
-                        if w.generation != generation {
-                            return false;
-                        }
-                        let Some(colour) = decoded else {
-                            w.stop(Problem::DecodeFailed, cx);
-                            return false;
-                        };
-                        w.colours.insert(frame, colour);
-                        w.frames_read += 1;
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !go_on {
-                    return;
-                }
-            }
-            let _ = this.update(cx, |w, cx| {
-                if w.generation == generation {
-                    w.reading = false;
-                    w.recompute(cx);
-                }
-            });
-        }));
-    }
-
-    fn recompute(&mut self, cx: &mut Context<Self>) {
-        self.preview.clear();
-        self.result.clear();
-        if !self.reading
-            && self.ready()
-            && !self.lines.is_empty()
-            && !self.colours.is_empty()
-            && let Some(entity) = editable_session_entity(self.shell, cx)
-        {
-            let doc = entity.read(cx).document();
-            for l in &self.lines {
-                let Some(line) = doc.line(l.id) else {
-                    continue;
-                };
-                if l.frames.count == 0 {
-                    continue;
-                }
-                let origin = self.times.ms_from_frame(l.frames.first);
-                let mut colours = Vec::new();
-                let mut offsets = Vec::new();
-                for f in l.frames.first..l.frames.first + l.frames.count {
-                    colours.push(self.colours.get(&f).copied().flatten());
-                    offsets.push(self.times.ms_from_frame(f) - origin);
-                }
-                let tags = colour_track_tags(&colours, &offsets, &self.options);
-                let text = String::from_utf8_lossy(&line.text);
-                self.preview.push((
-                    l.id,
-                    with_colour_track(&text, &tags, &self.options).into_bytes(),
-                ));
-            }
-            if let Some((_, text)) = self.preview.first() {
-                self.result = String::from_utf8_lossy(text).into_owned();
-            }
-        }
-        self.show_preview(cx);
-        cx.notify();
-    }
-
-    fn show_preview(&mut self, cx: &mut App) {
-        if self.preview.is_empty() {
-            if std::mem::take(&mut self.preview_shown) {
-                hide_from_video(PreviewSource::VideoAnalysis(self.shell), cx);
-            }
-            return;
-        }
-        let Some(session) = editable_session_entity(self.shell, cx) else {
-            return;
-        };
-        self.preview_shown = true;
-        let change = line_texts(self.preview.clone());
-        show_on_video(
-            PreviewSource::VideoAnalysis(self.shell),
-            &session,
-            change,
-            cx,
-        );
-    }
-
-    fn stop(&mut self, problem: Problem, cx: &mut Context<Self>) {
-        self.generation += 1;
-        self.reading = false;
-        self.problem = Some(problem);
-        cx.notify();
-    }
-
-    fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on == self.track.is_some() || self.lines.is_empty() {
-            return;
-        }
-        self.track = None;
-        self.problem = None;
-        if on {
-            let Some(track) = hikari_motion_data::parse(clipboard_text(cx).as_bytes()) else {
-                self.problem = Some(Problem::NoTrack);
-                cx.notify();
-                return;
-            };
-            if i64::from(track.frames()) != self.lines[0].frames.count {
-                self.problem = Some(Problem::TrackLength);
-                cx.notify();
-                return;
-            }
-            self.track = Some(track);
-        }
-        self.read_frames(cx);
-    }
-
-    fn update_options(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ColourTrackOptions)) {
-        let before = self.options;
-        f(&mut self.options);
-        if self.options != before {
-            self.recompute(cx);
-        }
-    }
-
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
-    fn reject(&mut self, cx: &mut Context<Self>) {
-        self.preview.clear();
-        self.show_preview(cx);
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
-    }
-
-    fn apply(&mut self, cx: &mut Context<Self>) {
-        if !self.ready() || self.reading || self.result.is_empty() {
-            return;
-        }
-        let Some(entity) =
-            editable_session_entity(self.shell, cx).filter(|e| e.entity_id() == self.session)
-        else {
-            self.stop(Problem::ReadOnly, cx);
-            return;
-        };
-        entity.update(cx, |e, ecx| e.commit_draft(ecx));
-        self.recompute(cx);
-        let texts = self.preview.clone();
-        let done = entity.update(cx, |e, ecx| {
-            e.update_session(ecx, |s| replace_texts(s, "Track colour", &texts).is_ok())
-        });
-        if !done {
-            self.stop(Problem::ReadOnly, cx);
-            return;
-        }
-        self.preview.clear();
-        self.show_preview(cx);
-        self.accept(cx);
-    }
-
-    fn frame_point(&self, position: Point<Pixels>) -> Option<FramePoint> {
-        let still = self.still.as_ref()?;
-        let b = self.still_cell.get();
-        let (zoom, left, top) = fit(b, still.width, still.height);
-        Some(FramePoint {
-            x: ((f32::from(position.x) - left) / zoom).floor() as i32,
-            y: ((f32::from(position.y) - top) / zoom).floor() as i32,
-        })
-    }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        if let Some((sign, draft)) = self.hex_edit.as_mut() {
-            let sign = *sign;
-            match ks.key.as_str() {
-                "escape" => self.hex_edit = None,
-                "enter" => {
-                    let parsed = parse_hex(draft);
-                    self.hex_edit = None;
-                    if let Some(c) = parsed {
-                        self.update_options(
-                            cx,
-                            |o| if sign { o.sign = c } else { o.background = c },
-                        );
-                    }
-                }
-                "backspace" => {
-                    draft.pop();
-                }
-                _ => match ks.key_char.as_deref() {
-                    Some(ch)
-                        if draft.len() < 7
-                            && ch.chars().all(|c| c.is_ascii_hexdigit() || c == '#') =>
-                    {
-                        draft.push_str(&ch.to_ascii_uppercase());
-                    }
-                    _ => return,
-                },
-            }
-            cx.notify();
-            cx.stop_propagation();
-            return;
-        }
-        let step = if ks.modifiers.shift { 10 } else { 1 };
-        let (x, y) = (self.point.x, self.point.y);
-        match ks.key.as_str() {
-            "left" if self.ready() => self.pick(x - step, y, cx),
-            "right" if self.ready() => self.pick(x + step, y, cx),
-            "up" if self.ready() => self.pick(x, y - step, cx),
-            "down" if self.ready() => self.pick(x, y + step, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
-
-    fn step(&mut self, which: u8, dir: i32, cx: &mut Context<Self>) {
-        let (x, y) = (self.point.x, self.point.y);
-        if which == 0 {
-            self.pick(x + dir, y, cx);
-        } else {
-            self.pick(x, y + dir, cx);
-        }
-    }
-}
-
-impl Render for TrackColourWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
-        let ready = self.ready();
-        let line_frames = self.frames.len();
-        let start = self.lines.iter().map(|l| l.start_ms).min().unwrap_or(0);
-        let end = self.lines.iter().map(|l| l.end_ms).max().unwrap_or(0);
-        let summary = tr(
-            cx,
-            "video-selected-lines-to-frames-frames",
-            Some(self.lines.len() as i64),
-            &[
-                ("arg1", time_text(start)),
-                ("arg2", time_text(end)),
-                ("arg3", line_frames.to_string()),
-            ],
-        );
-
-        let mut still_box = div()
-            .id("track-colour-still")
-            .relative()
-            .w_full()
-            .flex_basis(px(250.0))
-            .flex_grow_1()
-            .min_h(px(135.0))
-            .min_w(px(240.0))
-            .bg(p.field)
-            .border_1()
-            .border_color(p.line)
-            .overflow_hidden()
-            .cursor(gpui::CursorStyle::Crosshair)
-            .child(bounds_probe(self.still_cell.clone(), Some(cx.entity_id())));
-        if let Some(still) = self.still.as_ref() {
-            let b = self.still_cell.get();
-            let (zoom, left, top) = fit(b, still.width, still.height);
-            let mx = left - f32::from(b.origin.x) + (self.point.x as f32 + 0.5) * zoom;
-            let my = top - f32::from(b.origin.y) + (self.point.y as f32 + 0.5) * zoom;
-            let ring = |size: f32, thick: bool, colour: Rgba| {
-                let ring = div()
-                    .absolute()
-                    .left(px(mx - size / 2.0))
-                    .top(px(my - size / 2.0))
-                    .w(px(size))
-                    .h(px(size))
-                    .rounded(px(size / 2.0));
-                (if thick {
-                    ring.border_2()
-                } else {
-                    ring.border_1()
-                })
-                .border_color(colour)
-            };
-            still_box = still_box
-                .child(fitted_picture(&still.image, b, still.width, still.height))
-                .child(ring(13.0, true, gpui::black().into()))
-                .child(ring(11.0, false, gpui::white().into()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                        window.focus(&this.focus, cx);
-                        if ev.click_count >= 2 {
-                            this.apply(cx);
-                            return;
-                        }
-                        if let Some(at) = this.frame_point(ev.position) {
-                            this.pick(at.x, at.y, cx);
-                        }
-                    }),
-                )
-                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                    if ev.pressed_button == Some(MouseButton::Left)
-                        && let Some(at) = this.frame_point(ev.position)
-                    {
-                        this.pick(at.x, at.y, cx);
-                    }
-                }));
-        } else if self.problem.is_none() {
-            still_box = still_box.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(p.muted)
-                    .child("…"),
-            );
-        }
-
-        let follow = self.track.is_some();
-        let point_row = row(8.0)
-            .when(!ready, |r| r.opacity(0.45))
-            .child("X")
-            .child(spin_box(
-                "track-colour-x",
-                self.point.x,
-                &p,
-                stepper(0, cx, Self::step),
-            ))
-            .child("Y")
-            .child(spin_box(
-                "track-colour-y",
-                self.point.y,
-                &p,
-                stepper(1, cx, Self::step),
-            ))
-            .child(
-                check(
-                    "track-colour-follow",
-                    translate(cx, "video-follow-tracking-data"),
-                    follow,
-                    ready,
-                    &p,
-                )
-                .tooltip(tip_builder(translate(
-                    cx,
-                    "video-moves-the-point-with-after-7ff38584",
-                )))
-                .when(ready, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.set_follow(!follow, cx)))
-                }),
-            )
-            .when(follow, |r| {
-                r.child(div().text_color(p.muted).child(SharedString::from(tr(
-                    cx,
-                    "video-after-effects-data-frames-from",
-                    Some(self.track.as_ref().map_or(0, |t| i64::from(t.frames()))),
-                    &[],
-                ))))
-            });
-
-        let alpha = self.options.alpha;
-        let tab = |id: &'static str, text: SharedString, on: bool| {
-            div()
-                .id(id)
-                .h(px(28.0))
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .border_b_2()
-                .border_color(if on {
-                    p.accent
-                } else {
-                    gpui::transparent_black().into()
-                })
-                .text_color(if on { p.text } else { p.muted })
-                .cursor_pointer()
-                .child(text)
-        };
-        let targets: Vec<&'static str> = if alpha {
-            vec!["\\alpha", "\\1a", "\\2a", "\\3a", "\\4a"]
-        } else {
-            vec!["\\c", "\\2c", "\\3c", "\\4c"]
-        };
-        let mut mode_row = row(8.0).when(!ready, |r| r.opacity(0.45)).child(
-            row(0.0)
-                .child(
-                    tab(
-                        "track-colour-tab-colour",
-                        translate(cx, "video-colour-afb30090"),
-                        !alpha,
-                    )
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.update_options(cx, |o| o.alpha = false)),
-                    ),
-                )
-                .child(
-                    tab(
-                        "track-colour-tab-alpha",
-                        translate(cx, "video-alpha"),
-                        alpha,
-                    )
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.update_options(cx, |o| o.alpha = true)),
-                    ),
-                ),
-        );
-        for (index, name) in targets.into_iter().enumerate() {
-            let checked = if !alpha {
-                self.options.colours[index]
-            } else if index == 0 {
-                self.options.all_alpha
-            } else {
-                self.options.alphas[index - 1]
-            };
-            let enabled = !alpha || index == 0 || !self.options.all_alpha;
-            let b = check(
-                ("track-colour-target", index),
-                name.into(),
-                checked,
-                enabled,
-                &p,
-            )
-            .font_family("monospace");
-            mode_row = mode_row.child(if enabled {
-                b.on_click(cx.listener(move |this, _, _, cx| {
-                    this.update_options(cx, |o| {
-                        if !o.alpha {
-                            o.colours[index] = !checked;
-                        } else if index == 0 {
-                            o.all_alpha = !checked;
-                        } else {
-                            o.alphas[index - 1] = !checked;
-                        }
-                    })
-                }))
-                .into_any_element()
-            } else {
-                b.into_any_element()
-            });
-        }
-        let skip = self.options.skip_repeats;
-        mode_row = mode_row.child(
-            check(
-                "track-colour-skip-repeats",
-                translate(cx, "video-skip-repeated-colours"),
-                skip,
-                true,
-                &p,
-            )
-            .tooltip(tip_builder(tr(
-                cx,
-                "video-a-frame-whose-value-is",
-                None,
-                &[("arg1", "\\t".to_owned())],
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.update_options(cx, |o| o.skip_repeats = !skip)
-            })),
-        );
-
-        let mut body = div()
-            .id("track-colour")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .w_full()
-            .flex_grow_1()
-            .min_h_0()
-            .min_w(px(584.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(div().text_color(p.muted).child(SharedString::from(summary)))
-            .child(still_box)
-            .child(point_row)
-            .child(mode_row);
-
-        if alpha {
-            let point_colour = self.colour();
-            let mut grid = row(8.0).when(!ready, |r| r.opacity(0.45));
-            for (sign, label) in [
-                (true, "video-sign-colour"),
-                (false, "video-background-colour"),
-            ] {
-                let value = if sign {
-                    self.options.sign
-                } else {
-                    self.options.background
-                };
-                let editing = self
-                    .hex_edit
-                    .as_ref()
-                    .filter(|(s, _)| *s == sign)
-                    .map(|(_, d)| d.clone());
-                let field_text = editing.clone().unwrap_or_else(|| hex(value));
-                grid = grid
-                    .child(translate(cx, label))
-                    .child(
-                        div()
-                            .w(px(22.0))
-                            .h(px(22.0))
-                            .rounded(px(3.0))
-                            .border_1()
-                            .border_color(p.line)
-                            .bg(key_rgba(value)),
-                    )
-                    .child(
-                        div()
-                            .id(("track-colour-hex", usize::from(sign)))
-                            .w(px(86.0))
-                            .h(px(24.0))
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .bg(p.field)
-                            .border_1()
-                            .border_color(if editing.is_some() {
-                                p.accent
-                            } else {
-                                p.control
-                            })
-                            .font_family("monospace")
-                            .child(SharedString::from(field_text))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                window.focus(&this.focus, cx);
-                                this.hex_edit = Some((sign, hex(value)));
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id(("track-colour-from-point", usize::from(sign)))
-                            .px(px(8.0))
-                            .h(px(24.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(3.0))
-                            .hover(move |s| s.bg(p.hover))
-                            .cursor_pointer()
-                            .child(translate(cx, "video-use-the-point-s-colour"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(c) = point_colour {
-                                    this.update_options(cx, |o| {
-                                        if sign { o.sign = c } else { o.background = c }
-                                    });
-                                }
-                            })),
-                    );
-            }
-            body = body.child(grid);
-        }
-
-        let mut strip = div()
-            .h(px(22.0))
-            .w_full()
-            .p(px(1.0))
-            .flex()
-            .flex_row()
-            .rounded(px(3.0))
-            .bg(p.field)
-            .border_1()
-            .border_color(p.line)
-            .overflow_hidden();
-        if !self.reading
-            && let Some(line) = self.lines.first()
-        {
-            for f in line.frames.first..line.frames.first + line.frames.count {
-                let cell = div().flex_1().h_full();
-                strip = strip.child(match self.colours.get(&f).copied().flatten() {
-                    Some(c) => cell.bg(key_rgba(c)),
-                    None => cell,
-                });
-            }
-        }
-        body = body
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(translate(cx, "video-colour-on-each-frame")),
-                    )
-                    .child(strip),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(translate(cx, "video-result")),
-                    )
-                    .child(
-                        div()
-                            .h(px(28.0))
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .bg(p.field)
-                            .border_1()
-                            .border_color(p.control)
-                            .font_family("monospace")
-                            .child(SharedString::from(self.result.clone())),
-                    ),
-            );
-        if let Some(problem) = self.problem {
-            body = body.child(
-                div()
-                    .text_color(p.danger)
-                    .child(translate(cx, problem.ftl())),
-            );
-        }
-        body
-    }
-}
-
-impl DialogContent for TrackColourWindow {
-    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let total = self.frames.len();
-        let progress = if self.reading {
-            tr(
-                cx,
-                "video-reading-frame-of",
-                None,
-                &[
-                    ("arg1", (self.frames_read + 1).to_string()),
-                    ("arg2", total.to_string()),
-                ],
-            )
-        } else {
-            tr(
-                cx,
-                "video-read-of-frames",
-                None,
-                &[
-                    ("arg1", self.frames_read.to_string()),
-                    ("arg2", total.to_string()),
-                ],
-            )
-        };
-        let leading = div()
-            .text_color(p.muted)
-            .child(SharedString::from(progress));
-        vec![leading.into_any_element()]
-    }
-
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let enabled = self.ready() && !self.reading && !self.result.is_empty();
-        let apply = push_button(
-            "track-colour-apply",
-            translate(cx, "video-apply"),
-            true,
-            enabled,
-            &p,
-        )
-        .track_focus(&self.apply_focus)
-        .when(enabled, |b| {
-            b.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
-        });
-        let cancel = push_button(
-            "track-colour-cancel",
-            translate(cx, "video-cancel"),
-            false,
-            true,
-            &p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
-        vec![apply.into_any_element(), cancel.into_any_element()]
-    }
-}
-
-/// Opens "Track colour" for the selected lines, or returns the reason it can't.
-pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let Some(shell) = shell_of(window, cx) else {
-        return Err(String::new());
-    };
-    if let Some(open) = open_dialog(shell, ToolDialog::TrackColour, cx) {
-        open.raise(cx);
-        return Ok(());
-    }
-    let problem = |p: Problem, cx: &App| translate(cx, p.ftl()).to_string();
-    let Some(media) = media_session_in(shell, cx) else {
-        return Err(problem(Problem::NoVideo, cx));
-    };
-    let (path, current, starts, fps) = {
-        let m = media.read(cx);
-        let tl = m.timeline();
-        let (Some(_), Some(path)) = (tl.video(), tl.video_path()) else {
-            return Err(problem(Problem::NoVideo, cx));
-        };
-        let tc = tl.timecodes();
-        let current = m
-            .current_frame()
-            .or_else(|| tc.frame_at_ms(m.position_ms(Instant::now())));
-        let Some(current) = current else {
-            return Err(problem(Problem::NoVideo, cx));
-        };
-        let count = tc.frame_count().min(4_000_000);
-        let starts: Option<Vec<i64>> = (0..count).map(|f| tc.ms_at_frame(f)).collect();
-        let fps = if count > 1 {
-            starts.as_ref().and_then(|s| {
-                s.last()
-                    .map(|last| (count - 1) as f64 * 1000.0 / (*last - s[0]).max(1) as f64)
-            })
-        } else {
-            None
-        };
-        (
-            path.to_path_buf(),
-            current,
-            starts.unwrap_or_default(),
-            fps.unwrap_or(24000.0 / 1001.0),
-        )
-    };
-    let Some(factory) = cx.try_global::<AnalysisDecoders>().map(|d| d.0.clone()) else {
-        return Err(problem(Problem::NoVideo, cx));
-    };
-    let frame_count = starts.len() as i64;
-    let times = AegisubFrameTimes::vfr(starts, 1000.0 / fps);
-    let Some(entity) = editable_session_entity(shell, cx) else {
-        return Err(problem(Problem::NoLine, cx));
-    };
-    let session = entity.read(cx).session();
-    let Some(active) = session.selection().active else {
-        return Err(problem(Problem::NoLine, cx));
-    };
-    let mut lines: Vec<TrackLine> = Vec::new();
-    for line in session.document().lines() {
-        if !session.selection().selected.contains(&line.id) {
-            continue;
-        }
-        let start_ms = line.start.value.microseconds() / 1000;
-        let end_ms = line.end.value.microseconds() / 1000;
-        let item = TrackLine {
-            id: line.id,
-            frames: line_frames(&times, start_ms, end_ms),
-            start_ms,
-            end_ms,
-        };
-        if line.id == active {
-            lines.insert(0, item);
-        } else {
-            lines.push(item);
-        }
-    }
-    if lines.is_empty() {
-        return Err(problem(Problem::NoLine, cx));
-    }
-    let mut frames: Vec<i64> = lines
-        .iter()
-        .flat_map(|l| l.frames.first..l.frames.first + l.frames.count)
-        .filter(|f| *f >= 0 && *f < frame_count)
-        .collect();
-    frames.sort_unstable();
-    frames.dedup();
-    let session_id = entity.entity_id();
-    media.update(cx, |m, mcx| {
-        m.pause(Instant::now(), mcx);
-    });
-    let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| {
-        let loader = TrackColourWindow::load_still(path, factory, current, cx);
-        cx.on_release(|this, cx| {
-            this.preview.clear();
-            this.show_preview(cx);
-        })
-        .detach();
-        TrackColourWindow {
-            handle: handle.clone(),
-            current,
-            _loader: Some(loader),
-            ..TrackColourWindow::new(shell, session_id, times, lines, frames, cx)
-        }
-    });
-    let enter = view.downgrade();
-    let mut spec = DialogWindowSpec::new("trackColour", translate(cx, "video-track-colour"));
-    spec.modality = Modality::Window;
-    spec.resizable = true;
-    spec.smallest_width = Some(px(632.0));
-    spec.smallest_height = Some(px(566.0));
-    spec.initial_focus = Some(view.read(cx).focus.clone());
-    spec.default_button = Some(view.read(cx).apply_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.apply(cx));
-        }
-    }));
-    spec.on_reject = Some(Rc::new(move |_, cx| {
-        hide_from_video(PreviewSource::VideoAnalysis(shell), cx);
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return Err(String::new());
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::TrackColour, opened, cx);
-    Ok(())
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
@@ -2783,89 +1729,23 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
         Ok(json!({ "copied": ok }))
     });
-    reg.register_handler("GLOBAL_TRACK_COLOUR", |_args, window, cx| {
-        let Some(window) = window else {
-            return Ok(json!({ "opened": false }));
-        };
-        let opened = open_track_colour(window, cx);
-        if let Err(problem) = &opened
-            && !problem.is_empty()
-            && let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone())
-        {
-            let problem = problem.clone();
-            toasts.update(cx, |t, cx| {
-                t.push(ToastLevel::Error, problem, None, cx);
-            });
-        }
-        Ok(json!({ "opened": opened.is_ok() }))
+    reg.register_handler("GLOBAL_EXTRAPOLATE_MOVE", |_args, window, cx| {
+        let shell = shell_for("GLOBAL_EXTRAPOLATE_MOVE", window.as_deref(), cx)?;
+        let extrapolated = extrapolate_selected_moves(shell, cx);
+        let ok = extrapolated.is_ok();
+        crate::blur_glow_window::toast(ok, extrapolated.unwrap_or_else(|e| e), cx);
+        Ok(json!({ "extrapolated": ok }))
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use hikari_ass::load_ass;
-    use hikari_document::{Selection, SubtitleDocument};
-    use hikari_shell::{WorkspaceEntity, install_shell_globals};
-
-    use super::*;
-
-    const SCRIPT: &str = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
-        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-        Dialogue: 0,0:00:00.00,0:00:00.10,Default,,0,0,0,,old\n";
-
-    #[test]
-    fn track_colour_keeps_text_still_being_typed() {
-        hikari_test_support::run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
-                install_shell_globals(cx);
-                let workspace = cx.new(|_| WorkspaceEntity::new());
-                cx.set_global(WorkspaceHandle(workspace.clone()));
-                let document = SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document);
-                let line = document.lines().next().expect("line").id;
-                let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
-                let entity = workspace.read(cx).session_entity(id).expect("session");
-                entity.update(cx, |e, cx| {
-                    e.set_selection(Selection::single(line), cx);
-                    e.edit_draft_text(line, b"typed".to_vec(), cx);
-                });
-
-                let red = KeyColour { r: 255, g: 0, b: 0 };
-                let tracked = TrackLine {
-                    id: line,
-                    frames: LineFrames { first: 0, count: 1 },
-                    start_ms: 0,
-                    end_ms: 100,
-                };
-                let pixel = image::RgbaImage::new(1, 1);
-                let window = cx.new(|cx| TrackColourWindow {
-                    still: Some(Still {
-                        image: Arc::new(RenderImage::new(vec![image::Frame::new(pixel)])),
-                        bgra: vec![0, 0, 255, 255],
-                        width: 1,
-                        height: 1,
-                    }),
-                    colours: BTreeMap::from([(0, Some(red))]),
-                    ..TrackColourWindow::new(
-                        WindowId(0),
-                        entity.entity_id(),
-                        AegisubFrameTimes::cfr(10, 1),
-                        vec![tracked],
-                        vec![0],
-                        cx,
-                    )
-                });
-                window.update(cx, |window, cx| {
-                    window.recompute(cx);
-                    assert!(window.result.ends_with("old"));
-                    window.apply(cx);
-                });
-
-                let document = entity.read(cx).document();
-                let text = String::from_utf8_lossy(&document.line(line).expect("line").text);
-                assert_eq!(text, "{\\c&H0000FF&}typed");
-            });
-            Ok(())
-        })
-        .expect("headless test");
+    for id in ["GLOBAL_EXTRAPOLATE_MOVE", "GLOBAL_REVERT_MOTION_DATA"] {
+        reg.set_availability(id, when_editing);
+    }
+    for id in [
+        "GLOBAL_APPLY_MOTION_DATA",
+        "GLOBAL_PERSPECTIVE_TRACKING",
+        "GLOBAL_COPY_MOTION_DATA",
+        "GLOBAL_COPY_POWER_PIN_TRACK",
+        "GLOBAL_EXTEND_TRACKED_LINES",
+    ] {
+        reg.set_availability(id, when_video_and_editing);
     }
 }

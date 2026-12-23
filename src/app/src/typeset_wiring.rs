@@ -1,11 +1,16 @@
 mod list_files;
 
+use std::collections::HashSet;
+
 use gpui::{App, BorrowAppContext as _};
+use hikari_panel_grid::{grid_action_lines, grid_ignores_filter_in_actions};
 use hikari_panel_video::VideoFrameSource as _;
+use hikari_settings::WindowId;
 use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, WorkspaceHandle};
+use hikari_subtitle::LineId;
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::timing_helpers::snap_to_scene;
-use hikari_visual_overlay::open_align_to_video;
+use hikari_visual_overlay::{GridFilterSource, open_align_to_video};
 use serde_json::json;
 
 use crate::video_wiring::LiveVideoHandle;
@@ -52,6 +57,14 @@ fn when_video_and_editing(cx: &App) -> CommandAvailability {
     }
 }
 
+// MUST KILL: only the active window's filter is known until the Grid can be asked per window (#2340)
+fn grid_lines_in(shell: WindowId, cx: &App) -> Option<HashSet<LineId>> {
+    let active = cx
+        .try_global::<WorkspaceHandle>()
+        .is_some_and(|workspace| workspace.0.read(cx).active_window() == shell);
+    active.then(|| grid_action_lines(cx))?
+}
+
 fn snap_selection_to_scene(cx: &mut App) -> bool {
     let Some(entity) = cx
         .try_global::<WorkspaceHandle>()
@@ -79,6 +92,10 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
 }
 
 pub(crate) fn install(cx: &mut App) {
+    cx.set_global(GridFilterSource {
+        shown: grid_lines_in,
+        ignored_in_actions: grid_ignores_filter_in_actions,
+    });
     list_files::install(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;

@@ -20,8 +20,9 @@ use hikari_tools::tag_lerp::{Kind, tag_spec};
 use serde_json::json;
 
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
-use crate::host::{editable_session_entity, line_texts};
-use crate::typeset_commands::{has_editing_target, hidden_lines};
+use crate::grid_lines::ShownLines;
+use crate::host::{commit_typed_text, editable_session_entity, line_texts};
+use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in};
@@ -84,8 +85,8 @@ fn accel_of(text: &str) -> f64 {
 
 fn shown_run(shell: WindowId, cx: &App) -> Option<Run> {
     let entity = editable_session_entity(shell, cx)?;
-    let hidden = hidden_lines(shell, cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
     Some(selected_run(entity.read(cx).session(), Some(&shown)))
 }
 
@@ -755,6 +756,7 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
     let Some(shell) = shell_of(window, cx) else {
         return false;
     };
+    commit_typed_text(shell, cx);
     if let Some(open) = open_dialog(shell, ToolDialog::Interpolate, cx) {
         open.raise(cx);
         if let Some(view) = view_in::<InterpolateLinesWindow>(shell, cx) {

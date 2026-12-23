@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,8 +8,9 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPol
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, PreviewSource, ServiceRegistryGlobal, SettingsHandle, VideoChange,
-    WorkspaceHandle, active_theme, hide_from_video, media_session_in, show_on_video,
+    DocumentSessionEntity, LogSeverity, PreviewSource, ServiceRegistryGlobal, SettingsHandle,
+    VideoChange, WorkspaceHandle, active_theme, hide_from_video, log_notice, media_session_in,
+    show_on_video,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
@@ -17,7 +18,9 @@ use hikari_visual_tools::{
     PreviewLines, ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
 };
 
+use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
 use crate::preset_lists::PresetList;
+use crate::views::{family_tooltip_ftl, notice_text, translate};
 
 pub(crate) fn line_texts(texts: Vec<(LineId, Vec<u8>)>) -> VideoChange {
     Rc::new(move |document, _| {
@@ -37,6 +40,7 @@ pub(crate) struct VisualHostState {
     pub shell: WindowId,
     pub view: VideoView,
     pub gesture: Option<Gesture>,
+    pub committed_revision: Option<u64>,
     pub picker: BatchPicker,
     pub pointer_shape: PointerShape,
     pub handle_colours: HandleColours,
@@ -56,7 +60,6 @@ pub(crate) struct VisualHostState {
     pub shape_presets: PresetList<ShapePreset>,
     pub all_tags_settings: PresetList<AllTagsSetting>,
     pub editor_selection: (usize, usize),
-    pub hidden_lines_filter: Option<BTreeSet<LineId>>,
     pub ignore_filtered: bool,
     pub handle_scale: f32,
     pub warnings_off: bool,
@@ -69,6 +72,7 @@ impl VisualHostState {
             shell,
             view: VideoView::default(),
             gesture: None,
+            committed_revision: None,
             picker: BatchPicker::default(),
             pointer_shape: PointerShape::Arrow,
             handle_colours: HandleColours::default(),
@@ -88,7 +92,6 @@ impl VisualHostState {
             shape_presets: PresetList::default(),
             all_tags_settings: PresetList::default(),
             editor_selection: (0, 0),
-            hidden_lines_filter: None,
             ignore_filtered: false,
             handle_scale: 1.0,
             warnings_off: false,
@@ -109,6 +112,12 @@ pub(crate) fn session_entity(shell: WindowId, cx: &App) -> Option<Entity<Documen
         .0
         .read(cx)
         .active_session_in(shell)
+}
+
+pub(crate) fn commit_typed_text(shell: WindowId, cx: &mut App) {
+    if let Some(entity) = editable_session_entity(shell, cx) {
+        entity.update(cx, |doc, dcx| doc.commit_draft(dcx));
+    }
 }
 
 pub(crate) fn editable_session_entity(
@@ -134,20 +143,20 @@ pub(crate) fn session_supports_visual_tools(shell: WindowId, cx: &App) -> bool {
 
 impl VisualHostState {
     pub fn sync_from_app(&mut self, cx: &App) {
+        self.ignore_filtered = filter_ignored_in_actions(cx);
         let theme = active_theme(cx);
-        let roles = theme.roles;
+        let handles = theme.content.visual_tools;
         self.handle_colours = HandleColours {
-            fill: colour_to_argb(roles.accent()),
-            selected_fill: colour_to_argb(roles.warning()),
-            border: colour_to_argb(roles.on_accent()),
+            fill: colour_to_argb(handles.handle),
+            selected_fill: colour_to_argb(handles.handle_selected),
+            border: colour_to_argb(handles.handle_border),
         };
 
         let media = media_session_in(self.shell, cx);
         self.has_video = false;
         self.playing = false;
         if let Some(media) = media.as_ref().map(|media| media.read(cx)) {
-            let now = std::time::Instant::now();
-            self.video_time_ms = media.position_ms(now);
+            self.video_time_ms = media.clock().anchor_ms();
             self.has_video = media.timeline().video().is_some();
             self.playing = media.is_playing();
             let generation = media.timeline().generation();
@@ -191,6 +200,7 @@ pub(crate) struct VisualHostBridge<'a> {
     pub state: &'a mut VisualHostState,
     session_entity: Option<Entity<DocumentSessionEntity>>,
     text_measure: Option<Arc<dyn TextMeasurePort>>,
+    shown: OnceCell<ShownLines>,
     cx: &'a mut App,
 }
 
@@ -206,11 +216,23 @@ impl<'a> VisualHostBridge<'a> {
             state,
             session_entity,
             text_measure,
+            shown: OnceCell::new(),
             cx,
         }
     }
 
+    fn post_notices(&mut self, family: Family) {
+        for notice in std::mem::take(&mut self.state.pending_notices) {
+            let title = translate(self.cx, family_tooltip_ftl(family));
+            let text = notice_text(&notice, self.cx);
+            log_notice(self.cx, LogSeverity::Warning, title.to_string(), text);
+        }
+    }
+
     pub fn flush_preview(&mut self, tool: Option<&dyn LogicVisualTool>) {
+        if let Some(tool) = tool {
+            self.post_notices(tool.family());
+        }
         let extra_lines: Vec<Line> = tool.map(|t| t.preview_lines(self)).unwrap_or_default();
         let hidden_lines: BTreeSet<LineId> = tool
             .map(|t| t.hidden_lines(self).into_iter().collect())
@@ -379,8 +401,12 @@ impl VisualHost for VisualHostBridge<'_> {
             }
             res
         });
-        if let Err(refusal) = result {
-            self.state.blocked_refusal = Some(refusal);
+        match result {
+            Ok(()) => {
+                self.state.committed_revision =
+                    Some(session_entity.read(self.cx).session().revision());
+            }
+            Err(refusal) => self.state.blocked_refusal = Some(refusal),
         }
         result
     }
@@ -483,8 +509,10 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn shown_lines(&self) -> Option<Box<dyn Fn(LineId) -> bool + '_>> {
-        let hidden = self.state.hidden_lines_filter.as_ref()?;
-        Some(Box::new(move |id| !hidden.contains(&id)))
+        let shown = self
+            .shown
+            .get_or_init(|| ShownLines::now(self.state.shell, self.cx));
+        Some(Box::new(move |id| shown.contains(id)))
     }
 
     fn all_tags_settings(&self) -> Option<&[AllTagsSetting]> {

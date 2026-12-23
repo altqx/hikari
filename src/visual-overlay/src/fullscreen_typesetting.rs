@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, FontWeight,
-    HighlightStyle, IntoElement, KeyDownEvent, Pixels, Point, Render, SharedString, StyledText,
+    HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Render, SharedString, StyledText,
     Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
@@ -11,9 +11,9 @@ use hikari_editor_core::editor_time_texts;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, FullscreenTypesettingChrome, I18nHandle,
-    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, WorkspaceHandle,
-    colour_to_rgba,
+    CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome, I18nHandle,
+    MenuItem, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
+    WorkspaceHandle, colour_to_rgba,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -31,7 +31,8 @@ use crate::rail::{bound_keys, family_icon_role, family_name, observe_visual_sour
 use crate::shapes_window::ShapesWindow;
 use crate::views::{family_short_ftl, translate};
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
+    BoundsCell, MenuButton, Palette, bounds_probe, click_menu_button, icon, tip_builder,
+    tool_button,
 };
 use crate::window_tools::{active_shell, set_view_in, view_in};
 
@@ -159,7 +160,7 @@ impl InspectorHost {
                     window.focus(&focus, cx);
                     return;
                 }
-                let view = crate::shapes_window::new_inspector_shapes(shell, window, cx);
+                let view = crate::shapes_window::new_inspector_shapes(shell, cx);
                 let focus = view.read(cx).first_focus();
                 self.active = Some(ActiveTool::Shapes(view));
                 window.focus(&focus, cx);
@@ -482,7 +483,7 @@ struct TopBar {
     tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     zoom_cell: Option<BoundsCell>,
-    zoom_menu: Option<Point<Pixels>>,
+    zoom_menu: MenuButton,
 }
 
 impl TopBar {
@@ -491,30 +492,31 @@ impl TopBar {
             tools,
             subs: None,
             zoom_cell: None,
-            zoom_menu: None,
+            zoom_menu: MenuButton::default(),
         }
     }
 }
 
-const ZOOM_LEVELS: [(&str, &str, &str); 7] = [
-    ("GLOBAL_VIDEO_ZOOM_FIT", "hotkeys-zoom-to-fit", "zoom-reset"),
-    ("GLOBAL_VIDEO_ZOOM_50", "video-50", "zoom"),
-    ("GLOBAL_VIDEO_ZOOM_100", "video-100", "zoom"),
-    ("GLOBAL_VIDEO_ZOOM_200", "video-200", "zoom"),
-    (
-        "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
-        "hotkeys-zoom-to-1-1-device",
-        "zoom",
-    ),
-    ("GLOBAL_VIDEO_ZOOM_IN", "hotkeys-zoom-in", "add"),
-    ("GLOBAL_VIDEO_ZOOM_OUT", "hotkeys-zoom-out", "remove"),
-];
+fn zoom_levels() -> Vec<MenuItem> {
+    vec![
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_50", "video-50"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_100", "video-100"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_200", "video-200"),
+        MenuItem::command(
+            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
+            "main-window-1-1-device-pixels",
+        ),
+        MenuItem::Separator,
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
+    ]
+}
 
 impl TopBar {
     fn zoom_readout(
         &mut self,
         state: &VideoFullscreenState,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !state.has_video {
@@ -525,7 +527,7 @@ impl TopBar {
             .zoom_cell
             .get_or_insert_with(|| Rc::new(Cell::new(Bounds::default())))
             .clone();
-        let open = self.zoom_menu.is_some();
+        let open = self.zoom_menu.is_open();
         let hover = p.hover;
         let mut readout = div()
             .id("fullscreen-zoom-readout")
@@ -545,50 +547,21 @@ impl TopBar {
             ))
             .child(bounds_probe(cell.clone(), None))
             .child(state.zoom_text.clone())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.zoom_menu = match this.zoom_menu {
-                    Some(_) => None,
-                    None => Some(below(cell.get())),
-                };
-                cx.notify();
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.zoom_menu.press()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let at = cell.get();
+                let spec = ContextMenuSpec::new(at.origin, zoom_levels()).below(at);
+                click_menu_button(this, |bar| &mut bar.zoom_menu, spec, window, cx);
             }));
         if open {
             readout = readout.bg(p.hover);
         } else {
             readout = readout.tooltip(tip_builder(translate(cx, "video-video-zoom-dbfbb2a3")));
         }
-        let mut out = div().child(readout);
-        if let Some(at) = self.zoom_menu {
-            let entries = ZOOM_LEVELS
-                .iter()
-                .enumerate()
-                .map(|(i, &(_, ftl, role))| {
-                    let mut entry = MenuEntry::new(translate(cx, ftl));
-                    entry.icon = Some(SharedString::from(role));
-                    entry.separator_before = i == 5;
-                    entry
-                })
-                .collect();
-            let close_this = cx.entity().downgrade();
-            out = out.child(popup_menu(
-                "fullscreen-zoom-menu",
-                at,
-                entries,
-                Rc::new(|ix: usize, window: &mut Window, cx: &mut App| {
-                    run(ZOOM_LEVELS[ix].0, window, cx)
-                }),
-                None,
-                Rc::new(move |_: &mut Window, cx: &mut App| {
-                    let _ = close_this.update(cx, |bar, cx| {
-                        bar.zoom_menu = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-        Some(out.into_any_element())
+        Some(readout.into_any_element())
     }
 }
 
@@ -671,7 +644,7 @@ impl Render for TopBar {
                     .text_color(p.muted)
                     .child(document_title(shell, cx)),
             )
-            .children(self.zoom_readout(&state, window, cx))
+            .children(self.zoom_readout(&state, cx))
             .child(exit)
     }
 }

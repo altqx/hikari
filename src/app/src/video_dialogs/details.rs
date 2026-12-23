@@ -6,8 +6,8 @@ use gpui::{
 };
 use hikari_i18n::FluentValue;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, WorkspaceHandle,
-    open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
+    WorkspaceHandle, open_dialog_window,
 };
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
@@ -253,7 +253,10 @@ impl VideoDetailsWindow {
     fn new(details: Details, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
         let window = media_window(cx);
         let media = window_session(cx).map(|media| {
-            cx.observe(&media, move |this, _, cx| {
+            cx.subscribe(&media, move |this, _, event: &MediaSessionChanged, cx| {
+                if !event.timeline_changed {
+                    return;
+                }
                 match for_window(window, cx, |cx| gather(cx)).flatten() {
                     Some(details) => {
                         this.details = details;

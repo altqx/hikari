@@ -17,7 +17,6 @@ pub(crate) enum ToolDialog {
     PerspectiveTracking,
     MotionData,
     ExtendTracking,
-    TrackColour,
     Interpolate,
     BlurAndGlow,
     AlignToVideo,

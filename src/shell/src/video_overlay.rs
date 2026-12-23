@@ -117,6 +117,14 @@ pub struct VideoPointerEvent {
     pub modifiers: Modifiers,
 }
 
+/// A mouse wheel turn over the video; `steps` is positive when turned away from the user.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoWheelEvent {
+    pub position: Point2D,
+    pub modifiers: Modifiers,
+    pub steps: i32,
+}
+
 /// Dispatch result returned by [`VideoOverlay::handle_pointer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VideoOverlayOutcome {
@@ -173,6 +181,17 @@ pub trait VideoOverlay: Send + 'static {
         _cx: &App,
     ) -> bool {
         false
+    }
+
+    /// Gets the wheel turns that [`VideoOverlay::takes_wheel`] claims and those the video has no use for.
+    fn handle_wheel(
+        &mut self,
+        _event: &VideoWheelEvent,
+        _viewport: &VideoViewport,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        VideoOverlayOutcome::Ignored
     }
 
     fn handle_pointer(
@@ -559,6 +578,33 @@ impl VideoOverlayRegistry {
         self.overlays.iter().rev().any(|slot| {
             slot.overlay.is_enabled() && slot.overlay.takes_wheel(viewport, pos, mods, window, cx)
         })
+    }
+
+    pub fn dispatch_wheel(
+        &mut self,
+        event: &VideoWheelEvent,
+        viewport: &VideoViewport,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> VideoOverlayOutcome {
+        if let Some(active_id) = self.active_tool.as_deref()
+            && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
+            && tool.is_enabled()
+        {
+            let outcome = tool.handle_wheel(event, viewport, window, cx);
+            if outcome.is_consumed() {
+                return outcome;
+            }
+        }
+        for slot in self.overlays.iter_mut().rev() {
+            if slot.overlay.is_enabled() {
+                let outcome = slot.overlay.handle_wheel(event, viewport, window, cx);
+                if outcome.is_consumed() {
+                    return outcome;
+                }
+            }
+        }
+        VideoOverlayOutcome::Ignored
     }
 
     pub fn dispatch_pointer(

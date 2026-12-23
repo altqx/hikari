@@ -26,6 +26,9 @@ use crate::widgets::{
 use crate::window_tools::tools_of;
 
 mod column;
+mod tag_picker;
+
+use tag_picker::{TagPicked, TagPicker};
 
 const GROUP_SPACING: f32 = 6.0;
 const ITEM_SPACING: f32 = 3.0;
@@ -106,18 +109,18 @@ fn format_number(v: f64) -> String {
 
 #[derive(Clone)]
 enum Popup {
-    Choice { name: String, at: Point<Pixels> },
-    Tags(TagPicker),
-    Guide { at: Point<Pixels> },
-}
-
-#[derive(Clone)]
-struct TagPicker {
-    name: String,
-    at: Point<Pixels>,
-    search: String,
-    highlighted: i32,
-    more_open: bool,
+    Choice {
+        name: String,
+        at: Point<Pixels>,
+    },
+    Tags {
+        name: String,
+        at: Point<Pixels>,
+        picker: Entity<TagPicker>,
+    },
+    Guide {
+        at: Point<Pixels>,
+    },
 }
 
 struct Edit {
@@ -292,7 +295,7 @@ impl VisualSubBar {
     }
 
     fn press_outside_popover(&mut self) {
-        let list_open = matches!(self.popup, Some(Popup::Choice { .. } | Popup::Tags(_)));
+        let list_open = matches!(self.popup, Some(Popup::Choice { .. } | Popup::Tags { .. }));
         if !list_open {
             self.popup = None;
             self.more = None;
@@ -312,45 +315,6 @@ impl VisualSubBar {
                 }
                 _ => {}
             }
-        }
-        if let Some(Popup::Tags(picker)) = self.popup.as_mut() {
-            let ks = &ev.keystroke;
-            match ks.key.as_str() {
-                "escape" => {
-                    self.popup = None;
-                }
-                "backspace" => {
-                    picker.search.pop();
-                    picker.highlighted = -1;
-                }
-                "up" | "down" => {
-                    picker.highlighted += if ks.key == "up" { -1 } else { 1 };
-                }
-                "enter" => {
-                    let name = picker.name.clone();
-                    let chosen = picker.highlighted;
-                    self.popup = None;
-                    if chosen >= 0 {
-                        window.defer(cx, move |window, cx| {
-                            Self::set_option(&name, chosen, window, cx)
-                        });
-                    }
-                }
-                _ => {
-                    if let Some(ch) = ks.key_char.as_deref()
-                        && !ks.modifiers.control
-                        && !ks.modifiers.alt
-                    {
-                        picker.search.push_str(ch);
-                        picker.highlighted = -1;
-                    } else {
-                        return;
-                    }
-                }
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
         }
         let Some(edit) = self.edit.as_mut() else {
             if ev.keystroke.key == "enter" && self.popup.is_none() && self.more.take().is_some() {
@@ -614,7 +578,7 @@ impl VisualSubBar {
         let open = live
             && match &self.popup {
                 Some(Popup::Choice { name, .. }) => *name == opt.name,
-                Some(Popup::Tags(t)) => t.name == opt.name,
+                Some(Popup::Tags { name, .. }) => *name == opt.name,
                 _ => false,
             };
         let anchor = self.anchor(&opt.name);
@@ -666,6 +630,8 @@ impl VisualSubBar {
                     translate(cx, "visual-tools-free-drawing").to_string()
                 } else if opt.list_ends && i == last && i > 0 {
                     translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
+                } else if opt.list_ends {
+                    opt.choices[i].clone()
                 } else {
                     entry_text(&opt.choices[i], cx)
                 }
@@ -745,26 +711,19 @@ impl VisualSubBar {
         if enabled {
             let name = opt.name.clone();
             let searchable = opt.searchable;
-            button = button.on_click(cx.listener(move |this, _, _window, cx| {
+            button = button.on_click(cx.listener(move |this, _, window, cx| {
                 if this.popup.is_some() {
                     this.close_popup(cx);
                     return;
                 }
-                let at = below(anchor.get());
-                this.popup = Some(if searchable {
-                    Popup::Tags(TagPicker {
-                        name: name.clone(),
-                        at,
-                        search: String::new(),
-                        highlighted: current_ix,
-                        more_open: false,
-                    })
+                if searchable {
+                    this.open_tag_picker(&name, &anchor, window, cx);
                 } else {
-                    Popup::Choice {
+                    this.popup = Some(Popup::Choice {
                         name: name.clone(),
-                        at,
-                    }
-                });
+                        at: below(anchor.get()),
+                    });
+                }
                 cx.notify();
             }));
         }
@@ -1053,6 +1012,8 @@ impl VisualSubBar {
                     translate(cx, "visual-tools-free-drawing").to_string()
                 } else if is_action {
                     translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
+                } else if opt.list_ends {
+                    opt.choices[ix].clone()
                 } else {
                     entry_text(&opt.choices[ix], cx)
                 };
@@ -1095,275 +1056,59 @@ impl VisualSubBar {
         .into_any_element()
     }
 
-    fn render_tag_picker(
-        &self,
-        opt: &ToolOption,
-        picker: &TagPicker,
-        window: &Window,
+    fn open_tag_picker(
+        &mut self,
+        name: &str,
+        button: &BoundsCell,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = Palette::of(cx);
-        let q = picker.search.trim().trim_start_matches('\\').to_lowercase();
-        let section_of = |i: usize| opt.sections.get(i).copied().unwrap_or(0);
-        enum Row {
-            Section {
-                title: String,
-                count: usize,
-                open: bool,
-                folds: bool,
-            },
-            Entry(usize),
-        }
-        let mut rows = Vec::new();
-        if !q.is_empty() {
-            for (i, name) in opt.choices.iter().enumerate() {
-                let tag = opt
-                    .notes
-                    .get(i)
-                    .map(|n| n.trim_start_matches('\\').to_lowercase())
-                    .unwrap_or_default();
-                if name.to_lowercase().contains(&q) || tag.contains(&q) {
-                    rows.push(Row::Entry(i));
-                }
-            }
-        } else {
-            for (s, section) in opt.section_names.iter().enumerate() {
-                let members: Vec<usize> = (0..opt.choices.len())
-                    .filter(|&i| section_of(i) == s as i32)
-                    .collect();
-                if members.is_empty() {
-                    continue;
-                }
-                let folds = section == "More";
-                let open = !folds
-                    || picker.more_open
-                    || members.contains(&usize::try_from(opt.index).unwrap_or(usize::MAX));
-                let title = match section.as_str() {
-                    "Common" => translate(cx, "visual-tools-common").to_string(),
-                    "More" => translate(cx, "visual-tools-more").to_string(),
-                    "Your tags" => translate(cx, "visual-tools-your-tags").to_string(),
-                    other => other.to_owned(),
-                };
-                rows.push(Row::Section {
-                    title,
-                    count: members.len(),
-                    open,
-                    folds,
-                });
-                if open {
-                    rows.extend(members.into_iter().map(Row::Entry));
-                }
-            }
-        }
-        let entries: Vec<usize> = rows
-            .iter()
-            .filter_map(|r| match r {
-                Row::Entry(i) => Some(*i),
-                Row::Section { .. } => None,
-            })
-            .collect();
-        let highlighted =
-            if picker.highlighted >= 0 && entries.contains(&(picker.highlighted as usize)) {
-                picker.highlighted as usize
-            } else if !q.is_empty() {
-                entries.first().copied().unwrap_or(usize::MAX)
-            } else {
-                usize::try_from(opt.index).unwrap_or(usize::MAX)
-            };
-        let search_text = if picker.search.is_empty() {
-            div()
-                .text_color(p.muted)
-                .child(translate(cx, "visual-tools-search-tags"))
-        } else {
-            div()
-                .text_color(p.text)
-                .child(SharedString::from(picker.search.clone()))
+    ) {
+        let options = self.tools.update(cx, |tools, cx| tools.options(cx));
+        let Some(tags) = options.into_iter().find(|option| option.name == name) else {
+            return;
         };
-        let mut list = div()
-            .id("visual-tag-picker-rows")
-            .flex()
-            .flex_col()
-            .max_h(px(24.0 * 14.0))
-            .overflow_y_scroll();
-        for row in rows {
-            match row {
-                Row::Section {
-                    title,
-                    count,
-                    open,
-                    folds,
-                } => {
-                    let mut head = div()
-                        .id(SharedString::from(format!("visual-tag-section-{title}")))
-                        .h(px(24.0))
-                        .flex_none()
-                        .pl(px(8.0))
-                        .pr(px(10.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_color(p.muted)
-                        .child(div().w(px(14.0)).child(if open { "▾" } else { "▸" }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .child(SharedString::from(title)),
-                        )
-                        .when(!open, |d| d.child(SharedString::from(count.to_string())));
-                    if folds {
-                        head = head
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(Popup::Tags(t)) = this.popup.as_mut() {
-                                    t.more_open = !t.more_open;
-                                }
-                                cx.notify();
-                            }));
-                    }
-                    list = list.child(head);
-                }
-                Row::Entry(i) => {
-                    let lit = i == highlighted;
-                    let current = i as i32 == opt.index;
-                    let name = opt.name.clone();
-                    let select = p.select;
-                    list = list.child(
-                        div()
-                            .id(("visual-tag-entry", i))
-                            .h(px(24.0))
-                            .flex_none()
-                            .mx(px(2.0))
-                            .pl(px(6.0))
-                            .pr(px(8.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .rounded(px(2.0))
-                            .border_1()
-                            .border_color(if lit {
-                                p.accent
-                            } else {
-                                gpui::Rgba {
-                                    r: 0.0,
-                                    g: 0.0,
-                                    b: 0.0,
-                                    a: 0.0,
-                                }
-                            })
-                            .when(lit, |d| d.bg(select))
-                            .hover(move |s| s.bg(select))
-                            .child(div().w(px(14.0)).when(current, |d| d.child("✓")))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(SharedString::from(opt.choices[i].clone())),
-                            )
-                            .child(div().font_family("monospace").text_color(p.muted).child(
-                                SharedString::from(opt.notes.get(i).cloned().unwrap_or_default()),
-                            ))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.popup = None;
-                                let name = name.clone();
-                                window.defer(cx, move |window, cx| {
-                                    Self::set_option(&name, i as i32, window, cx)
-                                });
-                                cx.notify();
-                            })),
-                    );
-                }
-            }
+        let picker = cx.new(|cx| TagPicker::new(tags, button.clone(), window, cx));
+        cx.subscribe_in(&picker, window, |this, _, picked, window, cx| {
+            this.tag_picked(picked, window, cx);
+        })
+        .detach();
+        self.popup = Some(Popup::Tags {
+            name: name.to_owned(),
+            at: below(button.get()),
+            picker,
+        });
+    }
+
+    fn tag_picked(&mut self, picked: &TagPicked, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Popup::Tags { name, .. }) = self.popup.take() else {
+            return;
+        };
+        if let Some(focus) = &self.focus {
+            window.focus(focus, cx);
         }
-        let this = cx.entity().downgrade();
-        gpui::deferred(
-            gpui::anchored()
-                .position(picker.at)
-                .snap_to_window_with_margin(px(4.0))
-                .child(
-                    div()
-                        .id("visual-tag-picker")
-                        .occlude()
-                        .child(hikari_shell::covers_web_views())
-                        .w(px(268.0))
-                        .p(px(4.0))
-                        .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                        .bg(p.panel)
-                        .border_1()
-                        .border_color(p.line)
-                        .shadow_md()
-                        .text_color(p.text)
-                        .flex()
-                        .flex_col()
-                        .on_mouse_down_out(move |_, _, cx| {
-                            let _ = this.update(cx, |bar, cx| {
-                                bar.popup = None;
-                                cx.notify();
-                            });
-                        })
-                        .child(
-                            div()
-                                .m(px(5.0))
-                                .h(px(24.0))
-                                .px(px(8.0))
-                                .flex()
-                                .items_center()
-                                .rounded(px(ThemeMetrics::RADIUS))
-                                .border_1()
-                                .border_color(p.accent)
-                                .bg(p.field)
-                                .child(search_text),
-                        )
-                        .child(div().h(px(1.0)).bg(p.line))
-                        .child(list)
-                        .child(div().h(px(1.0)).bg(p.line))
-                        .child(edit_tags_row(&p, window, cx)),
-                ),
-        )
-        .with_priority(2)
-        .into_any_element()
+        let change = match picked {
+            TagPicked::Tag(index) => i32::try_from(*index).ok().map(|index| (name, index)),
+            TagPicked::EditTags => Some(("edit".to_owned(), 1)),
+            TagPicked::Nothing => None,
+        };
+        if let Some((option, value)) = change {
+            window.defer(cx, move |window, cx| {
+                Self::set_option(&option, value, window, cx)
+            });
+        }
+        cx.notify();
     }
 }
 
-fn edit_tags_row(p: &Palette, window: &Window, cx: &mut Context<VisualSubBar>) -> AnyElement {
-    let select = p.select;
-    div()
-        .id("visual-tag-picker-edit")
-        .mt(px(2.0))
-        .mb(px(2.0))
-        .mx(px(2.0))
-        .h(px(24.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(2.0))
-        .text_color(p.text)
-        .hover(move |s| s.bg(select))
-        .a11y_button(translate(cx, "visual-tools-edit-tags-cf44bd47"))
-        .child(div().ml(px(4.0)).w(px(16.0)).flex_shrink_0().children(icon(
-            "tag-edit",
-            16.0,
-            p.roles.text(),
-            window,
-            cx,
-        )))
-        .child(
-            div()
-                .flex_1()
-                .child(translate(cx, "visual-tools-edit-tags-cf44bd47")),
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.popup = None;
-            window.defer(cx, |window, cx| {
-                VisualSubBar::set_option("edit", 1, window, cx)
-            });
-            cx.notify();
-        }))
-        .into_any_element()
+fn tag_popup(at: Point<Pixels>, picker: Entity<TagPicker>) -> AnyElement {
+    gpui::deferred(
+        gpui::anchored()
+            .position(at)
+            .snap_to_window_with_margin(px(4.0))
+            .child(picker),
+    )
+    .with_priority(2)
+    .into_any_element()
 }
 
 impl Focusable for VisualSubBar {
@@ -1593,6 +1338,12 @@ impl Render for VisualSubBar {
                 batch_count > 0,
             )
             .tooltip(tip_builder(pick_tip));
+            if batch_count > 0 {
+                pick = pick.aria_description(match batch_count {
+                    1 => translate(cx, "visual-tools-1-line-picked").to_string(),
+                    n => translate_count(cx, "visual-tools-lines-picked", n),
+                });
+            }
             if enabled {
                 pick = pick.on_click(cx.listener(|this, _, _, cx| {
                     this.tools.update(cx, |tools, cx| {
@@ -1707,14 +1458,9 @@ impl Render for VisualSubBar {
                     bar = bar.child(self.render_choice_menu(opt, at, window, cx));
                 }
             }
-            Some(Popup::Tags(picker)) => {
-                if let Some(opt) = options.iter().find(|o| o.name == picker.name) {
-                    window.focus(&focus, cx);
-                    bar = bar.child(self.render_tag_picker(opt, &picker, window, cx));
-                }
-            }
+            Some(Popup::Tags { at, picker, .. }) => bar = bar.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
-                let body = render_guide(family, &hint, cx);
+                let body = render_guide(family, cx);
                 bar = bar.child(popover(at, "visual-tool-guide-popover", body, cx));
             }
             None => {}

@@ -7,6 +7,7 @@ use gpui::{
 };
 use hikari_settings::WindowId;
 use hikari_shell::{VideoToolChrome, VideoToolChromeFactory};
+use hikari_theme::UiFont;
 use hikari_visual_tools::{Family, LastChange, ToolValue};
 
 use crate::bar::VisualSubBar;
@@ -306,6 +307,7 @@ impl Render for VisualStageOverlay {
         if let (Some(text), Some((x, y, w, h))) = (warning_text(warning, cx), rect) {
             let size = (w / 20.0).max(1.0);
             let pad = (size / 3.0).max(2.0);
+            let font = UiFont::current(cx);
             root = root.child(
                 div()
                     .absolute()
@@ -325,6 +327,7 @@ impl Render for VisualStageOverlay {
                             .bg(gpui::Rgba { a: 0.85, ..p.panel })
                             .text_color(p.danger)
                             .text_size(px(size))
+                            .line_height(gpui::relative(font.line_height / font.size))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_center()
                             .child(text),

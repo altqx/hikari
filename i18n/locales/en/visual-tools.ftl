@@ -753,6 +753,10 @@ visual-tools-bottom-right = Bottom-right
 
 visual-tools-cannot-read-clip-rectangle-values = Cannot read clip rectangle values.
 
+visual-tools-cannot-measure-text = Cannot measure text: { $text }
+
+visual-tools-cannot-assign-style-to-tag = Cannot assign style to tag: { $tag } with value: { $value }
+
 visual-tools-centre = Centre
 
 visual-tools-centre-above = Centre-above

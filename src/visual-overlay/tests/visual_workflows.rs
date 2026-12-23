@@ -10,10 +10,11 @@ use gpui::{
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_seams::{Point2D, Rect2D, VideoViewport};
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandRegistry, I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle,
     SharedSessionEntity, SharedSessionHandle, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    VideoPointerKind, VideoWheelEvent, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
     register_shell_window,
 };
 use hikari_visual_overlay::{VisualSubBar, VisualToolRail, register, visual_tools};
@@ -145,7 +146,7 @@ fn dispatch_click(
 }
 
 #[test]
-fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
+fn the_wheel_changes_the_tool_and_a_point_pick_comes_first() {
     const SUBTITLES: &str = "[Script Info]\r\n\
         ScriptType: v4.00+\r\n\
         PlayResX: 640\r\n\
@@ -194,6 +195,24 @@ fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
                 win,
                 cx
             ));
+            let tools = visual_tools(WindowId(0), cx);
+            let chosen = |cx: &mut App| {
+                tools.update(cx, |tools, cx| {
+                    let options = tools.options(cx);
+                    options.iter().position(|option| option.checked)
+                })
+            };
+            let before = chosen(cx);
+            let turn = VideoWheelEvent {
+                position: pos,
+                modifiers: Modifiers::none(),
+                steps: -1,
+            };
+            cx.update_global::<VideoOverlayRegistry, _>(|registry, cx| {
+                registry.dispatch_wheel(&turn, &vp, win, cx)
+            });
+            assert_eq!(chosen(cx), before.map(|mode| mode + 1));
+
             let mut ctrl = Modifiers::none();
             ctrl.control = true;
             assert!(

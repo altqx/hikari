@@ -322,7 +322,7 @@ pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, VisualTool,
+    VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
     PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,

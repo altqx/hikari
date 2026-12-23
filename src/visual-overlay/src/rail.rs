@@ -2,17 +2,20 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, IntoElement, Pixels, Point, Render, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, IntoElement, MouseButton, Pixels, Point, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{HotkeyWindow, I18nHandle, KeymapHandle, LocaleChanged};
+use hikari_shell::{
+    ContextMenuSpec, HotkeyWindow, I18nHandle, KeymapHandle, LiteralMenuItem, LocaleChanged,
+};
 use hikari_visual_tools::{Family, family_info, rail_order};
 
 use crate::controller::VisualToolsController;
 use crate::views::{VisualToolRailLayout, family_tooltip_ftl, translate};
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, beside, bounds_probe, popup_menu, tip_builder, tool_button,
+    BoundsCell, MenuButton, Palette, beside, bounds_probe, click_menu_button, tip_builder,
+    tool_button,
 };
 
 pub(crate) type SharedHint = Rc<RefCell<SharedString>>;
@@ -70,7 +73,7 @@ pub struct VisualToolRail {
     subs: Option<Vec<Subscription>>,
     area: BoundsCell,
     more: BoundsCell,
-    menu_at: Option<Point<Pixels>>,
+    more_menu: MenuButton,
     hint: SharedHint,
 }
 
@@ -85,9 +88,35 @@ impl VisualToolRail {
             subs: None,
             area: Rc::new(Cell::new(Bounds::default())),
             more: Rc::new(Cell::new(Bounds::default())),
-            menu_at: None,
+            more_menu: MenuButton::default(),
             hint,
         }
+    }
+
+    fn folded_tools(&self, at: Point<Pixels>, folded: &[Family], cx: &App) -> ContextMenuSpec {
+        let active = self.tools.read(cx).active_family();
+        let rows = folded
+            .iter()
+            .enumerate()
+            .map(|(row, &family)| {
+                LiteralMenuItem::new("", family_name(family, cx))
+                    .args(row.into())
+                    .icon(family_icon_role(family))
+                    .checked(active == family)
+                    .enabled(true)
+                    .help(self.tip_of(family, active, cx))
+                    .closes_menu()
+                    .into()
+            })
+            .collect();
+        let (tools, folded) = (self.tools.clone(), folded.to_vec());
+        ContextMenuSpec::new(at, rows).on_activate(move |_, row, _, cx| {
+            let family = row.as_u64().and_then(|row| folded.get(row as usize));
+            if let Some(&family) = family {
+                tools.update(cx, |tools, cx| tools.toggle_family(family, cx));
+            }
+            true
+        })
     }
 
     fn tip_of(&self, family: Family, active: Family, cx: &App) -> String {
@@ -119,9 +148,6 @@ impl Render for VisualToolRail {
         let measured = f32::from(self.area.get().size.height);
         let height = if measured > 0.0 { measured } else { f32::MAX };
         let layout = VisualToolRailLayout::compute(height, active);
-        if !layout.more_visible {
-            self.menu_at = None;
-        }
 
         let mut column = div()
             .flex()
@@ -170,24 +196,26 @@ impl Render for VisualToolRail {
             .relative()
             .a11y_button(more_text.clone())
             .child(bounds_probe(self.more.clone(), None));
-            if self.menu_at.is_none() {
+            if !self.more_menu.is_open() {
                 more = more.tooltip(tip_builder(more_text));
             }
             if enabled {
-                more = more.on_click(cx.listener(move |this, _, _window, cx| {
-                    this.menu_at = if this.menu_at.is_some() {
-                        None
-                    } else {
-                        Some(beside(more_cell.get()))
-                    };
-                    cx.notify();
-                }));
+                let folded = layout.folded_families.clone();
+                more = more
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.more_menu.press()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let spec = this.folded_tools(beside(more_cell.get()), &folded, cx);
+                        click_menu_button(this, |rail| &mut rail.more_menu, spec, window, cx);
+                    }));
             }
             column = column.child(more);
         }
 
         let entity = cx.entity_id();
-        let mut rail = div()
+        div()
             .id("visual-tool-rail")
             .relative()
             .flex_shrink_0()
@@ -198,43 +226,6 @@ impl Render for VisualToolRail {
             .border_color(p.line)
             .pt(px(VisualToolRailLayout::PADDING - 1.0))
             .child(bounds_probe(self.area.clone(), Some(entity)))
-            .child(column);
-
-        if let Some(at) = self.menu_at {
-            let folded = layout.folded_families.clone();
-            let entries = folded
-                .iter()
-                .map(|&family| {
-                    let mut entry = MenuEntry::new(family_name(family, cx));
-                    entry.icon = Some(family_icon_role(family).into());
-                    entry.checked = Some(active == family);
-                    entry.enabled = enabled;
-                    entry.help = Some(self.tip_of(family, active, cx).into());
-                    entry
-                })
-                .collect();
-            let close_this = cx.entity().downgrade();
-            let tools = self.tools.clone();
-            rail = rail.child(popup_menu(
-                "visual-tools-more-menu",
-                at,
-                entries,
-                Rc::new(move |ix, _window, cx| {
-                    if let Some(&family) = folded.get(ix) {
-                        tools.update(cx, |tools, cx| tools.toggle_family(family, cx));
-                    }
-                }),
-                None,
-                Rc::new(move |_window, cx| {
-                    let _ = close_this.update(cx, |rail, cx| {
-                        rail.menu_at = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-        rail
+            .child(column)
     }
 }
