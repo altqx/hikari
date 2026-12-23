@@ -361,7 +361,11 @@ impl RunsView {
                     .children(rows),
             )
             .when(overflows, |list| {
-                list.child(ScrollBar::vertical("runListBar", &self.runs_scroll))
+                list.child(
+                    ScrollBar::vertical("runListBar", &self.runs_scroll)
+                        .always_on()
+                        .at_edge(),
+                )
             })
             .when(tab_focused(&self.runs_focus, window, cx), |list| {
                 list.child(focus_outline(0.0, 0.0, &c))
@@ -586,7 +590,11 @@ impl RunsView {
                     .child(list(self.log.clone(), line).size_full()),
             )
             .when(overflows, |frame| {
-                frame.child(ScrollBar::vertical("runLogBar", &self.log))
+                frame.child(
+                    ScrollBar::vertical("runLogBar", &self.log)
+                        .always_on()
+                        .at_edge(),
+                )
             })
             .when(tab_focused(&self.log_focus, window, cx), |frame| {
                 frame.child(focus_outline(0.0, 0.0, &c))
