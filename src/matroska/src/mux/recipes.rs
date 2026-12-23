@@ -225,8 +225,8 @@ pub const TRACK_PROPERTIES: [&str; 29] = [
     REDUCE_TO_CORE,
     REMOVE_DIALOG_NORMALIZATION_GAIN,
 ];
-const REDUCE_TO_CORE: &str = "reduce-to-core";
-const REMOVE_DIALOG_NORMALIZATION_GAIN: &str = "remove-dialog-normalization-gain";
+pub(super) const REDUCE_TO_CORE: &str = "reduce-to-core";
+pub(super) const REMOVE_DIALOG_NORMALIZATION_GAIN: &str = "remove-dialog-normalization-gain";
 
 /// Writes the plan as options for this version of mkvmerge.
 ///

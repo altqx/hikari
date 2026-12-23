@@ -12,6 +12,7 @@ pub mod queue;
 pub mod recipes;
 pub mod runner;
 mod tool;
+pub mod track_fields;
 
 pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
