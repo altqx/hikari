@@ -9,7 +9,7 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, Subti
 use hikari_hss::{BlockMeta, HssBlock, HssId, IdError, TemplateBlock, TemplaterKind};
 use hikari_hss_session::{HssBinding, edit_hss, insert_block};
 use hikari_lua_protocol::MacroSnapshot;
-use hikari_subtitle::{Chunked, Line, LineId, Record, SectionKind, SharedLine};
+use hikari_subtitle::{Chunked, Line, LineFields, LineId, Record, SectionKind, SharedLine};
 
 /// Above the ids that the Lines of a document reach.
 const FIRST_ID: u64 = 1 << 40;
@@ -312,7 +312,7 @@ impl HssTemplates {
                 row.line = Line::clone(line);
             } else {
                 let id = binding.id_for_block()?;
-                let block = TemplateBlock::from_aegisub_line(id, line, templater);
+                let block = TemplateBlock::from_aegisub_line(id, &line.view(), templater);
                 let row = Row {
                     block: block.clone(),
                     index: 0,

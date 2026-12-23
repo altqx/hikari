@@ -22,6 +22,7 @@ mod reconcile;
 mod rows;
 mod save_as;
 mod styles;
+mod templates;
 mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
@@ -41,7 +42,7 @@ pub use effects::{
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;
-pub use karaoke::{KaraokeEditError, edit_karaoke};
+pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
@@ -52,3 +53,4 @@ pub use rows::{
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
+pub use templates::templates_to_blocks;

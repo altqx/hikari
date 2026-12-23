@@ -1,10 +1,13 @@
 use crate::fixtures;
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{CompileOptions, NoopGeneratorProvider, compile_to_ass, parse_hss};
+use hikari_hss::{
+    BlockMeta, CompileOptions, HssBlock, HssId, ImportOptions, NoopGeneratorProvider,
+    TemplateBlock, TemplaterKind, compile_to_ass, import_ass, parse_hss,
+};
 use hikari_hss_session::{
     Conversion, HssBinding, HssSaveRefusal, NameOnDisk, NotCarried, UnsupportedEdit,
-    convert_to_hss, open_hss,
+    convert_to_hss, karaoke_to_blocks, open_hss, templates_to_blocks,
 };
 use hikari_subtitle::{Line, LineFields, Record, SavePlace, SectionKind};
 use std::collections::BTreeSet;
@@ -232,4 +235,74 @@ fn a_hidden_style_changed_after_the_conversion_refuses_the_save() {
             name: "Sign".to_owned()
         }])
     );
+}
+
+#[test]
+fn convert_puts_the_same_karaoke_in_blocks_as_ass_import() {
+    let ass = "[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,template syl,{\\an5}
+Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,karaoke,{\\kf40}ka{\\kf60}ze
+Comment: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,karaoke,{\\k100}no template
+Dialogue: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,fx,{\\k40}ka
+Dialogue: 1,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k30}hi {\\k50}ka
+";
+    let (mut document, _) = converted(ass.as_bytes(), Path::new("song.ass"));
+    assert_eq!(karaoke_to_blocks(&mut document), 2);
+    let karaoke = |blocks: Vec<HssBlock>| -> Vec<(String, bool, String)> {
+        let blocks = blocks.into_iter().filter_map(|block| match block {
+            HssBlock::Karaoke(block) => {
+                Some((block.style.clone(), block.comment, block.source_text()))
+            }
+            _ => None,
+        });
+        blocks.collect()
+    };
+    let converted = karaoke(parse_hss(&saved(&document)).document.blocks);
+    let imported = import_ass(ass.as_bytes(), &ImportOptions::default()).unwrap();
+    assert_eq!(converted, karaoke(imported.document.blocks));
+    assert_eq!(
+        converted[1],
+        (
+            "Sign".to_owned(),
+            false,
+            "{\\k30}hi {\\k50}ka{\\k20}".to_owned()
+        )
+    );
+}
+
+#[test]
+fn convert_puts_the_same_templates_in_blocks_as_ass_import() {
+    let ass = "[Script Info]
+ScriptType: v4.00+
+Karaoke Templater: karaOK
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,code once,x = 1
+Comment: 3,0:00:00.00,0:00:00.00,Song,Ichika,0,0,0,template char loop 2 noblank,{\\an5}$x
+Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,karaoke,{\\kf40}ka{\\kf60}ze
+Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,templates,a note
+";
+    let (mut document, _) = converted(ass.as_bytes(), Path::new("song.ass"));
+    karaoke_to_blocks(&mut document);
+    assert_eq!(templates_to_blocks(&mut document, TemplaterKind::Karaok), 2);
+    let templates = |blocks: Vec<HssBlock>| -> Vec<TemplateBlock> {
+        let blocks = blocks.into_iter().filter_map(|block| match block {
+            HssBlock::Template(block) => Some(TemplateBlock {
+                id: HssId::parse("aaaaaaaa").unwrap(),
+                meta: BlockMeta::default(),
+                ..block
+            }),
+            _ => None,
+        });
+        blocks.collect()
+    };
+    let converted = templates(parse_hss(&saved(&document)).document.blocks);
+    let imported = import_ass(ass.as_bytes(), &ImportOptions::default()).unwrap();
+    assert_eq!(converted, templates(imported.document.blocks));
+    assert_eq!(document.lines().count(), 2);
 }

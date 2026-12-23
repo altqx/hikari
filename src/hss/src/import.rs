@@ -12,8 +12,8 @@ use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
-    AttachmentKind, Extradata, GroupMarker, Line, LineFields, Record, Section, SectionKind,
-    StyleRecord, TextEncoding, names_windows_device,
+    AttachmentKind, Extradata, GroupMarker, Line, LineFields, LineView, Record, Section,
+    SectionKind, StyleRecord, TextEncoding, names_windows_device,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -331,31 +331,7 @@ pub fn import_ass(
 
     let raw_lines: Vec<_> = loaded.document.lines().collect();
 
-    let mut template_styles: HashSet<String> = HashSet::new();
-    let mut template_matches_all = false;
-    let mut graph_styles: HashSet<String> = HashSet::new();
-
-    for line in &raw_lines {
-        let v = line.view();
-        if !v.comment {
-            continue;
-        }
-        let eff = String::from_utf8_lossy(v.effect);
-        let eff_trim = eff.trim();
-        if eff_trim == "template"
-            || eff_trim.starts_with("template ")
-            || eff_trim == "code"
-            || eff_trim.starts_with("code ")
-        {
-            if eff_trim.split_whitespace().any(|tok| tok == "all") {
-                template_matches_all = true;
-            } else {
-                template_styles.insert(String::from_utf8_lossy(v.style).into_owned());
-            }
-        } else if eff_trim.starts_with("graph ") {
-            graph_styles.insert(String::from_utf8_lossy(v.style).into_owned());
-        }
-    }
+    let sung = KaraokeSources::of(raw_lines.iter().map(|line| line.view()));
 
     let mut group_blocks: Vec<GroupBlock> = Vec::new();
     let mut open_groups: Vec<Option<HssId>> = Vec::new();
@@ -392,23 +368,9 @@ pub fn import_ass(
             continue;
         }
 
-        if !options.generators_as_lines
-            && v.comment
-            && (effect == "template"
-                || effect.starts_with("template ")
-                || effect == "code"
-                || effect.starts_with("code "))
-        {
-            let tid = next_unique_id(&mut used_ids)?;
-            template_blocks.push(parse_template_comment(
-                tid,
-                &effect,
-                &style,
-                &actor,
-                v.layer,
-                &text,
-                default_templater,
-            ));
+        if !options.generators_as_lines && TemplateBlock::is_aegisub_line(&v) {
+            let id = next_unique_id(&mut used_ids)?;
+            template_blocks.push(TemplateBlock::from_aegisub_line(id, &v, default_templater));
             continue;
         }
 
@@ -429,16 +391,7 @@ pub fn import_ass(
             continue;
         }
 
-        let is_karaoke_dialogue = !v.comment
-            && has_karaoke_tags(&text)
-            && (effect.is_empty() || effect.eq_ignore_ascii_case("karaoke"));
-        let is_karaoke_comment = v.comment
-            && effect.eq_ignore_ascii_case("karaoke")
-            && (template_matches_all
-                || template_styles.contains(&style)
-                || graph_styles.contains(&style));
-
-        if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
+        if !options.generators_as_lines && sung.has(&v) {
             let kid = next_unique_id(&mut used_ids)?;
             content_blocks.push(HssBlock::Karaoke(KaraokeBlock {
                 style,
@@ -915,16 +868,22 @@ fn is_template_word(word: &str) -> bool {
 }
 
 impl TemplateBlock {
+    /// Whether `line` is a template or code Line of Aegisub's karaoke templaters.
+    pub fn is_aegisub_line(line: &LineView<'_>) -> bool {
+        let effect = String::from_utf8_lossy(line.effect);
+        line.comment && matches!(effect.split_whitespace().next(), Some("template" | "code"))
+    }
+
     /// The template of an Aegisub Comment Line, which a `.hss` runs with `templater`.
-    pub fn from_aegisub_line(id: HssId, line: &Line, templater: TemplaterKind) -> Self {
+    pub fn from_aegisub_line(id: HssId, line: &LineView<'_>, templater: TemplaterKind) -> Self {
         let text = |bytes| String::from_utf8_lossy(bytes);
         parse_template_comment(
             id,
-            &text(&line.effect),
-            &text(&line.style),
-            &text(&line.actor),
-            line.layer.value,
-            &text(&line.text),
+            &text(line.effect),
+            &text(line.style),
+            &text(line.actor),
+            line.layer,
+            &text(line.text),
             templater,
         )
     }
@@ -935,9 +894,9 @@ impl TemplateBlock {
         let Some(was) = self.aegisub_lines().into_iter().nth(index) else {
             return;
         };
-        let read = Self::from_aegisub_line(self.id.clone(), line, self.templater);
+        let read = Self::from_aegisub_line(self.id.clone(), &line.view(), self.templater);
         if line.effect != was.effect {
-            let shown = Self::from_aegisub_line(self.id.clone(), &was, self.templater);
+            let shown = Self::from_aegisub_line(self.id.clone(), &was.view(), self.templater);
             let name = if read.name == shown.name {
                 self.name.take()
             } else {
@@ -1146,6 +1105,46 @@ fn parse_template_comment(
         },
         body: text.split('\n').map(ToOwned::to_owned).collect(),
         meta: BlockMeta::edited_default(),
+    }
+}
+
+/// Which Lines of an `.ass` are karaoke: Dialogue with `\k` tags, and the Comments that a template or graph selects.
+#[derive(Debug, Clone, Default)]
+pub struct KaraokeSources {
+    all_styles: bool,
+    styles: HashSet<Vec<u8>>,
+}
+
+impl KaraokeSources {
+    pub fn of<'a>(lines: impl Iterator<Item = LineView<'a>>) -> Self {
+        let mut sources = Self::default();
+        for line in lines.filter(|line| line.comment) {
+            let effect = String::from_utf8_lossy(line.effect);
+            let mut words = effect.split_whitespace();
+            match words.next() {
+                Some("template" | "code") if words.any(|word| word == "all") => {
+                    sources.all_styles = true;
+                }
+                Some("template" | "code") => {
+                    sources.styles.insert(line.style.to_vec());
+                }
+                Some("graph") if words.next().is_some() => {
+                    sources.styles.insert(line.style.to_vec());
+                }
+                _ => {}
+            }
+        }
+        sources
+    }
+
+    pub fn has(&self, line: &LineView<'_>) -> bool {
+        let effect = line.effect.trim_ascii();
+        let is_named = effect.eq_ignore_ascii_case(b"karaoke");
+        if line.comment {
+            is_named && (self.all_styles || self.styles.contains(line.style))
+        } else {
+            (is_named || effect.is_empty()) && has_karaoke_tags(&String::from_utf8_lossy(line.text))
+        }
     }
 }
 

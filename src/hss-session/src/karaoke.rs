@@ -3,9 +3,9 @@ use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_li
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, LineBlock, has_karaoke_tags,
+    BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock,
 };
-use hikari_subtitle::{Line, LineId, NativeSource, SharedLine};
+use hikari_subtitle::{GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -22,6 +22,28 @@ pub enum KaraokeEditError {
     ReadOnly,
     /// The Line doesn't show a karaoke block of the open file itself.
     NotKaraoke,
+}
+
+/// Puts the karaoke Lines of a Document that was converted from an `.ass` into blocks, as ASS import does. Run it in a
+/// Command. Gives how many it put in.
+pub fn karaoke_to_blocks(document: &mut SubtitleDocument) -> usize {
+    let Some(binding) = HssBinding::of(document) else {
+        return 0;
+    };
+    let sources = KaraokeSources::of(document.lines().map(|line| line.view()));
+    let new_lines = document
+        .lines()
+        .filter(|line| binding.origin(line.id).is_none());
+    let new = binding.new_karaoke(new_lines, &sources);
+    let mut changed = binding.clone();
+    let count = new.len();
+    for (line, block, kind) in new {
+        changed.show_new(document, line, block, kind);
+    }
+    if count > 0 {
+        document.set_native(Some(NativeSource::new(changed)));
+    }
+    count
 }
 
 /// The Lines a karaoke block shows in.
@@ -209,7 +231,18 @@ impl HssBinding {
                 })
             })
             .collect();
-        let new = self.new_karaoke(document);
+        let is_new = |line: &Line| match self.origin(line.id) {
+            None => true,
+            Some(origin) => {
+                matches!(origin.kind, OriginKind::Own { .. }) && origin.shown.text != line.text
+            }
+        };
+        let touched = document.touched().iter();
+        let lines = touched.filter_map(|&line| document.line(line));
+        let new = self.new_karaoke(
+            lines.filter(|line| is_new(line)),
+            &KaraokeSources::default(),
+        );
         if edited.is_empty() && new.is_empty() {
             return;
         }
@@ -236,23 +269,14 @@ impl HssBinding {
         document.set_native(Some(NativeSource::new(changed)));
     }
 
-    /// The touched Lines that got karaoke tags, which `.hss` keeps in a block, as ASS import reads them.
-    fn new_karaoke(&self, document: &SubtitleDocument) -> Vec<(LineId, KaraokeBlock, OriginKind)> {
-        let is_new = |line: &Line| match self.origin(line.id) {
-            None => true,
-            Some(origin) => {
-                matches!(origin.kind, OriginKind::Own { .. }) && origin.shown.text != line.text
-            }
-        };
-        let sung: Vec<&SharedLine> = document
-            .touched()
-            .iter()
-            .filter_map(|&line| document.line(line))
-            .filter(|line| {
-                let is_plain =
-                    line.effect.is_empty() || line.effect.eq_ignore_ascii_case(b"karaoke");
-                is_plain && !line.comment && is_new(line) && has_karaoke_tags(&text(&line.text))
-            })
+    /// The karaoke among `lines`, which `.hss` keeps in blocks, as ASS import reads it.
+    fn new_karaoke<'a>(
+        &self,
+        lines: impl Iterator<Item = &'a SharedLine>,
+        sources: &KaraokeSources,
+    ) -> Vec<(LineId, KaraokeBlock, OriginKind)> {
+        let sung: Vec<&SharedLine> = lines
+            .filter(|line| line.group != GroupMarker::Description && sources.has(&line.view()))
             .collect();
         if sung.is_empty() {
             return Vec::new();
@@ -293,6 +317,7 @@ impl HssBinding {
                     margin_right: line.margin_right.value,
                     margin_vertical: line.margin_vertical.value,
                     kanji_skip: is_skipped(line),
+                    comment: line.comment,
                     group,
                     ..KaraokeBlock::from_source_text(
                         id,
@@ -305,6 +330,11 @@ impl HssBinding {
                 let retyped = Line {
                     text: line.text.clone(),
                     ..shown
+                };
+                let block = KaraokeBlock {
+                    comment: false,
+                    effect: String::new(),
+                    ..block
                 };
                 same_locked_line(&retyped, line).then_some((line.id, block, kind))
             })

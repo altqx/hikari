@@ -131,12 +131,13 @@ fn two(
 impl GeneratorProvider for Two {
     fn run_templates(
         &self,
-        _: &[&TemplateBlock],
+        templates: &[&TemplateBlock],
         karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<TemplateLines>, CompileError> {
         let mut made = TemplateLines::new();
-        for &karaoke in karaoke {
+        let is_selected = |k: &&&KaraokeBlock| templates.iter().any(|t| t.makes_lines_of(k));
+        for &karaoke in karaoke.iter().filter(is_selected) {
             let lines = two("template", &HssBlock::Karaoke(karaoke.clone()), ctx)?;
             made.insert(karaoke.id.clone(), lines.unwrap_or_default());
         }
