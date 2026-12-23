@@ -391,6 +391,8 @@ fn in_effect<'a>(
     })
 }
 
+const BLOCKS_WORTH_A_THREAD: usize = 1000;
+
 /// Compiles `doc` (and any transitive includes) into byte-stable ASS output.
 pub fn compile_to_ass(
     doc: &HssDocument,
@@ -442,14 +444,22 @@ pub fn compile_to_ass(
         }
     }
 
-    let input_hash = std::thread::scope(|scope| -> Result<String, CompileError> {
-        let hash = scope.spawn(|| compute_input_hash(doc, &styles, &blocks, &outside, options));
-        for block in blocks.iter() {
-            plan.events_of(block, generators, &mut events, &mut not_run)?;
-        }
-        hash.join()
-            .map_err(|panic| std::panic::resume_unwind(panic))
-    })?;
+    let hash_input = || compute_input_hash(doc, &styles, &blocks, &outside, options);
+    let mut make_events = || {
+        let mut blocks = blocks.iter();
+        blocks.try_for_each(|block| plan.events_of(block, generators, &mut events, &mut not_run))
+    };
+    let input_hash = if blocks.len() < BLOCKS_WORTH_A_THREAD {
+        make_events()?;
+        hash_input()
+    } else {
+        std::thread::scope(|scope| -> Result<String, CompileError> {
+            let hash = scope.spawn(hash_input);
+            make_events()?;
+            hash.join()
+                .map_err(|panic| std::panic::resume_unwind(panic))
+        })?
+    };
 
     let extradata_table = number_lines(&mut events);
 
