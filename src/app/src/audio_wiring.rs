@@ -32,7 +32,7 @@ use crate::audio_open::{
     open_and_wait, open_in_background, share_in_background,
 };
 use crate::media_tabs::{audio_of_video, audio_settled};
-use crate::panels::{PRESET_TIMING, current_preset};
+use crate::panels::{PRESET_TIMING, current_preset, show_panel_without_focus};
 use crate::window_media::{
     for_window, main_window, media_window, set_window_state, window_audio_panel, window_session,
     window_state, window_state_mut, window_video_panel,
@@ -398,9 +398,7 @@ fn ensure_audio_panel_visible(window: Option<&mut Window>, cx: &mut App) {
             dock.read(cx).catalog().insert(entry);
         }
     }
-    dock.update(cx, |dock, cx| {
-        let _ = dock.show_panel(AUDIO_PANEL_ID, window, cx);
-    });
+    show_panel_without_focus(&dock, AUDIO_PANEL_ID, window, cx);
 }
 
 fn audio_metadata(audio: &DisplayAudio) -> AudioMetadata {
