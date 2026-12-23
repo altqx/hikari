@@ -106,11 +106,7 @@ pub(crate) fn permission_lines(
         );
     }
     if let Some(reason) = &asked.vcs_read {
-        line(
-            more.vcs_read,
-            "plugins-read-git-repositories",
-            &[reason],
-        );
+        line(more.vcs_read, "plugins-read-git-repositories", &[reason]);
     }
     if let Some(reason) = &asked.vcs_write {
         line(more.vcs_write, "plugins-change-git-repositories", &[reason]);
