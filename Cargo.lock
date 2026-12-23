@@ -4286,6 +4286,7 @@ dependencies = [
  "hikari-override-tags",
  "hikari-subtitle",
  "memchr",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
 ]
@@ -4316,6 +4317,7 @@ dependencies = [
  "hikari-node-effects",
  "hikari-seams",
  "hikari-subtitle",
+ "serde_json",
  "sha2 0.11.3",
 ]
 

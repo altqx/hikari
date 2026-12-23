@@ -650,7 +650,7 @@ mod tests {
             ["ki", "ta", "mo", "no!"],
             "never on another syllable"
         );
-        assert_eq!(without.without_line, [second_la.id.clone()]);
+        assert_eq!(without.without_line, std::slice::from_ref(&second_la.id));
 
         let twin = ChangeBlock {
             id: id("c3p6m2qc"),
