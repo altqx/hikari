@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hikari_api::registry::{Access, Registry};
 use hikari_helper_framing::{Decoder, Header, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_protocol::rpc::PluginRpcError;
@@ -419,6 +420,8 @@ enum Unit {
         command: String,
         args: Value,
         via: String,
+        /// An AI tool marked as reading only, which may change nothing while it runs.
+        read_tool: bool,
     },
     Event {
         name: String,
@@ -448,6 +451,23 @@ pub fn event_answers_user(name: &str, data: &Value) -> bool {
                 "accept" | "button" | "back"
             )
     )
+}
+
+/// What a service call would change outside the plugin; `None` when it changes nothing.
+fn change_in(request: &ServiceCall) -> Option<&str> {
+    match request {
+        ServiceCall::ApiCall { operation, .. } | ServiceCall::FilesCall { operation, .. } => {
+            let known = Registry::global().find(operation);
+            let changes = known.is_some_and(|known| known.access == Access::Write)
+                || operation.starts_with("programs.")
+                || operation.starts_with("net.")
+                || operation == "files.write";
+            changes.then_some(operation)
+        }
+        ServiceCall::NetCall { operation, .. } => Some(operation),
+        ServiceCall::SettingSet { .. } => Some("settings.set"),
+        _ => None,
+    }
 }
 
 impl Unit {
@@ -666,7 +686,35 @@ impl PluginProcess {
             command: command.to_owned(),
             args,
             via: via.to_owned(),
+            read_tool: false,
         })
+    }
+
+    /// Queues a command as an AI tool that only reads: whatever would change something is refused while it runs.
+    pub fn run_read_tool(
+        &mut self,
+        command: &str,
+        args: Value,
+        now: Instant,
+    ) -> Result<u64, RunRefusal> {
+        self.enqueue(now, |ticket| Unit::Command {
+            ticket,
+            command: command.to_owned(),
+            args,
+            via: VIA_AI.to_owned(),
+            read_tool: true,
+        })
+    }
+
+    fn in_read_tool(&self) -> bool {
+        let unit = self.running.as_ref().map(|running| &running.unit);
+        matches!(
+            unit,
+            Some(Unit::Command {
+                read_tool: true,
+                ..
+            })
+        )
     }
 
     /// Queues what HikariSub wants from the plugin and starts a stopped host. A newer request for
@@ -955,6 +1003,13 @@ impl PluginProcess {
                 return;
             }
         };
+        let refused = change_in(&request).filter(|_| self.in_read_tool());
+        if let Some(what) = refused {
+            let message =
+                format!("{what} can't change anything while the plugin runs as a read AI tool");
+            let error = PluginRpcError::refused("refused", message).with_reason("read_tool");
+            return self.answer(call, &ServiceReply::refused(error), now);
+        }
         match self.serve_own(&request, now) {
             Some(reply) => self.answer(call, &reply, now),
             None => self.notices.push_back(Notice::Service { call, request }),
@@ -1516,6 +1571,55 @@ mod tests {
             b.wait(MIN_REPEAT);
         }
         assert_eq!(b.process.queue.len(), 1);
+    }
+
+    #[test]
+    fn a_read_ai_tool_changes_nothing_while_it_runs() {
+        let api = |operation: &str| ServiceCall::ApiCall {
+            operation: operation.to_owned(),
+            params_json: "{}".to_owned(),
+        };
+        let call = |operation: &str| (operation.to_owned(), "{}".to_owned());
+        let (files_op, files_params) = call("files.write");
+        let (net_op, net_params) = call("net.fetch");
+        let changes = [
+            api("document.apply"),
+            api("programs.start"),
+            api("files.write"),
+            api("net.fetch"),
+            ServiceCall::FilesCall {
+                operation: files_op,
+                params_json: files_params,
+            },
+            ServiceCall::NetCall {
+                operation: net_op,
+                params_json: net_params,
+            },
+            ServiceCall::SettingSet {
+                id: "a".to_owned(),
+                value_json: "1".to_owned(),
+            },
+        ];
+        let mut b = Bench::started(false);
+        b.process.run_read_tool("count", json!({}), b.now).unwrap();
+        b.process.run("fix", json!({}), VIA_AI, b.now).unwrap();
+        for change in &changes {
+            b.call(change);
+            assert_eq!(b.sent().1["ok"], false, "{change:?}");
+        }
+        assert!(b.notices().is_empty());
+        b.call(&api("lines.list"));
+        assert!(matches!(b.notices()[..], [Notice::Service { .. }]));
+
+        b.finish(HostReply::ok(Value::Null));
+        b.notices();
+        for change in &changes {
+            b.call(change);
+            assert!(
+                matches!(b.notices()[..], [Notice::Service { .. }]),
+                "{change:?}"
+            );
+        }
     }
 
     #[test]

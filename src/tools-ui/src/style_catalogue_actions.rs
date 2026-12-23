@@ -204,6 +204,14 @@ impl StyleManagerView {
         }
     }
 
+    pub(crate) fn copy_plugin_catalogue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.copy_plugin_catalog_to_mine(cx).is_some() {
+            self.catalogue_shown(window, cx);
+        } else {
+            self.tell_unsaved(&self.catalog_name(), cx);
+        }
+    }
+
     pub(crate) fn make_catalogue(
         &mut self,
         name: &str,
@@ -866,8 +874,9 @@ impl StyleManagerView {
         let tiers = (rows.iter())
             .map(|row| ComboTier {
                 tier: match row.tier.as_str() {
-                    "project" => SharedTier::Project,
-                    _ => SharedTier::Mine,
+                    "project" => Some(SharedTier::Project),
+                    "plugin" => None,
+                    _ => Some(SharedTier::Mine),
                 },
                 hidden: row.hidden,
             })
@@ -947,14 +956,31 @@ impl StyleManagerView {
     }
 
     /// Why the shown catalogue can't be changed.
-    pub(crate) fn catalogue_note(&self, cx: &App) -> Option<AnyElement> {
-        let hidden = self.catalogs.read_only() && !self.catalogs.from_plugin();
-        hidden.then(|| {
+    pub(crate) fn catalogue_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.catalogs.read_only() {
+            return None;
+        }
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        let note = |key: &str| div().text_color(muted).child(self.t(key, cx));
+        if !self.catalogs.from_plugin() {
+            return Some(note("styles-hidden-by-the-project-s-3e498633").into_any_element());
+        }
+        let copy = self.t("styles-copy-to-my-catalogues", cx);
+        let note = note("styles-this-catalogue-comes-with-a");
+        Some(
             div()
-                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
-                .child(self.t("styles-hidden-by-the-project-s-3e498633", cx))
-                .into_any_element()
-        })
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .items_center()
+                .gap(px(8.0))
+                .child(note.flex_1().min_w(px(0.0)))
+                .child(Button::new("copyPluginCatalog", copy).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.leave_for(StyleStep::CopyPluginCatalogue, window, cx);
+                    },
+                )))
+                .into_any_element(),
+        )
     }
 
     pub(crate) fn choose_from_catalogue_button(&self, cx: &mut Context<Self>) -> AnyElement {

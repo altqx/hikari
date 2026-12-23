@@ -38,6 +38,7 @@ use crate::panel::{
 use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area, edge_highlight};
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
+use crate::room::node_rect;
 use crate::separator::border_layer;
 use crate::sidebars::{
     IconDrag, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarIcon, SideBarStripLayout,
@@ -139,6 +140,8 @@ impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
 pub struct CenterOverlay {
     pub view: AnyView,
     pub focus: FocusHandle,
+    /// A panel at the left edge that stays in view, with the overlay beside it.
+    pub beside: Option<&'static str>,
 }
 
 impl DockWorkspace {
@@ -1594,6 +1597,27 @@ impl DockWorkspace {
         !self.shows_docked_panels(window) && self.sidebars.contains_panel(panel_name).is_none()
     }
 
+    /// The width a panel at the left edge keeps beside the overlay, as qt-final's `homeInset`.
+    fn overlay_inset(&self, cx: &App) -> Option<Pixels> {
+        let entry = self.catalog.get(self.center_overlay.as_ref()?.beside?)?;
+        let area = self.dock_area.read(cx);
+        if area.is_zoomed() || area.is_dock_open(DockPlacement::Left) {
+            return None;
+        }
+        let tree = area.layout(DockPlacement::Center)?;
+        let panel = entry.panel_id(cx);
+        let group = tree.find_panel_node(panel)?;
+        let PaneRef::Tabs { panels, active_ix } = tree.find_node(group)?.kind() else {
+            return None;
+        };
+        let middle = Bounds::new(Point::default(), self.middle_size.get());
+        let at = node_rect(tree.root(), group, middle)?;
+        let beside = panels.get(active_ix) == Some(&panel)
+            && at.left() < px(8.0)
+            && at.right() < middle.size.width / 2.0;
+        beside.then(|| at.right())
+    }
+
     /// Returns whether `window` is this workspace's main window or one of its floating panel windows.
     pub fn owns_window(&self, window: WindowId, cx: &App) -> bool {
         if window == self.main_window_id {
@@ -2053,6 +2077,7 @@ fn collect_active_panels(state: &PanelState, out: &mut Vec<String>) {
 
 impl Render for DockWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let inset = self.overlay_inset(cx);
         self.ensure_sidebar_actives(window, cx);
         self.sync_active_in_side_bars(window, cx);
         cx.defer_in(window, |this, window, cx| {
@@ -2226,7 +2251,7 @@ impl Render for DockWorkspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .when(self.center_overlay.is_none(), |middle| {
+                    .when(self.center_overlay.is_none() || inset.is_some(), |middle| {
                         middle.child(self.dock_area.clone()).children(border_layer(
                             &self.dock_area,
                             &self.panel_least_sizes(cx),
@@ -2239,11 +2264,13 @@ impl Render for DockWorkspace {
                         window.window_handle().window_id(),
                         cx,
                     ))
-                    .children(
-                        self.center_overlay
-                            .clone()
-                            .map(|overlay| div().absolute().inset_0().child(overlay.view)),
-                    ),
+                    .children(self.center_overlay.clone().map(|overlay| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .when_some(inset, |over, inset| over.left(inset).occlude())
+                            .child(overlay.view)
+                    })),
             )
             .child(right_sb)
             .child({
@@ -2955,6 +2982,7 @@ pub(crate) mod tests {
                 let overlay = on.then(|| CenterOverlay {
                     view: overlay.clone().into(),
                     focus: overlay.read(cx).focus.clone(),
+                    beside: None,
                 });
                 ws.update(cx, |ws, cx| ws.set_center_overlay(overlay, window, cx));
             });

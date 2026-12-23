@@ -253,7 +253,7 @@ fn submit_for(
     hikari.submit_while(caller, operation, params, waiting, done);
 }
 
-fn fail_api(request: &SidecarRequest, error: ApiError) {
+pub(crate) fn fail_api(request: &SidecarRequest, error: ApiError) {
     let mut data = Map::new();
     data.insert("code".to_owned(), json!(error.code));
     if let Some(extra) = error.data {

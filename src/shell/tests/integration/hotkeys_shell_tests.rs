@@ -54,6 +54,42 @@ fn the_same_one_of_two_equal_shortcuts_always_wins() {
 #[gpui::test]
 fn keymap_entity_syncs_overrides_plugins_gestures_and_text_field_guard(cx: &mut TestAppContext) {
     assert!(text_field_owns_key(&parse_accel("G").unwrap(), false));
+    let defaults = Keymap::with_defaults();
+    for accel in [
+        "Shift-Delete",
+        "Shift-Backspace",
+        "Shift-Insert",
+        "Ctrl-Insert",
+        "Ctrl-Backspace",
+        "Ctrl-Delete",
+        "Ctrl-Left",
+        "Ctrl-Right",
+        "Ctrl-Shift-Left",
+        "Ctrl-Shift-Right",
+        "Home",
+        "Shift-End",
+        "Ctrl-Home",
+        "Ctrl-Shift-End",
+    ] {
+        let key = parse_accel(accel).unwrap();
+        for scope in [
+            HotkeyWindow::Global,
+            HotkeyWindow::Editor,
+            HotkeyWindow::Grid,
+            HotkeyWindow::NodeGraph,
+        ] {
+            assert_eq!(
+                defaults.resolve_keystroke(scope, &key, true, false),
+                None,
+                "{accel} in {scope:?}"
+            );
+        }
+    }
+    let shift_delete = parse_accel("Shift-Delete").unwrap();
+    assert_eq!(
+        defaults.resolve_keystroke(HotkeyWindow::Global, &shift_delete, false, false),
+        Some("GLOBAL_REMOVE_LINES")
+    );
     assert!(text_field_owns_key(&parse_accel("Shift-G").unwrap(), false));
     assert!(text_field_owns_key(&parse_accel("Space").unwrap(), false));
     assert!(!text_field_owns_key(
