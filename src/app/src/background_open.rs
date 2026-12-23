@@ -12,7 +12,7 @@ use gpui::{
 };
 use hikari_ass::load_ass;
 use hikari_document::{
-    BackgroundLoadOptions, DocumentId, LoadCompletion, LoadError, StagedOpen, WakeFn,
+    BackgroundLoadOptions, DocumentId, LoadCompletion, LoadError, ReloadTarget, StagedOpen, WakeFn,
 };
 use hikari_export::{ass_from_srv3, is_srv3_extension};
 use hikari_i18n::{FluentArgs, I18n};
@@ -22,8 +22,8 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nHandle, LogSeverity, OpenFileRequest, SettingsHandle, TaskPoolGlobal,
-    ToastHandle, WorkspaceHandle, command_window, is_shell_window_open, log_notice,
-    picker_start_folder, subtitles_filters,
+    ToastHandle, WorkspaceChanged, WorkspaceHandle, command_window, is_shell_window_open,
+    log_notice, picker_start_folder, subtitles_filters,
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
@@ -90,11 +90,23 @@ pub struct OpenTarget {
 }
 
 #[derive(Clone)]
-enum LoadedFile {
+pub(crate) enum LoadedFile {
     Staged(Box<StagedOpen>),
+    /// Says why.
     Failed(String),
     Cancelled,
 }
+
+impl From<Result<StagedOpen, String>> for LoadedFile {
+    fn from(file: Result<StagedOpen, String>) -> Self {
+        match file {
+            Ok(staged) => Self::Staged(Box::new(staged)),
+            Err(problem) => Self::Failed(problem),
+        }
+    }
+}
+
+type FileForTab = Box<dyn FnOnce(LoadedFile, &mut App)>;
 
 /// Gets the last document that opened; dropped when nothing did.
 type OpenedSender = Option<oneshot::Sender<DocumentId>>;
@@ -129,6 +141,7 @@ pub struct BackgroundOpenService {
     i18n: I18n,
     async_launch: bool,
     requests: Vec<OpenRequest>,
+    for_tabs: HashMap<OpenJobId, FileForTab>,
     pending_cancels: Arc<Mutex<Vec<OpenJobId>>>,
     left_to_plugins: Vec<String>,
     wake_tx: UnboundedSender<()>,
@@ -159,6 +172,7 @@ impl BackgroundOpenService {
             i18n: I18n::bundled(),
             async_launch: false,
             requests: Vec::new(),
+            for_tabs: HashMap::new(),
             pending_cancels: Arc::new(Mutex::new(Vec::new())),
             left_to_plugins: Vec::new(),
             wake_tx,
@@ -234,6 +248,17 @@ impl BackgroundOpenService {
         now: Instant,
         cx: &mut Context<Self>,
     ) -> OpenJobId {
+        self.start(path, entry_point, None, now, cx)
+    }
+
+    fn start(
+        &mut self,
+        path: PathBuf,
+        entry_point: OpenEntryPoint,
+        replaces: Option<ReloadTarget>,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) -> OpenJobId {
         let left_to_plugins = plugin_extensions(cx);
         if left_to_plugins != self.left_to_plugins {
             self.left_to_plugins.clone_from(&left_to_plugins);
@@ -244,10 +269,36 @@ impl BackgroundOpenService {
         let wake = self.worker_wake();
         let job = self
             .coordinator
-            .start(&pool, path, entry_point, None, Some(wake), now);
+            .start(&pool, path, entry_point, replaces, Some(wake), now);
         self.arm_toast_timer(cx);
         self.sync_toasts(now, cx);
         job
+    }
+
+    fn tab_closed(&mut self, document: DocumentId, cx: &mut Context<Self>) {
+        if let Some(job) = self.coordinator.close_tab(document) {
+            self.for_tabs.remove(&job);
+            self.sync_toasts(Instant::now(), cx);
+        }
+    }
+
+    fn give_to_tab(&self, completion: LoadCompletion, done: FileForTab, cx: &mut Context<Self>) {
+        let file = match completion {
+            LoadCompletion::Loaded(staged) => {
+                set_file_format(&staged.path, None, cx);
+                LoadedFile::Staged(Box::new(staged))
+            }
+            LoadCompletion::Failed { path, error } => match plugins_for(&path, &error, cx) {
+                Ok((candidates, problem)) => {
+                    let done = move |file: Result<_, _>, cx: &mut App| done(file.into(), cx);
+                    import_file(path, candidates, problem, Box::new(done), cx);
+                    return;
+                }
+                Err(problem) => LoadedFile::Failed(problem),
+            },
+            LoadCompletion::Cancelled { .. } => LoadedFile::Cancelled,
+        };
+        cx.defer(move |cx| done(file, cx));
     }
 
     /// Loads `paths` off the UI thread and shows them together, in order, once all have loaded.
@@ -282,6 +333,7 @@ impl BackgroundOpenService {
     pub fn cancel_all(&mut self, cx: &mut Context<Self>) {
         self.coordinator.cancel_all();
         self.requests.clear();
+        self.for_tabs.clear();
         self._toast_timer_task = None;
         if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
             self.toast_sync.clear(&toasts, cx);
@@ -310,23 +362,26 @@ impl BackgroundOpenService {
             self.coordinator.cancel(job);
         }
 
-        let completions = self.coordinator.poll_completions();
+        let mut completions = self.coordinator.poll_completions();
+        let for_tabs = completions.extract_if(.., |(job, ..)| self.for_tabs.contains_key(job));
+        for (job, _, completion) in for_tabs.collect::<Vec<_>>() {
+            if let Some(done) = self.for_tabs.remove(&job) {
+                self.give_to_tab(completion, done, cx);
+            }
+        }
         for (job, entry_point, completion) in &completions {
             let file = match completion {
                 LoadCompletion::Loaded(staged) => {
                     set_file_format(&staged.path, None, cx);
                     LoadedFile::Staged(Box::new(staged.clone()))
                 }
-                LoadCompletion::Failed { path, error } => {
-                    let candidates = import_candidates(path, cx);
-                    let problem = load_error_message(path, error, cx);
-                    if !candidates.is_empty() {
-                        let problem = (!only_plugins_open(path, cx)).then_some(problem);
+                LoadCompletion::Failed { path, error } => match plugins_for(path, error, cx) {
+                    Ok((candidates, problem)) => {
                         ask_plugins(*job, *entry_point, path.clone(), candidates, problem, cx);
                         continue;
                     }
-                    LoadedFile::Failed(problem)
-                }
+                    Err(problem) => LoadedFile::Failed(problem),
+                },
                 LoadCompletion::Cancelled { .. } => LoadedFile::Cancelled,
             };
             self.loaded(*job, *entry_point, file, cx);
@@ -398,6 +453,42 @@ impl BackgroundOpenService {
     }
 }
 
+/// The plugins that may read a file that didn't load, with what to say when none of them can.
+/// Gives why it didn't load when there is no such plugin.
+fn plugins_for(
+    path: &std::path::Path,
+    error: &LoadError,
+    cx: &App,
+) -> Result<(Vec<PluginFormat>, Option<String>), String> {
+    let candidates = import_candidates(path, cx);
+    let problem = load_error_message(path, error, cx);
+    if candidates.is_empty() {
+        return Err(problem);
+    }
+    Ok((
+        candidates,
+        (!only_plugins_open(path, cx)).then_some(problem),
+    ))
+}
+
+/// Loads `path` for the tab of `replaces` as an opened file loads. That tab may have closed when `done` runs.
+pub(crate) fn load_for_tab(
+    path: PathBuf,
+    entry_point: OpenEntryPoint,
+    replaces: ReloadTarget,
+    done: impl FnOnce(LoadedFile, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    handle.update(cx, |service, cx| {
+        let job = service.start(path, entry_point, Some(replaces), Instant::now(), cx);
+        service.coordinator.bind_tab(job, replaces.document);
+        service.for_tabs.insert(job, Box::new(done));
+    });
+}
+
 fn ask_plugins(
     job: OpenJobId,
     entry_point: OpenEntryPoint,
@@ -408,12 +499,8 @@ fn ask_plugins(
 ) {
     let service = cx.weak_entity();
     let done = move |file: Result<StagedOpen, String>, cx: &mut App| {
-        let file = match file {
-            Ok(staged) => LoadedFile::Staged(Box::new(staged)),
-            Err(problem) => LoadedFile::Failed(problem),
-        };
         let _ = service.update(cx, |service, cx| {
-            service.loaded(job, entry_point, file, cx);
+            service.loaded(job, entry_point, file.into(), cx);
             service.show_complete_requests(cx);
         });
     };
@@ -522,6 +609,7 @@ pub(crate) fn shows_untouched_tab(window: WindowId, cx: &App) -> bool {
     };
     ws.active_in(window).is_some_and(|id| {
         ws.destination(id).is_none()
+            && !ws.is_loading(id)
             && has_no_media(id, cx)
             && ws
                 .session(id, cx)
@@ -532,7 +620,7 @@ pub(crate) fn shows_untouched_tab(window: WindowId, cx: &App) -> bool {
 fn replaced_tab(place: OpenPlace, window: WindowId, cx: &App) -> Option<DocumentId> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let shown = ws.active_in(window)?;
-    let untitled = ws.destination(shown).is_none();
+    let untitled = ws.destination(shown).is_none() && !ws.is_loading(shown);
     let replaces = match place {
         OpenPlace::NewTab => false,
         OpenPlace::UntouchedTab => shows_untouched_tab(window, cx),
@@ -744,6 +832,15 @@ pub fn install_background_open(cx: &mut App) {
         cx.set_global(BackgroundOpenHandle(entity));
     }
     cx.set_global(OpenFoundFile(open_found_file));
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&ws, |_, change: &WorkspaceChanged, cx| {
+            let handle = cx.global::<BackgroundOpenHandle>().0.clone();
+            if let WorkspaceChanged::Closed(document) = *change {
+                handle.update(cx, |service, cx| service.tab_closed(document, cx));
+            }
+        })
+        .detach();
+    }
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
@@ -873,7 +970,7 @@ pub fn open_subtitles(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tab_media::update_tab_media;
     use hikari_ass::load_ass;
@@ -885,6 +982,26 @@ mod tests {
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::time::Duration;
+
+    pub(crate) fn load_in_background(threads: usize, cx: &mut App) {
+        cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(threads))));
+        install_background_open(cx);
+    }
+
+    pub(crate) fn take_loaded_files(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let service = cx.global::<BackgroundOpenHandle>().0.clone();
+            service.update(cx, |service, cx| service.poll(cx));
+        });
+        cx.run_until_parked();
+    }
+
+    pub(crate) fn wait_for_files(cx: &mut gpui::TestAppContext) {
+        cx.run_until_parked();
+        let pool = cx.update(|cx| Arc::clone(&cx.global::<TaskPoolGlobal>().0));
+        pool.wait_idle();
+        take_loaded_files(cx);
+    }
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
