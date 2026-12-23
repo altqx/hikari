@@ -2854,29 +2854,24 @@ impl ExportDialogView {
                 );
             }
         }
-        if let Some(index) = self.before_export.failed_step_index {
-            let mut args = FluentArgs::new();
-            args.set(
-                "arg1",
-                FluentValue::from(self.before_export.failed_step_title.clone()),
-            );
-            let failed = crate::with_app_i18n(cx, |i| i.format("export-not-saved-failed", &args));
-            let _ = index;
+        if self.before_export.failed_step_index.is_some() {
             col = col
                 .child(
                     div()
                         .text_color(colour_to_rgba(active_theme(cx).roles.danger()))
-                        .child(failed),
+                        .child(self.before_export.failed_step_title.clone()),
                 )
                 .child(
-                    Button::new(
-                        "beforeExportTurnOff",
-                        t("export-turn-it-off-and-export", cx),
-                    )
-                    .min_width(0.0)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.turn_off_failed_step_and_retry(cx);
-                    })),
+                    div().flex().flex_row_for(program_direction(cx)).child(
+                        Button::new(
+                            "beforeExportTurnOff",
+                            t("export-turn-it-off-and-export", cx),
+                        )
+                        .min_width(0.0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.turn_off_failed_step_and_retry(cx);
+                        })),
+                    ),
                 );
         }
         col
