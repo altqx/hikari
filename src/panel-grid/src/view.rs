@@ -3956,6 +3956,7 @@ impl GridPanelView {
         let doc = session.read(cx).document().clone();
         self.grid
             .update(cx, |g, cx| g.set_document(doc, table.as_deref(), cx));
+        self.sync_review(cx);
     }
 
     fn sync_from_session(
