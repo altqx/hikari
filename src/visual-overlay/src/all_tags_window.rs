@@ -457,7 +457,8 @@ impl AllTagsWindow {
         }
         let stale = std::mem::take(&mut self.fields_stale);
         for (field, input) in &self.inputs {
-            if self.typing == Some(*field) && !stale {
+            let keeps_typed_text = self.typing == Some(*field) || self.errors.contains_key(field);
+            if keeps_typed_text && !stale {
                 continue;
             }
             let text = self.model_text(*field);
@@ -922,7 +923,8 @@ impl AllTagsWindow {
                         .id(("tags-section", r))
                         .h(px(28.0))
                         .flex_shrink_0()
-                        .px(px(12.0))
+                        .pl(px(6.0))
+                        .pr(px(7.0))
                         .flex()
                         .flex_row()
                         .items_center()
