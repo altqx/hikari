@@ -468,7 +468,8 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
     for folder in ["user", ".hikari", "bare/objects", "bare/refs"] {
         fs::create_dir_all(dir.join(folder)).unwrap();
     }
-    fs::write(&settings, "kept").unwrap();
+    let kept = "version = 1\n";
+    fs::write(&settings, kept).unwrap();
     fs::write(dir.join("bare/HEAD"), "ref: refs/heads/main").unwrap();
     fs::hard_link(&settings, dir.join("linked.txt")).unwrap();
     let registry = json!({
@@ -589,8 +590,44 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         let answer = cx.update(|cx| holds_code_or_settings(&asked.to_string_lossy(), cx));
         assert_eq!(answer, holds, "{path}");
     }
-    assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
+    assert_eq!(fs::read_to_string(&settings).unwrap(), kept);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn the_ai_reads_no_file_of_a_project_whose_settings_cant_be_read(cx: &mut TestAppContext) {
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let show = env::temp_dir().join(format!("hikari-unreadable-project-{}", process::id()));
+    let settings = show.join("ep02/.hikari/project.toml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(show.join("notes.txt"), "text").unwrap();
+    fs::write(show.join("ep02/notes.txt"), "text").unwrap();
+    fs::write(&settings, "version = 1\n").unwrap();
+    let ai = Caller {
+        id: "agent:unreadable-project".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let read = |path: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            with_api_host(cx, |api, host| {
+                let folder = api.grant_folder(&ai.id, &show.to_string_lossy(), false);
+                let params = json!({ "folder": folder, "path": path });
+                api.call(host, &ai, "files.read", &params)
+            })
+        })
+    };
+    read("ep02/notes.txt", cx).unwrap();
+    fs::write(
+        &settings,
+        "<<<<<<< ours\nversion = 1\n=======\n>>>>>>> theirs\n",
+    )
+    .unwrap();
+    let refused = read("ep02/notes.txt", cx).unwrap_err();
+    read("notes.txt", cx).unwrap();
+    fs::remove_dir_all(&show).unwrap();
+    assert_eq!(refused.code, errors::REFUSED);
+    assert_eq!(refused.data["reason"], "excluded");
 }
 
 #[gpui::test]
@@ -793,7 +830,7 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
             grid.read(cx)
                 .marks_for_line(line)
                 .iter()
-                .map(|mark| mark.kind.clone())
+                .map(|mark| (mark.kind.clone(), mark.note.clone()))
                 .collect::<Vec<_>>()
         })
     };
@@ -809,10 +846,12 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(
         shown(cx),
-        [RowMarkKind::Noted {
-            colour: MarkColour::Warning,
-            note: "Chains: Overlaps".to_owned(),
-        }]
+        [(
+            RowMarkKind::Noted {
+                colour: MarkColour::Warning,
+            },
+            "Chains: Overlaps".to_owned(),
+        )]
     );
 
     call(cx, "marks.clear", json!({ "document": marked.0 }));

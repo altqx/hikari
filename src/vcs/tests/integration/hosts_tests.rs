@@ -15,11 +15,15 @@ use hikari_vcs::hosts::accounts::{
 };
 use hikari_vcs::hosts::api::{HostsApiCaller, HostsApiContext, handle_hosts_operation};
 use hikari_vcs::hosts::client::RestHostClient;
+use hikari_vcs::hosts::discussion::{Blocked, EventKind, TextLine, Verdict};
+use hikari_vcs::hosts::overview::{HeadBranch, Overview, ReviewState};
+use hikari_vcs::hosts::repositories::NewRepository;
+use hikari_vcs::hosts::review::{LineComment, NewReview};
 use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
 use hikari_vcs::hosts::{
     CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
-    HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequestState, RemoteRepoRef,
-    ReviewEvent, SignInMethod, parse_remote_url,
+    HttpResponse, HttpTransport, MergeMethod, PullRequestState, RemoteRepoRef, ReviewEvent,
+    SignInMethod, parse_remote_url,
 };
 use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::json;
@@ -370,6 +374,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         "cid",
         "repo read:user",
     )
+    .unwrap()
     .unwrap();
     assert_eq!(challenge.user_code, "ABCD-1234");
 
@@ -420,6 +425,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         grant,
         SignInMethod::DeviceCode,
         Keep::Stored,
+        &AtomicBool::new(false),
     )
     .unwrap();
     assert_eq!(account.username, "ana");
@@ -436,7 +442,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
 }
 
 #[test]
-fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
+fn github_client_and_hosts_api_work_without_leaking_tokens() {
     let server = FakeHttpServer::start(|method, path, headers, _| {
         let auth = headers
             .iter()
@@ -446,53 +452,6 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
         match (method, path) {
-            ("GET", "/gh/repos/altqx/hikari/pulls?state=open") if auth == "Bearer gh-tok" => (
-                200,
-                json!([{
-                    "number": 42,
-                    "title": "Fix timing",
-                    "body": "Details",
-                    "state": "open",
-                    "draft": false,
-                    "user": {"login": "alex"},
-                    "head": {"ref": "feature/signs", "sha": "abc123"},
-                    "base": {"ref": "main"},
-                    "html_url": "https://github.com/altqx/hikari/pull/42",
-                    "mergeable": true,
-                    "mergeable_state": "clean",
-                    "requested_reviewers": [{"login": "ana"}]
-                }])
-                .to_string(),
-            ),
-            ("GET", "/gh/repos/altqx/hikari/pulls/42") => (
-                200,
-                json!({
-                    "number": 42,
-                    "title": "Fix timing",
-                    "body": "Details",
-                    "state": "open",
-                    "user": {"login": "alex"},
-                    "head": {"ref": "feature/signs", "sha": "abc123"},
-                    "base": {"ref": "main"},
-                    "html_url": "https://github.com/altqx/hikari/pull/42",
-                    "mergeable": true,
-                    "mergeable_state": "clean"
-                })
-                .to_string(),
-            ),
-            ("GET", "/gh/repos/altqx/hikari/pulls/42/comments") => (
-                200,
-                json!([{
-                    "id": 900,
-                    "user": {"login": "ana"},
-                    "body": "Fade in here",
-                    "path": "ep01.ass",
-                    "line": 12,
-                    "commit_id": "abc123",
-                    "position": 4
-                }])
-                .to_string(),
-            ),
             ("POST", "/gh/repos/altqx/hikari/pulls") => (
                 201,
                 json!({
@@ -507,74 +466,18 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
                 })
                 .to_string(),
             ),
-            ("POST", "/gh/repos/altqx/hikari/pulls/42/comments") => (
-                201,
-                json!({"id": 901, "user": {"login": "ana"}, "body": "LGTM", "path": "ep01.ass", "line": 12})
-                    .to_string(),
-            ),
-            ("POST", "/gh/repos/altqx/hikari/pulls/42/reviews") => (200, "{}".to_owned()),
-            ("POST", "/gh/graphql") => (200, r#"{"data":{}}"#.to_owned()),
-            ("PUT", "/gh/repos/altqx/hikari/pulls/42/merge") => (200, r#"{"merged":true}"#.to_owned()),
-            ("GET", "/gh/repos/altqx/hikari/commits/abc123/check-runs") => (
-                200,
-                json!({
-                    "check_runs": [
-                        {"id": 77, "name": "CI", "status": "completed", "conclusion": "failure", "html_url": "https://ci/77"}
-                    ]
-                })
-                .to_string(),
-            ),
-            ("POST", "/gh/repos/altqx/hikari/actions/runs/77/rerun-failed-jobs") => {
-                (201, "{}".to_owned())
+            ("POST", "/gh/graphql") if auth == "Bearer gh-tok" => {
+                let open = json!([{"number": 42, "state": "OPEN"}]);
+                let data = json!({"repository": {"open": {"nodes": open}}});
+                (200, json!({ "data": data }).to_string())
             }
-            ("GET", "/gl/projects/team%2Fshow/merge_requests?state=opened")
-                if auth == "gl-tok" =>
-            {
-                (
-                    200,
-                    json!([{
-                        "iid": 7,
-                        "title": "Episode 2",
-                        "description": "",
-                        "state": "opened",
-                        "draft": false,
-                        "author": {"username": "bo"},
-                        "source_branch": "ep02",
-                        "sha": "111",
-                        "target_branch": "main",
-                        "web_url": "https://gitlab.example/team/show/-/merge_requests/7",
-                        "detailed_merge_status": "mergeable"
-                    }])
-                    .to_string(),
-                )
-            }
-            ("GET", "/fj/repos/team/show/pulls?state=open") if auth == "token fj-tok" => (
-                200,
-                json!([{
-                    "number": 9,
-                    "title": "Typesetting",
-                    "body": "",
-                    "state": "open",
-                    "merged": false,
-                    "user": {"login": "cat"},
-                    "head": {"ref": "ts", "sha": "222"},
-                    "base": {"ref": "main"},
-                    "html_url": "https://codeberg.org/team/show/pulls/9",
-                    "mergeable": true
-                }])
-                .to_string(),
-            ),
             _ => (404, format!(r#"{{"missing":"{method} {path}"}}"#)),
         }
     });
 
     let sign_ins = signed_in(
         &Arc::new(FakeCredentialStore::new()),
-        &[
-            ("github.com", "gh-tok"),
-            ("gitlab.example", "gl-tok"),
-            ("codeberg.org", "fj-tok"),
-        ],
+        &[("github.com", "gh-tok")],
     );
 
     let gh = RestHostClient::new(
@@ -588,16 +491,6 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
         sign_ins.clone(),
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
-    let prs = gh.list_pull_requests(&repo).unwrap();
-    assert_eq!(prs.len(), 1);
-    assert_eq!(prs[0].number, 42);
-    assert!(prs[0].review_requested);
-
-    let (pr, threads) = gh.get_pull_request(&repo, 42).unwrap();
-    assert_eq!(pr.state, PullRequestState::Open);
-    assert_eq!(threads.len(), 1);
-    assert_eq!(threads[0].line, Some(12));
-
     let created = gh
         .create_pull_request(
             &repo,
@@ -605,62 +498,13 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
                 title: "New PR".to_owned(),
                 body: "".to_owned(),
                 head_branch: "feat".to_owned(),
+                head_repository: None,
                 base_branch: "main".to_owned(),
                 draft: true,
             },
         )
         .unwrap();
-    assert_eq!(created.state, PullRequestState::Draft);
-
-    let c = gh
-        .add_comment(
-            &repo,
-            42,
-            &NewComment {
-                body: "LGTM".to_owned(),
-                path: Some("ep01.ass".to_owned()),
-                line: Some(12),
-                commit_id: Some("abc123".to_owned()),
-                reply_to: None,
-            },
-        )
-        .unwrap();
-    assert_eq!(c.id, "901");
-    gh.submit_review(&repo, 42, ReviewEvent::Approve, "Ship it")
-        .unwrap();
-    gh.set_thread_resolved(&repo, 42, "PRRT_1", true).unwrap();
-    gh.merge_pull_request(&repo, 42, MergeMethod::Squash, Some("Fix timing (#42)"))
-        .unwrap();
-    let checks = gh.list_checks(&repo, "abc123").unwrap();
-    assert_eq!(checks[0].status, CheckStatus::Failed);
-    assert!(checks[0].can_rerun);
-    gh.rerun_failed_check(&repo, "77").unwrap();
-
-    let gl = RestHostClient::new(
-        HostInstance {
-            host: "gitlab.example".to_owned(),
-            kind: HostKind::GitLab,
-            api_url: format!("{}/gl", server.base_url()),
-            client_id: None,
-        },
-        LoopbackTransport,
-        sign_ins.clone(),
-    );
-    let gl_repo = parse_remote_url("https://gitlab.example/team/show.git").unwrap();
-    assert_eq!(gl.list_pull_requests(&gl_repo).unwrap()[0].number, 7);
-
-    let fj = RestHostClient::new(
-        HostInstance {
-            host: "codeberg.org".to_owned(),
-            kind: HostKind::Forgejo,
-            api_url: format!("{}/fj", server.base_url()),
-            client_id: None,
-        },
-        LoopbackTransport,
-        sign_ins.clone(),
-    );
-    let fj_repo = parse_remote_url("https://codeberg.org/team/show.git").unwrap();
-    assert_eq!(fj.list_pull_requests(&fj_repo).unwrap()[0].number, 9);
+    assert_eq!(created.number, 43);
 
     let accounts = vec![hikari_vcs::hosts::HostAccount {
         host: "github.com".to_owned(),
@@ -752,11 +596,8 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
     let valid_repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
 
     let cross_host = parse_remote_url("https://evil.example/altqx/hikari.git").unwrap();
-    assert!(gh.list_pull_requests(&cross_host).is_err());
-    assert!(
-        gh.set_thread_resolved(&cross_host, 1, "PRRT_1", true)
-            .is_err()
-    );
+    assert!(gh.open_pull_requests(&cross_host).is_err());
+    assert!(gh.set_resolved(&cross_host, 1, "PRRT_1", true).is_err());
 
     let bad_owner = RemoteRepoRef {
         host: "github.com".to_owned(),
@@ -764,7 +605,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
         repo: "hikari".to_owned(),
         full_path: "../admin/hikari".to_owned(),
     };
-    assert!(gh.list_pull_requests(&bad_owner).is_err());
+    assert!(gh.open_pull_requests(&bad_owner).is_err());
 
     let bad_repo = RemoteRepoRef {
         host: "github.com".to_owned(),
@@ -772,7 +613,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
         repo: "hikari?state=all#".to_owned(),
         full_path: "altqx/hikari?state=all#".to_owned(),
     };
-    assert!(gh.list_pull_requests(&bad_repo).is_err());
+    assert!(gh.open_pull_requests(&bad_repo).is_err());
 
     for payload in [
         "",
@@ -784,26 +625,9 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
         "abc/def",
         "abc\ndef",
     ] {
-        assert!(gh.list_checks(&valid_repo, payload).is_err());
-        assert!(gh.rerun_failed_check(&valid_repo, payload).is_err());
-        assert!(
-            gh.set_thread_resolved(&valid_repo, 1, payload, true)
-                .is_err()
-        );
-        assert!(
-            gh.add_comment(
-                &valid_repo,
-                1,
-                &NewComment {
-                    body: "hi".to_owned(),
-                    path: None,
-                    line: None,
-                    commit_id: None,
-                    reply_to: Some(payload.to_owned()),
-                },
-            )
-            .is_err()
-        );
+        assert!(gh.checks_of(&valid_repo, payload).is_err());
+        assert!(gh.run_failed_checks_again(&valid_repo, payload).is_err());
+        assert!(gh.set_resolved(&valid_repo, 1, payload, true).is_err());
     }
 
     let gl = RestHostClient::new(
@@ -824,7 +648,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
         repo: "show".to_owned(),
         full_path: "team/../show".to_owned(),
     };
-    assert!(gl.list_pull_requests(&bad_gl).is_err());
+    assert!(gl.open_pull_requests(&bad_gl).is_err());
 
     let granted = HostsApiCaller {
         id: "plugin:untrusted".to_owned(),
@@ -840,7 +664,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
             &ctx_with_default,
             &granted,
             "hosts.checks_rerun",
-            &json!({"check_id": "../../../../user/keys#"})
+            &json!({"ref": "../../../../user/keys#"})
         )
         .unwrap_err()
         .code,
@@ -904,11 +728,11 @@ fn percent_encodes_interpolated_path_segments() {
         repo: "sub%2e%2e".to_owned(),
         full_path: "team+one/sub%2e%2e".to_owned(),
     };
-    let _ = gh.list_checks(&repo, "ref%2F1").unwrap();
+    gh.close(&repo, 1).unwrap();
     let paths = seen_paths.lock().unwrap();
     assert_eq!(
         paths.as_slice(),
-        &["/repos/team%2Bone/sub%252e%252e/commits/ref%252F1/check-runs"]
+        &["/repos/team%2Bone/sub%252e%252e/pulls/1",]
     );
 }
 
@@ -953,6 +777,7 @@ fn rejects_non_https_origins_and_api_urls() {
             TokenGrant::pasted("secret-tok"),
             SignInMethod::Token,
             Keep::Stored,
+            &AtomicBool::new(false),
         )
         .is_err()
     );
@@ -966,7 +791,7 @@ fn rejects_non_https_origins_and_api_urls() {
         sign_ins,
     );
     let repo = parse_remote_url("https://git.example.com/altqx/hikari.git").unwrap();
-    assert!(client.list_pull_requests(&repo).is_err());
+    assert!(client.open_pull_requests(&repo).is_err());
 
     assert!(start_device_code(&transport, "http://git.example.com/device", "cid", "repo").is_err());
     assert!(poll_device_code(&transport, "http://git.example.com/token", "cid", "dev").is_err());
@@ -1047,7 +872,7 @@ fn redacts_secrets_in_debug_and_http_error_excerpts() {
         sign_ins,
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
-    let err = gh.list_pull_requests(&repo).unwrap_err();
+    let err = gh.open_pull_requests(&repo).unwrap_err();
     assert!(!err.message.contains(token));
     assert!(!err.message.contains("gho_echoed"));
     assert!(err.message.contains("[redacted]"));
@@ -1248,7 +1073,590 @@ fn a_request_with_a_revoked_token_is_sent_again_with_a_new_one() {
         Arc::clone(&sign_ins),
     );
     let repo = parse_remote_url("https://git.example/ana/signs.git").unwrap();
-    assert!(client.list_pull_requests(&repo).unwrap().is_empty());
+    assert!(client.open_pull_requests(&repo).unwrap().is_empty());
     let kept = sign_ins.read("git.example").unwrap().unwrap();
     assert_eq!(kept.access_token(), "access-2");
+}
+
+#[test]
+fn repositories_are_listed_page_by_page_and_created_where_the_user_chose() {
+    let server = FakeHttpServer::start(|method, path, headers, body| {
+        let host = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("host"));
+        let here = format!("https://{}", host.map_or("", |(_, host)| host));
+        let repo = |name: &str, site: &str| json!({ "full_name": name, "clone_url": format!("{site}/{name}.git"), "description": null });
+        let answer = match (method, path) {
+            ("GET", "/api/v1/user/repos?limit=50&page=1") => (0..50)
+                .map(|n| repo(&format!("ana/show-{n}"), &here))
+                .collect(),
+            ("GET", "/api/v1/user/repos?limit=50&page=2") => {
+                json!([
+                    repo("ana/last", &here),
+                    repo("ana/fake", "https://evil.example")
+                ])
+            }
+            ("GET", "/api/v1/user/orgs?limit=50&page=1") => json!([{ "username": "fansub" }]),
+            ("POST", "/api/v1/orgs/fansub/repos" | "/api/v1/user/repos") => {
+                let asked: serde_json::Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(
+                    (&asked["name"], &asked["private"]),
+                    (&json!("signs"), &json!(true))
+                );
+                let owner = path.trim_end_matches("/repos").rsplit('/').next().unwrap();
+                repo(&format!("{owner}/signs"), &here)
+            }
+            _ => return (404, "{}".to_owned()),
+        };
+        (200, answer.to_string())
+    });
+    let instance = HostInstance {
+        api_url: format!("{}/api/v1", server.base_url()),
+        ..site(&server, HostKind::Forgejo)
+    };
+    let sign_ins = signed_in(
+        &Arc::new(FakeCredentialStore::new()),
+        &[("git.example", "tok")],
+    );
+    let client = RestHostClient::new(instance, LoopbackTransport, sign_ins);
+
+    let found = client.list_repositories().unwrap();
+    assert_eq!((found.len(), &*found[50].name), (51, "ana/last"));
+
+    let owners = client.list_owners("ana").unwrap();
+    let made = owners.into_iter().map(|owner| {
+        let new = NewRepository {
+            owner,
+            name: "signs".to_owned(),
+            description: String::new(),
+            is_private: true,
+        };
+        client.create_repository(&new).unwrap().name
+    });
+    assert_eq!(made.collect::<Vec<_>>(), ["user/signs", "fansub/signs"]);
+}
+
+/// Answers like github.com, GitLab's free edition or Codeberg, and notes what was run again.
+fn site_with_pull_requests(kind: HostKind, asked: Arc<Mutex<Vec<String>>>) -> FakeHttpServer {
+    let github = |number: u64, state: &str, branch: &str, from: &str| {
+        json!({
+            "number": number, "title": "Signs", "state": state, "isDraft": number == 5,
+            "createdAt": "2026-12-22T12:00:00Z", "author": {"login": "bo"},
+            "headRefName": branch, "headRefOid": "c0ffee", "headRepository": {"nameWithOwner": from},
+            "reviewDecision": "REVIEW_REQUIRED",
+            "latestOpinionatedReviews": {"nodes": [{"state": "APPROVED"}]},
+            "baseRef": {"refUpdateRule": {"requiredApprovingReviewCount": 2}},
+            "statusCheckRollup": {"state": "PENDING"},
+        })
+    };
+    let gitlab = |number: &str, review: &str| {
+        json!({
+            "iid": number, "title": "Signs", "state": "opened",
+            "sourceBranch": "signs", "sourceProject": {"fullPath": "team/show"},
+            "approvedBy": {"nodes": [{"username": "cy"}]},
+            "reviewers": {"nodes": [
+                {"username": "ana", "mergeRequestInteraction": {"reviewState": review}},
+            ]},
+            "headPipeline": {"status": "FAILED"},
+        })
+    };
+    let forgejo = |number: u64, user: &str, reviewer: &str| {
+        json!({
+            "number": number, "title": "Signs", "state": "open", "user": {"login": user},
+            "created_at": "2026-12-22T13:00:00+01:00", "updated_at": "1",
+            "head": {"ref": "signs", "sha": "c0ffee", "repo": {"full_name": "Team/Show"}},
+            "requested_reviewers": [{"login": reviewer}],
+        })
+    };
+    FakeHttpServer::start(move |method, path, _, body| {
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let query = body["query"].as_str().unwrap_or_default();
+        let answer = match (kind, path) {
+            (HostKind::GitHub, "/graphql") if query.contains("contexts") => json!({"data": {
+                "repository": {"viewerPermission": "WRITE", "object": {"statusCheckRollup": {"contexts": {
+                    "nodes": [
+                        {"name": "build", "status": "COMPLETED", "conclusion": "FAILURE",
+                         "detailsUrl": "https://github.com/run/7", "startedAt": "2026-12-22T12:00:00Z",
+                         "completedAt": "2026-12-22T12:01:00Z",
+                         "checkSuite": {"workflowRun": {"databaseId": 7}}},
+                        {"name": "test", "status": "COMPLETED", "conclusion": "TIMED_OUT",
+                         "checkSuite": {"workflowRun": {"databaseId": 7}}},
+                        {"context": "other-ci", "state": "FAILURE", "targetUrl": "file:///etc/passwd"},
+                    ]
+                }}}},
+            }}),
+            (HostKind::GitHub, "/graphql") => {
+                let is_first = body["variables"]["isFirst"] == true;
+                let page = if is_first { 5 } else { 4 };
+                assert_eq!(body["variables"]["after"].is_null(), is_first);
+                json!({
+                    "errors": [{"type": "FORBIDDEN", "message": "not for this token"}],
+                    "data": {
+                        "repository": {
+                            "defaultBranchRef": {"name": "main"},
+                            "open": {
+                                "pageInfo": {"hasNextPage": is_first, "endCursor": "next"},
+                                "nodes": [github(page, "OPEN", "signs", "team/show")],
+                            },
+                            "branch": {"nodes": [
+                                github(9, "OPEN", "signs", "somebody/show"),
+                                github(8, "MERGED", "signs", "Team/show"),
+                            ]},
+                        },
+                        "waiting": {"nodes": [github(4, "OPEN", "signs", "team/show")]},
+                        "yours": {"nodes": []},
+                    },
+                })
+            }
+            (HostKind::GitLab, "/graphql") if query.contains("approvalsRequired") => {
+                json!({"errors": [{"message": "Field 'approvalsRequired' doesn't exist"}]})
+            }
+            (HostKind::GitLab, "/graphql") if query.contains("pipelineRetry") => {
+                asked
+                    .lock()
+                    .unwrap()
+                    .push(body["variables"]["run"].to_string());
+                json!({"data": {"pipelineRetry": {"errors": []}}})
+            }
+            (HostKind::GitLab, "/graphql") if query.contains("updatePipeline") => {
+                json!({"data": {
+                    "project": {"mergeRequest": {"headPipeline": {
+                        "id": "gid://gitlab/Ci::Pipeline/3", "retryable": true,
+                        "userPermissions": {"updatePipeline": true},
+                        "jobs": {"nodes": [
+                            {"name": "lint", "status": "FAILED", "allowFailure": true},
+                            {"name": "test", "status": "FAILED", "webPath": "/team/show/-/jobs/1"},
+                        ]},
+                    }}},
+                }})
+            }
+            (HostKind::GitLab, "/graphql") => json!({"data": {"project": {
+                "repository": {"rootRef": "main"},
+                "open": {"nodes": [gitlab("4", "UNREVIEWED"), gitlab("5", "APPROVED")]},
+                "branch": {"nodes": [gitlab("4", "UNREVIEWED")]},
+                "waiting": {"nodes": [gitlab("4", "UNREVIEWED"), gitlab("5", "APPROVED")]},
+                "yours": {"nodes": []},
+            }}}),
+            (HostKind::Forgejo, "/repos/team/show") => {
+                json!({"default_branch": "main", "permissions": {"push": true}})
+            }
+            (HostKind::Forgejo, "/repos/team/show/pulls?state=open&limit=50&page=1") => {
+                json!([forgejo(5, "ana", "bo"), forgejo(4, "bo", "ana")])
+            }
+            (HostKind::Forgejo, "/repos/team/show/commits/c0ffee/status?limit=1") => {
+                json!({"state": "success", "total_count": 1})
+            }
+            (HostKind::Forgejo, "/repos/team/show/pulls/4/reviews?limit=50&page=1") => json!([
+                {"official": true, "state": "REQUEST_CHANGES", "user": {"login": "cy"}},
+                {"official": true, "state": "APPROVED", "user": {"login": "cy"}},
+                {"official": false, "state": "REQUEST_CHANGES", "user": {"login": "di"}},
+            ]),
+            (HostKind::Forgejo, "/repos/team/show/pulls/5/reviews?limit=50&page=1") => json!([]),
+            (HostKind::Forgejo, "/repos/team/show/commits/c0ffee/status?limit=50&page=1") => {
+                json!({
+                    "statuses": [
+                        {"context": "test", "status": "failure", "target_url": "/team/show/actions/runs/12/jobs/0"},
+                        {"context": "docs", "status": "skipped", "target_url": "/team/show/actions/runs/1/jobs/0"},
+                    ],
+                })
+            }
+            (HostKind::Forgejo, "/repos/team/show/actions/runs?head_sha=c0ffee&limit=50") => {
+                json!({
+                    "workflow_runs": [
+                        {"id": 901, "html_url": "https://codeberg.org/team/show/actions/runs/1"},
+                        {"id": 912, "html_url": "https://codeberg.org/team/show/actions/runs/12"},
+                    ],
+                })
+            }
+            _ if method == "POST" => {
+                asked.lock().unwrap().push(path.to_owned());
+                json!({})
+            }
+            _ => return (404, format!("{{\"message\": \"no {path}\"}}")),
+        };
+        (200, answer.to_string())
+    })
+}
+
+#[test]
+fn each_site_gives_the_lists_the_checks_and_the_right_run_to_start_again() {
+    let branch = HeadBranch {
+        repository: "team/show".to_owned(),
+        name: "signs".to_owned(),
+        commit: "c0ffee".to_owned(),
+    };
+    let numbers = |it: &Overview| {
+        (
+            it.branch,
+            it.waiting.clone(),
+            it.yours.clone(),
+            it.open.clone(),
+        )
+    };
+    for (kind, lists, checks, review, again) in [
+        (
+            HostKind::GitHub,
+            (Some(8), vec![4], vec![], vec![5, 4]),
+            CheckStatus::Running,
+            ReviewState::Approvals {
+                given: 1,
+                needed: 2,
+            },
+            "/repos/team/show/actions/runs/7/rerun-failed-jobs",
+        ),
+        (
+            HostKind::GitLab,
+            (Some(4), vec![4], vec![], vec![4, 5]),
+            CheckStatus::Failed,
+            ReviewState::Approved,
+            "\"gid://gitlab/Ci::Pipeline/3\"",
+        ),
+        (
+            HostKind::Forgejo,
+            (Some(5), vec![4], vec![5], vec![5, 4]),
+            CheckStatus::Passed,
+            ReviewState::Approved,
+            "/repos/team/show/actions/runs/912/rerun",
+        ),
+    ] {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let server = site_with_pull_requests(kind, Arc::clone(&asked));
+        let instance = HostInstance {
+            host: "site.example".to_owned(),
+            kind,
+            api_url: server.base_url(),
+            client_id: None,
+        };
+        let sign_ins = signed_in(
+            &Arc::new(FakeCredentialStore::new()),
+            &[("site.example", "token")],
+        );
+        let client = RestHostClient::new(instance, LoopbackTransport, sign_ins);
+        let repo = parse_remote_url("https://site.example/team/show.git").unwrap();
+
+        let mut overview = client.overview(&repo, Some(&branch), 2).unwrap();
+        if client.instance().needs_completing() {
+            client.complete(&repo, &mut overview, None).unwrap();
+        }
+        assert_eq!(numbers(&overview), lists, "{kind:?}");
+        assert_eq!(overview.default_branch, "main");
+        let row = overview.row(4).unwrap();
+        assert_eq!(
+            (row.checks, row.review),
+            (Some(checks), Some(review)),
+            "{kind:?}"
+        );
+
+        let checks = client.checks(&repo, "c0ffee", Some(4)).unwrap();
+        assert!(
+            !checks
+                .iter()
+                .any(|it| it.url.as_deref().is_some_and(|url| url.starts_with("file")))
+        );
+        client.run_failed_again(&repo, &checks).unwrap();
+        assert_eq!(*asked.lock().unwrap(), [again], "{kind:?}");
+    }
+}
+
+#[test]
+fn replies_show_on_the_commits_that_pending_comments_were_written_for() {
+    let kind = HostKind::GitHub;
+    let server = site_with_a_discussion(kind, Arc::default());
+    let site = site(&server, kind);
+    let store = Arc::new(FakeCredentialStore::new());
+    let sign_ins = signed_in(&store, &[(site.host.as_str(), "tok")]);
+    let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
+    let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+    let shown = client.discussion(&repo, 7).unwrap();
+
+    let mut merged = shown.clone();
+    merged.request.head_commit = "pushed".to_owned();
+    merged.request.state = PullRequestState::Merged;
+    let thread = &mut merged.threads[0];
+    thread.line = Some(TextLine {
+        old: Some(6),
+        new: None,
+    });
+    thread.is_resolved = true;
+    thread.comments.push(thread.comments[0].clone());
+    let mut new = thread.clone();
+    new.id = "new".to_owned();
+    new.commit = Some("pushed".to_owned());
+    merged.threads.push(new);
+
+    assert!(merged.has_to_wait(&shown, true));
+    assert!(!merged.has_to_wait(&shown, false));
+    let told = merged.on_commits_of(&shown);
+    assert_eq!(told.request.state, PullRequestState::Merged);
+    assert_eq!(told.request.head_commit, shown.request.head_commit);
+    assert_eq!(told.threads.len(), shown.threads.len());
+    let (before, now) = (&shown.threads[0], &told.threads[0]);
+    assert_eq!((now.line, now.is_resolved), (before.line, true));
+    assert_eq!(now.comments.len(), before.comments.len() + 1);
+}
+
+fn site_with_a_discussion(
+    kind: HostKind,
+    sent: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+) -> FakeHttpServer {
+    let made_at = "2026-03-01T00:00:00Z";
+    let made = AtomicUsize::new(0);
+    let list = |nodes: serde_json::Value| json!({"pageInfo": {}, "nodes": nodes});
+    let github_thread = |line: serde_json::Value, side: &str| {
+        json!({"id": "T", "isResolved": false, "isOutdated": line.is_null(), "path": "01.ass",
+            "line": line, "originalLine": 9, "diffSide": side, "subjectType": "LINE",
+            "viewerCanResolve": true, "viewerCanUnresolve": false,
+            "comments": {"nodes": [{"author": {"login": "ana"}, "body": "Too fast",
+                "createdAt": made_at, "originalCommit": {"oid": "old"}}]}})
+    };
+    let github = json!({"data": {"repository": {
+        "viewerPermission": "WRITE", "mergeCommitAllowed": false, "squashMergeAllowed": true,
+        "pullRequest": {"number": 7, "title": "Signs", "state": "OPEN", "headRefOid": "head",
+            "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
+            "reviewDecision": "CHANGES_REQUESTED",
+            "comments": list(json!([{"body": "Hi", "createdAt": made_at}])),
+            "reviews": list(json!([{"state": "PENDING"}, {"state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-02-01T00:00:00Z"}])),
+            "reviewThreads": list(json!([github_thread(json!(3), "LEFT"),
+                github_thread(json!(null), "RIGHT")]))}}}});
+    let note = |head: &str| {
+        json!({"notes": {"nodes": [{"author": {"username": "ana"}, "body": "Too fast",
+            "createdAt": made_at, "position": {"newPath": "01.ass", "oldPath": "01.ass",
+                "oldLine": if head == "head" { json!(3) } else { json!(null) },
+                "newLine": if head == "head" { json!(null) } else { json!(9) },
+                "diffRefs": {"headSha": head}}}]},
+            "id": "gid://gitlab/Discussion/T", "resolvable": true, "resolved": false,
+            "userPermissions": {"resolveNote": true}})
+    };
+    let words = |body: &str, is_system: bool, at: &str| json!({"notes": {"nodes": [{"body": body, "system": is_system, "createdAt": at}]}});
+    let gitlab = json!({"data": {"project": {"squashReadOnly": true, "mergeRequest": {
+        "iid": "7", "title": "Signs", "state": "opened", "squash": true,
+        "detailedMergeStatus": "REQUESTED_CHANGES", "userPermissions": {"canMerge": true},
+        "diffHeadSha": "head",
+        "diffRefs": {"baseSha": "base", "startSha": "start", "headSha": "head"},
+        "discussions": list(json!([note("head"), note("old"), words("Hi", false, made_at),
+            words("requested changes", true, "2026-02-01T00:00:00Z")]))}}}});
+    FakeHttpServer::start(move |method, path, _, body| {
+        let path = path.split('?').next().unwrap();
+        let place = |id: u64, new: u64, old: u64| {
+            json!({"id": id, "path": "01.ass", "position": new, "original_position": old,
+                "body": "Too fast", "created_at": made_at, "pull_request_review_id": 5,
+                "user": {"login": "ana"}})
+        };
+        let answer = match (kind, method, path.rsplit('/').next().unwrap()) {
+            (HostKind::GitHub, "POST", "graphql") => github.clone(),
+            (HostKind::GitLab, "POST", "graphql") => gitlab.clone(),
+            (HostKind::Forgejo, "GET", "hikari") => {
+                json!({"allow_squash_merge": true, "permissions": {"push": true}})
+            }
+            (HostKind::Forgejo, "GET", "7") => {
+                json!({"number": 7, "title": "WIP: Signs", "state": "open", "draft": false,
+                    "mergeable": true, "head": {"sha": "head"}, "base": {"sha": "base"}})
+            }
+            (HostKind::Forgejo, "GET", "comments") if path.contains("/reviews/") => {
+                let mut moved = place(2, 9, 0);
+                moved["diff_hunk"] = json!("@@ -8,1 +8,2 @@\n one\n+two");
+                json!([place(1, 0, 3), moved, place(3, 0, 3)])
+            }
+            (HostKind::Forgejo, "GET", "01.ass") => {
+                assert!(path.ends_with("/hikari/raw/01.ass"));
+                return (200, "another\n".repeat(9));
+            }
+            (HostKind::Forgejo, "GET", "comments") => {
+                json!([{"body": "Hi", "created_at": made_at}])
+            }
+            (HostKind::Forgejo, "GET", "reviews") => {
+                json!([{"id": 5, "state": "REQUEST_CHANGES", "comments_count": 3,
+                    "submitted_at": "2026-02-01T00:00:00Z", "user": {"login": "ana"}}])
+            }
+            (HostKind::Forgejo, "GET", "commits") => json!([]),
+            (_, "GET", _) => json!({}),
+            _ => {
+                let body = serde_json::from_slice(body).unwrap_or(json!(null));
+                let end = path.split("hikari/").last().unwrap();
+                let end = end.rsplit("merge_requests/7/").next().unwrap();
+                sent.lock().unwrap().push((format!("{method} {end}"), body));
+                let made = made.fetch_add(1, Ordering::Relaxed) + 1;
+                json!({ "id": made })
+            }
+        };
+        (200, answer.to_string())
+    })
+}
+
+#[test]
+fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was_read() {
+    let line = |old, new| Some(TextLine { old, new });
+    let gitlab_note = |old: serde_json::Value, new: serde_json::Value| {
+        json!({"note": "Slower", "position": {"position_type": "text", "base_sha": "base",
+            "start_sha": "start", "head_sha": "head", "old_path": "01.ass", "new_path": "01.ass",
+            "old_line": old, "new_line": new}})
+    };
+    let expected = [
+        (
+            HostKind::GitHub,
+            vec![
+                (
+                    "POST pulls/7/reviews",
+                    json!({"commit_id": "head", "event": "APPROVE", "body": "Nice",
+                    "comments": [
+                        {"path": "01.ass", "side": "RIGHT", "line": 5, "body": "Slower"},
+                        {"path": "01.ass", "side": "LEFT", "line": 6, "body": "Slower"}]}),
+                ),
+                (
+                    "PUT pulls/7/merge",
+                    json!({"merge_method": "squash", "sha": "head"}),
+                ),
+            ],
+        ),
+        (
+            HostKind::GitLab,
+            vec![
+                ("POST draft_notes", gitlab_note(json!(4), json!(5))),
+                ("POST draft_notes", gitlab_note(json!(6), json!(null))),
+                ("POST draft_notes", json!({"note": "Nice"})),
+                ("POST approve", json!({"sha": "head"})),
+                ("PUT draft_notes/1/publish", json!(null)),
+                ("PUT draft_notes/2/publish", json!(null)),
+                ("PUT draft_notes/3/publish", json!(null)),
+                ("PUT merge", json!({"squash": true, "sha": "head"})),
+            ],
+        ),
+        (
+            HostKind::Forgejo,
+            vec![
+                (
+                    "POST pulls/7/reviews",
+                    json!({"commit_id": "head", "event": "APPROVED", "body": "Nice",
+                    "comments": [
+                        {"path": "01.ass", "new_position": 5, "old_position": 0, "body": "Slower"},
+                        {"path": "01.ass", "new_position": 0, "old_position": 6, "body": "Slower"}]}),
+                ),
+                (
+                    "POST pulls/7/merge",
+                    json!({"Do": "squash", "head_commit_id": "head"}),
+                ),
+            ],
+        ),
+    ];
+    for (kind, requests) in expected {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let server = site_with_a_discussion(kind, Arc::clone(&sent));
+        let site = site(&server, kind);
+        let sign_ins = signed_in(
+            &Arc::new(FakeCredentialStore::new()),
+            &[(site.host.as_str(), "tok")],
+        );
+        let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
+        let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+
+        let about = client.discussion(&repo, 7).unwrap();
+        let lines: Vec<_> = about.threads.iter().map(|thread| thread.line).collect();
+        assert_eq!(
+            lines,
+            [line(Some(3), None), line(None, Some(9))],
+            "{kind:?}"
+        );
+        assert_eq!(about.methods, [MergeMethod::Squash], "{kind:?}");
+        assert!(
+            matches!(
+                about.events[0].kind,
+                EventKind::Review {
+                    verdict: Verdict::ChangesRequested,
+                    ..
+                }
+            ) && about.events[1].kind == EventKind::Comment("Hi".to_owned())
+                && about.events.len() == 2,
+            "{kind:?}: {:?}",
+            about.events
+        );
+        if kind == HostKind::Forgejo {
+            assert_eq!(about.threads[0].comments.len(), 2);
+            let outdated = about.threads.iter().map(|thread| thread.is_outdated);
+            assert_eq!(outdated.collect::<Vec<_>>(), [false, true]);
+        } else {
+            assert_eq!(about.blocked, Some(Blocked::ChangesRequested), "{kind:?}");
+            assert_eq!(about.threads[0].commit, None, "{kind:?}");
+            assert_eq!(about.threads[1].commit.as_deref(), Some("old"), "{kind:?}");
+        }
+
+        let comment = |line: Option<TextLine>| LineComment {
+            path: "01.ass".to_owned(),
+            old_path: None,
+            line: line.unwrap(),
+            body: "Slower".to_owned(),
+        };
+        let review = NewReview {
+            event: ReviewEvent::Approve,
+            body: "Nice".to_owned(),
+            comments: vec![
+                comment(line(Some(4), Some(5))),
+                comment(line(Some(6), None)),
+            ],
+        };
+        assert_eq!(client.submit_review(&repo, &about, &review), Ok(None));
+        client.merge(&repo, &about, MergeMethod::Squash).unwrap();
+        let requests: Vec<_> = requests
+            .into_iter()
+            .map(|(request, body)| (request.to_owned(), body))
+            .collect();
+        assert_eq!(*sent.lock().unwrap(), requests, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_gitlab_review_that_fails_midway_leaves_no_drafts_and_says_what_went_out() {
+    for (refused, unsent, dropped) in [
+        ("POST approve", None, vec!["1", "2"]),
+        ("PUT draft_notes/2/publish", Some(1), vec!["2"]),
+    ] {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let site_with_discussion = {
+            let sent = Arc::clone(&sent);
+            let made = AtomicUsize::new(0);
+            FakeHttpServer::start(move |method, path, _, _| {
+                let end = path.rsplit("merge_requests/7/").next().unwrap();
+                let request = format!("{method} {end}");
+                if path == "/graphql" {
+                    let about = json!({"iid": "7", "state": "opened", "diffHeadSha": "head"});
+                    let answer = json!({"data": {"project": {"mergeRequest": about}}});
+                    return (200, answer.to_string());
+                }
+                if request == refused {
+                    return (409, "{}".to_owned());
+                }
+                if let Some(draft) = request.strip_prefix("DELETE draft_notes/") {
+                    sent.lock().unwrap().push(draft.to_owned());
+                }
+                let made = made.fetch_add(1, Ordering::Relaxed) + 1;
+                (200, json!({ "id": made }).to_string())
+            })
+        };
+        let site = site(&site_with_discussion, HostKind::GitLab);
+        let sign_ins = signed_in(
+            &Arc::new(FakeCredentialStore::new()),
+            &[(site.host.as_str(), "tok")],
+        );
+        let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
+        let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+        let about = client.discussion(&repo, 7).unwrap();
+        let line = TextLine {
+            old: None,
+            new: Some(5),
+        };
+        let review = NewReview {
+            event: ReviewEvent::Approve,
+            body: "Nice".to_owned(),
+            comments: vec![LineComment {
+                path: "01.ass".to_owned(),
+                old_path: None,
+                line,
+                body: "Slower".to_owned(),
+            }],
+        };
+        let answer = client.submit_review(&repo, &about, &review);
+        let first = answer.ok().map(|left| left.unwrap().first);
+        assert_eq!(first, unsent, "{refused}");
+        assert_eq!(*sent.lock().unwrap(), dropped, "{refused}");
+    }
 }

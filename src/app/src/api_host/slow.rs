@@ -6,8 +6,9 @@ use std::thread::JoinHandle;
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
-    AlignRequest, AlignResult, AlignedWord, LuaRun, LuaScript, LuaStart, MacroRequest, MacroStart,
-    OverlayFrame, PixelRect, SmallFrames, VideoFrameData, VideoFrameRequest, composite_overlay,
+    AlignRequest, AlignResult, AlignedWord, AskedGit, LuaRun, LuaScript, LuaStart, MacroRequest,
+    MacroStart, OverlayFrame, PixelRect, SmallFrames, VcsFailure, VideoFrameData,
+    VideoFrameRequest, composite_overlay,
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
@@ -20,6 +21,7 @@ use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
 use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
+use serde_json::Value;
 
 /// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
 #[derive(Clone)]
@@ -87,18 +89,20 @@ pub(super) enum Wanted {
         wait: bool,
     },
     Script(LuaScript),
+    Git(Box<AskedGit>),
 }
 
 impl Wanted {
     /// Whether `other`'s answer serves this too. One call never gets a second run of an aligner, a
-    /// macro or a script, whatever changes meanwhile.
+    /// macro, a script or Git, whatever changes meanwhile.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
             (Self::Align { .. }, Self::Align { .. })
             | (Self::Macro { .. }, Self::Macro { .. })
-            | (Self::Script(_), Self::Script(_)) => true,
+            | (Self::Script(_), Self::Script(_))
+            | (Self::Git(_), Self::Git(_)) => true,
             _ => false,
         }
     }
@@ -114,6 +118,7 @@ pub(super) enum Done {
     Align(AlignResult),
     Macro(Result<LuaRun, MacroStart>),
     Script(Result<LuaRun, LuaStart>),
+    Git(Result<Value, VcsFailure>),
 }
 
 /// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
@@ -252,7 +257,7 @@ impl Studio {
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
             }
-            Wanted::Macro { .. } | Wanted::Script(_) => {}
+            Wanted::Macro { .. } | Wanted::Script(_) | Wanted::Git(_) => {}
         }
         done
     }

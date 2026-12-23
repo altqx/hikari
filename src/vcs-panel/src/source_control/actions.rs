@@ -1,83 +1,117 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use gpui::{App, AsyncWindowContext, Entity, SharedString, Window};
+use gpui::{App, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
-use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
+use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
-    CommitAction, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StagedAgain, StashEntry,
-    StashedWork, VcsFailure, VcsProblem, starter_gitignore,
+    ChangedPart, CommitAction, Compared, FileChange, FileMerge, GitEngine, HssDiffRow,
+    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, StagedAgain, StashEntry, StashedWork,
+    TextHunk, VcsFailure, VcsProblem, starter_gitignore,
 };
 
-use super::flow::{Action, Flow, Stop};
+use super::app::UnsavedDocument;
+use super::changes::{ShownFile, show_changes};
+use super::clone::clone_repository;
+use super::flow::{Action, Flow, Stop, Where, ask, say, show_failure};
+use super::merge::{open_first_conflict, open_merge};
 use super::questions::{self, LargeFileWays};
+use super::rows::Section;
 use super::service::{Repository, SourceControl};
+use super::sync::{PUSH, push};
 use super::text::tr;
+use crate::pull_requests::{open_pull_request, pull_requests};
 
 const GITIGNORE: &str = ".gitignore";
 
 const STAGE: Action = Action {
     doing: "source-control-staging",
     failed: "source-control-stage-failed",
+    reaches_server: false,
 };
 const UNSTAGE: Action = Action {
     doing: "source-control-unstaging",
     failed: "source-control-unstage-failed",
+    reaches_server: false,
 };
 const IGNORE: Action = Action {
     doing: "source-control-staging",
     failed: "source-control-ignore-failed",
+    reaches_server: false,
 };
 const DISCARD: Action = Action {
     doing: "source-control-discarding",
     failed: "source-control-discard-failed",
+    reaches_server: false,
 };
 const COMMIT: Action = Action {
     doing: "source-control-committing",
     failed: "source-control-commit-failed",
+    reaches_server: false,
 };
 const UNDO_COMMIT: Action = Action {
     doing: "source-control-undoing-commit",
     failed: "source-control-undo-commit-failed",
+    reaches_server: false,
 };
 const REBASE: Action = Action {
     doing: "source-control-rebasing",
     failed: "source-control-rebase-failed",
+    reaches_server: false,
 };
 const SWITCH: Action = Action {
     doing: "source-control-switching",
     failed: "source-control-switch-failed",
+    reaches_server: false,
+};
+const CHECK_OUT: Action = Action {
+    reaches_server: true,
+    ..SWITCH
 };
 const CREATE_BRANCH: Action = Action {
     doing: "source-control-switching",
     failed: "source-control-create-branch-failed",
+    reaches_server: false,
 };
 const RENAME_BRANCH: Action = Action {
     doing: "source-control-renaming",
     failed: "source-control-rename-branch-failed",
+    reaches_server: false,
 };
 const DELETE_BRANCH: Action = Action {
     doing: "source-control-deleting",
     failed: "source-control-delete-branch-failed",
+    reaches_server: false,
 };
 const MERGE: Action = Action {
     doing: "source-control-merging",
     failed: "source-control-merge-failed",
+    reaches_server: false,
+};
+const FINISH_MERGE: Action = Action {
+    doing: "source-control-merging",
+    failed: "source-control-merge-finish-failed",
+    reaches_server: false,
 };
 const ABORT: Action = Action {
     doing: "source-control-aborting",
     failed: "source-control-abort-failed",
+    reaches_server: false,
 };
 const STASH: Action = Action {
     doing: "source-control-stashing",
     failed: "source-control-stash-failed",
+    reaches_server: false,
 };
 const APPLY_STASH: Action = Action {
     doing: "source-control-applying-stash",
     failed: "source-control-apply-stash-failed",
+    reaches_server: false,
 };
 const DROP_STASH: Action = Action {
     doing: "source-control-deleting",
     failed: "source-control-drop-stash-failed",
+    reaches_server: false,
 };
 
 /// A branch or tag picked in the side bar.
@@ -104,14 +138,48 @@ impl PickedRef {
     }
 }
 
+/// A changed Line or hunk of a file, picked in the Changes tab.
+#[derive(Clone)]
+pub(super) struct PickedPart {
+    pub of: Arc<FileChange>,
+    pub chosen: ChosenPart,
+}
+
+#[derive(Clone)]
+pub(super) enum ChosenPart {
+    Line([usize; 1]),
+    /// A Line or another block of an `.hss` file.
+    Block(HssDiffRow),
+    Hunk([TextHunk; 1]),
+}
+
+impl ChosenPart {
+    pub fn is_line(&self) -> bool {
+        match self {
+            Self::Line(_) => true,
+            Self::Block(row) => row.old_row.is_some() || row.new_row.is_some(),
+            Self::Hunk(_) => false,
+        }
+    }
+
+    fn for_git(&self) -> ChangedPart<'_> {
+        match self {
+            Self::Line(rows) => ChangedPart::Lines(rows),
+            Self::Block(row) => ChangedPart::Block(row),
+            Self::Hunk(hunks) => ChangedPart::Hunks(hunks),
+        }
+    }
+}
+
 fn borrowed(paths: &[String]) -> Vec<&str> {
     paths.iter().map(String::as_str).collect()
 }
 
-/// Actions on the current repository of the shell window `shell`.
-pub(super) struct Actions<'a> {
-    source_control: &'a Entity<SourceControl>,
-    shell: WindowId,
+/// Actions on one repository, by default the current one of the shell window `shell`.
+pub(crate) struct Actions<'a> {
+    pub(super) source_control: &'a Entity<SourceControl>,
+    pub(super) shell: WindowId,
+    root: Option<&'a Path>,
 }
 
 impl<'a> Actions<'a> {
@@ -119,15 +187,25 @@ impl<'a> Actions<'a> {
         Self {
             source_control,
             shell,
+            root: None,
         }
     }
 
-    fn within(&self) -> (&'a Entity<SourceControl>, WindowId) {
-        (self.source_control, self.shell)
+    pub fn in_repository(self, root: &'a Path) -> Self {
+        Self {
+            root: Some(root),
+            ..self
+        }
     }
 
-    fn current<'b>(&self, cx: &'b App) -> Option<&'b Repository> {
-        self.source_control.read(cx).current(self.shell)
+    pub(super) fn within(&self) -> (&'a Entity<SourceControl>, Where<'a>) {
+        let place = self.root.map_or(Where::Window(self.shell), Where::Root);
+        (self.source_control, place)
+    }
+
+    pub(super) fn current<'b>(&self, cx: &'b App) -> Option<&'b Repository> {
+        let (source_control, place) = self.within();
+        place.repository(source_control.read(cx))
     }
 
     pub fn stage(&self, paths: Vec<String>, window: &Window, cx: &mut App) {
@@ -166,14 +244,11 @@ impl<'a> Actions<'a> {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             save_unsaved(flow, cx, Unsaved::In(&path)).await?;
             let checked = path.clone();
-            let has_marks = flow
-                .job(cx, move |git, root| {
-                    Ok(git.has_conflict_marks(root, &checked))
-                })
+            let looks_unmerged = flow
+                .job(cx, move |git, root| Ok(git.looks_unmerged(root, &checked)))
                 .await?;
-            if has_marks {
-                flow.ask(cx, |_, cx| questions::resolved_with_marks(&path, cx))
-                    .await?;
+            if looks_unmerged {
+                ask(cx, |_, cx| questions::resolved_unmerged(&path, cx)).await?;
             }
             flow.job(cx, move |git, root| git.stage_files(root, &[&path]))
                 .await
@@ -187,7 +262,7 @@ impl<'a> Actions<'a> {
         }
         let trash = self.source_control.read(cx).app().trash();
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            flow.ask(cx, |_, cx| questions::discard(&paths, cx)).await?;
+            ask(cx, |_, cx| questions::discard(&paths, cx)).await?;
             flow.job(cx, move |git, root| {
                 git.discard(root, &borrowed(&paths), &*trash)
             })
@@ -206,6 +281,10 @@ impl<'a> Actions<'a> {
     }
 
     pub fn commit(&self, window: &Window, cx: &mut App) {
+        self.commit_then(None, window, cx);
+    }
+
+    pub(super) fn commit_then(&self, branch: Option<String>, window: &Window, cx: &mut App) {
         let Some(repo) = self.current(cx) else {
             return;
         };
@@ -228,7 +307,14 @@ impl<'a> Actions<'a> {
                 save_unsaved(flow, cx, Unsaved::All).await?;
                 stage_all(flow, cx).await?;
             }
-            commit_staged(flow, cx, message, false).await
+            commit_staged(flow, cx, message, false).await?;
+            match branch {
+                Some(branch) => {
+                    flow.turn_to(PUSH);
+                    push(flow, cx, &branch).await
+                }
+                None => Ok(()),
+            }
         };
         Flow::start(self.within(), COMMIT, window, cx, work);
     }
@@ -246,7 +332,7 @@ impl<'a> Actions<'a> {
             if let Some(upstream) = published_on {
                 let question =
                     |_: &mut Window, cx: &mut App| questions::amend_published(&upstream, cx);
-                flow.ask(cx, question).await?;
+                ask(cx, question).await?;
             }
             commit_staged(flow, cx, message, true).await
         };
@@ -260,7 +346,7 @@ impl<'a> Actions<'a> {
         };
         let published_on = bar.last_commit_is_on().map(str::to_owned);
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            flow.ask(cx, |_, cx| {
+            ask(cx, |_, cx| {
                 questions::undo_commit(published_on.as_deref(), cx)
             })
             .await?;
@@ -271,14 +357,14 @@ impl<'a> Actions<'a> {
 
     pub fn abort(&self, is_merge: bool, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            flow.ask(cx, |_, cx| questions::abort(is_merge, cx)).await?;
+            ask(cx, |_, cx| questions::abort(is_merge, cx)).await?;
             save_unsaved(flow, cx, Unsaved::All).await?;
             flow.job(cx, GitEngine::abort_operation).await
         };
         Flow::start(self.within(), ABORT, window, cx, work);
     }
 
-    pub fn switch_to(&self, target: PickedRef, window: &Window, cx: &mut App) {
+    pub(super) fn switch_to(&self, target: PickedRef, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             keep_loose_commits(flow, cx).await?;
             change_files(flow, cx, move |git, root| {
@@ -289,8 +375,134 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), SWITCH, window, cx, work);
     }
 
-    /// Asks for a name, creates the branch at `from` or the current commit, and switches to it.
-    pub fn new_branch(&self, from: Option<PickedRef>, window: &Window, cx: &mut App) {
+    /// Switches to the pull request's branch, after fetching it.
+    pub fn check_out_pull_request(&self, request: RequestedBranch, window: &Window, cx: &mut App) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            keep_loose_commits(flow, cx).await?;
+            change_files(flow, cx, move |git, root| {
+                git.check_out_pull_request(root, &request)
+            })
+            .await
+        };
+        Flow::start(self.within(), CHECK_OUT, window, cx, work);
+    }
+
+    /// Opens the tab of the current branch's pull request.
+    pub fn open_pull_request(&self, window: &mut Window, cx: &mut App) {
+        let found = self.current(cx).and_then(|repo| {
+            let lists = pull_requests(cx)?.read(cx).lists(&repo.root)?;
+            Some((repo.root.clone(), lists.of_branch()?.number))
+        });
+        if let Some((root, number)) = found {
+            open_pull_request(&root, number, self.shell, window, cx);
+        }
+    }
+
+    pub fn has_pull_request(&self, cx: &App) -> bool {
+        let pull_requests = pull_requests(cx);
+        let lists = self.current(cx).zip(pull_requests.as_ref());
+        lists.is_some_and(|(repo, it)| {
+            let lists = it.read(cx).lists(&repo.root);
+            lists.is_some_and(|lists| lists.of_branch().is_some())
+        })
+    }
+
+    pub(super) fn show_changes(&self, section: Section, path: &str, cx: &mut App) {
+        let compared = match section {
+            Section::Staged => Compared::Staged,
+            Section::Changes => Compared::WorkingTree,
+            _ => return,
+        };
+        let file = self
+            .current(cx)
+            .map(|repo| ShownFile::of_change(repo, path, compared));
+        if let Some(file) = file {
+            show_changes(self.source_control, file, self.shell, cx);
+        }
+    }
+
+    pub fn show_changes_of_document(&self, cx: &mut App) {
+        let file = self.source_control.read(cx).changes_of_document(self.shell);
+        if let Some(file) = file {
+            show_changes(self.source_control, file, self.shell, cx);
+        }
+    }
+
+    pub(super) fn stage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+        Flow::queue(self.within(), STAGE, window, cx, move |git, root| {
+            git.stage_part(root, &part.of, part.chosen.for_git())
+        });
+    }
+
+    pub(super) fn unstage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+        Flow::queue(self.within(), UNSTAGE, window, cx, move |git, root| {
+            git.unstage_part(root, &part.of, part.chosen.for_git())
+        });
+    }
+
+    pub(super) fn discard_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            let is_line = part.chosen.is_line();
+            ask(cx, |_, cx| questions::discard_part(is_line, cx)).await?;
+            save_unsaved(flow, cx, Unsaved::In(&part.of.path)).await?;
+            flow.job(cx, move |git, root| {
+                git.discard_part(root, &part.of, part.chosen.for_git())
+            })
+            .await
+        };
+        Flow::start(self.within(), DISCARD, window, cx, work);
+    }
+
+    /// Asks which branch to switch to, or for a new one.
+    pub fn pick_branch(&self, window: &Window, cx: &mut App) {
+        let Some(snapshot) = self.current(cx).and_then(|repo| repo.snapshot.as_ref()) else {
+            return;
+        };
+        let new_branch = QuickPickItem {
+            icon: "branch".to_owned(),
+            always_show: true,
+            ..QuickPickItem::new("", tr(cx, "source-control-new-branch"))
+        };
+        let others = snapshot.branches.iter().filter(|branch| !branch.current);
+        let others = others.map(|branch| PickedRef::Branch(branch.name.clone()));
+        let mut picks: Vec<PickedRef> = others.collect();
+        let first_remote = picks.len();
+        let remote = snapshot.remote_branches.iter();
+        picks.extend(remote.map(|branch| PickedRef::RemoteBranch(branch.name.clone())));
+
+        let rows = picks.iter().enumerate();
+        let mut items: Vec<QuickPickItem> = rows
+            .map(|(index, pick)| QuickPickItem::new(index.to_string(), pick.name()))
+            .collect();
+        if first_remote < items.len() {
+            let title = tr(cx, "source-control-remote-branches");
+            items.insert(first_remote, QuickPickItem::separator(title));
+        }
+        items.insert(0, new_branch);
+        let request = PickRequest {
+            asker: "switch-branch",
+            title: tr(cx, "source-control-switch-branch").to_string(),
+            items,
+            ..PickRequest::default()
+        };
+        let (source_control, shell) = (self.source_control.clone(), self.shell);
+        let window = window.window_handle();
+        let switch = move |picked: Option<String>, cx: &mut App| {
+            let Some(picked) = picked else {
+                return;
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                let actions = Actions::new(&source_control, shell);
+                match picked.parse::<usize>() {
+                    Ok(index) => actions.switch_to(picks[index].clone(), window, cx),
+                    Err(_) => actions.new_branch(None, window, cx),
+                }
+            });
+        };
+        pick_from(request, switch, cx);
+    }
+
+    pub(super) fn new_branch(&self, from: Option<PickedRef>, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let title = "source-control-new-branch-title";
             let accept = "source-control-new-branch-now";
@@ -322,8 +534,7 @@ impl<'a> Actions<'a> {
 
     pub fn delete_branch(&self, name: String, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            flow.ask(cx, |_, cx| questions::delete_branch(&name, cx))
-                .await?;
+            ask(cx, |_, cx| questions::delete_branch(&name, cx)).await?;
             let merged_only = name.clone();
             let deleted = flow
                 .job(cx, move |git, root| {
@@ -332,8 +543,7 @@ impl<'a> Actions<'a> {
                 .await;
             match deleted {
                 Err(Stop::Failed(failure)) if failure.message.contains("not fully merged") => {
-                    flow.ask(cx, |_, cx| questions::delete_unmerged_branch(&name, cx))
-                        .await?;
+                    ask(cx, |_, cx| questions::delete_unmerged_branch(&name, cx)).await?;
                     flow.job(cx, move |git, root| git.delete_branch(root, &name, true))
                         .await
                 }
@@ -343,16 +553,44 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), DELETE_BRANCH, window, cx, work);
     }
 
-    pub fn merge(&self, from: PickedRef, window: &Window, cx: &mut App) {
+    pub(super) fn merge(&self, from: PickedRef, window: &Window, cx: &mut App) {
         let Some(into) = self.current(cx).and_then(Repository::head) else {
             return;
         };
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            flow.ask(cx, |_, cx| questions::merge(from.name(), &into, cx))
-                .await?;
+            ask(cx, |_, cx| questions::merge(from.name(), &into, cx)).await?;
             change_files(flow, cx, move |git, root| git.merge(root, from.for_git())).await
         };
         Flow::start(self.within(), MERGE, window, cx, work);
+    }
+
+    pub fn open_merge(&self, path: &str, window: &mut Window, cx: &mut App) {
+        if let Some(root) = self.current(cx).map(|repo| repo.root.clone()) {
+            open_merge(self.source_control, &root, path, window, cx);
+        }
+    }
+
+    /// Writes and stages a merged file, unless a tab has unsaved edits of it.
+    pub fn finish_merge(
+        &self,
+        merge: Arc<FileMerge>,
+        result: Vec<u8>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            let unsaved = unsaved_documents(flow, cx)?;
+            if unsaved
+                .iter()
+                .any(|it| Path::new(&it.title) == Path::new(&merge.path))
+            {
+                say(cx, LogSeverity::Warning, "source-control-merge-unsaved");
+                return Err(Stop::ByUser);
+            }
+            flow.job(cx, move |git, root| git.finish_merge(root, &merge, &result))
+                .await
+        };
+        Flow::start(self.within(), FINISH_MERGE, window, cx, work);
     }
 
     pub fn stash(&self, staged_only: bool, window: &Window, cx: &mut App) {
@@ -373,7 +611,8 @@ impl<'a> Actions<'a> {
                     git.stash_apply(root, stash_index(git, root, &commit)?, pop)
                 })
                 .await?;
-            say_whether_staged(flow, cx, staged)
+            say_whether_staged(cx, staged);
+            Ok(())
         };
         Flow::start(self.within(), APPLY_STASH, window, cx, work);
     }
@@ -384,6 +623,10 @@ impl<'a> Actions<'a> {
         if let Some(stash) = latest {
             self.apply_stash(&stash, pop, window, cx);
         }
+    }
+
+    pub fn clone_repository(&self, window: &Window, cx: &mut App) {
+        clone_repository(self.source_control, window, cx);
     }
 
     pub fn refresh(&self, cx: &App) {
@@ -399,8 +642,7 @@ impl<'a> Actions<'a> {
     pub fn drop_stash(&self, stash: &StashEntry, window: &Window, cx: &mut App) {
         let (commit, message) = (stash.commit.clone(), stash.message.clone());
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            flow.ask(cx, |_, cx| questions::drop_stash(&message, cx))
-                .await?;
+            ask(cx, |_, cx| questions::drop_stash(&message, cx)).await?;
             flow.job(cx, move |git, root| {
                 git.stash_drop(root, stash_index(git, root, &commit)?)
             })
@@ -432,12 +674,7 @@ impl<'a> Actions<'a> {
                 source_control.update(cx, |it, cx| it.start_repository(folder, gitignore, cx));
             cx.spawn(async move |cx| {
                 if let Err(failure) = started.await {
-                    cx.update(|cx| {
-                        let title = tr(cx, "source-control-start-failed");
-                        let reason = failure.message.lines().next().unwrap_or("");
-                        let notice = LogNoticeRequest::new(LogSeverity::Error, title, reason);
-                        post_notice(cx, notice.details(&*failure.message));
-                    });
+                    cx.update(|cx| show_failure("source-control-start-failed", &failure, cx));
                 }
             })
             .detach();
@@ -454,21 +691,10 @@ fn stash_index(git: &GitEngine, root: &Path, commit: &str) -> Result<usize, VcsF
         .ok_or_else(|| VcsFailure::new(VcsProblem::NoRef, "The stash isn't there any more."))
 }
 
-fn say(
-    flow: &Flow,
-    cx: &mut AsyncWindowContext,
-    severity: LogSeverity,
-    id: &'static str,
-) -> Result<(), Stop> {
-    let text: SharedString = cx.update(|_, cx| tr(cx, id)).map_err(|_| Stop::ByUser)?;
-    flow.say(cx, severity, text);
-    Ok(())
-}
-
 async fn stage_all(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
     let all = flow.job(cx, GitEngine::stage_all).await?;
     if all.staged.is_empty() && !all.media_left_out.is_empty() {
-        say(flow, cx, LogSeverity::Info, "source-control-only-media")?;
+        say(cx, LogSeverity::Info, "source-control-only-media");
         return Err(Stop::ByUser);
     }
     Ok(())
@@ -517,21 +743,14 @@ async fn settle_large_files(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<
     if files.is_empty() {
         return Ok(());
     }
-    let answer = flow
-        .ask(cx, |_, cx| questions::large_files(&files, ways, cx))
-        .await?;
+    let answer = ask(cx, |_, cx| questions::large_files(&files, ways, cx)).await?;
     match &*answer {
         questions::IGNORE => {
             let is_left = flow
                 .job(cx, move |git, root| ignore_large_files(git, root, &files))
                 .await?;
             if !is_left {
-                say(
-                    flow,
-                    cx,
-                    LogSeverity::Info,
-                    "source-control-nothing-staged-now",
-                )?;
+                say(cx, LogSeverity::Info, "source-control-nothing-staged-now");
                 return Err(Stop::ByUser);
             }
             Ok(())
@@ -548,7 +767,6 @@ async fn settle_large_files(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<
     }
 }
 
-/// Takes `files` out of the commit and says whether something is still in it.
 fn ignore_large_files(
     git: &GitEngine,
     root: &Path,
@@ -569,31 +787,32 @@ fn ignore_large_files(
     Ok(!groups.staged.is_empty())
 }
 
-fn say_whether_staged(
+pub(super) fn unsaved_documents(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
-    staged: StagedAgain,
-) -> Result<(), Stop> {
+) -> Result<Vec<UnsavedDocument>, Stop> {
+    let unsaved = cx.update(|_, cx| {
+        let app = flow.source_control.read(cx).app();
+        app.finish_edits(cx);
+        let source_control = flow.source_control.read(cx);
+        source_control.unsaved_documents(&flow.root, cx)
+    });
+    unsaved.map_err(|_| Stop::ByUser)
+}
+
+fn say_whether_staged(cx: &mut AsyncWindowContext, staged: StagedAgain) {
     match staged {
-        StagedAgain::Yes => Ok(()),
-        StagedAgain::No => say(
-            flow,
-            cx,
-            LogSeverity::Info,
-            "source-control-not-staged-again",
-        ),
+        StagedAgain::Yes => {}
+        StagedAgain::No => say(cx, LogSeverity::Info, "source-control-not-staged-again"),
     }
 }
 
-/// Offers a branch for commits that only a detached HEAD holds, before something leaves it.
 async fn keep_loose_commits(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
     let count = flow.job(cx, GitEngine::commits_on_no_branch).await?;
     if count == 0 {
         return Ok(());
     }
-    let answer = flow
-        .ask(cx, |_, cx| questions::loose_commits(count, cx))
-        .await?;
+    let answer = ask(cx, |_, cx| questions::loose_commits(count, cx)).await?;
     if answer != questions::NEW_BRANCH {
         return Ok(());
     }
@@ -612,8 +831,6 @@ enum Unsaved<'a> {
     In(&'a str),
 }
 
-/// Saves the repository's unsaved documents if the user agrees. True when the changes should go
-/// into a stash meanwhile.
 async fn save_unsaved(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
@@ -623,23 +840,14 @@ async fn save_unsaved(
     let app = flow
         .source_control
         .read_with(cx, |source_control, _| source_control.app());
-    let mut unsaved = cx
-        .update(|_, cx| {
-            app.finish_edits(cx);
-            flow.source_control
-                .read(cx)
-                .unsaved_documents(&flow.root, cx)
-        })
-        .map_err(|_| Stop::ByUser)?;
+    let mut unsaved = unsaved_documents(flow, cx)?;
     if let Unsaved::In(path) = which {
         unsaved.retain(|document| Path::new(&document.title) == Path::new(path));
     }
     if unsaved.is_empty() {
         return Ok(false);
     }
-    let answer = flow
-        .ask(cx, |_, cx| questions::unsaved_work(&unsaved, can_stash, cx))
-        .await?;
+    let answer = ask(cx, |_, cx| questions::unsaved_work(&unsaved, can_stash, cx)).await?;
     for document in &unsaved {
         let saved = cx.update(|_, cx| app.save_document(document.id, cx));
         if !saved.map_err(|_| Stop::ByUser)?.await {
@@ -649,7 +857,7 @@ async fn save_unsaved(
     Ok(answer == questions::STASH)
 }
 
-async fn change_files(
+pub(super) async fn change_files(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
     work: impl FnOnce(&GitEngine, &Path) -> Result<(), VcsFailure> + Send + 'static,
@@ -666,13 +874,13 @@ async fn change_files(
         })
         .await?;
     match stashed {
-        StashedWork::StillStashed(_) => say(
-            flow,
-            cx,
-            LogSeverity::Warning,
-            "source-control-still-stashed",
-        )?,
-        StashedWork::PutBack(staged) => say_whether_staged(flow, cx, staged)?,
+        StashedWork::StillStashed(failure) => {
+            say(cx, LogSeverity::Warning, "source-control-still-stashed");
+            if failure.problem == VcsProblem::Conflict && result.is_ok() {
+                open_first_conflict(flow, cx).await;
+            }
+        }
+        StashedWork::PutBack(staged) => say_whether_staged(cx, staged),
         StashedWork::Nothing => {}
     }
     Ok(result?)
@@ -690,7 +898,7 @@ async fn ask_branch_name(
         let snapshot = it.repository(&flow.root)?.snapshot.as_ref()?;
         Some(snapshot.branches.clone())
     });
-    flow.ask(cx, |window, cx| {
+    ask(cx, |window, cx| {
         let (spec, body) = questions::branch_name(
             title,
             accept,

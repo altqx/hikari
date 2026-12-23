@@ -3,12 +3,14 @@ use std::fs;
 use std::path::Path;
 
 use hikari_hss::{HssBlock, HssChangeKind, HssFieldChange, HssId, diff_hss, parse_hss};
+use hikari_subtitle::{Document, SharedLine};
 
 use crate::ass_diff::{
     AssLineSnapshot, LineDiffKind, LineField, diff_lines_q875, parse_ass_for_diff,
 };
 use crate::engine::{GitEngine, check_output, split_lines, svec, validate_ref_syntax};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::row_marks::snapshots;
 use crate::types::VcsCommit;
 
 const MOST_COMMITS: usize = 2000;
@@ -40,8 +42,20 @@ pub struct LineHistoryEntry {
     pub before: Option<AssLineSnapshot>,
     pub after: AssLineSnapshot,
     pub change: LineChange,
+    /// The file's name before this commit, if it had another one. `before` is from that file.
+    pub path_before: Option<String>,
+}
+
+impl LineHistoryEntry {
     /// The `.ass` file this commit made the `.hss` file from.
-    pub converted_from: Option<String>,
+    pub fn converted_from(&self) -> Option<&str> {
+        let before = self.path_before.as_deref()?;
+        is_conversion(before, &self.path).then_some(before)
+    }
+}
+
+fn is_conversion(from: &str, to: &str) -> bool {
+    is_hss(to) && !is_hss(from)
 }
 
 /// Why a Line's history goes no further back.
@@ -122,7 +136,6 @@ impl Version {
         }
     }
 
-    /// Where `line` comes from: an older version that has it as it is, else the first that has it.
     fn closest(
         &self,
         line: usize,
@@ -165,7 +178,17 @@ fn is_hss(path: &str) -> bool {
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case("hss"))
 }
 
-fn line_of_block(block: &HssBlock) -> Option<(HssId, AssLineSnapshot)> {
+pub(crate) fn lines_of(path: &str, file: &[u8]) -> Vec<AssLineSnapshot> {
+    Version::read(path, file.to_vec()).lines
+}
+
+pub(crate) fn hss_lines(text: &str) -> Vec<AssLineSnapshot> {
+    let blocks = parse_hss(text.as_bytes()).document.blocks;
+    let lines = blocks.iter().filter_map(line_of_block);
+    lines.map(|(_, line)| line).collect()
+}
+
+pub(crate) fn line_of_block(block: &HssBlock) -> Option<(HssId, AssLineSnapshot)> {
     macro_rules! line_with_text {
         ($block:ident, $text:expr) => {
             AssLineSnapshot {
@@ -200,11 +223,6 @@ struct Trail<'a> {
     path: String,
     commits: Vec<FileCommit>,
     versions: HashMap<String, Vec<u8>>,
-}
-
-struct Earlier {
-    path: String,
-    is_converted: bool,
 }
 
 impl GitEngine {
@@ -252,6 +270,34 @@ impl GitEngine {
         most_changes: usize,
     ) -> Result<LineHistory, VcsFailure> {
         let shown = Version::read(path, shown.to_vec());
+        self.follow_line(repo, path, &shown, line, most_changes)
+    }
+
+    /// As [`Self::line_history`], for a Line of the open document instead of a file.
+    pub fn line_history_of_document(
+        &self,
+        repo: &Path,
+        path: &str,
+        document: &Document<SharedLine>,
+        line: usize,
+        most_changes: usize,
+    ) -> Result<LineHistory, VcsFailure> {
+        let shown = Version {
+            bytes: Vec::new(),
+            lines: snapshots(document, !is_hss(path)),
+            ids: None,
+        };
+        self.follow_line(repo, path, &shown, line, most_changes)
+    }
+
+    fn follow_line(
+        &self,
+        repo: &Path,
+        path: &str,
+        shown: &Version,
+        line: usize,
+        most_changes: usize,
+    ) -> Result<LineHistory, VcsFailure> {
         if line >= shown.lines.len() {
             let message = format!("The file has no Line {}.", line + 1);
             return Err(VcsFailure::new(VcsProblem::NoFile, message));
@@ -305,7 +351,7 @@ impl Trail<'_> {
     ) -> Result<HistoryEnd, VcsFailure> {
         loop {
             let path = self.path.clone();
-            let mut converted_from = None;
+            let mut path_before = None;
             let mut older = self.versions_in(&commit.parents)?;
             if older.is_empty() {
                 let id = &commit.commit.commit;
@@ -315,12 +361,15 @@ impl Trail<'_> {
                 if let Some(earlier) = self.earlier_file(id)? {
                     let parent = self.go_on_with(&earlier, id)?;
                     older = self.versions_in(parent.as_slice())?;
-                    converted_from = earlier.is_converted.then_some(earlier.path);
+                    path_before = Some(earlier);
                 }
             }
             let is_new_file = older.is_empty();
             let (from, change) = version.closest(line, older);
-            let is_worth_showing = change.is_some() || converted_from.is_some();
+            let is_converted = path_before
+                .as_deref()
+                .is_some_and(|before| is_conversion(before, &path));
+            let is_worth_showing = change.is_some() || is_converted;
             let goes_on = !is_worth_showing
                 || add(LineHistoryEntry {
                     commit: commit.commit,
@@ -329,7 +378,7 @@ impl Trail<'_> {
                     before: from.as_ref().map(|(_, older, at)| older.lines[*at].clone()),
                     after: version.lines[line].clone(),
                     change: change.unwrap_or(LineChange::Ass(Vec::new())),
-                    converted_from,
+                    path_before,
                 });
             let Some((parent, older, at)) = from else {
                 return Ok(if is_new_file {
@@ -347,22 +396,16 @@ impl Trail<'_> {
         }
     }
 
-    /// Follows the file under its earlier name, and returns the newest commit with it.
-    fn go_on_with(
-        &mut self,
-        earlier: &Earlier,
-        commit: &str,
-    ) -> Result<Option<String>, VcsFailure> {
-        self.path.clone_from(&earlier.path);
+    fn go_on_with(&mut self, earlier: &str, commit: &str) -> Result<Option<String>, VcsFailure> {
+        earlier.clone_into(&mut self.path);
         self.versions.clear();
         let parent = format!("{commit}^");
         self.commits = self
             .engine
-            .file_commits(self.repo, &parent, &earlier.path, MOST_COMMITS)?;
+            .file_commits(self.repo, &parent, earlier, MOST_COMMITS)?;
         Ok(self.commits.first().map(id_of))
     }
 
-    /// The file in each of `commits` that has it.
     fn versions_in(&mut self, commits: &[String]) -> Result<Vec<(String, Version)>, VcsFailure> {
         let mut versions = Vec::new();
         for commit in commits {
@@ -373,7 +416,6 @@ impl Trail<'_> {
         Ok(versions)
     }
 
-    /// The file in `commit`, or `None` when that commit removed it.
     fn version(&mut self, commit: &str) -> Result<Option<Version>, VcsFailure> {
         if !self.versions.contains_key(commit) {
             self.versions.clear();
@@ -426,8 +468,7 @@ impl Trail<'_> {
         Ok(files)
     }
 
-    /// The file that `commit` renamed to this one, or made this one from.
-    fn earlier_file(&self, commit: &str) -> Result<Option<Earlier>, VcsFailure> {
+    fn earlier_file(&self, commit: &str) -> Result<Option<String>, VcsFailure> {
         let args = svec(&[
             "diff-tree",
             "-r",
@@ -444,9 +485,7 @@ impl Trail<'_> {
         let mut fields = listed.split('\0');
         while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
             if status.starts_with('R') && fields.next() == Some(&self.path) {
-                let is_converted = is_hss(&self.path) && !is_hss(path);
-                let path = path.to_owned();
-                return Ok(Some(Earlier { path, is_converted }));
+                return Ok(Some(path.to_owned()));
             }
         }
         if !is_hss(&self.path) {
@@ -456,11 +495,9 @@ impl Trail<'_> {
         let args = svec(&["ls-tree", "-z", "--full-tree", &format!("{commit}^"), &path]);
         let out = engine.run_untrusted(self.repo, &args, engine.list_bytes(), b"")?;
         let is_there = out.exit_code == 0 && !out.stdout.is_empty();
-        let is_converted = true;
-        Ok(is_there.then_some(Earlier { path, is_converted }))
+        Ok(is_there.then_some(path))
     }
 
-    /// Whether a shallow clone ends at `commit`, so that its changes are unknown.
     fn is_cut_off(&self, commit: &str) -> Result<bool, VcsFailure> {
         let args = svec(&["rev-parse", "--git-path", "shallow"]);
         let engine = self.engine;

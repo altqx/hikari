@@ -123,6 +123,8 @@ pub type ProcessEndedHandler = Arc<dyn Fn() + Send + Sync + 'static>;
 
 pub struct SessionAdmission {
     pub caller: ApiCaller,
+    /// What runs in place of the call's own parameters.
+    pub params: Option<Value>,
     pub ran: Option<SessionRanHook>,
 }
 
@@ -1463,6 +1465,7 @@ impl HostCore {
                     Err(err) => fail_api(&req_admit, err),
                     Ok(adm) => {
                         let ran = adm.ran;
+                        let op_params = adm.params.unwrap_or(op_params);
                         let req_waits = Arc::clone(&req_admit);
                         let done = Box::new(move |res| {
                             if let Some(ran) = ran {

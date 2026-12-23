@@ -36,6 +36,30 @@ pub const SIDEBAR_COMPACT_TOOLBAR_MAX: f32 = 32.0;
 const DRAGGED_ICON_OPACITY: f32 = 0.35;
 const DROP_LINE_HEIGHT: f32 = 22.0;
 
+fn count_badge(count: usize, rtl: bool, palette: &DockPalette) -> impl IntoElement {
+    let text = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+    div()
+        .absolute()
+        .bottom_0()
+        .map(|badge| if rtl { badge.left_0() } else { badge.right_0() })
+        .min_w(px(12.0))
+        .h(px(12.0))
+        .px(px(2.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .bg(palette.accent)
+        .text_color(palette.accent_text)
+        .text_size(px(9.0))
+        .line_height(px(12.0))
+        .child(text)
+}
+
 /// Whether both side bars may show at their minimum beside a middle layout that needs
 /// `middle_least` on a screen `screen_width` wide; an unknown screen (`0`) always fits.
 pub fn both_side_bars_fit(screen_width: f32, middle_least: f32) -> bool {
@@ -674,6 +698,11 @@ impl SideBarFrameState {
                 .as_ref()
                 .map(|m| m.title.clone())
                 .unwrap_or_else(|| name.clone().into());
+            let badge = header.badges.borrow().get(name).copied();
+            let label = match badge {
+                Some(count) => SharedString::from(format!("{title} ({count})")),
+                None => title.clone(),
+            };
             let is_active = slot.active.as_deref() == Some(name.as_str());
             let role = meta
                 .as_ref()
@@ -706,7 +735,7 @@ impl SideBarFrameState {
                 div()
                     .id(("hikari-sb-tab", edge_ix * 256 + ix))
                     .role(accesskit::Role::Tab)
-                    .aria_label(title.clone())
+                    .aria_label(label.clone())
                     .aria_selected(is_active)
                     .aria_position_in_set(ix)
                     .track_focus(&icon_focus[ix])
@@ -717,8 +746,9 @@ impl SideBarFrameState {
                     .rounded(palette.radius)
                     .when(is_active, |d| d.bg(palette.select))
                     .when(!is_active, |d| d.hover(|s| s.bg(palette.hover)))
-                    .map(|icon| with_dock_tooltip(icon, title, cx))
+                    .map(|icon| with_dock_tooltip(icon, label, cx))
                     .children(icon_el)
+                    .children(badge.map(|count| count_badge(count, self.rtl, &palette)))
                     .when(dragged, |icon| icon.opacity(DRAGGED_ICON_OPACITY))
                     .when(!locked, |icon| {
                         icon.on_drag(drag_icon, |_, _, _, cx| cx.new(|_| Empty))

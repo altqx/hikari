@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 use std::{fs, str};
 
@@ -65,9 +66,34 @@ pub struct IndexLock {
 static WRITES: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 static WRITE_ENDED: Condvar = Condvar::new();
 
-/// Waits until no work of ours that changes a repository runs, or for `most`. For quitting, so
-/// that changes put away for a switch come back.
+/// The downloads that quitting ends, by what cancels them.
+static DOWNLOADS: Mutex<Vec<Arc<AtomicBool>>> = Mutex::new(Vec::new());
+
+pub(crate) struct StopsAtQuit(Arc<AtomicBool>);
+
+impl StopsAtQuit {
+    pub(crate) fn begin(cancel: Arc<AtomicBool>) -> Self {
+        downloads().push(Arc::clone(&cancel));
+        Self(cancel)
+    }
+}
+
+impl Drop for StopsAtQuit {
+    fn drop(&mut self) {
+        downloads().retain(|cancel| !Arc::ptr_eq(cancel, &self.0));
+    }
+}
+
+fn downloads() -> std::sync::MutexGuard<'static, Vec<Arc<AtomicBool>>> {
+    DOWNLOADS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends clones and fetches, and waits until no other work of ours that changes a repository runs,
+/// or for `most`. For quitting, so that changes put away for a switch come back.
 pub fn wait_for_running_writes(most: Duration) {
+    for cancel in downloads().iter() {
+        cancel.store(true, Ordering::SeqCst);
+    }
     let _ = WRITE_ENDED.wait_timeout_while(writes(), most, |writes| !writes.is_empty());
 }
 
@@ -160,7 +186,6 @@ impl GitEngine {
             .collect())
     }
 
-    /// The files whose staged content differs from `commit`, or from HEAD if there is one.
     fn staged_blobs(
         &self,
         repo: &Path,
@@ -228,8 +253,6 @@ impl GitEngine {
         kept.map_or(Ok(()), |kept| Err(stands_in_the_way(&kept)))
     }
 
-    /// Refuses when a hard reset would delete something Git doesn't have, because it stands in
-    /// the place of a tracked file.
     pub(crate) fn check_hard_reset(&self, repo: &Path) -> Result<(), VcsFailure> {
         for entry in self.status(repo)?.entries {
             let is_tracked = entry.kind != FileStatusKind::Untracked && !entry.is_submodule;
@@ -296,7 +319,6 @@ impl GitEngine {
         Ok(same.any(has_unstaged_change))
     }
 
-    /// Adds `lines` to what is staged of the text file `path`, without its other changes.
     fn stage_new_lines(&self, repo: &Path, path: &str, lines: &[String]) -> Result<(), VcsFailure> {
         let args = svec(&["cat-file", "blob", &format!(":0:{path}")]);
         let staged = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
@@ -383,7 +405,6 @@ pub(crate) fn locked() -> VcsFailure {
     )
 }
 
-/// What a forced checkout of `entry` would delete to make room for it.
 fn in_the_place_of(repo: &Path, entry: &FileStatus) -> Option<PathBuf> {
     let full = in_repo(repo, &entry.path);
     let is_folder = |path: &Path| fs::symlink_metadata(path).ok().map(|meta| meta.is_dir());
@@ -423,7 +444,6 @@ fn has_unstaged_change(entry: &FileStatus) -> bool {
     }
 }
 
-/// Reads `:mode mode id id status\0path\0` records and keeps the new blob of each regular file.
 fn parse_raw_diff(raw: &[u8]) -> Vec<(String, String)> {
     const REGULAR_FILE: &str = "100";
     let mut fields = raw.split(|&b| b == 0);

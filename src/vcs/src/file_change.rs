@@ -4,6 +4,7 @@ use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_file_port::{PermitId, WriteOptions, WriteOutcome, write_atomic};
+use hikari_hss::{HssDiffRow, diff_hss, stage_row};
 
 use crate::ass_diff::{apply_rows, revert_rows};
 use crate::engine::{GitEngine, TimeLimit, check_output, svec, validate_ref_syntax};
@@ -12,7 +13,7 @@ use crate::text_diff::{TextHunk, apply_hunks, revert_hunks};
 use crate::types::TrustMode;
 
 /// Git looks this far into a file for a NUL byte to tell binary files from text.
-const BINARY_CHECK: usize = 8000;
+pub(crate) const BINARY_CHECK: usize = 8000;
 const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
 const REGULAR_FILES: [&str; 2] = ["100644", "100755"];
 
@@ -62,6 +63,8 @@ pub struct FileChange {
 pub enum ChangedPart<'a> {
     /// Rows of [`crate::diff_ass`] of the two sides.
     Lines(&'a [usize]),
+    /// A row of [`hikari_hss::diff_hss`] of the two sides.
+    Block(&'a HssDiffRow),
     /// Hunks of [`crate::diff_text`] of the two sides.
     Hunks(&'a [TextHunk]),
 }
@@ -123,12 +126,34 @@ impl GitEngine {
         let (old, new) = self.sides_for(repo, change, &Compared::WorkingTree)?;
         let contents = match part {
             ChangedPart::Lines(rows) => apply_rows(old, new, rows),
+            ChangedPart::Block(row) => stage_row(old, new, row).ok().map(String::into_bytes),
             ChangedPart::Hunks(hunks) => apply_hunks(old, new, hunks),
         };
         let mode = self.staged_mode(repo, &change.path)?;
         let filtered = format!("--path={}", change.path);
-        let id = self.store(repo, &[&filtered], &contents.ok_or_else(not_in_parts)?)?;
+        // `git add` keeps line ends that the index already has, and `hash-object` doesn't.
+        let how = if self.is_staged_with_crlf(repo, &change.path, old)? {
+            "--no-filters"
+        } else {
+            &filtered
+        };
+        let id = self.store(repo, &[how], &contents.ok_or_else(not_in_parts)?)?;
         self.set_staged(repo, &change.path, &mode, &id)
+    }
+
+    fn is_staged_with_crlf(
+        &self,
+        repo: &Path,
+        path: &str,
+        text: &[u8],
+    ) -> Result<bool, VcsFailure> {
+        if !text.windows(2).any(|pair| pair == b"\r\n") {
+            return Ok(false);
+        }
+        let args = svec(&["cat-file", "blob", &format!(":0:{path}")]);
+        let out = self.run_untrusted(repo, &args, self.file_bytes(), b"")?;
+        check_output(&out, repo)?;
+        Ok(out.stdout == text)
     }
 
     /// Takes a part of a [`Compared::Staged`] change out of what is staged.
@@ -162,7 +187,11 @@ impl GitEngine {
             &AtomicBool::new(false),
             &WriteOptions::default(),
         );
-        if written != WriteOutcome::Written {
+        let is_there = matches!(
+            written,
+            WriteOutcome::Written | WriteOutcome::DurabilityUncertain
+        );
+        if !is_there {
             let message = format!("{} couldn't be written.", change.path);
             return Err(VcsFailure::new(VcsProblem::Failed, message));
         }
@@ -193,6 +222,19 @@ impl GitEngine {
         Ok((old, new))
     }
 
+    /// The file as `revision` has it.
+    pub fn file_at(
+        &self,
+        repo: &Path,
+        revision: &str,
+        path: &str,
+    ) -> Result<FileVersion, VcsFailure> {
+        validate_ref_syntax(revision)?;
+        require_repository_path(path)?;
+        let [stored] = self.find_stored(repo, [format!("{revision}:{path}")])?;
+        self.stored(repo, stored)
+    }
+
     fn stored_sides(
         &self,
         repo: &Path,
@@ -203,7 +245,6 @@ impl GitEngine {
         Ok((self.stored(repo, old)?, self.stored(repo, new)?))
     }
 
-    /// Looks files up by names such as `HEAD:ep01.ass`.
     fn find_stored<const N: usize>(
         &self,
         repo: &Path,
@@ -269,7 +310,7 @@ impl GitEngine {
         Ok(version_of(out.stdout))
     }
 
-    fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
+    pub(crate) fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
         if is_beyond_a_link(repo, path) {
             return Err(outside_repository(path));
         }
@@ -292,7 +333,7 @@ impl GitEngine {
         Ok(version_of(fs::read(path).map_err(unreadable)?))
     }
 
-    fn staged_mode(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
+    pub(crate) fn staged_mode(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
         let args = svec(&["--literal-pathspecs", "ls-files", "-s", "-z", "--", path]);
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
         check_output(&out, repo)?;
@@ -305,7 +346,12 @@ impl GitEngine {
         }
     }
 
-    fn store(&self, repo: &Path, how: &[&str], contents: &[u8]) -> Result<String, VcsFailure> {
+    pub(crate) fn store(
+        &self,
+        repo: &Path,
+        how: &[&str],
+        contents: &[u8],
+    ) -> Result<String, VcsFailure> {
         let mut args = svec(&["hash-object", "-w", "--stdin"]);
         args.extend(svec(how));
         let out = self.run_trusted(repo, &args, contents, TimeLimit::Write)?;
@@ -313,7 +359,13 @@ impl GitEngine {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
-    fn set_staged(&self, repo: &Path, path: &str, mode: &str, id: &str) -> Result<(), VcsFailure> {
+    pub(crate) fn set_staged(
+        &self,
+        repo: &Path,
+        path: &str,
+        mode: &str,
+        id: &str,
+    ) -> Result<(), VcsFailure> {
         let entry = format!("{mode},{id},{path}");
         self.write(repo, &svec(&["update-index", "--cacheinfo", &entry]))
     }
@@ -323,6 +375,11 @@ impl ChangedPart<'_> {
     fn reverted(self, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
         match self {
             Self::Lines(rows) => revert_rows(old, new, rows),
+            Self::Block(row) => {
+                let back = diff_hss(new, old).ok()?.rows;
+                let row = back.into_iter().find(|it| it.key == row.key)?;
+                stage_row(new, old, &row).ok().map(String::into_bytes)
+            }
             Self::Hunks(hunks) => revert_hunks(old, new, hunks),
         }
     }
@@ -342,7 +399,6 @@ fn require_repository_path(path: &str) -> Result<(), VcsFailure> {
     }
 }
 
-/// Windows also reaches `.git` by its short name, and with dots or spaces after it.
 fn is_git_folder(name: &str) -> bool {
     let name = name.trim_end_matches(['.', ' ']);
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")

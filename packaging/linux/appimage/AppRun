@@ -2,6 +2,8 @@
 HERE=$(dirname "$(readlink -f "$0")")
 APPDIR=${APPDIR:-$HERE}
 export APPDIR
+HIKARISUB_HOST_LIBRARY_PATH=${LD_LIBRARY_PATH-}
+export HIKARISUB_HOST_LIBRARY_PATH
 LD_LIBRARY_PATH="$APPDIR/usr/lib/hikarisub-runtime/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LD_LIBRARY_PATH
 exec "$APPDIR/usr/lib/hikarisub/hikarisub" "$@"

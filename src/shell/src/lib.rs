@@ -44,6 +44,7 @@ pub mod line_loop;
 pub mod line_suggestions;
 pub mod lua_trust;
 pub mod lua_trust_bar;
+pub mod markdown;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -74,6 +75,7 @@ pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
+mod status_actions;
 pub mod status_bar;
 pub mod style_preview;
 pub mod text_menu;
@@ -310,9 +312,10 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SectionTops, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
-    SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
+    SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId, SettingsPageMeta,
+    SettingsPageRegistration, SettingsPageRegistry, SettingsPageState, SettingsSectionMeta,
+    SettingsTab, SpellingProjectChoices, SpellingProjectChoicesFn, SpellingProjectChoicesSource,
+    register_setting_row_extra, setting_row_extra, spelling_project_choices,
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
@@ -321,6 +324,7 @@ pub use shell_windows::{
     shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
+pub use status_actions::StatusAction;
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,

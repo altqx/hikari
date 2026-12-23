@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, Div, IntoElement, Pixels, Render, SharedString,
-    Stateful, Window, anchored, canvas, div, point, prelude::*, px,
+    Anchor, AnyElement, AnyView, App, Bounds, Context, Div, IntoElement, Pixels, Render,
+    SharedString, Stateful, Window, anchored, canvas, div, point, prelude::*, px,
 };
 use hikari_theme::ui_font::UiFontStyled as _;
 
@@ -55,6 +55,16 @@ impl Render for ToolTip {
                 .child(body),
         )
     }
+}
+
+/// A tool tip beside the pointer, for a part of a text.
+pub fn tooltip_at_pointer(tip: impl Into<SharedString>, cx: &mut App) -> AnyView {
+    let tip = tip.into();
+    let tip = ToolTip {
+        content: Rc::new(move |_| tip.clone().into_any_element()),
+        anchor: Rc::default(),
+    };
+    cx.new(|_| tip).into()
 }
 
 /// Gives `element` a Qt-placed tool tip showing `tip`, when there is one.

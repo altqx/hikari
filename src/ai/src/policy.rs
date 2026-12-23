@@ -1,5 +1,5 @@
 use crate::command_arguments::command_arguments_risk;
-use hikari_hotkeys::changes_repository;
+use hikari_hotkeys::{changes_repository, reaches_git_server};
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
@@ -189,6 +189,8 @@ pub const READ_OPERATIONS: &[&str] = &[
     "files.list",
     "files.read",
     "formats.list",
+    "hosts.pull_request",
+    "hosts.pull_requests",
     "info.list",
     "karaoke.check",
     "karaoke.furigana",
@@ -224,8 +226,12 @@ pub const READ_OPERATIONS: &[&str] = &[
     "typeset.hydra",
     "typeset.perspective",
     "typeset.shift",
+    "vcs.diff",
+    "vcs.line_history",
+    "vcs.log",
     "vcs.refs",
     "vcs.show",
+    "vcs.status",
     "video.colours",
     "video.frame",
     "video.frame_at_time",
@@ -314,6 +320,20 @@ pub fn tool_name(operation: &str) -> String {
     operation.replace('.', "_")
 }
 
+fn exchanges_commits() -> RiskCheck {
+    RiskCheck {
+        risk: Risk::Network,
+        reason: "It exchanges commits with a Git server.".to_owned(),
+    }
+}
+
+fn changes_the_repository() -> RiskCheck {
+    RiskCheck {
+        risk: Risk::Files,
+        reason: "It changes the Git repository.".to_owned(),
+    }
+}
+
 pub fn always_ask<F>(
     operation: &str,
     params: &Value,
@@ -386,11 +406,11 @@ where
                 reason: "It runs a plugin's command.".to_owned(),
             };
         }
+        if reaches_git_server(command) {
+            return exchanges_commits();
+        }
         if changes_repository(command) {
-            return RiskCheck {
-                risk: Risk::Files,
-                reason: "It changes the Git repository.".to_owned(),
-            };
+            return changes_the_repository();
         }
         if command.starts_with("macro:") {
             return RiskCheck {
@@ -404,6 +424,15 @@ where
         } else {
             named
         };
+    }
+    if matches!(
+        operation,
+        "vcs.fetch" | "vcs.pull" | "vcs.push" | "hosts.pull_request_create"
+    ) {
+        return exchanges_commits();
+    }
+    if operation.starts_with("vcs.") && !matches!(operation, "vcs.stage" | "vcs.unstage") {
+        return changes_the_repository();
     }
     if operation == "plugins.run" {
         return RiskCheck {
@@ -457,6 +486,16 @@ where
 /// Whether an agent's call may change something; an operation unknown here counts as one that does.
 pub fn is_change(operation: &str) -> bool {
     !READ_OPERATIONS.contains(&operation)
+}
+
+/// Whether it changes a Git repository or the site it is at.
+pub fn is_git_change(operation: &str) -> bool {
+    (operation.starts_with("vcs.") || operation.starts_with("hosts.")) && is_change(operation)
+}
+
+/// Staging asks as other writes do, unless it loses a version that was staged before.
+pub fn is_staging(operation: &str) -> bool {
+    matches!(operation, "vcs.stage" | "vcs.unstage")
 }
 
 pub fn asks_permission(operation: &str) -> bool {
@@ -595,6 +634,7 @@ pub fn judge_verdict(answer: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_hotkeys::hotkey_actions;
     use hikari_settings::SETTING_DEFINITIONS;
 
     const SAFE: &[&str] = &["/home/u/subs", "/home/u/.local/share/HikariSub"];
@@ -652,6 +692,24 @@ mod tests {
         assert!(asks_permission("document.apply"));
         assert!(asks_permission("settings.set"));
         assert!(asks_permission("commands.run"));
+    }
+
+    #[test]
+    fn agent_policy_changes_to_a_repository_ask_in_every_mode_except_staging() {
+        let reference: Value =
+            serde_json::from_str(include_str!("../../api/data/reference-v1.json")).unwrap();
+        let mut asked = 0;
+        for op in reference["operations"].as_array().unwrap() {
+            let name = string_at(op, "name");
+            let is_git = name.starts_with("vcs.") || name.starts_with("hosts.");
+            if !is_git || !is_change(name) {
+                continue;
+            }
+            let stages = matches!(name, "vcs.stage" | "vcs.unstage");
+            assert_eq!(risk_of(name, json!({})) == Risk::None, stages, "{name}");
+            asked += usize::from(!stages);
+        }
+        assert_eq!(asked, 10);
     }
 
     #[test]
@@ -764,10 +822,34 @@ mod tests {
 
     #[test]
     fn agent_policy_commands_that_change_the_repository_ask() {
-        for command in ["source_control.amend", "source_control.stash"] {
-            assert_eq!(command_risk(command), Risk::Files, "{command}");
+        let table = hotkey_actions().iter().map(|action| action.symbol);
+        let network = [
+            "clone",
+            "commit_and_push",
+            "fetch",
+            "publish",
+            "pull",
+            "push",
+        ];
+        let view = [
+            "compare_rows_with",
+            "line_history",
+            "open_review_thread",
+            "next_change",
+            "open_changes",
+            "previous_change",
+            "show",
+            "show_pull_requests",
+        ];
+        for command in table.filter(|name| name.starts_with("source_control.")) {
+            let name = &command["source_control.".len()..];
+            let expected = match name {
+                name if view.contains(&name) => Risk::None,
+                name if network.contains(&name) => Risk::Network,
+                _ => Risk::Files,
+            };
+            assert_eq!(command_risk(command), expected, "{command}");
         }
-        assert_eq!(command_risk("source_control.show_in_folder"), Risk::None);
     }
 
     #[test]

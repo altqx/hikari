@@ -26,27 +26,28 @@ use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, HiddenBlockKind, LineComparison, LineFilterModel, LineTableModel,
     MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, ReviewMark, ReviewState,
-    RowKind, SourceControlMark, SourceKind, column, copy_columns, filter_by, label_slot,
-    line_state, paste_columns,
+    RowKind, RowMarkKind as ShownMark, SourceControlMark, SourceKind, column, copy_columns,
+    filter_by, label_slot, line_state, paste_columns,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, CommandVia, ContextMenuSpec,
-    CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle,
-    EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle,
-    LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged,
-    MediaSessionEntity, MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration,
-    ProblemsChanged, ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
-    SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
-    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
-    controls::{TextField, tooltip_body},
+    ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, CommandVia,
+    ContextMenuSpec, CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity,
+    EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle,
+    KeymapHandle, LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged,
+    MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, MenuContributions,
+    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, SearchHitsGlobal,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
+    ShowFocusedContextMenu, ShownLines, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
+    active_theme,
+    controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
     window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
-use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
+use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
@@ -62,9 +63,11 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
-use crate::commands::{active_grid, active_window};
+use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
-use crate::context_menu::{self, GridMenuToggles, grid_group_menu, grid_row_menu};
+use crate::context_menu::{
+    self, GridMenuToggles, LINE_HISTORY, OPEN_REVIEW_THREAD, grid_group_menu, grid_row_menu,
+};
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
     paint_group_box, shown_text,
@@ -89,8 +92,45 @@ use crate::wheel::wheel_rows_distance;
 pub const PANEL_GRID: &str = "grid";
 const REVIEW_FILL_ALPHA: u8 = 56;
 
+/// The row number the pointer is on, and what is known about its Line.
+struct Rest {
+    line: LineId,
+    note: Option<SharedString>,
+    _asking: Task<()>,
+}
+
+impl Rest {
+    fn begin(line: LineId, (x, y): (f32, f32), cx: &mut Context<GridView>) -> Self {
+        let asking = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST_BEFORE_NOTE).await;
+            let asked = cx.update(|cx| {
+                let notes = cx.try_global::<RowNotes>().copied()?;
+                Some((notes.0)(line, cx))
+            });
+            let Some(asked) = asked else {
+                return;
+            };
+            let note = asked.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(rest) = this.rest.as_mut().filter(|rest| rest.line == line) {
+                    rest.note = note;
+                    this.update_hover(x, y, cx);
+                }
+            });
+        });
+        Self {
+            line,
+            note: None,
+            _asking: asking,
+        }
+    }
+}
+
+const REST_BEFORE_NOTE: Duration = Duration::from_millis(600);
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CELL_PAD_X: f32 = 4.0;
+const WEDGE_WIDTH: f32 = 8.0;
+const WEDGE_HEIGHT: f32 = 6.0;
 const HOVER_TOOLTIP_GAP: f32 = 2.0;
 const KEYBOARD_MENU_INSET: f32 = 12.0;
 const HEADER_TOOLS_GAP: f32 = 8.0;
@@ -190,6 +230,7 @@ pub struct GridView {
     origin: Point<Pixels>,
     hover_tooltip: String,
     hover_tooltip_cell: Option<Bounds<Pixels>>,
+    rest: Option<Rest>,
     last_painted_rows: usize,
     paint_count: u64,
     last_prepaint_ms: f64,
@@ -265,6 +306,7 @@ impl GridView {
             origin: point(px(0.0), px(0.0)),
             hover_tooltip: String::new(),
             hover_tooltip_cell: None,
+            rest: None,
             last_painted_rows: 0,
             paint_count: 0,
             last_prepaint_ms: 0.0,
@@ -1126,7 +1168,10 @@ impl GridView {
             parts.push(words.qc_notes(qc.len()));
         }
         for mark in self.model.row_marks_at(src) {
-            parts.push(words.marked_by(&mark.note));
+            parts.push(match mark.kind {
+                ShownMark::Noted => words.marked_by(&mark.note),
+                _ => mark.note.clone(),
+            });
         }
         if self.model.is_draft_row(src) && !self.model.run_folded(src) {
             parts.push(words.uncommitted.to_string());
@@ -1158,6 +1203,7 @@ impl GridView {
             self.model.set_show_original(shown);
         }
         self.last_doc = Some(doc);
+        self.rest = None;
         self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
         self.recompute_layout();
@@ -1402,6 +1448,7 @@ impl GridView {
     pub fn update_hover(&mut self, local_x: f32, local_y: f32, cx: &mut Context<Self>) -> &str {
         let mut next_tip = String::new();
         let mut next_cell = None;
+        let mut rests_on = None;
 
         if local_x >= 0.0 && local_y >= 0.0 {
             if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
@@ -1453,6 +1500,12 @@ impl GridView {
                             notes.push(mark.note.as_str());
                         }
                     }
+                    rests_on = self.model.line_at(src);
+                    let rest = self
+                        .rest
+                        .as_ref()
+                        .filter(|rest| Some(rest.line) == rests_on);
+                    notes.extend(rest.and_then(|rest| rest.note.as_deref()));
                     if !notes.is_empty() {
                         next_tip = notes.join("\n");
                         next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
@@ -1463,6 +1516,9 @@ impl GridView {
             self.minimap.set_hover_row(None);
         }
 
+        if rests_on != self.rest.as_ref().map(|rest| rest.line) {
+            self.rest = rests_on.map(|line| Rest::begin(line, (local_x, local_y), cx));
+        }
         if self.hover_tooltip != next_tip || self.hover_tooltip_cell != next_cell {
             self.hover_tooltip = next_tip;
             self.hover_tooltip_cell = next_cell;
@@ -1472,6 +1528,7 @@ impl GridView {
     }
 
     pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        self.rest = None;
         self.minimap.set_hover_row(None);
         if !self.hover_tooltip.is_empty() || self.hover_tooltip_cell.is_some() {
             self.hover_tooltip.clear();
@@ -1780,12 +1837,45 @@ impl GridView {
             has_aegisub_folds: self
                 .own_session(cx)
                 .is_some_and(|session| has_aegisub_folds(&session, cx)),
+            has_history: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+                let history = commands.availability(LINE_HISTORY, cx);
+                history == CommandAvailability::Enabled
+            }),
+            has_review_thread: self
+                .model
+                .selection()
+                .active
+                .is_some_and(|line| Self::review_thread_on(line, cx).is_some()),
         };
         let selected = self.selected_count();
         let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn review_thread_on(line: LineId, cx: &App) -> Option<String> {
+        let problems = cx.try_global::<ProblemsHandle>()?.0.read(cx);
+        let mut marks = problems.marks_for_line(line).iter();
+        marks.find_map(|mark| match &mark.kind {
+            RowMarkKind::ReviewThread { thread_id } => Some(thread_id.clone()),
+            _ => None,
+        })
+    }
+
+    /// The review thread whose mark is at this point.
+    fn review_thread_at(&self, x: f32, y: f32, cx: &App) -> Option<String> {
+        let row = self.row_at(y)?;
+        let column = self.layout.column_at(x)?;
+        if self.layout.column(column) != Some(GridColumn::Number) {
+            return None;
+        }
+        let cell = self.layout.cell_rect(row, column);
+        let marks_start = f32::from(cell.right()) - self.layout.marks_gutter();
+        let line = self.model.line_at(self.filter.source_row(row)?)?;
+        (x >= marks_start)
+            .then(|| Self::review_thread_on(line, cx))
+            .flatten()
     }
 
     pub(crate) fn own_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
@@ -1925,6 +2015,16 @@ impl GridView {
         window.focus(&self.focus_handle, cx);
         let (x, y) = self.local_point(event.position);
         let double_click = event.click_count >= 2;
+        if let Some(thread) = self
+            .review_thread_at(x, y, cx)
+            .filter(|_| !event.modifiers.modified() && !double_click)
+        {
+            window.defer(cx, move |window, cx| {
+                let args = json!({ "thread": thread });
+                let _ =
+                    CommandRegistry::dispatch_global(OPEN_REVIEW_THREAD, &args, Some(window), cx);
+            });
+        }
         if self
             .handle_press_at(x, y, event.modifiers, double_click, cx)
             .is_some()
@@ -2307,7 +2407,7 @@ struct PreparedRow {
     karaoke: bool,
     included: bool,
     strip: Option<KaraokeStrip>,
-    mark_colours: Vec<MarkColour>,
+    marks: Vec<(ShownMark, MarkColour)>,
     spell_spans: Vec<(f32, f32)>,
     current_spell_span: Option<(f32, f32)>,
     review: ReviewState,
@@ -2527,11 +2627,11 @@ impl Element for SubtitleGridElement {
                     (!open_notes.is_empty()).then_some(NoteFlag::Review)
                 };
                 let mut strip = None;
-                let mark_colours: Vec<MarkColour> = view
+                let marks = view
                     .model
                     .row_marks_at(src)
                     .iter()
-                    .map(|m| m.colour)
+                    .map(|mark| (mark.kind, mark.colour))
                     .collect();
 
                 let mut cells = Vec::with_capacity(columns.len());
@@ -2781,7 +2881,7 @@ impl Element for SubtitleGridElement {
                     karaoke: matches!(source_kind, Some(SourceKind::Karaoke(_))),
                     included: matches!(source_kind, Some(SourceKind::Included { .. })),
                     strip,
-                    mark_colours,
+                    marks,
                     spell_spans,
                     current_spell_span,
                     review: view.model.review_state(src),
@@ -3453,12 +3553,14 @@ fn paint_number_cell(
             }
         }
     }
-    if !row.mark_colours.is_empty() {
+    let is_bar = |kind| matches!(kind, ShownMark::Noted | ShownMark::Changed);
+    let bars = row.marks.iter().filter(|(kind, _)| is_bar(*kind));
+    let count = bars.clone().count() as f32;
+    if count > 0.0 {
         let gap = 1.0;
-        let count = row.mark_colours.len() as f32;
         let bar_top = y + 3.0;
         let part = ((h - 6.0) - gap * (count - 1.0)) / count;
-        for (i, &mc) in row.mark_colours.iter().enumerate() {
+        for (i, &(_, mc)) in bars.enumerate() {
             let top = bar_top + i as f32 * (part + gap);
             window.paint_quad(fill(
                 Bounds::new(
@@ -3467,6 +3569,27 @@ fn paint_number_cell(
                 ),
                 colour_to_hsla(palette.mark_colour(mc)),
             ));
+        }
+    }
+    for &(kind, colour) in &row.marks {
+        let edge = match kind {
+            ShownMark::RemovedAbove => y,
+            ShownMark::RemovedBelow => y + h,
+            ShownMark::Noted | ShownMark::Changed => continue,
+        };
+        let tip = if kind == ShownMark::RemovedAbove {
+            edge + WEDGE_HEIGHT
+        } else {
+            edge - WEDGE_HEIGHT
+        };
+        let right = x + w - 1.0;
+        let mut wedge = PathBuilder::fill();
+        wedge.move_to(point(px(right - WEDGE_WIDTH), px(edge)));
+        wedge.line_to(point(px(right), px(edge)));
+        wedge.line_to(point(px(right), px(tip)));
+        wedge.close();
+        if let Ok(path) = wedge.build() {
+            window.paint_path(path, colour_to_hsla(palette.mark_colour(colour)));
         }
     }
 }
@@ -3661,6 +3784,8 @@ pub struct GridPanelView {
     delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     comparison: Option<Arc<[LineComparison]>>,
+    /// What the row marks compare with, when that isn't the last commit.
+    marks_since: Option<SharedString>,
     ai_progress: Option<AnyView>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -3728,6 +3853,7 @@ impl GridPanelView {
             delayed_frame_marks: None,
             filter_input: None,
             comparison: None,
+            marks_since: None,
             ai_progress: None,
             _subs: Vec::new(),
             _session_sub: None,
@@ -4237,7 +4363,9 @@ impl GridPanelView {
                     Some(match &mark.kind {
                         RowMarkKind::Added => SourceControlMark::Added,
                         RowMarkKind::Changed => SourceControlMark::Changed,
-                        RowMarkKind::Removed => SourceControlMark::Removed,
+                        RowMarkKind::RemovedAbove | RowMarkKind::RemovedBelow => {
+                            SourceControlMark::Removed
+                        }
                         RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
                         RowMarkKind::Noted { .. } => return None,
                     })
@@ -4248,6 +4376,11 @@ impl GridPanelView {
             }
             (marks, ext, p.qc_marks().clone())
         };
+        let since = problems.read(cx).row_marks_since().cloned();
+        if self.marks_since != since {
+            self.marks_since = since;
+            cx.notify();
+        }
         self.grid.update(cx, |g, cx| {
             g.model.set_row_marks(row_marks);
             g.model.set_qc_marks(qc_marks.notes, qc_marks.current);
@@ -4474,7 +4607,45 @@ impl Render for GridPanelView {
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_down))
             .children(self.ai_progress.clone())
-            .child(div().flex_1().min_h_0().child(self.grid.clone()))
+            .child(div().flex_1().min_h_0().relative().child(self.grid.clone()))
+            .children(self.marks_since_chip(cx))
+    }
+}
+
+impl GridPanelView {
+    fn marks_since_chip(&self, cx: &App) -> Option<gpui::Div> {
+        let name = self.marks_since.as_ref()?;
+        let i18n = self.i18n.read(cx).runtime();
+        let mut args = FluentArgs::new();
+        args.set("name", name.as_ref());
+        let text = i18n.format("grid-marks-since", &args);
+        let stop = i18n.format("grid-stop-marks-since", &args);
+        let colours = ControlColours::active(cx);
+        let close = ToolButton::new("marks-since-stop", "clear", stop)
+            .side(18.0)
+            .icon_size(12.0)
+            .no_focus()
+            .on_click(|_, window, cx| {
+                let args = json!({ "with": "HEAD" });
+                let compare = "source_control.compare_rows_with";
+                let _ = CommandRegistry::dispatch_global(compare, &args, Some(window), cx);
+            });
+        let chip = div()
+            .absolute()
+            .top(px(1.0))
+            .right(px(SCROLLBAR_ROOM + CELL_PAD_X))
+            .occlude()
+            .flex()
+            .items_center()
+            .pl(px(6.0))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .bg(rgba(colours.raised))
+            .border_1()
+            .border_color(rgba(colours.line))
+            .text_color(rgba(colours.text))
+            .child(text)
+            .child(close);
+        Some(chip)
     }
 }
 

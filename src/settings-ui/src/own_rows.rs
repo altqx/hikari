@@ -14,7 +14,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, LocaleDirectionExt as _,
-    OpenFolderRequest, program_direction,
+    OpenFolderRequest, SettingRowExtra, program_direction, setting_row_extra,
 };
 use hikari_telemetry::WHAT_IS_SENT_URL;
 use hikari_theme::UiFont;
@@ -207,7 +207,7 @@ impl SettingsPanelView {
                 self.tr("options-open-settings-file", cx),
             )
             .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(None, cx))),
-            _ => return None,
+            _ => return feature_extra(id, cx),
         };
         Some(button.icon("folder-open").into_any_element())
     }
@@ -890,4 +890,22 @@ impl SettingsPanelView {
             .children(more);
         self.render_row_around(frame.key, body, window, cx)
     }
+}
+
+fn feature_extra(id: &str, cx: &App) -> Option<AnyElement> {
+    let SettingRowExtra {
+        note,
+        button,
+        on_click,
+    } = setting_row_extra(id, cx)?;
+    let button = Button::new(format!("setting-button-{id}"), button)
+        .on_click(move |_, window, cx| on_click(window, cx));
+    let row = div()
+        .flex()
+        .flex_row_for(program_direction(cx))
+        .items_center()
+        .gap(px(8.0))
+        .child(button)
+        .child(div().min_w_0().child(note));
+    Some(row.into_any_element())
 }

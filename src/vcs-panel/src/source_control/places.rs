@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use gpui::Task;
+use gpui::{Task, WeakEntity};
 use hikari_document::DocumentId;
 use hikari_vcs::{GitEngine, RepoLocation};
+
+use super::changes::ChangesView;
 
 const DEEPEST_REPOSITORY: usize = 6;
 
@@ -78,6 +80,7 @@ pub(super) struct Place {
     /// The roots of its open repositories.
     pub roots: Vec<PathBuf>,
     pub search: Task<()>,
+    pub changes: Option<WeakEntity<ChangesView>>,
 }
 
 impl Default for Place {
@@ -90,6 +93,7 @@ impl Default for Place {
             picked: None,
             roots: Vec::new(),
             search: Task::ready(()),
+            changes: None,
         }
     }
 }
@@ -106,8 +110,7 @@ impl Place {
     }
 }
 
-/// `fs::canonicalize` gives `\\?\` paths on Windows, which Git doesn't take as a working folder.
-fn real_path(path: &Path) -> PathBuf {
+pub(super) fn real_path(path: &Path) -> PathBuf {
     let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !cfg!(windows) {
         return real;

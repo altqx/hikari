@@ -1,21 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
-    AskpassBridge, FileStatusKind, GitEngine, GitLimits, MIN_GIT_VERSION, PushOptions,
-    RepoOperation, TrustMode, VcsPort, VcsProblem, askpass_client_exchange, find_git_executable,
+    FileStatusKind, GitEngine, GitLimits, MIN_GIT_VERSION, TrustMode, VcsPort, VcsProblem,
     parse_git_version, parse_porcelain_v2_z,
 };
 
-struct TempDir {
-    path: PathBuf,
+pub struct TempDir {
+    pub path: PathBuf,
 }
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub fn new(tag: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
@@ -32,15 +29,14 @@ impl Drop for TempDir {
     }
 }
 
-fn configure_repo_identity(repo: &Path) {
-    let git = find_git_executable(None, None).expect("git");
+pub fn configure_repo_identity(repo: &Path) {
     for (k, v) in [
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgSign", "false"),
         ("core.autocrlf", "false"),
     ] {
-        let st = Command::new(&git)
+        let st = crate::git_command()
             .args(["config", k, v])
             .current_dir(repo)
             .status()
@@ -56,7 +52,7 @@ fn version_check_parses_variants_and_refuses_2_33() {
     let old = parse_git_version("git version 2.33.8\n").unwrap();
     assert!(old < MIN_GIT_VERSION);
 
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     let v = engine.check_version().unwrap();
     assert!(v >= MIN_GIT_VERSION);
 
@@ -120,7 +116,7 @@ fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
 
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
     configure_repo_identity(&repo);
@@ -167,26 +163,13 @@ fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
     engine.delete_branch(&repo, "feature", false).unwrap();
     engine.stash_apply(&repo, 0, true).unwrap();
     assert!(engine.stashes(&repo).unwrap().is_empty());
-
-    let err = engine
-        .push(
-            &repo,
-            "origin",
-            "main",
-            PushOptions {
-                force_unless_default: Some("main"),
-                ..PushOptions::default()
-            },
-        )
-        .unwrap_err();
-    assert_eq!(err.problem, VcsProblem::Failed);
 }
 
 #[test]
 fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
     let tmp = TempDir::new("pattern");
     let repo = &tmp.path;
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(repo, "main").unwrap();
     configure_repo_identity(repo);
@@ -241,7 +224,7 @@ fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
 
-    let mut trusted = GitEngine::new();
+    let mut trusted = crate::engine();
     trusted.set_trust(TrustMode::Trusted);
     trusted.init(&repo, "main").unwrap();
     configure_repo_identity(&repo);
@@ -249,7 +232,7 @@ fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
     trusted.stage_files(&repo, &["a.ass"]).unwrap();
     trusted.commit(&repo, "init", false).unwrap();
 
-    let untrusted = GitEngine::new();
+    let untrusted = crate::engine();
     assert!(untrusted.status(&repo).is_ok());
     assert_eq!(
         untrusted.commit(&repo, "nope", false).unwrap_err().problem,
@@ -263,33 +246,9 @@ fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
         VcsProblem::Untrusted
     );
     assert_eq!(
-        untrusted.fetch(&repo, None).unwrap_err().problem,
+        untrusted.fetch(&repo).unwrap_err().problem,
         VcsProblem::Untrusted
     );
-}
-
-#[test]
-fn askpass_bridge_answers_prompt_and_handles_cancel_and_bad_token() {
-    let bridge = AskpassBridge::start(|p| {
-        if p.prompt.contains("Username") {
-            Some("alice".to_owned())
-        } else {
-            None
-        }
-    })
-    .unwrap();
-    let addr = bridge.addr().to_string();
-    let tok = bridge.token().to_owned();
-
-    let ok = askpass_client_exchange(&addr, &tok, "Username for host:", false).unwrap();
-    assert_eq!(ok.as_deref(), Some("alice"));
-
-    let cancelled = askpass_client_exchange(&addr, &tok, "Password for host:", true).unwrap();
-    assert_eq!(cancelled, None);
-
-    let wrong_tok =
-        askpass_client_exchange(&addr, "bad-token", "Username for host:", false).unwrap();
-    assert_eq!(wrong_tok, None);
 }
 
 #[test]
@@ -305,7 +264,7 @@ fn nested_repository_discovery_finds_repos_and_submodules() {
     .unwrap();
     fs::create_dir_all(tmp.path.join("a/b/c/d/e/f/too_deep/.git")).unwrap();
 
-    let found = GitEngine::new().find_repositories(&tmp.path, 6);
+    let found = crate::engine().find_repositories(&tmp.path, 6);
     assert_eq!(found.len(), 3);
     assert!(!found[0].is_submodule);
     assert!(
@@ -323,7 +282,7 @@ fn nested_repository_discovery_finds_repos_and_submodules() {
 #[test]
 fn stalled_network_operation_stops_at_stall_timeout() {
     let tmp = TempDir::new("stall");
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.set_limits(GitLimits {
         timeout_ms: 10_000,
@@ -347,7 +306,7 @@ fn stalled_network_operation_stops_at_stall_timeout() {
         engine.set_git(Some(fake));
     }
     assert_eq!(
-        engine.fetch(&tmp.path, None).unwrap_err().problem,
+        engine.fetch(&tmp.path).unwrap_err().problem,
         VcsProblem::TimedOut
     );
 }
@@ -355,7 +314,7 @@ fn stalled_network_operation_stops_at_stall_timeout() {
 #[test]
 fn repositories_in_ignored_folders_are_skipped() {
     let tmp = TempDir::new("ignored");
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&tmp.path, "main").unwrap();
     fs::write(tmp.path.join(".gitignore"), "cache/\n").unwrap();
@@ -372,83 +331,23 @@ fn repositories_in_ignored_folders_are_skipped() {
     assert_eq!(found, [tmp.path.clone(), tmp.path.join("season 1/shared")]);
 }
 
-fn commit_file(engine: &GitEngine, repo: &Path, text: &str, message: &str) {
+pub fn commit_file(engine: &GitEngine, repo: &Path, text: &str, message: &str) {
     fs::write(repo.join("ep01.ass"), text).unwrap();
     engine.stage_files(repo, &["ep01.ass"]).unwrap();
     engine.commit(repo, message, false).unwrap();
-}
-
-#[test]
-fn push_clone_and_pull_report_progress_and_conflicts_can_be_aborted() {
-    let tmp = TempDir::new("remote");
-    let (hub, mine, theirs) = (
-        tmp.path.join("hub.git"),
-        tmp.path.join("mine"),
-        tmp.path.join("theirs"),
-    );
-    for folder in [&hub, &mine] {
-        fs::create_dir_all(folder).unwrap();
-    }
-    let git = find_git_executable(None, None).unwrap();
-    let made = Command::new(&git)
-        .args(["init", "-q", "--bare", "-b", "main"])
-        .current_dir(&hub)
-        .status()
-        .unwrap();
-    assert!(made.success());
-
-    let mut engine = GitEngine::new();
-    engine.set_trust(TrustMode::Trusted);
-    let phases = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&phases);
-    let engine = engine.for_job(Arc::new(AtomicBool::new(false)), move |p| {
-        seen.lock().unwrap().push((p.phase, p.percent));
-    });
-
-    engine.init(&mine, "main").unwrap();
-    configure_repo_identity(&mine);
-    commit_file(&engine, &mine, "base\n", "Base");
-    let url = hub.to_string_lossy();
-    engine.add_remote(&mine, "origin", &url).unwrap();
-    let publish = PushOptions {
-        set_upstream: true,
-        ..PushOptions::default()
-    };
-    engine.push(&mine, "origin", "main", publish).unwrap();
-    assert!(
-        phases
-            .lock()
-            .unwrap()
-            .contains(&("Writing objects".to_owned(), 100))
-    );
-
-    engine.clone_repo(&url, &theirs).unwrap();
-    configure_repo_identity(&theirs);
-    commit_file(&engine, &theirs, "theirs\n", "Theirs");
-    engine
-        .push(&theirs, "origin", "main", PushOptions::default())
-        .unwrap();
-    commit_file(&engine, &mine, "mine\n", "Mine");
-
-    for (rebase, operation) in [(false, RepoOperation::Merge), (true, RepoOperation::Rebase)] {
-        let stopped = engine.pull(&mine, None, rebase).unwrap_err();
-        assert_eq!(stopped.problem, VcsProblem::Conflict);
-        assert_eq!(engine.open_operation(&mine).unwrap(), Some(operation));
-        engine.abort_operation(&mine).unwrap();
-        assert_eq!(engine.open_operation(&mine).unwrap(), None);
-        assert_eq!(fs::read(mine.join("ep01.ass")).unwrap(), b"mine\n");
-    }
 }
 
 #[cfg(unix)]
 #[test]
 fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     let tmp = TempDir::new("cancel");
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
     configure_repo_identity(&repo);

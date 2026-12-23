@@ -145,7 +145,6 @@ fn all_rows(
     rows.rows
 }
 
-/// Whether the rows' own actions can change the repository now.
 pub(super) fn can_change(repo: &Repository) -> bool {
     repo.trust == TrustMode::Trusted && !repo.is_busy
 }

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod address;
+mod ai_review;
 pub mod api;
 pub mod askpass;
 pub mod ass_diff;
@@ -11,30 +13,41 @@ pub mod engine;
 pub mod env;
 pub mod error;
 pub mod file_change;
+mod file_merge;
 pub mod guards;
 pub mod history;
 pub mod hosts;
+mod hss_changes;
+pub mod line_places;
 pub mod porcelain;
 pub mod progress;
-pub mod runner;
+pub mod prompts;
+pub mod pull_request;
+pub mod row_marks;
+mod runner;
 pub mod session;
 pub mod side_bar;
 pub mod snapshot;
 pub mod stash;
+pub mod suggested;
+pub mod summary;
+pub mod sync;
 pub mod text_diff;
 pub mod types;
 pub mod watch;
+mod work;
 
+pub use address::{clone_folder_name, is_folder_name, without_credentials};
+pub use ai_review::{ReviewComment, ReviewedChanges, WrittenReview};
 pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
     handle_vcs_refs, handle_vcs_show, is_valid_api_ref,
 };
-pub use askpass::{AskpassBridge, AskpassPrompt, askpass_client_exchange};
+pub use askpass::{AskpassBridge, askpass_client_exchange, run_as_git_helper};
 pub use ass_diff::{
     AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
-    RemovedAnchor, StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, VCS_ROW_MARKS_SOURCE,
-    VcsRowMarksProjection, apply_rows, diff_ass, diff_ass_text, diff_lines_q875,
-    project_vcs_row_marks, publish_vcs_row_marks, revert_rows, tokenize_ass_text,
+    StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, apply_rows, diff_ass, diff_ass_text,
+    diff_lines_q875, revert_rows, tokenize_ass_text,
 };
 pub use ass_merge::{
     AssMergeResult, ConflictResolution, HeaderConflict, HeaderResolution, LineConflict,
@@ -53,13 +66,20 @@ pub use env::{
 };
 pub use error::{VcsFailure, VcsProblem};
 pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
+pub use file_merge::{BadAnswer, FileMerge, MergeAnswer, MergeConflict, MergeSide};
 pub use guards::{
     IndexLock, LARGE_FILE_BYTES, LargeFile, StagedAll, is_video_or_audio, starter_gitignore,
     wait_for_running_writes,
 };
+pub use hikari_hss::{HssDiffRow, HssFieldChange};
 pub use history::{FileCommit, HistoryEnd, LineChange, LineHistory, LineHistoryEntry};
+pub use hss_changes::HssChanges;
+pub use line_places::{LinePlaces, distance_to_change, text_line_after};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
+pub use prompts::SignInPrompt;
+pub use pull_request::{RequestedBranch, RequestedChanges, RequestedFile, RequestedFileKind};
+pub use row_marks::{RowChange, RowChangeKind, VCS_ROW_MARKS_SOURCE, rows_since};
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use session::{JobId, RepoEvent, RepoSession};
 pub use side_bar::{
@@ -68,10 +88,13 @@ pub use side_bar::{
 };
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use stash::{StagedAgain, StashedWork};
-pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines};
+pub use suggested::suggested_lines;
+pub use summary::{ChangeSummary, SummaryLimits};
+pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines, with_lines};
 pub use types::{
-    BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
+    BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushTarget,
     RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,
     VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 pub use watch::{RepoWatcher, watch_for_repository};
+pub use work::{AboutWork, AskedGit, AskedLine, GitWork, SettledWork, WorkAround, names_for_ai};

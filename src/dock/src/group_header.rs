@@ -74,6 +74,7 @@ pub(crate) struct HeaderState {
     shown: RefCell<HashMap<u64, String>>,
     pub(crate) side_bar_stops: HeaderStops,
     pub(crate) side_bar_strips: RefCell<HashMap<u64, Bounds<Pixels>>>,
+    pub(crate) badges: RefCell<HashMap<String, usize>>,
 }
 
 impl HeaderState {
