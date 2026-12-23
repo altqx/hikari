@@ -14,6 +14,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::text_menu::TextMenu;
 
 use super::focus::{control_focus, tab_focused, tab_key_focused};
@@ -28,6 +29,28 @@ use crate::adapters::I18nEntity;
 
 const COMBO_TEXT_LEFT: f32 = 11.0;
 const COMBO_TEXT_RIGHT: f32 = 29.0;
+
+/// Where a combo box's chevron goes, 8 px from the end of `face`.
+fn combo_chevron(face: Bounds<Pixels>, dir: LayoutDirection) -> Bounds<Pixels> {
+    let size = gpui::size(px(10.0), px(5.0));
+    let left = if dir.is_rtl() {
+        face.left() + px(8.0)
+    } else {
+        face.right() - size.width - px(8.0)
+    };
+    Bounds::new(
+        point(left, face.top() + (face.size.height - size.height) / 2.0),
+        size,
+    )
+}
+
+fn padded_for<E: Styled>(element: E, dir: LayoutDirection, start: f32, end: f32) -> E {
+    if dir.is_rtl() {
+        element.pr(px(start)).pl(px(end))
+    } else {
+        element.pl(px(start)).pr(px(end))
+    }
+}
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -537,15 +560,19 @@ impl ComboPresets {
         let Some(&ComboTier { tier, hidden }) = self.tiers.get(index) else {
             return row.child(name.clone());
         };
+        let dir = program_direction(cx);
         let heading = self.heading(index).map(|tier| {
             let key = match tier {
                 Tier::Project => "time-shift-this-project",
                 Tier::Mine => "time-shift-yours",
             };
-            div()
-                .absolute()
-                .left(px(10.0))
-                .top(px(6.0))
+            let heading = div().absolute().top(px(6.0));
+            let heading = if dir.is_rtl() {
+                heading.right(px(10.0))
+            } else {
+                heading.left(px(10.0))
+            };
+            heading
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(11.0))
                 .text_color(rgba(c.muted))
@@ -556,6 +583,7 @@ impl ComboPresets {
             .min_w_0()
             .overflow_hidden()
             .text_ellipsis()
+            .text_align_for(dir)
             .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
             .child(name.clone());
         let chip = self.show_tiers.then(|| {
@@ -752,44 +780,42 @@ impl RenderOnce for ComboBox {
             hover_fill: Some(over(c.hover, Some(c.raised))),
         };
         let recorder = popup.clone();
-        let mut face = field_frame(look, &c)
-            .id(self.id.clone())
-            .a11y_combobox(self.label.clone(), current_text.clone(), open)
-            .min_w(px(self.min_width))
-            .bg(rgba(c.raised))
-            .pl(px(COMBO_TEXT_LEFT))
-            .pr(px(COMBO_TEXT_RIGHT))
-            .text_color(rgba(ink))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(current_text),
+        let dir = program_direction(cx);
+        let mut face = padded_for(
+            field_frame(look, &c),
+            dir,
+            COMBO_TEXT_LEFT,
+            COMBO_TEXT_RIGHT,
+        )
+        .id(self.id.clone())
+        .a11y_combobox(self.label.clone(), current_text.clone(), open)
+        .min_w(px(self.min_width))
+        .bg(rgba(c.raised))
+        .text_color(rgba(ink))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_align_for(dir)
+                .child(current_text),
+        )
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    recorder.update(cx, |p, _| p.bounds = Some(bounds));
+                },
+                move |bounds, _, window, _| {
+                    paint_chevron(window, combo_chevron(bounds, dir), false, chevron);
+                },
             )
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        recorder.update(cx, |p, _| p.bounds = Some(bounds));
-                    },
-                    move |bounds, _, window, _| {
-                        let chevron_bounds = Bounds::new(
-                            point(
-                                bounds.origin.x + bounds.size.width - px(18.0),
-                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
-                            ),
-                            gpui::size(px(10.0), px(5.0)),
-                        );
-                        paint_chevron(window, chevron_bounds, false, chevron);
-                    },
-                )
-                .absolute()
-                .top(px(-1.0))
-                .bottom(px(-1.0))
-                .left(px(-1.0))
-                .right(px(-1.0)),
-            );
+            .absolute()
+            .top(px(-1.0))
+            .bottom(px(-1.0))
+            .left(px(-1.0))
+            .right(px(-1.0)),
+        );
         if enabled {
             let down = over(c.pressed, Some(c.raised));
             face = face.active(move |s| s.bg(rgba(down)));
@@ -1012,29 +1038,30 @@ impl RenderOnce for EditableComboBox {
         .bottom(px(-1.0))
         .left(px(-1.0))
         .right(px(-1.0));
-        let mut opener = div()
+        let dir = program_direction(cx);
+        if dir.is_rtl() {
+            input = input.text_right();
+        }
+        let opener = div()
             .id(ElementId::from((self.id.clone(), "opener")))
             .absolute()
             .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(26.0))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let at = Bounds::new(
-                            point(
-                                bounds.origin.x + bounds.size.width - px(18.0),
-                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
-                            ),
-                            gpui::size(px(10.0), px(5.0)),
-                        );
-                        paint_chevron(window, at, false, chevron);
-                    },
-                )
-                .size_full(),
-            );
+            .bottom_0();
+        let mut opener = if dir.is_rtl() {
+            opener.left_0()
+        } else {
+            opener.right_0()
+        }
+        .w(px(26.0))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    paint_chevron(window, combo_chevron(bounds, dir), false, chevron);
+                },
+            )
+            .size_full(),
+        );
         if enabled {
             let toggler = popup.clone();
             let opened_on = text.clone();
@@ -1051,7 +1078,12 @@ impl RenderOnce for EditableComboBox {
                 window.refresh();
             });
         }
-        let mut frame = field_frame(look, &c);
+        let mut frame = padded_for(
+            field_frame(look, &c),
+            dir,
+            COMBO_TEXT_LEFT,
+            COMBO_TEXT_RIGHT,
+        );
         if enabled {
             frame = menu.attach(frame, cx);
         }
@@ -1060,8 +1092,6 @@ impl RenderOnce for EditableComboBox {
             .id(self.id.clone())
             .a11y_combobox(self.label.unwrap_or_default(), text.clone(), open)
             .role(accesskit::Role::EditableComboBox)
-            .pl(px(COMBO_TEXT_LEFT))
-            .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
             .child(input)
             .child(opener);
@@ -1291,6 +1321,7 @@ impl RenderOnce for ComboPopupList {
             });
         let outside = Rc::clone(&dismiss);
         list = list.on_mouse_down_out(move |_, window, cx| outside(window, cx));
+        let dir = program_direction(cx);
         for (index, text) in items.iter().enumerate() {
             let hover_state = state.clone();
             let mut row = div()
@@ -1302,6 +1333,7 @@ impl RenderOnce for ComboPopupList {
                 .h(px(ComboBox::ROW_HEIGHT))
                 .px(px(6.0))
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .whitespace_nowrap()
                 .on_hover(move |hovered: &bool, window, cx| {
@@ -1382,8 +1414,8 @@ struct HeldArrow {
     _repeat: Task<()>,
 }
 
-/// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
-/// arrows 4 px from the right edge; Up/Down step it, typing commits on Enter
+/// qt-final's `SpinBox`: centred digits between an 8 px start inset and two 12 × 10 step
+/// arrows 4 px from the other edge; Up/Down step it, typing commits on Enter
 /// or when focus leaves.
 pub struct SpinBox {
     input: Entity<InputState>,
@@ -1596,10 +1628,15 @@ impl SpinBox {
         let up = which == SpinArrow::Up;
         let hover = c.hover;
         let pressed = c.pressed;
-        div()
+        let arrow = div()
             .id(if up { "spin-up" } else { "spin-down" })
-            .absolute()
-            .right(px(3.0))
+            .absolute();
+        let arrow = if program_direction(cx).is_rtl() {
+            arrow.left(px(3.0))
+        } else {
+            arrow.right(px(3.0))
+        };
+        arrow
             .top(px(if up {
                 height / 2.0 - 11.0
             } else {
@@ -1667,7 +1704,7 @@ impl Render for SpinBox {
             .text_center()
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         let shown = |value| shown_number(value, self.decimals);
-        let mut frame = field_frame(look, &c)
+        let mut frame = padded_for(field_frame(look, &c), program_direction(cx), 8.0, 20.0)
             .id("hikari-spin-box")
             .role(accesskit::Role::SpinButton)
             .aria_numeric_value(shown(self.value))
@@ -1676,8 +1713,6 @@ impl Render for SpinBox {
             .aria_numeric_value_step(shown(self.step))
             .h(px(height))
             .min_w(px(60.0))
-            .pl(px(8.0))
-            .pr(px(20.0))
             .child(input);
         if let Some(label) = self.aria_label.clone() {
             frame = frame.aria_label(label);
