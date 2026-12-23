@@ -3,7 +3,7 @@ use crate::generated::{Composer, GeneratedView, push_generated};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{GeneratedAssLine, HssId};
-use hikari_subtitle::{Chunked, DocumentParts, Record, SectionKind, SharedLine};
+use hikari_subtitle::{Chunked, DocumentParts, LineId, Record, SectionKind, SharedLine};
 use std::collections::BTreeSet;
 
 /// A generated Line of a source, counted from 0.
@@ -97,7 +97,12 @@ impl ShownGeneratedLines {
         let mut next = parts.next_line_id;
         let mut lines = Vec::new();
         for (_, line) in &self.lines[from..to] {
-            push_generated(&mut lines, std::slice::from_ref(line), &mut next);
+            push_generated(
+                &mut lines,
+                std::slice::from_ref(line),
+                |_| LineId(0),
+                &mut next,
+            );
         }
         let mut sections = parts.sections.iter();
         if let Some(events) = sections.position(|s| s.kind == SectionKind::Events) {
