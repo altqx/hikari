@@ -847,6 +847,13 @@ impl SpellingServiceEntity {
         })
     }
 
+    /// Forgets the check, so the next state is that of a panel that has not checked yet.
+    pub fn end_walk(&mut self) {
+        self.walk = SpellCheckWalk::new(self.spelling_text.clone());
+        self.walk_active_doc_id = None;
+        self.walk_started = false;
+    }
+
     /// Runs one Spellchecker walk step on `session`; the flag says whether the text or dictionary
     /// changed, so the caller emits [`SpellingUiEvent::SpellingChanged`] and notifies.
     pub fn run_walk_op(

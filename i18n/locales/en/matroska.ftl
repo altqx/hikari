@@ -49,6 +49,7 @@ matroska-mux-edit = Edit
 matroska-mux-show-log = Show log
 matroska-mux-chapters-empty = This file has no chapters
 matroska-mux-add-chapter-here = Add chapter here
+matroska-mux-edit-chapters = Edit chapters…
 matroska-mux-tab-output = Output
 matroska-mux-tab-attachments = Attachments
 matroska-mux-tab-chapters = Chapters
@@ -141,6 +142,7 @@ matroska-default-edition-has-chapters =
        *[other] The default edition already has { $count } chapters. Other editions stay as they are.
     }
 matroska-chapters-keep-both = Keep both
+matroska-chapters-in-another-edition = The chapters are in another edition. Edit chapters shows them.
 matroska-chapters-replace = Replace
 matroska-chapters-delete-marked-lines =
     { $count ->
@@ -149,6 +151,44 @@ matroska-chapters-delete-marked-lines =
     }
 matroska-delete-lines = Delete lines
 matroska-keep-lines = Keep lines
+matroska-edit-chapters-title = Edit chapters
+matroska-edit-chapters-title-of = Edit chapters · { $name }
+matroska-edition-number = Edition { $arg1 }
+matroska-edition-default = Default
+matroska-edition-ordered = Ordered
+matroska-chapter-start = Start
+matroska-chapter-end = End
+matroska-chapter-enabled = Enabled
+matroska-add-edition = Add edition
+matroska-nest-chapter = Nest
+matroska-move-chapter-out = Move out
+matroska-delete = Delete
+matroska-add-language = Add language
+matroska-remove-language = Remove
+matroska-chapters-renumber = Renumber names…
+matroska-chapters-shift = Shift times…
+matroska-chapters-snap = Snap to frames
+matroska-chapters-shift-by = Shift by
+matroska-chapters-shift-help = This moves the chapters of every edition. A minus sign moves them earlier.
+matroska-chapters-shift-too-far = Some chapters would end up together at 0:00.
+matroska-chapters-renumber-help = This names the chapters of the selected edition. { "{n}" } is the chapter’s number.
+matroska-chapters-apply = Apply
+matroska-chapters-save = Save
+matroska-chapters-discard = Discard
+matroska-chapters-save-changes = Save the changes to the chapters?
+matroska-chapters-delete-edition =
+    { $count ->
+        [one] Delete this edition with its { $count } chapter?
+       *[other] Delete this edition with its { $count } chapters?
+    }
+matroska-show-chapter-fault = Show
+matroska-chapter-time-not-read = Write times as 0:01:30.090.
+matroska-chapter-language-not-read = Each name needs a language tag, such as en or pt-BR.
+matroska-chapter-ends-before-start = Each chapter must end after it starts.
+matroska-chapter-needs-end = Each chapter in an ordered edition needs an end.
+matroska-chapter-two-names = Two names have the same language.
+matroska-chapters-file-closed = This file is closed, so its chapters can’t be saved.
+matroska-chapters-changed-since = The file’s chapters have changed since. Replace them with these?
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project

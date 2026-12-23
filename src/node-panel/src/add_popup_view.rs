@@ -4,6 +4,7 @@ use gpui::{
     px,
 };
 
+use hikari_shell::LocaleDirectionExt as _;
 use hikari_shell::controls::{ScrollBar, scroll_area};
 
 use crate::controller::{CanvasWireItem, CatalogueEntry};
@@ -525,7 +526,7 @@ pub fn render(
     let mut chip_row = div()
         .w_full()
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .items_center()
         .gap(px(4.0))
         .child(label(lead, pal.muted).whitespace_nowrap());
@@ -581,9 +582,9 @@ pub fn render(
                         .aria_label(t.clone())
                         .h(px(24.0))
                         .flex_shrink_0()
-                        .pl(px(8.0))
-                        .pr(px(8.0))
+                        .px(px(8.0))
                         .flex()
+                        .flex_row_for(pal.dir)
                         .items_center()
                         .text_size(px(11.0))
                         .text_color(pal.muted)
@@ -606,10 +607,10 @@ pub fn render(
                     })
                     .h(px(30.0))
                     .flex_shrink_0()
-                    .pl(px(18.0))
-                    .pr(px(8.0))
+                    .ps_for(pal.dir, px(18.0))
+                    .pe_for(pal.dir, px(8.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .items_center()
                     .gap(px(6.0))
                     .rounded(px(4.0))
@@ -664,6 +665,7 @@ pub fn render(
         .border_color(pal.line)
         .rounded(px(6.0))
         .text_color(pal.text)
+        .text_align_for(pal.dir)
         .overflow_hidden()
         .child(
             div()
@@ -682,7 +684,7 @@ pub fn render(
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .child(scroll_area(
                     div().flex_1().min_w_0().m(px(6.0)),
                     list,
@@ -709,7 +711,7 @@ pub fn render(
         .w_full()
         .p(px(8.0))
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .flex_wrap()
         .gap(px(10.0));
     for (key, text) in [
@@ -721,7 +723,7 @@ pub fn render(
         keys = keys.child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(4.0))
                 .child(keycap(key, pal, cx))
@@ -796,12 +798,12 @@ fn render_preview(
         .child(code_spans(&summary, pal.muted, pal.raised, cx));
     if let Row::Node { entry, .. } = row {
         let port = |name: &str, t: &str, output: bool| {
+            let side = if output { pal.dir.flipped() } else { pal.dir };
             div()
                 .h(px(24.0))
                 .mx(px(8.0))
                 .flex()
-                .when(output, |d| d.flex_row_reverse())
-                .when(!output, |d| d.flex_row())
+                .flex_row_for(side)
                 .items_center()
                 .gap(px(6.0))
                 .child(
@@ -819,7 +821,7 @@ fn render_preview(
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_color(pal.muted)
-                        .when(output, |d| d.text_right())
+                        .text_align_for(side)
                         .child(SharedString::from(name.to_owned())),
                 )
         };

@@ -3,6 +3,7 @@ use gpui::{
     prelude::*, px,
 };
 use hikari_shell::controls::{ControlColours, icon_element, rgba};
+use hikari_shell::{LocaleDirectionExt as _, program_direction};
 
 use crate::template_state::TemplateEditor;
 
@@ -31,7 +32,7 @@ pub fn video_template_badge(window: &Window, cx: &App) -> Option<AnyElement> {
             .role(accesskit::Role::Label)
             .aria_label(text.clone())
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(6.0))
             .px(px(5.0))

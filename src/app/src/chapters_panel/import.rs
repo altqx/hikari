@@ -22,9 +22,9 @@ use hikari_matroska::mux::chapters::{
 use hikari_matroska::mux::{MuxError, find_mkvtoolnix, read_chapters};
 use hikari_mkv_panel::chapters::{
     all_chapter_rows, change_chapters, chapter_rows, chapters_in, drop_empty_names, join_chapters,
-    names_language, replace_chapters, replaced_by, snap_starts,
+    names_language, replace_chapters, replaced_by, snap_times,
 };
-use hikari_mkv_panel::{PANEL_CHAPTERS, chapters_not_changed};
+use hikari_mkv_panel::{EDIT_CHAPTERS_COMMAND, PANEL_CHAPTERS, chapters_not_changed};
 use hikari_seams::MediaTimeline;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{BODY_TEXT, SpinBox, TextField};
@@ -32,8 +32,8 @@ use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DialogButton,
     DialogButtonRole, DialogSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, HotkeyWindow, I18nHandle, LocaleDirectionExt as _, LogSeverity,
-    MenuItem, OpenFileRequest, command_window, log_notice, program_direction, register_panel_menu,
-    show_dialog,
+    MenuItem, OpenFileRequest, command_window, log_notice, media_session_in, program_direction,
+    register_panel_menu, show_dialog,
 };
 use hikari_text_encoding::{suggested_encoding, utf8_from};
 use serde_json::Value;
@@ -57,7 +57,14 @@ const NS_PER_MS: u64 = 1_000_000;
 type Run = fn(WindowId, Entity<DocumentSessionEntity>, &mut App);
 type Available = fn(&App) -> CommandAvailability;
 
-const IMPORTS: [(&str, &str, &str, Run, Available); 4] = [
+const ROWS: [(&str, &str, &str, Run, Available); 5] = [
+    (
+        EDIT_CHAPTERS_COMMAND,
+        "matroska-mux-edit-chapters",
+        "edit",
+        super::editor::open,
+        has_chapters_file,
+    ),
     (
         FROM_FILE,
         "matroska-import-chapter-file",
@@ -90,7 +97,7 @@ const IMPORTS: [(&str, &str, &str, Run, Available); 4] = [
 
 pub(super) fn install(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|registry, _| {
-        for (id, _, _, run, available) in IMPORTS {
+        for (id, _, _, run, available) in ROWS {
             registry.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
             registry.register_handler(id, move |_, window, cx| {
                 let window = command_window(window.as_deref(), cx);
@@ -113,7 +120,7 @@ pub(super) fn install(cx: &mut App) {
             };
             item.into()
         };
-        IMPORTS.map(row).into()
+        ROWS.map(row).into()
     });
 }
 
@@ -270,7 +277,7 @@ fn from_marked_lines(window: WindowId, session: Entity<DocumentSessionEntity>, c
         let effect = String::from_utf8_lossy(&line.effect);
         let start = line.start.value.microseconds() / 1000;
         let mut marked = chapters_from_marked_lines(&[(start, &effect, &text)], &language);
-        snap_starts(&mut marked, |ms| first_shown(timeline?, ms));
+        snap_times(&mut marked, |ms| first_shown(timeline?, ms));
         lines.extend(chapter_rows(&marked).pop().map(|row| MarkedLine {
             id: line.id,
             start_ms: row.start_ms,
@@ -318,8 +325,17 @@ fn snap_to_frames(
 ) {
     if let Some(media) = window_session(cx) {
         let timeline = media.read(cx).timeline();
-        snap_starts(set, |ms| start_of(timeline, ms));
+        snap_times(set, |ms| start_of(timeline, ms));
     }
+}
+
+pub(super) fn snap_start_in(
+    window: WindowId,
+    cx: &App,
+) -> Option<impl Fn(i64) -> Option<i64> + use<>> {
+    let timeline = media_session_in(window, cx)?.read(cx).timeline().clone();
+    timeline.video()?;
+    Some(move |ms| nearest_start(&timeline, ms))
 }
 
 struct IntervalForm {
@@ -504,6 +520,9 @@ fn bring_in(
         log_notice(cx, LogSeverity::Info, title, "");
         return;
     }
+    if refuse_too_many(&set, cx) {
+        return;
+    }
     let open = chapters_in(session.read(cx)).unwrap_or_default();
     let replaced = replaced_by(&open, &set);
     let replace = |open: &ChapterSet, set| (replace_chapters(open, set), 0);
@@ -546,6 +565,16 @@ fn bring_in(
     });
 }
 
+fn refuse_too_many(set: &ChapterSet, cx: &mut App) -> bool {
+    let too_many = all_chapter_rows(set).len() > MOST_CHAPTERS;
+    if too_many {
+        let title = tr("matroska-chapters-not-changed", cx);
+        let text = counted("matroska-too-many-chapters", MOST_CHAPTERS, cx);
+        log_notice(cx, LogSeverity::Warning, title, text);
+    }
+    too_many
+}
+
 fn put_in(
     window: WindowId,
     session: &Entity<DocumentSessionEntity>,
@@ -553,13 +582,12 @@ fn put_in(
     lines: Vec<MarkedLine>,
     cx: &mut App,
 ) {
-    let (set, left_out) = change(&chapters_in(session.read(cx)).unwrap_or_default());
-    if all_chapter_rows(&set).len() > MOST_CHAPTERS {
-        let title = tr("matroska-chapters-not-changed", cx);
-        let text = counted("matroska-too-many-chapters", MOST_CHAPTERS, cx);
-        log_notice(cx, LogSeverity::Warning, title, text);
+    let open = chapters_in(session.read(cx)).unwrap_or_default();
+    let (set, left_out) = change(&open);
+    if refuse_too_many(&set, cx) {
         return;
     }
+    let only_in_others = set != open && chapter_rows(&set) == chapter_rows(&open);
     let name = tr("matroska-import-chapters", cx);
     if let Err(why) = change_chapters(session, &name, |open| *open = set, cx) {
         chapters_not_changed(&why, cx);
@@ -567,6 +595,10 @@ fn put_in(
     }
     if left_out > 0 {
         let title = counted("matroska-chapters-left-out", left_out, cx);
+        log_notice(cx, LogSeverity::Info, title, "");
+    }
+    if only_in_others {
+        let title = tr("matroska-chapters-in-another-edition", cx);
         log_notice(cx, LogSeverity::Info, title, "");
     }
     let now = chapters_in(session.read(cx)).unwrap_or_default();
@@ -609,7 +641,7 @@ fn offer_to_delete(
     });
 }
 
-fn counted(id: &str, count: usize, cx: &App) -> String {
+pub(super) fn counted(id: &str, count: usize, cx: &App) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count);
     let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
