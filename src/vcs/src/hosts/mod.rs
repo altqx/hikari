@@ -1,7 +1,10 @@
 pub mod accounts;
 pub mod api;
+mod checks;
 pub mod client;
 pub mod flows;
+pub mod overview;
+mod read;
 pub mod repositories;
 pub mod shared;
 pub mod sign_in;
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{VcsFailure, VcsProblem};
+use crate::hosts::overview::PullRequestRow;
 
 /// Supported Git hosting platforms per ADR 0035 (Q832).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -463,7 +467,6 @@ pub struct PullRequest {
     pub url: String,
     pub mergeable: bool,
     pub merge_blocked_reason: Option<String>,
-    pub review_requested: bool,
 }
 
 /// One comment inside a pull request conversation or inline review thread.
@@ -518,13 +521,24 @@ pub enum CheckStatus {
 }
 
 /// One CI Check run, commit status, or pipeline job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CheckItem {
-    pub id: String,
     pub name: String,
     pub status: CheckStatus,
-    pub details_url: Option<String>,
-    pub can_rerun: bool,
+    /// Its page at the site, or where the reporter keeps the log.
+    pub url: Option<String>,
+    /// Seconds since 1970.
+    pub started: Option<i64>,
+    pub ended: Option<i64>,
+    /// What the site runs again for it, if the user may do that.
+    #[serde(skip)]
+    pub(crate) run: Option<String>,
+}
+
+impl CheckItem {
+    pub fn can_run_again(&self) -> bool {
+        self.status == CheckStatus::Failed && self.run.is_some()
+    }
 }
 
 /// Parameters for creating a pull request / merge request.
@@ -533,6 +547,9 @@ pub struct CreatePullRequest {
     pub title: String,
     pub body: String,
     pub head_branch: String,
+    /// The owner and name of the repository that has the head branch, if it is another one.
+    #[serde(default)]
+    pub head_repository: Option<String>,
     pub base_branch: String,
     pub draft: bool,
 }
@@ -622,7 +639,8 @@ impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
 
 /// Unified pull-request and CI-checks client across GitHub, GitLab, and Forgejo.
 pub trait GitHostClient: Send + Sync {
-    fn list_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequest>, VcsFailure>;
+    /// The newest open ones.
+    fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure>;
     fn get_pull_request(
         &self,
         repo: &RemoteRepoRef,
@@ -660,10 +678,8 @@ pub trait GitHostClient: Send + Sync {
         method: MergeMethod,
         commit_title: Option<&str>,
     ) -> Result<(), VcsFailure>;
-    fn list_checks(
-        &self,
-        repo: &RemoteRepoRef,
-        git_ref: &str,
-    ) -> Result<Vec<CheckItem>, VcsFailure>;
-    fn rerun_failed_check(&self, repo: &RemoteRepoRef, check_id: &str) -> Result<(), VcsFailure>;
+    fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure>;
+    /// Runs the failed checks of `commit` again, where the user may.
+    fn run_failed_checks_again(&self, repo: &RemoteRepoRef, commit: &str)
+    -> Result<(), VcsFailure>;
 }

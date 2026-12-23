@@ -3,11 +3,12 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::error::{VcsFailure, VcsProblem};
+use crate::hosts::overview::PullRequestRow;
 use crate::hosts::sign_in::{HostSignIn, HostSignIns};
 use crate::hosts::{
-    CheckItem, CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
-    HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequest, PullRequestComment,
-    PullRequestState, RemoteRepoRef, ReviewEvent, ReviewThread, percent_encode, validate_https_url,
+    CheckItem, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest, HttpResponse,
+    HttpTransport, MergeMethod, NewComment, PullRequest, PullRequestComment, PullRequestState,
+    RemoteRepoRef, ReviewEvent, ReviewThread, percent_encode, validate_https_url,
     validate_path_segment,
 };
 
@@ -104,7 +105,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         })
     }
 
-    fn request_raw(
+    pub(super) fn request_raw(
         &self,
         method: &str,
         url: String,
@@ -141,68 +142,146 @@ impl<T: HttpTransport> RestHostClient<T> {
                 Some(sign_in) => excerpt.replace(sign_in.access_token(), "[redacted]"),
                 None => excerpt.into_owned(),
             };
-            let short: String = scrubbed.chars().take(240).collect();
             let problem = match resp.status {
                 401 => VcsProblem::SignInNeeded,
                 404 => VcsProblem::NoFile,
                 _ => VcsProblem::Failed,
             };
-            return Err(VcsFailure::new(
-                problem,
-                format!("Host API error HTTP {}: {}", resp.status, short.trim()),
-            ));
+            return Err(VcsFailure::new(problem, refusal(resp.status, &scrubbed)));
         }
         Ok(resp)
     }
 
-    fn github_graphql_url(&self) -> Result<String, VcsFailure> {
+    /// Where the REST API has this repository.
+    pub(super) fn repo_url(&self, repo: &RemoteRepoRef) -> Result<String, VcsFailure> {
         let base = self.base_url()?;
-        if let Some(root) = base.strip_suffix("/api/v3") {
-            Ok(format!("{root}/api/graphql"))
-        } else {
-            Ok(format!("{base}/graphql"))
+        if self.instance.kind == HostKind::GitLab {
+            return Ok(format!(
+                "{base}/projects/{}",
+                self.encoded_gitlab_project(repo)?
+            ));
         }
+        let (owner, name) = self.encoded_owner_repo(repo)?;
+        Ok(format!("{base}/repos/{owner}/{name}"))
+    }
+
+    /// The pages of a list, `most` at the most. `url` ends where the page number goes.
+    pub(super) fn pages(
+        &self,
+        url: &str,
+        page_size: usize,
+        most: usize,
+    ) -> Result<Vec<Value>, VcsFailure> {
+        let mut all = Vec::new();
+        for page in 1..=most {
+            let answer = self.request_json("GET", format!("{url}{page}"), None)?;
+            let Value::Array(items) = answer else {
+                break;
+            };
+            let is_last = items.len() < page_size;
+            all.extend(items);
+            if is_last {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// The name of the user's account.
+    pub(super) fn user_name(&self) -> Result<String, VcsFailure> {
+        let sign_in = self.sign_ins.read(&self.instance.host)?;
+        let sign_in = sign_in.ok_or_else(|| {
+            VcsFailure::new(
+                VcsProblem::SignInNeeded,
+                "Nobody is signed in to this site.",
+            )
+        })?;
+        Ok(sign_in.username)
+    }
+
+    /// The answer's data. A site can leave out what the token may not see and answer the rest, so
+    /// only a missing `needed` counts as a failure.
+    pub(super) fn graphql(
+        &self,
+        query: &str,
+        variables: Value,
+        needed: &str,
+    ) -> Result<Value, VcsFailure> {
+        let base = self.base_url()?;
+        let mut roots = ["/api/v3", "/api/v4"].into_iter();
+        let url = match roots.find_map(|end| base.strip_suffix(end)) {
+            Some(root) => format!("{root}/api/graphql"),
+            None => format!("{base}/graphql"),
+        };
+        let body = json!({"query": query, "variables": variables});
+        let mut answer = self.request_json("POST", url, Some(body))?;
+        if !answer["data"][needed].is_null() {
+            return Ok(answer["data"].take());
+        }
+        let error = &answer["errors"][0];
+        let problem = match error["type"].as_str() {
+            Some("NOT_FOUND") => VcsProblem::NoFile,
+            None if error.is_null() => VcsProblem::NoFile,
+            _ => VcsProblem::Failed,
+        };
+        let message = error["message"].as_str();
+        let message = message.unwrap_or("The site doesn't show this repository to your account.");
+        Err(VcsFailure::new(problem, message))
     }
 }
 
-impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
-    fn list_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequest>, VcsFailure> {
-        let base = self.base_url()?;
-        match self.instance.kind {
-            HostKind::GitHub => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let url = format!("{base}/repos/{owner}/{name}/pulls?state=open");
-                let arr = self.request_json("GET", url, None)?;
-                Ok(arr
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(parse_github_pr)
-                    .collect())
+/// What the site says about a refused request, in its own words.
+fn refusal(status: u16, body: &str) -> String {
+    let answer: Value = serde_json::from_str(body).unwrap_or_default();
+    let mut said = Vec::new();
+    for reason in [
+        &answer["message"],
+        &answer["error"],
+        &answer["error_description"],
+    ] {
+        match reason {
+            Value::String(reason) => said.push(reason.clone()),
+            Value::Array(reasons) => {
+                said.extend(reasons.iter().filter_map(Value::as_str).map(str::to_owned));
             }
-            HostKind::GitLab => {
-                let path = self.encoded_gitlab_project(repo)?;
-                let url = format!("{base}/projects/{path}/merge_requests?state=opened");
-                let arr = self.request_json("GET", url, None)?;
-                Ok(arr
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(parse_gitlab_mr)
-                    .collect())
-            }
-            HostKind::Forgejo => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let url = format!("{base}/repos/{owner}/{name}/pulls?state=open");
-                let arr = self.request_json("GET", url, None)?;
-                Ok(arr
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(parse_forgejo_pr)
-                    .collect())
-            }
+            Value::Object(fields) => said.extend(
+                fields
+                    .iter()
+                    .map(|(field, reasons)| format!("{field}: {reasons}")),
+            ),
+            _ => {}
         }
+    }
+    let errors = answer["errors"].as_array().into_iter().flatten();
+    said.extend(errors.filter_map(|error| {
+        let reason = error["message"].as_str().or_else(|| error.as_str());
+        reason.map(str::to_owned)
+    }));
+    let said = if said.is_empty() {
+        body.trim()
+    } else {
+        &said.join(" ")
+    };
+    let short: String = said.chars().take(300).collect();
+    format!("{short} (HTTP {status})")
+}
+
+impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
+    fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure> {
+        let overview = self.overview(repo, None, 1)?;
+        Ok(overview.rows(&overview.open).cloned().collect())
+    }
+
+    fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure> {
+        self.checks(repo, commit, None)
+    }
+
+    fn run_failed_checks_again(
+        &self,
+        repo: &RemoteRepoRef,
+        commit: &str,
+    ) -> Result<(), VcsFailure> {
+        self.run_failed_again(repo, &self.checks(repo, commit, None)?)
     }
 
     fn get_pull_request(
@@ -268,61 +347,58 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         repo: &RemoteRepoRef,
         req: &CreatePullRequest,
     ) -> Result<PullRequest, VcsFailure> {
-        let base = self.base_url()?;
-        match self.instance.kind {
-            HostKind::GitHub => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let v = self.request_json(
-                    "POST",
-                    format!("{base}/repos/{owner}/{name}/pulls"),
-                    Some(json!({
-                        "title": req.title,
-                        "body": req.body,
-                        "head": req.head_branch,
-                        "base": req.base_branch,
-                        "draft": req.draft,
-                    })),
-                )?;
-                Ok(parse_github_pr(&v))
+        let at = self.repo_url(repo)?;
+        let is_other = |from: &&String| !from.eq_ignore_ascii_case(&repo.full_path);
+        let from = req.head_repository.as_ref().filter(is_other);
+        let draft_title = |mark: &str| {
+            if req.draft && !req.title.starts_with(mark) {
+                format!("{mark} {}", req.title)
+            } else {
+                req.title.clone()
             }
-            HostKind::GitLab => {
-                let path = self.encoded_gitlab_project(repo)?;
-                let title = if req.draft && !req.title.starts_with("Draft: ") {
-                    format!("Draft: {}", req.title)
-                } else {
-                    req.title.clone()
-                };
-                let v = self.request_json(
-                    "POST",
-                    format!("{base}/projects/{path}/merge_requests"),
-                    Some(json!({
-                        "title": title,
-                        "description": req.body,
-                        "source_branch": req.head_branch,
-                        "target_branch": req.base_branch,
-                    })),
-                )?;
-                Ok(parse_gitlab_mr(&v))
+        };
+        if self.instance.kind == HostKind::GitLab {
+            let mut body = json!({
+                "title": draft_title("Draft:"),
+                "description": req.body,
+                "source_branch": req.head_branch,
+                "target_branch": req.base_branch,
+            });
+            let mut source = at.clone();
+            if let Some(from) = from {
+                body["target_project_id"] = self.request_json("GET", at, None)?["id"].take();
+                source = format!("{}/projects/{}", self.base_url()?, percent_encode(from));
             }
-            HostKind::Forgejo => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let title = if req.draft && !req.title.starts_with("WIP:") {
-                    format!("WIP: {}", req.title)
-                } else {
-                    req.title.clone()
-                };
-                let v = self.request_json(
-                    "POST",
-                    format!("{base}/repos/{owner}/{name}/pulls"),
-                    Some(json!({
-                        "title": title,
-                        "body": req.body,
-                        "head": req.head_branch,
-                        "base": req.base_branch,
-                    })),
-                )?;
-                Ok(parse_forgejo_pr(&v))
-            }
+            let url = format!("{source}/merge_requests");
+            let made = self.request_json("POST", url, Some(body))?;
+            return Ok(parse_gitlab_mr(&made));
+        }
+        let owner = from.and_then(|from| from.split_once('/'));
+        let head = match owner {
+            Some((owner, _)) => format!("{owner}:{}", req.head_branch),
+            None => req.head_branch.clone(),
+        };
+        let mut body = json!({
+            "title": req.title,
+            "body": req.body,
+            "head": head,
+            "base": req.base_branch,
+        });
+        let url = format!("{at}/pulls");
+        if self.instance.kind == HostKind::GitHub {
+            body["draft"] = json!(req.draft);
+            Ok(parse_github_pr(&self.request_json(
+                "POST",
+                url,
+                Some(body),
+            )?))
+        } else {
+            body["title"] = json!(draft_title("WIP:"));
+            Ok(parse_forgejo_pr(&self.request_json(
+                "POST",
+                url,
+                Some(body),
+            )?))
         }
     }
 
@@ -505,11 +581,12 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
                 } else {
                     "mutation($id: ID!) { unresolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
                 };
-                let _ = self.request_json(
-                    "POST",
-                    self.github_graphql_url()?,
-                    Some(json!({"query": mutation, "variables": {"id": thread}})),
-                )?;
+                let needed = if resolved {
+                    "resolveReviewThread"
+                } else {
+                    "unresolveReviewThread"
+                };
+                self.graphql(mutation, json!({"id": thread}), needed)?;
                 Ok(())
             }
             HostKind::GitLab => {
@@ -592,136 +669,9 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
             }
         }
     }
-
-    fn list_checks(
-        &self,
-        repo: &RemoteRepoRef,
-        git_ref: &str,
-    ) -> Result<Vec<CheckItem>, VcsFailure> {
-        let base = self.base_url()?;
-        let encoded_ref = encode_segment("git_ref", git_ref)?;
-        match self.instance.kind {
-            HostKind::GitHub => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let mut items = Vec::new();
-                let runs = self.request_json(
-                    "GET",
-                    format!("{base}/repos/{owner}/{name}/commits/{encoded_ref}/check-runs"),
-                    None,
-                )?;
-                for run in runs["check_runs"].as_array().into_iter().flatten() {
-                    let status = match (
-                        run["status"].as_str().unwrap_or(""),
-                        run["conclusion"].as_str().unwrap_or(""),
-                    ) {
-                        ("completed", "success") => CheckStatus::Passed,
-                        ("completed", "failure" | "timed_out" | "cancelled") => CheckStatus::Failed,
-                        ("completed", _) => CheckStatus::Neutral,
-                        _ => CheckStatus::Running,
-                    };
-                    items.push(CheckItem {
-                        id: id_string(&run["id"]),
-                        name: run["name"].as_str().unwrap_or_default().to_owned(),
-                        status,
-                        details_url: run["html_url"].as_str().map(str::to_owned),
-                        can_rerun: status == CheckStatus::Failed,
-                    });
-                }
-                Ok(items)
-            }
-            HostKind::GitLab => {
-                let path = self.encoded_gitlab_project(repo)?;
-                let jobs = self.request_json(
-                    "GET",
-                    format!("{base}/projects/{path}/pipelines/{encoded_ref}/jobs"),
-                    None,
-                )?;
-                Ok(jobs
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|j| {
-                        let status = match j["status"].as_str().unwrap_or("") {
-                            "success" => CheckStatus::Passed,
-                            "failed" | "canceled" => CheckStatus::Failed,
-                            "running" | "pending" | "created" => CheckStatus::Running,
-                            _ => CheckStatus::Neutral,
-                        };
-                        CheckItem {
-                            id: id_string(&j["id"]),
-                            name: j["name"].as_str().unwrap_or_default().to_owned(),
-                            status,
-                            details_url: j["web_url"].as_str().map(str::to_owned),
-                            can_rerun: status == CheckStatus::Failed,
-                        }
-                    })
-                    .collect())
-            }
-            HostKind::Forgejo => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let statuses = self.request_json(
-                    "GET",
-                    format!("{base}/repos/{owner}/{name}/commits/{encoded_ref}/statuses"),
-                    None,
-                )?;
-                Ok(statuses
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|s| {
-                        let status = match s["status"].as_str().unwrap_or("") {
-                            "success" => CheckStatus::Passed,
-                            "failure" | "error" => CheckStatus::Failed,
-                            "pending" => CheckStatus::Running,
-                            _ => CheckStatus::Neutral,
-                        };
-                        CheckItem {
-                            id: id_string(&s["id"]),
-                            name: s["context"].as_str().unwrap_or_default().to_owned(),
-                            status,
-                            details_url: s["target_url"].as_str().map(str::to_owned),
-                            can_rerun: false,
-                        }
-                    })
-                    .collect())
-            }
-        }
-    }
-
-    fn rerun_failed_check(&self, repo: &RemoteRepoRef, check_id: &str) -> Result<(), VcsFailure> {
-        let base = self.base_url()?;
-        let check = encode_segment("check_id", check_id)?;
-        match self.instance.kind {
-            HostKind::GitHub => {
-                let (owner, name) = self.encoded_owner_repo(repo)?;
-                let _ = self.request_raw(
-                    "POST",
-                    format!("{base}/repos/{owner}/{name}/actions/runs/{check}/rerun-failed-jobs"),
-                    None,
-                )?;
-                Ok(())
-            }
-            HostKind::GitLab => {
-                let path = self.encoded_gitlab_project(repo)?;
-                let _ = self.request_raw(
-                    "POST",
-                    format!("{base}/projects/{path}/jobs/{check}/retry"),
-                    None,
-                )?;
-                Ok(())
-            }
-            HostKind::Forgejo => {
-                let _ = self.encoded_owner_repo(repo)?;
-                Err(VcsFailure::new(
-                    VcsProblem::Failed,
-                    "Forgejo check re-run is not supported for commit statuses.",
-                ))
-            }
-        }
-    }
 }
 
-fn encode_segment(label: &str, value: &str) -> Result<String, VcsFailure> {
+pub(super) fn encode_segment(label: &str, value: &str) -> Result<String, VcsFailure> {
     Ok(percent_encode(validate_path_segment(label, value)?))
 }
 
@@ -758,9 +708,6 @@ fn parse_github_pr(v: &Value) -> PullRequest {
             .as_str()
             .filter(|s| *s != "clean" && *s != "unstable")
             .map(str::to_owned),
-        review_requested: !v["requested_reviewers"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
     }
 }
 
@@ -828,7 +775,6 @@ fn parse_gitlab_mr(v: &Value) -> PullRequest {
         url: v["web_url"].as_str().unwrap_or_default().to_owned(),
         mergeable: status == "mergeable",
         merge_blocked_reason: (status != "mergeable").then(|| status.to_owned()),
-        review_requested: !v["reviewers"].as_array().is_none_or(Vec::is_empty),
     }
 }
 
@@ -895,9 +841,6 @@ fn parse_forgejo_pr(v: &Value) -> PullRequest {
         url: v["html_url"].as_str().unwrap_or_default().to_owned(),
         mergeable: v["mergeable"].as_bool().unwrap_or(true),
         merge_blocked_reason: None,
-        review_requested: !v["requested_reviewers"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
     }
 }
 

@@ -65,7 +65,7 @@ pub fn handle_hosts_operation(
     let repo = resolve_repo(ctx, params)?;
     match op {
         "hosts.pull_requests" => {
-            let prs = client.list_pull_requests(&repo).map_err(map_host_err)?;
+            let prs = client.open_pull_requests(&repo).map_err(map_host_err)?;
             Ok(json!({"pull_requests": prs}))
         }
         "hosts.pull_request" => {
@@ -84,6 +84,7 @@ pub fn handle_hosts_operation(
                     .unwrap_or_default()
                     .to_owned(),
                 head_branch: req_str(params, "head")?.to_owned(),
+                head_repository: None,
                 base_branch: req_str(params, "base")?.to_owned(),
                 draft: params
                     .get("draft")
@@ -187,14 +188,14 @@ pub fn handle_hosts_operation(
         "hosts.checks" => {
             let git_ref =
                 validate_path_segment("ref", req_str(params, "ref")?).map_err(invalid_param_err)?;
-            let checks = client.list_checks(&repo, git_ref).map_err(map_host_err)?;
+            let checks = client.checks_of(&repo, git_ref).map_err(map_host_err)?;
             Ok(json!({"checks": checks}))
         }
         "hosts.checks_rerun" => {
-            let check_id = validate_path_segment("check_id", req_str(params, "check_id")?)
-                .map_err(invalid_param_err)?;
+            let git_ref =
+                validate_path_segment("ref", req_str(params, "ref")?).map_err(invalid_param_err)?;
             client
-                .rerun_failed_check(&repo, check_id)
+                .run_failed_checks_again(&repo, git_ref)
                 .map_err(map_host_err)?;
             Ok(json!({"ok": true}))
         }

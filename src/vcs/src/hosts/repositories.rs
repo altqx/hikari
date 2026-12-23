@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::client::RestHostClient;
+use crate::hosts::read::text;
 use crate::hosts::{HostKind, HttpTransport, percent_encode, validate_path_segment};
 
 const MOST_PAGES: usize = 10;
@@ -39,29 +40,7 @@ pub struct NewRepository {
     pub is_private: bool,
 }
 
-fn text(value: &Value, name: &str) -> String {
-    value[name].as_str().unwrap_or_default().to_owned()
-}
-
 impl<T: HttpTransport> RestHostClient<T> {
-    /// All pages of a list. `path` ends where the page number goes.
-    fn pages(&self, path: &str, page_size: usize) -> Result<Vec<Value>, VcsFailure> {
-        let base = self.base_url()?;
-        let mut all = Vec::new();
-        for page in 1..=MOST_PAGES {
-            let answer = self.request_json("GET", format!("{base}{path}{page}"), None)?;
-            let Value::Array(items) = answer else {
-                break;
-            };
-            let is_last = items.len() < page_size;
-            all.extend(items);
-            if is_last {
-                break;
-            }
-        }
-        Ok(all)
-    }
-
     fn read_repository(&self, value: &Value) -> Option<SiteRepository> {
         let (name, address) = match self.instance().kind {
             HostKind::GitHub | HostKind::Forgejo => ("full_name", "clone_url"),
@@ -87,7 +66,8 @@ impl<T: HttpTransport> RestHostClient<T> {
             ),
             HostKind::Forgejo => ("/user/repos?limit=50&page=", 50),
         };
-        let found = self.pages(path, page_size)?;
+        let url = format!("{}{path}", self.base_url()?);
+        let found = self.pages(&url, page_size, MOST_PAGES)?;
         Ok(found
             .iter()
             .filter_map(|value| self.read_repository(value))
@@ -101,7 +81,8 @@ impl<T: HttpTransport> RestHostClient<T> {
             HostKind::GitLab => ("/groups?min_access_level=30&per_page=100&page=", 100),
             HostKind::Forgejo => ("/user/orgs?limit=50&page=", 50),
         };
-        let groups = self.pages(path, page_size)?;
+        let url = format!("{}{path}", self.base_url()?);
+        let groups = self.pages(&url, page_size, MOST_PAGES)?;
         let groups = groups.iter().filter_map(|value| {
             let (name, group) = match self.instance().kind {
                 HostKind::GitHub => (text(value, "login"), Group::Named),
