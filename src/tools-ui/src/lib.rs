@@ -109,11 +109,10 @@ pub use problems_panel::{
     ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, READING_SOURCE, ReadingProblemsSettings,
-    ReadingProblemsSource, SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle,
-    apply_problem_fix, compute_graph_line_problems, compute_graph_line_problems_with,
-    compute_reading_problems, compute_reading_problems_with, line_editor_squiggles,
-    problem_markers, project_utf16_for_hidden_tags, qc_notes_menu_rows, quick_fixes_at_caret,
-    seam_severity, severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
+    ReadingProblemsSource, SeverityCountChip, SourceCountChip, apply_problem_fix,
+    compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
+    compute_reading_problems_with, problem_markers, qc_notes_menu_rows, quick_fixes_at_caret,
+    seam_severity, severity_from_id, severity_id,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,

@@ -1,3 +1,5 @@
+use hikari_shell::ShowFocusedContextMenu;
+
 use super::*;
 
 impl EditorPanel {
@@ -13,9 +15,6 @@ impl EditorPanel {
         let folded = |g: usize| active[g] && g >= shown;
         let any_folded = (0..4).any(folded);
         self.folded_groups = [folded(0), folded(1), folded(2), folded(3)];
-        if !any_folded {
-            self.folded_menu_open = false;
-        }
 
         let mut strip = div()
             .id("tagStrip")
@@ -43,9 +42,13 @@ impl EditorPanel {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.toggle_format_tag(tag, Some(window), cx);
-                })),
+                .on_click(cx.listener(
+                    move |this, click: &ClickEvent, window, cx| {
+                        if !this.sets_shortcut(action, click, window, cx) {
+                            this.toggle_format_tag(tag, Some(window), cx);
+                        }
+                    },
+                )),
             );
         }
 
@@ -65,8 +68,10 @@ impl EditorPanel {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.choose_font(window, cx);
+                .on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
+                    if !this.sets_shortcut("EDITBOX_CHANGE_FONT", click, window, cx) {
+                        this.choose_font(window, cx);
+                    }
                 })),
             );
             for slot in 1..=4usize {
@@ -88,8 +93,10 @@ impl EditorPanel {
                     )
                     .child(record_bounds(&anchor))
                     .when(editable, |el| {
-                        el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_colour_dialog_with_click(slot as i32, false, cx);
+                        el.on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                            if !this.sets_shortcut(COLOUR_ACTIONS[slot - 1], click, window, cx) {
+                                this.open_colour_dialog_with_click(slot as i32, false, cx);
+                            }
                         }))
                         .on_mouse_down(
                             MouseButton::Right,
@@ -140,8 +147,10 @@ impl EditorPanel {
                         cx,
                     )
                     .on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.run_translation_tool(id, window, cx);
+                        move |this, click: &ClickEvent, window, cx| {
+                            if !this.sets_shortcut(action, click, window, cx) {
+                                this.run_translation_tool(id, window, cx);
+                            }
                         },
                     )),
                 );
@@ -208,7 +217,8 @@ impl EditorPanel {
                 } else {
                     button.tag.clone()
                 };
-                let tip = self.mapped_tip(&tip_text, &format!("EDITBOX_TAG_BUTTON{}", idx + 1), cx);
+                let action = format!("EDITBOX_TAG_BUTTON{}", idx + 1);
+                let tip = self.mapped_tip(&tip_text, &action, cx);
                 let content: AnyElement = if button.icon.is_empty() {
                     div()
                         .text_color(colour_to_rgba(if editable {
@@ -222,7 +232,22 @@ impl EditorPanel {
                     icon(&button.icon, 16.0, editable, window, cx)
                 };
                 let tags = self.anchors.tags.clone();
-                let el = tool_frame(("tagButton", idx), &theme, editable, false, false)
+                let field = EditorFocusField::TagButton(idx);
+                let el = self
+                    .holding_focus(
+                        field,
+                        tool_frame(("tagButton", idx), &theme, editable, false, false),
+                    )
+                    .when(self.is_tabbed_to(field, window, cx), |el| {
+                        el.child(tool_focus_outline(cx))
+                    })
+                    .on_action(
+                        cx.listener(move |this, _: &ShowFocusedContextMenu, window, cx| {
+                            let button = this.tag_button_bounds(idx);
+                            let at = button.unwrap_or_default().bottom_left();
+                            this.show_tag_button_menu(idx, button, at, window, cx);
+                        }),
+                    )
                     .px(px(TAG_BUTTON_PADDING))
                     .child(
                         canvas(
@@ -242,15 +267,17 @@ impl EditorPanel {
                     .a11y_button(name)
                     .child(content)
                     .when(editable, |el| {
-                        el.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.trigger_tag_button(idx, Some(window), cx);
+                        el.on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                            if !this.sets_shortcut(&action, click, window, cx) {
+                                this.trigger_tag_button(idx, Some(window), cx);
+                            }
                         }))
                     })
-                    .on_mouse_down(
+                    .on_mouse_up(
                         MouseButton::Right,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            let anchor = this.anchors.tags.take().get(idx).copied();
-                            this.open_edit_tag_button_popover(idx, anchor, window, cx);
+                        cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                            let button = this.tag_button_bounds(idx);
+                            this.show_tag_button_menu(idx, button, event.position, window, cx);
                         }),
                     );
                 strip = strip.child(with_tip(el, tip));
@@ -284,35 +311,28 @@ impl EditorPanel {
         if any_folded {
             let more = self.tr("workspace-more-options", cx);
             let anchor = self.anchors.more.clone();
-            strip = strip.child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(
-                        tool_button(
-                            "tagStripMore",
-                            "menu-more",
-                            more.clone(),
-                            more,
-                            ToolState {
-                                enabled: true,
-                                checked: self.folded_menu_open,
-                            },
-                            window,
-                            cx,
-                        )
-                        .child(record_bounds(&anchor))
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.folded_menu_open = !this.folded_menu_open;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .when(self.folded_menu_open, |el| {
-                        el.child(self.render_more_menu(window, cx))
-                    }),
-            );
+            let state = ToolState {
+                enabled: true,
+                checked: false,
+            };
+            let button = tool_button(
+                "tagStripMore",
+                "menu-more",
+                more.clone(),
+                more,
+                state,
+                window,
+                cx,
+            )
+            .child(record_bounds(&anchor))
+            .when(
+                self.is_tabbed_to(EditorFocusField::MoreOptions, window, cx),
+                |el| el.child(tool_focus_outline(cx)),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.show_folded_menu(window, cx);
+            }));
+            strip = strip.child(self.holding_focus(EditorFocusField::MoreOptions, button));
         }
 
         strip
@@ -340,7 +360,19 @@ impl EditorPanel {
             }))
     }
 
-    fn run_translation_tool(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn tag_button_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
+        let all = self.anchors.tags.take();
+        let bounds = all.get(index).copied();
+        self.anchors.tags.set(all);
+        bounds
+    }
+
+    pub(super) fn run_translation_tool(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match id {
             "pasteAllToTranslation" => {
                 self.paste_all_to_translation(cx);
@@ -354,7 +386,7 @@ impl EditorPanel {
         }
     }
 
-    fn choose_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let role = self.active_role;
         let (start, end) = {
             let r = self.input_for(role).read(cx).selected_range_utf16();
@@ -501,16 +533,26 @@ impl EditorPanel {
             SharedString::from(self.alignment_tooltip(cx))
         };
         let open = self.alignment_popover.open;
-        let button = tool_frame("alignmentChoice", &theme, enabled, false, open)
+        let button = self
+            .holding_focus(
+                EditorFocusField::Alignment,
+                tool_frame("alignmentChoice", &theme, enabled, false, open),
+            )
             .w(px(TOOL))
             .a11y_button(label)
             .child(icon(&role, 16.0, enabled, window, cx))
+            .when(
+                self.is_tabbed_to(EditorFocusField::Alignment, window, cx),
+                |el| el.child(tool_focus_outline(cx)),
+            )
             .when(enabled, |el| {
-                el.on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                el.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     if this.alignment_popover.open {
                         this.close_alignment_popover(cx);
                     } else {
-                        this.open_alignment_popover(!event.is_keyboard(), cx);
+                        let keyed = this.focused_field == EditorFocusField::Alignment
+                            && this.controls_focus.is_focused(window);
+                        this.open_alignment_popover(!keyed, cx);
                     }
                 }))
                 .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
@@ -569,7 +611,7 @@ impl EditorPanel {
         for row in [[7, 8, 9], [4, 5, 6], [1, 2, 3]] {
             let mut line = div().flex().flex_row_for(self.layout_dir).gap(px(2.0));
             for n in row {
-                let name = SharedString::from(crate::fields::alignment_tooltip(i18n, n, false));
+                let name = SharedString::from(crate::fields::alignment_name(i18n, n));
                 let checked = n == current;
                 let ring = keyed && n == self.alignment_popover.highlighted;
                 let cell = tool_frame(("alignmentCell", n as usize), &theme, true, checked, false)
@@ -609,289 +651,6 @@ impl EditorPanel {
                         }
                     }))
                     .child(grid),
-            ),
-        )
-        .with_priority(1)
-    }
-
-    fn render_more_menu(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let editable = self.state.editable() && self.state.has_line();
-        let [look, translation, align, custom] = self.folded_groups;
-        let mut menu = div().flex().flex_col().py(px(4.0)).min_w(px(220.0));
-        let item = |id: ElementId,
-                    role: &str,
-                    text: SharedString,
-                    keys: Option<String>,
-                    enabled: bool,
-                    checked: bool,
-                    window: &Window,
-                    cx: &App| {
-            div()
-                .id(id)
-                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                .px(px(8.0))
-                .flex()
-                .flex_row_for(self.layout_dir)
-                .items_center()
-                .gap(px(8.0))
-                .when(checked, |el| el.bg(colour_to_rgba(roles.select())))
-                .when(enabled, |el| {
-                    el.hover(|s| s.bg(colour_to_rgba(roles.hover())))
-                })
-                .text_color(colour_to_rgba(if enabled {
-                    roles.text()
-                } else {
-                    roles.disabled()
-                }))
-                .a11y_menu_item(
-                    text.clone(),
-                    keys.clone().map(SharedString::from),
-                    checked.then_some(true),
-                    !enabled,
-                )
-                .child(icon(role, 16.0, enabled, window, cx))
-                .child(div().flex_grow(1.0).child(text))
-                .children(keys.map(|k| {
-                    div()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(SharedString::from(k))
-                }))
-        };
-        let separator = || {
-            div()
-                .my(px(4.0))
-                .h(px(1.0))
-                .bg(colour_to_rgba(roles.line()))
-        };
-        let keys = |action: &str| shortcut_text(action, cx);
-        if look {
-            menu = menu.child(
-                item(
-                    "foldedFont".into(),
-                    "tag-font",
-                    self.tr("editor-choose-font", cx),
-                    keys("EDITBOX_CHANGE_FONT"),
-                    editable,
-                    false,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.folded_menu_open = false;
-                    this.choose_font(window, cx);
-                })),
-            );
-            for slot in 1..=4usize {
-                menu = menu.child(
-                    item(
-                        ("foldedColour", slot).into(),
-                        COLOUR_ICONS[slot - 1],
-                        self.tr(COLOUR_KEYS[slot - 1], cx),
-                        keys(COLOUR_ACTIONS[slot - 1]),
-                        editable,
-                        false,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.folded_menu_open = false;
-                            this.open_colour_dialog_with_click(slot as i32, false, cx);
-                        },
-                    )),
-                );
-            }
-            if translation || align || custom {
-                menu = menu.child(separator());
-            }
-        }
-        if translation {
-            for (id, role, key, action) in [
-                (
-                    "pasteAllToTranslation",
-                    "paste-translation",
-                    "editor-paste-all",
-                    "EDITBOX_PASTE_ALL_TO_TRANSLATION",
-                ),
-                (
-                    "pasteSelectionToTranslation",
-                    "paste-selection-translation",
-                    "editor-paste-the-selected-text",
-                    "EDITBOX_PASTE_SELECTION_TO_TRANSLATION",
-                ),
-                (
-                    "commentOutOriginal",
-                    "comment-original",
-                    "editor-comment-out-original",
-                    "EDITBOX_HIDE_ORIGINAL",
-                ),
-            ] {
-                menu = menu.child(
-                    item(
-                        id.into(),
-                        role,
-                        self.tr(key, cx),
-                        keys(action),
-                        editable,
-                        false,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.folded_menu_open = false;
-                            this.run_translation_tool(id, window, cx);
-                        },
-                    )),
-                );
-            }
-            menu = menu
-                .child(
-                    item(
-                        "foldedNotConfirmed".into(),
-                        "unconfirmed",
-                        self.tr("translation-unconfirmed", cx),
-                        None,
-                        editable,
-                        self.state.unconfirmed(),
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.folded_menu_open = false;
-                        this.toggle_unconfirmed(cx);
-                    })),
-                )
-                .child(
-                    item(
-                        "foldedMovingTags".into(),
-                        "moving-tags",
-                        self.tr("translation-tags-from-original", cx),
-                        None,
-                        true,
-                        self.state.move_tags(),
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &ClickEvent, window, cx| {
-                            this.folded_menu_open = false;
-                            let next = !this.state.move_tags();
-                            this.set_move_tags(next, Some(window), cx);
-                        },
-                    )),
-                );
-            if align || custom {
-                menu = menu.child(separator());
-            }
-        }
-        if align {
-            let enabled = editable && self.state.ass_fields();
-            let current = if self.state.alignment_mixed() {
-                0
-            } else {
-                self.state.alignment()
-            };
-            let i18n = self.i18n.read(cx).runtime();
-            for n in [7, 8, 9, 4, 5, 6, 1, 2, 3] {
-                let name = SharedString::from(crate::fields::alignment_tooltip(i18n, n, false));
-                menu = menu.child(
-                    item(
-                        ("foldedAlignment", n as usize).into(),
-                        &format!("alignment-{n}"),
-                        name,
-                        None,
-                        enabled,
-                        n == current,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.folded_menu_open = false;
-                            this.click_alignment_cell(n, Some(window), cx);
-                        },
-                    )),
-                );
-            }
-            if custom {
-                menu = menu.child(separator());
-            }
-        }
-        if custom {
-            for idx in 0..self.tag_buttons.count() {
-                let Some(button) = self.tag_buttons.button(idx) else {
-                    continue;
-                };
-                let text = SharedString::from(if button.name.is_empty() {
-                    button.tag.clone()
-                } else {
-                    button.name.clone()
-                });
-                let role = button.icon.clone();
-                menu = menu.child(
-                    item(
-                        ("foldedTagButton", idx).into(),
-                        &role,
-                        text,
-                        keys(&format!("EDITBOX_TAG_BUTTON{}", idx + 1)),
-                        editable,
-                        false,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.trigger_folded_tag_button(idx, Some(window), cx);
-                        },
-                    )),
-                );
-            }
-            if !self.tag_buttons.is_full() {
-                menu = menu.child(
-                    item(
-                        "foldedAddTagButton".into(),
-                        "add",
-                        self.tr("editor-add-a-tag-button", cx),
-                        None,
-                        true,
-                        false,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &ClickEvent, window, cx| {
-                            this.folded_menu_open = false;
-                            let anchor = this.anchors.more.get();
-                            this.open_add_tag_button_popover(anchor, window, cx);
-                        },
-                    )),
-                );
-            }
-        }
-        deferred(
-            anchored().snap_to_window().child(
-                div()
-                    .id("tagStripMoreMenu")
-                    .mt(px(TOOL))
-                    .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                    .bg(colour_to_rgba(roles.panel()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .shadow_md()
-                    .occlude()
-                    .child(hikari_shell::covers_web_views())
-                    .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.folded_menu_open = false;
-                        cx.notify();
-                    }))
-                    .child(menu),
             ),
         )
         .with_priority(1)

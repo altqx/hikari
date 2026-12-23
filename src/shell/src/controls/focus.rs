@@ -87,6 +87,11 @@ fn mark_tab_focus(focus: &FocusHandle, by_key: bool, window: &mut Window, cx: &m
     });
 }
 
+/// Qt's `PopupFocusReason`: the focused control gets no ring back when its popup closes.
+pub fn forget_tab_focus(cx: &mut App) {
+    cx.set_global(TabFocus::default());
+}
+
 /// Focused by Tab, Shift+Tab or [`focus_as_tab`]: Qt's `visualFocus`, when a control shows its
 /// focus outline.
 pub fn tab_focused(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
