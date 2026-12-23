@@ -5,9 +5,9 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, EditableComboBox, FieldError, RADIUS, Segment,
-    SegmentedButtons, TextField, ToolButton, control_focus, focus_outline, rgba, tab_focused,
-    with_tooltip,
+    Button, CheckBox, ComboBox, ControlColours, EditableComboBox, FieldError, RADIUS, ScrollBar,
+    Segment, SegmentedButtons, TextField, ToolButton, control_focus, focus_outline, rgba,
+    tab_focused, with_tooltip,
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, UiFont, UiFontStyled as _, active_theme,
@@ -30,6 +30,7 @@ const TOOL_GAP: f32 = 2.0;
 const BUTTON_PADDING: f32 = 12.0;
 const LABEL_GAP: f32 = 8.0;
 const STYLES_WIDTH: f32 = 240.0;
+const OPTIONS_BAR_WIDTH: f32 = 10.0;
 
 const SCOPES: [(FindScope, &str); 3] = [
     (FindScope::Document, "search-this-document"),
@@ -825,9 +826,11 @@ impl FindReplacePanelView {
             });
         let beside_results = self.results_pane_visible() && !wide;
         div()
-            .id("findOptions")
+            .relative()
+            .flex()
+            .flex_col()
             .ms_for(dir, px(FOLD_WIDTH + GAP))
-            .overflow_scroll()
+            .pe_for(dir, px(OPTIONS_BAR_WIDTH))
             .min_h_0()
             .when(beside_results, |d| {
                 d.flex_none().max_h(self.size.height * 0.45)
@@ -835,11 +838,19 @@ impl FindReplacePanelView {
             .when(!beside_results, |d| d.flex_1())
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(if wide { 6.0 } else { 2.0 }))
-                    .children(rows),
+                    .id("findOptions")
+                    .min_h_0()
+                    .overflow_scroll()
+                    .track_scroll(&self.options_scroll)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(if wide { 6.0 } else { 2.0 }))
+                            .children(rows),
+                    ),
             )
+            .child(ScrollBar::vertical("findOptionsBar", &self.options_scroll).at_edge())
             .into_any_element()
     }
 
