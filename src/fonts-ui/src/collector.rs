@@ -14,11 +14,11 @@ use hikari_fonts::{
     CollectorResult, CollectorReview, FileReader, FolderCollectorOutput, FontAttachment,
     FontCollector, FontError, FontServicePort, MatroskaFont, MatroskaFontTab,
     MatroskaFontTabStatus, MatroskaFontsSaved, NoteKind, PlaceProblem, UsedFace, UsedFaceStatus,
-    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, is_taken, read_matroska_fonts,
-    save_matroska_fonts,
+    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, is_mkv_extension, is_taken,
+    read_matroska_font_tabs, save_matroska_fonts, usable_matroska_fonts,
 };
 use hikari_i18n::I18n;
-use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader, MatroskaError};
+use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsEntity, WorkspaceEntity,
@@ -139,6 +139,8 @@ pub struct FontCollectorEntity {
     files_copied_instead: usize,
     attach_warnings: Vec<String>,
     outcome_text: String,
+    /// Videos of other tabs that gave no fonts, and why.
+    videos_left_out: String,
     outcome_failed: bool,
     review_text: String,
     output_folder: Option<PathBuf>,
@@ -180,6 +182,7 @@ impl FontCollectorEntity {
             files_copied_instead: 0,
             attach_warnings: Vec::new(),
             outcome_text: String::new(),
+            videos_left_out: String::new(),
             outcome_failed: false,
             review_text: String::new(),
             output_folder: None,
@@ -439,7 +442,7 @@ impl FontCollectorEntity {
             replace_archive,
         };
         if from_mkv {
-            self.check_matroska(target, cx);
+            self.check_matroska(target, all_tabs, cx);
             return Ok(());
         }
         self.documents = self.documents_to_check(
@@ -534,6 +537,11 @@ impl FontCollectorEntity {
                 .collect(),
             font_folders: font_folders.into_iter().collect(),
             fonts: self.catalogs.read(cx).environment().external_fonts,
+            videos: self
+                .documents
+                .iter()
+                .filter_map(|(_, id, _)| self.catalogs.read(cx).video(*id, cx))
+                .collect(),
         };
         let (faces, checked) = mpsc::channel();
         self.run(
@@ -573,25 +581,38 @@ impl FontCollectorEntity {
         true
     }
 
-    fn check_matroska(&mut self, target: RunTarget, cx: &mut Context<Self>) {
-        let Some(video) = self.video_path(cx) else {
-            return;
+    fn check_matroska(&mut self, target: RunTarget, all_tabs: bool, cx: &mut Context<Self>) {
+        let mut videos = if all_tabs {
+            self.tab_videos(cx)
+        } else {
+            Vec::new()
         };
-        let path = video.clone();
+        if videos.is_empty() {
+            videos.extend(self.video_path(cx));
+        }
         self.run(
             move |cancel| {
-                let fonts = read_matroska_fonts(
-                    &EbmlAttachmentReader,
-                    &path,
-                    AttachmentReadLimits::default(),
-                );
-                (fonts, cancel.load(Ordering::Relaxed))
+                let limits = AttachmentReadLimits::default();
+                read_matroska_font_tabs(&EbmlAttachmentReader, &videos, limits, cancel)
             },
-            move |this, (fonts, stopped), took, cx| {
-                this.matroska_checked(target, &video, fonts, stopped, took, cx);
-            },
+            move |this, tabs, took, cx| this.matroska_checked(target, tabs, took, cx),
             cx,
         );
+    }
+
+    /// Every open tab's video, in the tabs' order; one that several tabs have is listed once.
+    fn tab_videos(&self, cx: &App) -> Vec<PathBuf> {
+        let documents = self
+            .workspace
+            .as_ref()
+            .map_or(&[][..], |workspace| workspace.read(cx).open_documents());
+        let catalogs = self.catalogs.read(cx);
+        let mut listed = BTreeSet::new();
+        documents
+            .iter()
+            .filter_map(|&document| catalogs.video(document, cx))
+            .filter(|video| listed.insert(video.clone()))
+            .collect()
     }
 
     fn run<T: Send + 'static>(
@@ -674,48 +695,50 @@ impl FontCollectorEntity {
     fn matroska_checked(
         &mut self,
         target: RunTarget,
-        video: &Path,
-        fonts: Result<Vec<MatroskaFont>, MatroskaError>,
-        stopped: bool,
+        tabs: Option<Vec<MatroskaFontTab>>,
         took: Duration,
         cx: &mut Context<Self>,
     ) {
-        let fonts = match fonts {
-            Ok(fonts) if !stopped && !fonts.is_empty() => fonts,
-            fonts => {
-                let id = match fonts {
-                    _ if stopped => "fonts-cancelled-nothing-was-written",
-                    Ok(_) => "fonts-loaded-mkv-file-does-not",
-                    Err(_) => "fonts-cannot-open-mkv-file",
-                };
-                self.nothing_written(id, took, cx);
-                return;
-            }
+        let Some(tabs) = tabs else {
+            self.nothing_written("fonts-cancelled-nothing-was-written", took, cx);
+            return;
         };
-        self.files_to_write = fonts.len();
-        self.rows = fonts
+        if let [tab] = &tabs[..]
+            && let Some(id) = log::left_out(tab.status)
+        {
+            self.nothing_written(id, took, cx);
+            return;
+        }
+        self.videos_left_out = self.with_text(cx, |text| log::videos_left_out(text, &tabs));
+        let app: &App = cx;
+        let named = |video: &str| self.say("fonts-video", &[video], app);
+        let rows: Vec<CollectorRowView> = tabs
             .iter()
-            .map(|font| CollectorRowView {
+            .flat_map(|tab| tab.fonts.iter().map(move |font| (tab, font)))
+            .map(|(tab, font)| CollectorRowView {
                 family: font.name.clone(),
                 bold: 400,
                 italic: false,
                 state: CollectorRowState::Found,
                 file: font.name.clone(),
                 lines: 0,
-                notes: String::new(),
+                notes: named(&tab.video_path),
                 simulated_bold: false,
                 simulated_italic: false,
                 first_use: None,
             })
             .collect();
-        if target.action == CollectorAction::Check {
+        self.files_to_write = rows.len();
+        self.rows = rows;
+        self.log_text.clone_from(&self.videos_left_out);
+        if target.action == CollectorAction::Check || self.rows.is_empty() {
             self.set_stage(CollectorStage::Done, cx);
             return;
         }
         let tab = MatroskaFontTab {
-            video_path: video.to_string_lossy().into_owned(),
+            video_path: String::new(),
             status: MatroskaFontTabStatus::Fonts,
-            fonts,
+            fonts: tabs.into_iter().flat_map(|tab| tab.fonts).collect(),
         };
         self.stage_run(target, Collected::Matroska(tab), took, cx);
     }
@@ -883,7 +906,7 @@ impl FontCollectorEntity {
         let subtitles = self.subtitles_name(target.subtitles, cx);
         let mut rows = std::mem::take(&mut self.rows);
         let (log_text, outcome, failed) = self.with_text(cx, |text| {
-            let mut out = String::new();
+            let mut out = self.videos_left_out.clone();
             let (outcome, failed) = match &written {
                 Written::Subtitles(review, result) => {
                     out.push_str(&log::retrieved(text, review));
@@ -920,7 +943,8 @@ impl FontCollectorEntity {
             };
             out.push_str(&outcome);
             out.push_str(&log::finished_in(text, took));
-            let outcome = log::kept(text, target.action, kept) + &outcome;
+            let kept = log::kept(text, target.action, kept);
+            let outcome = format!("{}{kept}{outcome}", self.videos_left_out);
             (out, outcome.trim_end().replace('\n', " "), failed)
         });
         self.rows = rows;
@@ -1006,6 +1030,7 @@ impl FontCollectorEntity {
         self.files_copied_instead = 0;
         self.attach_warnings.clear();
         self.outcome_text.clear();
+        self.videos_left_out.clear();
         self.outcome_failed = false;
         self.review_text.clear();
         self.documents.clear();
@@ -1067,6 +1092,7 @@ struct CheckJob {
     documents: Vec<(i32, SubtitleDocument)>,
     font_folders: Vec<PathBuf>,
     fonts: Vec<FontAttachment>,
+    videos: BTreeSet<PathBuf>,
 }
 
 impl CheckJob {
@@ -1092,7 +1118,8 @@ impl CheckJob {
                 }
             })
             .collect();
-        let mut fonts = FolderFonts::load(self.font_folders).fonts;
+        let mut fonts: Vec<_> = self.videos.iter().flat_map(|v| video_fonts(v)).collect();
+        fonts.extend(FolderFonts::load(self.font_folders).fonts);
         fonts.extend(self.fonts);
         let read: FileReader = Arc::new(|path| std::fs::read(path).ok().map(Arc::from));
         FontCollector::new(self.service.as_ref(), Some(read)).prepare(
@@ -1105,6 +1132,21 @@ impl CheckJob {
             }),
         )
     }
+}
+
+/// The fonts attached to `video`, named as if it were a folder so it shows where they come from.
+fn video_fonts(video: &Path) -> Vec<FontAttachment> {
+    if !is_mkv_extension(&video.to_string_lossy()) {
+        return Vec::new();
+    }
+    let limits = AttachmentReadLimits::default();
+    usable_matroska_fonts(&EbmlAttachmentReader, video, limits)
+        .into_iter()
+        .map(|font| FontAttachment {
+            name: video.join(font.name).to_string_lossy().into_owned(),
+            bytes: font.data,
+        })
+        .collect()
 }
 
 fn write(

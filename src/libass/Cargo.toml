@@ -15,6 +15,7 @@ default = []
 vcpkg = []
 
 [dependencies]
+hikari-fonts = { path = "../fonts" }
 hikari-seams.workspace = true
 hikari-video = { path = "../video" }
 rayon = "=1.12.0"
@@ -27,7 +28,6 @@ hikari-vcpkg-build.workspace = true
 hikari-api = { path = "../api" }
 hikari-ass = { path = "../ass" }
 hikari-document = { path = "../document" }
-hikari-fonts = { path = "../fonts" }
 hikari-grid-core = { path = "../grid-core" }
 hikari-perf = { path = "../perf" }
 hikari-subtitle = { path = "../subtitle" }

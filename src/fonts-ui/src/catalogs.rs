@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
+use hikari_document::DocumentId;
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
@@ -40,6 +41,7 @@ use crate::project_fonts::{ProjectFontsChanged, ProjectFontsEntity};
 use crate::tiered_catalogs::{
     CatalogClash, CatalogKey, CatalogRow, NotSaved, TieredCatalogs, named_catalogs, same_name,
 };
+use crate::video_fonts::{VideoFontsChanged, VideoFontsEntity};
 
 const DEFAULT_PREVIEW_TEXT: &str = "光 Hikari 日本";
 const MAX_CATALOG_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -571,10 +573,13 @@ pub struct FontCatalogsEntity {
     worker: FontWorker,
     session_fonts: SessionFonts,
     faces: Vec<SystemFace>,
+    system_watch: Option<FolderWatch>,
+    system_loading: Option<Task<()>>,
     external_watch: Option<FolderWatch>,
     external_loading: Option<Task<()>>,
     external_rescan: bool,
     project_fonts: Entity<ProjectFontsEntity>,
+    video_fonts: Entity<VideoFontsEntity>,
     generation: u64,
     preview_key: u64,
     sample_key: u64,
@@ -639,9 +644,18 @@ impl FontCatalogsEntity {
                 }
             }),
         );
+        let video_fonts = cx.new(|_| VideoFontsEntity::default());
+        subs.push(
+            cx.subscribe(&video_fonts, |this, _, _: &VideoFontsChanged, cx| {
+                if !this.sync_video_fonts(cx) {
+                    cx.emit(FontCatalogsEvent::FontsChanged(this.generation));
+                }
+            }),
+        );
         if let Some(ref workspace_entity) = workspace {
             subs.push(cx.observe(workspace_entity, |this, _, cx| {
                 this.sync_project_fonts(cx);
+                this.sync_video_fonts(cx);
             }));
         }
 
@@ -652,10 +666,13 @@ impl FontCatalogsEntity {
             worker,
             session_fonts: SessionFonts::new(),
             faces: Vec::new(),
+            system_watch: None,
+            system_loading: None,
             external_watch: None,
             external_loading: None,
             external_rescan: false,
             project_fonts,
+            video_fonts,
             generation: 0,
             preview_key: 0,
             sample_key: 0,
@@ -799,14 +816,36 @@ impl FontCatalogsEntity {
         &self.project_fonts
     }
 
-    /// The fonts `window` draws its subtitles with besides the attached ones: its Project's
-    /// folders first, then the external folder.
-    pub fn folder_font_leases(&self, window: WindowId, cx: &App) -> Vec<FontAttachment> {
+    /// Follows the video of every open document; `shown` is the one whose fonts are needed now.
+    pub fn set_videos(
+        &mut self,
+        videos: HashMap<DocumentId, PathBuf>,
+        shown: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.video_fonts
+            .update(cx, |fonts, cx| fonts.set_videos(videos, shown, cx));
+        self.sync_video_fonts(cx);
+    }
+
+    pub(crate) fn video(&self, document: DocumentId, cx: &App) -> Option<PathBuf> {
+        self.video_fonts.read(cx).video(document).cloned()
+    }
+
+    /// The fonts `window` draws `document` with besides those attached to it: its video's first,
+    /// then its Project's folders and the external folder.
+    pub fn font_leases(
+        &self,
+        window: WindowId,
+        document: Option<DocumentId>,
+        cx: &App,
+    ) -> Vec<FontAttachment> {
         let mut seen = HashSet::new();
-        self.project_fonts
-            .read(cx)
-            .for_session(window)
+        let video = document.map(|document| self.video_fonts.read(cx).for_document(document));
+        video
+            .unwrap_or_default()
             .iter()
+            .chain(self.project_fonts.read(cx).for_session(window).iter())
             .chain(self.session_fonts.external_fonts())
             .filter(|font| seen.insert(font.sha256))
             .map(|font| FontAttachment {
@@ -1313,6 +1352,7 @@ impl FontCatalogsEntity {
 
     pub fn refresh_fonts(&mut self, cx: &mut Context<Self>) {
         self.project_fonts.update(cx, |fonts, cx| fonts.reload(cx));
+        self.video_fonts.update(cx, |fonts, cx| fonts.reload(cx));
         let external = self.settings_state.external_directory.clone();
         if external.trim().is_empty() {
             self.refresh_fonts_inner(true, cx);
@@ -1497,6 +1537,23 @@ impl FontCatalogsEntity {
         changed
     }
 
+    /// Follows the active document's video; false when its fonts are the same.
+    fn sync_video_fonts(&mut self, cx: &mut Context<Self>) -> bool {
+        let document = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.read(cx).active_document());
+        let fonts = document
+            .map(|document| self.video_fonts.read(cx).for_document(document))
+            .unwrap_or_default();
+        let changed = self.session_fonts.set_video_fonts(fonts);
+        if changed {
+            self.publish_media_font_environment(cx);
+            self.announce_fonts(cx);
+        }
+        changed
+    }
+
     fn bind_active_document(
         &mut self,
         session: Option<Entity<DocumentSessionEntity>>,
@@ -1507,6 +1564,9 @@ impl FontCatalogsEntity {
             self.sync_document_attachments(None, cx);
             return;
         };
+        if self.system_loading.is_none() {
+            self.watch_system_fonts(false, cx);
+        }
         let parts = session_entity.read(cx).parts().clone();
         self.sync_document_attachments(Some(&parts), cx);
         self.active_doc_sub = Some(cx.observe(&session_entity, |this, session_entity, cx| {
@@ -1618,6 +1678,33 @@ impl FontCatalogsEntity {
         }
         self.publish_media_font_environment(cx);
         self.refresh_fonts_inner(true, cx);
+    }
+
+    /// Watches the folders of the installed fonts, listed again first when they have `changed`.
+    fn watch_system_fonts(&mut self, changed: bool, cx: &mut Context<Self>) {
+        let service = Arc::clone(&self.service);
+        self.system_loading = Some(cx.spawn(async move |this, cx| {
+            let folders = cx
+                .background_executor()
+                .spawn(async move {
+                    if changed {
+                        service.refresh();
+                    }
+                    let folders = service.font_directories().into_iter().map(PathBuf::from);
+                    folders.filter(|folder| folder.is_dir()).collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !FolderWatch::covers(&this.system_watch, &folders) {
+                    this.system_watch = FolderWatch::new(folders, cx, |this, cx| {
+                        this.watch_system_fonts(true, cx);
+                    });
+                }
+                if changed {
+                    this.refresh_fonts_inner(false, cx);
+                }
+            });
+        }));
     }
 
     fn watch_external_directory(&mut self, folder: &str, cx: &mut Context<Self>) {

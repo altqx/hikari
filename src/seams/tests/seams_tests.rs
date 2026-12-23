@@ -375,7 +375,7 @@ impl SubtitleRenderer for StubSubRenderer {
     fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
         Ok(())
     }
-    fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+    fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
     fn clear_memory_fonts(&mut self) {}
     fn set_script(&mut self, _ass_bytes: &[u8]) -> Result<(), ServiceError> {
         Ok(())

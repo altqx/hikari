@@ -4,7 +4,6 @@ use std::sync::Arc;
 use hikari_seams::{FontEnvironment, MemoryFont, MemoryFontSource};
 use sha2::{Digest, Sha256};
 
-use crate::matroska::MatroskaFont;
 use crate::service::{FontAttachment, FontServiceEnvironment};
 
 /// Computes the raw SHA-256 digest of `bytes`.
@@ -54,7 +53,7 @@ pub struct SessionFonts {
     generation: u64,
     external: Vec<MemoryFont>,
     document: Vec<MemoryFont>,
-    mkv: Vec<MemoryFont>,
+    video: Arc<[MemoryFont]>,
     project: Arc<[MemoryFont]>,
     snapshot: Arc<FontEnvironment>,
 }
@@ -71,7 +70,7 @@ impl SessionFonts {
             generation: 0,
             external: Vec::new(),
             document: Vec::new(),
-            mkv: Vec::new(),
+            video: Arc::from([]),
             project: Arc::from([]),
             snapshot: Arc::new(FontEnvironment {
                 generation: 0,
@@ -121,27 +120,12 @@ impl SessionFonts {
         self.rebuild()
     }
 
-    /// Replaces the MKV attachment font pool (`#1660`) and advances `generation` if changed.
-    pub fn set_mkv_fonts(&mut self, fonts: &[MatroskaFont]) -> bool {
-        self.mkv = fonts
-            .iter()
-            .filter(|f| !f.data.is_empty())
-            .map(|f| MemoryFont {
-                sha256: sha256_bytes(&f.data),
-                name: f.name.clone(),
-                source: MemoryFontSource::MkvAttachment,
-                bytes: Arc::clone(&f.data),
-            })
-            .collect();
-        self.rebuild()
-    }
-
-    /// Clears MKV attachment fonts when the video closes or switches to a non-MKV source.
-    pub fn clear_mkv_fonts(&mut self) -> bool {
-        if self.mkv.is_empty() {
+    /// Replaces the fonts attached to the shown video (`#1660`) and advances `generation` if changed.
+    pub fn set_video_fonts(&mut self, fonts: Arc<[MemoryFont]>) -> bool {
+        if Arc::ptr_eq(&self.video, &fonts) || (self.video.is_empty() && fonts.is_empty()) {
             return false;
         }
-        self.mkv.clear();
+        self.video = fonts;
         self.rebuild()
     }
 
@@ -179,12 +163,12 @@ impl SessionFonts {
     fn rebuild(&mut self) -> bool {
         let mut seen = HashSet::new();
         let mut merged = Vec::with_capacity(
-            self.document.len() + self.mkv.len() + self.project.len() + self.external.len(),
+            self.document.len() + self.video.len() + self.project.len() + self.external.len(),
         );
         for font in self
             .document
             .iter()
-            .chain(self.mkv.iter())
+            .chain(self.video.iter())
             .chain(self.project.iter())
             .chain(self.external.iter())
         {

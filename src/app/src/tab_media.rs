@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
 use hikari_document::DocumentId;
@@ -118,6 +118,16 @@ pub(crate) fn install(cx: &mut App) {
 /// `None` for a document no media was ever recorded for, which isn't the same as one without media.
 pub(crate) fn tab_media(document: DocumentId, cx: &App) -> Option<&TabMedia> {
     cx.try_global::<TabMediaStore>()?.0.get(&document)
+}
+
+/// The video of every document that has one, whether its tab is shown or not.
+pub(crate) fn tab_videos(cx: &App) -> HashMap<DocumentId, PathBuf> {
+    let store = cx.try_global::<TabMediaStore>();
+    let media = store.into_iter().flat_map(|store| &store.0);
+    media
+        .filter(|(_, media)| !media.video.is_empty())
+        .map(|(&document, media)| (document, PathBuf::from(&media.video)))
+        .collect()
 }
 
 /// The files to show for a document; audio that comes from the video has the video's path.
