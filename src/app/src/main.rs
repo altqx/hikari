@@ -1342,6 +1342,9 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ExportFrameTimes(
             media_commands::active_frame_times,
         ));
+        cx.set_global(hikari_tools_ui::ResampleVideoMatrix(
+            video_questions::shown_video_matrix,
+        ));
         video_wiring::install_fullscreen_leave(cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);

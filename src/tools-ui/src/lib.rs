@@ -117,7 +117,8 @@ pub use problems_panel::{
     seam_severity, severity_from_id, severity_id,
 };
 pub use resample_dialog::{
-    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
+    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, ResampleVideoMatrix,
+    open_resample_window,
 };
 pub use resample_interpolate::{ComparisonController, ResolutionMismatchPrompt};
 pub use script_properties_dialog::{
