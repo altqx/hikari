@@ -219,7 +219,7 @@ impl GitEngine {
         &self,
         repo: &Path,
         paths: &[&str],
-        trash: &dyn Fn(&Path) -> io::Result<()>,
+        trash: ToTrash<'_>,
     ) -> Result<(), VcsFailure> {
         self.require_trust()?;
         let entries = self.status(repo)?.entries;
@@ -394,10 +394,9 @@ impl GitEngine {
     }
 }
 
-pub(crate) fn move_to_trash(
-    path: &Path,
-    trash: &dyn Fn(&Path) -> io::Result<()>,
-) -> Result<(), VcsFailure> {
+pub(crate) type ToTrash<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+
+pub(crate) fn move_to_trash(path: &Path, trash: ToTrash<'_>) -> Result<(), VcsFailure> {
     trash(path).map_err(|e| {
         let message = format!("{} couldn't go to the trash: {e}", path.display());
         VcsFailure::new(VcsProblem::Failed, message)

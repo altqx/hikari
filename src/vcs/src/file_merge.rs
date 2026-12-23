@@ -1,6 +1,5 @@
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::io;
 use std::path::Path;
 
 use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution, merge_hss};
@@ -11,7 +10,7 @@ use crate::drivers::{EMPTY_HSS, HSS_START};
 use crate::engine::{GitEngine, TimeLimit, check_output, in_repo, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::FileVersion;
-use crate::guards::move_to_trash;
+use crate::guards::{ToTrash, move_to_trash};
 use crate::history::hss_lines;
 use crate::types::{IndexStages, RepoOperation};
 
@@ -320,7 +319,7 @@ impl GitEngine {
         repo: &Path,
         merge: &FileMerge,
         result: &[u8],
-        trash: Option<&dyn Fn(&Path) -> io::Result<()>>,
+        trash: Option<ToTrash<'_>>,
     ) -> Result<(), VcsFailure> {
         self.require_trust()?;
         let path = &merge.path;

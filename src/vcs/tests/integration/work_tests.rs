@@ -191,7 +191,7 @@ fn a_conflict_is_merged_by_line_and_only_what_the_user_was_asked_about_is_delete
         },
     };
     resolve.run(&repo.git, &repo.folder, around).unwrap();
-    assert_eq!(kept.take(), [by_hand.clone()]);
+    assert_eq!(kept.take(), std::slice::from_ref(&by_hand));
     let merged = fs::read_to_string(repo.folder.join("ep01.ass")).unwrap();
     assert_eq!(merged, episode(["one, ours", "two, theirs"]));
     let status = repo.run("vcs.status", json!({})).unwrap();
