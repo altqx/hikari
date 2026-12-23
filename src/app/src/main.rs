@@ -65,6 +65,7 @@ mod source_control;
 mod system_appearance;
 mod tab_media;
 mod tab_menu;
+mod tab_moves;
 mod translation_question;
 mod typeset_wiring;
 mod update_transport;
@@ -1674,7 +1675,7 @@ fn run() -> ExitCode {
             bundled_files::log_seeded(seeded_automation, seeded_dictionaries, cx);
             comparison::install(cx);
             freed_memory::return_on_close(cx);
-            projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
+            projects::install(user_folder_for_app.as_deref(), cx);
             source_control::install(credentials, user_folder_for_app.as_deref(), cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
@@ -1719,7 +1720,7 @@ fn run() -> ExitCode {
                 .detach();
             }
 
-            if cfg!(windows) {
+            if cfg!(windows) || cx.compositor_name() == "X11" {
                 hikari_dock::set_front_window_finder(hikari_os_hooks::front_window_at, cx);
             }
             let bounds =

@@ -35,7 +35,7 @@ use crate::panel::{
     PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
     register_window_catalog, unregister_window_catalog,
 };
-use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area};
+use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area, edge_highlight};
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
@@ -1586,10 +1586,12 @@ impl DockWorkspace {
         }
     }
 
+    pub(crate) fn shows_docked_panels(&self, window: WindowId) -> bool {
+        self.center_overlay.is_none() || window != self.main_window_id
+    }
+
     fn is_covered(&self, window: WindowId, panel_name: &str) -> bool {
-        self.center_overlay.is_some()
-            && window == self.main_window_id
-            && self.sidebars.contains_panel(panel_name).is_none()
+        !self.shows_docked_panels(window) && self.sidebars.contains_panel(panel_name).is_none()
     }
 
     /// Returns whether `window` is this workspace's main window or one of its floating panel windows.
@@ -2231,6 +2233,11 @@ impl Render for DockWorkspace {
                         ))
                     })
                     .child(self.middle_measurer(cx))
+                    .children(edge_highlight(
+                        &self.floating_host,
+                        window.window_handle().window_id(),
+                        cx,
+                    ))
                     .children(
                         self.center_overlay
                             .clone()

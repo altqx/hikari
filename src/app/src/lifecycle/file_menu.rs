@@ -1203,6 +1203,11 @@ fn toggle_setting(id: &'static str, cx: &mut App) -> Result<Value, CommandError>
     Ok(json!({ id: on }))
 }
 
+pub(super) fn documents_with_unsaved_work(cx: &mut App) -> Vec<DocumentId> {
+    commit_pending_edits(cx);
+    open_documents_where(would_lose_work, cx)
+}
+
 /// Qt's "session" review before a session replaces every open tab.
 pub(super) fn review_then_load_session(cx: &mut App) {
     request_close(CloseKind::Session, cx);
