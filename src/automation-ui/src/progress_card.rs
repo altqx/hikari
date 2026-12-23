@@ -5,19 +5,14 @@ use gpui::{
 use hikari_shell::controls::{
     BusyIcon, Button, ControlColours, ProgressBar, ScrollBar, ToolButton, popover_surface, rgba,
 };
-use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, VideoFullscreenControl, VideoFullscreenRequest,
-    program_direction,
-};
+use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use hikari_theme::{Colour, UiFont};
 
-use crate::panel::PANEL_AUTOMATION;
 use crate::progress::ProgressCardState;
-use crate::run_log::run_log_line;
+use crate::run_log::{open_run, run_log_line};
 use crate::runtime::AutomationRuntime;
 use crate::script_dialog::{tr, tr_1, tr_count};
 use crate::widgets::{icon, small_px};
-use crate::wiring::ShowPanelHook;
 
 const WIDTH: f32 = 360.0;
 const PILL_HEIGHT: f32 = 36.0;
@@ -30,7 +25,6 @@ const TASK_LINES: usize = 3;
 /// progress, its log, and how it ended.
 pub(crate) struct ProgressCard {
     runtime: Entity<AutomationRuntime>,
-    show_panel: ShowPanelHook,
     run: i32,
     lines: usize,
     log_open: bool,
@@ -71,17 +65,12 @@ pub(crate) fn first_meaningful_line(text: &str) -> &str {
 }
 
 impl ProgressCard {
-    pub(crate) fn new(
-        runtime: Entity<AutomationRuntime>,
-        show_panel: ShowPanelHook,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(runtime: Entity<AutomationRuntime>, cx: &mut Context<Self>) -> Self {
         let changes = cx.observe(&runtime, |this, _, cx| this.follow(cx));
         let long_log = ListState::new(0, ListAlignment::Top, px(100.0));
         long_log.set_follow_mode(FollowMode::Tail);
         Self {
             runtime,
-            show_panel,
             run: 0,
             lines: 0,
             log_open: false,
@@ -350,7 +339,9 @@ impl ProgressCard {
                         .flat()
                         .min_width(0.0)
                         .icon("automation-manager")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_run(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            open_run(this.run, &this.runtime, window, cx);
+                        })),
                 )
             })
             .when(force_stop, |row| {
@@ -378,13 +369,6 @@ impl ProgressCard {
                 )
             })
             .into_any_element()
-    }
-
-    fn open_run(&mut self, cx: &mut Context<Self>) {
-        let run = self.run;
-        VideoFullscreenControl::request(VideoFullscreenRequest::Leave, None, cx);
-        (self.show_panel)(PANEL_AUTOMATION, cx);
-        self.runtime.update(cx, |rt, cx| rt.ask_run(run, cx));
     }
 }
 

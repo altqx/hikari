@@ -1,11 +1,15 @@
-use gpui::{AnyElement, App, FontWeight, Pixels, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Entity, FontWeight, Pixels, Window, div, prelude::*, px};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_automation::{AutomationRunLine, AutomationRuns, RunLineLevel};
 use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+    LayoutDirection, LocaleDirectionExt as _, PanelAction, VideoFullscreenControl,
+    VideoFullscreenRequest, active_theme, colour_to_rgba, panel_window, program_direction,
+    request_panel_in,
 };
 use hikari_theme::UiFont;
 
+use crate::panel::PANEL_AUTOMATION;
+use crate::runtime::AutomationRuntime;
 use crate::widgets::icon;
 
 const LEVEL_NAME_LENGTH: f32 = 7.0;
@@ -17,6 +21,19 @@ fn reads_right_to_left(text: &str) -> bool {
     first.is_some_and(
         |c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'),
     )
+}
+
+/// Shows a run's log in the Automation panel of the main window that `window` belongs to.
+pub(crate) fn open_run(
+    run: i32,
+    runtime: &Entity<AutomationRuntime>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let shell = panel_window(window, cx);
+    VideoFullscreenControl::request(VideoFullscreenRequest::Leave, Some(window), cx);
+    runtime.update(cx, |rt, cx| rt.ask_run(shell, run, cx));
+    request_panel_in(shell, PANEL_AUTOMATION, PanelAction::Show, cx);
 }
 
 /// qt-final's `RunLogLine`: the time if asked for, the level or the app's own icon, and the text.
