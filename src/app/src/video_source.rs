@@ -25,8 +25,8 @@ use hikari_video::frame::{
     PixelFormat, VideoDecodeError, VideoDecoder, VideoDecoderFactory, VideoFrame,
 };
 use hikari_video::overlay::{
-    FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderCost, RenderError, RenderSnapshot,
-    ScreenView,
+    FontLease, OverlayFrame, OverlayPixels, OverlaySize, PixelRect, RenderCost, RenderError,
+    RenderSnapshot, ScreenView, overlay_size_for,
 };
 use hikari_video::playback::VideoSession;
 use hikari_video::properties::MatrixInput;

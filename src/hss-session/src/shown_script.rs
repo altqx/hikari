@@ -91,7 +91,10 @@ impl ShownScript {
                 .cloned()
                 .collect::<Vec<_>>(),
         );
-        let head = encode_ass(&head, options);
+        let mut head = encode_ass(&head, options);
+        if is_added(events) {
+            drop_last_newline(&mut head);
+        }
         let tail = all.get(head.len()..).unwrap_or_default();
 
         let one_chunk = OneChunk::new(parts, setup.script_info.clone(), options);
@@ -159,8 +162,10 @@ impl OneChunk {
             frame_rate: None,
             native: None,
         };
+        let mut head = encode_ass(&parts, options);
+        drop_last_newline(&mut head);
         Self {
-            head: encode_ass(&parts, options).len(),
+            head: head.len(),
             parts,
             options,
         }
@@ -172,8 +177,20 @@ impl OneChunk {
             *records = Chunked::from(lines);
             records.len()
         });
-        encode_ass(&parts, self.options).split_off(self.head)
+        let mut script = encode_ass(&parts, self.options);
+        drop_last_newline(&mut script);
+        script.split_off(self.head)
     }
+}
+
+/// [`encode_ass`] ends such a section with an empty line.
+fn is_added(section: &Section<SharedLine>) -> bool {
+    section.header_span.is_none() && !section.header.is_empty()
+}
+
+fn drop_last_newline(script: &mut Vec<u8>) {
+    let newline = if script.ends_with(b"\r\n") { 2 } else { 1 };
+    script.truncate(script.len().saturating_sub(newline));
 }
 
 #[cfg(test)]
@@ -220,7 +237,7 @@ mod tests {
             )
             .unwrap();
         }
-        let mut document = SubtitleDocument::new(open_hss(text.as_bytes()).document);
+        let mut document = SubtitleDocument::new(open_hss(text.as_bytes(), None).document);
         let mut view = GeneratedView::default();
         let sources = [0, 255, 256, 257, 511, 699];
         view.lines = Arc::new(sources.map(|n| (id(n), vec![made("a"), made("b")])).into());
@@ -243,9 +260,7 @@ mod tests {
         assert_eq!(first, check(&document, &view, &[]));
 
         let lines: Vec<_> = document.lines().map(|line| line.id).collect();
-        let mut parts = document.parts().clone();
-        parts.remove_lines_if(|line| line.id == lines[256] || line.id == lines[300]);
-        document = SubtitleDocument::new(parts);
+        document.remove_lines_if(|line| line.id == lines[256] || line.id == lines[300]);
         assert_ne!(first, check(&document, &view, &[]));
 
         Arc::make_mut(&mut view.lines).insert(id(400), vec![made("new")]);
