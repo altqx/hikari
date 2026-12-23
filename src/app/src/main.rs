@@ -494,7 +494,7 @@ fn install_ai_runtime(
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
     let review = Arc::new(ReviewController::new());
-    let (agent_host, agent_urls) =
+    let (agent_host, agent_openings) =
         agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review));
     let agent_controller = AgentController::new(
         features.clone(),
@@ -502,7 +502,7 @@ fn install_ai_runtime(
         agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
-    agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_urls, cx);
+    agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_openings, cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
     let ai_review = ai_review::install_ai_review(
         features.clone(),

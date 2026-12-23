@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FontWeight, Rgba, SharedString,
-    Stateful, Window, canvas, div, prelude::*, px, relative,
+    Stateful, Window, accesskit, canvas, div, prelude::*, px, relative,
 };
 use hikari_ai::agent_controller::OpenThreadView;
 use hikari_i18n::FluentArgs;
@@ -65,6 +65,8 @@ pub(super) fn link_button(
     let roles = active_theme(cx).roles;
     div()
         .id(id)
+        .role(accesskit::Role::Link)
+        .aria_label(label.clone())
         .group("agent-link")
         .flex_none()
         .min_w_0()
@@ -149,6 +151,40 @@ impl AgentPanelView {
             )
             .child(line("agent-nothing-is-sent-until-you").text_color(muted))
             .into_any_element()
+    }
+
+    pub(super) fn render_project_instructions(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        div()
+            .id("agentProjectInstructions")
+            .flex_none()
+            .mt(px(4.0))
+            .mx(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(theme_icon("notice-info", 14.0, true, window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .type_role(TypeRole::SMALL, cx)
+                    .text_color(muted)
+                    .child(tr_cx(cx, "agent-this-project-s-agents-md")),
+            )
+            .child(
+                Button::new("agentOpenProjectInstructions", tr_cx(cx, "agent-open"))
+                    .flat()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                        this.controller.open_project_instructions();
+                    })),
+            )
     }
 
     pub(super) fn render_timeline(
@@ -268,7 +304,10 @@ impl AgentPanelView {
                 meta.push_str(&short_time(ms));
             }
             let turn = item.get("turn").and_then(Value::as_i64).unwrap_or(0);
-            let restore = (turn > 0 && self.restore_checkpoint_cb.is_some()).then(|| {
+            let restore = (turn > 0
+                && self.restore_checkpoint_cb.is_some()
+                && !self.in_sub_agent())
+            .then(|| {
                 link_button(
                     ("agentRestore", index),
                     "checkpoint",
