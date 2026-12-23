@@ -9,7 +9,7 @@ use crate::project::{
 };
 use crate::reconcile::{
     Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
-    reconcile_data, same_line, text, unused_id,
+    reconcile_data, same_line, same_locked_line, text, unused_id,
 };
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
@@ -462,7 +462,10 @@ impl HssBinding {
             };
             known_lines += 1;
             let shown = &*origin.shown;
-            let unchanged = Arc::ptr_eq(shared.as_arc(), &origin.shown) || same_line(shown, line);
+            let locked = Self::lock_of(origin).is_some();
+            let same = if locked { same_locked_line } else { same_line };
+            let unchanged = Arc::ptr_eq(shared.as_arc(), &origin.shown) || same(shown, line);
+            let line = if locked && unchanged { shown } else { line };
             let regrouped = group != origin.group;
             match origin.kind {
                 OriginKind::Group { block: at } => {
