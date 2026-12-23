@@ -2,23 +2,28 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, FontWeight,
-    HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Render, SharedString, StyledText,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _,
+    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Render, SharedString,
     Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::input::{
+    Enter, Escape, IndentInline, InputEvent, OutdentInline, Redo, TextDecoration, TextareaState,
+    Undo,
+};
 use hikari_a11y::ControlA11yExt;
+use hikari_document::DraftChange;
 use hikari_editor_core::editor_time_texts;
+use hikari_editor_core::syntax::{TextState, colour_runs, text_state};
 use hikari_i18n::FluentArgs;
-use hikari_settings::WindowId;
-use hikari_shell::controls::{Segment, SegmentedButtons};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::{Button, Segment, SegmentedButtons, TextArea, mark_focused_as_tab};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome, I18nHandle,
-    LocaleDirectionExt as _, MenuItem, VideoFullscreenControl, VideoFullscreenRequest,
-    VideoFullscreenState, WorkspaceHandle, colour_to_rgba,
+    LocaleDirectionExt as _, MenuItem, SettingsHandle, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, WorkspaceHandle, active_theme, colour_to_rgba,
 };
-use hikari_subtitle::LineId;
-use hikari_theme::ThemeMetrics;
-use hikari_video::fullscreen::fullscreen_timecode;
+use hikari_subtitle::{Line, LineId, SubtitleFormat};
+use hikari_theme::{ThemeMetrics, UiFont};
 use hikari_visual_tools::{Family, family_info};
 use serde_json::{Value, json};
 
@@ -26,10 +31,12 @@ use crate::all_tags_window::AllTagsWindow;
 use crate::bar::VisualSubBar;
 use crate::commands::shell_for;
 use crate::controller::VisualToolsController;
+use crate::dialog_kit::InputsHome;
 use crate::dialogs::AllTagsEditorState;
 use crate::host::{editable_session_entity, session_entity};
 use crate::rail::{bound_keys, family_icon_role, family_name, observe_visual_sources};
 use crate::shapes_window::ShapesWindow;
+use crate::style_picker::StylePicker;
 use crate::views::{family_short_ftl, translate};
 use crate::widgets::{
     BoundsCell, MenuButton, Palette, bounds_probe, click_menu_button, icon, tip_builder,
@@ -189,7 +196,7 @@ impl InspectorHost {
         if had_focus {
             let bar = self.bar.clone();
             window.defer(cx, move |window, cx| {
-                let focus = bar.update(cx, |bar, cx| bar.ensure_focus(window, cx));
+                let focus = bar.update(cx, |bar, cx| bar.ensure_focus(cx));
                 window.focus(&focus, cx);
             });
         }
@@ -298,7 +305,7 @@ pub(crate) fn build(
         top: cx.new(|_| TopBar::new(tools.clone())).into(),
         rail: cx.new(|_| NamedRail::new(tools.clone())).into(),
         inspector: inspector.into(),
-        line_box: cx.new(|_| LineBox::new(tools.clone())).into(),
+        line_box: cx.new(|cx| LineBox::new(tools.clone(), cx)).into(),
         status: cx.new(|_| StatusRow::new(tools)).into(),
     }
 }
@@ -717,7 +724,8 @@ impl Render for StatusRow {
             self.subs = Some(subs);
         }
         let p = Palette::of(cx);
-        let state = video_state(self.tools.read(cx).shell(), cx);
+        let shell = self.tools.read(cx).shell();
+        let state = video_state(shell, cx);
         let prev_text = translate(cx, "video-previous-frame");
         let next_text = translate(cx, "video-next-frame");
         let play_text = translate(
@@ -767,19 +775,14 @@ impl Render for StatusRow {
             window,
             cx,
         );
-        let time = fullscreen_timecode(if state.has_video {
-            state.position_ms
-        } else {
-            0
+        let time = VideoFullscreenControl::time_field(shell, cx);
+        let line_of = active_line_position(shell, cx).map(|(number, total)| {
+            translate_args(
+                cx,
+                "video-line-of",
+                &[number.to_string().as_str(), total.to_string().as_str()],
+            )
         });
-        let line_of =
-            active_line_position(self.tools.read(cx).shell(), cx).map(|(number, total)| {
-                translate_args(
-                    cx,
-                    "video-line-of",
-                    &[number.to_string().as_str(), total.to_string().as_str()],
-                )
-            });
         let size = (state.has_video && state.width > 0 && state.height > 0)
             .then(|| format!("{} × {}", state.width, state.height));
         div()
@@ -801,14 +804,7 @@ impl Render for StatusRow {
             .child(prev)
             .child(play)
             .child(next)
-            .child(
-                div()
-                    .id("fullscreen-typesetting-time")
-                    .ms_for(p.dir, px(10.0))
-                    .font_family("monospace")
-                    .a11y_static_text(translate_args(cx, "video-video-time", &[time.as_str()]))
-                    .child(time.clone()),
-            )
+            .child(div().ms_for(p.dir, px(10.0)).children(time))
             .child(
                 muted_label(
                     translate_args(
@@ -883,8 +879,14 @@ struct LineView {
     text: String,
     times: String,
     style: String,
+    syntax: Option<TextState>,
     editable: bool,
     draft: bool,
+}
+
+fn edits_translation(cx: &App) -> bool {
+    cx.try_global::<CommandRegistry>()
+        .is_some_and(|commands| commands.is_checked("GLOBAL_TRANSLATION_MODE", cx))
 }
 
 fn line_view(shell: WindowId, cx: &App) -> Option<LineView> {
@@ -892,46 +894,80 @@ fn line_view(shell: WindowId, cx: &App) -> Option<LineView> {
     let ent = entity.read(cx);
     let session = ent.session();
     let id = session.selection().active?;
-    let line = session.document().line(id)?;
     let (number, _) = active_line_position(shell, cx)?;
     let draft = ent.draft_line() == Some(id);
-    let text = match ent.draft_text().filter(|_| draft) {
-        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-        None => String::from_utf8_lossy(&line.text).into_owned(),
+    let line = match ent.draft_record().filter(|_| draft) {
+        Some(record) => record,
+        None => Line::clone(session.document().line(id)?),
     };
-    let times = editor_time_texts(line, ent.parts().format, None);
+    let format = ent.parts().format;
+    let times = editor_time_texts(&line, format, None);
     let times = if times.end.is_empty() {
         times.start
     } else {
         format!("{} – {}", times.start, times.end)
     };
+    let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Some(LineView {
         id,
         number,
-        text,
+        text: shown(if edits_translation(cx) {
+            &line.translation
+        } else {
+            &line.text
+        }),
         times,
-        style: String::from_utf8_lossy(&line.style).into_owned(),
+        style: shown(&line.style),
+        syntax: (format == SubtitleFormat::Ass)
+            .then(|| text_state(line.comment, &shown(&line.effect))),
         editable: editable_session_entity(shell, cx).is_some(),
         draft,
     })
+}
+
+fn syntax_marks(line: &LineView, cx: &App) -> Vec<TextDecoration> {
+    let Some(state) = line.syntax else {
+        return Vec::new();
+    };
+    let colours = active_theme(cx).content.syntax;
+    colour_runs(&line.text, state)
+        .into_iter()
+        .filter_map(|run| {
+            let style = HighlightStyle {
+                color: Some(colours[run.role as usize]?.to_hsla()),
+                ..HighlightStyle::default()
+            };
+            Some(TextDecoration::new(run.start..run.end, style))
+        })
+        .collect()
+}
+
+fn on_one_line(text: &str, line_break: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace(['\r', '\n', '\u{2028}', '\u{2029}'], line_break)
 }
 
 struct LineBox {
     tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     session: Option<(gpui::EntityId, Subscription)>,
-    focus: Option<FocusHandle>,
-    caret: Option<(LineId, usize)>,
+    home: InputsHome,
+    field: Option<(Entity<TextareaState>, Subscription)>,
+    style_button: BoundsCell,
+    styles: Entity<StylePicker>,
 }
 
 impl LineBox {
-    fn new(tools: Entity<VisualToolsController>) -> Self {
+    fn new(tools: Entity<VisualToolsController>, cx: &mut Context<Self>) -> Self {
+        let shell = tools.read(cx).shell();
         Self {
             tools,
             subs: None,
             session: None,
-            focus: None,
-            caret: None,
+            home: InputsHome::default(),
+            field: None,
+            style_button: BoundsCell::default(),
+            styles: cx.new(|_| StylePicker::new(shell)),
         }
     }
 }
@@ -978,121 +1014,131 @@ impl LineBox {
         });
     }
 
-    fn set_text(&mut self, line: &LineView, text: String, caret: usize, cx: &mut Context<Self>) {
-        let Some(entity) = editable_session_entity(self.shell(cx), cx) else {
-            return;
-        };
-        self.caret = Some((line.id, caret));
-        let id = line.id;
-        entity.update(cx, |s, cx| {
-            s.edit_draft_text(id, text.into_bytes(), cx);
+    fn field(
+        &mut self,
+        line: &LineView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if self.home.moves_to(window) {
+            self.field = None;
+        }
+        let (field, _) = self.field.get_or_insert_with(|| {
+            let field = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 2));
+            let typed =
+                cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.typed(window, cx);
+                    }
+                });
+            (field, typed)
         });
+        let field = field.clone();
+        let marks = syntax_marks(line, cx);
+        field.update(cx, |field, cx| {
+            if field.value() != line.text.as_str() {
+                let caret = line.text.floor_char_boundary(field.cursor());
+                field.set_value(line.text.clone(), window, cx);
+                field.set_selected_range(caret..caret, cx);
+            }
+            field.set_decorations(marks, cx);
+        });
+        field
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(line) = line_view(self.shell(cx), cx) else {
+    fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = self.shell(cx);
+        let (Some(line), Some((field, _))) = (line_view(shell, cx), &self.field) else {
             return;
         };
-        let ks = &ev.keystroke;
-        let m = ks.modifiers;
-        let text = line.text.clone();
-        let len = text.len();
-        let mut caret = match self.caret {
-            Some((id, at)) if id == line.id => at.min(len),
-            _ => len,
-        };
-        while caret > 0 && !text.is_char_boundary(caret) {
-            caret -= 1;
+        let soft = cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+            settings
+                .0
+                .read(cx)
+                .boolean(ids::EDITOR_SOFT_LINE_BREAK, shell)
+        });
+        let line_break = if soft { "\\n" } else { "\\N" };
+        let text = field.update(cx, |field, cx| {
+            let typed = field.value();
+            let text = on_one_line(&typed, line_break);
+            if text != typed.as_str() {
+                let caret = on_one_line(&typed[..field.cursor()], line_break).len();
+                field.set_value(text.clone(), window, cx);
+                field.set_selected_range(caret..caret, cx);
+            }
+            text
+        });
+        cx.notify();
+        if text == line.text {
+            return;
         }
-        let prev = |at: usize| text[..at].char_indices().last().map_or(0, |(i, _)| i);
-        let next = |at: usize| {
-            text[at..]
-                .char_indices()
-                .nth(1)
-                .map_or(len, |(i, _)| at + i)
+        let Some(entity) = editable_session_entity(shell, cx) else {
+            return;
         };
-        let ctrl = m.control || m.platform;
-        let key = ks.key.as_str();
-        let handled = match key {
-            "tab" => false,
-            "enter" => {
-                if let Some(entity) = editable_session_entity(self.shell(cx), cx) {
-                    entity.update(cx, |s, cx| {
-                        s.commit_draft(cx);
-                    });
-                }
-                true
+        let text = Some(text.into_bytes());
+        let change = if edits_translation(cx) {
+            DraftChange {
+                translation: text,
+                ..DraftChange::default()
             }
-            "escape" => {
-                if line.draft {
-                    if let Some(entity) = editable_session_entity(self.shell(cx), cx) {
-                        entity.update(cx, |s, cx| s.discard_draft(cx));
-                    }
-                } else {
-                    VideoFullscreenControl::request(
-                        VideoFullscreenRequest::FocusPicture,
-                        Some(window),
-                        cx,
-                    );
-                }
-                true
+        } else {
+            DraftChange {
+                text,
+                ..DraftChange::default()
             }
-            "z" if ctrl && !m.shift => {
+        };
+        entity.update(cx, |session, cx| session.edit_draft(line.id, &change, cx));
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        if let Some(entity) = editable_session_entity(self.shell(cx), cx) {
+            entity.update(cx, |session, cx| {
+                session.commit_draft_to_selected(*b"Edit Line", false, None, None, cx)
+            });
+        }
+    }
+
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = self.shell(cx);
+        if line_view(shell, cx).is_some_and(|line| line.draft) {
+            if let Some(entity) = editable_session_entity(shell, cx) {
+                entity.update(cx, |session, cx| session.discard_draft(cx));
+            }
+        } else {
+            VideoFullscreenControl::request(VideoFullscreenRequest::FocusPicture, Some(window), cx);
+        }
+    }
+
+    fn with_line_keys(text_area: TextArea, cx: &mut Context<Self>) -> Div {
+        div()
+            .w_full()
+            .capture_action(cx.listener(|this, _: &Enter, _, cx| {
+                cx.stop_propagation();
+                this.apply(cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                cx.stop_propagation();
+                this.escape(window, cx);
+            }))
+            .capture_action(|_: &Undo, window, cx| {
+                cx.stop_propagation();
                 run("GLOBAL_UNDO", window, cx);
-                true
-            }
-            "z" if ctrl && m.shift => {
+            })
+            .capture_action(|_: &Redo, window, cx| {
+                cx.stop_propagation();
                 run("GLOBAL_REDO", window, cx);
-                true
-            }
-            "y" if ctrl && !m.shift => {
-                run("GLOBAL_REDO", window, cx);
-                true
-            }
-            "left" => {
-                self.caret = Some((line.id, prev(caret)));
-                true
-            }
-            "right" => {
-                self.caret = Some((line.id, next(caret)));
-                true
-            }
-            "home" => {
-                self.caret = Some((line.id, 0));
-                true
-            }
-            "end" => {
-                self.caret = Some((line.id, len));
-                true
-            }
-            "backspace" if line.editable && caret > 0 => {
-                let from = prev(caret);
-                let mut edited = text.clone();
-                edited.replace_range(from..caret, "");
-                self.set_text(&line, edited, from, cx);
-                true
-            }
-            "delete" if line.editable && caret < len => {
-                let to = next(caret);
-                let mut edited = text.clone();
-                edited.replace_range(caret..to, "");
-                self.set_text(&line, edited, caret, cx);
-                true
-            }
-            _ => match ks.key_char.as_deref() {
-                Some(typed) if line.editable && !ctrl && !m.alt && !typed.is_empty() => {
-                    let mut edited = text.clone();
-                    edited.insert_str(caret, typed);
-                    self.set_text(&line, edited, caret + typed.len(), cx);
-                    true
-                }
-                _ => false,
-            },
-        };
-        if handled {
-            cx.stop_propagation();
-            cx.notify();
-        }
+            })
+            .capture_action(|_: &IndentInline, window, cx| {
+                cx.stop_propagation();
+                window.focus_next(cx);
+                mark_focused_as_tab(window, cx);
+            })
+            .capture_action(|_: &OutdentInline, window, cx| {
+                cx.stop_propagation();
+                window.focus_prev(cx);
+                mark_focused_as_tab(window, cx);
+            })
+            .child(text_area)
     }
 }
 
@@ -1106,10 +1152,9 @@ impl Render for LineBox {
             self.subs = Some(subs);
         }
         self.observe_session(cx);
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        let focused = focus.is_focused(window);
         let p = Palette::of(cx);
         let line = line_view(self.shell(cx), cx);
+        let mut focused = false;
 
         let mut column = div()
             .w_full()
@@ -1128,7 +1173,19 @@ impl Render for LineBox {
             }
             Some(line) => {
                 let raised = p.raised;
-                let style_tip = translate(cx, "video-choose-the-line-s-style");
+                let button_at = self.style_button.clone();
+                let styles = self.styles.clone();
+                let style = Button::new("fullscreen-line-style", line.style.clone())
+                    .flat()
+                    .icon("styles")
+                    .elide()
+                    .disabled(!line.editable || line.syntax.is_none())
+                    .aria_label(translate_args(cx, "video-style", &[line.style.as_str()]))
+                    .tooltip(translate(cx, "video-choose-the-line-s-style"))
+                    .on_click(move |_, window, cx| {
+                        let at = button_at.get();
+                        styles.update(cx, |styles, cx| styles.open_for(at, window, cx));
+                    });
                 let top = div()
                     .w_full()
                     .flex()
@@ -1179,29 +1236,12 @@ impl Render for LineBox {
                     )
                     .child(
                         div()
-                            .id("fullscreen-line-style")
+                            .relative()
                             .ms_for(p.dir, px(8.0))
-                            .h(px(24.0))
-                            .px(px(6.0))
                             .max_w(px(200.0))
-                            .flex_shrink(1.0)
                             .min_w_0()
-                            .flex()
-                            .flex_row_for(p.dir)
-                            .items_center()
-                            .gap(px(4.0))
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .a11y_button(translate_args(cx, "video-style", &[line.style.as_str()]))
-                            .tooltip(tip_builder(style_tip))
-                            .children(icon("styles", 16.0, p.roles.text(), window, cx))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(line.style.clone()),
-                            ),
+                            .child(style)
+                            .child(bounds_probe(self.style_button.clone(), None)),
                     )
                     .child(div().flex_1())
                     .child(
@@ -1237,64 +1277,20 @@ impl Render for LineBox {
                         .on_click(|_, window, cx| run("GLOBAL_REDO", window, cx)),
                     );
 
-                let caret = match self.caret {
-                    Some((id, at)) if id == line.id => at.min(line.text.len()),
-                    _ => line.text.len(),
-                };
-                let mut caret = caret;
-                while caret > 0 && !line.text.is_char_boundary(caret) {
-                    caret -= 1;
-                }
-                let field_text: SharedString = if focused {
-                    format!("{}▏{}", &line.text[..caret], &line.text[caret..]).into()
-                } else {
-                    line.text.clone().into()
-                };
-                let mut styled = StyledText::new(field_text);
-                if focused {
-                    styled = styled.with_highlights(vec![(
-                        caret..caret + '▏'.len_utf8(),
-                        HighlightStyle {
-                            color: Some(p.accent.into()),
-                            ..HighlightStyle::default()
-                        },
-                    )]);
-                }
-                let focus_for_click = focus.clone();
-                let field = div()
-                    .id("fullscreen-line-text")
-                    .track_focus(&focus)
-                    .on_key_down(cx.listener(Self::on_key))
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        window.focus(&focus_for_click, cx);
-                        cx.notify();
-                    }))
-                    .a11y_text_field(
-                        translate_args(cx, "video-line-text", &[line.number.to_string().as_str()]),
-                        line.text.clone(),
-                        true,
-                    )
-                    .text_align_by(&line.text)
-                    .w_full()
-                    .max_h(px(52.0))
-                    .overflow_y_scroll()
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(p.field)
-                    .border_1()
-                    .border_color(if focused {
-                        colour_to_rgba(p.roles.focus())
-                    } else {
-                        p.control
-                    })
-                    .text_color(if line.editable { p.text } else { p.muted })
-                    .child(styled);
+                let state = self.field(&line, window, cx);
+                focused = state.read(cx).focus_handle(cx).is_focused(window);
+                let number = line.number.to_string();
+                let text_area = TextArea::new("fullscreen-line-text", &state)
+                    .aria_label(translate_args(cx, "video-line-text", &[number.as_str()]))
+                    .read_only(!line.editable)
+                    .line_height(UiFont::label_height(cx));
+                let field = Self::with_line_keys(text_area, cx).text_align_by(&line.text);
                 column = column.child(top).child(field);
             }
         }
         div()
             .id("fullscreen-line-box")
+            .relative()
             .text_align_for(p.dir)
             .w_full()
             .flex_shrink_0()
@@ -1302,5 +1298,13 @@ impl Render for LineBox {
             .text_color(p.text)
             .text_size(px(13.0))
             .child(column)
+            .child(self.styles.clone())
+            .children(focused.then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(colour_to_rgba(p.roles.focus()))
+            }))
     }
 }

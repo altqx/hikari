@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
-    px, size,
+    AnyView, App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, Modifiers,
+    MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
@@ -14,8 +15,8 @@ use hikari_shell::{
     CommandRegistry, DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity,
     I18nHandle, InlineOverlayHandle, InlineOverlayHost, LineSpan, LineText, MediaSessionEntity,
     MediaSessionHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
-    note_window_panel, register_shell_window, select_in_line,
+    SharedSessionHandle, VideoToolChromeFactory, WorkspaceEntity, WorkspaceHandle,
+    install_shell_globals, note_window_panel, register_shell_window, select_in_line,
 };
 use hikari_visual_overlay::{activate_family, register as register_visual, visual_tools};
 use hikari_visual_tools::{Family, ValueEdit};
@@ -282,4 +283,45 @@ fn all_tags_writes_at_the_line_editors_caret(cx: &mut TestAppContext) {
         });
         assert_eq!(text, format!("{{\\pos(960,540)}}Si{{\\blur{value}}}gn"));
     }
+}
+
+struct Shown(AnyView);
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn the_full_screen_line_box_edits_the_line_and_enter_applies_it(cx: &mut TestAppContext) {
+    let document = cx.update(|cx| {
+        gpui_component::init(cx);
+        install_app(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.set_global(SettingsHandle(settings));
+        open_sign(sign(1920, 1080), cx)
+    });
+    let window = cx.add_window(|_, cx| {
+        let chrome = VideoToolChromeFactory::build(WindowId(0), cx).expect("visual tools");
+        Shown(chrome.typesetting.line_box)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+    let session = session_of(vcx, document);
+
+    let in_the_text = point(px(60.0), px(52.0));
+    vcx.simulate_click(in_the_text, Modifiers::none());
+    vcx.simulate_keystrokes("end");
+    vcx.simulate_input("!");
+    let typed = session.read_with(vcx, |s, _| s.draft_text().map(<[u8]>::to_vec));
+    assert_eq!(typed.as_deref(), Some(&b"{\\pos(960,540)}Sign!"[..]));
+
+    vcx.write_to_clipboard(ClipboardItem::new_string("a\r\nb".to_owned()));
+    vcx.simulate_keystrokes("ctrl-v enter");
+    session.read_with(vcx, |s, _| {
+        let line = s.document().lines().next().expect("sign");
+        assert_eq!(line.text, b"{\\pos(960,540)}Sign!a\\Nb");
+        assert!(s.draft_text().is_none());
+    });
 }
