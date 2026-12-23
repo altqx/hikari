@@ -184,6 +184,7 @@ impl SwitchIndicator {
         let fill = |colour| with_opacity(colour, if window_active { 1.0 } else { 0.5 });
 
         let mut handle = layer(handle_left, HANDLE)
+            .id("switch-handle")
             .bg(handle_face(c, self.focused, false, self.held))
             .border_color(rgba(if self.focused { focus } else { outline }))
             .child(
