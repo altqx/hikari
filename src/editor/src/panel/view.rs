@@ -327,6 +327,13 @@ fn check_mark(colour: Colour) -> impl IntoElement + use<> {
     .size_full()
 }
 
+const TEXT_FIELD_PADDING_Y: f32 = 3.0;
+
+pub(super) fn text_field_height(cx: &App) -> f32 {
+    let text = UiFont::current(cx).field_text_height(TypeRole::SMALL, cx);
+    ThemeMetrics::CONTROL_HEIGHT.max(f32::from(text) + 2.0 * TEXT_FIELD_PADDING_Y)
+}
+
 #[derive(Clone, Copy)]
 struct FieldLook {
     enabled: bool,
