@@ -20,7 +20,7 @@ use hikari_vcs::{AssDiff, Compared, FileVersion};
 use serde_json::Value;
 
 use super::super::actions::{Actions, ChosenPart, PickedPart};
-use super::super::panel::direction;
+use super::super::panel::{PANEL_SOURCE_CONTROL, direction};
 use super::super::row_marks::short_name;
 use super::super::rows::can_change;
 use super::super::service::{RepositoryChecked, SourceControl};
@@ -449,6 +449,7 @@ impl TabView for ChangesView {
             tooltip: Some(self.file.path.clone().into()),
             changed: false,
             commands: vec![(NEXT_CHANGE, has_changes), (PREVIOUS_CHANGE, has_changes)],
+            guide_panel: Some(PANEL_SOURCE_CONTROL),
         }
     }
 

@@ -1244,7 +1244,7 @@ export interface PluginsManifestResult {
     manifest: { [key: string]: Json };
 }
 
-/** The params of `plugins.scaffold`: Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed. */
+/** The params of `plugins.scaffold`: Answers `unavailable`: HikariSub can't build a plugin from source in this version. */
 export interface PluginsScaffoldParams {
     /** Reverse-DNS, lowercase: com.example.sign-counter. An earlier scaffold of that id is replaced. */
     plugin: string;

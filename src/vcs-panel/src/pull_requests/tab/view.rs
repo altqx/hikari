@@ -23,6 +23,7 @@ use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::Value;
 
 use super::super::explain;
+use super::super::panel::PANEL_PULL_REQUESTS;
 use super::super::service::{Hosted, PullRequests, pull_requests};
 use super::files::Files;
 use super::remark::prepare_words;
@@ -423,6 +424,7 @@ impl TabView for PullRequestView {
             tooltip: Some(self.request.url.clone().into()),
             changed: self.has_unsent_text(cx),
             commands: of_changes.unwrap_or_default(),
+            guide_panel: Some(PANEL_PULL_REQUESTS),
         }
     }
 
