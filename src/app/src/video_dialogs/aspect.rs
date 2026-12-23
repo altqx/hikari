@@ -68,6 +68,7 @@ pub(crate) struct AspectRatioWindow {
     shell: WindowId,
     focus: FocusHandle,
     ok_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     handle: DialogHandle,
     popover: bool,
     before: AspectChoice,
@@ -97,6 +98,7 @@ impl AspectRatioWindow {
             shell,
             focus: cx.focus_handle(),
             ok_focus: cx.focus_handle().tab_stop(true),
+            return_focus: None,
             handle,
             popover,
             before,
@@ -161,15 +163,23 @@ impl AspectRatioWindow {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.return_focus.take() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let step = (SLIDER_TALLER - SLIDER_WIDER) / 100;
         match ev.keystroke.key.as_str() {
             "escape" if self.popover => {
                 self.reject(cx);
+                self.give_focus_back(window, cx);
                 cx.stop_propagation();
             }
             "enter" if self.popover => {
                 self.accept(cx);
+                self.give_focus_back(window, cx);
                 cx.stop_propagation();
             }
             "left" | "down" => {
@@ -479,7 +489,11 @@ pub(crate) fn open_aspect_ratio_popover(
         this
     });
     if let Some(window) = window {
-        let focus = view.read(cx).focus.clone();
+        let before = window.focused(cx);
+        let focus = view.update(cx, |this, _| {
+            this.return_focus = before;
+            this.focus.clone()
+        });
         window.focus(&focus, cx);
     }
     show_stage_popover(shell, at, view.into(), cx);
