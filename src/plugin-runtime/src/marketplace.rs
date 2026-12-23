@@ -503,6 +503,8 @@ fn overlay_permission(permissions: &mut Map<String, Value>, parts: &[&str], text
     const REASONS: &[&str] = &[
         "documents.all",
         "vcs.read",
+        "vcs.write",
+        "hosts",
         "background",
         "programs",
         "presence",

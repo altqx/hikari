@@ -112,6 +112,12 @@ pub(crate) fn permission_lines(
             &[reason],
         );
     }
+    if let Some(reason) = &asked.vcs_write {
+        line(more.vcs_write, "plugins-change-git-repositories", &[reason]);
+    }
+    if let Some(reason) = &asked.hosts {
+        line(more.hosts, "plugins-use-git-sites", &[reason]);
+    }
     if let Some(reason) = &asked.background {
         line(
             more.background,

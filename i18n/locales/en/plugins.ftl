@@ -54,6 +54,10 @@ plugins-connect-to = Connect to { $arg1 }: { $arg2 }
 
 plugins-read-the-branches-tags-and = Read the branches, tags and history of the git repository holding your subtitle files: { $arg1 }
 
+plugins-change-git-repositories = Change the git repositories you have open: stage, commit, switch branches, stash, pull and push. HikariSub asks you before anything is lost or sent: { $arg1 }
+
+plugins-use-git-sites = Read pull requests with your account at the Git site, and comment, review, create and merge once you agree each time. It never gets your token: { $arg1 }
+
 plugins-set-text-in-your-discord = Set text in your Discord status: { $arg1 }
 
 plugins-ask-you-for-a-folder-e5a4d263 = Ask you for a folder to read and write, { $arg1 }: { $arg2 }

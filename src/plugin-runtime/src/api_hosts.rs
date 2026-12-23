@@ -146,6 +146,8 @@ pub fn plugin_caller(manifest: &Manifest) -> Caller {
         label: manifest.name.clone(),
         all_documents: permissions.all_documents.is_some(),
         vcs_read: permissions.vcs_read.is_some(),
+        vcs_write: permissions.vcs_write.is_some(),
+        hosts: permissions.hosts.is_some(),
         programs: permissions.programs.is_some(),
         presence: permissions.presence.is_some(),
         ..Caller::default()

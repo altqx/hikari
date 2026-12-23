@@ -131,6 +131,14 @@
           "description": "Read the branches, tags, recent commits and the active Document's earlier versions in the git repository holding it (vcs.refs, vcs.show). The value is the reason shown to the user.",
           "$ref": "#/$defs/Reason"
         },
+        "vcs.write": {
+          "description": "Change the git repositories that are open (vcs.stage, vcs.commit, vcs.push and others). HikariSub asks the user before anything is lost or sent. The value is the reason shown to the user.",
+          "$ref": "#/$defs/Reason"
+        },
+        "hosts": {
+          "description": "Read and change pull requests with the user's account at the Git site (hosts.*). HikariSub asks the user before anything is published, and never hands out the token. The value is the reason shown to the user.",
+          "$ref": "#/$defs/Reason"
+        },
         "programs": {
           "description": "Run the programs in contributes.programs. The value is the reason shown to the user.",
           "$ref": "#/$defs/Reason"

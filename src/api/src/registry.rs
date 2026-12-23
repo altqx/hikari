@@ -129,6 +129,7 @@ pub struct Caller {
     pub programs: bool,
     pub vcs_read: bool,
     pub vcs_write: bool,
+    pub hosts: bool,
     pub presence: bool,
     pub approved_package: String,
 }
