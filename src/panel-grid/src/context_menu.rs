@@ -11,6 +11,7 @@ pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
 pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
 pub const PASTE_EFFECT: &str = "GRID_PASTE_LINE_EFFECT";
+pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
 pub const GROUP_SELECT: &str = "grid.menu.group.select";
@@ -52,7 +53,8 @@ impl GeneratorKind {
             Self::Layers => Some("hss-edit-layers"),
             Self::Motion => Some("hss-edit-motion"),
             Self::Graph => Some("hss-edit-graph"),
-            Self::Frames | Self::Template => None,
+            Self::Template => Some("hss-edit-template"),
+            Self::Frames => None,
         }
     }
 
@@ -73,16 +75,21 @@ pub struct GeneratedMenu {
     /// `None` when the block is in an included file.
     pub kind: Option<GeneratorKind>,
     pub uses_chance: bool,
+    /// The user changed one of the Lines it makes.
+    pub has_changes: bool,
 }
 
 impl GeneratedMenu {
-    fn rows(self, can_paste: bool) -> Vec<MenuItem> {
+    fn rows(self, can_paste: bool, i18n: &I18n) -> Vec<MenuItem> {
+        let undo = i18n.get("hss-undo-its-changes");
+        let undo = LiteralMenuItem::new(UNDO_GENERATED_CHANGES, undo.into_owned());
         let edit = self.kind.and_then(GeneratorKind::edit_label);
         let remove = self.kind.and_then(GeneratorKind::remove_label);
         let rows = [
             edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
             (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
+            (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
             Some(MenuItem::command(COPY_EFFECT, "hss-copy-effect")),
             can_paste.then(paste_effect_row),
@@ -160,7 +167,7 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
         ]);
     }
     match toggles.generated {
-        Some(generated) => items.extend(generated.rows(toggles.can_paste_effect)),
+        Some(generated) => items.extend(generated.rows(toggles.can_paste_effect, i18n)),
         None if toggles.can_paste_effect => items.extend([paste_effect_row(), M::Separator]),
         None => {}
     }

@@ -15,6 +15,7 @@ mod qc_notes_panel;
 pub mod qt_controls;
 pub mod resample_dialog;
 pub mod resample_interpolate;
+mod resolution_change;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shared_problems;
@@ -25,10 +26,13 @@ mod style_catalogue_actions;
 mod style_catalogues;
 mod style_choice;
 mod style_edit_request;
+mod style_following;
 mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
 pub(crate) mod style_row;
+mod style_still;
+mod style_use;
 pub mod styles_panel;
 mod styles_panel_actions;
 mod time_field;
@@ -121,13 +125,15 @@ pub use resample_dialog::{
     open_resample_window,
 };
 pub use resample_interpolate::{ComparisonController, ResolutionMismatchPrompt};
+pub use resolution_change::change_resolution_with_notices;
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
     open_script_properties_window, wrap_style_labels,
 };
 pub use select_lines_dialog::{
-    SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView, StyleChooserState,
+    SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView,
     open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
+    select_lines_with_style,
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{

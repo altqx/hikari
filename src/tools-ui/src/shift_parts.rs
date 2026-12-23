@@ -547,7 +547,7 @@ impl Render for ShiftPresetBar {
         let tiers = rows
             .iter()
             .map(|r| ComboTier {
-                tier: r.tier,
+                tier: Some(r.tier),
                 hidden: r.hidden,
             })
             .collect();
@@ -684,7 +684,7 @@ fn style_names(styles: &str) -> Vec<String> {
     names.filter(|n| !n.is_empty()).map(str::to_owned).collect()
 }
 
-fn document_styles(cx: &App) -> (Vec<String>, BTreeMap<String, usize>) {
+pub(crate) fn document_styles(cx: &App) -> (Vec<String>, BTreeMap<String, usize>) {
     let Some(session) = cx
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).active_session_entity())

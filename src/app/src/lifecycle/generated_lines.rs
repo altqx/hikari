@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 
 use crate::assistant_wiring::line_editor;
 
+use super::change_generated::CHANGE_LINE;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 
@@ -41,7 +42,6 @@ const ASK_BAKE: &str = "hss.generated.ask_bake";
 const BAKE_ASKED: &str = "hss.generated.bake_asked";
 const CLOSE_BAR: &str = "hss.generated.close_bar";
 const EDIT_SOURCE: &str = "hss.generated.edit_source";
-const CHANGE_LINE: &str = "hss.generated.change_line";
 
 /// The key press that a generated Line refused.
 #[derive(Clone)]
@@ -67,18 +67,25 @@ struct BakeBars(HashMap<WindowId, Asked>);
 impl Global for BakeBars {}
 
 pub(super) struct Open {
-    pub(super) id: DocumentId,
-    pub(super) session: Entity<DocumentSessionEntity>,
+    pub id: DocumentId,
+    pub session: Entity<DocumentSessionEntity>,
+}
+
+impl Open {
+    pub fn of(id: DocumentId, cx: &App) -> Option<Self> {
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let session = workspace.session_entity(id)?;
+        Some(Self { id, session })
+    }
 }
 
 pub(super) fn open_in(window: Option<&Window>, cx: &mut App) -> Result<Open, CommandError> {
     let shell = command_window(window, cx);
     let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
-    let open = shell.zip(workspace).and_then(|(shell, workspace)| {
-        let id = workspace.active_in(shell)?;
-        let session = workspace.session_entity(id)?;
-        Some(Open { id, session })
-    });
+    let active = shell
+        .zip(workspace)
+        .and_then(|(shell, workspace)| workspace.active_in(shell));
+    let open = active.and_then(|id| Open::of(id, cx));
     open.ok_or_else(|| CommandError::Execution("no active document".into()))
 }
 
@@ -127,7 +134,8 @@ fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
         GeneratorKind::Layers => Some(("GLOBAL_BLUR_AND_GLOW_LAYERS", Value::Null)),
         GeneratorKind::Motion => Some(("GLOBAL_APPLY_MOTION_DATA", json!({ "edit": true }))),
         GeneratorKind::Graph => Some(("GLOBAL_NODE_EFFECTS", Value::Null)),
-        GeneratorKind::Frames | GeneratorKind::Template => None,
+        GeneratorKind::Template => Some(("app.hss.edit_template", Value::Null)),
+        GeneratorKind::Frames => None,
     }
 }
 
@@ -136,6 +144,16 @@ pub(super) fn change<T>(
     open: &Open,
     name: &str,
     cx: &mut App,
+    edit: impl FnOnce(&mut SubtitleDocument) -> Result<T, GeneratedEditError>,
+) -> Option<T> {
+    change_or_tell(open, name, cx, tell_refused, edit)
+}
+
+pub(super) fn change_or_tell<T>(
+    open: &Open,
+    name: &str,
+    cx: &mut App,
+    tell: fn(&Open, &GeneratedEditError, &mut App),
     edit: impl FnOnce(&mut SubtitleDocument) -> Result<T, GeneratedEditError>,
 ) -> Option<T> {
     let name = tr(cx, name);
@@ -154,18 +172,18 @@ pub(super) fn change<T>(
     match (done, run) {
         (Some(Ok(done)), Ok(())) => Some(done),
         (Some(Err(why)), _) => {
-            tell_refused(open, &why, cx);
+            tell(open, &why, cx);
             None
         }
         (_, Err(CommandRefusal::ReadOnly | CommandRefusal::Protected)) => {
-            tell_refused(open, &GeneratedEditError::ReadOnly, cx);
+            tell(open, &GeneratedEditError::ReadOnly, cx);
             None
         }
         (_, _) => None,
     }
 }
 
-fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) {
+pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) {
     let row = |line: LineId, cx: &App| {
         let row = open.session.read(cx).document().row(line);
         [("line", row.map_or(0, |row| row + 1).to_string())]
@@ -182,6 +200,7 @@ fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) {
             tr(cx, "hss-generated-read-only")
         }
         GeneratedEditError::Id(_) => tr(cx, "hss-generated-no-seed"),
+        GeneratedEditError::NoPlace(_) => tr(cx, "hss-change-no-place"),
     };
     let title = tr(cx, "hss-generated-lines");
     let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
@@ -189,7 +208,7 @@ fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) {
     post_notice(cx, notice);
 }
 
-fn view_of(open: &Open, cx: &App) -> GeneratedView {
+pub(super) fn view_of(open: &Open, cx: &App) -> GeneratedView {
     generated_lines(open.id, cx).unwrap_or_default()
 }
 
@@ -323,12 +342,13 @@ fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     }]
 }
 
-fn then_of(args: &Value) -> Then {
-    let named = |key| args.get(key).and_then(Value::as_str);
+fn then_of(args: &Value, cx: &App) -> Then {
+    let named = |key: &str| args.get(key).and_then(Value::as_str);
     if let Some(command) = named("then") {
         return Then::Run(command.to_owned());
     }
-    match named("key").map(Keystroke::parse) {
+    let system = cx.platform_info().os;
+    match named("key").map(|key| Keystroke::parse_with_os(key, system)) {
         Some(Ok(key)) => Then::Press(Keystroke {
             key_char: named("text").map(str::to_owned),
             ..key
@@ -337,7 +357,7 @@ fn then_of(args: &Value) -> Then {
     }
 }
 
-fn line_in(args: &Value) -> Result<LineId, CommandError> {
+pub(super) fn line_in(args: &Value) -> Result<LineId, CommandError> {
     let line = args.get("line").and_then(Value::as_u64).map(LineId);
     line.ok_or_else(|| CommandError::Execution("no line".into()))
 }
@@ -390,7 +410,7 @@ fn ask_bake(
             .get("index")
             .and_then(Value::as_u64)
             .and_then(|index| usize::try_from(index).ok()),
-        then: then_of(args),
+        then: then_of(args, cx),
         args: args.clone(),
         focus: window.and_then(|window| window.focused(cx)),
     };
@@ -403,6 +423,12 @@ fn close_bar(window: WindowId, cx: &mut App) -> Option<Asked> {
     let asked = cx.default_global::<BakeBars>().0.remove(&window);
     cx.refresh_windows();
     asked
+}
+
+pub(super) fn close_bar_in(window: Option<&Window>, cx: &mut App) {
+    if let Some(shell) = command_window(window, cx) {
+        close_bar(shell, cx);
+    }
 }
 
 fn bake_asked(window: Option<&mut Window>, cx: &mut App) -> Result<Value, CommandError> {
@@ -460,9 +486,7 @@ fn close_bar_on_escape(cx: &mut App) {
 
 pub(super) fn active_open(cx: &App) -> Option<Open> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let id = workspace.active_document()?;
-    let session = workspace.session_entity(id)?;
-    Some(Open { id, session })
+    Open::of(workspace.active_document()?, cx)
 }
 
 /// The open `.hss`, unless it can't be edited.
@@ -562,13 +586,12 @@ pub(super) fn register(cx: &mut App) {
             ask_to_update_rules(open, cx);
             Ok(json!({ "question": true }))
         });
+        super::change_generated::register(reg);
         reg.register_handler(ASK_BAKE, ask_bake);
         reg.register_handler(EDIT_SOURCE, edit_source);
         reg.register_handler(BAKE_ASKED, |_, window, cx| bake_asked(window, cx));
         reg.register_handler(CLOSE_BAR, |_, window, cx| {
-            if let Some(shell) = command_window(window.as_deref(), cx) {
-                close_bar(shell, cx);
-            }
+            close_bar_in(window.as_deref(), cx);
             Ok(Value::Null)
         });
         reg.set_availability(BAKE, |cx| {
@@ -622,6 +645,7 @@ mod tests {
             effect: String::new(),
             text: text.to_owned(),
             extradata: Vec::new(),
+            place: None,
         }
     }
 
@@ -668,7 +692,14 @@ mod tests {
                 let bar = inline_bars(WindowId(0), cx).remove(0);
                 bar.actions.into_iter().map(|action| action.label).collect()
             };
-            assert_eq!(labels(cx), ["Edit line 1", "Bake into ordinary lines"]);
+            assert_eq!(
+                labels(cx),
+                [
+                    "Edit line 1",
+                    "Change only this line",
+                    "Bake into ordinary lines"
+                ]
+            );
             run(CLOSE_BAR, Value::Null, cx);
             assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
 

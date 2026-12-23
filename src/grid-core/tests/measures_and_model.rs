@@ -256,8 +256,9 @@ fn minimap_aggregates_row_kinds_and_external_marks() {
     ext.search_hits.insert(id2);
     ext.source_control.insert(id1, SourceControlMark::Changed);
 
-    let proj =
+    let mut proj =
         MinimapProjection::build(&model, &filter, 4, &ext, &overlapping_rows(&model, &filter));
+    proj.mark_current(&model, &filter);
     assert_eq!(proj.visible_row_count, 4);
     assert_eq!(proj.buckets.len(), 4);
     assert!(proj.buckets[0].has_group_header);
@@ -290,7 +291,10 @@ fn minimap_handles_empty_model_and_zero_buckets() {
     populated.set_document(&load(LINES), None);
     let mut pf = LineFilterModel::new();
     pf.sync(&populated);
-    let zero = MinimapProjection::build(&populated, &pf, 0, &MinimapExternalMarks::default(), &[]);
+    populated.set_selection(sel(Some(1), &[1]), None);
+    let mut zero =
+        MinimapProjection::build(&populated, &pf, 0, &MinimapExternalMarks::default(), &[]);
+    zero.mark_current(&populated, &pf);
     assert_eq!(zero.visible_row_count, 3);
     assert!(zero.buckets.is_empty());
 }

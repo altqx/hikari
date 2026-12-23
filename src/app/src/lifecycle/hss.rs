@@ -375,7 +375,13 @@ mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_document::{ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus};
     use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
-    use hikari_hss::attachment_file;
+    use hikari_export::ExportOptions;
+    use hikari_hss::{
+        CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, HssBlock,
+        attachment_file,
+    };
+    use hikari_hss_compile::{CompileJob, Target, compile_document};
+    use hikari_hss_generate::{CacheSetup, CachedGenerators, Inputs};
     use hikari_settings::{Defaults, ids};
     use hikari_shell::{SettingsEntity, SettingsHandle, WorkspaceEntity, install_shell_globals};
     use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
@@ -387,6 +393,7 @@ mod tests {
     use super::*;
     use crate::background_open::load_options;
     use crate::document_commands::save_document;
+    use crate::lifecycle::hss_finished;
     use crate::video_wiring::shown_script;
 
     const EPISODE: &str = "HikariSub Source 1
@@ -415,6 +422,10 @@ style: Default
 
     impl Opened {
         fn episode(name: &str, cx: &mut App) -> Self {
+            Self::with(name, EPISODE, cx)
+        }
+
+        fn with(name: &str, episode: &str, cx: &mut App) -> Self {
             install_shell_globals(cx);
             let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
             cx.set_global(SettingsHandle(settings));
@@ -425,7 +436,7 @@ style: Default
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("op.hss"), OP).unwrap();
             let path = dir.join("ep04.hss");
-            fs::write(&path, EPISODE).unwrap();
+            fs::write(&path, episode).unwrap();
             crate::video_wiring::open_subtitle_file(&path, cx).unwrap();
             let id = workspace.read(cx).open_documents()[0];
             Self { dir, workspace, id }
@@ -743,6 +754,125 @@ style: Default
                 })
                 .collect();
             assert_eq!(kept, [by_hand.into_bytes()], "only the edited file is kept");
+        });
+    }
+
+    struct OneSign;
+
+    impl GeneratorProvider for OneSign {
+        fn run_effect(
+            &self,
+            _: &EffectBlock,
+            source: &HssBlock,
+            _: &GeneratorContext<'_>,
+        ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+            let HssBlock::Line(line) = source else {
+                return Ok(None);
+            };
+            Ok(Some(vec![GeneratedAssLine {
+                comment: false,
+                layer: 0,
+                start: line.start,
+                end: line.end,
+                style: line.style.clone(),
+                actor: String::new(),
+                margin_left: 0,
+                margin_right: 0,
+                margin_vertical: 0,
+                effect: String::new(),
+                text: "Made".to_owned(),
+                extradata: Vec::new(),
+                place: None,
+            }]))
+        }
+    }
+
+    #[gpui::test]
+    fn an_edited_ass_stays_until_its_edits_are_baked_or_given_up(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let effect = "\n[effect f4m2c7qa] gradient\nsource: k3m5x2qa\nmode: by-char\n\
+                tag: 1c &H000000FF &H00FF0000\n";
+            let opened = Opened::with("edited-ass", &format!("{EPISODE}{effect}"), cx);
+            crate::lifecycle::autosave::install(Some(&opened.dir.join("user")), cx);
+            let settings = cx.global::<SettingsHandle>().0.clone();
+            settings.update(cx, |settings, cx| {
+                let on = settings.set(ids::DOCUMENTS_ALSO_WRITE_ASS, true, cx);
+                on.unwrap();
+            });
+            let (hss, ass) = (opened.dir.join("ep04.hss"), opened.dir.join("ep04.ass"));
+            let inputs = Inputs::default();
+            let setup = CacheSetup {
+                generators: &OneSign,
+                inputs: &inputs,
+                file: &hss,
+                app_version: "1",
+                lua_version: "",
+                fonts: None,
+                cache: None,
+                finished: None,
+            };
+            let workspace = opened.workspace.clone();
+            let document = |cx: &App| {
+                let session = workspace.read(cx).session(opened.id, cx).unwrap();
+                session.document().clone()
+            };
+            let job = CompileJob {
+                file: &hss,
+                project: None,
+                output: &ass,
+                target: Target::Ass {
+                    include_sources: false,
+                    embed_fonts: true,
+                },
+                forced_only: false,
+                no_sdh: false,
+                app_version: "1",
+                export: ExportOptions::default(),
+                generators: &CachedGenerators::new(setup),
+            };
+            let made = compile_document(&document(cx), &job).unwrap().bytes;
+            let by_hand = String::from_utf8(made).unwrap().replace("Made", "By hand");
+            fs::write(&ass, &by_hand).unwrap();
+            let read = |cx: &mut App| {
+                let files = hss_finished::finished_files(opened.id, &hss, cx).unwrap();
+                let found = files.read(&document(cx), setup);
+                hss_finished::set_found(opened.id, found, cx);
+            };
+            let buttons = |cx: &App| hss_finished::bar(opened.id, cx).map(|bar| bar.actions.len());
+
+            read(cx);
+            assert_eq!(buttons(cx), Some(2));
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
+
+            hss_finished::bake_edits(opened.id, cx);
+            assert_eq!(buttons(cx), None);
+            let session = opened.workspace.read(cx).session_entity(opened.id).unwrap();
+            session.update(cx, |session, cx| session.undo(cx));
+            save_document(opened.id, None, cx).unwrap();
+            assert!(opened.file().contains("[effect"));
+            assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
+            assert!(buttons(cx).is_some(), "an undone bake settles nothing");
+
+            session.update(cx, |session, cx| session.redo(cx));
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(buttons(cx), None);
+            assert!(opened.file().contains("> By hand"));
+            assert!(!opened.file().contains("[effect"));
+            let written = fs::read_to_string(&ass).unwrap();
+            assert!(written.contains("By hand") && !written.contains("_hikari_from"));
+
+            fs::write(&ass, &by_hand).unwrap();
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
+            assert_eq!(
+                buttons(cx),
+                Some(1),
+                "Lines of another version aren't baked"
+            );
+            hss_finished::settle(opened.id, BTreeSet::new(), cx);
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(fs::read_to_string(&ass).unwrap(), written);
         });
     }
 }

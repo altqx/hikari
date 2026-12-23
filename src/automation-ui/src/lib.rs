@@ -5,6 +5,7 @@ pub mod commands;
 pub mod dialog_memory;
 mod filter_settings;
 pub mod hotkeys_ui;
+mod hss_templates;
 mod karaoke_report;
 mod macro_keys;
 pub mod manager_view;
@@ -79,7 +80,7 @@ pub use script_dialog::{
     is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog, parse_mnemonic_label,
     validate_button_ids,
 };
-pub use template_badge::video_template_badge;
+pub use template_badge::install_video_template_cover;
 pub use template_editor::{
     PANEL_TEMPLATE_EDITOR, PreviewLineRow, SharedTemplater, TEMPLATE_EDITOR_FOLD_WIDTH,
     TemplateApplyOutcome, TemplateApplySummary, TemplateEditorController, TemplateIssue,

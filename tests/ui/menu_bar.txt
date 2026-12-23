@@ -111,6 +111,7 @@ Subtitles > Generated lines > Paste effect [GRID_PASTE_LINE_EFFECT]
 Subtitles > Generated lines > Bake all [GLOBAL_BAKE_ALL_GENERATED_LINES]
 Subtitles > Generated lines > Reroll all [GLOBAL_REROLL_ALL_GENERATED_LINES]
 Subtitles > Generated lines > Update rules… [GLOBAL_UPDATE_GENERATED_LINE_RULES]
+Subtitles > Generated lines > Run templates [app.hss.run_templates]
 Subtitles > -
 Subtitles > Style manager [GLOBAL_OPEN_STYLE_MANAGER]
 Subtitles > Script properties [GLOBAL_OPEN_ASS_PROPERTIES]

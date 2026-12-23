@@ -32,6 +32,17 @@ pub enum HostKind {
     Forgejo,
 }
 
+impl HostKind {
+    /// Its name in the `hosts.instances` setting.
+    fn saved_name(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Forgejo => "forgejo",
+        }
+    }
+}
+
 /// How an Account authenticated against a Host instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -85,15 +96,23 @@ impl HostInstance {
         [Self::github_com(), Self::gitlab_com(), Self::codeberg_org()]
     }
 
-    /// Reads what [`Self::saved`] wrote. A saved site has no client ID, so it takes a token only.
+    /// Reads what [`Self::saved`] wrote.
     pub fn read_saved(text: &str) -> Option<Self> {
-        let (kind, api_url) = text.split_once(' ')?;
-        let kind = match kind {
-            "github" => HostKind::GitHub,
-            "gitlab" => HostKind::GitLab,
-            "forgejo" => HostKind::Forgejo,
-            _ => return None,
-        };
+        let mut parts = text.split_whitespace();
+        let (kind, api_url, client_id) = (parts.next()?, parts.next()?, parts.next());
+        let kinds = [HostKind::GitHub, HostKind::GitLab, HostKind::Forgejo];
+        let kind = kinds.into_iter().find(|it| it.saved_name() == kind)?;
+        let is_whole = parts.next().is_none();
+        is_whole.then(|| Self::at(kind, api_url, client_id))?
+    }
+
+    /// A site that the user describes. Without the client ID of an app registered there, it takes
+    /// a token only.
+    pub fn at(kind: HostKind, api_url: &str, client_id: Option<&str>) -> Option<Self> {
+        let client_id = client_id.map(str::trim).filter(|id| !id.is_empty());
+        if client_id.is_some_and(|id| !is_client_id(id)) {
+            return None;
+        }
         let api_url = api_url.trim().trim_end_matches('/');
         let rest = validate_https_url(api_url).ok()?.strip_prefix("https://")?;
         let (_, host) = normalize_https_origin(rest.split('/').next()?).ok()?;
@@ -101,18 +120,24 @@ impl HostInstance {
             host,
             kind,
             api_url: api_url.to_owned(),
-            client_id: None,
+            client_id: client_id.map(str::to_owned),
         })
     }
 
     /// This site as one entry of the `hosts.instances` setting.
     pub fn saved(&self) -> String {
-        let kind = match self.kind {
-            HostKind::GitHub => "github",
-            HostKind::GitLab => "gitlab",
-            HostKind::Forgejo => "forgejo",
-        };
-        format!("{kind} {}", self.api_url)
+        let parts = [
+            Some(self.kind.saved_name()),
+            Some(&*self.api_url),
+            self.client_id.as_deref(),
+        ];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whether a sign-in made at `before` is still good here.
+    pub fn keeps_sign_in_of(&self, before: &Self) -> bool {
+        let is_same_app = before.client_id.is_none() || before.client_id == self.client_id;
+        self.kind == before.kind && self.api_url == before.api_url && is_same_app
     }
 
     pub(crate) fn device_code_url(&self) -> Option<String> {
@@ -168,6 +193,11 @@ impl HostInstance {
         format!("{}/{page}", self.web_url())
     }
 
+    /// The page of `repo`.
+    pub fn repository_page(&self, repo: &RemoteRepoRef) -> String {
+        format!("{}/{}", self.web_url(), repo.full_path)
+    }
+
     /// Whether Git may get this Host's token for `address`: over HTTPS, and for the same host and
     /// port only.
     pub fn is_at(&self, address: &str) -> bool {
@@ -197,6 +227,11 @@ impl HostInstance {
             HostKind::Forgejo => "write:repository write:issue read:user read:organization",
         }
     }
+}
+
+fn is_client_id(text: &str) -> bool {
+    const LONGEST: usize = 200;
+    text.len() <= LONGEST && text.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 fn registered_client_id(host: &str) -> Option<String> {

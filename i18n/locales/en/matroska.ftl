@@ -119,7 +119,6 @@ matroska-mux-cli-no-preset = There is no preset “{ $name }”.
 matroska-mux-cli-no-video = No video. Name one with --video.
 matroska-mux-cli-up-to-date = Up to date, skipped
 matroska-mux-not-queued-same-output = Another episode makes the same file. Give one of them another output.
-matroska-mux-not-queued-effects = Effects in { $files } don’t run here yet. Open it in the Mux window to mux it without them.
 matroska-mux-not-queued-series-missing = Its series file wasn’t found: { $file }
 matroska-mux-not-queued-series-unreadable = One of its series files can’t be used. Problems says why when you open this file.
 matroska-mux-project-file-unreadable = Couldn’t read { $file }: { $reason }
@@ -251,13 +250,7 @@ matroska-mux-not-remembered-would-lose-text = HikariSub can’t change this part
 matroska-mux-not-remembered-unwritten = The file can’t be changed.
 matroska-mux-error-picked-tracks-gone = Not found in this video: { $tracks }
 matroska-mux-leave-out-gone = Leave them out
-matroska-mux-added-effects-left-out = Effects in { $files } don’t run here, so their lines are left out.
 matroska-mux-hss-included-chapters-left-out = An included file has chapters. They aren’t added.
-matroska-mux-hss-effects-left-out =
-    { $count ->
-        [one] { $count } effect in this file doesn’t run here, so its lines are left out.
-       *[other] { $count } effects in this file don’t run here, so their lines are left out.
-    }
 matroska-mux-export = Export…
 matroska-mux-export-recipe-file = Recipe (.mux.hss), for other episodes to include
 matroska-mux-export-options-file = Options for mkvmerge (.options.json)

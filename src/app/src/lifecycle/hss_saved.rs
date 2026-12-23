@@ -1,26 +1,32 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gpui::{App, Global, SharedString};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument};
 use hikari_export::ExportOptions;
-use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
-use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
+use hikari_hss::{
+    GeneratorProvider, HssId, SOURCE_STAMP_KEY, decode_generated, has_changed_generated_lines,
+};
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document,
+};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel, document_settings_window, post_notice,
+    ToastLevel, document_settings_window, hss_lua_saved, post_notice,
 };
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
+use super::hss_problem_text::file_text;
 use crate::background_save::{Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
+use crate::line_generators::LineGenerators;
 
 pub(crate) fn after_save(
     id: DocumentId,
@@ -29,6 +35,7 @@ pub(crate) fn after_save(
     ass: Option<Result<(), NoAss>>,
     cx: &mut App,
 ) {
+    hss_lua_saved(id, cx);
     if let Some(written) = ass {
         tell_ass(id, file, written, cx);
     } else if first_save && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {
@@ -51,25 +58,54 @@ fn turn_on(id: &str, cx: &mut App) {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NoAss {
     AnotherFile,
+    WasEdited([u8; 20]),
     NotWritten,
-    GeneratedLines,
     NotCompiled(CompileFailure),
 }
 
+/// The user's edits in an ASS are baked or given up, so one save may replace this content of it.
+struct Settled {
+    content: [u8; 20],
+    baked: BTreeSet<HssId>,
+}
+
 #[derive(Clone, Default)]
-struct WrittenAss(Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>);
+struct WrittenAss {
+    ours: Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>,
+    settled: Arc<Mutex<HashMap<SaveTarget, Settled>>>,
+}
 
 impl Global for WrittenAss {}
 
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl WrittenAss {
-    fn is(&self, target: &Path, bytes: &[u8]) -> bool {
-        let written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        written.get(&SaveTarget::of(target)) == Some(&digest(bytes))
+    fn is_ours(&self, target: &Path, bytes: &[u8]) -> bool {
+        lock(&self.ours).get(&SaveTarget::of(target)) == Some(&digest(bytes))
     }
 
-    fn set(&self, target: &Path, bytes: &[u8]) {
-        let mut written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        written.insert(SaveTarget::of(target), digest(bytes));
+    /// The sources whose edits in `bytes` were baked, or `None` when the edits aren't settled.
+    fn settled(&self, target: &Path, bytes: &[u8]) -> Option<BTreeSet<HssId>> {
+        let settled = lock(&self.settled);
+        let settled = settled.get(&SaveTarget::of(target));
+        let settled = settled.filter(|settled| settled.content == digest(bytes))?;
+        Some(settled.baked.clone())
+    }
+
+    fn wrote(&self, target: &Path, bytes: &[u8]) {
+        lock(&self.ours).insert(SaveTarget::of(target), digest(bytes));
+        lock(&self.settled).remove(&SaveTarget::of(target));
+    }
+}
+
+/// The user settled the edits in `ass`, so the next save may replace this content of it. After an
+/// undo that makes the Lines of a `baked` source again, it may not.
+pub(super) fn let_replace(ass: &Path, content: [u8; 20], baked: BTreeSet<HssId>, cx: &mut App) {
+    if let Ok(target) = save_target_of(ass) {
+        let settled = &cx.default_global::<WrittenAss>().settled;
+        lock(settled).insert(SaveTarget::of(&target), Settled { content, baked });
     }
 }
 
@@ -77,6 +113,7 @@ pub(crate) struct AssCopy {
     file: PathBuf,
     written: WrittenAss,
     replaced: Option<RecoveryStore>,
+    generators: LineGenerators,
 }
 
 impl AssCopy {
@@ -86,6 +123,7 @@ impl AssCopy {
             file: file.to_path_buf(),
             written: cx.default_global::<WrittenAss>().clone(),
             replaced: replaced_files(cx),
+            generators: LineGenerators::of(id, cx),
         })
     }
 
@@ -103,20 +141,35 @@ impl AssCopy {
         if before.as_deref().is_some_and(|bytes| !is_compiled(bytes)) {
             return Err(NoAss::AnotherFile);
         }
-        let compiled = compile(document, &self.file, &ass).map_err(NoAss::NotCompiled)?;
-        if !compiled.not_run.is_empty() {
-            return Err(NoAss::GeneratedLines);
-        }
         let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
+        let is_ours = |bytes: &[u8]| self.written.is_ours(&target, bytes);
+        let edited = before
+            .as_deref()
+            .filter(|bytes| !is_ours(bytes) && has_changed_generated_lines(bytes));
+        let baked = edited.map(|bytes| {
+            let baked = self.written.settled(&target, bytes);
+            baked.ok_or_else(|| NoAss::WasEdited(digest(bytes)))
+        });
+        let baked = baked.transpose()?.unwrap_or_default();
+        let compiled = self.generators.run(&self.file, |generators| {
+            compile(document, &self.file, &ass, generators)
+        });
+        let compiled = compiled.map_err(NoAss::NotCompiled)?;
+        if let Some(bytes) = edited.filter(|_| !baked.is_empty()) {
+            let made = decode_generated(&compiled.bytes).lines;
+            if baked.iter().any(|source| made.contains_key(source)) {
+                return Err(NoAss::WasEdited(digest(bytes)));
+            }
+        }
         if before.as_ref() != Some(&compiled.bytes) {
             let kept = before.clone();
-            if let Some(before) = kept.filter(|before| !self.written.is(&target, before)) {
+            if let Some(before) = kept.filter(|before| !is_ours(before)) {
                 let store = self.replaced.as_ref().ok_or(NoAss::NotWritten)?;
                 keep_replaced_file(store, &ass, before).map_err(|_| NoAss::NotWritten)?;
             }
             replace(&target, before, &compiled.bytes, stop).map_err(|_| NoAss::NotWritten)?;
         }
-        self.written.set(&target, &compiled.bytes);
+        self.written.wrote(&target, &compiled.bytes);
         Ok(())
     }
 }
@@ -136,6 +189,7 @@ fn compile(
     document: &SubtitleDocument,
     file: &Path,
     ass: &Path,
+    generators: &dyn GeneratorProvider,
 ) -> Result<Compiled, CompileFailure> {
     compile_document(
         document,
@@ -151,7 +205,7 @@ fn compile(
             no_sdh: false,
             app_version: &crate::app_version(),
             export: ExportOptions::default(),
-            generators: &NoopGeneratorProvider,
+            generators,
         },
     )
 }
@@ -170,15 +224,22 @@ fn name_of(path: &Path) -> String {
 fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut App) {
     let Err(why) = written else {
         cx.default_global::<Told>().0.remove(&id);
+        super::hss_finished::replaced_by_save(id, &ass_beside(file), cx);
         return;
     };
     let ass = name_of(&ass_beside(file));
+    if let NoAss::WasEdited(content) = &why {
+        super::hss_finished::found_by_save(id, &ass_beside(file), *content, cx);
+    }
     let (text, details) = match &why {
+        NoAss::WasEdited(_) => (
+            tr_args(cx, "hss-ass-was-changed", &[("ass", ass.clone())]),
+            String::new(),
+        ),
         NoAss::AnotherFile => (
             tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),
             String::new(),
         ),
-        NoAss::GeneratedLines => (tr(cx, "hss-ass-has-generated-lines"), String::new()),
         NoAss::NotWritten => (
             tr_args(cx, "hss-ass-not-written", &[("ass", ass.clone())]),
             String::new(),
@@ -207,6 +268,9 @@ fn compile_problem(failure: &CompileFailure, ass: &str, cx: &App) -> SharedStrin
     if let CompileFailure::Refused { problems, .. } = failure
         && let Some(problem) = problems.first()
     {
+        if let ProblemKind::File(error) = &problem.kind {
+            return file_text(error, cx);
+        }
         let place = [
             ("line", problem.line.to_string()),
             ("file", name_of(&problem.file)),

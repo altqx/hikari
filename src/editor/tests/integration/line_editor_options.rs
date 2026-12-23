@@ -4,9 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ParentElement as _, Render,
-    TestAppContext, VisualTestContext, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler as _, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
@@ -25,12 +25,12 @@ use hikari_seams::{
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
-    CommandRegistry, EditorFocusEntity, EditorFocusHandle, GrammarMark, HotkeyWindow, I18nEntity,
-    I18nHandle, InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText,
-    MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
-    SettingsHandle, SharedSessionEntity, SharedSessionHandle, WindowGrammar, WorkspaceEntity,
-    WorkspaceHandle, edited_caret, install_shell_globals, line_selection, register_shell_window,
-    select_in_line,
+    CommandRegistry, ContextMenuHost, EditorFocusEntity, EditorFocusHandle, GrammarMark,
+    HotkeyWindow, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
+    KeymapHandle, LineSpan, LineText, MediaSessionEntity, MediaSessionHandle, ProblemsEntity,
+    ProblemsHandle, SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle,
+    WindowGrammar, WorkspaceEntity, WorkspaceHandle, edited_caret, install_shell_globals,
+    line_selection, register_shell_window, select_in_line,
 };
 
 const TAGGED_ASS: &str = "\
@@ -583,6 +583,60 @@ fn problems_mark_the_shown_text_until_it_changes(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert!(marked(vcx).is_empty());
+}
+
+struct WithMenus {
+    menus: Entity<ContextMenuHost>,
+    panel: Option<Entity<EditorPanel>>,
+}
+
+impl Render for WithMenus {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .children(self.panel.clone())
+            .child(self.menus.clone())
+    }
+}
+
+#[gpui::test]
+fn enter_in_a_field_menu_stays_on_the_line(cx: &mut TestAppContext) {
+    cx.update(install_editor_globals);
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        register_shell_window(window, cx);
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        WithMenus {
+            menus: cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults())),
+            panel: None,
+        }
+    });
+    vcx.run_until_parked();
+    let panel = vcx.update(|window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let panel = cx.new(|cx| EditorPanel::new(i18n, window, cx));
+        root.update(cx, |root, cx| {
+            root.panel = Some(panel.clone());
+            cx.notify();
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("Guard".to_owned()));
+        panel
+    });
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.focus_field(EditorFocusField::Actor, Some(window), cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("menu");
+    assert!(root.read_with(vcx, |root, cx| root.menus.read(cx).is_open()));
+    vcx.simulate_keystrokes("down enter");
+    vcx.update(|_, cx| {
+        let state = panel.read(cx).state();
+        assert_eq!(state.text(), "{\\i1}Hi{\\i0} there");
+        assert_eq!(state.actor(), "Guard");
+    });
 }
 
 #[gpui::test]

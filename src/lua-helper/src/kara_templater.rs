@@ -8,9 +8,9 @@ use hikari_automation::karaoke_layout::{CharSplit, KaraOkUnits, KaraUnit, Layout
 use hikari_automation::karaoke_templates::{
     At, Evaluated, EvaluatedKind, MODE_KEY, Mode, Part, SubsEntry, Template, TemplateRef,
     Templates, Unit, Value as KtValue, Variables, Where, headtail, lower, mode_of, number_text,
-    parse_templates, run_text_template,
+    parse_templates, run_text_template, template_random_seed,
 };
-use hikari_lua_protocol::MacroDialogueLine;
+use hikari_lua_protocol::{MacroDialogueLine, MadeAt};
 use hikari_luajit::mlua::{
     Error, Function, IntoLuaMulti, Lua, MultiValue, ObjectLike as _, RegistryKey, Result, Table,
     Value,
@@ -789,6 +789,52 @@ struct Run<'a> {
     layout: Option<Layout>,
     collected: BTreeMap<i32, Vec<RegistryKey>>,
     chunks: HashMap<String, CompiledChunk>,
+    random: Option<SeededRandom>,
+    unit: MadeAt,
+}
+
+/// Gives each template its own `math.random` on each karaoke Line, so one Line's effect never
+/// depends on another's.
+struct SeededRandom {
+    seed: Function,
+    blocks: Vec<String>,
+    line: String,
+    units: HashMap<usize, u32>,
+}
+
+impl SeededRandom {
+    fn new(lua: &Lua, shared: &SharedState) -> Result<Option<Self>> {
+        let blocks = shared.subs.staged.borrow().lists.random_seeds.clone();
+        if blocks.is_empty() {
+            return Ok(None);
+        }
+        let math: Table = lua.globals().get("math")?;
+        Ok(Some(Self {
+            seed: math.get("randomseed")?,
+            blocks,
+            line: String::new(),
+            units: HashMap::new(),
+        }))
+    }
+
+    fn block(&self, number: i32) -> &str {
+        let at = usize::try_from(number - 1).ok();
+        at.and_then(|at| self.blocks.get(at)).map_or("", |s| s)
+    }
+
+    fn start_line(&mut self, number: i32) {
+        self.line = self.block(number).to_owned();
+        self.units.clear();
+    }
+
+    fn start_template(&mut self, t: &TemplateRef) -> Result<()> {
+        let unit = self.units.entry(Rc::as_ptr(t) as usize).or_default();
+        let at = *unit;
+        *unit += 1;
+        let number = t.where_at.as_ref().map_or(0, |w| w.number);
+        let seed = template_random_seed(self.block(number), &self.line, at);
+        self.seed.call::<()>(seed as f64)
+    }
 }
 
 impl<'a> Run<'a> {
@@ -822,7 +868,20 @@ impl<'a> Run<'a> {
             layout: None,
             collected: BTreeMap::new(),
             chunks: HashMap::new(),
+            random: None,
+            unit: MadeAt::default(),
         }
+    }
+
+    fn seed_random(&mut self, t: &TemplateRef) -> Result<()> {
+        self.random
+            .as_mut()
+            .map_or(Ok(()), |random| random.start_template(t))
+    }
+
+    fn number_at(&self, index: i32) -> i32 {
+        let staged = self.shared.subs.staged.borrow();
+        index - (staged.lists.info.len() + staged.lists.styles.len()) as i32
     }
 
     fn problem(
@@ -1262,11 +1321,37 @@ impl<'a> Run<'a> {
         }
         let append = subs_method(&self.subs, "append")?;
         append.call::<()>(newline.clone())?;
-        let _ = self
-            .shared
-            .subs
-            .hikari_set_source(i64::from(self.size()), i64::from(self.current_source));
+        let added = i64::from(self.size());
+        let subs = &self.shared.subs;
+        let _ = subs.hikari_set_source(added, i64::from(self.current_source));
+        if self.random.is_some() {
+            subs.set_made_at(added, self.made_at()?);
+        }
         Ok(())
+    }
+
+    fn made_at(&self) -> Result<MadeAt> {
+        let tenv = self.tenv.as_ref().expect("tenv created");
+        let (pass, passes) = (field_number(tenv, "j")?, field_number(tenv, "maxj")?);
+        let mut made_at = self.unit.clone();
+        if pass > 1.0 || passes > 1.0 {
+            made_at.parts.push(("loop".to_owned(), pass as i32));
+        }
+        Ok(made_at)
+    }
+
+    /// The number of the first highlight of `line`'s syllable `syl`, from 0.
+    fn highlights_before(&self, line: &Table, syl: i32) -> Result<i32> {
+        let kara: Table = line.get("kara")?;
+        let mut count = 0;
+        for i in 1..syl {
+            if let Value::Table(before) = kara.raw_get::<Value>(i)?
+                && let Value::Table(highlights) = before.get::<Value>("highlights")?
+            {
+                count += field_number(&highlights, "n")? as i32;
+            }
+        }
+        Ok(count)
     }
 
     fn needs_units(&self) -> bool {
@@ -1464,7 +1549,7 @@ impl<'a> Run<'a> {
             };
             let aegisub: Table = self.lua.globals().get("aegisub")?;
             let text_extents: Function = aegisub.get("text_extents")?;
-            for c in chars_of(&text, split) {
+            for (at, c) in chars_of(&text, split).into_iter().enumerate() {
                 for f in ["text", "text_stripped", "text_spacestripped"] {
                     charsyl.set(f, c.as_str())?;
                 }
@@ -1484,7 +1569,10 @@ impl<'a> Run<'a> {
                 charsyl.set("postspacewidth", 0.0f64)?;
                 left += width;
                 syl_variables(vars, line, &charsyl, self.mode)?;
+                let unit = self.unit.clone();
+                self.unit.parts.push(("char".to_owned(), at as i32 + 1));
                 applied += self.apply_one(&charsyl, line, t, vars, true, false)?;
+                self.unit = unit;
             }
             return Ok(applied);
         }
@@ -1493,7 +1581,17 @@ impl<'a> Run<'a> {
             tenv.set("syl", hlsyl.clone())?;
             let highlights: Table = syl.get("highlights")?;
             let n = field_number(&highlights, "n")? as i64;
+            let unit = self.unit.clone();
+            let before = match unit.parts.first() {
+                Some((word, syl)) if word == "syl" && *syl > 0 && self.random.is_some() => {
+                    Some(self.highlights_before(line, *syl)?)
+                }
+                _ => None,
+            };
             for hl in 1..=n {
+                if let Some(before) = before {
+                    self.unit.parts[0] = ("highlight".to_owned(), before + hl as i32);
+                }
                 let h_tbl: Table = highlights.raw_get(hl)?;
                 for f in ["start_time", "end_time", "duration"] {
                     hlsyl.set(f, h_tbl.get::<Value>(f)?)?;
@@ -1501,6 +1599,7 @@ impl<'a> Run<'a> {
                 syl_variables(vars, line, &hlsyl, self.mode)?;
                 applied += self.apply_one(&hlsyl, line, t, vars, true, true)?;
             }
+            self.unit = unit;
             return Ok(applied);
         }
         if t.code {
@@ -1563,6 +1662,8 @@ impl<'a> Run<'a> {
             tenv.set("syl", syl.clone())?;
             tenv.set("basesyl", syl.clone())?;
             syl_variables(vars, line, syl, self.mode)?;
+            self.seed_random(t)?;
+            self.unit.template = t.where_at.as_ref().map_or(0, |at| at.number);
             let since = Instant::now();
             let generated = self.apply_one(syl, line, t, vars, false, false)?;
             self.spend(t, since, generated);
@@ -1600,6 +1701,16 @@ impl<'a> Run<'a> {
                 break;
             }
             let unit: Table = units.raw_get(i)?;
+            if self.random.is_some() {
+                let word = match list_name {
+                    "kara" => "syl",
+                    "words" => "word",
+                    "furi" => "furi",
+                    _ => "char",
+                };
+                self.unit.parts = vec![(word.to_owned(), i as i32)];
+                self.unit.unit = Some(field_concatenated(&unit, "text_stripped")?);
+            }
             if let Some(ref mut f) = set_unit_names {
                 f(self, &unit)?;
             }
@@ -1816,6 +1927,11 @@ impl<'a> Run<'a> {
                 copy_var(&mut v, "llen", "len");
             }
 
+            self.seed_random(t)?;
+            self.unit = MadeAt {
+                template: t.where_at.as_ref().map_or(0, |at| at.number),
+                ..MadeAt::default()
+            };
             let since = Instant::now();
             let mut generated = 0;
             let loops = t.loops;
@@ -1991,9 +2107,11 @@ impl<'a> Run<'a> {
         chosen: Option<&BTreeSet<i32>>,
     ) -> Result<()> {
         self.make_tenv()?;
+        self.random = SeededRandom::new(self.lua, self.shared)?;
         self.layout = Some(staged_layout(self.shared, self.head.video));
         let once = self.templates.once.clone();
         for t in &once {
+            self.seed_random(t)?;
             let since = Instant::now();
             self.run_code(t)?;
             self.spend(t, since, 0);
@@ -2024,6 +2142,10 @@ impl<'a> Run<'a> {
                 continue;
             }
             self.current_source = i;
+            let number = self.number_at(i);
+            if let Some(ref mut random) = self.random {
+                random.start_line(number);
+            }
             self.quiet = chosen.is_some_and(|c| !c.contains(&i));
             let l = subs_get_line(&self.subs, i64::from(i))?;
             l.set("i", f64::from(i))?;

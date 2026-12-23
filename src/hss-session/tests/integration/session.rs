@@ -42,7 +42,8 @@ fn conformance_fixtures_open_as_documents_and_save_back_byte_for_byte() {
             }
             Err(HssSaveRefusal::ReadOnly(reasons)) => {
                 assert!(!reasons.is_empty());
-                assert!(path.ends_with("invalid-syntax.hss"), "{}", path.display());
+                let name = path.file_name().unwrap().to_string_lossy();
+                assert!(name.starts_with("invalid-"), "{name}");
             }
             Err(other) => panic!("{}: {other:?}", path.display()),
         }
@@ -207,7 +208,12 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
         session.last_locked_lines(),
         locked(song, LockReason::Included)
     );
-    assert_eq!(run(&mut session, |doc| doc.remove_line(karaoke)), refused);
+    let bookmarked = |doc: &mut SubtitleDocument| {
+        let mut line = Line::clone(doc.line(karaoke).unwrap());
+        line.bookmark = true;
+        doc.replace_line(SharedLine::new(line))
+    };
+    assert_eq!(run(&mut session, bookmarked), refused);
     assert_eq!(
         session.last_locked_lines(),
         locked(karaoke, LockReason::Karaoke)
@@ -258,7 +264,7 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
         (b"Typed!".to_vec(), b"La la".to_vec())
     );
     let left: BTreeSet<LineId> = session.last_locked_lines().iter().map(|l| l.line).collect();
-    assert!(left.contains(&song) && left.contains(&karaoke) && !left.contains(&own));
+    assert!(left.contains(&song) && !left.contains(&karaoke) && !left.contains(&own));
     encode(session.document()).unwrap();
 }
 

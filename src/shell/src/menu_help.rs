@@ -520,6 +520,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "explorer-files-in-the-project-folder",
         "",
     ),
+    (
+        "GLOBAL_SHOW_GENERATED_LINES",
+        "main-window-shows-generated-lines",
+        "",
+    ),
     ("GLOBAL_SHOW_LOG", "main-window-shows-or-hides-the-log", ""),
     (
         "GLOBAL_SHOW_QC_NOTES",
@@ -715,6 +720,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "VIEW_RESET_SIDE_BARS",
         "workspace-puts-the-side-bars-back",
+        "",
+    ),
+    (
+        "app.hss.run_templates",
+        "main-window-runs-the-templates",
         "",
     ),
     (

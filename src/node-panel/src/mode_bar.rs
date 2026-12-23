@@ -201,7 +201,7 @@ impl NodeModeBarView {
             MenuEntry::Submenu {
                 icon: Some("export"),
                 text: tr(cx, "node-effects-export-as-template-lines"),
-                enabled: has_graph && c.editable(),
+                enabled: has_graph && c.editable() && !c.applies_itself(),
                 entries: vec![
                     MenuItem::new("export:karaok", tr(cx, "node-effects-karaok-templates"))
                         .icon("export")
@@ -220,7 +220,14 @@ impl NodeModeBarView {
             MenuItem::new("delete", tr(cx, "node-effects-delete-graph"))
                 .icon("delete")
                 .enabled(c.current().is_some() && c.editable())
-                .help(tr(cx, "node-effects-removes-the-graph-line-and"))
+                .help(tr(
+                    cx,
+                    if c.applies_itself() {
+                        "node-effects-removes-the-graph-and-its-lines"
+                    } else {
+                        "node-effects-removes-the-graph-line-and"
+                    },
+                ))
                 .entry(),
         ]);
         out
@@ -485,7 +492,8 @@ impl NodeModeBarView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let has_error = problems.iter().any(|p| p.severity == "error");
-        let heading = if has_error {
+        let apply_waits = has_error && !self.effects.read(cx).controller().applies_itself();
+        let heading = if apply_waits {
             tr_count(
                 cx,
                 "node-effects-problem-s-apply-waits-until",
@@ -768,6 +776,87 @@ impl NodeModeBarView {
         )
     }
 
+    fn render_apply(
+        &self,
+        can_apply: bool,
+        arrow_enabled: bool,
+        pal: &Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .relative()
+            .flex()
+            .flex_row_for(pal.dir)
+            .child(
+                primary_button(
+                    "node-apply",
+                    tr(cx, "node-effects-apply"),
+                    can_apply,
+                    false,
+                    pal,
+                )
+                .map(|d| {
+                    if pal.dir.is_rtl() {
+                        d.rounded_l(px(0.0))
+                    } else {
+                        d.rounded_r(px(0.0))
+                    }
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.effects.update(cx, |e, cx| {
+                        e.edit(cx, |c, s| c.apply(false, s));
+                    });
+                })),
+            )
+            .child(
+                primary_button("node-apply-arrow", "⌄", arrow_enabled, !can_apply, pal)
+                    .aria_label(tr(cx, "node-effects-apply-options"))
+                    .relative()
+                    .w(px(24.0))
+                    .min_w(px(24.0))
+                    .px(px(4.0))
+                    .map(|d| {
+                        if pal.dir.is_rtl() {
+                            d.rounded_r(px(0.0))
+                        } else {
+                            d.rounded_l(px(0.0))
+                        }
+                    })
+                    .when(arrow_enabled && can_apply, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .end_for(pal.dir.flipped(), px(0.0))
+                                .top(px(5.0))
+                                .bottom(px(5.0))
+                                .w(px(1.0))
+                                .bg(if pal.high_contrast {
+                                    pal.on_accent
+                                } else {
+                                    alpha(pal.on_accent, 0.4)
+                                }),
+                        )
+                    })
+                    .when(arrow_enabled, |d| {
+                        on_press(
+                            d,
+                            cx.listener(|this, _: &(), window, cx| {
+                                let entries = this.apply_menu_entries(cx);
+                                let at = this.anchors.get("apply").copied().unwrap_or_default();
+                                this.popover = None;
+                                this.menu = Some(
+                                    Menu::new("apply-menu", entries, at)
+                                        .hung_from(gpui::Anchor::TopRight),
+                                );
+                                this.take_keyboard(window, cx);
+                            }),
+                        )
+                    }),
+            )
+            .child(self.anchor_probe("apply", Anchor::BottomRight, cx))
+            .into_any_element()
+    }
+
     fn anchor_probe(
         &self,
         key: &'static str,
@@ -826,6 +915,7 @@ impl Render for NodeModeBarView {
         let chosen = c.chosen_count();
         let applying = c.applying().is_some();
         let can_apply = c.can_apply();
+        let applies_itself = c.applies_itself();
         let problems = c.problems();
         let newer = c.newer_format();
         let export_notice = c.export_notice();
@@ -1104,80 +1194,13 @@ impl Render for NodeModeBarView {
             }
             row = row.child(pill);
         }
-        let arrow_enabled = has_graph && editable && !applying;
-        row = row.child(
-            div()
-                .relative()
-                .flex()
-                .flex_row_for(pal.dir)
-                .child(
-                    primary_button(
-                        "node-apply",
-                        tr(cx, "node-effects-apply"),
-                        can_apply,
-                        false,
-                        &pal,
-                    )
-                    .map(|d| {
-                        if pal.dir.is_rtl() {
-                            d.rounded_l(px(0.0))
-                        } else {
-                            d.rounded_r(px(0.0))
-                        }
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.effects.update(cx, |e, cx| {
-                            e.edit(cx, |c, s| c.apply(false, s));
-                        });
-                    })),
-                )
-                .child(
-                    primary_button("node-apply-arrow", "⌄", arrow_enabled, !can_apply, &pal)
-                        .aria_label(tr(cx, "node-effects-apply-options"))
-                        .relative()
-                        .w(px(24.0))
-                        .min_w(px(24.0))
-                        .px(px(4.0))
-                        .map(|d| {
-                            if pal.dir.is_rtl() {
-                                d.rounded_r(px(0.0))
-                            } else {
-                                d.rounded_l(px(0.0))
-                            }
-                        })
-                        .when(arrow_enabled && can_apply, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .end_for(pal.dir.flipped(), px(0.0))
-                                    .top(px(5.0))
-                                    .bottom(px(5.0))
-                                    .w(px(1.0))
-                                    .bg(if pal.high_contrast {
-                                        pal.on_accent
-                                    } else {
-                                        alpha(pal.on_accent, 0.4)
-                                    }),
-                            )
-                        })
-                        .when(arrow_enabled, |d| {
-                            on_press(
-                                d,
-                                cx.listener(|this, _: &(), window, cx| {
-                                    let entries = this.apply_menu_entries(cx);
-                                    let at = this.anchors.get("apply").copied().unwrap_or_default();
-                                    this.popover = None;
-                                    this.menu = Some(
-                                        Menu::new("apply-menu", entries, at)
-                                            .hung_from(gpui::Anchor::TopRight),
-                                    );
-                                    this.take_keyboard(window, cx);
-                                }),
-                            )
-                        }),
-                )
-                .child(self.anchor_probe("apply", Anchor::BottomRight, cx)),
-        );
+        if !applies_itself {
+            let arrow_enabled = has_graph && editable && !applying;
+            row = row.child(self.render_apply(can_apply, arrow_enabled, &pal, cx));
+        } else if has_graph {
+            let text = tr(cx, "node-effects-applied-as-you-edit");
+            row = row.child(label(text, pal.muted));
+        }
         row = row.child(
             tool_button(
                 "node-leave",

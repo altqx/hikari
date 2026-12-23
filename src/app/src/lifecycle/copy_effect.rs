@@ -7,8 +7,8 @@ use hikari_hss_generate::{CopiedEffect, Inputs, PastedEffect, copy_effect, paste
 use hikari_hss_session::GeneratedEditError;
 use hikari_panel_grid::context_menu::{COPY_EFFECT as COPY, PASTE_EFFECT as PASTE};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, LogNoticeRequest, LogSeverity, command_window,
-    post_notice, show_status_message,
+    CommandAvailability, CommandRegistry, LogNoticeRequest, LogSeverity, post_notice,
+    show_status_message,
 };
 use hikari_subtitle::LineId;
 use serde_json::json;
@@ -116,11 +116,7 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.register_handler(PASTE, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
-            let shell = command_window(window.as_deref(), cx);
-            let inputs = Inputs {
-                frame_times: shell.and_then(|shell| hikari_visual_overlay::motion_times(shell, cx)),
-                ..Inputs::default()
-            };
+            let inputs = crate::generated_lines::inputs(open.id, cx);
             let pasted = paste(&open, &inputs, cx);
             if let Some(pasted) = &pasted {
                 tell(&open, pasted, cx);

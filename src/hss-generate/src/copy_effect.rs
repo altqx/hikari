@@ -4,7 +4,7 @@ use hikari_document::SubtitleDocument;
 use hikari_hss::{BlockMeta, EffectKind, HssBlock, HssDocument, HssId, TemplateBlock};
 use hikari_hss_session::{
     EffectRefusal, HssBinding, check_effect, edit_hss, generator_of, give_copy, insert_block,
-    release_sources,
+    note_left_out, release_effects,
 };
 use hikari_subtitle::{Line, LineId, Record, SharedLine};
 use std::collections::BTreeSet;
@@ -134,10 +134,6 @@ fn unused_ids(binding: &HssBinding, count: usize) -> Option<Vec<HssId>> {
     Some(ids.into_iter().collect())
 }
 
-fn release_every_effect(hss: &mut HssDocument, sources: &[HssId]) {
-    release_sources(hss, sources, |_| true);
-}
-
 fn paste_block(
     document: &mut SubtitleDocument,
     lines: &[LineId],
@@ -182,8 +178,10 @@ fn paste_block(
         sources.iter().map(|source| vec![source.clone()]).collect()
     };
     let mut ids = unused_ids(&binding, groups.len() * 2)?.into_iter();
+    let is_shared = |block: &HssBlock| matches!(block, HssBlock::Template(_) | HssBlock::Graph(_));
+    let mut left_out = 0;
     let edited = edit_hss(document, |hss| {
-        release_every_effect(hss, &sources);
+        left_out = release_effects(hss, &sources, is_shared);
         for group in groups {
             let id = ids.next().ok_or(())?;
             let seed = ids.next().ok_or(())?;
@@ -194,7 +192,9 @@ fn paste_block(
         }
         Ok::<(), ()>(())
     });
-    edited.ok().map(|()| pasted)
+    edited.ok()?;
+    note_left_out(document, left_out);
+    Some(pasted)
 }
 
 /// The name the copied style gets in this file, and whether the file has it with the same templates and graphs.
@@ -283,8 +283,10 @@ fn paste_style(
         }
     }
     let ids = unused_ids(&binding, makers.len())?;
+    let restyled_sources: Vec<HssId> = karaoke.iter().chain(&sources).cloned().collect();
+    let mut left_out = 0;
     let edited = edit_hss(document, |hss| {
-        release_every_effect(hss, &sources);
+        left_out = release_effects(hss, &restyled_sources, |block| runs_on(block, &name));
         if !is_known {
             for (maker, id) in makers.iter().zip(ids) {
                 insert_block(hss, for_style(maker, &name, id));
@@ -300,6 +302,7 @@ fn paste_style(
         Ok::<(), ()>(())
     });
     edited.ok()?;
+    note_left_out(document, left_out);
     let mut restyled = restyled.into_iter();
     restyled
         .all(|line| document.replace_line(SharedLine::new(line)))
@@ -375,7 +378,9 @@ mod tests {
             KARAOKE.replace("OP", "Default"),
             "[effect eeeeeeee] frames\nsource: aaaaaaaa\nseed: ssssssss\nanimations: bake\n\n"
                 .into(),
-            "[effect ffffffff] gradient\nsource: bbbbbbbb\nsource: cccccccc\nmode: by-line\n"
+            "[effect ffffffff] gradient\nsource: bbbbbbbb\nsource: cccccccc\nmode: by-line\n\n"
+                .into(),
+            "[change hhhhhhhh]\nsource: bbbbbbbb\nby: ffffffff\nat: strip 1\nwas-layer: 0\nlayer: 4\n"
                 .into(),
         ];
         let mut document = open(&blocks.concat());
@@ -389,7 +394,13 @@ mod tests {
             ..PastedEffect::default()
         };
         assert_eq!(pasted, Some(expected));
-        let made = effects(&saved(&document));
+        let saved = saved(&document);
+        let is_change = |block: &HssBlock| matches!(block, HssBlock::Change(_));
+        assert!(
+            !saved.blocks.iter().any(is_change),
+            "of the replaced effect"
+        );
+        let made = effects(&saved);
         let sources: Vec<&str> = made.iter().map(|(_, _, sources)| &*sources[0]).collect();
         assert_eq!(sources, ["aaaaaaaa", "bbbbbbbb", "cccccccc"]);
         let ids: BTreeSet<&HssId> = made

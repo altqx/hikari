@@ -20,6 +20,16 @@ pub enum KaraokePart {
     Translation,
 }
 
+impl KaraokePart {
+    /// Its name in the places of generated Lines.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Kanji => "kanji",
+            Self::Translation => "translation",
+        }
+    }
+}
+
 /// The block a Document's Line shows.
 #[derive(Debug, Clone)]
 pub(crate) struct Origin {
@@ -37,8 +47,9 @@ pub(crate) enum OriginKind {
     Own {
         block: usize,
     },
+    /// `None` for a Line that wasn't karaoke in the opened file.
     Karaoke {
-        block: usize,
+        block: Option<usize>,
     },
     KaraokePart(KaraokePart),
     Included {
@@ -164,6 +175,8 @@ pub(crate) fn style_records(styles: &[StyleBlock]) -> Vec<StyleRecord> {
     styles.iter().map(StyleBlock::to_ass_style_record).collect()
 }
 
+pub(crate) const KANJI_SKIP_KEY: &[u8] = b"_hikari_kanji_skip";
+
 pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePart>)> {
     let line = |style: &str, text: String| Line {
         comment: kara.comment,
@@ -184,8 +197,10 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
     let mut out = vec![(line(&kara.style, kara.source_text()), None)];
     if !kara.kanji.is_empty() {
         let style = kara.kanji_style.as_deref().unwrap_or(&kara.style);
-        let text = kara.kanji.iter().map(|g| g.text.as_str()).collect();
-        out.push((line(style, text), Some(KaraokePart::Kanji)));
+        out.push((
+            line(style, kara.kanji_source_text()),
+            Some(KaraokePart::Kanji),
+        ));
     }
     if let Some(translation) = &kara.translation {
         let style = kara.translation_style.as_deref().unwrap_or(&kara.style);
@@ -193,6 +208,14 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
             line(style, translation.clone()),
             Some(KaraokePart::Translation),
         ));
+    }
+    if kara.kanji_skip {
+        for (line, _) in &mut out {
+            line.extra.push(Extradata {
+                key: KANJI_SKIP_KEY.to_vec(),
+                value: b"1".to_vec(),
+            });
+        }
     }
     out
 }
@@ -371,7 +394,7 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
                 (&line.id, own, &line.group, &line.style)
             }
             HssBlock::Karaoke(kara) => {
-                let own = OriginKind::Karaoke { block: at };
+                let own = OriginKind::Karaoke { block: Some(at) };
                 (&kara.id, own, &kara.group, &kara.style)
             }
             _ => continue,

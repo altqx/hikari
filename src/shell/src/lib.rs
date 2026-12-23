@@ -25,12 +25,15 @@ pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_checks;
 pub mod font_family_box;
+pub mod font_scan;
 pub mod fonts;
 pub mod generated_lines;
+mod generator_failure;
 pub mod guide;
 pub mod header_tools;
 pub mod held_key;
 pub mod hotkey_capture;
+pub mod hss_lua;
 pub mod i18n_layout;
 pub mod inline_ai;
 pub mod inline_bars;
@@ -78,6 +81,7 @@ pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
+pub mod slow_lines;
 mod status_actions;
 pub mod status_bar;
 pub mod style_preview;
@@ -89,6 +93,7 @@ pub mod unapplied_work;
 pub mod video_cover;
 pub mod video_overlay;
 mod video_preview;
+pub mod video_still;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -160,7 +165,13 @@ pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
 };
-pub use generated_lines::{GeneratedLinesChanged, GeneratedLinesStore, generated_lines};
+pub use generated_lines::{
+    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SELECT_GENERATED_AT,
+    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines,
+    picture_shows_generated_lines, ready_generated_lines, remembered_unseen_sources,
+    shows_generated_lines, unseen_generated_sources,
+};
+pub use generator_failure::generator_failure_text;
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
@@ -177,13 +188,17 @@ pub use hotkey_capture::{
     HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
     HotkeyClearCallback, HotkeyConflictCallback, split_key_parts,
 };
+pub use hss_lua::{
+    HssLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar, edit_hss_lua,
+    hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
+};
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
     program_direction, text_direction,
 };
 pub use inline_ai::{
-    EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
-    InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
+    AiSteps, AiStepsHandle, EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU,
+    GRID_AI_SUBMENU, InlineAi, InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
 };
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
@@ -198,8 +213,8 @@ pub use key_router::{
     NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
     TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, command_of_key,
     dispatch_floating_shortcut, dispatch_global_shortcut, escape_is_free, is_user_guide_key,
-    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, move_focus_by_tab,
-    route_shell_keys,
+    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, menu_took_press,
+    move_focus_by_tab, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -321,10 +336,10 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId, SettingsPageMeta,
-    SettingsPageRegistration, SettingsPageRegistry, SettingsPageState, SettingsSectionMeta,
-    SettingsTab, SpellingProjectChoices, SpellingProjectChoicesFn, SpellingProjectChoicesSource,
-    register_setting_row_extra, setting_row_extra, spelling_project_choices,
+    GrammarRuleGroup, SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId,
+    SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry, SettingsPageState,
+    SettingsSectionMeta, SettingsTab, SpellingChoices, SpellingChoicesFn, SpellingChoicesSource,
+    register_setting_row_extra, setting_row_extra, spelling_choices,
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
@@ -333,6 +348,11 @@ pub use shell_windows::{
     shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
+pub use slow_lines::{
+    IGNORE_SLOW_LINES, SlowLinesChanged, SlowLinesStore, SlowSources, TRY_QUICKER_LINES,
+    TriedLinesChanged, quicker_change_text, slow_line, slow_line_label, slow_line_menu,
+    slow_sources, tried_lines,
+};
 pub use status_actions::StatusAction;
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
@@ -366,7 +386,8 @@ pub use video_overlay::{
     VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
-    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
+    PreviewSource, VideoChange, document_on_video, hide_from_video, maker_is_on_video,
+    show_on_video,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,

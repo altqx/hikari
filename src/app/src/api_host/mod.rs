@@ -59,7 +59,7 @@ use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
 use karaoke::KaraokePort;
-use media::{KeyframesPort, MediaPort, OpenVideo, RenderPort};
+use media::{GeneratedInPicture, KeyframesPort, MediaPort, OpenVideo, RenderPort, Shown};
 use packages::PackageDesk;
 pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
@@ -282,11 +282,21 @@ fn with_plugin_reach<R>(
     let video = live_video(cx).and_then(|live| OpenVideo::of(&live));
     let audio = shown_audio_peaks(cx);
     let shown = open.as_ref().and_then(|open| {
-        let session = open.port.sessions.get(&open.port.editing_target?)?;
-        Some(session.document().clone())
+        let id = open.port.editing_target?;
+        Some(Shown {
+            document: open.port.sessions.get(&id)?.document().clone(),
+            generated: GeneratedInPicture::of(id, cx),
+        })
     });
+    let generated = open_ids.iter().flatten();
+    let generated = generated.filter_map(|&id| Some((id, GeneratedInPicture::of(id, cx)?)));
+    let generated = generated.collect();
     let mut media_port = MediaPort::new(video.clone(), audio.clone(), shown, slow);
-    let mut render_port = RenderPort { video, slow };
+    let mut render_port = RenderPort {
+        video,
+        generated,
+        slow,
+    };
     let mut karaoke_port = KaraokePort::new(
         services
             .as_ref()
@@ -296,7 +306,11 @@ fn with_plugin_reach<R>(
         lua_trust(cx),
         slow,
     );
-    let effects_port = EffectsPort { services, audio };
+    let fonts = cx
+        .try_global::<MediaSessionHandle>()
+        .map(|media| media.0.read(cx).font_environment().clone())
+        .unwrap_or_default();
+    let effects_port = EffectsPort::new(services, audio, fonts);
     let has_settings = cx.has_global::<SettingsHandle>();
     let has_automation = cx.has_global::<AutomationRuntimeHandle>();
     let has_presence = crate::presence::is_installed(cx);
