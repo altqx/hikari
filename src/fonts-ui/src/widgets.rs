@@ -76,6 +76,7 @@ pub(crate) fn popup_frame(id: &'static str, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
         .occlude()
+        .child(hikari_shell::covers_web_views())
         .flex()
         .flex_col()
         .py(px(4.0))

@@ -28,6 +28,7 @@ impl EditorPanel {
                             div()
                                 .id("lineTextTagList")
                                 .occlude()
+                                .child(hikari_shell::covers_web_views())
                                 .p(px(1.0))
                                 .bg(colour_to_rgba(roles.panel()))
                                 .border_1()

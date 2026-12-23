@@ -32,6 +32,7 @@ mod media_association;
 mod media_commands;
 mod media_tabs;
 mod motion_wiring;
+mod mux;
 mod node_mode;
 mod panels;
 mod project_garbage;
@@ -93,8 +94,8 @@ use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_if_free, acquire_or_forward,
-    app_key_store, install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
-    session_scope_key,
+    app_key_store, install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
+    run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -152,6 +153,10 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 ];
 
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
+
+fn lua_helper_path() -> PathBuf {
+    helper_path("hikari-lua-helper")
+}
 
 fn helper_path(program: &str) -> PathBuf {
     let name = format!("{program}{}", env::consts::EXE_SUFFIX);
@@ -626,6 +631,7 @@ fn build_service_registry_with_audio(
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
     let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
+    let lua_helper = lua_helper_path();
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
@@ -638,7 +644,8 @@ fn build_service_registry_with_audio(
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
         .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
-            helper_path("hikari-lua-helper"),
+            lua_helper.clone(),
+            lua_node_sandbox(&lua_helper),
         ))))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
         .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));
@@ -734,6 +741,7 @@ fn install_standard_globals(
             None => cx.new(|_| SettingsEntity::in_memory(defaults)),
         };
         cx.set_global(SettingsHandle(settings));
+        chrome::mark_getting_started_on_first_start(cx);
     }
     if !cx.has_global::<I18nHandle>() {
         let settings = cx.global::<SettingsHandle>().0.clone();
@@ -796,6 +804,7 @@ fn install_standard_globals(
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
+    mux::register(cx);
     reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
@@ -892,13 +901,13 @@ fn install_standard_globals(
     assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
-            helper_path("hikari-lua-helper"),
+            lua_helper_path(),
             automation_include_dir(),
             default_karaoke_templater(),
             cx,
         );
         automation_plugins::install(
-            helper_path("hikari-lua-helper"),
+            lua_helper_path(),
             &automation_include_dir(),
             user_folder,
             cx,

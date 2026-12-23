@@ -19,7 +19,7 @@ use crate::controls::{
     is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
     tab_focused,
 };
-use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
@@ -752,7 +752,8 @@ fn message_icon_role(
     } else {
         ink
     };
-    bridge.icon_element(role, px(size), ink, accent, false, window)
+    let rtl = program_direction(cx).is_rtl();
+    bridge.icon_element(role, px(size), ink, accent, rtl, window)
 }
 
 /// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
@@ -1735,6 +1736,7 @@ impl Render for ListChooser {
                 .absolute()
                 .inset_0()
                 .occlude()
+                .child(crate::covers_web_views())
                 .flex()
                 .items_center()
                 .justify_center()
