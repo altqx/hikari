@@ -252,9 +252,10 @@ impl ReportIssueWindow {
             let mut subscriptions = vec![cx.subscribe_in(
                 &title,
                 window,
-                |this: &mut ReportIssueWindow, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
+                |_: &mut ReportIssueWindow, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
                 },
             )];
             for input in &fields {
