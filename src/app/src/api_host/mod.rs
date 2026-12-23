@@ -556,7 +556,8 @@ fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
     })
 }
 
-const MOST_SLOW_STEPS: usize = 8;
+/// `typeset.apply` draws each of its up to 100 Lines in a step of its own.
+const MOST_SLOW_STEPS: usize = 128;
 
 /// Runs an operation, doing the slow work it needs off the UI thread.
 pub(crate) async fn call_api(

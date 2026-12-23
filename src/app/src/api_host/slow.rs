@@ -111,6 +111,7 @@ pub(super) enum Done {
 pub(super) struct SlowWork {
     done: Vec<(Wanted, Done)>,
     missing: Option<Wanted>,
+    frame_shown: Option<u64>,
 }
 
 impl SlowWork {
@@ -124,6 +125,11 @@ impl SlowWork {
         }
         self.missing = Some(wanted);
         None
+    }
+
+    /// The frame the video showed when the call began, however far playback is by now.
+    pub(super) fn frame_shown(&mut self, now: impl FnOnce() -> u64) -> u64 {
+        *self.frame_shown.get_or_insert_with(now)
     }
 
     pub(super) fn take_missing(&mut self) -> Option<Wanted> {
@@ -543,7 +549,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_call_runs_an_aligner_once_even_when_its_lines_change() {
+    fn one_call_keeps_its_aligner_run_and_its_frame_whatever_changes_meanwhile() {
         let wanted = |start_ms| Wanted::Align {
             request: AlignRequest {
                 start_ms,
@@ -558,5 +564,6 @@ mod tests {
 
         assert!(matches!(slow.ask(wanted(500)), Some(Done::Align(_))));
         assert!(slow.take_missing().is_none());
+        assert_eq!([7, 8].map(|now| slow.frame_shown(|| now)), [7, 7]);
     }
 }
