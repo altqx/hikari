@@ -383,3 +383,13 @@ source-control-removed-since =
        *[other] { $count } Lines removed since { $name }
     }
 source-control-field-comment = Comment
+
+source-control-line-history = Line history…
+source-control-line-history-failed = Couldn't read the Line's history
+source-control-not-committed-yet = Not committed yet
+source-control-line-added = Added
+source-control-line-changed-text = { $fields } · “{ $old }” → “{ $new }”
+source-control-line-converted-from = Converted from { $name }
+source-control-line-not-found-before = The Line can't be matched in any earlier version
+source-control-line-more-before = There may be older changes
+source-control-line-shallow-clone = This clone has no older commits

@@ -48,6 +48,8 @@ pub(in super::super) struct ChangesView {
     rows: Vec<Row>,
     columns: Vec<Column>,
     selected: Option<usize>,
+    /// The Line to select once the file is loaded.
+    wanted_line: Option<usize>,
     list: ListState,
     focus: FocusHandle,
     loading: Task<()>,
@@ -58,6 +60,17 @@ pub(in super::super) struct ChangesView {
 pub(in super::super) fn show_changes(
     source_control: &Entity<SourceControl>,
     file: ShownFile,
+    window: WindowId,
+    cx: &mut App,
+) {
+    show_changes_at(source_control, file, None, window, cx);
+}
+
+/// As [`show_changes`], and selects the Line at this row of the newer side.
+pub(in super::super) fn show_changes_at(
+    source_control: &Entity<SourceControl>,
+    file: ShownFile,
+    line: Option<usize>,
     window: WindowId,
     cx: &mut App,
 ) {
@@ -73,6 +86,9 @@ pub(in super::super) fn show_changes(
             view
         }
     };
+    if let Some(line) = line {
+        view.update(cx, |view, cx| view.go_to_line(line, cx));
+    }
     open_view_tab(view, window, cx);
 }
 
@@ -101,6 +117,7 @@ impl ChangesView {
             rows: Vec::new(),
             columns: Vec::new(),
             selected: None,
+            wanted_line: None,
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             focus: cx.focus_handle().tab_stop(true),
             loading: Task::ready(()),
@@ -117,8 +134,28 @@ impl ChangesView {
         self.loaded = None;
         self.unfolded.clear();
         self.selected = None;
+        self.wanted_line = None;
         self.update_rows(cx);
         self.load(cx);
+    }
+
+    fn go_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.wanted_line = Some(line);
+        self.select_wanted_line(cx);
+    }
+
+    fn select_wanted_line(&mut self, cx: &mut Context<Self>) {
+        let (Some(wanted), Some(diff)) = (self.wanted_line, self.lines()) else {
+            return;
+        };
+        let is_wanted = |row: &Row| match row {
+            Row::Line(line) => diff.lines[*line].new_index == Some(wanted),
+            _ => false,
+        };
+        if let Some(index) = self.rows.iter().position(is_wanted) {
+            self.wanted_line = None;
+            self.select(index, cx);
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -147,6 +184,7 @@ impl ChangesView {
             reason.to_owned().into()
         }));
         self.update_rows(cx);
+        self.select_wanted_line(cx);
     }
 
     fn shown(&self) -> Option<&Loaded> {

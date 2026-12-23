@@ -3,12 +3,14 @@ use std::fs;
 use std::path::Path;
 
 use hikari_hss::{HssBlock, HssChangeKind, HssFieldChange, HssId, diff_hss, parse_hss};
+use hikari_subtitle::{Document, SharedLine};
 
 use crate::ass_diff::{
     AssLineSnapshot, LineDiffKind, LineField, diff_lines_q875, parse_ass_for_diff,
 };
 use crate::engine::{GitEngine, check_output, split_lines, svec, validate_ref_syntax};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::row_marks::snapshots;
 use crate::types::VcsCommit;
 
 const MOST_COMMITS: usize = 2000;
@@ -252,6 +254,34 @@ impl GitEngine {
         most_changes: usize,
     ) -> Result<LineHistory, VcsFailure> {
         let shown = Version::read(path, shown.to_vec());
+        self.follow_line(repo, path, &shown, line, most_changes)
+    }
+
+    /// As [`Self::line_history`], for a Line of the open document instead of a file.
+    pub fn line_history_of_document(
+        &self,
+        repo: &Path,
+        path: &str,
+        document: &Document<SharedLine>,
+        line: usize,
+        most_changes: usize,
+    ) -> Result<LineHistory, VcsFailure> {
+        let shown = Version {
+            bytes: Vec::new(),
+            lines: snapshots(document, !is_hss(path)),
+            ids: None,
+        };
+        self.follow_line(repo, path, &shown, line, most_changes)
+    }
+
+    fn follow_line(
+        &self,
+        repo: &Path,
+        path: &str,
+        shown: &Version,
+        line: usize,
+        most_changes: usize,
+    ) -> Result<LineHistory, VcsFailure> {
         if line >= shown.lines.len() {
             let message = format!("The file has no Line {}.", line + 1);
             return Err(VcsFailure::new(VcsProblem::NoFile, message));

@@ -125,7 +125,7 @@ It opens from a conflicted subtitle file in Source control, or when a pull, merg
 The last commit that changed a Line, tracked by Line (Q841):
 
 - **Hover.** Resting on a Grid row's number for 600 ms shows a tooltip: the author, the age, the commit's subject, and its short hash. "Not committed yet" means the Line has changed since HEAD.
-- **Line history…** (Grid context menu, Grid key 4561) opens a popup at the row listing every commit that changed this Line, newest first. Each entry has the commit, its author and age, and what changed in this Line, as in the Changes tab. A click opens the commit's file in the Changes tab, scrolled to the Line.
+- **Line history…** (Grid context menu, Grid key 4561) opens a searchable list of the commits that changed this Line, newest first, up to 50. Each entry has the commit, its author and age, and what changed in this Line, as in the Changes tab. A click opens the commit's file in the Changes tab, scrolled to the Line.
 - **Following a Line** through commits uses the same matching rule as the diff: by id for `.hss`, and Q875's rule for `.ass`. History stops at the commit where the Line can no longer be matched, and says so. At the commit that converted `x.ass` to `x.hss`, it says "converted from x.ass" (#859 Q867).
 
 ## Row marks

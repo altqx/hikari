@@ -61,7 +61,10 @@ pub fn rows_since(
     changes
 }
 
-fn snapshots(document: &Document<SharedLine>, in_hundredths: bool) -> Vec<AssLineSnapshot> {
+pub(crate) fn snapshots(
+    document: &Document<SharedLine>,
+    in_hundredths: bool,
+) -> Vec<AssLineSnapshot> {
     let as_saved = |us: i64| {
         if in_hundredths {
             us / 10_000 * 10_000

@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hikari_ass::load_ass;
+use hikari_subtitle::Document;
 use hikari_vcs::{GitEngine, HistoryEnd, LineChange, LineField, LineHistory, find_git_executable};
 
 struct TestRepo(PathBuf);
@@ -101,6 +103,12 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
         (f.uncommitted, summaries(&f)),
         (false, vec!["Edit f", "Create"])
     );
+
+    let open = Document::new(load_ass(shown.as_bytes()).document);
+    let of_open = GitEngine::new()
+        .line_history_of_document(&repo.0, "[v2] ep01.ass", &open, 1, 20)
+        .unwrap();
+    assert_eq!(of_open, d);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
+use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, SharedString, Task, WeakEntity};
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere, JoinKind,
@@ -126,6 +126,12 @@ pub fn grid_filter_style_choices(cx: &App) -> Vec<(String, bool)> {
         })
         .collect()
 }
+
+/// Finds a note about a Line of the active document, shown when the pointer rests on its number.
+#[derive(Clone, Copy)]
+pub struct RowNotes(pub fn(LineId, &mut App) -> Task<Option<SharedString>>);
+
+impl gpui::Global for RowNotes {}
 
 struct GridMenuGrid(WeakEntity<GridView>);
 

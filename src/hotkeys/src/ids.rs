@@ -212,8 +212,9 @@ pub fn is_plugin_command(name: &str) -> bool {
 
 /// Whether `name` is a source control command that isn't known to only show something.
 pub fn changes_repository(name: &str) -> bool {
-    const ONLY_SHOW: [&str; 7] = [
+    const ONLY_SHOW: [&str; 8] = [
         "source_control.compare_rows_with",
+        "source_control.line_history",
         "source_control.next_change",
         "source_control.open_changes",
         "source_control.previous_change",

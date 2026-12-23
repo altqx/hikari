@@ -4,6 +4,7 @@ mod changes;
 mod clone;
 mod commands;
 mod flow;
+mod line_history;
 mod menus;
 mod panel;
 mod places;
@@ -20,6 +21,7 @@ mod text;
 
 pub use app::{FolderChosen, SourceControlApp, Trash, UnsavedDocument};
 pub use commands::install_source_control_commands;
+pub use line_history::{install_line_history, last_change_of_line};
 pub use panel::{SourceControlPanelRegistration, SourceControlPanelView};
 pub use places::Tab;
 pub use row_marks::{RowMarks, RowMarksHandle, install_row_marks};

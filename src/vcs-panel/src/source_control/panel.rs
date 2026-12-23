@@ -1163,7 +1163,7 @@ fn file_icon(name: &str) -> &'static str {
     }
 }
 
-fn age(time: i64, cx: &App) -> SharedString {
+pub(super) fn age(time: i64, cx: &App) -> SharedString {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;

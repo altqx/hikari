@@ -762,6 +762,7 @@ mod tests {
         let network = ["clone", "commit_and_push", "fetch", "pull", "push"];
         let view = [
             "compare_rows_with",
+            "line_history",
             "next_change",
             "open_changes",
             "previous_change",

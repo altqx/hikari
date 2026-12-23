@@ -8,7 +8,7 @@ use std::{env, fs};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
-use hikari_panel_grid::grid_action_lines;
+use hikari_panel_grid::{RowNotes, grid_action_lines};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
@@ -21,8 +21,8 @@ use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
 use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
     GitState, PANEL_SOURCE_CONTROL, SourceControl, SourceControlApp, SourceControlHandle,
-    SourceControlPanelRegistration, Tab, install_row_marks, install_source_control_commands,
-    status_actions,
+    SourceControlPanelRegistration, Tab, install_line_history, install_row_marks,
+    install_source_control_commands, last_change_of_line, status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
@@ -317,6 +317,8 @@ pub(crate) fn install(cx: &mut App) {
     cx.set_global(SourceControlHandle(source_control.clone()));
     install_source_control_commands(cx);
     install_row_marks(&source_control, cx);
+    install_line_history(cx);
+    cx.set_global(RowNotes(last_change_of_line));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
             panels.register(SourceControlPanelRegistration);

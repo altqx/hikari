@@ -32,12 +32,12 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
+    ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, ContextMenuSpec,
+    DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow,
+    I18nEntity, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
+    ShowFocusedContextMenu, StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, ControlColours, TextField, ToolButton, rgba},
     document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
 };
@@ -57,8 +57,9 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
+use crate::commands::RowNotes;
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
-use crate::context_menu::{self, GridMenuToggles, grid_group_menu, grid_row_menu};
+use crate::context_menu::{self, GridMenuToggles, LINE_HISTORY, grid_group_menu, grid_row_menu};
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width};
 use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -71,6 +72,41 @@ use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
 
+/// The row number the pointer is on, and what is known about its Line.
+struct Rest {
+    line: LineId,
+    note: Option<SharedString>,
+    _asking: Task<()>,
+}
+
+impl Rest {
+    fn begin(line: LineId, (x, y): (f32, f32), cx: &mut Context<GridView>) -> Self {
+        let asking = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST_BEFORE_NOTE).await;
+            let asked = cx.update(|cx| {
+                let notes = cx.try_global::<RowNotes>().copied()?;
+                Some((notes.0)(line, cx))
+            });
+            let Some(asked) = asked else {
+                return;
+            };
+            let note = asked.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(rest) = this.rest.as_mut().filter(|rest| rest.line == line) {
+                    rest.note = note;
+                    this.update_hover(x, y, cx);
+                }
+            });
+        });
+        Self {
+            line,
+            note: None,
+            _asking: asking,
+        }
+    }
+}
+
+const REST_BEFORE_NOTE: Duration = Duration::from_millis(600);
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
 const WEDGE_WIDTH: f32 = 8.0;
@@ -165,6 +201,7 @@ pub struct GridView {
     origin: Point<Pixels>,
     hover_tooltip: String,
     hover_tooltip_cell: Option<Bounds<Pixels>>,
+    rest: Option<Rest>,
     last_painted_rows: usize,
     paint_count: u64,
     last_prepaint_ms: f64,
@@ -233,6 +270,7 @@ impl GridView {
             origin: point(px(0.0), px(0.0)),
             hover_tooltip: String::new(),
             hover_tooltip_cell: None,
+            rest: None,
             last_painted_rows: 0,
             paint_count: 0,
             last_prepaint_ms: 0.0,
@@ -1083,6 +1121,7 @@ impl GridView {
             self.model.set_show_original(shown);
         }
         self.last_doc = Some(doc);
+        self.rest = None;
         self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
         self.recompute_layout();
@@ -1282,6 +1321,7 @@ impl GridView {
     pub fn update_hover(&mut self, local_x: f32, local_y: f32, cx: &mut Context<Self>) -> &str {
         let mut next_tip = String::new();
         let mut next_cell = None;
+        let mut rests_on = None;
 
         if local_x >= 0.0 && local_y >= 0.0 {
             if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
@@ -1327,6 +1367,12 @@ impl GridView {
                             notes.push(mark.note.as_str());
                         }
                     }
+                    rests_on = self.model.line_at(src);
+                    let rest = self
+                        .rest
+                        .as_ref()
+                        .filter(|rest| Some(rest.line) == rests_on);
+                    notes.extend(rest.and_then(|rest| rest.note.as_deref()));
                     if !notes.is_empty() {
                         next_tip = notes.join("\n");
                         next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
@@ -1337,6 +1383,9 @@ impl GridView {
             self.minimap.set_hover_row(None);
         }
 
+        if rests_on != self.rest.as_ref().map(|rest| rest.line) {
+            self.rest = rests_on.map(|line| Rest::begin(line, (local_x, local_y), cx));
+        }
         if self.hover_tooltip != next_tip || self.hover_tooltip_cell != next_cell {
             self.hover_tooltip = next_tip;
             self.hover_tooltip_cell = next_cell;
@@ -1346,6 +1395,7 @@ impl GridView {
     }
 
     pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        self.rest = None;
         self.minimap.set_hover_row(None);
         if !self.hover_tooltip.is_empty() || self.hover_tooltip_cell.is_some() {
             self.hover_tooltip.clear();
@@ -1604,6 +1654,10 @@ impl GridView {
             keep_layout: self.menu_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx),
             align_to_video_frame: self.menu_bool(ids::GRID_ALIGN_TO_VIDEO_FRAME, cx),
             has_aegisub_folds: Self::active_has_aegisub_folds(cx),
+            has_history: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+                let history = commands.availability(LINE_HISTORY, cx);
+                history == CommandAvailability::Enabled
+            }),
         };
         let selected = self.selected_count();
         let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));

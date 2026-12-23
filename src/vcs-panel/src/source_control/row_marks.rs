@@ -76,7 +76,7 @@ pub struct RowMarks {
 }
 
 /// A ref or commit as the user knows it.
-fn short_name(revision: &str) -> String {
+pub(super) fn short_name(revision: &str) -> String {
     let kinds = ["refs/heads/", "refs/remotes/", "refs/tags/"];
     match kinds.iter().find_map(|kind| revision.strip_prefix(kind)) {
         Some(name) => name.to_owned(),
@@ -154,7 +154,20 @@ impl RowMarks {
         since.unwrap_or(LAST_COMMIT)
     }
 
-    fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
+    pub(super) fn source_control(&self) -> Entity<SourceControl> {
+        self.source_control.clone()
+    }
+
+    /// Whether the active document's file is in an open repository.
+    pub(super) fn is_in_repository(&self, cx: &App) -> bool {
+        let source_control = self.source_control.read(cx);
+        let file = self
+            .document
+            .and_then(|document| source_control.file_of(document));
+        file.is_some()
+    }
+
+    pub(super) fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
         let document = workspace.active_document()?;
         Some((document, workspace.session_entity(document)?))
@@ -429,7 +442,7 @@ fn mark(change: &RowChange, since: &str, cx: &App) -> RowMark {
     }
 }
 
-fn field_name(field: LineField) -> &'static str {
+pub(super) fn field_name(field: LineField) -> &'static str {
     match field {
         LineField::Comment => "source-control-field-comment",
         LineField::Layer => "source-control-column-layer",
