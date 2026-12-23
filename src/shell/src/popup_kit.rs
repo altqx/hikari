@@ -19,7 +19,7 @@ use crate::controls::{
     is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
     tab_focused,
 };
-use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::menu_hosts::dialog_host_for;
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
@@ -810,7 +810,8 @@ fn message_icon_role(
     } else {
         ink
     };
-    bridge.icon_element(role, px(size), ink, accent, false, window)
+    let rtl = program_direction(cx).is_rtl();
+    bridge.icon_element(role, px(size), ink, accent, rtl, window)
 }
 
 /// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
