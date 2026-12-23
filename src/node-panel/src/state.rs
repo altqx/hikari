@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5,15 +6,17 @@ use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
     Subscription, Task,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_i18n::I18n;
-use hikari_seams::VideoPreviewOverride;
+use hikari_node_effects::sync_plugin_nodes_from_provider;
+use hikari_seams::{BlockedNodePlugin, NodePluginProvider};
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton,
-    ToastHandle, ToastLevel, WorkspaceHandle, lua_trust, lua_trust_given,
+    MediaSessionChanged, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction,
+    ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, lua_trust,
+    lua_trust_given, show_on_video,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -50,7 +53,6 @@ pub struct NodeEffects {
     commit_task: Option<Task<()>>,
     timed_edits: u64,
     poll_task: Option<Task<()>>,
-    preview_revision: u64,
     preview_pushed: bool,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
@@ -113,7 +115,6 @@ impl NodeEffects {
             commit_task: None,
             timed_edits: 0,
             poll_task: None,
-            preview_revision: 0,
             preview_pushed: false,
             attached: Attached::default(),
             _subscriptions: subscriptions,
@@ -317,6 +318,21 @@ impl NodeEffects {
         }
     }
 
+    /// Takes over `provider`'s nodes. Returns the plugins whose nodes can't run.
+    pub fn plugin_nodes_changed(
+        &mut self,
+        provider: &dyn NodePluginProvider,
+        cx: &mut Context<Self>,
+    ) -> Vec<BlockedNodePlugin> {
+        let blocked = sync_plugin_nodes_from_provider(provider);
+        if let Some(session) = &self.session {
+            self.controller
+                .catalogue_changed(session.read(cx).session());
+        }
+        self.after_change(cx);
+        blocked
+    }
+
     /// Runs `f` against the controller and the active document; a graph edit is committed as one
     /// undo step once edits stop for 800 ms.
     pub fn edit<R>(
@@ -473,40 +489,26 @@ impl NodeEffects {
     }
 
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        let session = self
+            .session
+            .clone()
+            .filter(|_| self.controller.video_preview());
+        let source = PreviewSource::NodeEffects(WindowId(0));
+        let Some(session) = session else {
+            if std::mem::take(&mut self.preview_pushed) {
+                hide_from_video(source, cx);
+            }
             return;
         };
-        let doc = self
-            .session
-            .as_ref()
-            .and_then(|s| self.controller.video_document(s.read(cx).document()));
-        match doc {
-            Some(doc) => {
-                let bytes = encode_ass(
-                    doc.parts(),
-                    SaveOptions {
-                        renderer: true,
-                        hide_original_on_video: false,
-                    },
-                );
-                self.preview_revision = self.preview_revision.wrapping_add(1);
-                self.preview_pushed = true;
-                let rev = self.preview_revision;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(
-                        VideoPreviewOverride::active(Arc::from(bytes), rev),
-                        mcx,
-                    );
-                });
-            }
-            None if self.preview_pushed => {
-                self.preview_pushed = false;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
-            }
-            None => {}
-        }
+        self.preview_pushed = true;
+        let effects = cx.weak_entity();
+        let change: VideoChange = Rc::new(move |document, cx| {
+            effects
+                .upgrade()
+                .and_then(|effects| effects.read(cx).controller.video_document(document))
+                .unwrap_or_else(|| document.clone())
+        });
+        show_on_video(source, &session, change, cx);
     }
 }
 
@@ -555,10 +557,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use gpui::TestAppContext;
-    use hikari_ass::load_ass;
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
     use hikari_seams::{
-        LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
+        LuaNodeExecutor, NodeCall, NodeFailure, NodePluginBlock, NodePluginDescriptor,
+        NodePluginListing, NodeRows, NodeValue, NoopTextMeasurePort,
     };
     use hikari_shell::{WorkspaceEntity, commit_pending_edits};
     use serde_json::json;
@@ -649,6 +652,90 @@ mod tests {
         assert!(session.update(cx, |s, cx| s.redo(cx)));
         assert!(!trusted(cx));
         assert_eq!(lua.runs(), approved_runs);
+    }
+
+    struct OnePlugin {
+        on: bool,
+    }
+
+    impl NodePluginProvider for OnePlugin {
+        fn list_nodes(&self) -> NodePluginListing {
+            let (plugin, plugin_name) = ("com.example.glow".to_owned(), "Glow".to_owned());
+            if self.on {
+                let node = NodePluginDescriptor {
+                    plugin,
+                    plugin_name,
+                    node: "glow".to_owned(),
+                    ..NodePluginDescriptor::default()
+                };
+                return NodePluginListing {
+                    nodes: vec![node],
+                    blocked: Vec::new(),
+                };
+            }
+            NodePluginListing {
+                nodes: Vec::new(),
+                blocked: vec![BlockedNodePlugin {
+                    plugin,
+                    plugin_name,
+                    block: NodePluginBlock::Off,
+                }],
+            }
+        }
+
+        fn generation(&self) -> u64 {
+            0
+        }
+    }
+
+    #[gpui::test]
+    fn a_graph_keeps_the_node_of_a_plugin_that_is_turned_off_and_on(cx: &mut TestAppContext) {
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        );
+        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+        let effects = cx.new(NodeEffects::new);
+        effects.update(cx, |e, cx| {
+            e.bind_session(Some(session.clone()), cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+        });
+        session.update(cx, |s, cx| {
+            let entry = document_graphs(s.session().document()).remove(0);
+            let mut graph = entry.graph.expect("readable");
+            graph
+                .nodes
+                .push(GraphNode::new("glow", "plugin:com.example.glow/glow"));
+            s.update_session(cx, |s| edit_graph(s, entry.line, &graph).expect("edits"));
+        });
+        let written = |cx: &mut TestAppContext| {
+            session.read_with(cx, |s, _| {
+                encode_ass(s.document().parts(), SaveOptions::default())
+            })
+        };
+        let before = written(cx);
+
+        for on in [true, false, true] {
+            effects.update(cx, |e, cx| {
+                let blocked = e.plugin_nodes_changed(&OnePlugin { on }, cx);
+                assert_eq!(blocked.is_empty(), on);
+                let runs = e.controller().problems().iter().all(|p| p.node != "glow");
+                assert_eq!(runs, on);
+            });
+            assert_eq!(written(cx), before);
+        }
+
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(4711, doc));
+        });
+        effects.update(cx, |e, cx| {
+            e.plugin_nodes_changed(&OnePlugin { on: false }, cx)
+        });
+        assert_eq!(written(cx), before);
+        cx.executor().advance_clock(COMMIT_DELAY);
+        cx.run_until_parked();
+        let file = String::from_utf8_lossy(&written(cx)).into_owned();
+        assert!(file.contains("\"seed\":4711") && file.contains("com.example.glow"));
     }
 
     #[gpui::test]

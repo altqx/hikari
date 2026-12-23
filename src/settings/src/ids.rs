@@ -174,6 +174,7 @@ pub const UPDATER_CHECK_FOR_STABLE: &str = "updater.checkForStable";
 pub const UPDATER_NEXT_CHECK: &str = "updater.nextCheck";
 pub const VIDEO_FULL_SCREEN_ON_START: &str = "video.fullScreenOnStart";
 pub const VIDEO_GPU_CONVERSION: &str = "video.gpuConversion";
+pub const VIDEO_HARDWARE_DECODING: &str = "video.hardwareDecoding";
 pub const VIDEO_INDEX: &str = "video.index";
 pub const VIDEO_PAUSE_ON_CLICK: &str = "video.pauseOnClick";
 pub const VIDEO_PROGRESS_BAR: &str = "video.progressBar";
@@ -421,6 +422,7 @@ pub const VIDEO_UNTAGGED_MATRIX_WARNING: &str = "video.untaggedMatrixWarning";
 pub const VIDEO_HDR_WARNING: &str = "video.hdrWarning";
 pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
+pub const MUX_MKVTOOLNIX_FOLDER: &str = "mux.mkvToolNixFolder";
 
 pub const ALL_IDS: &[&str] = &[
     AUDIO_AUTO_COMMIT,
@@ -595,6 +597,7 @@ pub const ALL_IDS: &[&str] = &[
     UPDATER_NEXT_CHECK,
     VIDEO_FULL_SCREEN_ON_START,
     VIDEO_GPU_CONVERSION,
+    VIDEO_HARDWARE_DECODING,
     VIDEO_INDEX,
     VIDEO_PAUSE_ON_CLICK,
     VIDEO_PROGRESS_BAR,
@@ -842,4 +845,5 @@ pub const ALL_IDS: &[&str] = &[
     VIDEO_HDR_WARNING,
     AUTOSAVE_INTERVAL_SECONDS,
     AUTOSAVE_SAVED_COPIES,
+    MUX_MKVTOOLNIX_FOLDER,
 ];

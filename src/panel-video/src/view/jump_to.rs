@@ -4,12 +4,16 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_grid_core::{jump_frame, parse_jump_target};
-use hikari_shell::{TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba};
+use hikari_shell::{
+    LocaleDirectionExt as _, TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba,
+    program_direction, with_text_menu,
+};
 
 use super::{TimeFieldProps, VideoPanelView};
 use crate::transport::{TransportPalette, icon};
 
-const TIME_TEXT_SIZE: f32 = 20.0;
+pub(super) const TIME_TEXT_SIZE: f32 = 20.0;
+pub(super) const TIME_LINE_HEIGHT: f32 = 27.0;
 
 #[derive(Default)]
 pub(super) enum JumpToField {
@@ -153,7 +157,8 @@ impl VideoPanelView {
         &self,
         pal: &TransportPalette,
         props: TimeFieldProps,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Stateful<gpui::Div>> {
         let JumpToField::Open { input, error, .. } = &self.jump_to else {
             return None;
@@ -171,14 +176,20 @@ impl VideoPanelView {
             .appearance(false)
             .px(px(0.0))
             .py(px(0.0))
-            .h_full()
+            .size_full()
             .font_family("monospace")
             .text_size(px(TIME_TEXT_SIZE))
+            .h(px(TIME_LINE_HEIGHT))
+            .line_height(px(TIME_LINE_HEIGHT))
+            .selection_colors(
+                colour_to_rgba(roles.accent()),
+                colour_to_rgba(roles.on_accent()),
+            )
             .text_color(colour_to_rgba(roles.text()))
             .aria_label(self.t("video-jump-to", cx));
+        let frame = with_text_menu(div().id(props.field_id), input, window, cx);
         Some(
-            div()
-                .id(props.field_id)
+            frame
                 .key_context(TEXT_INPUT_KEY_CONTEXT)
                 .relative()
                 .px(px(4.0))
@@ -189,8 +200,16 @@ impl VideoPanelView {
                 .bg(pal.field)
                 .font_family("monospace")
                 .text_size(px(TIME_TEXT_SIZE))
+                .line_height(px(TIME_LINE_HEIGHT))
                 .child(div().invisible().child(self.timecode_text()))
-                .child(div().absolute().inset_0().px(px(4.0)).child(field)),
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .child(field),
+                ),
         )
     }
 
@@ -205,7 +224,7 @@ impl VideoPanelView {
             div()
                 .id("video-jump-error")
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(4.0))
                 .w_full()

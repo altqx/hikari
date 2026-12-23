@@ -19,7 +19,7 @@ use crate::controls::{
     is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
     tab_focused,
 };
-use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
@@ -29,6 +29,7 @@ use crate::window_frame::{frame_mode, granted_frame};
 
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
+const MESSAGE_PREFERRED_WIDTH: f32 = 420.0;
 /// Maximum number of simultaneously visible toasts in [`ToastStackHost`].
 pub const MAX_VISIBLE_TOAST_STACK: usize = 3;
 /// Minimum tooltip timeout in milliseconds.
@@ -58,6 +59,7 @@ impl NoticeSeverity {
 pub enum MessageChoiceRole {
     #[default]
     Accept,
+    Action,
     Reject,
     Destructive,
 }
@@ -328,6 +330,7 @@ impl MessageChoiceRole {
     pub const fn footer_role(self) -> FooterRole {
         match self {
             Self::Accept => FooterRole::Accept,
+            Self::Action => FooterRole::Action,
             Self::Destructive => FooterRole::Destructive,
             Self::Reject => FooterRole::Reject,
         }
@@ -751,7 +754,8 @@ fn message_icon_role(
     } else {
         ink
     };
-    bridge.icon_element(role, px(size), ink, accent, false, window)
+    let rtl = program_direction(cx).is_rtl();
+    bridge.icon_element(role, px(size), ink, accent, rtl, window)
 }
 
 /// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
@@ -771,9 +775,9 @@ pub(crate) fn message_body(
         NoticeSeverity::Info => c.text,
     };
     let detail = detail.filter(|detail| !detail.is_empty());
-    div()
-        .mt(px(8.0))
-        .w(px(420.0))
+    let row = div()
+        .w_0()
+        .min_w_full()
         .flex()
         .flex_row_for(dir)
         .gap(px(16.0))
@@ -795,7 +799,12 @@ pub(crate) fn message_body(
                 .child(div().type_role(TypeRole::DIALOG_TITLE, cx).child(text))
                 .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
                 .children(below),
-        )
+        );
+    div()
+        .mt(px(8.0))
+        .w_full()
+        .child(div().w(px(MESSAGE_PREFERRED_WIDTH)))
+        .child(row)
 }
 
 fn message_icon(
@@ -1654,10 +1663,9 @@ impl Render for ListChooser {
         frame = frame.child(div().flex().flex_row().child(list).when(
             self.scrollbar_visible(),
             |row| {
-                row.child(ScrollBar::vertical(
-                    "hikari-list-chooser-scroll",
-                    &self.scroll,
-                ))
+                row.child(
+                    ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
+                )
             },
         ));
 
@@ -1729,6 +1737,7 @@ impl Render for ListChooser {
                 .absolute()
                 .inset_0()
                 .occlude()
+                .child(crate::covers_web_views())
                 .flex()
                 .items_center()
                 .justify_center()

@@ -212,6 +212,24 @@ impl SettingsPanelView {
         Some(field)
     }
 
+    pub(crate) fn row_input_with_placeholder(
+        &mut self,
+        key: &str,
+        stored: &str,
+        placeholder: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<InputState>> {
+        let field = self.row_input(key, stored, window, cx)?;
+        if field.read(cx).presentation().placeholder() != placeholder {
+            let placeholder = placeholder.clone();
+            field.update(cx, |field, cx| {
+                field.set_placeholder(placeholder, window, cx);
+            });
+        }
+        Some(field)
+    }
+
     pub(crate) fn save_typed_fields(&mut self, cx: &mut Context<Self>) {
         let unsaved: Vec<_> = self.inputs.values().filter_map(|i| i.unsaved(cx)).collect();
         for (save, typed) in unsaved {
@@ -722,7 +740,7 @@ impl SettingsPanelView {
                         field_frame(look, &c)
                             .w(px(NUMBER_WIDTH))
                             .pr(px(12.0))
-                            .child(sized_input(&input, font_px).text_center())
+                            .child(sized_input(&input, font_px, cx).text_center())
                             .child(stepper),
                     )
                     .when_some(unit, |el, unit| {
@@ -738,7 +756,7 @@ impl SettingsPanelView {
                 let input = self.input_for(id, InputKind::Text, &current, window, cx);
                 field_frame(input_look(&input, false, window, cx), &c)
                     .w(px(TEXT_FIELD_WIDTH))
-                    .child(sized_input(&input, font_px))
+                    .child(sized_input(&input, font_px, cx))
                     .into_any_element()
             }
             RowControl::Choice { items, values } => {
@@ -825,7 +843,7 @@ impl SettingsPanelView {
                             .top(px(3.0))
                             .children(icon_element("search", 16.0, c.muted, false, window, cx)),
                     )
-                    .child(sized_input(search, body_text_px(cx))),
+                    .child(sized_input(search, body_text_px(cx), cx)),
             )
             .child(ToolButton::new("settings-filter", "filter", filter_tip))
             .child(
@@ -956,9 +974,11 @@ impl SettingsPanelView {
     }
 }
 
-pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels) -> Input {
+pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels, cx: &App) -> Input {
+    let c = ControlColours::active(cx);
     Input::new(state)
         .appearance(false)
+        .selection_colors(rgba(c.accent), rgba(c.on_accent))
         .with_size(Size::Size(font_px / 0.875))
         .h(px(22.0))
 }

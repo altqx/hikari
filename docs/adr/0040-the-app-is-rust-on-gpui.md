@@ -49,7 +49,7 @@ On 2026-12-10 altqx decided to rewrite HikariSub's UI in Rust on GPUI, remove ou
   - Full trust grants web view panels and wider permissions while remaining WASM (Q1135).
   - The AI agent writes data-only plugins (Q1136); TypeScript plugins are deferred ([#1868](https://github.com/altqx/hikari/issues/1868)).
   - `hikari_plugin_api`, `hikarisub plugin build`, the plugin template and `--test-plugin` stay. Official plugins port in order: `ass-tags` → `glossary` → `ebu-stl` → `git-line-marks` → `keyframe-generator` → `macro-chains` (Q1137).
-- **Web view panels** (Q1145–Q1147). Built on `wry` (WebView2 on Windows, WebKitGTK on Linux). Native Wayland shows a "needs X11" notice with a one-click restart on XWayland; web view panels are disabled on AlmaLinux 9. Enforces the `hikari-plugin` scheme, CSP, navigation blocks, grant-checked JSON-RPC and snapshot rendering under GPUI overlays.
+- **Web view panels** (Q1145–Q1147). Built on `wry` (WebView2 on Windows, WebKitGTK on Linux). Native Wayland shows a "needs X11" notice with a one-click restart on XWayland; web view panels are disabled on AlmaLinux 9. Enforces the `hikari-plugin` scheme, CSP, navigation blocks, grant-checked JSON-RPC and snapshot rendering under GPUI overlays. Pages get no network, downloads or devices; where the web view can’t apply these limits, the panel shows its error instead.
 
 ## Phase 0 spike order
 

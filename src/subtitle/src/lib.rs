@@ -14,9 +14,9 @@ mod time;
 mod timeline;
 
 pub use attachments::{
-    AttachedFont, AttachedFontsKey, AttachmentInfo, AttachmentKind, attached_fonts,
-    attached_fonts_key, attachment_bytes, attachment_name, attachments, decode_ass_attachment,
-    embedding_restricted, encode_ass_attachment,
+    AttachedFile, AttachedFont, AttachedFontsKey, AttachmentInfo, AttachmentKind, attached_files,
+    attached_fonts, attached_fonts_key, attachment_bytes, attachment_name, attachments,
+    decode_ass_attachment, embedding_restricted, encode_ass_attachment, names_windows_device,
 };
 pub use checked::{
     ArithmeticError, Checked, Rounding, checked_add, checked_mul, checked_sub, compare_products,
@@ -31,7 +31,7 @@ pub use history::{
 pub use line::{
     GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, SharedLine, same_line,
 };
-pub use native::NativeSource;
+pub use native::{NativeCopy, NativeFormat, NativeSource};
 pub use parts::DocumentParts;
 pub use records::{
     Diagnostic, DiagnosticKind, Extradata, ExtradataEntry, FormatRecord, OpaqueRecord,

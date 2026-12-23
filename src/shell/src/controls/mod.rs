@@ -32,15 +32,17 @@ pub use field::{
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
-    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
+    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, pressable, tab_focused,
+    tab_key_focused,
 };
 pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
+pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
-pub use quick_frame::QuickPlace;
+pub use quick_frame::{QuickPlace, replace_open};
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
@@ -54,7 +56,7 @@ pub use style::{
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
-    frame, list_surface, popover_surface, row_focus_frame,
+    frame, list_surface, popover_surface, row_focus_frame, toast_surface,
 };
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};

@@ -5,22 +5,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, BorrowAppContext as _, Bounds, Global, SharedString, WindowBounds, point, px, size,
+    App, BorrowAppContext as _, Bounds, Context, Global, SharedString, Subscription, WindowBounds,
+    point, px, size,
 };
-use hikari_ass::load_subtitle;
 use hikari_audio_core::audio_box::AudioBox;
 use hikari_dock::ScreenRect;
-use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen};
+use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen, parse_subtitle_file};
 use hikari_panel_grid::{grid_scroll_position, record_grid_scroll_position};
 use hikari_settings::{
     ParseFailure, WindowId, check_file_version, convert_once, ids, load_owned_file,
 };
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    LastDirMemory, OpenFileRequest, SaveFileRequest, SaveTargetCallback, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceHandle, audio_filters, confirm_completed_name,
-    keyframes_filters, session_load_filters, session_save_filters, subtitles_filters,
-    timecodes_filters, video_filters,
+    LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
+    session_save_filters, subtitles_filters, timecodes_filters, video_filters,
 };
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
 use hikari_workspace::{decode_session_bytes, parse_session};
@@ -28,11 +27,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use super::message_box::{DefaultButton, Message, Severity, ask};
+use super::saving::read_only;
+use crate::background_open::load_options;
+use crate::document_commands::save_failed_notice;
 use crate::media_tabs::reopen_tab_media;
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
 use crate::windows::{self, WindowPlace};
 
 const LAST_SESSION: &str = "last-session.json";
+const SESSION_QUESTION: &str = "sessionMessages";
 const LEGACY_LAST_SESSION: &str = "LastSession.txt";
 const FORMAT_VERSION: i64 = 1;
 const NOTICE_TTL: Duration = Duration::from_secs(8);
@@ -359,8 +363,12 @@ fn write_session(path: &Path, session: &SessionJson) -> bool {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, path).is_ok()
+    let link_target = path
+        .is_symlink()
+        .then(|| path.canonicalize().ok())
+        .flatten();
+    let target = link_target.as_deref().unwrap_or(path);
+    hikari_document::atomic_write(target, &bytes, None).is_ok()
 }
 
 struct SessionState {
@@ -572,11 +580,11 @@ fn current_session(cx: &mut App) -> SessionJson {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return session;
     };
-    let active = ws.active_document();
+    let active = ws.last_document_in(ws.active_window());
     session.tabs = ws
         .open_documents()
         .iter()
-        .filter_map(|&id| {
+        .map(|&id| {
             let missing = unresolved
                 .iter()
                 .find(|u| u.document == id && u.kind == "subtitles");
@@ -587,10 +595,6 @@ fn current_session(cx: &mut App) -> SessionJson {
                 .unwrap_or_default();
             let mut tab = carried.get(&path).cloned().unwrap_or_default();
             save_media(id, &mut tab, &unresolved, cx);
-            // MUST KILL: an untitled tab without a video isn't saved, but qt-final saves it.
-            if path.as_os_str().is_empty() && tab.video.is_empty() {
-                return None;
-            }
             tab.active = Some(id) == active;
             tab.active_line = match missing {
                 Some(missing) => missing.active_line,
@@ -598,7 +602,7 @@ fn current_session(cx: &mut App) -> SessionJson {
             };
             tab.scroll = grid_scroll_position(id, cx).unwrap_or(0) as i64;
             tab.subtitles = path.to_string_lossy().into_owned();
-            Some(tab)
+            tab
         })
         .collect();
     keep_arrangement(&mut session, &restored);
@@ -680,10 +684,10 @@ pub(super) fn apply_pending(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let open: Vec<_> = ws.read(cx).open_documents().to_vec();
+    let open = ws.read(cx).tabs().to_vec();
     ws.update(cx, |ws, cx| {
-        for id in open {
-            ws.close(id, cx);
+        for tab in open {
+            ws.close_tab(tab, cx);
         }
     });
     let state = cx.global_mut::<SessionState>();
@@ -722,7 +726,9 @@ pub(super) fn apply_pending(cx: &mut App) {
             active = Some(id);
         }
         last = Some(id);
-        cx.global_mut::<SessionState>().carried.insert(path, tab);
+        if !tab.subtitles.is_empty() {
+            cx.global_mut::<SessionState>().carried.insert(path, tab);
+        }
     }
     match active.or(last) {
         Some(id) => {
@@ -798,8 +804,7 @@ fn unresolve(document: DocumentId, kind: &'static str, path: &str, tab: &TabJson
 fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
     let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
     let bytes = std::fs::read(path).ok()?;
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, extension)?;
+    let loaded = parse_subtitle_file(&bytes, path, &load_options()).ok()?;
     let staged = StagedOpen {
         path: path.to_path_buf(),
         loaded,
@@ -1062,6 +1067,73 @@ fn remember_folder(path: &Path, cx: &mut App) {
     }
 }
 
+/// The other computer a UNC or device path reaches, or the whole path when it names none.
+/// `\\?\C:\` is a local drive.
+fn network_target(path: &str) -> Option<&str> {
+    const SEPARATORS: [char; 2] = ['\\', '/'];
+    let rest = path
+        .strip_prefix(SEPARATORS)
+        .and_then(|rest| rest.strip_prefix(SEPARATORS))?;
+    let device = rest
+        .strip_prefix(['?', '.'])
+        .and_then(|rest| rest.strip_prefix(SEPARATORS));
+    let share = match device.map(|device| (device, device.as_bytes())) {
+        None => rest,
+        Some((_, [drive, b':', ..])) if drive.is_ascii_alphabetic() => return None,
+        Some((device, [b'U' | b'u', b'N' | b'n', b'C' | b'c', b'\\' | b'/', ..])) => &device[4..],
+        Some(_) => return Some(path),
+    };
+    share
+        .split(SEPARATORS)
+        .next()
+        .filter(|host| !host.is_empty())
+        .or(Some(path))
+}
+
+fn network_hosts(session: &SessionJson) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for tab in &session.tabs {
+        let optional = [&tab.audio, &tab.keyframes, &tab.timecodes];
+        let paths = [&tab.subtitles, &tab.video]
+            .into_iter()
+            .chain(optional.into_iter().flatten());
+        for host in paths.filter_map(|path| network_target(path)) {
+            if !hosts
+                .iter()
+                .any(|h| h.to_lowercase() == host.to_lowercase())
+            {
+                hosts.push(host.to_owned());
+            }
+        }
+    }
+    hosts
+}
+
+/// Looking up a file on another computer already connects to it, and Windows signs in there.
+fn ask_network(path: &Path, hosts: &[String], session: SessionJson, cx: &mut App) {
+    let names = [("arg1", file_name(path)), ("arg2", hosts.join(", "))];
+    let question = Message {
+        id: SESSION_QUESTION,
+        severity: Severity::Warning,
+        title: tr(cx, "session-load-session"),
+        text: tr(cx, "session-this-session-opens-files-on"),
+        detail: vec![tr_args(cx, "session-names-files-on-opening-it", &names)],
+        accept: tr(cx, "session-open"),
+        reject: Some(tr(cx, "session-cancel")),
+        default: DefaultButton::Reject,
+        destructive: false,
+    };
+    ask(
+        question,
+        Box::new(move |open, cx| {
+            if open {
+                load(session, cx);
+            }
+        }),
+        cx,
+    );
+}
+
 fn load_session_file(path: &Path, cx: &mut App) {
     let read = match std::fs::read(path) {
         Ok(bytes) => read_session(&bytes, &say(cx)),
@@ -1071,9 +1143,12 @@ fn load_session_file(path: &Path, cx: &mut App) {
         )),
     };
     match read {
-        Ok(session) => {
-            load(session, cx);
-        }
+        Ok(session) => match network_hosts(&session) {
+            hosts if hosts.is_empty() => {
+                load(session, cx);
+            }
+            hosts => ask_network(path, &hosts, session, cx),
+        },
         Err(failure) => {
             let text = problem_text(path, &failure, cx);
             notice(
@@ -1147,17 +1222,103 @@ fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
                 return;
             };
             remember_folder(&path, cx);
-            let target = path.with_extension("hksession");
-            let write: SaveTargetCallback = Box::new(|target, cx| {
-                if let Some(target) = target {
-                    let session = current_session(cx);
-                    write_session(&target, &session);
-                }
-            });
-            confirm_completed_name(&path, target, write, cx);
+            save_session_to(&path, cx);
         }),
     );
     Ok(json!({ "picker": true }))
+}
+
+/// What saving a session to a chosen file runs into before it writes.
+#[derive(Debug, PartialEq)]
+enum SessionTarget {
+    Write(PathBuf),
+    /// The chooser asked about another name than this one, and this one exists.
+    AskReplace(PathBuf),
+    ReadOnly,
+}
+
+fn session_target(chosen: &Path) -> SessionTarget {
+    let extension = chosen.extension().map(|e| e.to_ascii_lowercase());
+    if extension.as_ref().is_none_or(|e| e == "kls") {
+        let path = chosen.with_extension("hksession");
+        return match path.exists() {
+            true => SessionTarget::AskReplace(path),
+            false => SessionTarget::Write(path),
+        };
+    }
+    if read_only(chosen) {
+        return SessionTarget::ReadOnly;
+    }
+    SessionTarget::Write(chosen.to_path_buf())
+}
+
+fn save_session_to(chosen: &Path, cx: &mut App) {
+    match session_target(chosen) {
+        SessionTarget::Write(path) => write_session_or_tell(&path, cx),
+        SessionTarget::AskReplace(path) => {
+            let question = Message {
+                id: SESSION_QUESTION,
+                severity: Severity::Warning,
+                title: tr(cx, "session-save-session"),
+                text: tr_args(cx, "session-already-exists", &[("arg1", file_name(&path))]),
+                detail: vec![tr(cx, "session-sessions-are-saved-as-hksession")],
+                accept: tr(cx, "session-replace"),
+                reject: Some(tr(cx, "session-cancel")),
+                default: DefaultButton::Reject,
+                destructive: false,
+            };
+            ask(
+                question,
+                Box::new(move |replace, cx| {
+                    if replace && read_only(&path) {
+                        warn_session_read_only(&path, cx);
+                    } else if replace {
+                        write_session_or_tell(&path, cx);
+                    }
+                }),
+                cx,
+            );
+        }
+        SessionTarget::ReadOnly => warn_session_read_only(chosen, cx),
+    }
+}
+
+fn write_session_or_tell(path: &Path, cx: &mut App) {
+    let session = current_session(cx);
+    if !write_session(path, &session) {
+        let notice = save_failed_notice(&file_name(path), cx).details(path.display().to_string());
+        post_notice(cx, notice);
+    }
+}
+
+fn warn_session_read_only(path: &Path, cx: &mut App) {
+    let question = Message {
+        id: SESSION_QUESTION,
+        severity: Severity::Warning,
+        title: tr(cx, "session-save-session"),
+        text: tr_args(cx, "session-is-read-only", &[("arg1", file_name(path))]),
+        detail: vec![tr(cx, "session-save-the-session-under-another")],
+        accept: tr(cx, "session-save-as"),
+        reject: Some(tr(cx, "session-cancel")),
+        default: DefaultButton::Accept,
+        destructive: false,
+    };
+    ask(
+        question,
+        Box::new(|save_as, cx| {
+            if save_as {
+                let _ = save_session_to_file(cx);
+            }
+        }),
+        cx,
+    );
+}
+
+pub(super) fn observe_startup_offer<V: 'static>(
+    cx: &mut Context<V>,
+    on_change: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<SessionState>(on_change)
 }
 
 /// Qt's `StartupOffer` text as JSON for the inline bar strip and Home card, or `null`.
@@ -1385,7 +1546,7 @@ pub(crate) fn install(
                 if unresolved.len() != before {
                     unresolved_changed(cx);
                 }
-                end_offer_off_home(!open.is_empty(), cx);
+                end_offer_off_home(!ws.read(cx).tabs().is_empty(), cx);
                 save_last_session(false, cx);
             })
             .detach();
@@ -1461,6 +1622,25 @@ mod tests {
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
         format!("{id} {}", args.join(" "))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_is_written_through_a_link_and_leaves_its_neighbours_alone() {
+        let folder = user_folder("session-link");
+        let (link, target) = (folder.join("ep.json"), folder.join("kept/ep.json"));
+        let neighbour = folder.join("ep.tmp");
+        std::fs::create_dir(folder.join("kept")).expect("folder");
+        std::fs::write(&target, "{}").expect("target");
+        std::fs::write(&neighbour, "mine").expect("neighbour");
+        std::os::unix::fs::symlink(&target, &link).expect("link");
+
+        assert!(write_session(&link, &SessionJson::default()));
+
+        assert!(link.is_symlink());
+        assert_ne!(std::fs::read(&target).expect("target"), b"{}");
+        assert_eq!(std::fs::read(&neighbour).expect("neighbour"), b"mine");
+        std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
     #[test]
@@ -1565,6 +1745,7 @@ mod tests {
               "keyframes": file("one.key"), "scroll": 1 },
             { "subtitles": file("two.ass"), "video": file("gone.mkv"), "position": 4200,
               "timecodes": file("two.txt") },
+            { "subtitles": "" },
         ]});
         let session = folder.join(LAST_SESSION);
         std::fs::write(&session, stored.to_string()).expect("session");
@@ -1580,8 +1761,8 @@ mod tests {
         cx.run_until_parked();
 
         cx.update(|cx| {
-            let [one, two] = workspace.read(cx).open_documents()[..] else {
-                panic!("two tabs")
+            let [one, two, _untitled] = workspace.read(cx).open_documents()[..] else {
+                panic!("three tabs")
             };
             assert_eq!(tab_media(one, cx).expect("media").position_ms, 1500);
             let paths = tab_media_paths(one, cx);
@@ -1611,6 +1792,52 @@ mod tests {
                 (file("gone.mkv"), 4200)
             );
         });
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[test]
+    fn only_paths_to_another_computer_are_asked_about() {
+        for (path, target) in [
+            (r"\\server\share\a.ass", Some("server")),
+            ("//server/share/a.ass", Some("server")),
+            (r"\\?\UNC\server\share\a.ass", Some("server")),
+            (r"\\.\pipe\a", Some(r"\\.\pipe\a")),
+            (r"\\?\C:\a.ass", None),
+            (r"C:\a.ass", None),
+            ("/home/a.ass", None),
+        ] {
+            assert_eq!(network_target(path), target, "{path}");
+        }
+        let tab = |video: &str, audio: &str| TabJson {
+            video: video.into(),
+            audio: Some(audio.into()),
+            ..TabJson::default()
+        };
+        let session = SessionJson {
+            tabs: vec![tab(r"\\NAS\a.mkv", ""), tab("/a.mkv", r"\\nas\a.flac")],
+            ..SessionJson::default()
+        };
+        assert_eq!(network_hosts(&session), ["NAS"]);
+    }
+
+    #[test]
+    fn a_session_name_the_chooser_did_not_ask_about_is_asked_before_replacing() {
+        let folder = user_folder("session-target");
+        let named = |name: &str| folder.join(name);
+        std::fs::write(named("kept.hksession"), "").expect("session");
+        for (chosen, target) in [
+            (
+                "kept.KLS",
+                SessionTarget::AskReplace(named("kept.hksession")),
+            ),
+            ("new.kls", SessionTarget::Write(named("new.hksession"))),
+            (
+                "kept.hksession",
+                SessionTarget::Write(named("kept.hksession")),
+            ),
+        ] {
+            assert_eq!(session_target(&named(chosen)), target, "{chosen}");
+        }
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

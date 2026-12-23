@@ -9,7 +9,7 @@ use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative, size,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
@@ -32,7 +32,9 @@ use serde_json::Value;
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 mod answer;
+mod controller_events;
 mod items;
+mod menus;
 mod popups;
 mod threads;
 mod timeline;
@@ -195,10 +197,7 @@ pub struct AgentPanelView {
     confirm_delete_thread: Option<(String, String)>,
     model_picker_open: bool,
     model_search: Entity<InputState>,
-    mode_menu_open: bool,
-    attach_menu_open: bool,
     model_picker_current: usize,
-    thread_menu_open: bool,
     timeline_scroll: ScrollHandle,
     timeline_count: usize,
     timeline_thread: String,
@@ -210,23 +209,20 @@ pub struct AgentPanelView {
     anchors: Rc<PopupAnchors>,
     expanded_details: BTreeSet<u64>,
     answer: answer::AnswerState,
+    proposal_focus: FocusHandle,
+    proposal_wants_focus: bool,
     open_settings_cb: Option<OpenSettingsCb>,
+    _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
-    _field_subs: [Subscription; 5],
+    _field_subs: [Subscription; 6],
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
 
 impl Focusable for AgentPanelView {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if !self.on() || !self.controller.ready() {
-            self.focus_handle.clone()
-        } else if self.threads_list_open {
-            self.thread_search.read(cx).focus_handle(cx)
-        } else {
-            self.composer.read(cx).focus_handle(cx)
-        }
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -259,7 +255,13 @@ impl AgentPanelView {
         });
         let [thread_search, rename, model_search, reply] =
             std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let focus_handle = cx.focus_handle();
         let _field_subs = [
+            cx.on_focus(&focus_handle, window, |this, window, cx| {
+                if this.full_access_prompt.is_none() && this.confirm_delete_thread.is_none() {
+                    this.focus_field(window, cx);
+                }
+            }),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.subscribe_in(&thread_search, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify()
@@ -294,8 +296,9 @@ impl AgentPanelView {
                 }
             }),
         ];
+        let _controller_events = controller_events::follow(&controller, window, cx);
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             controller,
             composer,
             composer_placeholder: SharedString::default(),
@@ -306,10 +309,7 @@ impl AgentPanelView {
             confirm_delete_thread: None,
             model_picker_open: false,
             model_search,
-            mode_menu_open: false,
-            attach_menu_open: false,
             model_picker_current: 0,
-            thread_menu_open: false,
             timeline_scroll: ScrollHandle::new(),
             timeline_count: 0,
             timeline_thread: String::new(),
@@ -321,7 +321,10 @@ impl AgentPanelView {
             anchors: Rc::default(),
             expanded_details: BTreeSet::new(),
             answer: answer::AnswerState::default(),
+            proposal_focus: cx.focus_handle(),
+            proposal_wants_focus: false,
             open_settings_cb: None,
+            _controller_events,
             _i18n_sub,
             _settings_sub,
             _field_subs,
@@ -395,24 +398,20 @@ impl AgentPanelView {
         match event {
             InputEvent::Change => {
                 self.answer.blur();
-                if composer.read(cx).value().ends_with('@') {
-                    self.open_attach_menu(cx);
+                let typed = composer.read(cx).value();
+                if typed.ends_with('@') {
+                    self.open_attach_menu(true, window, cx);
+                } else if typed == "/" {
+                    self.open_slash_menu(window, cx);
                 }
             }
             InputEvent::Focus => self.answer.blur(),
-            InputEvent::PressEnter { shift: false, .. } if !self.menu_open() => {
+            InputEvent::PressEnter { shift: false, .. } if !self.model_picker_open => {
                 self.send_composer(window, cx);
             }
             InputEvent::PressEnter { .. } | InputEvent::Blur => {}
         }
         cx.notify();
-    }
-
-    fn menu_open(&self) -> bool {
-        self.thread_menu_open
-            || self.model_picker_open
-            || self.mode_menu_open
-            || self.attach_menu_open
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -428,14 +427,13 @@ impl AgentPanelView {
             cx.notify();
             return true;
         }
-        if self.menu_open() {
-            self.thread_menu_open = false;
-            self.mode_menu_open = false;
-            self.attach_menu_open = false;
-            if std::mem::take(&mut self.model_picker_open) {
-                self.focus_composer(window, cx);
-            }
-            cx.notify();
+        if std::mem::take(&mut self.model_picker_open) {
+            self.focus_composer(window, cx);
+            return true;
+        }
+        if self.composer_focused(window, cx) && self.controller.thread().is_some_and(|t| t.running)
+        {
+            self.controller.stop();
             return true;
         }
         if self.threads_list_open {
@@ -450,9 +448,21 @@ impl AgentPanelView {
         false
     }
 
+    fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.on() || !self.controller.ready() {
+            return;
+        }
+        let field = if self.threads_list_open {
+            self.thread_search.read(cx).focus_handle(cx)
+        } else {
+            self.composer.read(cx).focus_handle(cx)
+        };
+        window.focus(&field, cx);
+    }
+
     fn toggle_threads_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.threads_list_open = !self.threads_list_open;
-        window.focus(&self.focus_handle(cx), cx);
+        self.focus_field(window, cx);
         cx.notify();
     }
 
@@ -517,8 +527,6 @@ impl AgentPanelView {
     }
 
     fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode_menu_open = false;
-        self.attach_menu_open = false;
         self.model_picker_open = true;
         clear(&self.model_search, window, cx);
         self.model_search
@@ -527,45 +535,6 @@ impl AgentPanelView {
             self.controller.load_agent_models(&agent.agent);
         }
         self.model_picker_current = self.first_picker_item(0, true, cx).unwrap_or(0);
-        cx.notify();
-    }
-
-    pub fn is_mode_menu_open(&self) -> bool {
-        self.mode_menu_open
-    }
-
-    pub fn open_mode_menu(&mut self, cx: &mut Context<Self>) {
-        self.model_picker_open = false;
-        self.attach_menu_open = false;
-        self.mode_menu_open = true;
-        cx.notify();
-    }
-
-    pub fn is_attach_menu_open(&self) -> bool {
-        self.attach_menu_open
-    }
-
-    pub fn open_attach_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.controller.attachable().is_empty() {
-            return false;
-        }
-        self.model_picker_open = false;
-        self.mode_menu_open = false;
-        self.attach_menu_open = true;
-        cx.notify();
-        true
-    }
-
-    pub fn toggle_attached(&mut self, document: u64, cx: &mut Context<Self>) {
-        let attached = self
-            .controller
-            .thread()
-            .is_some_and(|t| t.attached.iter().any(|a| a.id == document));
-        if attached {
-            self.controller.detach(document);
-        } else {
-            self.controller.attach(document);
-        }
         cx.notify();
     }
 
@@ -582,7 +551,6 @@ impl AgentPanelView {
     }
 
     pub fn choose_mode(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode_menu_open = false;
         if self.controller.thread().is_none() {
             self.controller.new_thread();
         }
@@ -816,7 +784,9 @@ impl AgentPanelView {
         if text.is_empty() || !self.controller.ready() {
             return;
         }
-        self.controller.send(text);
+        if !self.run_slash_command(text, window, cx) {
+            self.controller.send(text);
+        }
         self.set_composer_text(String::new(), window, cx);
     }
 
@@ -953,12 +923,8 @@ impl Render for AgentPanelView {
                                 cx,
                             )
                             .when(has_thread, |b| {
-                                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.model_picker_open = false;
-                                    this.mode_menu_open = false;
-                                    this.attach_menu_open = false;
-                                    this.thread_menu_open = true;
-                                    cx.notify();
+                                b.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.open_thread_menu(window, cx);
                                 }))
                             }),
                         ),
@@ -1050,8 +1016,8 @@ impl Render for AgentPanelView {
                     .type_role(TypeRole::SMALL, cx)
                     .cursor_pointer()
                     .child(tr_fmt_cx(cx, "agent-more", &args))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_attach_menu(cx);
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_attach_menu(false, window, cx);
                     })),
             );
         }
@@ -1081,6 +1047,10 @@ impl Render for AgentPanelView {
             .px(px(0.0))
             .py(px(0.0))
             .text_size(px(BODY_TEXT))
+            .selection_colors(
+                colour_to_rgba(roles.accent()),
+                colour_to_rgba(roles.on_accent()),
+            )
             .text_color(colour_to_rgba(composer_ink));
         let (send_ink, send_accent) = if send_filled {
             (roles.on_accent(), roles.on_accent())
@@ -1141,8 +1111,8 @@ impl Render for AgentPanelView {
                 tool_button("agentAttach", "attach", false, can_attach, window, cx).when(
                     can_attach,
                     |d| {
-                        d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_attach_menu(cx);
+                        d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_attach_menu(false, window, cx);
                         }))
                     },
                 ),
@@ -1172,8 +1142,8 @@ impl Render for AgentPanelView {
                 )
                 .child(track_bounds(&self.anchors, |a| &a.mode))
                 .when(ready, |d| {
-                    d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_mode_menu(cx);
+                    d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_mode_menu(window, cx);
                     }))
                 }),
             )
@@ -1226,17 +1196,8 @@ impl Render for AgentPanelView {
             .children(queued)
             .children(meter)
             .when(!ready || !self.threads_list_open, |d| d.child(composer_box))
-            .when(self.attach_menu_open, |d| {
-                d.child(self.render_attach_menu(window, cx))
-            })
-            .when(self.mode_menu_open, |d| {
-                d.child(self.render_mode_menu(window, cx))
-            })
             .when(self.model_picker_open, |d| {
                 d.child(self.render_model_picker(window, cx))
-            })
-            .when(self.thread_menu_open, |d| {
-                d.child(self.render_thread_menu(window, cx))
             })
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
@@ -1248,7 +1209,6 @@ impl Render for AgentPanelView {
                 d.child(self.render_full_access_prompt(dont_warn, window, cx))
             })
             .children(self.render_citation_hover(window, cx))
-            .children(self.render_answer_menu(window, cx))
             .into_any_element()
     }
 }

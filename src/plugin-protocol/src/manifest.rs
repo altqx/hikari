@@ -532,6 +532,11 @@ impl Manifest {
         self.main.is_empty() && self.wasm.is_empty() && self.main_program.is_empty()
     }
 
+    /// Whether its code was written for HikariSub 1.x, which ran Lua and programs in place of WebAssembly.
+    pub fn has_only_old_code(&self) -> bool {
+        self.wasm.is_empty() && !self.data_only()
+    }
+
     pub fn has_qml_panels(&self) -> bool {
         self.panels
             .iter()
@@ -936,65 +941,70 @@ fn unknown_own_icon(contributes: Option<&Value>, m: &Manifest) -> Option<Manifes
     None
 }
 
+fn holds(object: Option<&Map<String, Value>>, key: &str) -> bool {
+    object.and_then(|o| o.get(key)).is_some_and(|v| {
+        !v.as_array().is_some_and(Vec::is_empty) && !v.as_object().is_some_and(Map::is_empty)
+    })
+}
+
 fn code_without_main(json: &Value, m: &Manifest) -> Option<ManifestProblem> {
     if !m.data_only() {
         return None;
     }
-    if let Some(contributes) = json.get("contributes").and_then(Value::as_object) {
-        for key in [
-            "commands",
-            "panels",
-            "menus",
-            "statusItems",
-            "keybindings",
-            "formats",
-            "providers",
-            "programs",
-            "mcpServers",
-            "aiTools",
-            "languageServers",
-        ] {
-            if let Some(v) = contributes.get(key) {
-                let non_empty = v.as_array().is_some_and(|a| !a.is_empty())
-                    || v.as_object().is_some_and(|o| !o.is_empty());
-                if non_empty {
-                    return Some(ManifestProblem::new(
-                        ManifestProblemKind::Schema,
-                        format!("/contributes/{key}"),
-                        "needs code, and a data-only package runs none",
-                    ));
-                }
-            }
-        }
-        if contributes
-            .get("settings")
-            .and_then(Value::as_array)
-            .is_some_and(|a| !a.is_empty())
-        {
-            return Some(ManifestProblem::new(
-                ManifestProblemKind::Schema,
-                "/contributes/settings",
-                "a data-only package has no settings",
-            ));
-        }
-    }
-    if json
-        .get("permissions")
-        .and_then(Value::as_object)
-        .is_some_and(|p| !p.is_empty())
-    {
-        return Some(ManifestProblem::new(
+    let schema = |at: String, detail: &str| {
+        Some(ManifestProblem::new(
             ManifestProblemKind::Schema,
-            "/permissions",
-            "a data-only package asks for no permissions",
-        ));
-    }
+            at,
+            detail,
+        ))
+    };
+    let contributes = json.get("contributes").and_then(Value::as_object);
+    let permissions = json.get("permissions").and_then(Value::as_object);
+    let program_package = holds(contributes, "programs");
+    let runs_none = if program_package {
+        "needs code, and a package of programs runs none"
+    } else {
+        "needs code, and a data-only package runs none"
+    };
     if m.tier.is_full_trust() {
-        return Some(ManifestProblem::new(
-            ManifestProblemKind::Schema,
-            "/tier",
+        return schema(
+            "/tier".to_owned(),
             "only a plugin with a Lua main can be unrestricted",
-        ));
+        );
+    }
+    for list in [
+        "commands",
+        "panels",
+        "menus",
+        "statusItems",
+        "keybindings",
+        "providers",
+        "aiTools",
+        "formats",
+    ] {
+        if holds(contributes, list) {
+            return schema(format!("/contributes/{list}"), runs_none);
+        }
+    }
+    for permission in ["background", "presence"] {
+        if holds(permissions, permission) {
+            return schema(format!("/permissions/{permission}"), runs_none);
+        }
+    }
+    if program_package {
+        return None;
+    }
+    if holds(json.as_object(), "permissions") {
+        return schema(
+            "/permissions".to_owned(),
+            "a data-only package asks for no permissions",
+        );
+    }
+    if holds(contributes, "settings") {
+        return schema(
+            "/contributes/settings".to_owned(),
+            "a data-only package has no settings",
+        );
     }
     None
 }
@@ -1739,7 +1749,11 @@ pub fn permission_increase(current: &Manifest, next: &Manifest) -> PermissionInc
     };
     for prog in &next.programs {
         let prev = current.program(&prog.id);
-        if prev.is_none_or(|p| prog.network && !p.network) {
+        if prev.is_none_or(|p| {
+            (prog.network && !p.network)
+                || (prog.confinement == Confinement::LowIntegrity
+                    && p.confinement != Confinement::LowIntegrity)
+        }) {
             more.program_ids.push(prog.id.clone());
         }
     }

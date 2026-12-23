@@ -16,6 +16,8 @@ use crate::workspace::SPLIT_HANDLE_WIDTH;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PanelPlace {
     dock: DockPlacement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    column_size: Option<f32>,
     group: Vec<String>,
     /// The splits around the group, innermost first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -38,7 +40,11 @@ struct Target {
 impl PanelPlace {
     pub fn of(state: &DockAreaState, panel_name: &str) -> Option<Self> {
         let edge = |dock: &Option<crate::panel::DockState>, placement| {
-            Self::within(dock.as_ref()?.panel(), placement, panel_name)
+            let dock = dock.as_ref()?;
+            Some(Self {
+                column_size: Some(f32::from(dock.size())),
+                ..Self::within(dock.panel(), placement, panel_name)?
+            })
         };
         Self::within(&state.center, DockPlacement::Center, panel_name)
             .or_else(|| edge(&state.left_dock, DockPlacement::Left))
@@ -84,12 +90,14 @@ impl PanelPlace {
         let group = find_group(state, panel_name, &mut splits)?;
         Some(Self {
             dock,
+            column_size: None,
             group,
             splits,
         })
     }
 
-    /// Puts `entry` back into `area`. False when no panel it was next to is docked there.
+    /// Puts `entry` back into `area`, in a side column of the old size if the column went away.
+    /// False when no panel it was next to is docked there.
     pub fn restore(
         &self,
         area: &mut DockArea,
@@ -103,7 +111,14 @@ impl PanelPlace {
             .layout(self.dock)
             .and_then(|tree| self.target(tree, entry.name(), &|name| id_of(name, cx)));
         let Some(target) = target else {
-            return false;
+            let Some(size) = self
+                .column_size
+                .filter(|_| area.layout(self.dock).is_none())
+            else {
+                return false;
+            };
+            area.add_panel_view(entry.panel_view(), self.dock, Some(px(size)), window, cx);
+            return true;
         };
         let panel = entry.panel_id(cx);
         area.add_panel_view(entry.panel_view(), self.dock, None, window, cx);

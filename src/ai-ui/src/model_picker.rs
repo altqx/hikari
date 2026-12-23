@@ -458,7 +458,9 @@ impl ModelPickerView {
             .when(top > height, |list| {
                 list.child(
                     div().absolute().top_0().right_0().h_full().child(
-                        ScrollBar::vertical("quickPickScrollBar", &self.scroll).thickness(2.0),
+                        ScrollBar::vertical("quickPickScrollBar", &self.scroll)
+                            .thickness(2.0)
+                            .always_on(),
                     ),
                 )
             })
@@ -513,6 +515,7 @@ impl Render for ModelPickerView {
                     .px(px(0.0))
                     .py(px(0.0))
                     .h_full()
+                    .selection_colors(rgba(c.accent), rgba(c.on_accent))
                     .text_size(px(BODY_TEXT))
                     .text_color(rgba(c.text))
                     .aria_label(tr_cx(cx, "agent-model")),
@@ -521,6 +524,7 @@ impl Render for ModelPickerView {
         let panel = list_surface(&c)
             .id("modelPicker")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .w(px(width))
             .h(px(height))
             .p(px(PADDING - 1.0))

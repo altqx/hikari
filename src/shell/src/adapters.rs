@@ -15,13 +15,12 @@ use hikari_document::{
     LoadEvent, LoadHandle, LoadProgress, Loaded, PlaybackCursor, ReloadTarget, SaveCompletion,
     SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff,
     SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
-    SubtitleFormat, WakeFn, start_background_load_with_options,
+    SubtitleFormat, WakeFn, WriteOutcome, start_background_load_with_options,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStorage, FileStore, HotkeyOverride, Hub, MemoryStorage,
-    Reloaded, SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting,
-    ids,
+    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
+    SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting, ids,
 };
 use hikari_task_pool::TaskPool;
 
@@ -30,7 +29,14 @@ use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
 mod workspace_reference;
+mod workspace_tabs;
 mod workspace_windows;
+
+pub(crate) use workspace_tabs::run_view_command;
+use workspace_tabs::{ShownView, ViewTab};
+pub use workspace_tabs::{
+    TabId, TabView, ViewTabId, ViewTabState, ask_view_to_close, open_view_tab,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsChanged {
@@ -79,6 +85,11 @@ impl SettingsEntity {
             },
             file_problem_line: None,
         }
+    }
+
+    /// Whether the settings folder had no settings file when it was opened.
+    pub fn first_start(&self) -> bool {
+        self.file_store().is_some_and(FileStore::first_start)
     }
 
     pub fn file_store(&self) -> Option<&FileStore> {
@@ -635,10 +646,7 @@ impl I18nEntity {
         system_languages: &[String],
         cx: &mut Context<Self>,
     ) {
-        let first_start = settings
-            .read(cx)
-            .file_store()
-            .is_some_and(|store| !FileStorage::exists(store.files().folder()));
+        let first_start = settings.read(cx).first_start();
         settings.update(cx, |s, cx| {
             if matches!(s.text(ids::PROGRAM_LANGUAGE, window).as_str(), "0" | "1") {
                 let _ = s.set(ids::PROGRAM_LANGUAGE, "", cx);
@@ -994,7 +1002,8 @@ impl DocumentSessionEntity {
         self.active_load.as_ref().map(|l| l.handle.clone())
     }
 
-    pub fn replace_session(&mut self, session: DocumentSession, cx: &mut Context<Self>) {
+    pub fn replace_session(&mut self, mut session: DocumentSession, cx: &mut Context<Self>) {
+        session.set_protected(self.session.is_protected());
         self.session = session;
         let events = self.session.drain_events();
         cx.emit(DocumentSessionChanged {
@@ -1300,6 +1309,24 @@ impl DocumentSessionEntity {
         out
     }
 
+    /// Takes the underlying [`DocumentSession`] and its generations without emitting change events.
+    pub fn take_session(&mut self) -> (DocumentSession, SessionGenerations) {
+        let before = self.session.generations();
+        let session = std::mem::replace(&mut self.session, DocumentSession::new_empty_ass());
+        (session, before)
+    }
+
+    /// Restores a taken [`DocumentSession`] and emits [`DocumentSessionChanged`] if anything changed.
+    pub fn return_session(
+        &mut self,
+        session: DocumentSession,
+        before: SessionGenerations,
+        cx: &mut Context<Self>,
+    ) {
+        self.session = session;
+        self.finish_mutation(before, cx);
+    }
+
     fn mutate<F>(&mut self, cx: &mut Context<Self>, f: F) -> bool
     where
         F: FnOnce(&mut DocumentSession) -> bool,
@@ -1370,7 +1397,11 @@ struct DocumentMeta {
 pub struct WorkspaceEntity {
     sessions: HashMap<DocumentId, Entity<DocumentSessionEntity>>,
     meta: HashMap<DocumentId, DocumentMeta>,
+    tab_order: Vec<TabId>,
     open_order: Vec<DocumentId>,
+    views: HashMap<ViewTabId, ViewTab>,
+    shown_views: HashMap<WindowId, ShownView>,
+    next_view: u64,
     active: Option<DocumentId>,
     active_window: WindowId,
     other_active: HashMap<WindowId, DocumentId>,
@@ -1410,7 +1441,11 @@ impl WorkspaceEntity {
         Self {
             sessions: HashMap::new(),
             meta: HashMap::new(),
+            tab_order: Vec::new(),
             open_order: Vec::new(),
+            views: HashMap::new(),
+            shown_views: HashMap::new(),
+            next_view: 0,
             active: None,
             active_window: WindowId(0),
             other_active: HashMap::new(),
@@ -1522,6 +1557,13 @@ impl WorkspaceEntity {
         self.sessions.get(&id).cloned()
     }
 
+    pub fn document_of(&self, session: &Entity<DocumentSessionEntity>) -> Option<DocumentId> {
+        self.sessions
+            .iter()
+            .find(|(_, entity)| *entity == session)
+            .map(|(id, _)| *id)
+    }
+
     pub fn active_session<'a>(&self, cx: &'a App) -> Option<&'a DocumentSession> {
         self.active
             .and_then(|id| self.sessions.get(&id))
@@ -1607,6 +1649,18 @@ impl WorkspaceEntity {
         self.meta.get(&id).and_then(|entry| entry.last_save)
     }
 
+    /// The status bar text for a document's last save, or `None` when there is nothing to say.
+    pub fn save_status_ftl(&self, id: DocumentId, cx: &App) -> Option<&'static str> {
+        Some(match self.last_save(id)?.outcome {
+            None => "editor-saving",
+            Some(WriteOutcome::Written) if self.session(id, cx)?.is_dirty() => return None,
+            Some(WriteOutcome::Written) => "editor-saved",
+            Some(WriteOutcome::DurabilityUncertain) => "editor-saved-the-disk-could-not",
+            Some(WriteOutcome::Cancelled) => "editor-save-cancelled-nothing-was-written",
+            Some(WriteOutcome::Failed) => "editor-save-failed-the-file-on",
+        })
+    }
+
     pub fn create_new(&mut self, cx: &mut Context<Self>) -> DocumentId {
         self.create_new_in(self.active_window, cx)
     }
@@ -1656,7 +1710,7 @@ impl WorkspaceEntity {
                 last_save: None,
             },
         );
-        self.open_order.push(id);
+        self.edit_tabs(|tabs| tabs.push(id.into()));
         self.document_windows.insert(id, window);
         cx.emit(WorkspaceChanged::Opened(id));
         self.show_in(window, Some(id), cx);
@@ -1756,14 +1810,7 @@ impl WorkspaceEntity {
         }
         self.meta.remove(&id);
         self.titles.remove(&id);
-        let at = self.tab_index(id);
-        self.open_order.retain(|&d| d != id);
-        if let Some(window) = self.document_windows.remove(&id)
-            && self.active_in(window) == Some(id)
-        {
-            let next = self.tab_taking_place(window, at);
-            self.show_in(window, next, cx);
-        }
+        self.drop_tab(id.into(), cx);
         self.reference_after_close(id, cx);
         cx.emit(WorkspaceChanged::Closed(id));
         cx.notify();

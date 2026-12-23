@@ -1,17 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use flate2::read::DeflateDecoder;
 use hikari_minisign::sha256_hex;
 use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
-use crate::archive::{UnpackLimits, unpack_tar_gz};
-use crate::net::{BodyEncoding, HttpRequest, HttpTransport, TIMEOUT_MS};
+use crate::archive::{UnpackClaims, UnpackLimits, UnpackProblem, unpack_tar_gz};
+use crate::net::{
+    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, TIMEOUT_MS,
+    resolve_redirect_url,
+};
 use crate::package::this_platform;
+use crate::zip::zip_entries;
 
 const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ARCHIVE_FILES: usize = 4096;
@@ -149,6 +151,32 @@ impl PluginProgramDownloads {
         Ok(())
     }
 
+    fn download(&self, mut req: HttpRequest, prog_id: &str) -> Result<HttpResponse, String> {
+        for _ in 0..=MAX_REDIRECTS {
+            let resp = self
+                .transport
+                .send(&req)
+                .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+            let location = resp
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+                .map(|(_, v)| v.as_str());
+            match (resp.status, location) {
+                (301 | 302 | 303 | 307 | 308, Some(location)) => {
+                    let next = resolve_redirect_url(&req.url, location)
+                        .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+                    if !next.starts_with("https://") {
+                        return Err(format!("{prog_id}: download redirected off HTTPS"));
+                    }
+                    req.url = next;
+                }
+                _ => return Ok(resp),
+            }
+        }
+        Err(format!("{prog_id}: too many redirects"))
+    }
+
     fn fetch_one(
         &self,
         _plugin_id: &str,
@@ -174,10 +202,7 @@ impl PluginProgramDownloads {
             max_response_bytes: expected_size,
             timeout_ms: TIMEOUT_MS,
         };
-        let resp = self
-            .transport
-            .send(&req)
-            .map_err(|e| format!("{prog_id}: download failed ({})", e.code_label()))?;
+        let resp = self.download(req, prog_id)?;
         if resp.status != 200 {
             return Err(format!("{prog_id}: HTTP status {}", resp.status));
         }
@@ -225,13 +250,12 @@ impl PluginProgramDownloads {
                     let _ = fs::remove_dir_all(&out_dir);
                 }
                 "zip" => {
-                    unpack_zip_safe(
-                        &resp.body,
-                        &stage,
-                        MAX_ARCHIVE_FILES,
-                        MAX_ARCHIVE_UNPACKED_BYTES,
-                    )
-                    .map_err(|e| format!("{prog_id}: {e}"))?;
+                    let limits = UnpackLimits {
+                        files: MAX_ARCHIVE_FILES,
+                        bytes: MAX_ARCHIVE_UNPACKED_BYTES as u64,
+                    };
+                    unpack_zip(&resp.body, &stage, limits)
+                        .map_err(|e| format!("{prog_id}: {e}"))?;
                 }
                 other => return Err(format!("{prog_id}: unsupported archive kind {other}")),
             }
@@ -410,152 +434,131 @@ fn move_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
-    let slice = buf.get(off..off + 2)?;
-    Some(u16::from_le_bytes([slice[0], slice[1]]))
-}
-
-fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
-    let slice = buf.get(off..off + 4)?;
-    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
-}
-
-fn unpack_zip_safe(
-    bytes: &[u8],
-    dest: &Path,
-    max_files: usize,
-    max_bytes: usize,
-) -> Result<(), String> {
-    let min_eocd = 22usize;
-    if bytes.len() < min_eocd {
-        return Err("invalid zip archive".to_owned());
-    }
-    let search_start = bytes.len().saturating_sub(65_557);
-    let eocd_pos = (search_start..=bytes.len() - min_eocd)
-        .rev()
-        .find(|&i| bytes.get(i..i + 4) == Some(b"PK\x05\x06"))
-        .ok_or_else(|| "missing zip end-of-central-directory".to_owned())?;
-
-    let entry_count = read_u16_le(bytes, eocd_pos + 10).unwrap_or(0) as usize;
-    let cd_size = read_u32_le(bytes, eocd_pos + 12).unwrap_or(0) as usize;
-    let cd_offset = read_u32_le(bytes, eocd_pos + 16).unwrap_or(0) as usize;
-
-    if entry_count == 0 || entry_count > max_files {
-        return Err("zip entry count out of bounds".to_owned());
-    }
-    let cd_end = cd_offset
-        .checked_add(cd_size)
-        .filter(|&end| end <= eocd_pos)
-        .ok_or_else(|| "zip central directory out of bounds".to_owned())?;
-
-    let mut pos = cd_offset;
-    let mut seen_lower = BTreeSet::new();
-    let mut files_written = 0usize;
-    let mut bytes_written = 0usize;
-
-    for _ in 0..entry_count {
-        if pos + 46 > cd_end || bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") {
-            return Err("malformed zip central directory header".to_owned());
-        }
-        let method = read_u16_le(bytes, pos + 10).ok_or_else(|| "zip method".to_owned())?;
-        let comp_size =
-            read_u32_le(bytes, pos + 20).ok_or_else(|| "zip comp size".to_owned())? as usize;
-        let uncomp_size =
-            read_u32_le(bytes, pos + 24).ok_or_else(|| "zip uncomp size".to_owned())? as usize;
-        let name_len =
-            read_u16_le(bytes, pos + 28).ok_or_else(|| "zip name len".to_owned())? as usize;
-        let extra_len =
-            read_u16_le(bytes, pos + 30).ok_or_else(|| "zip extra len".to_owned())? as usize;
-        let comment_len =
-            read_u16_le(bytes, pos + 32).ok_or_else(|| "zip comment len".to_owned())? as usize;
-        let ext_attr = read_u32_le(bytes, pos + 38).unwrap_or(0);
-        let local_off =
-            read_u32_le(bytes, pos + 42).ok_or_else(|| "zip local off".to_owned())? as usize;
-
-        let name_end = pos + 46 + name_len;
-        if name_end + extra_len + comment_len > cd_end {
-            return Err("zip central directory entry truncated".to_owned());
-        }
-        let raw_name = std::str::from_utf8(&bytes[pos + 46..name_end])
-            .map_err(|_| "zip entry name is not UTF-8".to_owned())?;
-        pos = name_end + extra_len + comment_len;
-
-        let unix_mode = (ext_attr >> 16) & 0o170000;
-        if unix_mode != 0 && unix_mode != 0o100000 && unix_mode != 0o040000 {
-            return Err("zip archive contains a special file".to_owned());
-        }
-        if raw_name.ends_with('/') {
-            let trimmed = raw_name.trim_end_matches('/');
-            if !trimmed.is_empty() {
-                let rel = sanitize_rel_path(trimmed)
-                    .ok_or_else(|| "zip directory breaks path rules".to_owned())?;
-                fs::create_dir_all(dest.join(rel)).map_err(|e| format!("create zip dir: {e}"))?;
-            }
+fn unpack_zip(bytes: &[u8], dest: &Path, limits: UnpackLimits) -> Result<(), String> {
+    let refused = |p: UnpackProblem| format!("unpack failed ({:?})", p.kind);
+    let mut claims = UnpackClaims::new(limits);
+    for entry in zip_entries(bytes, limits).map_err(refused)? {
+        let path = entry.path.trim_end_matches('/');
+        let target = dest.join(path);
+        if entry.is_folder() {
+            claims.folder(path).map_err(refused)?;
+            fs::create_dir_all(target).map_err(|e| format!("create zip dir: {e}"))?;
             continue;
         }
-
-        let rel =
-            sanitize_rel_path(raw_name).ok_or_else(|| "zip entry breaks path rules".to_owned())?;
-        let key = rel.to_string_lossy().to_ascii_lowercase();
-        if !seen_lower.insert(key) {
-            return Err("zip archive has clashing paths".to_owned());
-        }
-        files_written += 1;
-        if files_written > max_files {
-            return Err("zip archive exceeds file limit".to_owned());
-        }
-
-        if local_off + 30 > cd_offset || bytes.get(local_off..local_off + 4) != Some(b"PK\x03\x04")
-        {
-            return Err("malformed zip local file header".to_owned());
-        }
-        let l_name_len = read_u16_le(bytes, local_off + 26).unwrap_or(0) as usize;
-        let l_extra_len = read_u16_le(bytes, local_off + 28).unwrap_or(0) as usize;
-        let data_start = local_off
-            .checked_add(30)
-            .and_then(|v| v.checked_add(l_name_len))
-            .and_then(|v| v.checked_add(l_extra_len))
-            .ok_or_else(|| "zip local header overflow".to_owned())?;
-        let data_end = data_start
-            .checked_add(comp_size)
-            .filter(|&end| end <= cd_offset)
-            .ok_or_else(|| "zip compressed data out of bounds".to_owned())?;
-        let comp = &bytes[data_start..data_end];
-
-        let remaining = max_bytes.saturating_sub(bytes_written);
-        if uncomp_size > remaining {
-            return Err("zip archive exceeds byte limit".to_owned());
-        }
-        let out_bytes = match method {
-            0 => {
-                if comp.len() != uncomp_size {
-                    return Err("zip stored entry size mismatch".to_owned());
-                }
-                comp.to_vec()
-            }
-            8 => {
-                let mut decoder = DeflateDecoder::new(comp);
-                let mut buf = Vec::new();
-                decoder
-                    .by_ref()
-                    .take((remaining as u64).saturating_add(1))
-                    .read_to_end(&mut buf)
-                    .map_err(|_| "corrupt zip deflate stream".to_owned())?;
-                if buf.len() > remaining || buf.len() != uncomp_size {
-                    return Err("zip deflated size mismatch or too large".to_owned());
-                }
-                buf
-            }
-            other => return Err(format!("unsupported zip compression method {other}")),
-        };
-
-        bytes_written = bytes_written.saturating_add(out_bytes.len());
-        let out_path = dest.join(&rel);
-        if let Some(parent) = out_path.parent() {
+        claims.file(path, entry.size as u64).map_err(refused)?;
+        if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create zip parent: {e}"))?;
         }
-        let mut f = File::create(&out_path).map_err(|e| format!("create zip file: {e}"))?;
-        io::Write::write_all(&mut f, &out_bytes).map_err(|e| format!("write zip file: {e}"))?;
+        fs::write(target, entry.read().map_err(refused)?)
+            .map_err(|e| format!("write zip file: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use hikari_plugin_protocol::manifest::{Confinement, Program};
+
+    use super::*;
+    use crate::net::{HttpResponse, NetError};
+
+    const BODY: &[u8] = b"#!/bin/sh\necho hi\n";
+
+    struct Redirecting {
+        hops: Mutex<Vec<HttpResponse>>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl HttpTransport for Redirecting {
+        fn send(&self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+            self.seen.lock().unwrap().push(request.url.clone());
+            Ok(self.hops.lock().unwrap().remove(0))
+        }
+    }
+
+    fn hop(status: u16, location: Option<&str>, body: &[u8]) -> HttpResponse {
+        HttpResponse {
+            status,
+            url: String::new(),
+            headers: location
+                .map(|l| BTreeMap::from([("location".to_owned(), l.to_owned())]))
+                .unwrap_or_default(),
+            body: body.to_vec(),
+        }
+    }
+
+    fn manifest() -> Manifest {
+        let run = ProgramRun {
+            download: Some(ProgramDownload {
+                url: "https://github.com/o/r/releases/download/v1/tool".to_owned(),
+                sha256: sha256_hex(BODY),
+                size: BODY.len() as i64,
+                archive: String::new(),
+                entry: "tool".to_owned(),
+            }),
+            ..ProgramRun::default()
+        };
+        Manifest {
+            id: "com.example.tool".to_owned(),
+            programs: vec![Program {
+                id: "tool".to_owned(),
+                title: "Tool".to_owned(),
+                platforms: BTreeMap::from([(this_platform().to_owned(), run)]),
+                network: false,
+                api: false,
+                confinement: Confinement::Container,
+            }],
+            ..Manifest::default()
+        }
+    }
+
+    fn fetch(hops: Vec<HttpResponse>, root: &Path) -> (Result<(), String>, Vec<String>) {
+        let transport = Arc::new(Redirecting {
+            hops: Mutex::new(hops),
+            seen: Mutex::new(Vec::new()),
+        });
+        let mut downloads = PluginProgramDownloads::new(root.to_path_buf(), transport.clone());
+        let result = downloads.fetch("com.example.tool", &manifest(), true);
+        let seen = transport.seen.lock().unwrap().clone();
+        (result, seen)
+    }
+
+    #[test]
+    fn release_downloads_follow_https_redirects_and_refuse_leaving_https() {
+        let root = std::env::temp_dir().join(format!("hk-dl-redirect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        let (result, seen) = fetch(
+            vec![
+                hop(302, Some("https://objects.example.com/tool?sig=1"), b""),
+                hop(200, None, BODY),
+            ],
+            &root,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen[1], "https://objects.example.com/tool?sig=1");
+        let kept = PluginProgramDownloads::new(
+            root.clone(),
+            Arc::new(Redirecting {
+                hops: Mutex::new(Vec::new()),
+                seen: Mutex::new(Vec::new()),
+            }),
+        );
+        let run = &manifest().programs[0].platforms[this_platform()];
+        assert_eq!(
+            fs::read(kept.file("com.example.tool", run).unwrap()).unwrap(),
+            BODY
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let (result, seen) = fetch(
+            vec![hop(302, Some("http://objects.example.com/tool"), b"")],
+            &root,
+        );
+        assert!(result.unwrap_err().contains("off HTTPS"));
+        assert_eq!(seen.len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

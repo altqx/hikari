@@ -6,8 +6,10 @@ use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::controls::mark_focused_as_tab;
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
+use crate::pointer_focus::note_used_text_field;
+use crate::timing_keys::run_timing_key;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -70,6 +72,7 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             let details = PressDetails::of(event, window);
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
+        note_used_text_field(window, cx);
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }
@@ -84,6 +87,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
 }
 
 const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
+/// The Video shortcut that only the full screen window takes; its default key is Tab.
+pub const FULLSCREEN_BAR_COMMAND: &str = "VIDEO_FULLSCREEN_BAR";
 
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
@@ -134,7 +139,7 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     };
     let m = ks.modifiers;
     if ks.key == "alt" && !m.modified() {
-        bar.update(cx, |bar, cx| bar.toggle_keyboard_focus(cx));
+        bar.update(cx, |bar, cx| bar.alt_tapped(cx));
         return true;
     }
     if ks.is_modifier_key() {
@@ -162,13 +167,23 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
         return None;
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    let id = resolve(&event.keystroke, key_ctx, cx)?;
+    let action = resolve(&event.keystroke, key_ctx, cx)?;
+    let id = command_id_of(&action);
+    if id == FULLSCREEN_BAR_COMMAND {
+        return None;
+    }
     cx.try_global::<CommandRegistry>()?
-        .has_handler(&id)
-        .then_some(id)
+        .has_handler(id)
+        .then(|| id.to_owned())
 }
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if !records_keys(window)
+        && key_dispatch_context(&window.context_stack(), cx).scope == HotkeyWindow::Editor
+        && run_timing_key(HotkeyWindow::Editor, event, window, cx)
+    {
+        return true;
+    }
     let Some(id) = shortcut_command(event, window, cx) else {
         return false;
     };
@@ -197,7 +212,7 @@ fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut A
     let m = event.modifiers;
     let only_alt = m.alt && !m.control && !m.shift && !m.platform && !m.function;
     if let Some(bar) = menu_bar_for(window.window_handle().window_id(), cx) {
-        bar.update(cx, |bar, cx| bar.set_show_mnemonics(only_alt, cx));
+        bar.update(cx, |bar, cx| bar.alt_changed(only_alt, cx));
     }
 }
 
@@ -227,6 +242,14 @@ fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) ->
 /// the menu hosts install.
 pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
     element
+        .capture_any_mouse_down(|_, window, cx| {
+            let before = window.focused(cx);
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx) != before {
+                    note_used_text_field(window, cx);
+                }
+            });
+        })
         .on_key_down(|event, window, cx| {
             if dispatch_shortcut(event, window, cx) || move_focus_by_tab(event, window, cx) {
                 cx.stop_propagation();

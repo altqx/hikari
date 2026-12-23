@@ -5,11 +5,9 @@ use hikari_settings_import::SettingsImportStore;
 use hikari_shell::SettingsEntity;
 
 /// Opens the stored settings after applying the import Getting started left for this start.
-pub(crate) fn open(user_folder: &Path) -> SettingsEntity {
-    let mut import = SettingsImportStore::for_user_folder(
-        FileStore::open(user_folder, Defaults::default()),
-        user_folder,
-    );
+pub(crate) fn open(user_folder: &Path, defaults: Defaults) -> SettingsEntity {
+    let mut import =
+        SettingsImportStore::for_user_folder(FileStore::open(user_folder, defaults), user_folder);
     import.recover();
     SettingsEntity::from_file_store(import.into_settings())
 }
@@ -19,7 +17,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
+    use hikari_settings::{MemoryStorage, SettingValue, Settings, WindowId, ids};
     use hikari_settings_import::SettingsImportController;
 
     use super::*;
@@ -75,7 +73,13 @@ mod tests {
         importer.choose_all("proposed", true);
         assert!(importer.import_chosen_but(&Default::default()));
 
-        let mut started = open(&user);
+        let prerelease = Defaults::for_build(true);
+        let mut started = open(&user, prerelease);
+        assert_eq!(
+            started.value("updater.checkForStable", WindowId(0)),
+            SettingValue::Bool(false),
+            "a prerelease build keeps its own defaults"
+        );
         let shortcuts: Vec<String> = started
             .hotkey_overrides()
             .into_iter()
@@ -99,7 +103,7 @@ mod tests {
 
         fs::write(user.join("dictionaries/UserDic.udic"), "Hikari\r\nmine\r\n").unwrap();
         drop(started);
-        started = open(&user);
+        started = open(&user, prerelease);
         assert_eq!(started.automation_hotkeys().len(), 1);
         assert_eq!(
             fs::read_to_string(user.join("dictionaries/UserDic.udic")).unwrap(),

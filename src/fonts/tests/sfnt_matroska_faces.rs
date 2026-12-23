@@ -183,6 +183,8 @@ fn font_attachments_and_their_names() {
         att(15, false, b"", b"application/vnd.ms-opentype", b"j"),
         att(16, true, b"dir/", b"font/ttf", b"k"),
         att(17, true, b".", b"FONT/TTF", b"l"),
+        att(18, true, b"DUP.ttf", b"font/ttf", b"h"),
+        att(19, true, b"DUP.ttf", b"font/ttf", b"m"),
     ];
     let fonts = matroska_fonts(&attachments);
     let names: Vec<&str> = fonts.iter().map(|f| f.name.as_str()).collect();
@@ -197,12 +199,13 @@ fn font_attachments_and_their_names() {
             "Zażółć.ttf",
             "Café.ttf",
             "dup.ttf",
-            "dup.ttf",
+            "dup (2).ttf",
             "attachment_15.otf",
             "attachment_16.ttf",
+            "DUP (3).ttf",
         ]
     );
-    assert_eq!(tracks, vec![6, 7, 8, 9, 10, 11, 13, 14, 15, 16]);
+    assert_eq!(tracks, vec![6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19]);
     assert_eq!(fonts[1].data, attachments[1].data);
 }
 

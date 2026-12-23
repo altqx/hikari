@@ -384,6 +384,26 @@ pub fn attachments<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<At
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedFile {
+    pub kind: AttachmentKind,
+    pub name: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+/// Every attachment, decoded, in document order.
+pub fn attached_files<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachedFile> {
+    let mut out = Vec::new();
+    each_attachment(document, |kind, name, data| {
+        out.push(AttachedFile {
+            kind,
+            name: name.to_vec(),
+            bytes: decode_ass_attachment(data),
+        });
+    });
+    out
+}
+
 pub fn attachment_bytes<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     index: usize,
@@ -397,4 +417,26 @@ pub fn attachment_bytes<L: LineFields + Clone>(
         at += 1;
     });
     bytes
+}
+
+/// Whether Windows reads a file name as a device, such as `CON` or `com1.ttf`.
+pub fn names_windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    port.is_some_and(|number| {
+        let mut digits = number.chars();
+        matches!(
+            (digits.next(), digits.next()),
+            (Some('0'..='9' | '¹' | '²' | '³'), None)
+        )
+    })
 }

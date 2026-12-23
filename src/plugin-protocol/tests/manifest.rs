@@ -487,6 +487,17 @@ fn a_data_only_package_holds_only_data() {
         problem(&bad_perm, 1).detail,
         "a data-only package asks for no permissions"
     );
+    let programs = r#"{"programs": [{"id": "lsp", "title": "LSP", "platforms": {"linux-x64": {"path": "bin/lsp"}}}], "languageServers": [{"id": "s", "title": "S", "program": "lsp", "fields": ["text"]}], "settings": [{"id": "s", "title": "S", "type": "boolean", "default": true}]}"#;
+    let mut program_package = data_only(programs);
+    program_package["permissions"] = json!({"programs": "Runs a checker."});
+    let parsed = parse(&program_package, 1).unwrap();
+    assert_eq!(parsed.language_servers.len(), 1);
+    let mut program_package_with_commands = program_package.clone();
+    program_package_with_commands["contributes"]["commands"] = json!([{"id": "a", "title": "A"}]);
+    assert_eq!(
+        problem(&program_package_with_commands, 1).detail,
+        "needs code, and a package of programs runs none"
+    );
     let mut bad_tier = data_only("{}");
     bad_tier["tier"] = json!("unrestricted");
     assert_eq!(
@@ -652,7 +663,7 @@ fn main_is_a_lua_file_a_program_or_nothing() {
 }
 
 #[test]
-fn an_update_asks_again_for_a_new_program_or_one_that_gains_the_network() {
+fn an_update_asks_again_for_a_program_that_gains_the_network_or_low_integrity() {
     let cur = parse(&manifest_with_programs(), 1).unwrap();
     let mut next_v = manifest_with_programs();
     next_v["contributes"]["programs"][1]["network"] = json!(true);
@@ -660,6 +671,11 @@ fn an_update_asks_again_for_a_new_program_or_one_that_gains_the_network() {
     let inc = permission_increase(&cur, &next);
     assert!(inc.any());
     assert_eq!(inc.program_ids, vec!["core"]);
+
+    let mut low = next.clone();
+    low.programs[1].confinement = Confinement::LowIntegrity;
+    assert_eq!(permission_increase(&next, &low).program_ids, vec!["core"]);
+    assert!(!permission_increase(&low, &next).any());
 }
 
 #[test]

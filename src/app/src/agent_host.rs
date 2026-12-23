@@ -5,33 +5,40 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
-use hikari_ai::agent_controller::AgentWorkspaceHost;
+use hikari_ai::AiApiHost;
+use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
 use hikari_shell::{
-    ActiveDocumentChanged, I18nHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    ActiveDocumentChanged, I18nHandle, ProjectChanged, ProjectsHandle, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle, active_project,
 };
+
+use crate::project_key_providers::folder_id;
 
 #[derive(Default)]
 struct WorkspaceSnapshot {
     editing_target: Option<u64>,
     tabs: Vec<(u64, String, Option<PathBuf>)>,
+    project: Option<String>,
 }
 
 pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
     urls: UnboundedSender<String>,
+    api: Arc<dyn AiApiHost>,
 }
 
 impl AppAgentWorkspaceHost {
-    pub(crate) fn new() -> (Arc<Self>, UnboundedReceiver<String>) {
+    pub(crate) fn new(api: Arc<dyn AiApiHost>) -> (Arc<Self>, UnboundedReceiver<String>) {
         let (urls, rx) = unbounded();
         let host = Arc::new(Self {
             snapshot: RwLock::new(WorkspaceSnapshot::default()),
             urls,
+            api,
         });
         (host, rx)
     }
 
-    fn refresh(&self, workspace: &Entity<WorkspaceEntity>, cx: &App) {
+    fn refresh(&self, workspace: &Entity<WorkspaceEntity>, controller: &AgentController, cx: &App) {
         let untitled = cx
             .try_global::<I18nHandle>()
             .map(|i18n| i18n.0.read(cx).get("documents-untitled").into_owned())
@@ -50,11 +57,17 @@ impl AppAgentWorkspaceHost {
                 (id.0, title, path)
             })
             .collect();
+        let project = active_project(cx).map(|project| folder_id(&project.root.to_string_lossy()));
+        let project_changed = self.project_folder() != project;
         if let Ok(mut snapshot) = self.snapshot.write() {
             *snapshot = WorkspaceSnapshot {
                 editing_target: ws.active_document().map(|id| id.0),
                 tabs,
+                project,
             };
+        }
+        if project_changed {
+            controller.project_changed();
         }
     }
 
@@ -69,6 +82,10 @@ impl AppAgentWorkspaceHost {
 }
 
 impl AgentWorkspaceHost for AppAgentWorkspaceHost {
+    fn api(&self) -> Option<Arc<dyn AiApiHost>> {
+        Some(Arc::clone(&self.api))
+    }
+
     fn editing_target(&self) -> Option<u64> {
         self.snapshot.read().ok()?.editing_target
     }
@@ -93,6 +110,10 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
         allowed && self.urls.unbounded_send(url.to_owned()).is_ok()
     }
 
+    fn project_folder(&self) -> Option<String> {
+        self.snapshot.read().ok()?.project.clone()
+    }
+
     fn now_ms(&self) -> Option<i64> {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -102,30 +123,39 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 }
 
 struct AgentHostSync {
-    _subs: [Subscription; 2],
+    _subs: Vec<Subscription>,
 }
 
 impl Global for AgentHostSync {}
 
 pub(crate) fn bind_agent_host(
     host: Arc<AppAgentWorkspaceHost>,
+    controller: AgentController,
     mut urls: UnboundedReceiver<String>,
     cx: &mut App,
 ) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
         return;
     };
-    host.refresh(&workspace, cx);
-    let on_change = Arc::clone(&host);
-    let on_active = Arc::clone(&host);
-    let subs = [
-        cx.subscribe(&workspace, move |ws, _: &WorkspaceChanged, cx| {
-            on_change.refresh(&ws, cx);
+    let refresh = move |workspace: &Entity<WorkspaceEntity>, cx: &App| {
+        host.refresh(workspace, &controller, cx);
+    };
+    refresh(&workspace, cx);
+    let mut subs = vec![
+        cx.subscribe(&workspace, {
+            let refresh = refresh.clone();
+            move |ws, _: &WorkspaceChanged, cx| refresh(&ws, cx)
         }),
-        cx.subscribe(&workspace, move |ws, _: &ActiveDocumentChanged, cx| {
-            on_active.refresh(&ws, cx);
+        cx.subscribe(&workspace, {
+            let refresh = refresh.clone();
+            move |ws, _: &ActiveDocumentChanged, cx| refresh(&ws, cx)
         }),
     ];
+    if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|p| p.0.clone()) {
+        subs.push(cx.subscribe(&projects, move |_, _: &ProjectChanged, cx| {
+            refresh(&workspace, cx);
+        }));
+    }
     cx.set_global(AgentHostSync { _subs: subs });
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(url) = urls.next().await {
