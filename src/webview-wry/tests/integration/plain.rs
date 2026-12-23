@@ -1,6 +1,6 @@
 use hikari_webview_core::{
-    LimitsProof, LogicalRect, PLUGIN_SCHEME, SnapshotDone, WebViewBackend, WebViewCallbacks,
-    WebViewCreateConfig, WebViewHandle, serve_plugin_request,
+    LimitsProof, LogicalRect, PLUGIN_SCHEME, PageTextCommand, SnapshotDone, WebViewBackend,
+    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, serve_plugin_request,
 };
 use raw_window_handle::{RawWindowHandle, WindowHandle};
 use std::borrow::Cow;
@@ -118,6 +118,10 @@ impl WebViewHandle for PlainView {
     }
 
     fn focus_parent(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn finish_text_menu(&self, _chosen: Option<PageTextCommand>) -> Result<(), String> {
         Ok(())
     }
 
