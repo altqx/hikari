@@ -164,7 +164,7 @@ pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
     ask(question, answered, cx);
 }
 
-fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     let can_reopen = cx.try_global::<WorkspaceHandle>().is_some_and(|h| {
         let ws = h.0.read(cx);
         ws.active_document() == Some(id) && ws.destination(id).is_some()

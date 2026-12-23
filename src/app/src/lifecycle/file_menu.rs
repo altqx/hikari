@@ -24,10 +24,13 @@ use super::dialog_window::{
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
+    ask_for_encoding, confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as,
+    save_then, tab_title,
 };
 use super::view_close;
-use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
+use crate::document_commands::{
+    SaveFailure, close_document, document_to_save, mixes_encodings, try_save_document,
+};
 use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
@@ -469,7 +472,21 @@ fn cancel_unless_reviewing(cx: &mut App) {
     }
 }
 
+/// Ends the close with the question Save asks about a file whose encoding hasn't been chosen.
+fn ask_for_encoding_instead(id: DocumentId, cx: &mut App) {
+    super::dialog_window::accept(REVIEW, cx);
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws.update(cx, |ws, cx| ws.set_active(id, cx));
+    }
+    ask_for_encoding(id, Box::new(|_, cx| cancel_close(cx)), cx);
+}
+
 fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
+    let mut saving = choices.iter().filter(|c| c.save).map(|c| c.doc.id);
+    if let Some(id) = saving.find(|&id| mixes_encodings(id, cx)) {
+        ask_for_encoding_instead(id, cx);
+        return;
+    }
     let single = (choices.len() == 1).then(|| choices[0].doc.clone());
     pick_untitled(
         choices,
