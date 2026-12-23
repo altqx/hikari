@@ -419,7 +419,7 @@ pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     if no_mod
         && matches!(
             key,
-            "delete" | "backspace" | "left" | "right" | "up" | "down" | "enter"
+            "delete" | "backspace" | "left" | "right" | "up" | "down" | "home" | "end" | "enter"
         )
     {
         return true;
@@ -427,15 +427,30 @@ pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     if ctrl_only
         && matches!(
             key,
-            "backspace" | "delete" | "left" | "right" | "a" | "v" | "c" | "x"
+            "backspace"
+                | "delete"
+                | "insert"
+                | "left"
+                | "right"
+                | "home"
+                | "end"
+                | "a"
+                | "v"
+                | "c"
+                | "x"
         )
     {
         return true;
     }
-    if shift_only && matches!(key, "left" | "right" | "up" | "down") {
+    if shift_only
+        && matches!(
+            key,
+            "delete" | "backspace" | "insert" | "left" | "right" | "up" | "down" | "home" | "end"
+        )
+    {
         return true;
     }
-    if ctrl_shift && matches!(key, "left" | "right") {
+    if ctrl_shift && matches!(key, "left" | "right" | "home" | "end") {
         return true;
     }
     if (no_mod || shift_only)
