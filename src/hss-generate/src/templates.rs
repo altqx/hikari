@@ -10,7 +10,7 @@ use hikari_automation::{
 use hikari_document::Selection;
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssBlock, HssId,
-    KaraokeBlock, MadePlace, TemplateBlock, TemplateKind, TemplaterKind,
+    KaraokeBlock, MadePlace, TemplateBlock, TemplaterKind,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, MacroInfoLine, MacroResult, MacroSnapshot,
@@ -312,7 +312,7 @@ fn services(inputs: &Inputs) -> ServiceHandler {
 mod tests {
     use super::*;
     use crate::{Generators, LuaPermission, Services, lua_codes};
-    use hikari_hss::{CompileOptions, HssDocument, compile_to_ass, parse_hss};
+    use hikari_hss::{CompileOptions, HssDocument, TemplateKind, compile_to_ass, parse_hss};
 
     fn file(actor: &str, templater: &str, body: &str) -> HssDocument {
         let text = format!(

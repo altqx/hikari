@@ -189,7 +189,7 @@ fn compiled(
         Ok(compiled) => {
             let lines = compiled.document.lines();
             let shown = |line: &Line| (line.comment, String::from_utf8_lossy(&line.text).into());
-            Ok(lines.map(|line| shown(line)).collect())
+            Ok(lines.map(shown).collect())
         }
         Err(CompileError::Generator { failure, .. }) => Err(failure),
         Err(other) => panic!("{other}"),
