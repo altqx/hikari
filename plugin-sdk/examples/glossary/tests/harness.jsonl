@@ -1,1 +1,2 @@
 {"run": "check-terms", "expect": {"matches": 1}}
+{"call": "problems.list", "expect": {"problems": [{"line": 1, "from": 11, "to": 21}]}}

@@ -2542,6 +2542,22 @@ mod tests {
     }
 
     #[gpui::test]
+    fn panels_of_one_view_type_keep_their_own_names(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let names = ["plugin:one/notes", "plugin:two/notes"].map(|name| {
+                let view = cx.new(|cx| StubPanel {
+                    name: "plugin-webview",
+                    focus: cx.focus_handle(),
+                });
+                DockPanelEntry::new(DockPanelMeta::new(name, "Notes"), view)
+                    .panel_view()
+                    .panel_name(cx)
+            });
+            assert_eq!(names, ["plugin:one/notes", "plugin:two/notes"]);
+        });
+    }
+
+    #[gpui::test]
     fn group_header_layout_forwards_panel_icon_and_reserves_width(cx: &mut TestAppContext) {
         let (ws, vcx) = cx.add_window_view(|window, cx| {
             gpui_component::init(cx);

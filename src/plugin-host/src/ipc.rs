@@ -1,12 +1,13 @@
+use crate::callbacks::{AnswerCalls, ServiceCallbacks};
 use crate::i18n::PluginCatalog;
-use crate::wit::hikari::plugin::types::{ApiError, LogLevel, Tier};
-use crate::wit::hikari::plugin::ui::{DialogSpec, WidgetTree};
+use crate::wit::hikari::plugin::types::Tier;
 use crate::{
-    DEFAULT_MEMORY_CAP_BYTES, HostCallbacks, HostError, PluginInstance, PluginPermissions,
-    SharedEngine, read_proc_memory_kb,
+    DEFAULT_MEMORY_CAP_BYTES, HostError, PluginInstance, PluginPermissions, SharedEngine,
+    read_proc_memory_kb,
 };
 use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
+use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{
     HostReply, HostRequest, ServiceCall, ServiceReply, encode_reply_frame,
 };
@@ -17,18 +18,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-fn to_wit_tier(tier: TrustTier) -> Tier {
+pub(crate) fn to_wit_tier(tier: TrustTier) -> Tier {
     match tier {
         TrustTier::Restricted => Tier::Restricted,
         TrustTier::Unrestricted => Tier::Unrestricted,
-    }
-}
-
-fn log_level_name(level: LogLevel) -> &'static str {
-    match level {
-        LogLevel::Info => "info",
-        LogLevel::Warning => "warning",
-        LogLevel::Error => "error",
     }
 }
 
@@ -44,9 +37,6 @@ struct IpcCallbacks {
 
 impl IpcCallbacks {
     fn roundtrip(&self, call: &ServiceCall) -> Result<ServiceReply, String> {
-        if !self.bidirectional {
-            return Err("host service bridge unavailable".into());
-        }
         let call_id = self.next_call_id.fetch_add(1, Ordering::Relaxed);
         let payload = serde_json::to_vec(call).map_err(|e| e.to_string())?;
         let header = Header {
@@ -74,200 +64,48 @@ impl IpcCallbacks {
     }
 }
 
-impl HostCallbacks for IpcCallbacks {
-    fn api_call(&mut self, operation: &str, params_json: &str) -> Result<String, ApiError> {
-        let reply = self
-            .roundtrip(&ServiceCall::ApiCall {
-                operation: operation.to_owned(),
-                params_json: params_json.to_owned(),
-            })
-            .map_err(|message| ApiError {
-                code: "ipc_error".into(),
-                message,
-                data_json: None,
-            })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else if let Some(err) = reply.error {
-            Err(ApiError {
-                code: err.kind,
-                message: err.message,
-                data_json: None,
-            })
-        } else {
-            Err(ApiError {
-                code: "error".into(),
-                message: "service call failed".into(),
-                data_json: None,
-            })
-        }
-    }
-
-    fn notify(&mut self, level: LogLevel, toast: bool, text: &str) {
-        let _ = self.roundtrip(&ServiceCall::Notify {
-            level: log_level_name(level).to_owned(),
-            toast,
-            text: text.to_owned(),
-        });
-    }
-
-    fn setting_get(&mut self, id: &str) -> Option<String> {
-        if let Some(val) = self.local_settings.get(id) {
-            return Some(val.clone());
-        }
-        let reply = self
-            .roundtrip(&ServiceCall::SettingGet { id: id.to_owned() })
-            .ok()?;
-        reply.ok.then_some(reply.payload_json).flatten()
-    }
-
-    fn setting_set(&mut self, id: &str, value_json: &str) -> Result<(), String> {
-        self.local_settings
-            .insert(id.to_owned(), value_json.to_owned());
-        if self.bidirectional {
-            let reply = self.roundtrip(&ServiceCall::SettingSet {
-                id: id.to_owned(),
-                value_json: value_json.to_owned(),
-            })?;
-            if !reply.ok {
-                return Err(reply
-                    .error
-                    .map_or_else(|| "setting.set refused".into(), |e| e.message));
+impl IpcCallbacks {
+    /// Without a parent that answers, settings stay in this process and what needs no answer passes.
+    fn answer_alone(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
+        match call {
+            ServiceCall::SettingGet { id } => self
+                .local_settings
+                .get(id)
+                .cloned()
+                .ok_or_else(|| PluginRpcError::refused("not_found", "The setting isn’t set.")),
+            ServiceCall::SettingSet { id, value_json } => {
+                self.local_settings.insert(id.clone(), value_json.clone());
+                Ok("{}".to_owned())
             }
+            ServiceCall::ApiCall { .. }
+            | ServiceCall::DialogAsk { .. }
+            | ServiceCall::QuickPick { .. }
+            | ServiceCall::InputBox { .. }
+            | ServiceCall::FilesCall { .. }
+            | ServiceCall::NetCall { .. }
+            | ServiceCall::JobCancelled { .. } => Err(PluginRpcError::refused(
+                "ipc_error",
+                "host service bridge unavailable",
+            )),
+            _ => Ok("{}".to_owned()),
         }
-        Ok(())
     }
+}
 
-    fn timer_schedule(&mut self, id: u64, ms: u32, repeating: bool) -> Result<(), String> {
-        let reply = self.roundtrip(&ServiceCall::TimerSchedule { id, ms, repeating })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "timer refused".into(), |e| e.message))
-        }
-    }
-
-    fn timer_cancel(&mut self, id: u64) {
-        let _ = self.roundtrip(&ServiceCall::TimerCancel { id });
-    }
-
-    fn subscribe(&mut self, event: &str) -> Result<(), String> {
+impl AnswerCalls for IpcCallbacks {
+    fn answer(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
         if !self.bidirectional {
-            return Ok(());
+            return self.answer_alone(call);
         }
-        let reply = self.roundtrip(&ServiceCall::Subscribe {
-            event: event.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "subscribe refused".into(), |e| e.message))
-        }
-    }
-
-    fn panel_render(&mut self, panel_id: &str, _tree: &WidgetTree) -> Result<(), String> {
-        if !self.bidirectional {
-            return Ok(());
-        }
-        let reply = self.roundtrip(&ServiceCall::PanelRender {
-            panel_id: panel_id.to_owned(),
-            tree_json: "{}".into(),
-        })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "panel.render refused".into(), |e| e.message))
-        }
-    }
-
-    fn dialog_show(&mut self, dialog_id: &str, _spec: &DialogSpec) -> Result<(), String> {
-        if !self.bidirectional {
-            return Ok(());
-        }
-        let reply = self.roundtrip(&ServiceCall::DialogShow {
-            dialog_id: dialog_id.to_owned(),
-            spec_json: "{}".into(),
-        })?;
-        if reply.ok {
-            Ok(())
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "dialog.show refused".into(), |e| e.message))
-        }
-    }
-
-    fn dialog_ask(&mut self, dialog_id: &str, _spec: &DialogSpec) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::DialogAsk {
-            dialog_id: dialog_id.to_owned(),
-            spec_json: "{}".into(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "dialog.ask refused".into(), |e| e.message))
-        }
-    }
-
-    fn quick_pick(&mut self, spec_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::QuickPick {
-            spec_json: spec_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "null".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "quick_pick refused".into(), |e| e.message))
-        }
-    }
-
-    fn input_box(&mut self, spec_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::InputBox {
-            spec_json: spec_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "null".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "input_box refused".into(), |e| e.message))
-        }
-    }
-
-    fn files_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::FilesCall {
-            operation: operation.to_owned(),
-            params_json: params_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "files call refused".into(), |e| e.message))
-        }
-    }
-
-    fn net_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
-        let reply = self.roundtrip(&ServiceCall::NetCall {
-            operation: operation.to_owned(),
-            params_json: params_json.to_owned(),
-        })?;
-        if reply.ok {
-            Ok(reply.payload_json.unwrap_or_else(|| "{}".into()))
-        } else {
-            Err(reply
-                .error
-                .map_or_else(|| "net call refused".into(), |e| e.message))
+        let reply = self
+            .roundtrip(call)
+            .map_err(|message| PluginRpcError::refused("ipc_error", message))?;
+        match reply {
+            ServiceReply { ok: true, .. } => {
+                Ok(reply.payload_json.unwrap_or_else(|| "{}".to_owned()))
+            }
+            ServiceReply { error, .. } => Err(error
+                .unwrap_or_else(|| PluginRpcError::refused("error", "the service call failed"))),
         }
     }
 }
@@ -343,6 +181,7 @@ pub fn run_server(
                 Err(_) => break,
             }
         }
+        cancel_engine.increment_epoch();
     });
 
     let mut plugins: HashMap<String, PluginInstance> = HashMap::new();
@@ -364,6 +203,7 @@ pub fn run_server(
                 tier,
                 settings_json,
                 memory_cap_bytes,
+                background,
             }) => {
                 let cap = if memory_cap_bytes == 0 {
                     DEFAULT_MEMORY_CAP_BYTES
@@ -378,7 +218,7 @@ pub fn run_server(
                     .as_deref()
                     .and_then(|d| PluginCatalog::load_for_locale(d, &locale).ok())
                     .unwrap_or_default();
-                let callbacks = Box::new(IpcCallbacks {
+                let callbacks = Box::new(ServiceCallbacks(IpcCallbacks {
                     stdout: Arc::clone(&stdout),
                     service_rx: Arc::clone(&svc_rx),
                     next_call_id: Arc::clone(&next_call_id),
@@ -386,13 +226,16 @@ pub fn run_server(
                     run: header.run,
                     local_settings: parse_settings_map(&settings_json),
                     bidirectional,
-                });
+                }));
                 match component {
                     Ok(comp) => match engine.instantiate(
                         &comp,
                         cap,
                         catalog,
-                        PluginPermissions::default(),
+                        PluginPermissions {
+                            background,
+                            ..PluginPermissions::default()
+                        },
                         callbacks,
                     ) {
                         Ok(mut inst) => {
@@ -603,6 +446,7 @@ fn send_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::HostCallbacks as _;
     use hikari_plugin_protocol::wire::encode_request_frame;
     use std::io::Cursor;
 
@@ -667,5 +511,28 @@ mod tests {
         let f3 = decoder.take_frame().unwrap();
         assert_eq!(f3.header.request, 3);
         assert_eq!(f3.header.code, Outcome::Ok as u16);
+    }
+
+    #[test]
+    fn a_refused_setting_keeps_the_value_the_app_has() {
+        let refused = PluginRpcError::refused("not_found", "no such setting");
+        let (replies, service_rx) = mpsc::channel();
+        replies.send((1, ServiceReply::refused(refused))).unwrap();
+        replies.send((2, ServiceReply::value(&json!(3)))).unwrap();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut callbacks = ServiceCallbacks(IpcCallbacks {
+            stdout: Arc::new(Mutex::new(Box::new(SharedWriter(Arc::clone(&sent))))),
+            service_rx: Arc::new(Mutex::new(service_rx)),
+            next_call_id: Arc::new(AtomicU64::new(1)),
+            session: 1,
+            run: 1,
+            local_settings: HashMap::from([("size".to_owned(), "1".to_owned())]),
+            bidirectional: true,
+        });
+        assert_eq!(
+            callbacks.setting_set("size", "9"),
+            Err("no such setting".to_owned())
+        );
+        assert_eq!(callbacks.setting_get("size"), Some("3".to_owned()));
     }
 }

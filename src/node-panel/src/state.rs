@@ -16,15 +16,15 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal, MediaSessionChanged,
-    MediaSessionEntity, MediaSessionHandle, PointPickCallback, PreviewSource, ProjectsHandle,
-    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange,
-    VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
+    MediaSessionEntity, MediaSessionHandle, PluginContent, PointPickCallback, PreviewSource,
+    ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
+    VideoChange, VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
     command_window, document_project, hide_from_video, lua_trust, lua_trust_given,
-    media_session_in, register_panel_commands, shell_window_of, show_on_video,
+    media_session_in, plugin_content, register_panel_commands, shell_window_of, show_on_video,
 };
 use hikari_subtitle::LineId;
 
-use crate::controller::{Confirmation, NodeEffectsController};
+use crate::controller::{Confirmation, NodeEffectsController, PluginContentGraph};
 use crate::graph_view::NodeGraphView;
 use crate::panels::register_graph_menu;
 use crate::text::{tr, tr_args, tr_count};
@@ -187,6 +187,7 @@ impl NodeEffects {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
             }),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_graphs),
             cx.observe_self(|this, cx| {
                 this.drop_stale_pick(cx);
                 this.push_video_preview(cx);
@@ -220,7 +221,20 @@ impl NodeEffects {
         };
         this.attach_services(cx);
         this.attach_globals(cx);
+        this.follow_plugin_graphs(cx);
         this
+    }
+
+    fn follow_plugin_graphs(&mut self, cx: &mut Context<Self>) {
+        let graphs = plugin_content(cx).node_graphs.into_iter();
+        let graphs = graphs.map(|graph| PluginContentGraph {
+            plugin: graph.plugin,
+            plugin_name: graph.plugin_name,
+            title: graph.title,
+            file: graph.file,
+        });
+        self.controller.set_plugin_graphs(graphs.collect());
+        cx.notify();
     }
 
     fn attach_services(&mut self, cx: &mut Context<Self>) {

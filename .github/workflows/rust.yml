@@ -253,7 +253,7 @@ jobs:
           HIKARI_TEST_REAL_WEBVIEW_SO="$GITHUB_WORKSPACE/target/debug/libhikari_webview.so" \
             "$NEXTEST" nextest run -p hikari-webview-addon-sys --test cdylib_loader --frozen --no-fail-fast
 
-      - name: Plugin SDK (wasm32-wasip2) and 6 official plugin harnesses
+      - name: Plugin SDK (wasm32-wasip2), the 6 official plugins and the guide's plugin
         run: |
           set -euo pipefail
           cargo fmt --manifest-path plugin-sdk/Cargo.toml --all --check
@@ -266,7 +266,8 @@ jobs:
             "ebu-stl:hikari_plugin_ebu_stl.wasm" \
             "git-line-marks:hikari_plugin_git_line_marks.wasm" \
             "keyframe-generator:hikari_plugin_keyframe_generator.wasm" \
-            "macro-chains:hikari_plugin_macro_chains.wasm"
+            "macro-chains:hikari_plugin_macro_chains.wasm" \
+            "first-plugin:hikari_plugin_first_plugin.wasm"
           do
             dir="${pair%%:*}"
             wasm="plugin-sdk/target/wasm32-wasip2/release/${pair##*:}"

@@ -13,6 +13,7 @@ use hikari_workspace::{OpenEntryPoint, OpenKind, find_same_named_file, open_kind
 use serde_json::{Value, json};
 
 use crate::audio_wiring::decode_in_background;
+use crate::automation_plugins::formats::plugin_extensions;
 use crate::background_open::{
     OpenPlace, OpenTarget, VideoToOpen, open_subtitles, shows_untouched_tab,
 };
@@ -426,7 +427,7 @@ pub fn open_dropped(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
     let Some(shell) = command_window(Some(window), cx) else {
         return;
     };
-    let plan = plan_open(paths.to_vec(), &[]);
+    let plan = plan_open(paths.to_vec(), &plugin_extensions(cx));
     cx.defer(move |cx| run_plan(plan, Origin::Drop, shell, cx));
 }
 
@@ -473,7 +474,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         .filter(|file| !Path::new(file).is_dir())
         .collect();
     let origin = Origin::Launch(request);
-    let mut plans = plan_forwarded(paths, &[]);
+    let mut plans = plan_forwarded(paths, &plugin_extensions(cx));
     if let [OpenPlan::Subtitles(_)] = plans[..] {
         run_plan(plans.remove(0), origin, shell, cx);
     }
