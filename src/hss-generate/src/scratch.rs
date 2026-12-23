@@ -1,21 +1,34 @@
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CompileError, CompileOptions, GeneratedAssLine, GeneratorContext, HssBlock, HssDocument, HssId,
-    LineSource, NoopGeneratorProvider, StyleBlock, TextDirection, compile_to_ass,
+    AssBlock, AssExtraDataEntry, BlockMeta, CompileError, CompileOptions, GeneratedAssLine,
+    GeneratorContext, HssBlock, HssDocument, HssId, LineSource, NoopGeneratorProvider, StyleBlock,
+    TextDirection, compile_to_ass,
 };
 use hikari_subtitle::{Line, LineId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// `blocks` as the ASS Document an `.ass` tool would find them in: the file's Script Info and
-/// styles, karaoke, templates and graphs as Comment Lines, and no direction marks, which compile
-/// adds to the output.
+/// styles, the Lines' extradata, karaoke, templates and graphs as Comment Lines, and no direction
+/// marks, which compile adds to the output.
 pub fn source_document(
     blocks: impl IntoIterator<Item = HssBlock>,
     ctx: &GeneratorContext<'_>,
 ) -> Result<SubtitleDocument, CompileError> {
     Ok(compiled_sources(blocks, ctx)?.0)
+}
+
+fn data_of(blocks: &[HssBlock], ctx: &GeneratorContext<'_>) -> Vec<AssExtraDataEntry> {
+    let ids: HashSet<&HssId> = blocks.iter().filter_map(HssBlock::id).collect();
+    let every_data = ctx.doc.blocks.iter().filter_map(|block| match block {
+        HssBlock::Ass(ass) => Some(&ass.data),
+        _ => None,
+    });
+    let of_blocks = every_data
+        .flatten()
+        .filter(|entry| ids.contains(&entry.line_id));
+    of_blocks.cloned().collect()
 }
 
 fn compiled_sources(
@@ -30,10 +43,27 @@ fn compiled_sources(
             ..style.clone()
         })
     });
+    let mut blocks: Vec<HssBlock> = styles.chain(blocks).collect();
+    let data = if blocks.iter().any(|block| matches!(block, HssBlock::Ass(_))) {
+        Vec::new()
+    } else {
+        data_of(&blocks, ctx)
+    };
+    if !data.is_empty() {
+        blocks.push(HssBlock::Ass(AssBlock {
+            info: Vec::new(),
+            data,
+            sections: Vec::new(),
+            meta: BlockMeta::default(),
+        }));
+    }
     let document = HssDocument {
+        source: Arc::clone(&ctx.doc.source),
+        encoding: ctx.doc.encoding,
+        version: ctx.doc.version,
+        read_only: Vec::new(),
         header,
-        blocks: styles.chain(blocks).collect(),
-        ..ctx.doc.clone()
+        blocks,
     };
     let options = CompileOptions {
         include_sources_for_aegisub: true,

@@ -1091,14 +1091,14 @@ fn build_ass_line(
         });
     }
     if include_sources && let Some(motion_set) = &line.motion_set {
-        let val = if let Some(orig) = &line.motion_original {
-            format!("{{\"uuid\":\"{motion_set}\",\"original\":\"{orig}\"}}")
-        } else {
-            format!("{{\"uuid\":\"{motion_set}\"}}")
-        };
+        let mut set = serde_json::Map::new();
+        if let Some(original) = &line.motion_original {
+            set.insert("originalText".to_owned(), original.as_str().into());
+        }
+        set.insert("uuid".to_owned(), motion_set.as_str().into());
         extradata.push(Extradata {
             key: b"a-mo".to_vec(),
-            value: val.into_bytes(),
+            value: serde_json::Value::Object(set).to_string().into_bytes(),
         });
     }
 

@@ -30,7 +30,9 @@ pub use binding::{
 pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
-pub use effects::{EffectRefusal, effect_of, generator_of, insert_block, set_effect};
+pub use effects::{
+    EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
+};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;

@@ -5,13 +5,16 @@ use gpui::{
     Focusable, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use hikari_document::DocumentSession;
+use hikari_document::{DocumentSession, Selection};
+use hikari_hss_generate::{
+    MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion,
+};
 use hikari_i18n::FluentArgs;
 use hikari_motion_data::{
     ExtendAt, ExtendFailure, ExtendProblem, ExtendTrackingOptions, FitConfidence, FrameTimes,
-    MotionProblem, MotionSettings, PolynomialFit, SeriesFits, Track as MotionTrack, apply_motion,
-    check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
-    extrapolate_moves, revert_motion, worst_confidence,
+    MotionProblem, MotionSettings, PolynomialFit, SeriesFits, Track as MotionTrack, check_extend,
+    check_motion, derive_motion, extend_track, extend_tracked_lines, extrapolate_moves,
+    worst_confidence,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{CheckBox, focus_as_tab};
@@ -20,7 +23,7 @@ use hikari_shell::{
     LocaleDirectionExt as _, Modality, SettingsHandle, WorkspaceHandle, colour_to_rgba,
     media_session_in, open_dialog_window, program_direction,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{
@@ -817,11 +820,15 @@ impl MotionDataWindow {
         let times = self.at.times.clone();
         let result = entity.update(cx, |e, ecx| {
             e.update_session(ecx, |s| {
-                apply_motion(s, &times, &track, &options, Some(&shown))
+                set_motion(s, &times, &track, &options, Some(&shown))
             })
         });
-        if result.is_err() {
-            self.failure = translate(cx, "tracking-the-data-doesn-t-cover").to_string();
+        if let Err(refusal) = result {
+            let why = match refusal {
+                MotionRefusal::HasEffect => "tracking-a-selected-line-has-an-effect",
+                MotionRefusal::Command(_) => "tracking-the-data-doesn-t-cover",
+            };
+            self.failure = translate(cx, why).to_string();
             cx.notify();
             return;
         }
@@ -1172,8 +1179,21 @@ impl DialogContent for MotionDataWindow {
     }
 }
 
-/// Opens "Apply motion data" when a video is open and lines are selected.
-pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
+/// Selects every Line that follows the selected Line's `[motion]`, which the window then changes as one.
+fn select_followers(shell: WindowId, motion: &SelectedMotion, cx: &mut App) {
+    if let Some(entity) = editable_session_entity(shell, cx) {
+        let selection = Selection {
+            active: entity.read(cx).session().selection().active,
+            selected: motion.lines.iter().copied().collect(),
+            ..Selection::default()
+        };
+        entity.update(cx, |session, cx| session.set_selection(selection, cx));
+    }
+}
+
+/// Opens "Apply motion data" when a video is open and lines are selected. With `edit`, or without motion data on the
+/// clipboard, it shows the motion the selected Line has in a `.hss`.
+pub fn open_motion_data(window: &mut Window, edit: bool, cx: &mut App) -> bool {
     let Some(shell) = shell_of(window, cx) else {
         return false;
     };
@@ -1182,20 +1202,35 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
         return true;
     }
     commit_typed_text(shell, cx);
+    let clipboard = clipboard_text(cx);
+    let has_data = hikari_motion_data::parse(clipboard.as_bytes()).is_some();
+    let motion = editable_session_entity(shell, cx)
+        .filter(|_| edit || !has_data)
+        .and_then(|entity| selected_motion(entity.read(cx).session()));
+    if let Some(motion) = &motion {
+        select_followers(shell, motion, cx);
+    }
     let Some(at) = opening(shell, cx) else {
         return false;
     };
-    let o = MotionSettings::from_json(&settings_text(ids::TRACKING_MOTION_OPTIONS, cx));
-    let clipboard = clipboard_text(cx);
-    let data = if hikari_motion_data::parse(clipboard.as_bytes()).is_some() {
-        clipboard
-    } else {
-        String::new()
-    };
-    let relative_frame = at
+    let mut o = MotionSettings::from_json(&settings_text(ids::TRACKING_MOTION_OPTIONS, cx));
+    let text = |track| String::from_utf8_lossy(&hikari_motion_data::write(track)).into_owned();
+    let mut data = if has_data { clipboard } else { String::new() };
+    let mut clip_data = String::new();
+    let mut relative_frame = at
         .current_frame
         .filter(|f| *f >= at.first_frame && *f < at.first_frame + i64::from(at.frames))
         .map_or(1, |f| (f - at.first_frame + 1) as i32);
+    if let Some(motion) = &motion {
+        o = o.with_motion_options(&motion.options);
+        data = text(&motion.track);
+        clip_data = motion
+            .options
+            .clip_track
+            .as_ref()
+            .map_or_else(String::new, text);
+        relative_frame = motion.options.main.relative_frame;
+    }
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| {
         let workspace = cx
@@ -1216,7 +1251,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
             apply_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
             main: DataField::with(data),
-            clip: DataField::default(),
+            clip: DataField::with(clip_data),
             relative_frame,
             position: o.x || o.y,
             o: MotionSettings {
@@ -1566,7 +1601,7 @@ fn revert_motion_data(shell: WindowId, cx: &mut App) -> Result<(), String> {
     let filter = ShownLines::now(shell, cx);
     let shown = |id| filter.contains(id);
     let done = entity.update(cx, |e, ecx| {
-        e.update_session(ecx, |s| revert_motion(s, Some(&shown)))
+        e.update_session(ecx, |s| remove_motion(s, Some(&shown)))
     });
     done.map_err(|_| translate(cx, "tracking-no-selected-line-has-motion").to_string())
 }
@@ -1601,7 +1636,10 @@ fn copy_motion_data(shell: WindowId, cx: &mut App) -> Result<String, String> {
     };
     let filter = ShownLines::now(shell, cx);
     let shown = |id| filter.contains(id);
-    let track = derive_motion(entity.read(cx).session(), &times, Some(&shown)).map_err(|f| {
+    let session = entity.read(cx).session();
+    let of_block = selected_motion(session).map(|motion| motion.track);
+    let derived = of_block.map_or_else(|| derive_motion(session, &times, Some(&shown)), Ok);
+    let track = derived.map_err(|f| {
         let row = vec![("arg1", f.row.to_string())];
         match f.problem {
             hikari_motion_data::DeriveProblem::TooFewLines => {
@@ -1636,8 +1674,9 @@ pub(crate) fn when_video_and_editing(cx: &App) -> CommandAvailability {
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
-    reg.register_handler("GLOBAL_APPLY_MOTION_DATA", |_args, window, cx| {
-        let opened = window.is_some_and(|w| open_motion_data(w, cx));
+    reg.register_handler("GLOBAL_APPLY_MOTION_DATA", |args, window, cx| {
+        let edit = args.get("edit").and_then(Value::as_bool).unwrap_or(false);
+        let opened = window.is_some_and(|w| open_motion_data(w, edit, cx));
         Ok(json!({ "opened": opened }))
     });
     reg.register_handler("GLOBAL_EXTEND_TRACKED_LINES", |_args, window, cx| {
