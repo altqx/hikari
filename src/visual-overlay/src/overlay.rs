@@ -254,7 +254,8 @@ impl ShellVisualTool for VisualToolAdapter {
             VisualKeyContext {
                 video_focused: true,
                 video_hovered: true,
-                in_text_field: false,
+                in_text_field: hikari_shell::key_dispatch_context(&window.context_stack(), cx)
+                    .in_text_field,
                 allow_numpad_hotkeys: false,
             },
             viewport,
