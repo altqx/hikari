@@ -136,15 +136,9 @@ fn style_catalogue_item(cx: &App) -> MenuItem {
         .into()
 }
 
-/// Opens Getting started after the first frame when `workspace.gettingStarted` is unset or due, as Qt's first start does.
-pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let state = settings
-        .read(cx)
-        .text(ids::WORKSPACE_GETTING_STARTED, WindowId(0));
-    if !state.is_empty() && state != hikari_onboarding::GETTING_STARTED_DUE {
+pub fn mark_getting_started_on_first_start(cx: &mut App) {
+    let settings = cx.global::<SettingsHandle>().0.clone();
+    if !settings.read(cx).first_start() {
         return;
     }
     settings.update(cx, |s, cx| {
@@ -154,7 +148,19 @@ pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
             cx,
         );
     });
-    show_getting_started(true, window, cx);
+}
+
+fn getting_started_due(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+        hikari_onboarding::is_getting_started_due_for_window(settings.0.read(cx).hub(), WindowId(0))
+    })
+}
+
+/// Opens Getting started after the first frame when it is due: from the first start until it is answered.
+pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
+    if getting_started_due(cx) {
+        show_getting_started(true, window, cx);
+    }
 }
 
 fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
@@ -1140,6 +1146,7 @@ mod tests {
         point, size,
     };
     use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_settings::Defaults;
     use hikari_test_support::{run_headless_no_gpu, viewport};
 
     struct FramedWindow {
@@ -1159,6 +1166,31 @@ mod tests {
                 )
                 .children(window_edges(window, cx))
         }
+    }
+
+    #[gpui::test]
+    fn getting_started_is_due_from_a_first_start_until_answered(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("hikari-first-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (new, existing) = (root.join("new"), root.join("existing"));
+        std::fs::create_dir_all(&new).expect("new profile");
+        std::fs::create_dir_all(&existing).expect("existing profile");
+        std::fs::write(existing.join("settings.toml"), "version = 1\n").expect("settings file");
+        let due_after_opening = |folder: &std::path::Path| {
+            cx.update(|cx| {
+                let settings = cx.new(|_| crate::settings_start::open(folder, Defaults::default()));
+                cx.set_global(SettingsHandle(settings));
+                mark_getting_started_on_first_start(cx);
+                getting_started_due(cx)
+            })
+        };
+        assert!(due_after_opening(&new), "new profile");
+        assert!(due_after_opening(&new), "stored as due");
+        assert!(
+            !due_after_opening(&existing),
+            "existing profile without the value"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[gpui::test]

@@ -4,11 +4,18 @@ use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_lua_protocol::{
     NodeCall, NodeColour, NodePoint, NodePortSpec, NodePortType, NodeRows, NodeTags, NodeValue,
 };
+use hikari_os_hooks::lua_node_sandbox;
 use hikari_seams::LuaNodeExecutor;
 use std::path::PathBuf;
 
 fn helper_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))
+}
+
+fn options() -> LuaNodeHelperOptions {
+    let helper = helper_path();
+    let sandbox = lua_node_sandbox(&helper);
+    LuaNodeHelperOptions::new(helper, sandbox)
 }
 
 fn call_of(
@@ -53,7 +60,7 @@ const ONLY_THE_NODE_ENVIRONMENT: &str = "io == nil and os == nil and require == 
 
 #[test]
 fn each_row_runs_in_fresh_globals_with_only_the_node_environment() {
-    let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
+    let lua = LuaNodeHelper::new(options());
     let code = format!("out = {ONLY_THE_NODE_ENVIRONMENT}\nleftover = true\nstring.upper = nil");
     let result = lua
         .run(&call_of(
@@ -79,7 +86,7 @@ fn each_row_runs_in_fresh_globals_with_only_the_node_environment() {
 
 #[test]
 fn every_lua_type_reaches_the_code_and_comes_back() {
-    let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
+    let lua = LuaNodeHelper::new(options());
     let inputs = vec![
         NodePortSpec {
             name: "n".to_owned(),
@@ -161,9 +168,26 @@ fn every_lua_type_reaches_the_code_and_comes_back() {
     assert_eq!(result, vec![expected]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn nodes_run_in_the_sandbox() {
+    let options = options();
+    let coverage = options.sandbox.launcher.system_coverage(false);
+    if !coverage.complete() {
+        eprintln!("SKIPPED: no complete sandbox here: {}", coverage.missing);
+        return;
+    }
+    let lua = LuaNodeHelper::new(options);
+    lua.run(&call_of("out = i", num_in(), num_out(), numbers(&[1.0])))
+        .expect("node run");
+    let status = std::fs::read_to_string(format!("/proc/{}/status", lua.process_id())).unwrap();
+    assert!(status.contains("NoNewPrivs:\t1\n"), "{status}");
+    assert!(status.contains("Seccomp:\t2\n"), "{status}");
+}
+
 #[test]
 fn code_that_fails_says_why_and_keeps_the_helper() {
-    let lua = LuaNodeHelper::new(LuaNodeHelperOptions::new(helper_path()));
+    let lua = LuaNodeHelper::new(options());
 
     let raised = lua
         .run(&call_of(

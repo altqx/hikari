@@ -1518,7 +1518,8 @@ impl DockWorkspace {
     }
 
     /// Focuses `panel_name` the way F6 does: the control it last had focused, else its initial
-    /// focus target (see [`crate::set_panel_initial_focus`]), else the panel itself.
+    /// focus target (see [`crate::set_panel_initial_focus`]), else the panel itself. A panel that
+    /// was not in the last frame gets its initial focus target.
     pub fn focus_panel(
         &mut self,
         panel_name: &str,
@@ -1534,9 +1535,13 @@ impl DockWorkspace {
             .get(panel_name)
             .and_then(WeakFocusHandle::upgrade);
         let pick = |fw: &Window, cx: &App| {
+            let initial = panel_initial_focus(&panel, cx);
+            if !panel.is_rendered(fw) {
+                return initial;
+            }
             remembered
                 .clone()
-                .or_else(|| Some(panel_initial_focus(&panel, cx)))
+                .or(Some(initial))
                 .filter(|target| panel.contains(target, fw))
                 .unwrap_or_else(|| panel.clone())
         };
@@ -2958,6 +2963,7 @@ mod tests {
         vcx.run_until_parked();
         cover(vcx, false);
         assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
+        assert!(field_focused(vcx, "grid"));
     }
 
     fn video_and_editor(
