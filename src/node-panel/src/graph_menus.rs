@@ -5,6 +5,7 @@ use gpui::{
     deferred, div, point, prelude::*, px,
 };
 use hikari_shell::HotkeyWindow;
+use hikari_shell::LocaleDirectionExt as _;
 
 use crate::controller::{CanvasWireItem, NodeEffectsController};
 use crate::field_inputs::FieldKey;
@@ -529,6 +530,7 @@ pub fn render_connect(
         .flex()
         .flex_col()
         .gap(px(4.0))
+        .text_align_for(pal.dir)
         .children(view.typing_field(cx));
     if choices.is_empty() {
         col = col.child(
@@ -565,7 +567,7 @@ pub fn render_connect(
                 .flex_shrink_0()
                 .px(px(8.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(4.0))
                 .rounded(px(4.0))
