@@ -771,7 +771,7 @@ node-effects-each-syllable-s-letters-are = Each syllable’s letters are cut int
 
 node-effects-noise-fill = Noise fill
 
-node-effects-noise-fill-summary = Each line’s text filled with soft blue and white noise, one line for each colour.
+node-effects-noise-fill-summary = Each line’s text filled with soft noise in four shades from blue to white, one line for each shade.
 
 node-effects-striped-text = Striped text
 
