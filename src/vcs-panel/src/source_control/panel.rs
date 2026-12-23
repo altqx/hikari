@@ -18,7 +18,7 @@ use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, ScrollBar, TextArea,
-    ToolButton, icon_element, rgba, with_tooltip,
+    ToolButton, button_height, icon_element, rgba, with_tooltip,
 };
 use hikari_shell::{
     I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
@@ -454,7 +454,7 @@ impl Render for SourceControlPanelView {
             .child(self.header(window, cx))
             .children(self.old_list_bar(window, cx))
             .children(self.notice_bar(window, cx))
-            .child(self.commit_box(cx))
+            .child(self.commit_box(window, cx))
             .children(self.job_row(cx));
         panel.child(top).child(self.list(cx))
     }
@@ -705,7 +705,7 @@ impl SourceControlPanelView {
         self.source_control.read(cx).refresh(self.shell);
     }
 
-    fn commit_box(&self, cx: &mut Context<Self>) -> Div {
+    fn commit_box(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(repo) = self.source_control.read(cx).current(self.shell) else {
             return div();
         };
@@ -738,6 +738,7 @@ impl SourceControlPanelView {
             .on_click(cx.listener(|this, _, window, cx| this.actions().commit(window, cx)));
         let more = Button::new("commit-more", "")
             .icon("chevron-down")
+            .height(button_height(window, cx))
             .primary()
             .joined(JoinedEdges {
                 left: true,
