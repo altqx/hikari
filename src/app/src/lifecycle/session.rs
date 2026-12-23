@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, BorrowAppContext as _, Bounds, Global, SharedString, WindowBounds, point, px, size,
+    App, BorrowAppContext as _, Bounds, Context, Global, SharedString, Subscription, WindowBounds,
+    point, px, size,
 };
 use hikari_ass::load_subtitle;
 use hikari_audio_core::audio_box::AudioBox;
@@ -579,7 +580,7 @@ fn current_session(cx: &mut App) -> SessionJson {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return session;
     };
-    let active = ws.active_document();
+    let active = ws.last_document_in(ws.active_window());
     session.tabs = ws
         .open_documents()
         .iter()
@@ -683,10 +684,10 @@ pub(super) fn apply_pending(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let open: Vec<_> = ws.read(cx).open_documents().to_vec();
+    let open = ws.read(cx).tabs().to_vec();
     ws.update(cx, |ws, cx| {
-        for id in open {
-            ws.close(id, cx);
+        for tab in open {
+            ws.close_tab(tab, cx);
         }
     });
     let state = cx.global_mut::<SessionState>();
@@ -1314,6 +1315,13 @@ fn warn_session_read_only(path: &Path, cx: &mut App) {
     );
 }
 
+pub(super) fn observe_startup_offer<V: 'static>(
+    cx: &mut Context<V>,
+    on_change: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<SessionState>(on_change)
+}
+
 /// Qt's `StartupOffer` text as JSON for the inline bar strip and Home card, or `null`.
 pub(crate) fn startup_offer(cx: &App) -> Value {
     let Some(state) = cx.try_global::<SessionState>() else {
@@ -1539,7 +1547,7 @@ pub(crate) fn install(
                 if unresolved.len() != before {
                     unresolved_changed(cx);
                 }
-                end_offer_off_home(!open.is_empty(), cx);
+                end_offer_off_home(!ws.read(cx).tabs().is_empty(), cx);
                 save_last_session(false, cx);
             })
             .detach();

@@ -71,8 +71,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "106c2b961215864d1c2e703ee63269c25c4e80a577ffb2c1017b9c17dcdf83a1"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2955,7 +2954,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3271,7 +3270,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3385,7 +3384,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3421,7 +3420,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3438,7 +3437,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3833,6 +3832,7 @@ dependencies = [
  "hikari-export",
  "hikari-ffms2",
  "hikari-font-sys",
+ "hikari-fonts",
  "hikari-fonts-ui",
  "hikari-grid-core",
  "hikari-hotkeys",
@@ -3840,6 +3840,7 @@ dependencies = [
  "hikari-i18n",
  "hikari-keyframes",
  "hikari-libass",
+ "hikari-matroska",
  "hikari-mecab",
  "hikari-minisign",
  "hikari-mkv-panel",
@@ -3869,6 +3870,7 @@ dependencies = [
  "hikari-spelling-ui",
  "hikari-subtitle",
  "hikari-task-pool",
+ "hikari-telemetry",
  "hikari-test-support",
  "hikari-text-encoding",
  "hikari-text-services",
@@ -4067,6 +4069,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-grammar",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
@@ -4161,6 +4164,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "hikari-ass",
+ "hikari-file-port",
  "hikari-matroska",
  "hikari-seams",
  "hikari-subtitle",
@@ -4236,6 +4240,7 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-seams",
  "hikari-tool-process",
 ]
 
@@ -4383,6 +4388,7 @@ dependencies = [
  "hikari-luajit",
  "hikari-motion-data",
  "hikari-node-effects",
+ "hikari-os-hooks",
  "hikari-pcre2",
  "hikari-perf",
  "hikari-seams",
@@ -4979,6 +4985,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -5311,15 +5318,19 @@ name = "hikari-webview-wry"
 version = "0.1.0"
 dependencies = [
  "dpi",
+ "gdkx11",
  "gtk",
+ "hikari-plugin-protocol",
  "hikari-webview-core",
  "http",
  "image",
  "raw-window-handle",
+ "serde_json",
  "webkit2gtk",
  "webview2-com",
  "windows 0.62.2",
  "wry",
+ "x11rb",
 ]
 
 [[package]]

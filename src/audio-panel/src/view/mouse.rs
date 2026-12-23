@@ -66,7 +66,7 @@ impl AudioPanelView {
             .shared
             .timeline
             .lock()
-            .map(|tl| (ints(tl.keyframes_ms()), ints(&tl.keyframe_snap_ms())))
+            .map(|tl| (ints(tl.keyframes_ms()), ints(tl.keyframe_snap_ms())))
             .unwrap_or_default();
         let private: (Vec<AudioLineSpan>, i32);
         let (spans, active) = if self.shared.session.is_some() {
