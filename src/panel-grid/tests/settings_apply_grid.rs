@@ -14,20 +14,19 @@ use hikari_grid_core::{
     GridColumn, GridTagsMode, PasteConversion, ReadingLimits, RowKind, SplitUnit, column,
 };
 use hikari_hss::{GeneratedAssLine, HssId, IncludeError, IncludeResolver};
-use hikari_hss_session::{IncludeSource, open_hss};
+use hikari_hss_session::{GeneratedView, IncludeSource, SourceState, open_hss};
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    ASK_BAKE, GridPanelView, GridView, MadeFor, MadeSources, MadeState, PANEL_GRID,
-    SplitEveryPreference, filter_opened_file, format_column_widths, format_split_every,
-    grid_row_height, grid_scroll_position, parse_column_tag_names, parse_column_widths,
-    parse_split_every,
+    ASK_BAKE, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
+    format_column_widths, format_split_every, grid_row_height, grid_scroll_position,
+    parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, I18nEntity, LiteralMenuItem, MediaSessionEntity, MediaSessionHandle, MenuItem,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
-    panel_menu_rows, show_line_in_grid,
+    CommandRegistry, GeneratedLinesStore, I18nEntity, LiteralMenuItem, MediaSessionEntity,
+    MediaSessionHandle, MenuItem, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    install_shell_globals, panel_menu_rows, show_line_in_grid,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
@@ -1062,7 +1061,7 @@ fn generated_lines_fold_below_their_source_and_ask_to_bake_before_a_change(
     cx: &mut TestAppContext,
 ) {
     let asked: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
-    let session = cx.update(|cx| {
+    let (session, document) = cx.update(|cx| {
         gpui_component::init(cx);
         install_shell_globals(cx);
         let ws = cx.new(|_| WorkspaceEntity::new());
@@ -1086,13 +1085,13 @@ style: Default
 body:
   $syl
 ";
-        ws.update(cx, |w, cx| w.create_unsaved(load_hss(song), cx));
+        let document = ws.update(cx, |w, cx| w.create_unsaved(load_hss(song), cx));
         let session = ws
             .read(cx)
             .active_session_entity()
             .expect("active document");
         cx.set_global(WorkspaceHandle(ws));
-        session
+        (session, document)
     });
     let (panel, cx) = cx.add_window_view(|_, cx| {
         let i18n = cx.new(|_| I18nEntity::bundled());
@@ -1113,11 +1112,13 @@ body:
         text: text.to_owned(),
         extradata: Vec::new(),
     };
-    let made = MadeFor {
-        lines: vec![line(6_000_000, "mi"), line(5_000_000, "ki")].into(),
-        state: MadeState::Ready,
+    let source = HssId::parse("r6m2q4za").unwrap();
+    let made = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];
+    let view = GeneratedView {
+        lines: Arc::new([(source.clone(), made)].into()),
+        sources: Arc::new([(source, SourceState::Ready)].into()),
+        ..GeneratedView::default()
     };
-    let sources = MadeSources::from([(HssId::parse("r6m2q4za").unwrap(), made)]);
     cx.update(|window, cx| {
         let log = Arc::clone(&asked);
         cx.update_global(|commands: &mut CommandRegistry, _| {
@@ -1126,7 +1127,8 @@ body:
                 Ok(serde_json::Value::Null)
             });
         });
-        grid.update(cx, |grid, cx| grid.set_made_sources(Arc::new(sources), cx));
+        let store = GeneratedLinesStore::global(cx);
+        store.update(cx, |store, cx| store.set(document, Some(view), cx));
         window.focus(&grid.focus_handle(cx), cx);
     });
     cx.run_until_parked();

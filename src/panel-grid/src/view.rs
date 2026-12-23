@@ -35,16 +35,16 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, CommandVia,
     ContextMenuSpec, CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity,
-    EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, GeneratedLinesChanged, GeneratedLinesStore, generated_lines, HotkeyWindow, I18nEntity, InlineAiHandle,
-    KeymapHandle, LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged,
-    MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, MenuContributions,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, SearchHitsGlobal,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
-    ShowFocusedContextMenu, ShownLines, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
-    active_theme,
+    EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, GeneratedLinesChanged, GeneratedLinesStore,
+    HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump, LineJumpGlobal,
+    LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
+    ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
+    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines, WindowDocumentChanged,
+    WindowSpelling, WorkspaceHandle, active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
-    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
-    window_spell_checker,
+    generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
+    status_bar_in, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -4089,14 +4089,13 @@ impl GridPanelView {
         }));
 
         let generated = GeneratedLinesStore::global(cx);
-        subs.push(cx.subscribe(
-            &generated,
-            |this, _, event: &GeneratedLinesChanged, cx| {
+        subs.push(
+            cx.subscribe(&generated, |this, _, event: &GeneratedLinesChanged, cx| {
                 if this.shown_document == Some(event.document) {
                     this.sync_generated(cx);
                 }
-            },
-        ));
+            }),
+        );
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
             this.publish_selection(cx);
@@ -4320,7 +4319,8 @@ impl GridPanelView {
         let view = self
             .shown_document
             .and_then(|document| generated_lines(document, cx));
-        self.grid.update(cx, |grid, cx| grid.set_generated(view, cx));
+        self.grid
+            .update(cx, |grid, cx| grid.set_generated(view, cx));
     }
 
     fn restore_scroll(&mut self, doc: &SubtitleDocument, cx: &mut Context<Self>) {

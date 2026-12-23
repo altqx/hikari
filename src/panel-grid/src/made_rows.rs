@@ -93,9 +93,7 @@ fn made_words(i18n: &I18n, generator: &Generator, state: &SourceState, count: us
     };
     let text = match state {
         SourceState::Ready => counted("grid-generated-lines", count),
-        SourceState::Making { expected } => {
-            counted("grid-making-lines", expected.unwrap_or(count))
-        }
+        SourceState::Making { expected } => counted("grid-making-lines", expected.unwrap_or(count)),
         SourceState::Stopped => i18n.get("grid-stopped-making-lines").into_owned(),
         SourceState::Failed(failures) => {
             let reason = failures.first();
