@@ -80,7 +80,7 @@ export-is-the-open-file = “{ $arg1 }” is the file you have open. To keep you
 
 export-is-named-hss = Exported files can’t end in .hss, because that is how HikariSub’s own files are named. Choose another name.
 
-export-only-an-ass-file-can = Only an ASS file can be exported as ASS. Use File › Save as… to convert this one.
+export-only-an-ass-file-can = Only a .hss or ASS file can be exported as ASS. Use File › Save as… to convert this one.
 
 export-youtube-timed-text-couldn-t = YouTube timed text couldn’t be made from this file: { $arg1 }
 
