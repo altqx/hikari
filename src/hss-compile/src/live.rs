@@ -172,6 +172,7 @@ impl LiveLines {
                 calls,
                 origins: made.origins,
                 removed: made.removed,
+                read_with: made.read_with,
             };
             Arc::make_mut(&mut self.view.made).insert(id.clone(), Arc::new(made_lines));
             let before_own = Arc::make_mut(&mut self.view.before_own);

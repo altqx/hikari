@@ -1,4 +1,5 @@
 use crate::binding::HssBinding;
+use crate::changes::{changes_in_lines, take_changes};
 use crate::edit::{HssEditError, edit_hss};
 use crate::generated::{GeneratedView, SourceState};
 use crate::karaoke::edit_karaoke;
@@ -203,7 +204,7 @@ impl<'a> Planner<'a> {
     }
 }
 
-fn without_direction_marks(text: &str, direction: TextDirection) -> String {
+pub(crate) fn without_direction_marks(text: &str, direction: TextDirection) -> String {
     let mark = match direction {
         TextDirection::Auto => return text.to_owned(),
         TextDirection::Ltr => '\u{200e}',
@@ -283,9 +284,15 @@ fn apply(
         }
     }
 
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let sources = plan.sources.iter();
+    let changes: HashSet<HssId> = sources
+        .flat_map(|source| changes_in_lines(binding, view, source))
+        .collect();
     edit_hss(document, |hss| {
         remove_blocks(hss, &plan.blocks);
         release(hss, &plan.sources);
+        take_changes(hss, &changes);
         Ok(())
     })?;
     for source in replaced {
@@ -436,7 +443,7 @@ fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {
 }
 
 impl HssBinding {
-    fn directions(&self) -> HashMap<String, TextDirection> {
+    pub(crate) fn directions(&self) -> HashMap<String, TextDirection> {
         let included = self.included.iter().flat_map(|included| &included.styles);
         let own = self.hss.blocks.iter().filter_map(|block| match block {
             HssBlock::Style(style) => Some(style),

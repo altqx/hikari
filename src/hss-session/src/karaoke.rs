@@ -1,4 +1,5 @@
 use crate::binding::HssBinding;
+use crate::changes::{Counted, follow_source};
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
@@ -215,7 +216,25 @@ impl HssBinding {
                 edits.origins.insert(id, Some(origin));
             }
         }
-        edits.blocks.insert(origin.id, Arc::new(block));
+        let before = edits.blocks.insert(origin.id.clone(), Arc::new(block));
+        self.follow_changes(&origin.id, before.as_deref());
+    }
+
+    /// Keeps the changes of generated Lines on their syllables after an edit of the karaoke block `id`.
+    fn follow_changes(&mut self, id: &HssId, before: Option<&KaraokeBlock>) {
+        let read = || match self.hss.block_by_id(id)? {
+            HssBlock::Karaoke(read) => Some(read.clone()),
+            _ => None,
+        };
+        let has_changes = self.changes().any(|change| change.source == *id);
+        let Some(before) = before.cloned().or_else(read).filter(|_| has_changes) else {
+            return;
+        };
+        if let Some(after) = self.karaoke.blocks.get(id) {
+            let hss = Arc::make_mut(&mut self.hss);
+            let (before, after) = (Counted::Karaoke(&before), Counted::Karaoke(after));
+            follow_source(hss, id, &before, &after);
+        }
     }
 
     pub(crate) fn take_karaoke_edits(&self, document: &mut SubtitleDocument) {
