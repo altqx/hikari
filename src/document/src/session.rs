@@ -1,7 +1,7 @@
 use crate::document_files::{NewFileStyles, apply_new_file_styles};
 use crate::draft::{
-    DraftChange, DraftProblem, InvalidCommitPolicy, apply, apply_owned, clamp_margins, merge,
-    problem_of, problem_of_change, same_line_fields, unmark,
+    DraftChange, DraftProblem, DraftTexts, InvalidCommitPolicy, apply, apply_owned, clamp_margins,
+    merge, problem_of, problem_of_change, same_line_fields, unmark,
 };
 use crate::groups::{group_breaks, group_owners};
 use crate::state::{
@@ -391,22 +391,7 @@ impl DocumentSession {
         let before = draft.change.clone();
         merge(&mut draft.change, change);
         unmark(&mut draft.own, change, &before);
-        self.version += 1;
-        let draft_gen = self.shared.bump_draft();
-        self.push_event(SessionEvent::DraftChanged {
-            line: Some(line),
-            generation: draft_gen,
-        });
-        if self.shared.set_active_line(Some(line)) {
-            let sel_gen = self.shared.generations().selection;
-            self.push_event(SessionEvent::SelectionChanged {
-                active: Some(line),
-                generation: sel_gen,
-            });
-        }
-        if !was_dirty {
-            self.notify_save_state(None);
-        }
+        self.draft_changed(line, was_dirty);
         true
     }
 
@@ -444,6 +429,11 @@ impl DocumentSession {
                 });
             }
         }
+        self.draft_changed(line, was_dirty);
+        true
+    }
+
+    fn draft_changed(&mut self, line: LineId, was_dirty: bool) {
         self.version += 1;
         let draft_gen = self.shared.bump_draft();
         self.push_event(SessionEvent::DraftChanged {
@@ -459,6 +449,48 @@ impl DocumentSession {
         }
         if !was_dirty {
             self.notify_save_state(None);
+        }
+    }
+
+    pub fn draft_texts(&self) -> DraftTexts {
+        self.draft
+            .as_ref()
+            .map(|draft| DraftTexts::of(&draft.change))
+            .unwrap_or_default()
+    }
+
+    /// Puts back what [`draft_texts`](Self::draft_texts) gave for `line` earlier and keeps the draft's other fields.
+    /// The draft goes when nothing in it differs from the line any more.
+    pub fn restore_draft_texts(&mut self, line: LineId, texts: &DraftTexts) -> bool {
+        let elsewhere = self.draft_line().is_some_and(|draft| draft != line);
+        let Some(committed) = self.document().line(line).cloned() else {
+            return false;
+        };
+        if self.protected || self.read_only || elsewhere || self.refuse_locked_draft(line) {
+            return false;
+        }
+        let was_dirty = self.is_dirty();
+        let draft = self.draft.get_or_insert_with(|| Draft {
+            line,
+            change: DraftChange::default(),
+            own: DraftChange::default(),
+        });
+        if draft.change.text != texts.text {
+            draft.own.text = None;
+        }
+        if draft.change.translation != texts.translation {
+            draft.own.translation = None;
+        }
+        draft.change.text = texts.text.clone();
+        draft.change.translation = texts.translation.clone();
+        draft.change.translation_carried = texts.translation_carried;
+        draft.change.extra = texts.extra.clone();
+        let mut record = (*committed).clone();
+        apply(&mut record, &draft.change);
+        if same_line_fields(&committed, &record) {
+            self.discard_draft();
+        } else {
+            self.draft_changed(line, was_dirty);
         }
         true
     }

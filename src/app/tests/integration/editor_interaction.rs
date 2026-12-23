@@ -16,7 +16,7 @@ use hikari_document::{
 use hikari_editor::{EditorPanel, bind_ass_input_keys, register_editor_panel};
 use hikari_panel_grid::GridPanelView;
 use hikari_seams::ServiceRegistry;
-use hikari_settings::{Defaults, WindowId};
+use hikari_settings::{Defaults, SettingValue, WindowId, ids};
 use hikari_shell::{
     EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
     InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle,
@@ -386,6 +386,106 @@ fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
         assert!(!grid.model.is_draft_row(0));
         assert_eq!(grid.cell_text(0, text_col), "first!");
     });
+}
+
+fn replace_in_line(
+    editor: &Entity<EditorPanel>,
+    range: std::ops::Range<usize>,
+    text: &str,
+    vcx: &mut VisualTestContext,
+) {
+    vcx.update(|window, cx| {
+        let input = editor.read(cx).original_input().clone();
+        input.update(cx, |view, cx| {
+            view.focus(window, cx);
+            view.select_utf16(range.start, range.end, Some(window), cx);
+            view.replace_text_in_range(None, text, window, cx);
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn step_in_line(
+    editor: &Entity<EditorPanel>,
+    step: TypingStep,
+    vcx: &mut VisualTestContext,
+) -> bool {
+    let stepped = vcx.update(|window, cx| {
+        editor.update(cx, |editor, cx| match step {
+            TypingStep::Undo => editor.undo_in_editor(window, cx),
+            TypingStep::Redo => editor.redo_in_editor(window, cx),
+        })
+    });
+    vcx.run_until_parked();
+    stepped
+}
+
+fn first_line_and_draft(id: DocumentId, vcx: &mut VisualTestContext) -> (String, Option<String>) {
+    vcx.update(|_, cx| {
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let session = workspace.session_entity(id).expect("session").read(cx);
+        let line = session.document().lines().next().expect("line 1");
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).expect("text");
+        (text(&line.text), session.draft_text().map(text))
+    })
+}
+
+#[gpui::test]
+fn undo_with_hidden_tags_puts_the_tags_back_where_they_were(cx: &mut TestAppContext) {
+    let dir = TempDirGuard::new("hidden-tags");
+    let path = dir.path().join("tags.ass");
+    let line = "{\\i1}Foo{\\i0} bar";
+    fs::write(&path, EPISODE_ASS.replace("first", line)).expect("write fixture");
+    let (id, _root, _grid, editor, vcx) = mount_grid_and_editor(cx, &path, None);
+    vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |settings, cx| {
+            settings
+                .set(ids::EDITOR_HIDE_TAGS, SettingValue::Bool(true), cx)
+                .expect("hide tags");
+        });
+    });
+    vcx.run_until_parked();
+
+    replace_in_line(&editor, 7..7, "x", vcx);
+    replace_in_line(&editor, 0..8, "", vcx);
+    let shown = vcx.update(|_, cx| editor.read(cx).state().text().to_owned());
+    assert_eq!(shown, "");
+    assert!(step_in_line(&editor, TypingStep::Undo, vcx));
+    let typed = Some(format!("{line}x"));
+    assert_eq!(first_line_and_draft(id, vcx), (line.to_owned(), typed));
+    assert!(step_in_line(&editor, TypingStep::Undo, vcx));
+    assert_eq!(first_line_and_draft(id, vcx), (line.to_owned(), None));
+}
+
+#[gpui::test]
+fn redo_never_writes_one_files_typing_into_another(cx: &mut TestAppContext) {
+    let dir = TempDirGuard::new("two-files");
+    let [a, b] = ["a.ass", "b.ass"].map(|name| dir.path().join(name));
+    for path in [&a, &b] {
+        fs::write(path, EPISODE_ASS).expect("write fixture");
+    }
+    let (a, _root, _grid, editor, vcx) = mount_grid_and_editor(cx, &a, None);
+    replace_in_line(&editor, 5..5, "!", vcx);
+    assert!(step_in_line(&editor, TypingStep::Undo, vcx));
+
+    let b = vcx.update(|_, cx| {
+        let staged = load_ass_file_sync(&b, None).expect("stage b");
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let id = workspace.update(cx, |workspace, cx| {
+            workspace.activate_staged(staged, cx).expect("open b")
+        });
+        let session = workspace.read(cx).session_entity(id).expect("b");
+        session.update(cx, |session, cx| {
+            let first = session.document().lines().next().expect("line 1").id;
+            session.set_selection(Selection::single(first), cx);
+        });
+        id
+    });
+    vcx.run_until_parked();
+    assert!(!step_in_line(&editor, TypingStep::Redo, vcx));
+    assert_eq!(first_line_and_draft(b, vcx), ("first".to_owned(), None));
+    assert_eq!(first_line_and_draft(a, vcx), ("first".to_owned(), None));
 }
 
 #[gpui::test]
