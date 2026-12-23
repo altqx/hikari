@@ -110,6 +110,25 @@ impl Media {
         }
     }
 
+    /// The paths that are still as in `shown`, but for the `placed` keys.
+    pub(crate) fn paths_kept_from<'a>(
+        &'a mut self,
+        shown: &'a Self,
+        placed: &'a [Vec<u8>],
+    ) -> impl Iterator<Item = &'a mut String> {
+        let files = [
+            (VIDEO, &mut self.video, &shown.video),
+            (AUDIO, &mut self.audio, &shown.audio),
+            (KEYFRAMES, &mut self.keyframes, &shown.keyframes),
+            (TIMECODES, &mut self.timecodes, &shown.timecodes),
+        ]
+        .into_iter()
+        .filter(|(key, now, was)| *now == *was && !placed.iter().any(|p| p == key.as_bytes()))
+        .filter_map(|(_, now, _)| now.as_mut());
+        let scripts = self.automation.iter_mut();
+        files.chain(scripts.filter(|path| shown.automation.contains(path)))
+    }
+
     /// Takes out the absolute paths, which `.hss` never holds.
     pub(crate) fn split_local(mut self) -> (Self, Vec<LocalPath>) {
         let mut local = Vec::new();

@@ -3,6 +3,7 @@ use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
 use crate::media::{LocalPath, Media, unheld_sections};
+use crate::moved::Moved;
 use crate::project::{
     IncludedContent, Origin, OriginKind, Projection, effective_styles, info_pairs, line_data,
     project, style_records,
@@ -21,10 +22,10 @@ use hikari_hss::{
 };
 use hikari_subtitle::{
     DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy, NativeFormat,
-    NativeSource, Record, SectionKind, SharedLine, StyleRecord,
+    NativeSource, Record, SavePlace, SectionKind, SharedLine, StyleRecord,
 };
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Where a `.hss` file's `include:` paths resolve: the file's own path and a reader for its folder.
@@ -34,6 +35,8 @@ pub struct IncludeSource<'a> {
     pub resolver: &'a dyn IncludeResolver,
     /// The bytes aren't those of a file at `root_path`, so its fonts and graphics may not be on disk.
     pub unsaved: bool,
+    /// The file's folder, for a later save into another one.
+    pub folder: Option<&'a Path>,
 }
 
 /// Why a file's included Lines aren't in the Document.
@@ -91,6 +94,7 @@ pub struct HssBinding {
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
     new_ids: Mutex<NewIds>,
+    folder: Option<PathBuf>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -106,6 +110,15 @@ pub struct HssSave {
     pub bytes: Vec<u8>,
     pub local_paths: Vec<LocalPath>,
     pub added_files: Vec<AddedFile>,
+    pub moved: Option<MovedPaths>,
+}
+
+/// What to check after a save into another folder.
+#[derive(Debug, Clone)]
+pub struct MovedPaths {
+    pub includes: Vec<String>,
+    /// Paths with no relative way from the new folder, kept as they were.
+    pub unreachable: Vec<String>,
 }
 
 /// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
@@ -120,7 +133,7 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
         &mut document,
     );
     let media = Media::of(&document);
-    let binding = HssBinding::new(
+    let mut binding = HssBinding::new(
         parsed.document,
         included,
         projection.origins,
@@ -129,6 +142,7 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
         include_problem,
         parsed.diagnostics,
     );
+    binding.folder = includes.and_then(|source| source.folder.map(Path::to_path_buf));
     Loaded {
         document: DocumentParts {
             native: Some(NativeSource::new(binding)),
@@ -194,6 +208,7 @@ pub fn open_hss_file(bytes: &[u8], path: &Path, project: Option<&Path>) -> Loade
             root_path: &root,
             resolver: &FsIncludeResolver::new(path, project),
             unsaved: false,
+            folder: path.parent(),
         }),
     )
 }
@@ -231,8 +246,18 @@ impl NativeFormat for HssBinding {
         HSS_EXTENSION
     }
 
-    fn copy_of(&self, parts: &DocumentParts<SharedLine>) -> Option<NativeCopy> {
-        let save = self.encode(&SubtitleDocument::new(parts.clone())).ok()?;
+    fn copy_of(
+        &self,
+        parts: &DocumentParts<SharedLine>,
+        place: SavePlace<'_>,
+    ) -> Option<NativeCopy> {
+        let document = SubtitleDocument::new(parts.clone());
+        let folder = place.file.parent().unwrap_or(Path::new(""));
+        let on_disk = |path: &str, bytes: &[u8]| match NameOnDisk::find(&folder.join(path), bytes) {
+            NameOnDisk::SameBytes => NameOnDisk::SameBytes,
+            _ => NameOnDisk::Free,
+        };
+        let save = self.encode_at(&document, place, &on_disk).ok()?;
         let files = save.added_files.into_iter();
         Some(NativeCopy {
             bytes: save.bytes,
@@ -308,6 +333,7 @@ impl HssBinding {
             include_problem,
             diagnostics,
             new_ids: Mutex::default(),
+            folder: None,
         }
     }
 
@@ -434,14 +460,15 @@ impl HssBinding {
 
     /// Lays out again only the blocks `document` changed; an unchanged Document gives the bytes that were read.
     pub fn encode(&self, document: &SubtitleDocument) -> Result<HssSave, HssSaveRefusal> {
-        self.encode_beside(document, &|_, _| NameOnDisk::Free)
+        self.encode_at(document, SavePlace::default(), &|_, _| NameOnDisk::Free)
     }
 
-    /// As [`encode`](Self::encode), with added files named apart from what `on_disk` finds at a path. The last name
-    /// tried is given even when it is taken too, so check again before writing.
-    pub fn encode_beside(
+    /// As [`encode`](Self::encode), with paths that lead on from `place`, and added files named apart from what
+    /// `on_disk` finds at a path. The last name tried is given even when it is taken too, so check again before writing.
+    pub fn encode_at(
         &self,
         document: &SubtitleDocument,
+        place: SavePlace<'_>,
         on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Result<HssSave, HssSaveRefusal> {
         if self.hss.is_read_only() {
@@ -606,7 +633,16 @@ impl HssBinding {
             &mut problems,
         );
         reconcile_data(&mut hss, &data_before, data);
-        let info = document_info(document);
+        let target = place.file.parent();
+        let mut moved = self
+            .folder
+            .as_deref()
+            .zip(target)
+            .and_then(|(opened, target)| Moved::between(opened, target));
+        let mut info = document_info(document);
+        if let Some(moved) = &mut moved {
+            moved.fix_info(&mut info, &self.baseline_info);
+        }
         let tools = ToolInfo::of(
             &info,
             styles.iter().copied(),
@@ -620,9 +656,16 @@ impl HssBinding {
             })?;
         }
         reconcile_srv3(&mut hss, &tools.srv3);
-        let (media, local_paths) = Media::of(document).split_local();
+        let mut media = Media::of(document);
+        if let Some(moved) = &mut moved {
+            moved.fix_media(&mut media, &self.baseline_media, place.placed_media);
+            moved.fix_file(&mut hss, |path| self.attachments.holds(path));
+        }
+        let (media, local_paths) = media.split_local();
         media.apply(&self.baseline_media, &mut hss.header);
-        let added_files = self.attachments.reconcile(&mut hss, document, on_disk);
+        let added_files = self
+            .attachments
+            .reconcile(&mut hss, document, moved.is_some(), on_disk);
         problems.extend(unheld_sections(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
@@ -661,6 +704,10 @@ impl HssBinding {
             bytes: hss.encode(),
             local_paths,
             added_files,
+            moved: moved.map(|moved| MovedPaths {
+                includes: hss.header.includes.iter().map(|i| i.path.clone()).collect(),
+                unreachable: moved.unreachable(),
+            }),
         })
     }
 }

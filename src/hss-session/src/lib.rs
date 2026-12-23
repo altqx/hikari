@@ -8,6 +8,7 @@ mod fs_includes;
 mod info;
 mod line_details;
 mod media;
+mod moved;
 mod project;
 mod reconcile;
 mod rows;
@@ -17,8 +18,8 @@ mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use binding::{
-    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit, open_hss,
-    open_hss_file,
+    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
+    UnsupportedEdit, open_hss, open_hss_file,
 };
 pub use convert::{
     ConvertCommit, ConvertError, ConvertFile, ConvertPlan, NotCarried, plan_convert,

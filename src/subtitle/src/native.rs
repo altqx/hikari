@@ -3,6 +3,7 @@ use crate::line::{LineId, SharedLine};
 use crate::parts::DocumentParts;
 use std::any::Any;
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 /// A Document written in its own format, for an autosave.
@@ -29,12 +30,33 @@ pub struct LockedLine {
     pub lock: LockReason,
 }
 
+/// Where a save or a copy of a Document belongs, for the relative paths it writes.
+#[derive(Debug, Clone, Copy)]
+pub struct SavePlace<'a> {
+    pub file: &'a Path,
+    /// The `[Aegisub Project Garbage]` keys whose paths already start from `file`'s folder.
+    pub placed_media: &'a [Vec<u8>],
+}
+
+impl Default for SavePlace<'_> {
+    fn default() -> Self {
+        Self {
+            file: Path::new(""),
+            placed_media: &[],
+        }
+    }
+}
+
 /// What a file format holds that a Document can't show, for the crate that reads and writes that format.
 pub trait NativeFormat: Any + Send + Sync {
     fn extension(&self) -> &'static str;
 
     /// `None` when the format can't hold `parts` as they are now.
-    fn copy_of(&self, parts: &DocumentParts<SharedLine>) -> Option<NativeCopy>;
+    fn copy_of(
+        &self,
+        parts: &DocumentParts<SharedLine>,
+        place: SavePlace<'_>,
+    ) -> Option<NativeCopy>;
 
     fn lock_of(&self, line: LineId) -> Option<LockReason>;
 

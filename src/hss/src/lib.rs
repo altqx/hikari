@@ -27,7 +27,7 @@ pub use import::{
 };
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
-    MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, resolve_includes,
+    MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, path_from, resolve_includes,
 };
 pub use merge::{
     BlockKey, HssChangeKind, HssConflict, HssDiff, HssDiffRow, HssFieldChange, HssMerge,

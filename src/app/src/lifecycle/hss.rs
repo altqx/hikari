@@ -1,8 +1,6 @@
 //! Opens, saves and recovers `.hss` files.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, Global, SharedString};
@@ -11,13 +9,13 @@ use hikari_document::{DocumentId, RecoveryContent, SessionEvent, SubtitleDocumen
 use hikari_hss::{IncludeError, IncludeResolver};
 use hikari_hss_session::{
     FsIncludeResolver, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, IncludeSource,
-    LocalPath, LockReason, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
+    LocalPath, LockReason, MovedPaths, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
 };
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, LogNoticeRequest, LogSeverity, WorkspaceHandle,
     post_notice,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{LineId, SavePlace};
 use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -68,6 +66,7 @@ pub(super) fn load_recovered(content: &RecoveryContent) -> Option<Loaded> {
         root_path: root.as_deref().unwrap_or(&content.title),
         resolver: &resolver,
         unsaved: true,
+        folder: root.is_some().then(|| original.parent()).flatten(),
     };
     Some(open_hss(&content.bytes, Some(source)))
 }
@@ -81,33 +80,34 @@ pub(crate) enum NotSaved {
     File(PathBuf),
 }
 
-/// The bytes a save of `document` to `target` writes there, or `None` when it isn't a `.hss` document. Its new fonts
-/// and graphics are written beside `target` first, so the file never names one that isn't there.
+/// The bytes a save of `document` to `place` writes there, or `None` when it isn't a `.hss` document. Its new fonts
+/// and graphics are written beside it first, so the file never names one that isn't there.
 pub(crate) fn encode_for_save(
     document: &SubtitleDocument,
-    target: &Path,
+    place: SavePlace<'_>,
 ) -> Option<Result<HssSave, NotSaved>> {
     let binding = HssBinding::of(document)?;
-    Some(encode_and_write_files(binding, document, target))
+    Some(encode_and_write_files(binding, document, place))
 }
 
 fn encode_and_write_files(
     binding: &HssBinding,
     document: &SubtitleDocument,
-    target: &Path,
+    place: SavePlace<'_>,
 ) -> Result<HssSave, NotSaved> {
+    let target = place.file;
     let extension = target.extension().and_then(|e| e.to_str());
     if !extension.is_some_and(is_hss_extension) {
         return Err(NotSaved::OtherFormat);
     }
     let folder = target.parent().unwrap_or(Path::new(""));
-    let on_disk = |path: &str, bytes: &[u8]| name_on_disk(&folder.join(path), bytes);
+    let on_disk = |path: &str, bytes: &[u8]| NameOnDisk::find(&folder.join(path), bytes);
     let save = binding
-        .encode_beside(document, &on_disk)
+        .encode_at(document, place, &on_disk)
         .map_err(NotSaved::Refused)?;
     for file in &save.added_files {
         let path = folder.join(&file.path);
-        let written = match name_on_disk(&path, &file.bytes) {
+        let written = match NameOnDisk::find(&path, &file.bytes) {
             NameOnDisk::SameBytes => true,
             NameOnDisk::Free => atomic_write(&path, &file.bytes, None).is_ok(),
             NameOnDisk::Taken => false,
@@ -117,16 +117,6 @@ fn encode_and_write_files(
         }
     }
     Ok(save)
-}
-
-fn name_on_disk(path: &Path, bytes: &[u8]) -> NameOnDisk {
-    match fs::read(path) {
-        Ok(held) if held == bytes => NameOnDisk::SameBytes,
-        Err(_) if fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) => {
-            NameOnDisk::Free
-        }
-        _ => NameOnDisk::Taken,
-    }
 }
 
 fn problem_text(
@@ -317,6 +307,21 @@ pub(crate) fn tell_local_paths(
     }
 }
 
+/// Names the files a save into another folder can't reach from there.
+pub(crate) fn tell_unreachable(id: DocumentId, target: &Path, moved: MovedPaths, cx: &mut App) {
+    let folder = FsIncludeResolver::new(target, nearest_project_root(target).as_deref());
+    let mut lost = moved.unreachable;
+    for path in moved.includes {
+        if !lost.contains(&path) && folder.load(&path).is_err() {
+            lost.push(path);
+        }
+    }
+    if !lost.is_empty() {
+        let (text, details) = with_list(tr(cx, "hss-files-out-of-reach"), &lost, cx);
+        notify(id, target, LogSeverity::Warning, text, details, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
@@ -328,6 +333,7 @@ mod tests {
     use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
     use hikari_task_pool::TaskPool;
     use std::collections::BTreeSet;
+    use std::fs;
     use std::sync::Arc;
 
     use super::*;
@@ -402,6 +408,13 @@ style: Default
     impl Drop for Opened {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn place(file: &Path) -> SavePlace<'_> {
+        SavePlace {
+            file,
+            ..SavePlace::default()
         }
     }
 
@@ -529,13 +542,13 @@ style: Default
             fs::write(&taken, b"someone else's").unwrap();
             let copy = opened.dir.join("copy.hss");
             for _ in 0..2 {
-                let save = encode_for_save(&document, &copy).unwrap().unwrap();
+                let save = encode_for_save(&document, place(&copy)).unwrap().unwrap();
                 let read = SubtitleDocument::new(load_hss(&save.bytes, &copy).document);
                 assert_eq!(attached_files(read.parts())[0].bytes, b"mine");
             }
             assert_eq!(fs::read(&taken).unwrap(), b"someone else's");
             assert!(document.remove_attachment(0));
-            let save = encode_for_save(&document, &copy).unwrap().unwrap();
+            let save = encode_for_save(&document, place(&copy)).unwrap().unwrap();
             assert!(!String::from_utf8(save.bytes).unwrap().contains("Sign"));
         });
     }

@@ -8,6 +8,8 @@ hss-not-saved-file = Not saved: { $file } couldn’t be written. The .hss file o
 
 hss-path-not-in-file = These paths can’t be written in a .hss file, so other people won’t get them:
 
+hss-files-out-of-reach = From its new folder, the .hss file can’t reach these files, so what they hold will be missing when it’s opened again:
+
 hss-lost-included-line = Line { $line } comes from an included file, so it can’t be changed or removed here.
 
 hss-lost-karaoke-line = Line { $line } belongs to a karaoke block, so it can’t be changed here.
