@@ -123,7 +123,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `vcs.branch_delete` | write | 1 | 0.1.0 | Deletes a branch of this computer. Without force, only one whose commits are all on another branch. With force, the user is asked. Plugins only. |
 | `vcs.stash_drop` | write | 1 | 0.1.0 | Deletes a stash with its changes. The user is asked. Plugins only. |
 | `vcs.init` | write | 1 | 0.1.0 | Makes the Project's folder a Git repository, if it is trusted and isn't in one. Plugins only. |
-| `vcs.clone` | write | 1 | 0.1.0 | Clones a repository into a new folder, which is neither opened nor trusted. The user is asked. Plugins only. |
+| `vcs.clone` | write | 1 | 0.1.0 | Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only. |
 | `vcs.merge_resolve` | write | 1 | 0.1.0 | Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. |
 | `hosts.instances` | read | 1 | 0.1.0 | The Git sites HikariSub knows, with the user's name at the ones they are signed in to. Never a token. Plugins only. |
 | `hosts.comment` | write | 1 | 0.1.0 | Comments on a pull request, on a text line of one of its files, or in a thread. The user is asked. Plugins only. |
@@ -2839,7 +2839,7 @@ Makes the Project's folder a Git repository, if it is trusted and isn't in one. 
 
 Write. Since version 1.
 
-Clones a repository into a new folder, which is neither opened nor trusted. The user is asked. Plugins only.
+Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only.
 
 **Parameters**
 

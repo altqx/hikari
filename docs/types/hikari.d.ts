@@ -2555,7 +2555,7 @@ export interface VcsInitResult {
     repository: string;
 }
 
-/** The params of `vcs.clone`: Clones a repository into a new folder, which is neither opened nor trusted. The user is asked. Plugins only. */
+/** The params of `vcs.clone`: Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only. */
 export interface VcsCloneParams {
     /** A user name or password in it is left out. */
     address: string;

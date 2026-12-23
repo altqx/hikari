@@ -197,6 +197,11 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
             .or(of_file.map(|(repo, _)| repo))
             .ok_or_else(none)?
     };
+    let changes_site = asked.work.is_at_site() && !asked.work.only_reads();
+    if changes_site && root.trust != TrustMode::Trusted {
+        let message = "This folder isn't trusted. Only the user can trust it.";
+        return Err(failed(VcsProblem::Untrusted, message));
+    }
     let root = root.root.clone();
     let is_kept_back = it.app().kept_from_ai(&root, project.as_deref(), cx);
     if asked.work.changes_open_files() {

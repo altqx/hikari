@@ -8546,7 +8546,7 @@
     {
       "name": "vcs.clone",
       "access": "write",
-      "summary": "Clones a repository into a new folder, which is neither opened nor trusted. The user is asked. Plugins only.",
+      "summary": "Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only.",
       "since": 1,
       "params": {
         "type": "object",
