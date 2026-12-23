@@ -8,6 +8,7 @@ mod convert;
 mod draft;
 mod edit;
 mod effects;
+mod follow;
 mod fs_includes;
 mod generated;
 mod info;
@@ -37,6 +38,7 @@ pub use edit::{HssEditError, edit_hss};
 pub use effects::{
     EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
 };
+pub use follow::{copied_effects, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;
