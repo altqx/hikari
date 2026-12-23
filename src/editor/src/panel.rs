@@ -2135,14 +2135,16 @@ impl EditorPanel {
                 }
                 true
             }
-            (EditorFocusField::StyleChoice, _) if plain && typed_letter(ks).is_some() => {
+            (field @ (EditorFocusField::StyleChoice | EditorFocusField::Status), _)
+                if plain && typed_letter(ks).is_some() =>
+            {
                 let next = next_starting_with(
-                    self.list_items(EditorFocusField::StyleChoice),
-                    self.list_current(EditorFocusField::StyleChoice),
+                    self.list_items(field),
+                    self.list_current(field),
                     typed_letter(ks).unwrap_or_default(),
                 );
                 if let Some(next) = next {
-                    self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
+                    self.choose_from_list(field, next, cx);
                 }
                 true
             }

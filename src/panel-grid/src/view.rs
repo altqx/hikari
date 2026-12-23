@@ -46,7 +46,7 @@ use hikari_shell::{
     note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
     window_spell_checker,
 };
-use hikari_subtitle::{Line, LineId, LineVisibility};
+use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
