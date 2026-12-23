@@ -488,6 +488,11 @@ pub fn is_change(operation: &str) -> bool {
     !READ_OPERATIONS.contains(&operation)
 }
 
+/// Whether it changes a Git repository or the site it is at.
+pub fn is_git_change(operation: &str) -> bool {
+    (operation.starts_with("vcs.") || operation.starts_with("hosts.")) && is_change(operation)
+}
+
 pub fn asks_permission(operation: &str) -> bool {
     is_change(operation) && !VIEW_WRITES.contains(&operation)
 }

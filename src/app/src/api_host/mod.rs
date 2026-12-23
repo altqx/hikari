@@ -24,14 +24,14 @@ use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::agent_controller::AgentController;
-use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, StillWaiting, api_errors};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, SettledCall, StillWaiting, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, AskedGit, AutomationHost,
     Caller, CommandHost, DocumentHost, EventBus, FROZEN_REFERENCE_JSON, GitHost, PanelHost,
     PresenceHost, Problems, ProgramHost, Registry, RowMarks, SettingsHost, VcsFailure,
-    VideoFrameData, WorkspaceDocument, check_write_place,
+    VideoFrameData, WorkspaceDocument, asked_git, check_write_place, git_failure,
 };
 use hikari_automation_ui::AutomationRuntimeHandle;
 use hikari_document::{DocumentId, SessionGenerations};
@@ -45,7 +45,7 @@ use hikari_shell::{
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
-use hikari_vcs_panel::source_control::{SourceControlHandle, do_thread_work};
+use hikari_vcs_panel::source_control::{SourceControlHandle, do_thread_work, settle_thread_work};
 use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
@@ -412,6 +412,12 @@ enum Job {
         path: String,
         reply: mpsc::SyncSender<bool>,
     },
+    Settle {
+        caller: Caller,
+        operation: String,
+        params: Value,
+        reply: mpsc::SyncSender<Result<SettledCall, ApiError>>,
+    },
 }
 
 fn to_api_caller(caller: &ApiCaller) -> Caller {
@@ -542,6 +548,27 @@ impl AiApiHost for AppAiApiHost {
             || answer.recv().unwrap_or(true)
     }
 
+    fn settle(
+        &self,
+        caller: &ApiCaller,
+        operation: &str,
+        params: &Value,
+    ) -> Result<Option<SettledCall>, ApiError> {
+        let gone = || ApiError::new(api_errors::UNAVAILABLE, "Git can't be asked now.");
+        if self.on_ui_thread() {
+            return Err(gone());
+        }
+        let (reply, answer) = mpsc::sync_channel(1);
+        let job = Job::Settle {
+            caller: to_api_caller(caller),
+            operation: operation.to_owned(),
+            params: params.clone(),
+            reply,
+        };
+        self.sender.unbounded_send(job).map_err(|_| gone())?;
+        answer.recv().map_err(|_| gone())?.map(Some)
+    }
+
     fn operation_summary(&self, method: &str) -> Option<String> {
         Registry::global().find(method).map(|op| op.summary.clone())
     }
@@ -642,6 +669,25 @@ fn active_document(cx: &App) -> Option<DocumentId> {
 fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
     with_api_host(cx, |_, host| {
         check_write_place(host, &Caller::default(), path, path).is_err()
+    })
+}
+
+async fn settle(
+    caller: &Caller,
+    operation: &str,
+    mut params: Value,
+    cx: &mut AsyncApp,
+) -> Result<SettledCall, Box<HikariApiError>> {
+    let asked =
+        cx.update(|cx| with_api_host(cx, |_, host| asked_git(host, caller, operation, &params)))?;
+    let settled = settle_thread_work(asked, cx).await.map_err(git_failure)?;
+    if let Some(params) = params.as_object_mut() {
+        params.extend(settled.params);
+    }
+    let about = settled.about.into_iter();
+    Ok(SettledCall {
+        params,
+        about: about.map(|it| (it.what.to_owned(), it.text)).collect(),
     })
 }
 
@@ -818,6 +864,18 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                             .and_then(|state| state.api.write_target(&caller, &params))
                     });
                     let _ = reply.send(result);
+                }
+                Job::Settle {
+                    caller,
+                    operation,
+                    params,
+                    reply,
+                } => {
+                    cx.spawn(async move |cx: &mut AsyncApp| {
+                        let settled = settle(&caller, &operation, params, cx).await;
+                        let _ = reply.send(settled.map_err(|err| map_error(*err)));
+                    })
+                    .detach();
                 }
                 Job::HoldsCodeOrSettings { path, reply } => {
                     let result = cx.update(|cx| holds_code_or_settings(&path, cx));

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_ass::load_ass;
 use hikari_subtitle::Document;
-use hikari_vcs::{HistoryEnd, LineChange, LineField, LineHistory};
+use hikari_vcs::{AskedLine, GitWork, HistoryEnd, LineChange, LineField, LineHistory, WorkAround};
 
 struct TestRepo(PathBuf);
 
@@ -108,6 +108,22 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
         .line_history_of_document(&repo.0, "[v2] ep01.ass", &open, 1, 20)
         .unwrap();
     assert_eq!(of_open, d);
+
+    let asked = AskedLine {
+        path: "[v2] ep01.ass".to_owned(),
+        document: open,
+        line: 1,
+    };
+    let around = WorkAround {
+        line: Some(asked),
+        is_kept_back: &|path| path == "draft.ass",
+        trash: &|_| Ok(()),
+    };
+    let told = GitWork::LineHistory { limit: None }
+        .run(&crate::engine(), &repo.0, around)
+        .unwrap();
+    assert_eq!(told["end"], "kept_from_ai");
+    assert!(!told.to_string().contains("draft"));
 }
 
 #[test]

@@ -60,7 +60,7 @@ impl SourceControlApp for TestApp {
     fn can_ask_ai(&self, _: &App) -> bool {
         false
     }
-    fn kept_from_ai(&self, _: &Path, _: &App) -> KeptFromAi {
+    fn kept_from_ai(&self, _: &Path, _: Option<&Path>, _: &App) -> KeptFromAi {
         Arc::new(|_| true)
     }
     fn ask_ai(&self, _: AiQuestion, _: &mut App) -> Task<Result<String, String>> {

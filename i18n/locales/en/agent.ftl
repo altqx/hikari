@@ -407,6 +407,28 @@ agent-use-a-plugin = Use a plugin?
 agent-use = Use { $arg1 }?
 
 agent-allow-this-action = Allow this action?
+agent-git-discard = Discard changes?
+agent-git-commit = Commit?
+agent-git-branch = Create a branch?
+agent-git-switch = Switch to another branch?
+agent-git-stash = Stash changes?
+agent-git-stash-apply = Bring back stashed changes?
+agent-git-fetch = Fetch new commits?
+agent-git-pull = Pull?
+agent-git-push = Push?
+agent-git-pull-request = Create a pull request?
+agent-git-about-repository = Repository
+agent-git-about-branch = Branch
+agent-git-about-new-branch = New branch
+agent-git-about-message = Message
+agent-git-about-replaces = Replaces the last commit
+agent-git-about-files = Files
+agent-git-about-from = From
+agent-git-about-to = To
+agent-git-about-stash = Stash
+agent-git-about-target = Into branch
+agent-git-about-title = Title
+agent-git-about-text = Text
 
 agent-change-a-setting = Change a setting
 

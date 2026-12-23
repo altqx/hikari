@@ -65,7 +65,8 @@ pub trait SourceControlApp {
 
     /// Whether AI is on and has a model to ask.
     fn can_ask_ai(&self, cx: &App) -> bool;
-    fn kept_from_ai(&self, repository: &Path, cx: &App) -> KeptFromAi;
+    /// By the lists of the repository, of `project`, and of the window used last.
+    fn kept_from_ai(&self, repository: &Path, project: Option<&Path>, cx: &App) -> KeptFromAi;
     /// The answer, or what to tell the user about why there is none. Dropping the task takes the
     /// question back.
     fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>>;

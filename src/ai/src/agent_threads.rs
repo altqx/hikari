@@ -1,8 +1,8 @@
 use crate::compaction::apply_compaction;
 use crate::policy::{
     AgentMode, Decision, Risk, agent_mode_from_id, agent_mode_id, agent_mode_rank, allowance_key,
-    always_ask, asks_permission, decide, decide_mcp, is_change, judge_request, judge_verdict,
-    string_at, user_only_setting,
+    always_ask, asks_permission, decide, decide_mcp, is_change, is_git_change, judge_request,
+    judge_verdict, string_at, user_only_setting,
 };
 pub use crate::policy::{MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION};
 use crate::providers::{
@@ -20,7 +20,7 @@ use crate::tasks::{
     child_system, outside_scope, task_refusal_id, task_status_id,
 };
 use crate::thread::{AgentThread, ThreadRepository};
-use crate::{AiApiHost, ApiCaller, ApiError, api_errors};
+use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -3180,6 +3180,14 @@ impl AgentThreads {
             Decision::Judge => "judge",
             _ => "ask",
         };
+        let settled = match self.settle(thread, kind, operation, params) {
+            Ok(settled) => settled,
+            Err(failure) => {
+                admit(Err(failure));
+                return;
+            }
+        };
+        let params = settled.as_ref().map_or(params, |settled| &settled.params);
         let tool_label = if operation == MCP_CALL_OPERATION {
             format!(
                 "{}: {}",
@@ -3215,6 +3223,11 @@ impl AgentThreads {
         {
             obj.insert("summary".to_owned(), json!(summary));
         }
+        if let (Some(settled), Some(obj)) = (&settled, item.as_object_mut()) {
+            let about = settled.about.iter();
+            let about = about.map(|(what, text)| json!({ "what": what, "text": text }));
+            obj.insert("about".to_owned(), about.collect());
+        }
         if operation == "document.apply" {
             let edits = self.read_edits(thread, params);
             if let Some(obj) = item.as_object_mut() {
@@ -3249,6 +3262,25 @@ impl AgentThreads {
             stale: false,
         };
         self.wait_ask(&thread.id, ask, item, admit, on_withdraw);
+    }
+
+    fn settle(
+        &self,
+        thread: &AgentThread,
+        kind: Decision,
+        operation: &str,
+        params: &Value,
+    ) -> Result<Option<SettledCall>, ApiError> {
+        let api = self.state.wiring.api.as_ref();
+        let Some(api) = api.filter(|_| kind == Decision::AlwaysAsk && is_git_change(operation))
+        else {
+            return Ok(None);
+        };
+        let caller = {
+            let inner = self.state.inner.lock().expect("threads");
+            self.caller_of(&inner, thread)
+        };
+        api.settle(&caller, operation, params)
     }
 
     fn read_edits(&self, thread: &AgentThread, params: &Value) -> ProposedEdits {
@@ -3401,6 +3433,7 @@ impl AgentThreads {
         let id = thread_id.to_owned();
         admit(Ok(SessionAdmission {
             caller,
+            params: None,
             ran: Some(Box::new(move |result| {
                 let Some(state) = weak.upgrade() else {
                     return;
@@ -3504,6 +3537,7 @@ impl AgentThreads {
         let id = thread_id.to_owned();
         admit(Ok(SessionAdmission {
             caller,
+            params: None,
             ran: Some(Box::new(move |result| {
                 let Some(state) = weak.upgrade() else {
                     return;
@@ -3702,7 +3736,11 @@ impl AgentThreads {
         } else {
             None
         };
-        admit(Ok(SessionAdmission { caller, ran }));
+        admit(Ok(SessionAdmission {
+            caller,
+            params: Some(params.clone()),
+            ran,
+        }));
     }
 
     fn add_usage(&self, thread_id: &str, usage_json: &Value, context: bool) {

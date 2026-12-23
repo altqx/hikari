@@ -504,6 +504,13 @@ fn caller_for_inner(
             "Through MCP, only document.apply writes; its edits land in the review.",
         ));
     }
+    let is_git = operation.starts_with("vcs.") || operation.starts_with("hosts.");
+    if is_git && !matches!(operation, "vcs.refs" | "vcs.show") {
+        return Err(ApiError::new(
+            api_errors::REFUSED,
+            "Only the user's own threads in HikariSub read repositories and pull requests.",
+        ));
+    }
     let client_label = mcp
         .get("client")
         .and_then(Value::as_str)

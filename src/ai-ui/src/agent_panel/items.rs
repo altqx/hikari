@@ -103,6 +103,42 @@ fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div 
         )
 }
 
+const ABOUT_HEIGHT: f32 = 160.0;
+
+fn git_question(operation: &str) -> Option<&'static str> {
+    Some(match operation {
+        "vcs.discard" => "agent-git-discard",
+        "vcs.commit" => "agent-git-commit",
+        "vcs.branch_create" => "agent-git-branch",
+        "vcs.switch" => "agent-git-switch",
+        "vcs.stash_push" => "agent-git-stash",
+        "vcs.stash_apply" => "agent-git-stash-apply",
+        "vcs.fetch" => "agent-git-fetch",
+        "vcs.pull" => "agent-git-pull",
+        "vcs.push" => "agent-git-push",
+        "hosts.pull_request_create" => "agent-git-pull-request",
+        _ => return None,
+    })
+}
+
+fn about_name(what: &str) -> Option<&'static str> {
+    Some(match what {
+        "repository" => "agent-git-about-repository",
+        "branch" => "agent-git-about-branch",
+        "new_branch" => "agent-git-about-new-branch",
+        "message" => "agent-git-about-message",
+        "replaces" => "agent-git-about-replaces",
+        "files" => "agent-git-about-files",
+        "from" => "agent-git-about-from",
+        "to" => "agent-git-about-to",
+        "stash" => "agent-git-about-stash",
+        "target" => "agent-git-about-target",
+        "title" => "agent-git-about-title",
+        "text" => "agent-git-about-text",
+        _ => return None,
+    })
+}
+
 fn wrap_label(text: impl Into<SharedString>, ink: Colour) -> Div {
     div()
         .w_full()
@@ -839,8 +875,39 @@ impl AgentPanelView {
             "subtitles" => tr_cx(cx, "agent-change-the-subtitles").to_string(),
             "plugin" => tr_cx(cx, "agent-use-a-plugin").to_string(),
             "mcp" => tr_fmt_cx(cx, "agent-use", &args1(s(item, "tool"))).to_string(),
-            _ => tr_cx(cx, "agent-allow-this-action").to_string(),
+            _ => match git_question(s(item, "operation")) {
+                Some(question) => tr_cx(cx, question).to_string(),
+                None => tr_cx(cx, "agent-allow-this-action").to_string(),
+            },
         }
+    }
+
+    /// What a Git change is about, each under its name. Long texts scroll.
+    fn about_rows(&self, index: usize, item: &Value, cx: &App) -> Vec<Div> {
+        let roles = active_theme(cx).roles;
+        let rows = arr(item, "about").iter().enumerate();
+        let rows = rows.filter_map(|(row, about)| {
+            let name = about_name(s(about, "what"))?;
+            let text = s(about, "text").to_owned();
+            let box_id = ElementId::Name(format!("agentAbout-{index}-{row}").into());
+            let shown = div()
+                .id(box_id)
+                .w_full()
+                .max_h(px(ABOUT_HEIGHT))
+                .overflow_y_scroll()
+                .child(wrap_label(text, roles.text()));
+            Some(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        wrap_label(tr_cx(cx, name), roles.muted()).type_role(TypeRole::SMALL, cx),
+                    )
+                    .child(shown),
+            )
+        });
+        rows.collect()
     }
 
     fn setting_label(&self, setting: &str, cx: &App) -> String {
@@ -877,7 +944,7 @@ impl AgentPanelView {
             }
             return text;
         }
-        if s(item, "area") == "setting" {
+        if s(item, "area") == "setting" || !arr(item, "about").is_empty() {
             return String::new();
         }
         s(item, "summary").to_owned()
@@ -944,6 +1011,7 @@ impl AgentPanelView {
         if !summary.is_empty() {
             card_view = card_view.child(wrap_label(summary, roles.text()));
         }
+        card_view = card_view.children(self.about_rows(index, item, cx));
         if s(item, "area") == "setting" && self.setting_label(s(item, "setting"), cx).is_empty() {
             card_view = card_view.child(
                 wrap_label(
@@ -1005,9 +1073,10 @@ impl AgentPanelView {
                     .when(details_open, |d| {
                         d.child(
                             div()
+                                .id(("agentDetails", index))
                                 .w_full()
                                 .max_h(px(12.0 * 16.0 + 8.0))
-                                .overflow_hidden()
+                                .overflow_y_scroll()
                                 .p(px(4.0))
                                 .rounded(px(ThemeMetrics::RADIUS))
                                 .bg(colour_to_rgba(roles.field()))

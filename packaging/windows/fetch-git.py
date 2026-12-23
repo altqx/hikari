@@ -32,8 +32,8 @@ CREDENTIAL_MANAGER = (
 CREDENTIAL_SETTING = re.compile(r"^\[credential\]\n\s*helper = manager\n", re.MULTILINE)
 SOURCES = """Git in this folder is Git for Windows {git} (MinGit) without Git Credential Manager, and Git LFS {lfs}.
 
-Git and most programs beside it are under the GNU GPL version 2 or later; LICENSE.txt and
-{licenses} hold the licences. The complete source code is at:
+Git and most programs beside it are under the GNU GPL, Git itself under version 2; LICENSE.txt
+and {licenses} hold the licences. The complete source code is at:
 
   https://github.com/git-for-windows/git/tree/v{git}
   https://github.com/git-for-windows/build-extra

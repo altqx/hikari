@@ -10,13 +10,13 @@ use crate::engine::GitEngine;
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::Compared;
 use crate::guards::LARGE_FILE_BYTES;
-use crate::history::{HistoryEnd, LineChange};
+use crate::history::{HistoryEnd, LineChange, LineHistoryEntry};
 use crate::pull_request::RequestedFile;
 use crate::side_bar::{ChangeGroups, ChangedFile, FileState};
 use crate::snapshot::{RepoSnapshot, UpstreamDistance};
 use crate::stash::StagedAgain;
 use crate::summary::{ChangeSummary, SummaryLimits, whole_line};
-use crate::types::{RefName, RepoOperation, TrustMode, VcsCommit};
+use crate::types::{PushTarget, RefName, RepoOperation, TrustMode, VcsCommit};
 
 const LIMITS: SummaryLimits = SummaryLimits {
     rows_in_file: 400,
@@ -25,6 +25,7 @@ const LIMITS: SummaryLimits = SummaryLimits {
 };
 const COMMITS: usize = 30;
 const LINE_CHANGES: usize = 20;
+const KEPT_FROM_AI: &str = "kept_from_ai";
 
 /// One API operation on a repository, with its parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -60,13 +61,18 @@ pub enum GitWork {
         message: String,
         #[serde(default)]
         amend: bool,
+        current: Option<String>,
+        staged: Option<Vec<String>>,
     },
     #[serde(rename = "vcs.branch_create")]
     CreateBranch { name: String, from: Option<String> },
     #[serde(rename = "vcs.switch")]
     Switch { branch: String },
     #[serde(rename = "vcs.stash_push")]
-    PushStash { message: Option<String> },
+    PushStash {
+        message: Option<String>,
+        current: Option<String>,
+    },
     #[serde(rename = "vcs.stash_apply")]
     ApplyStash { stash: String },
     #[serde(rename = "vcs.fetch")]
@@ -75,9 +81,13 @@ pub enum GitWork {
     Pull {
         #[serde(default)]
         rebase: bool,
+        current: Option<String>,
     },
     #[serde(rename = "vcs.push")]
-    Push {},
+    Push {
+        current: Option<String>,
+        to: Option<String>,
+    },
     #[serde(rename = "hosts.pull_requests")]
     PullRequests {},
     #[serde(rename = "hosts.pull_request")]
@@ -90,7 +100,37 @@ pub enum GitWork {
         target: Option<String>,
         #[serde(default)]
         draft: bool,
+        current: Option<String>,
+        to: Option<String>,
     },
+}
+
+/// One thing the user is told before they allow a [`GitWork`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutWork {
+    /// A name for the interface to translate, such as `branch`.
+    pub what: &'static str,
+    pub text: String,
+}
+
+/// What a [`GitWork`] would do now. With `params` it refuses once that isn't so any more.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettledWork {
+    pub params: serde_json::Map<String, Value>,
+    pub about: Vec<AboutWork>,
+}
+
+impl SettledWork {
+    pub fn tell(&mut self, what: &'static str, text: impl Into<String>) {
+        let text = text.into();
+        if !text.is_empty() {
+            self.about.push(AboutWork { what, text });
+        }
+    }
+
+    pub fn pin(&mut self, param: &str, value: impl Into<Value>) {
+        self.params.insert(param.to_owned(), value.into());
+    }
 }
 
 /// The Line of an open document that a history is asked for.
@@ -137,7 +177,7 @@ impl GitWork {
     }
 
     pub fn reaches_server(&self) -> bool {
-        matches!(self, Self::Fetch {} | Self::Pull { .. } | Self::Push {})
+        matches!(self, Self::Fetch {} | Self::Pull { .. } | Self::Push { .. })
     }
 
     pub fn only_reads(&self) -> bool {
@@ -172,6 +212,13 @@ impl GitWork {
         around: WorkAround<'_>,
     ) -> Result<Value, VcsFailure> {
         let done = || Ok(json!({}));
+        let is_kept_back = around.is_kept_back;
+        if let Some(asked) = self.current() {
+            let head = git.status(repo)?.branch.head.unwrap_or_default();
+            if head != *asked {
+                return Err(changed_meanwhile());
+            }
+        }
         match self {
             Self::Status {} => Ok(status(git, &git.snapshot(repo)?, around.is_kept_back)),
             Self::Diff {
@@ -198,6 +245,9 @@ impl GitWork {
                 limit,
             } => {
                 let (rev, limit) = (branch.as_deref(), limit.unwrap_or(COMMITS));
+                if path.as_deref().is_some_and(is_kept_back) {
+                    return Err(kept_from_ai());
+                }
                 let commits = match path {
                     Some(path) => {
                         let commits = git.file_commits(repo, rev.unwrap_or("HEAD"), path, limit)?;
@@ -211,7 +261,13 @@ impl GitWork {
                 let line = around
                     .line
                     .ok_or_else(|| VcsFailure::new(VcsProblem::NoFile, "No Line was given."))?;
-                line_history(git, repo, &line, limit.unwrap_or(LINE_CHANGES))
+                line_history(
+                    git,
+                    repo,
+                    &line,
+                    limit.unwrap_or(LINE_CHANGES),
+                    is_kept_back,
+                )
             }
             Self::Stage { paths } => {
                 let groups = ChangeGroups::new(&git.status(repo)?);
@@ -220,12 +276,14 @@ impl GitWork {
                     let message = format!("“{path}” still has conflict marks in it.");
                     return Err(VcsFailure::new(VcsProblem::Conflict, message));
                 }
+                require_one_version(paths, &groups)?;
                 git.stage_files(repo, &borrowed(paths))?;
                 done()
             }
             Self::Unstage { paths } => {
                 let groups = ChangeGroups::new(&git.status(repo)?);
                 require_listed(paths, &[&groups.staged])?;
+                require_one_version(paths, &groups)?;
                 git.unstage_files(repo, &borrowed(paths))?;
                 done()
             }
@@ -235,7 +293,15 @@ impl GitWork {
                 git.discard(repo, &borrowed(paths), around.trash)?;
                 done()
             }
-            Self::Commit { message, amend } => commit(git, repo, message, *amend),
+            Self::Commit {
+                message,
+                amend,
+                staged,
+                ..
+            } => {
+                let asked = staged.as_deref();
+                commit(git, repo, (message, *amend, asked), is_kept_back)
+            }
             Self::CreateBranch { name, from } => {
                 git.create_branch(repo, name, from.as_deref().map(RefName::Branch))?;
                 done()
@@ -248,26 +314,152 @@ impl GitWork {
                 git.switch_branch(repo, branch)?;
                 done()
             }
-            Self::PushStash { message } => {
+            Self::PushStash { message, .. } => {
                 git.stash_push(repo, message.as_deref(), false)?;
                 done()
             }
             Self::ApplyStash { stash } => {
                 let stashes = git.stashes(repo)?;
                 let found = stashes.iter().find(|entry| entry.commit == *stash);
-                let found = found.ok_or_else(|| {
-                    VcsFailure::new(VcsProblem::NoRef, "The repository has no such stash.")
-                })?;
+                let found = found.ok_or_else(no_such_stash)?;
                 let staged = git.stash_apply(repo, found.index, true)?;
                 Ok(json!({ "staged": staged == StagedAgain::Yes }))
             }
             Self::Fetch {} => git.fetch(repo).and_then(|()| done()),
-            Self::Pull { rebase } => git.pull(repo, *rebase).and_then(|()| done()),
-            Self::Push {} => push(git, repo),
+            Self::Pull { rebase, .. } => git.pull(repo, *rebase).and_then(|()| done()),
+            Self::Push { to, .. } => push(git, repo, to.as_deref()),
             Self::PullRequests {} | Self::PullRequest { .. } | Self::CreatePullRequest { .. } => {
                 Err(failed("Pull requests are at the site, not in Git."))
             }
         }
+    }
+}
+
+impl GitWork {
+    /// The branch that has to be current.
+    fn current(&self) -> Option<&String> {
+        match self {
+            Self::Commit { current, .. }
+            | Self::PushStash { current, .. }
+            | Self::Pull { current, .. }
+            | Self::Push { current, .. }
+            | Self::CreatePullRequest { current, .. } => current.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Reads what it would do in `repo` now, for the question to the user.
+    pub fn settle(&self, git: &GitEngine, repo: &Path) -> Result<SettledWork, VcsFailure> {
+        let mut settled = SettledWork::default();
+        let folder = repo.to_string_lossy();
+        settled.pin("repository", &*folder);
+        settled.tell("repository", folder);
+        let status = git.status(repo)?;
+        let head = status.branch.head.clone().unwrap_or_default();
+        let on_branch = |settled: &mut SettledWork| {
+            settled.pin("current", &*head);
+            settled.tell("branch", &*head);
+        };
+        match self {
+            Self::Commit { message, amend, .. } => {
+                on_branch(&mut settled);
+                settled.tell("message", message);
+                if *amend {
+                    settled.tell("replaces", git.log(repo, None, 1)?.remove(0).summary);
+                }
+                let staged = staged_paths(&ChangeGroups::new(&status));
+                settled.tell("files", staged.join("\n"));
+                settled.pin("staged", staged);
+            }
+            Self::Discard { paths } => settled.tell("files", paths.join("\n")),
+            Self::CreateBranch { name, from } => {
+                settled.tell("new_branch", name);
+                settled.tell("from", from.clone().unwrap_or(head));
+            }
+            Self::Switch { branch } => {
+                settled.tell("from", head);
+                settled.tell("to", branch);
+            }
+            Self::PushStash { message, .. } => {
+                on_branch(&mut settled);
+                settled.tell("message", message.clone().unwrap_or_default());
+            }
+            Self::ApplyStash { stash } => {
+                let stashes = git.stashes(repo)?;
+                let found = stashes.iter().find(|entry| entry.commit == *stash);
+                settled.tell("stash", found.ok_or_else(no_such_stash)?.message.clone());
+                settled.tell("branch", head);
+            }
+            Self::Pull { .. } => {
+                on_branch(&mut settled);
+                settled.tell("from", status.branch.upstream.unwrap_or_default());
+            }
+            Self::Push { .. } => {
+                let (branch, target) = push_target(git, repo)?;
+                let to = format!("{}/{}", target.remote, target.branch);
+                settled.pin("current", &*branch);
+                settled.tell("branch", branch);
+                settled.pin("to", &*to);
+                settled.tell("to", to);
+            }
+            Self::CreatePullRequest {
+                title,
+                body,
+                target,
+                ..
+            } => {
+                on_branch(&mut settled);
+                settled.tell("target", target.clone().unwrap_or_default());
+                settled.tell("title", title);
+                settled.tell("text", body);
+            }
+            _ => {}
+        }
+        Ok(settled)
+    }
+}
+
+fn staged_paths(groups: &ChangeGroups) -> Vec<String> {
+    groups.staged.iter().map(|it| it.path.clone()).collect()
+}
+
+fn no_such_stash() -> VcsFailure {
+    VcsFailure::new(VcsProblem::NoRef, "The repository has no such stash.")
+}
+
+fn changed_meanwhile() -> VcsFailure {
+    let message = "The repository changed since the user was asked. Read the status and ask again.";
+    VcsFailure::new(VcsProblem::ChangedMeanwhile, message)
+}
+
+fn kept_from_ai() -> VcsFailure {
+    VcsFailure::new(VcsProblem::NoFile, "The user keeps this file from AI.")
+}
+
+/// Names the files that the AI may know, and counts the others.
+pub fn names_for_ai<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> String {
+    let (kept, told): (Vec<&str>, Vec<&str>) = paths.into_iter().partition(|it| is_kept_back(it));
+    let mut names = told.join(", ");
+    if !kept.is_empty() {
+        let and = if names.is_empty() { "" } else { " and " };
+        names.push_str(&format!("{and}{} files kept from AI", kept.len()));
+    }
+    names
+}
+
+/// A file can have changes that are staged and others that aren't. Staging or unstaging it would
+/// lose the staged version, which nothing else has.
+fn require_one_version(paths: &[String], groups: &ChangeGroups) -> Result<(), VcsFailure> {
+    let is_in = |list: &[ChangedFile], path: &str| list.iter().any(|it| it.path == path);
+    let both = |path: &&String| is_in(&groups.staged, path) && is_in(&groups.changes, path);
+    match paths.iter().find(both) {
+        Some(path) => Err(failed(format!(
+            "“{path}” has staged changes and others after them. Only the user can stage or unstage it."
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -409,13 +601,34 @@ fn line_history(
     repo: &Path,
     asked: &AskedLine,
     limit: usize,
+    is_kept_back: &dyn Fn(&str) -> bool,
 ) -> Result<Value, VcsFailure> {
     let AskedLine {
         path,
         document,
         line,
     } = asked;
-    let history = git.line_history_of_document(repo, path, document, *line, limit)?;
+    if is_kept_back(path) {
+        return Err(kept_from_ai());
+    }
+    let mut history = git.line_history_of_document(repo, path, document, *line, limit)?;
+    let was_kept = |entry: &LineHistoryEntry| is_kept_back(&entry.path);
+    let mut end = match history.end {
+        HistoryEnd::FileCreated => "file_created",
+        HistoryEnd::NotFoundBefore => "not_found_before",
+        HistoryEnd::MoreBefore => "more_before",
+        HistoryEnd::ShallowClone => "shallow_clone",
+    };
+    if let Some(kept) = history.entries.iter().position(was_kept) {
+        history.entries.truncate(kept);
+        end = KEPT_FROM_AI;
+    }
+    if let Some(last) = history.entries.last_mut()
+        && last.converted_from.as_deref().is_some_and(is_kept_back)
+    {
+        last.before = None;
+        end = KEPT_FROM_AI;
+    }
     let told = |line: &AssLineSnapshot| whole_line(line, LIMITS.characters_in_value);
     let entries = history.entries.iter().map(|entry| {
         let VcsCommit {
@@ -442,17 +655,20 @@ fn line_history(
     Ok(json!({
         "uncommitted": history.uncommitted,
         "entries": entries.collect::<Vec<_>>(),
-        "end": match history.end {
-            HistoryEnd::FileCreated => "file_created",
-            HistoryEnd::NotFoundBefore => "not_found_before",
-            HistoryEnd::MoreBefore => "more_before",
-            HistoryEnd::ShallowClone => "shallow_clone",
-        },
+        "end": end,
     }))
 }
 
-fn commit(git: &GitEngine, repo: &Path, message: &str, amend: bool) -> Result<Value, VcsFailure> {
+fn commit(
+    git: &GitEngine,
+    repo: &Path,
+    (message, amend, staged): (&str, bool, Option<&[String]>),
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> Result<Value, VcsFailure> {
     let groups = ChangeGroups::new(&git.status(repo)?);
+    if staged.is_some_and(|asked| staged_paths(&groups) != asked) {
+        return Err(changed_meanwhile());
+    }
     if !groups.conflicts.is_empty() {
         let message = "Some files are in conflict. Resolve and stage them first.";
         return Err(VcsFailure::new(VcsProblem::Conflict, message));
@@ -465,10 +681,9 @@ fn commit(git: &GitEngine, repo: &Path, message: &str, amend: bool) -> Result<Va
     }
     let large = git.large_staged_files(repo, LARGE_FILE_BYTES)?;
     if !large.is_empty() {
-        let names: Vec<&str> = large.iter().map(|file| file.path.as_str()).collect();
+        let names = names_for_ai(large.iter().map(|file| &*file.path), is_kept_back);
         let message = format!(
-            "Too large to commit without asking the user: {}. Unstage them, or let the user commit.",
-            names.join(", ")
+            "Too large to commit without asking the user: {names}. Unstage them, or let the user commit."
         );
         return Err(VcsFailure::new(VcsProblem::TooLarge, message));
     }
@@ -476,13 +691,22 @@ fn commit(git: &GitEngine, repo: &Path, message: &str, amend: bool) -> Result<Va
     Ok(json!({ "commit": commit }))
 }
 
-fn push(git: &GitEngine, repo: &Path) -> Result<Value, VcsFailure> {
+fn push_target(git: &GitEngine, repo: &Path) -> Result<(String, PushTarget), VcsFailure> {
     let head = git.status(repo)?.branch.head;
     let branch = head.ok_or_else(|| failed("No branch is checked out."))?;
     let target = git.push_target(repo, &branch)?;
     let target = target.ok_or_else(|| {
         failed("Git doesn't know which remote to push to. The user has to choose one first.")
     })?;
+    Ok((branch, target))
+}
+
+fn push(git: &GitEngine, repo: &Path, to: Option<&str>) -> Result<Value, VcsFailure> {
+    let (branch, target) = push_target(git, repo)?;
+    let goes_to = format!("{}/{}", target.remote, target.branch);
+    if to.is_some_and(|asked| asked != goes_to) {
+        return Err(changed_meanwhile());
+    }
     git.push(repo, &branch, &target)?;
     Ok(json!({ "remote": target.remote, "branch": target.branch }))
 }

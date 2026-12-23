@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::host::{ApiHost, ProjectHost, ProjectState};
 use crate::operations::{resolve_document, target};
-use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors, fail, fail_with};
+use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors};
 
 const DEFAULT_COMMITS: usize = 50;
 
@@ -22,7 +22,7 @@ fn is_safe_vcs_ref(r: &str) -> bool {
         && !r.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-fn failure(failure: VcsFailure) -> Box<ApiError> {
+pub fn git_failure(failure: VcsFailure) -> Box<ApiError> {
     let (code, reason) = match failure.problem {
         VcsProblem::NoGit => (errors::UNAVAILABLE, "no_git"),
         VcsProblem::GitTooOld => (errors::UNAVAILABLE, "git_too_old"),
@@ -64,8 +64,8 @@ fn vcs_for<'a>(host: &ApiHost<'a>, caller: &Caller) -> Result<&'a dyn VcsPort, B
         .ok_or_else(|| err(errors::UNAVAILABLE, "Git isn't available here."))
 }
 
-fn no_path() -> ApiResult {
-    fail_with(
+fn no_path() -> Box<ApiError> {
+    err_with(
         errors::NOT_FOUND,
         "The Document was never saved, so it isn't in a repository.",
         json!({ "reason": "no_path" }),
@@ -143,30 +143,30 @@ pub(crate) fn op_vcs_refs(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
             Some(project) => (project.root, None),
             None => {
                 unsaved?;
-                return no_path();
+                return Err(no_path());
             }
         },
     };
     let limit = params["limit"]
         .as_u64()
         .map_or(DEFAULT_COMMITS, |limit| limit as usize);
-    let refs = vcs.refs(&at, limit).map_err(failure)?;
+    let refs = vcs.refs(&at, limit).map_err(git_failure)?;
     Ok(refs_json(&refs, file.as_deref()))
 }
 
 pub(crate) fn op_vcs_show(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let vcs = vcs_for(host, caller)?;
     let Some(path) = document_path(host, caller, params)? else {
-        return no_path();
+        return Err(no_path());
     };
     let reference = params["ref"].as_str().unwrap_or("");
     if !is_safe_vcs_ref(reference) {
-        return Err(failure(VcsFailure::new(
+        return Err(git_failure(VcsFailure::new(
             VcsProblem::NoRef,
             format!("No commit is named \"{reference}\"."),
         )));
     }
-    let shown = vcs.show(&path, reference).map_err(failure)?;
+    let shown = vcs.show(&path, reference).map_err(git_failure)?;
     Ok(json!({
         "ref": reference,
         "commit": shown.commit,
@@ -175,21 +175,40 @@ pub(crate) fn op_vcs_show(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
     }))
 }
 
-/// The Git operations that only AI threads and MCP agents have. The gate before this asks the user.
+/// The Git operations that only the user's AI threads have. The gate before this asks the user.
 pub(crate) fn op_git(
     host: &mut ApiHost<'_>,
     caller: &Caller,
     operation: &str,
     params: &Value,
 ) -> ApiResult {
+    let asked = asked_git(host, caller, operation, params)?;
+    let git = host.git.as_deref_mut();
+    let done = git
+        .ok_or_else(|| err(errors::UNAVAILABLE, "Git isn't available here."))?
+        .work(asked);
+    done.unwrap_or_else(|| Err(VcsFailure::new(VcsProblem::Cancelled, "Git was stopped.")))
+        .map_err(git_failure)
+}
+
+/// Reads what a call of one of these operations is about.
+pub fn asked_git(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    operation: &str,
+    params: &Value,
+) -> Result<AskedGit, Box<ApiError>> {
     if caller.is_plugin() {
-        return fail(
+        return Err(err(
             errors::NOT_GRANTED,
             "Plugins read git with vcs.refs and vcs.show.",
-        );
+        ));
     }
     let Some(work) = GitWork::read(operation, params) else {
-        return fail(errors::INVALID_PARAMS, "The parameters don't fit together.");
+        return Err(err(
+            errors::INVALID_PARAMS,
+            "The parameters don't fit together.",
+        ));
     };
     let is_line_history = matches!(work, GitWork::LineHistory { .. });
     let line = if is_line_history {
@@ -199,24 +218,18 @@ pub(crate) fn op_git(
     };
     let file = if is_line_history {
         let path = document_path(host, caller, params)?;
-        let Some(path) = path else { return no_path() };
+        let path = path.ok_or_else(no_path)?;
         Some(path)
     } else {
         document_path(host, caller, params).ok().flatten()
     };
-    let asked = AskedGit {
+    Ok(AskedGit {
         work,
         repository: params["repository"].as_str().map(PathBuf::from),
         project: Some(PathBuf::from(&caller.project)).filter(|root| !root.as_os_str().is_empty()),
         file: file.map(PathBuf::from),
         line,
-    };
-    let git = host.git.as_deref_mut();
-    let done = git
-        .ok_or_else(|| err(errors::UNAVAILABLE, "Git isn't available here."))?
-        .work(asked);
-    done.unwrap_or_else(|| Err(VcsFailure::new(VcsProblem::Cancelled, "Git was stopped.")))
-        .map_err(failure)
+    })
 }
 
 fn asked_line(

@@ -1416,7 +1416,7 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsLineHistoryResult
 ---@field uncommitted boolean The Line has changes that aren't committed.
 ---@field entries { commit: string, summary: string, author: string, time: integer, path: string, number: integer, added: boolean, before?: string, after: string }[]
----@field end "file_created"|"not_found_before"|"more_before"|"shallow_clone" Why it goes no further back.
+---@field end "file_created"|"not_found_before"|"more_before"|"shallow_clone"|"kept_from_ai" Why it goes no further back.
 
 ---The params of vcs.stage.
 ---@class hikari.VcsStageParams
@@ -1446,6 +1446,8 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsCommitParams
 ---@field message string The first line is a summary.
 ---@field amend? boolean Replaces the last commit.
+---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field staged? string[] The files that have to be the staged ones.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.commit.
@@ -1472,6 +1474,7 @@ function Change:set_info(key, value) end
 ---The params of vcs.stash_push.
 ---@class hikari.VcsStashPushParams
 ---@field message? string
+---@field current? string The branch that has to be checked out. Without it, the current one.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.stash_push.
@@ -1496,6 +1499,7 @@ function Change:set_info(key, value) end
 ---The params of vcs.pull.
 ---@class hikari.VcsPullParams
 ---@field rebase? boolean Puts the user's commits on top instead of merging.
+---@field current? string The branch that has to be checked out. Without it, the current one.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.pull.
@@ -1503,6 +1507,8 @@ function Change:set_info(key, value) end
 
 ---The params of vcs.push.
 ---@class hikari.VcsPushParams
+---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field to? string Where it has to go, such as origin/signs.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.push.
@@ -1539,6 +1545,7 @@ function Change:set_info(key, value) end
 ---@field body string
 ---@field events { author: string, time: integer, kind: "comment"|"review"|"commit"|"note", verdict?: "approved"|"changes_requested"|"commented"|"dismissed", text: string }[]
 ---@field threads { path: string, line?: integer, resolved: boolean, outdated: boolean, comments: { author: string, text: string }[] }[]
+---@field leftOut integer How many threads are left out because of ai.exclude.
 ---@field runs { name: string, status: "passed"|"failed"|"running"|"neutral", url?: string }[] Its Checks.
 
 ---The params of hosts.pull_request_create.
@@ -1547,6 +1554,8 @@ function Change:set_info(key, value) end
 ---@field body? string
 ---@field target? string The branch it goes into. Defaults to the repository's default branch.
 ---@field draft? boolean
+---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field to? string Where it has to go, such as github.com/fansub/show.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of hosts.pull_request_create.

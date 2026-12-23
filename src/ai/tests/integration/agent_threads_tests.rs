@@ -13,7 +13,7 @@ use hikari_ai::providers::{
 use hikari_ai::requests::AiRequests;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions, WeakSidecarHost};
 use hikari_ai::thread::ThreadRepository;
-use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -115,6 +115,7 @@ struct FakeApiState {
     plugin_packages: BTreeMap<String, Value>,
     settings_written: BTreeMap<String, Value>,
     mcp_calls: Vec<String>,
+    pushed_to: Vec<Value>,
     plugin_tool_calls: Vec<String>,
 }
 
@@ -135,6 +136,7 @@ impl FakeApiState {
             plugin_packages: BTreeMap::new(),
             settings_written: BTreeMap::new(),
             mcp_calls: Vec::new(),
+            pushed_to: Vec::new(),
             plugin_tool_calls: Vec::new(),
         }
     }
@@ -287,6 +289,10 @@ impl AiApiHost for FakeApi {
                 }
                 Ok(json!({ "skills": skills }))
             }
+            "vcs.push" => {
+                st.pushed_to.push(params["repository"].clone());
+                Ok(json!({}))
+            }
             MCP_CALL_OPERATION => {
                 st.mcp_calls.push(format!(
                     "{}:{}",
@@ -306,6 +312,19 @@ impl AiApiHost for FakeApi {
             }
             _ => Ok(json!({})),
         }
+    }
+
+    fn settle(
+        &self,
+        _caller: &ApiCaller,
+        operation: &str,
+        _params: &Value,
+    ) -> Result<Option<SettledCall>, ApiError> {
+        assert_eq!(operation, "vcs.push");
+        Ok(Some(SettledCall {
+            params: json!({ "repository": "/show" }),
+            about: vec![("repository".to_owned(), "/show".to_owned())],
+        }))
     }
 
     fn write_target(&self, _caller: &ApiCaller, params: &Value) -> Option<String> {
@@ -881,6 +900,19 @@ fn manual_asks_for_other_writes_until_allowed_in_thread() {
             .allowed
             .contains("commands.run:GLOBAL_SAVE_SUBS")
     );
+}
+
+#[test]
+fn a_push_goes_to_the_repository_that_the_user_was_asked_about() {
+    let h = Harness::new("settled-push");
+    let id = h.with_mode(AgentMode::FullAccess);
+    let push = op_call("vcs.push", json!({}));
+    h.threads.send(&id, script(vec![push], Value::Null));
+    let ask = h.open_ask();
+    assert_eq!(h.items(&id, "ask")[0]["about"][0]["text"], "/show");
+    h.threads.answer(ask, AgentAnswer::AllowOnce, "");
+    assert!(h.idle(&id));
+    assert_eq!(h.api_state.lock().unwrap().pushed_to, ["/show"]);
 }
 
 #[test]

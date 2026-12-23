@@ -39,8 +39,9 @@ pub(crate) fn can_ask(cx: &App) -> bool {
     })
 }
 
-/// Goes by the defaults, the user's list and the lists of the repository and of the open project.
-pub(crate) fn kept_from_ai(repository: &Path, cx: &App) -> KeptFromAi {
+/// Goes by the defaults, the user's list and the lists of the repository, of `asking`, which is an
+/// AI thread's project, and of the open project.
+pub(crate) fn kept_from_ai(repository: &Path, asking: Option<&Path>, cx: &App) -> KeptFromAi {
     let window = active_settings_window(cx);
     let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
         .iter()
@@ -50,10 +51,12 @@ pub(crate) fn kept_from_ai(repository: &Path, cx: &App) -> KeptFromAi {
         globs.extend(settings.0.read(cx).list(ids::AI_EXCLUDE, window));
     }
     let project = window_project(window, cx).map(|project| project.root);
-    let folders: Vec<PathBuf> = [Some(repository.to_path_buf()), project]
-        .into_iter()
-        .flatten()
-        .collect();
+    let mut folders = vec![repository.to_path_buf()];
+    for folder in asking.map(Path::to_path_buf).into_iter().chain(project) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
     for folder in &folders {
         globs.extend(project_ai_exclude(folder));
     }

@@ -43,6 +43,8 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
 
     write("ep01.ass", &line("One"));
     write("secret.txt", "password");
+    let kept = json!({ "path": "secret.txt" });
+    assert_eq!(refused("vcs.log", kept), VcsProblem::NoFile);
     let status = run("vcs.status", json!({})).unwrap();
     assert_eq!(
         status["changes"],
@@ -56,9 +58,29 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
     assert_eq!(refused("vcs.commit", message.clone()), VcsProblem::Failed);
     let episode = json!({ "paths": ["ep01.ass"] });
     run("vcs.stage", episode.clone()).unwrap();
-    let first = run("vcs.commit", message).unwrap()["commit"].clone();
+    let settle = |operation: &str, params: &Value| {
+        let work = GitWork::read(operation, params).unwrap();
+        let mut params = params.clone();
+        let settled = work.settle(&git, &folder).unwrap();
+        params.as_object_mut().unwrap().extend(settled.params);
+        params
+    };
+    let asked = settle("vcs.commit", &message);
+    write("ep02.ass", &line("Added while the question is open"));
+    run("vcs.stage", json!({ "paths": ["ep02.ass"] })).unwrap();
+    assert_eq!(refused("vcs.commit", asked), VcsProblem::ChangedMeanwhile);
+    run("vcs.unstage", json!({ "paths": ["ep02.ass"] })).unwrap();
+    fs::remove_file(folder.join("ep02.ass")).unwrap();
+    let asked = settle("vcs.commit", &message);
+    let first = run("vcs.commit", asked).unwrap()["commit"].clone();
 
+    write("ep01.ass", &line("Staged"));
+    run("vcs.stage", episode.clone()).unwrap();
     write("ep01.ass", &line("Two"));
+    for operation in ["vcs.stage", "vcs.unstage"] {
+        assert_eq!(refused(operation, episode.clone()), VcsProblem::Failed);
+    }
+    git.unstage_files(&folder, &["ep01.ass"]).unwrap();
     let diff = run("vcs.diff", json!({})).unwrap();
     assert_eq!(diff["text"], "ep01.ass: changed\n  #1 text “One” → “Two”\n");
     assert_eq!(diff["leftOut"], 1);

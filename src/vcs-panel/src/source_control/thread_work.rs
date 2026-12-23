@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use futures::channel::mpsc;
 use gpui::{App, AppContext as _, AsyncApp, Entity};
@@ -7,7 +8,8 @@ use hikari_vcs::hosts::overview::{Overview, PullRequestRow, ReviewState};
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::{CheckItem, CreatePullRequest, GitHostClient as _, parse_remote_url};
 use hikari_vcs::{
-    AskedGit, AskedLine, GitEngine, GitWork, UpstreamDistance, VcsFailure, VcsProblem, WorkAround,
+    AskedGit, AskedLine, GitEngine, GitWork, SettledWork, UpstreamDistance, VcsFailure, VcsProblem,
+    WorkAround, names_for_ai,
 };
 use serde_json::{Value, json};
 
@@ -27,6 +29,35 @@ struct Found {
 
 fn failed(problem: VcsProblem, message: &str) -> VcsFailure {
     VcsFailure::new(problem, message)
+}
+
+/// Reads what `asked` would do now, before the user is asked.
+pub async fn settle_thread_work(
+    asked: AskedGit,
+    cx: &mut AsyncApp,
+) -> Result<SettledWork, VcsFailure> {
+    let work = asked.work.clone();
+    let found = cx.update(|cx| find(asked, cx))?;
+    let is_request = matches!(work, GitWork::CreatePullRequest { .. });
+    let at = match is_request {
+        true => Some(cx.update(|cx| site(&found, cx))?.0),
+        false => None,
+    };
+    let root = found.root.clone();
+    let git = found
+        .source_control
+        .read_with(cx, |it, cx| it.engine_for(&root, cx));
+    let settled = cx.background_spawn(async move { work.settle(&git, &root) });
+    let mut settled = settled.await?;
+    if let Some(at) = at {
+        settled.pin("to", place_of(&at));
+        settled.tell("to", place_of(&at));
+    }
+    Ok(settled)
+}
+
+fn place_of(at: &Hosted) -> String {
+    format!("{}/{}", at.instance.host, at.repo.full_path)
 }
 
 /// Does `asked` in the repository it is about, one after the user's own jobs there.
@@ -53,8 +84,9 @@ pub async fn do_thread_work(asked: AskedGit, cx: &mut AsyncApp) -> Result<Value,
                 let checks = client.checks_of(&at.repo, &discussion.request.head_commit)?;
                 Ok((discussion, checks))
             });
-            read.await
-                .map(|(discussion, checks)| request_told(&discussion, &checks))
+            read.await.map(|(discussion, checks)| {
+                request_told(&discussion, &checks, &*found.is_kept_back)
+            })
         }
         GitWork::CreatePullRequest { .. } => create_pull_request(&found, work, cx).await,
         _ => run(found, work, cx).await,
@@ -78,6 +110,7 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
             document,
             line,
         });
+    let project = asked.project.clone();
     let is_line_history = matches!(asked.work, GitWork::LineHistory { .. });
     let known = it.repositories();
     let root = if let Some(named) = &asked.repository {
@@ -98,15 +131,15 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
             .ok_or_else(none)?
     };
     let root = root.root.clone();
+    let is_kept_back = it.app().kept_from_ai(&root, project.as_deref(), cx);
     if asked.work.changes_open_files() {
         let unsaved = it.unsaved_documents(&root, cx);
         if !unsaved.is_empty() {
-            let names: Vec<&str> = unsaved.iter().map(|it| it.title.as_str()).collect();
-            let message = format!("Save these open files first: {}.", names.join(", "));
+            let names = names_for_ai(unsaved.iter().map(|it| &*it.title), &*is_kept_back);
+            let message = format!("Save these open files first: {names}.");
             return Err(VcsFailure::new(VcsProblem::UnsavedEdits, message));
         }
     }
-    let is_kept_back = it.app().kept_from_ai(&root, cx);
     Ok(Found {
         source_control,
         root,
@@ -128,8 +161,19 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
     let (doing, reaches_server) = match work {
         GitWork::Fetch {} => (FETCH.doing, true),
         GitWork::Pull { .. } => (PULL.doing, true),
-        GitWork::Push {} => (PUSH.doing, true),
+        GitWork::Push { .. } => (PUSH.doing, true),
         _ => (CHANGING, false),
+    };
+    let hides = Arc::clone(&is_kept_back);
+    let without_kept_names = move |mut failure: VcsFailure| {
+        let names = failure
+            .message
+            .split(|c: char| c.is_whitespace() || "'\"“”:,".contains(c));
+        let mut lines = failure.message.lines().map(str::trim);
+        if { names }.any(|name| hides(name)) || lines.any(|line| hides(line)) {
+            failure.message = "Git refused because of files that are kept from AI.".to_owned();
+        }
+        failure
     };
     let job = move |git: &GitEngine, root: &Path| {
         let around = WorkAround {
@@ -142,13 +186,14 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
     let mut told = if only_reads {
         let git = source_control.read_with(cx, |it, cx| it.engine_for(&root, cx));
         let root = root.clone();
-        cx.background_spawn(async move { job(&git, &root) }).await?
+        let read = cx.background_spawn(async move { job(&git, &root) });
+        read.await.map_err(without_kept_names)?
     } else {
         let (nobody, _) = mpsc::unbounded();
         let running = source_control.update(cx, |it, cx| {
             it.run(&root, doing, reaches_server, nobody, job, cx)
         });
-        running.await?
+        running.await.map_err(without_kept_names)?
     };
     if wants_list {
         let roots = source_control.read_with(cx, |it, _| {
@@ -191,11 +236,22 @@ async fn create_pull_request(
         body,
         target,
         draft,
+        current,
+        to,
     } = work
     else {
         unreachable!("the caller matched it");
     };
     let (at, hosts) = cx.update(|cx| site(found, cx))?;
+    let now_on = found.source_control.read_with(cx, |it, _| {
+        let status = &it.repository(&found.root)?.snapshot.as_ref()?.status;
+        Some(status.branch.head.clone().unwrap_or_default())
+    });
+    let is_other = |asked: Option<String>, now: &str| asked.is_some_and(|asked| asked != now);
+    if is_other(to, &place_of(&at)) || is_other(current, &now_on.unwrap_or_default()) {
+        let message = "The repository changed since the user was asked.";
+        return Err(failed(VcsProblem::ChangedMeanwhile, message));
+    }
     let branch = found.source_control.read_with(cx, |it, _| {
         let snapshot = it.repository(&found.root)?.snapshot.as_ref()?;
         let branch = snapshot.branches.iter().find(|branch| branch.current)?;
@@ -278,7 +334,11 @@ fn list_told(overview: &Overview) -> Value {
     })
 }
 
-fn request_told(discussion: &Discussion, checks: &[CheckItem]) -> Value {
+fn request_told(
+    discussion: &Discussion,
+    checks: &[CheckItem],
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> Value {
     let events = discussion.events.iter().map(|event| {
         let (kind, verdict, text) = match &event.kind {
             EventKind::Comment(text) => ("comment", None, text.clone()),
@@ -295,7 +355,9 @@ fn request_told(discussion: &Discussion, checks: &[CheckItem]) -> Value {
         }
         told
     });
-    let threads = discussion.threads.iter().map(|thread| {
+    let threads = discussion.threads.iter();
+    let (kept, shown): (Vec<_>, Vec<_>) = threads.partition(|it| is_kept_back(&it.path));
+    let threads = shown.into_iter().map(|thread| {
         let comments = thread.comments.iter();
         let comments = comments.map(|it| json!({ "author": it.author, "text": it.body }));
         let mut told = json!({
@@ -321,5 +383,6 @@ fn request_told(discussion: &Discussion, checks: &[CheckItem]) -> Value {
     told["events"] = events.collect();
     told["threads"] = threads.collect();
     told["runs"] = runs.collect();
+    told["leftOut"] = json!(kept.len());
     told
 }

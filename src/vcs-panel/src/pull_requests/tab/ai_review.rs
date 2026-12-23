@@ -31,7 +31,7 @@ impl PullRequestView {
             return;
         };
         let app = self.source_control.read(cx).app();
-        let kept: KeptFromAi = app.kept_from_ai(&self.root, cx);
+        let kept: KeptFromAi = app.kept_from_ai(&self.root, None, cx);
         let git = self.source_control.read(cx).engine_for(&self.root, cx);
         let (root, changes) = (self.root.clone(), changes.clone());
         let head = self.request.head_commit.clone();

@@ -227,8 +227,8 @@ impl SourceControlApp for AppAround {
         ai_questions::can_ask(cx)
     }
 
-    fn kept_from_ai(&self, repository: &Path, cx: &App) -> KeptFromAi {
-        ai_questions::kept_from_ai(repository, cx)
+    fn kept_from_ai(&self, repository: &Path, project: Option<&Path>, cx: &App) -> KeptFromAi {
+        ai_questions::kept_from_ai(repository, project, cx)
     }
 
     fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>> {

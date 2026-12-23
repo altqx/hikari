@@ -106,7 +106,7 @@ impl Actions<'_> {
 async fn write(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
     let app = flow.source_control.update(cx, |it, _| it.app());
     let kept: KeptFromAi = cx
-        .update(|_, cx| app.kept_from_ai(&flow.root, cx))
+        .update(|_, cx| app.kept_from_ai(&flow.root, None, cx))
         .map_err(|_| Stop::ByUser)?;
     let of_job = Arc::clone(&kept);
     let told = flow
