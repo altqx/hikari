@@ -10,7 +10,7 @@ use gpui::{
     MouseButton, ParentElement as _, Pixels, PlatformDisplay, Point, Render, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, WeakEntity,
     Window, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div,
-    point, prelude::FluentBuilder as _, px, size,
+    point, prelude::FluentBuilder as _, px, size, transparent_black,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex, window_paddings};
@@ -35,6 +35,7 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
+use crate::panel_drag::{DRAGGED_OPACITY, PanelDrag, PanelDrop, drag_tracker, dropped_on_area};
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
 
@@ -51,7 +52,7 @@ pub const FLOATING_SHADOW_PX: i32 = 8;
 const FRAME_LINE: Pixels = px(1.0);
 
 /// `outer`, a window's bounds, without the shadow the window draws inside them.
-fn without_shadow(outer: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+pub(crate) fn without_shadow(outer: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     let shadow = window_paddings(window);
     Bounds::from_corners(
         outer.origin + point(shadow.left, shadow.top),
@@ -60,7 +61,7 @@ fn without_shadow(outer: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
 }
 
 /// The window bounds that show a frame at `frame`, with the shadow around it.
-fn with_shadow(frame: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+pub(crate) fn with_shadow(frame: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     let shadow = window_paddings(window);
     Bounds::from_corners(
         frame.origin - point(shadow.left, shadow.top),
@@ -93,8 +94,14 @@ fn saved_frame(window: &Window, cx: &App) -> SavedWindowBounds {
 }
 
 /// Whether windows can choose their place. The compositor places them on Wayland.
-fn places_windows(cx: &App) -> bool {
+pub(crate) fn places_windows(cx: &App) -> bool {
     cx.compositor_name() != "Wayland"
+}
+
+/// Whether what is behind a see-through `window` shows. On X11 only with a compositor, which is also
+/// when windows have shadows.
+fn composites(window: &Window) -> bool {
+    cfg!(target_os = "windows") || window_paddings(window) != Edges::default()
 }
 
 /// Grows a window opened at `frame` by the shadow it draws, which only the open window knows.
@@ -399,6 +406,15 @@ pub(crate) fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String
     }
 }
 
+fn tabs_of(panels: &[(DockPanelEntry, DockPlacement)], shown: usize, cx: &App) -> DockLayout {
+    panels
+        .iter()
+        .fold(DockLayout::tabs(), |tabs, (entry, _)| {
+            tabs.panel_view(entry.panel_view(), cx)
+        })
+        .active_index(shown)
+}
+
 type OpenedArea = Rc<RefCell<Option<(Entity<DockArea>, Rc<HeaderState>)>>>;
 
 struct FloatingWindowView {
@@ -484,6 +500,8 @@ impl Render for FloatingWindowView {
         };
 
         let group_count = area_tab_group_count(self.area.read(cx));
+        let docks = places_windows(cx) && !self.host.read(cx).dock_area.read(cx).is_locked();
+        self.a11y.header.docks_by_drag.set(docks);
         self.a11y.header.moves_window.set(group_count == 1);
         let win_id = self.window_id;
         let header = if group_count >= 2 {
@@ -606,6 +624,7 @@ impl Render for FloatingWindowView {
                         "hikari-floating-move",
                         move_span,
                         self.a11y.header.move_press.clone(),
+                        docks,
                     ))
                     .child(menu_button)
                     .on_mouse_down(MouseButton::Left, |event, _, cx| {
@@ -638,12 +657,20 @@ impl Render for FloatingWindowView {
 
         let host_for_key = self.host.clone();
         let unlined = unlined_sides(window);
+        let dragged = self
+            .host
+            .read(cx)
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.moves(self.window_id));
+        let seen_through = dragged && composites(window);
         v_flex()
             .id(self.shell_id.clone())
             .relative()
             .size_full()
             .ui_font(cx)
             .text_color(palette.text)
+            .child(drag_tracker(self.host.clone()))
             .capture_any_mouse_down(report_moved_focus)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (handler, main_window, active_panel) = {
@@ -663,6 +690,7 @@ impl Render for FloatingWindowView {
                 v_flex()
                     .size_full()
                     .bg(palette.panel)
+                    .when(seen_through, |frame| frame.opacity(DRAGGED_OPACITY))
                     .when(unlined.top, |frame| frame.border_t(FRAME_LINE))
                     .when(unlined.right, |frame| frame.border_r(FRAME_LINE))
                     .when(unlined.bottom, |frame| frame.border_b(FRAME_LINE))
@@ -710,6 +738,7 @@ pub struct FloatingHost {
     pub(crate) open_menu: Option<String>,
     pub(crate) open_window_menu: Option<WindowId>,
     pub(crate) panel_headers: HashMap<String, PanelHeaderDescriptor>,
+    pub(crate) drag: Option<PanelDrag>,
 }
 
 impl FloatingHost {
@@ -739,6 +768,7 @@ impl FloatingHost {
             open_menu: None,
             open_window_menu: None,
             panel_headers: HashMap::new(),
+            drag: None,
         }
     }
 
@@ -901,6 +931,66 @@ impl FloatingHost {
             .or_insert_with(|| SavedWindowBounds::from_gpui(WindowBounds::Windowed(bounds)));
     }
 
+    /// Makes the next window `panel_name` floats in open at `frame`, at its last size when `frame`
+    /// has none.
+    pub(crate) fn float_next_at(&mut self, panel_name: &str, mut frame: Bounds<Pixels>) {
+        if frame.size.width <= px(0.0) || frame.size.height <= px(0.0) {
+            let last = self.remembered_bounds.get(panel_name).cloned();
+            let last = last.unwrap_or_else(|| SavedWindowBounds::default_floating(0));
+            frame.size = last.to_gpui().get_bounds().size;
+        }
+        self.remembered_bounds.insert(
+            panel_name.to_owned(),
+            SavedWindowBounds::from_gpui(WindowBounds::Windowed(frame)),
+        );
+    }
+
+    /// The dock area of the main window or of a floating one.
+    pub(crate) fn area_in(&self, window: WindowId) -> Option<Entity<DockArea>> {
+        if window == self.main_window.window_id() {
+            return Some(self.dock_area.clone());
+        }
+        self.windows.get(&window).map(|record| record.area.clone())
+    }
+
+    /// The host's windows, the active one first and the main window last.
+    pub(crate) fn windows_from_front(&self, cx: &App) -> Vec<AnyWindowHandle> {
+        let mut floats: Vec<_> = self.windows.values().map(|record| record.window).collect();
+        let active = cx.active_window().map(|window| window.window_id());
+        floats.sort_by_key(|window| {
+            let id = window.window_id();
+            (Some(id) != active, std::cmp::Reverse(id.as_u64()))
+        });
+        floats.push(self.main_window);
+        floats
+    }
+
+    /// Records panels that were docked into the floating `window`.
+    pub(crate) fn adopt(
+        &mut self,
+        panels: Vec<FloatingEntry>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let win_id = window.window_id();
+        let Some(record) = self.windows.get(&win_id) else {
+            return;
+        };
+        let last_bounds = record.last_bounds.clone();
+        for floating in panels {
+            self.entries.insert(
+                floating.panel_name.clone(),
+                FloatingEntry {
+                    window,
+                    last_bounds: last_bounds.clone(),
+                    ..floating
+                },
+            );
+        }
+        self.sync_window_record(win_id, cx);
+        cx.notify();
+    }
+
     fn active_panel_in_window(
         &self,
         win_id: WindowId,
@@ -958,48 +1048,64 @@ impl FloatingHost {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
+        Self::tear_out_group(host, &[panel_name.to_owned()], 0, window, cx)
+    }
+
+    /// Moves docked panels into one floating window, as tabs with `shown` in front.
+    pub(crate) fn tear_out_group(
+        host: Entity<Self>,
+        panel_names: &[String],
+        shown: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
         let setup = (|| -> Result<_, DockError> {
             let (dock_area, catalog, bounds) = {
                 let state = host.read(cx);
                 if state.dock_area.read(cx).is_locked() {
                     return Err(DockError::LayoutLocked);
                 }
-                if state.entries.contains_key(panel_name) {
-                    return Err(DockError::AlreadyFloating(panel_name.to_string()));
+                if let Some(name) = panel_names.iter().find(|name| state.is_floating(name)) {
+                    return Err(DockError::AlreadyFloating(name.clone()));
                 }
-                let bounds = state
-                    .remembered_bounds
-                    .get(panel_name)
+                let bounds = panel_names
+                    .get(shown)
+                    .and_then(|name| state.remembered_bounds.get(name))
                     .cloned()
                     .unwrap_or_else(|| SavedWindowBounds::default_floating(state.windows.len()));
                 (state.dock_area.clone(), state.catalog.clone(), bounds)
             };
 
-            let entry = catalog
-                .get(panel_name)
-                .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
-            if !entry.meta().floatable {
-                return Err(DockError::NotFloatable(panel_name.to_string()));
+            let mut panels = Vec::with_capacity(panel_names.len());
+            for name in panel_names {
+                let entry = catalog
+                    .get(name)
+                    .ok_or_else(|| DockError::PanelNotFound(name.clone()))?;
+                if !entry.meta().floatable {
+                    return Err(DockError::NotFloatable(name.clone()));
+                }
+                let placement = find_panel_placement(dock_area.read(cx), entry.panel_id(cx))
+                    .unwrap_or(entry.meta().preferred_placement);
+                panels.push((entry, placement));
             }
-            let panel_id = entry.panel_id(cx);
-            let placement = find_panel_placement(dock_area.read(cx), panel_id)
-                .unwrap_or(entry.meta().preferred_placement);
 
             dock_area.update(cx, |area, cx| {
-                entry.remove_from_dock(area, window, cx);
+                for (entry, _) in &panels {
+                    entry.remove_from_dock(area, window, cx);
+                }
             });
-            Ok((entry, placement, reachable(bounds, window.display(cx), cx)))
+            Ok((panels, reachable(bounds, window.display(cx), cx)))
         })();
 
-        let (entry, placement, bounds) = match setup {
+        let (panels, bounds) = match setup {
             Ok(v) => v,
             Err(err) => return Task::ready(Err(err)),
         };
 
         // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
         window.activate_window();
-        let opening =
-            Self::open_floating_window(host.clone(), entry.clone(), placement, bounds, cx);
+        let layout = tabs_of(&panels, shown, cx);
+        let opening = Self::open_floating_layout(host.clone(), layout, panels.clone(), bounds, cx);
         cx.spawn(async move |cx| {
             let result = opening.await;
             if result.is_err() {
@@ -1010,7 +1116,10 @@ impl FloatingHost {
                     };
                     let _ = main_window.update(cx, |_, window, cx| {
                         dock_area.update(cx, |area, cx| {
-                            area.add_panel_view(entry.panel_view(), placement, None, window, cx);
+                            for (entry, placement) in panels {
+                                let view = entry.panel_view();
+                                area.add_panel_view(view, placement, None, window, cx);
+                            }
                         });
                     });
                 });
@@ -1025,28 +1134,42 @@ impl FloatingHost {
         panel_name: &str,
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
-        let detached = host.update(cx, |host, cx| {
-            let floating = host.entries.remove(panel_name)?;
-            host.scale_guards.remove(panel_name);
-            let bounds = host
-                .remembered_bounds
-                .get(panel_name)
-                .cloned()
-                .unwrap_or_else(|| floating.last_bounds.clone());
-            let win_id = floating.window.window_id();
-            host.remove_from_window_record(win_id, panel_name, &floating.entry, true, cx);
-            Some((floating, bounds))
+        Self::detach_group(host, &[panel_name.to_owned()], 0, cx)
+    }
+
+    /// Moves panels out of the floating window they share with others into one of their own.
+    pub(crate) fn detach_group(
+        host: &Entity<Self>,
+        panel_names: &[String],
+        shown: usize,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
+        let detached: Vec<(FloatingEntry, SavedWindowBounds)> = host.update(cx, |host, cx| {
+            panel_names
+                .iter()
+                .filter_map(|name| {
+                    let floating = host.entries.remove(name)?;
+                    host.scale_guards.remove(name);
+                    let bounds = host
+                        .remembered_bounds
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| floating.last_bounds.clone());
+                    let win_id = floating.window.window_id();
+                    host.remove_from_window_record(win_id, name, &floating.entry, true, cx);
+                    Some((floating, bounds))
+                })
+                .collect()
         });
-        let Some((floating, bounds)) = detached else {
-            return Task::ready(Err(DockError::PanelNotFound(panel_name.to_string())));
+        let Some((_, bounds)) = detached.get(shown).or(detached.first()).cloned() else {
+            return Task::ready(Err(DockError::PanelNotFound(panel_names.concat())));
         };
-        Self::open_floating_window(
-            host.clone(),
-            floating.entry,
-            floating.last_placement,
-            bounds,
-            cx,
-        )
+        let panels: Vec<_> = detached
+            .into_iter()
+            .map(|(floating, _)| (floating.entry, floating.last_placement))
+            .collect();
+        let layout = tabs_of(&panels, shown, cx);
+        Self::open_floating_layout(host.clone(), layout, panels, bounds, cx)
     }
 
     /// Moves floating windows that can't be reached any more onto the main window's screen.
@@ -1209,6 +1332,10 @@ impl FloatingHost {
                           event: &DockEvent,
                           window: &mut Window,
                           cx: &mut Context<FloatingWindowView>| {
+                        if let DockEvent::DragDrop { item, target } = event {
+                            let target = PanelDrop::on(*target, window);
+                            dropped_on_area(&view.host.clone(), item, target, cx);
+                        }
                         if matches!(event, DockEvent::LayoutChanged) {
                             view.sync_os_title(window, cx);
                             let host = host_for_layout.clone();
@@ -1248,7 +1375,8 @@ impl FloatingHost {
                 view.sync_os_title(window, cx);
                 view
             });
-            cx.new(|cx| Root::new(view, window, cx))
+            // The view fills the window, so the kit's background only shows while it is dragged.
+            cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
         });
 
         cx.spawn(async move |cx| {
