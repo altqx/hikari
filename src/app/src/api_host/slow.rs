@@ -16,9 +16,10 @@ use hikari_seams::{
     SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
     SubtitleSurface,
 };
-use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
+use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
+use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 
 /// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
 #[derive(Clone)]
@@ -420,7 +421,7 @@ impl Desk {
                 path: video.path.clone(),
                 matrix: None,
             };
-            self.video = Some((opened, self.decoders.open(&video.path).ok()?));
+            self.video = Some((opened, self.open(&video.path).ok()?));
         }
         let (open, decoder) = self.video.as_mut()?;
         if let Some(matrix) = video.matrix.filter(|_| open.matrix != video.matrix) {
@@ -430,6 +431,14 @@ impl Desk {
             open.matrix = video.matrix;
         }
         Some(decoder.as_mut())
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        let spec = path.to_string_lossy();
+        if is_dummy_video(&spec) {
+            return Ok(Box::new(DummyVideoDecoder::from_spec(&spec)?));
+        }
+        self.decoders.open(path)
     }
 
     fn small(

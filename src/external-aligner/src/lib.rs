@@ -212,6 +212,13 @@ pub fn wav_bytes(samples: &[i16], sample_rate: u32) -> Vec<u8> {
     out
 }
 
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut folder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(path)
+}
+
 struct DirGuard(PathBuf);
 
 impl Drop for DirGuard {
@@ -302,7 +309,7 @@ pub fn run_aligner(
         .map_or(0, |d| d.as_nanos());
     let seq = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
     let work_dir = work_root.join(format!("align-{}-{stamp}-{seq}", std::process::id()));
-    if std::fs::create_dir_all(work_root).is_err() || std::fs::create_dir(&work_dir).is_err() {
+    if std::fs::create_dir_all(work_root).is_err() || create_private_dir(&work_dir).is_err() {
         return ended(
             AlignOutcomeKind::Failed,
             "The aligner's work folder could not be made.",
@@ -405,7 +412,7 @@ mod tests {
     }
 
     const FAKE_ALIGNER: &str = r#"#!/bin/sh
-[ "$(cat clip.txt)" = "twinkle star" ] && [ "$(wc -c < clip.wav)" -eq 64044 ] || exit 3
+[ "$(cat clip.txt)" = "twinkle star" ] && [ -z "$(find . -maxdepth 0 -perm /077)" ] && [ "$(wc -c < clip.wav)" -eq 64044 ] || exit 3
 case "$*" in
 "clip.wav --output_dir . --output_format json --language en")
     echo '{"word_segments": [{"word": " twinkle", "start": 0.1, "end": 0.6}, {"word": "star"}]}' > clip.json ;;
