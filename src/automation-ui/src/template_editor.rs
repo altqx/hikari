@@ -1545,6 +1545,41 @@ impl TemplateEditorController {
         )
     }
 
+    pub fn delete_current(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        let rows = self.templates(session);
+        let Some(at) = rows.iter().position(|row| Some(row.id) == self.current) else {
+            return false;
+        };
+        if !self.editable {
+            return false;
+        }
+        let trusted = self.trusted(session);
+        let id = rows[at].id;
+        let delete = Command::new(
+            b"Delete template".to_vec(),
+            session.revision(),
+            BTreeSet::from([id]),
+            false,
+            move |document: &mut SubtitleDocument| {
+                document.remove_lines_if(|line| line.id == id);
+                true
+            },
+        );
+        if session.run(delete).is_err() {
+            return false;
+        }
+        if trusted {
+            self.keep_trust(session);
+        }
+        let next = rows.get(at + 1).or_else(|| rows.get(at.checked_sub(1)?));
+        self.current = next.map(|row| row.id);
+        self.document_edited_count += 1;
+        self.refresh(session);
+        self.schedule_preview(session);
+        true
+    }
+
     pub fn insert_preset(&mut self, index: usize, session: &mut DocumentSession) -> bool {
         let Some(preset) = load_preset_at(index, &self.plugin_presets) else {
             return false;

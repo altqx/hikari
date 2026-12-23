@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, Point, Render, ScrollHandle, SharedString, Size, StyledText, Subscription, TextRun,
-    UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point, prelude::*,
-    px, size,
+    MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Size, StyledText,
+    Subscription, TextRun, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div,
+    fill, point, prelude::*, px, size,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp, TextDecoration,
@@ -59,6 +59,7 @@ const TRUST_GUIDE_PANEL: &str = "NodeGraph";
 
 const NEW_TEMPLATE: &str = "template-editor.new";
 const NEW_FROM_PRESET: &str = "template-editor.preset";
+const DELETE_TEMPLATE: &str = "template-editor.delete";
 
 const NEW_ROWS: [(&str, &str); 9] = [
     ("template syl", "template-editor-template-for-each-syllable"),
@@ -697,9 +698,49 @@ impl TemplateEditorView {
                     index.is_some_and(|index| c.insert_preset(index, session))
                 });
             }
+            DELETE_TEMPLATE => return self.delete_template(cx),
             _ => return false,
         }
         true
+    }
+
+    /// Whether the selected template can be deleted here. In an `.ass` the Grid does that.
+    fn can_delete(&self, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
+        editor.makes_lines_live()
+            && self
+                .read(cx, |c, _| c.editable() && c.current().is_some())
+                .unwrap_or(false)
+    }
+
+    fn delete_template(&mut self, cx: &mut Context<Self>) -> bool {
+        self.can_delete(cx)
+            && self
+                .edit(cx, TemplateEditorController::delete_current)
+                .unwrap_or(false)
+    }
+
+    fn open_row_menu(
+        &mut self,
+        row: LineId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editor.read(cx).makes_lines_live() {
+            return;
+        }
+        self.edit(cx, |c, session| c.set_current(Some(row), session));
+        let delete = MenuItem::literal(DELETE_TEMPLATE, tr(cx, "template-editor-delete"))
+            .icon("delete")
+            .enabled(self.can_delete(cx));
+        let this = cx.weak_entity();
+        let menu =
+            ContextMenuSpec::new(at, vec![delete.into()]).on_activate(move |id, args, _, cx| {
+                this.update(cx, |this, cx| this.insert_menu_row(id, args, cx))
+                    .unwrap_or(false)
+            });
+        show_context_menu(window, cx, menu);
     }
 
     fn preset_rows(&self, cx: &App) -> Vec<MenuItem> {
@@ -1157,6 +1198,12 @@ impl TemplateEditorView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit(cx, |c, session| c.set_current(Some(id), session));
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_row_menu(id, event.position, window, cx);
+                }),
+            )
             .hk_tooltip_after(tip, TIP_DELAY)
             .into_any_element()
     }
@@ -1226,7 +1273,11 @@ impl TemplateEditorView {
                             .track_focus(&self.list_focus)
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                                 let key = &event.keystroke;
-                                if !key.modifiers.modified() && this.choose_by_key(&key.key, cx) {
+                                let deletes = key.key == "delete" && this.can_delete(cx);
+                                if !key.modifiers.modified()
+                                    && (deletes && this.delete_template(cx)
+                                        || this.choose_by_key(&key.key, cx))
+                                {
                                     cx.stop_propagation();
                                 }
                             }))
