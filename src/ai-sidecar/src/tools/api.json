@@ -7102,6 +7102,10 @@
             "minimum": 0,
             "description": "How many files are left out because of ai.exclude."
           },
+          "leftOutBecause": {
+            "type": "string",
+            "description": "Why all files of a Project are left out, when its settings can't be read."
+          },
           "branches": {
             "type": "array",
             "items": {
@@ -7244,6 +7248,10 @@
           "shortened": {
             "type": "boolean",
             "description": "Some changes didn't fit."
+          },
+          "leftOutBecause": {
+            "type": "string",
+            "description": "Why all files of a Project are left out, when its settings can't be read."
           }
         },
         "required": [
@@ -7418,6 +7426,10 @@
               "kept_from_ai"
             ],
             "description": "Why it goes no further back."
+          },
+          "leftOutBecause": {
+            "type": "string",
+            "description": "Why all files of a Project are left out, when its settings can't be read."
           }
         },
         "required": [
@@ -8143,6 +8155,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "How many threads are left out because of ai.exclude."
+          },
+          "leftOutBecause": {
+            "type": "string",
+            "description": "Why all files of a Project are left out, when its settings can't be read."
           },
           "runs": {
             "type": "array",

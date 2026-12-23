@@ -133,6 +133,8 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
     write("secret.txt", "password");
     let kept = json!({ "path": "secret.txt" });
     assert_eq!(refused("vcs.log", kept), VcsProblem::NoFile);
+    let around = json!({ "path": "x/../secret.txt" });
+    assert_eq!(refused("vcs.log", around), VcsProblem::NoFile);
     let status = run("vcs.status", json!({})).unwrap();
     assert_eq!(
         status["changes"],

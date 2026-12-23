@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use hikari_api::{
     Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
     CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
     MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginHost, PluginReview, PluginRun,
-    PluginState, Problems, ProjectHost, ProjectState, RowMarks, SmallFrames, StatusItemChange,
-    StatusItemSet, VcsFailure, VcsFile, VcsPort, VcsRefs, VideoFrameData, VideoFrameRequest,
-    WorkspaceDocument, errors,
+    PluginState, Problems, ProjectHost, ProjectList, ProjectState, RowMarks, SmallFrames,
+    StatusItemChange, StatusItemSet, VcsFailure, VcsFile, VcsPort, VcsRefs, VideoFrameData,
+    VideoFrameRequest, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
 use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
@@ -1011,8 +1012,12 @@ impl ProjectHost for TwoWindows {
         })
     }
 
-    fn ai_exclude(&self, _: &str) -> Vec<String> {
-        Vec::new()
+    fn kept_from_ai(&self, _: &Path) -> ProjectList {
+        ProjectList::NoProject
+    }
+
+    fn unreadable_settings(&self, _: &Path) -> String {
+        String::new()
     }
 }
 

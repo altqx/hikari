@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::App;
 use hikari_api::registry::{ApiResult, fail};
 use hikari_api::{
     Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
-    ProjectState, Registry, errors, project_of_call,
+    ProjectList, ProjectState, Registry, errors, project_of_call,
 };
 use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
@@ -38,8 +39,12 @@ impl ProjectHost for ProjectOfCall {
         self.0.clone()
     }
 
-    fn ai_exclude(&self, _: &str) -> Vec<String> {
-        Vec::new()
+    fn kept_from_ai(&self, _: &Path) -> ProjectList {
+        ProjectList::NoProject
+    }
+
+    fn unreadable_settings(&self, _: &Path) -> String {
+        String::new()
     }
 }
 

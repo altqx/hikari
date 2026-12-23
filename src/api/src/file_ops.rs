@@ -4,11 +4,10 @@ use hikari_base64::{decode as b64_decode, encode as b64_encode};
 use hikari_workspace::is_video_extension;
 use serde_json::{Value, json};
 
-use crate::folder::{
-    AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside, weakly_canonical,
-};
+use crate::folder::{AI_EXCLUDE_DEFAULTS, folder_entries, path_inside, weakly_canonical};
 use crate::guarded_places::{GuardedPath, guarded_path};
-use crate::host::{ApiHost, FileHost, StagedFile};
+use crate::host::{ApiHost, FileHost, ProjectHost, StagedFile};
+use crate::kept_files::{Kept, KeptFiles, ProjectList};
 use crate::registry::{
     Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err,
     err_with, errors, fail, fail_with,
@@ -65,54 +64,62 @@ fn inside(folder: &GrantedFolder, path: &str) -> Result<PathBuf, Box<ApiError>> 
     })
 }
 
-fn ai_excludes(host: &ApiHost<'_>, caller: &Caller, folder: &GrantedFolder) -> Vec<String> {
-    if !caller.reviewed {
-        return Vec::new();
-    }
-    let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
-        .iter()
-        .map(|glob| (*glob).to_owned())
-        .collect();
-    if let Some(setting) = host
-        .settings
-        .as_deref()
-        .and_then(|settings| settings.find("ai.exclude"))
-    {
-        let listed = setting.value.as_array().into_iter().flatten();
-        globs.extend(listed.filter_map(Value::as_str).map(str::to_owned));
-    }
-    if let Some(project) = host.project {
-        globs.extend(project.ai_exclude(&folder.path));
-    }
-    globs
+struct KeptInFolder<'a> {
+    kept: KeptFiles<Box<dyn Fn(&Path) -> ProjectList + 'a>>,
+    project: Option<&'a dyn ProjectHost>,
+    root: PathBuf,
 }
 
-fn relative_to(folder: &GrantedFolder, real: &Path) -> String {
-    std::fs::canonicalize(&folder.path)
-        .ok()
-        .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
-        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default()
-}
-
-fn check_excluded(
-    globs: &[String],
-    folder: &GrantedFolder,
-    path: &str,
-    real: &Path,
-    is_folder: bool,
-) -> Result<(), Box<ApiError>> {
-    if globs.is_empty()
-        || !(excluded_path(path, is_folder, globs)
-            || excluded_path(&relative_to(folder, real), is_folder, globs))
-    {
-        return Ok(());
+impl<'a> KeptInFolder<'a> {
+    /// `None` when the caller isn't an AI.
+    fn new(host: &'a ApiHost<'_>, caller: &Caller, folder: &GrantedFolder) -> Option<Self> {
+        if !caller.reviewed {
+            return None;
+        }
+        let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
+            .iter()
+            .map(|glob| (*glob).to_owned())
+            .collect();
+        if let Some(setting) = host
+            .settings
+            .as_deref()
+            .and_then(|settings| settings.find("ai.exclude"))
+        {
+            let listed = setting.value.as_array().into_iter().flatten();
+            globs.extend(listed.filter_map(Value::as_str).map(str::to_owned));
+        }
+        let root = PathBuf::from(&folder.path);
+        let real_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let project = host.project;
+        let read = move |folder: &Path| {
+            project.map_or(ProjectList::NoProject, |project| {
+                project.kept_from_ai(folder)
+            })
+        };
+        Some(Self {
+            kept: KeptFiles::new(globs, vec![root.clone(), real_root], Box::new(read)),
+            project,
+            root,
+        })
     }
-    Err(err_with(
-        errors::REFUSED,
-        format!("\"{path}\" matches ai.exclude, so it is never sent to AI."),
-        json!({ "path": path, "reason": "excluded" }),
-    ))
+
+    fn check(&self, path: &str, real: &Path, is_folder: bool) -> Result<(), Box<ApiError>> {
+        let named = self.root.join(path);
+        let looks = [named.as_path(), real].map(|path| self.kept.look_at(path, is_folder));
+        let listed = || format!("\"{path}\" matches ai.exclude, so it is never sent to AI.");
+        let why = match looks {
+            [Kept::No, Kept::No] => return Ok(()),
+            [Kept::Listed, _] | [_, Kept::Listed] => listed(),
+            [Kept::Unreadable(file), _] | [_, Kept::Unreadable(file)] => self
+                .project
+                .map_or_else(listed, |project| project.unreadable_settings(&file)),
+        };
+        Err(err_with(
+            errors::REFUSED,
+            why,
+            json!({ "path": path, "reason": "excluded" }),
+        ))
+    }
 }
 
 fn is_media_file(path: &str) -> bool {
@@ -173,8 +180,9 @@ fn named(
             json!({ "reason": "folder" }),
         ));
     }
-    let globs = ai_excludes(host, caller, &folder);
-    check_excluded(&globs, &folder, path, &real, false)?;
+    if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
+        kept.check(path, &real, false)?;
+    }
     let resolved = real.to_string_lossy().into_owned();
     Ok(GrantedFile {
         handle: api.grant_file(&caller.id, &resolved, folder.writable),
@@ -193,8 +201,10 @@ fn list_folder(
 ) -> Result<(Vec<Value>, bool), Box<ApiError>> {
     let folder = granted_folder(api, host, caller, handle)?;
     let real = inside(&folder, path)?;
-    let globs = ai_excludes(host, caller, &folder);
-    check_excluded(&globs, &folder, path, &real, true)?;
+    let kept = KeptInFolder::new(host, caller, &folder);
+    if let Some(kept) = &kept {
+        kept.check(path, &real, true)?;
+    }
     let Some(listed) = folder_entries(Path::new(&folder.path), &real) else {
         return Err(err_with(
             errors::NOT_FOUND,
@@ -209,10 +219,10 @@ fn list_folder(
         } else {
             format!("{path}/{}", entry.name)
         };
-        let allowed = globs.is_empty()
-            || inside(&folder, &inner).is_ok_and(|real| {
-                check_excluded(&globs, &folder, &inner, &real, entry.folder).is_ok()
-            });
+        let allowed = kept.as_ref().is_none_or(|kept| {
+            inside(&folder, &inner)
+                .is_ok_and(|real| kept.check(&inner, &real, entry.folder).is_ok())
+        });
         if allowed {
             entries.push(json!({ "path": inner, "folder": entry.folder }));
         }

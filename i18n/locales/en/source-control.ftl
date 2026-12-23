@@ -636,6 +636,7 @@ source-control-pr-submit = Submit review
 source-control-pr-submit-as = Submit as…
 source-control-pr-maybe-sent = { $name } didn’t answer in time. What you sent may have arrived, so look for it before you send it again.
 source-control-pr-new-commits = There are new commits.
+source-control-pr-default-branch = The repository’s default branch
 source-control-pr-new-commits-wait = There are new commits. You can show them once your comments are sent or removed.
 source-control-pr-show-new-commits = Show them
 source-control-pr-read-the-rest = Read the rest in the browser

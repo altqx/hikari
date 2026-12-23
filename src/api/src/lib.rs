@@ -12,6 +12,7 @@ pub mod formats;
 pub mod guarded_places;
 pub mod host;
 mod karaoke_ops;
+mod kept_files;
 mod mark_ops;
 pub mod marks;
 mod media_ops;
@@ -64,6 +65,7 @@ pub use host::{
     TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
     WorkspaceDocument,
 };
+pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
 pub use media_ops::composite_overlay;
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};

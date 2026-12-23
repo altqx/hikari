@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
@@ -6,6 +8,7 @@ use serde_json::Value;
 
 use crate::folder_skills::SkillHost;
 use crate::guarded_places::AppPlaces;
+use crate::kept_files::ProjectList;
 use crate::marks::RowMarks;
 use crate::registry::{ApiResult, Caller};
 
@@ -117,7 +120,10 @@ pub trait ProjectHost {
     fn project(&self) -> Option<ProjectState>;
     /// The Project of the main window that has `document` open.
     fn project_of(&self, document: DocumentId) -> Option<ProjectState>;
-    fn ai_exclude(&self, project_root: &str) -> Vec<String>;
+    /// What the Project in `folder` keeps from AI, if there is one.
+    fn kept_from_ai(&self, folder: &Path) -> ProjectList;
+    /// Tells the user that `settings_file` can't be read and what that keeps from AI.
+    fn unreadable_settings(&self, settings_file: &Path) -> String;
 }
 
 pub trait TranslationHost {

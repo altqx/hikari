@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
 use std::fs::{self, File};
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,12 +10,13 @@ use gpui::App;
 use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
     APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, PresenceHost,
-    ProjectHost, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
+    ProjectHost, ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
     TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
 };
+use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, load_registry};
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
@@ -27,6 +28,7 @@ use hikari_shell::{
     document_settings_window,
 };
 use hikari_tools::translation_project::honya_folder_for_document;
+use hikari_vcs_panel::source_control::UNREADABLE_SETTINGS;
 use serde_json::{Value, json};
 
 use super::commands::dispatch_in_main_window;
@@ -198,27 +200,48 @@ impl ProjectHost for ProjectPort<'_, '_> {
             .map(project_state)
     }
 
-    fn ai_exclude(&self, project_root: &str) -> Vec<String> {
-        if project_root.is_empty() {
-            return Vec::new();
-        }
-        project_ai_exclude(Path::new(project_root))
+    fn kept_from_ai(&self, folder: &Path) -> ProjectList {
+        project_list(folder)
+    }
+
+    fn unreadable_settings(&self, settings_file: &Path) -> String {
+        let mut args = FluentArgs::new();
+        args.set("path", settings_file.to_string_lossy());
+        self.0
+            .read(|cx| with_i18n(cx, |i18n| i18n.format(UNREADABLE_SETTINGS, &args)))
     }
 }
 
-pub(crate) fn project_ai_exclude(root: &Path) -> Vec<String> {
-    let Some(setting) = find_setting(ids::AI_EXCLUDE) else {
-        return Vec::new();
-    };
-    let hikari = root.join(".hikari");
+/// What the Project in `folder` keeps from AI. Its local list goes before the shared one.
+pub(crate) fn project_list(folder: &Path) -> ProjectList {
+    let mut is_project = false;
+    let mut found = None;
     for name in ["project.local.toml", "project.toml"] {
-        if let Ok(storage) = load_project_file(&hikari.join(name))
-            && let Some(SettingValue::List(globs)) = storage.read(setting)
-        {
-            return globs;
+        let file = folder.join(".hikari").join(name);
+        if fs::symlink_metadata(&file).is_err_and(|e| is_absent(&e)) {
+            continue;
+        }
+        is_project = true;
+        let Ok(settings) = load_project_file(&file) else {
+            return ProjectList::Unreadable(file);
+        };
+        let list = find_setting(ids::AI_EXCLUDE).and_then(|setting| settings.read(setting));
+        if let (None, Some(SettingValue::List(globs))) = (&found, list) {
+            found = Some(globs);
         }
     }
-    Vec::new()
+    if is_project {
+        ProjectList::Globs(found.unwrap_or_default())
+    } else {
+        ProjectList::NoProject
+    }
+}
+
+fn is_absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 pub(super) struct TranslationPort<'a, 'b> {

@@ -594,6 +594,42 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn the_ai_reads_no_file_of_a_project_whose_settings_cant_be_read(cx: &mut TestAppContext) {
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let show = env::temp_dir().join(format!("hikari-unreadable-project-{}", process::id()));
+    let settings = show.join("ep02/.hikari/project.toml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(show.join("notes.txt"), "text").unwrap();
+    fs::write(show.join("ep02/notes.txt"), "text").unwrap();
+    fs::write(&settings, "version = 1\n").unwrap();
+    let ai = Caller {
+        id: "agent:unreadable-project".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let read = |path: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            with_api_host(cx, |api, host| {
+                let folder = api.grant_folder(&ai.id, &show.to_string_lossy(), false);
+                let params = json!({ "folder": folder, "path": path });
+                api.call(host, &ai, "files.read", &params)
+            })
+        })
+    };
+    read("ep02/notes.txt", cx).unwrap();
+    fs::write(
+        &settings,
+        "<<<<<<< ours\nversion = 1\n=======\n>>>>>>> theirs\n",
+    )
+    .unwrap();
+    let refused = read("ep02/notes.txt", cx).unwrap_err();
+    read("notes.txt", cx).unwrap();
+    fs::remove_dir_all(&show).unwrap();
+    assert_eq!(refused.code, errors::REFUSED);
+    assert_eq!(refused.data["reason"], "excluded");
+}
+
+#[gpui::test]
 fn no_macro_or_templater_starts_without_an_automation_host(cx: &mut TestAppContext) {
     let _host = cx.update(|cx| install_api_host(None, cx));
     let plugin = Caller {

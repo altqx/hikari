@@ -1,5 +1,5 @@
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use hikari_subtitle::{Document, SharedLine};
 use serde::Deserialize;
@@ -265,6 +265,14 @@ impl GitWork {
                 limit,
             } => {
                 let (rev, limit) = (branch.as_deref(), limit.unwrap_or(COMMITS));
+                let is_plain = |path: &str| {
+                    let mut parts = Path::new(path).components();
+                    parts.all(|part| matches!(part, Component::Normal(_)))
+                };
+                if path.as_deref().is_some_and(|path| !is_plain(path)) {
+                    let message = "Give the path from the repository's folder, without “..”.";
+                    return Err(VcsFailure::new(VcsProblem::NoFile, message));
+                }
                 let is_kept = |path: &str| is_kept_back(path) || is_kept_back(&format!("{path}/"));
                 if path.as_deref().is_some_and(is_kept) {
                     return Err(kept_from_ai());

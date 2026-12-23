@@ -36,7 +36,10 @@ pub(crate) use questions::{GO, button, danger, labelled};
 pub(crate) use sign_in::close_dialog;
 pub(crate) use text::{name_list, tr, tr_args, tr_name};
 
-pub use app::{AiQuestion, FolderChosen, KeptFromAi, SourceControlApp, Trash, UnsavedDocument};
+pub use app::{
+    AiQuestion, FolderChosen, KeptFromAi, SourceControlApp, Trash, UNREADABLE_SETTINGS,
+    UnsavedDocument,
+};
 pub use commands::install_source_control_commands;
 pub use line_history::{install_line_history, last_change_of_line};
 pub use panel::{PANEL_SOURCE_CONTROL, SourceControlPanelRegistration, SourceControlPanelView};

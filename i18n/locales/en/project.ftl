@@ -1,3 +1,5 @@
+project-settings-unreadable-kept-from-ai = The settings file of this Project can’t be read, so its files are kept from AI: { $path }
+
 project-in-project-toml-looks-like = { $arg1 } in project.toml looks like a credential, so it is ignored. Keys go in this Project’s credentials file (.hikari/credentials.toml) or this machine’s environment, never in project.toml.
 
 project-project-settings-e7549066 = Project settings

@@ -61,7 +61,7 @@ impl SourceControlApp for TestApp {
         false
     }
     fn kept_from_ai(&self, _: &Path, _: Option<&Path>, _: &App) -> KeptFromAi {
-        Arc::new(|_| true)
+        KeptFromAi::new(|_| Ok(true))
     }
     fn ask_ai(&self, _: AiQuestion, _: &mut App) -> Task<Result<String, String>> {
         Task::ready(Err(String::new()))

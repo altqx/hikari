@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use gpui::{App, AsyncWindowContext, Window};
 use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
@@ -7,7 +6,7 @@ use hikari_vcs::{ChangeSummary, GitEngine, VcsFailure};
 
 use super::actions::Actions;
 use super::app::{AiQuestion, KeptFromAi};
-use super::flow::{Action, Flow, Stop, say, show_failure};
+use super::flow::{Action, Flow, Stop, show_failure};
 use super::text::{name_list, tr, tr_args};
 
 const WRITE_MESSAGE: Action = Action {
@@ -32,7 +31,7 @@ struct ToTell {
 impl ToTell {
     fn read(git: &GitEngine, root: &Path, kept: &KeptFromAi) -> Result<Self, VcsFailure> {
         let status = git.status(root)?;
-        let summary = git.summarise_next_commit(root, &status, |path| kept(path))?;
+        let summary = git.summarise_next_commit(root, &status, |path| kept.keeps(path))?;
         let recent = git.log(root, None, RECENT_COMMITS).unwrap_or_default();
         let recent = recent.into_iter().map(|commit| commit.summary).collect();
         Ok(Self { summary, recent })
@@ -107,12 +106,15 @@ async fn write(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
     let kept: KeptFromAi = cx
         .update(|_, cx| app.kept_from_ai(&flow.root, None, cx))
         .map_err(|_| Stop::ByUser)?;
-    let of_job = Arc::clone(&kept);
+    let of_job = kept.clone();
     let told = flow
         .job(cx, move |git, root| ToTell::read(git, root, &of_job))
         .await?;
     if told.summary.text.is_empty() {
-        say(cx, LogSeverity::Warning, "source-control-message-all-kept");
+        let _ = cx.update(|_, cx| match kept.why(cx) {
+            Some(why) => refuse(why, cx),
+            None => refuse(tr(cx, "source-control-message-all-kept").into(), cx),
+        });
         return Ok(());
     }
     let asked = cx.update(|_, cx| app.ask_ai(told.question(), cx));
@@ -125,7 +127,7 @@ async fn write(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
                 let message = below_the_users_own(&own.unwrap_or_default(), &message);
                 it.set_message(&flow.root, message, cx);
             });
-            say_what_was_kept(&told.summary.kept_back, cx);
+            say_what_was_kept(&told.summary.kept_back, &kept, cx);
         }
         Ok(_) => refuse(tr(cx, "source-control-ai-said-nothing").into(), cx),
         Err(reason) => refuse(reason, cx),
@@ -138,17 +140,20 @@ fn refuse(reason: String, cx: &mut App) {
     post_notice(cx, LogNoticeRequest::new(LogSeverity::Error, title, reason));
 }
 
-fn say_what_was_kept(kept: &[String], cx: &mut App) {
-    if kept.is_empty() {
+fn say_what_was_kept(names: &[String], kept: &KeptFromAi, cx: &mut App) {
+    if names.is_empty() {
         return;
     }
     let title = tr_args(
         cx,
         "source-control-message-files-kept",
-        [("count", kept.len().into())],
+        [("count", names.len().into())],
     );
-    let names = name_list(cx, kept.iter().map(String::as_str));
-    post_notice(cx, LogNoticeRequest::new(LogSeverity::Info, title, names));
+    let mut text = name_list(cx, names.iter().map(String::as_str));
+    if let Some(why) = kept.why(cx) {
+        text = format!("{text}\n{why}");
+    }
+    post_notice(cx, LogNoticeRequest::new(LogSeverity::Info, title, text));
 }
 
 #[cfg(test)]

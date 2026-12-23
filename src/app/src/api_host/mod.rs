@@ -67,7 +67,7 @@ pub(crate) use plugin_calls::{
     marks_of_caller, subscribe_caller,
 };
 use plugins::PluginsPort;
-pub(crate) use ports::project_ai_exclude;
+pub(crate) use ports::project_list;
 use ports::{
     AppCell, DocumentsPort, FilesPort, PresencePort, ProjectPort, ReviewPort, SettingsPort,
     TranslationPort,

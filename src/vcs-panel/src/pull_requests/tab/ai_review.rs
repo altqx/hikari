@@ -35,8 +35,9 @@ impl PullRequestView {
         let (root, changes) = (self.root.clone(), changes.clone());
         let head = self.request.head_commit.clone();
         let (title, description) = (self.request.title.clone(), about.body.clone());
+        let of_job = kept.clone();
         let read = cx.background_spawn(async move {
-            git.changes_for_review(&root, &changes, &head, |path| kept(path))
+            git.changes_for_review(&root, &changes, &head, |path| of_job.keeps(path))
         });
         self.ai_review = Some(cx.spawn_in(window, async move |this, cx| {
             let changes = match read.await {
@@ -51,8 +52,10 @@ impl PullRequestView {
             };
             if changes.summary.text.is_empty() {
                 let _ = this.update(cx, |this, cx| {
-                    let reason = tr(cx, "source-control-message-all-kept");
-                    this.refuse_ai_review(reason.to_string(), cx);
+                    let reason = kept.why(cx);
+                    let reason = reason
+                        .unwrap_or_else(|| tr(cx, "source-control-message-all-kept").to_string());
+                    this.refuse_ai_review(reason, cx);
                 });
                 return;
             }
@@ -67,7 +70,7 @@ impl PullRequestView {
             let answer = asked.await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
                 Ok(answer) => match changes.read_answer(&answer) {
-                    Some(review) => this.take_ai_review(review, &changes, window, cx),
+                    Some(review) => this.take_ai_review(review, (&changes, &kept), window, cx),
                     None => {
                         let reason = tr(cx, "source-control-pr-ai-no-review");
                         this.refuse_ai_review(reason.to_string(), cx);
@@ -89,7 +92,7 @@ impl PullRequestView {
     fn take_ai_review(
         &mut self,
         review: WrittenReview,
-        changes: &ReviewedChanges,
+        (changes, kept): (&ReviewedChanges, &KeptFromAi),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -130,6 +133,7 @@ impl PullRequestView {
             notes.push(tr_args(cx, "source-control-message-files-kept", count).to_string());
             let names = summary.kept_back.iter().map(String::as_str);
             notes.push(name_list(cx, names));
+            notes.extend(kept.why(cx));
         }
         if !notes.is_empty() {
             let title = tr(cx, "source-control-pr-ai-review-ready");
