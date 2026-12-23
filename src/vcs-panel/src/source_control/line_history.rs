@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString, Task};
 use hikari_document::LineId;
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, PickRequest,
     QuickPickItem, command_window, pick_from,
@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::changes::{ShownFile, show_changes_at};
 use super::flow::show_failure;
 use super::panel::age;
-use super::row_marks::{RowMarks, RowMarksHandle, field_name, short_name};
+use super::row_marks::{RowMarks, RowMarksHandle, field_name, setting_is_on, short_name};
 use super::service::SourceControl;
 use super::text::{tr, tr_args, tr_name};
 
@@ -60,7 +60,8 @@ fn who_and_when(commit: &VcsCommit, cx: &App) -> String {
 
 /// Says who last changed `line` of the active document, for a tooltip.
 pub fn last_change_of_line(line: LineId, cx: &mut App) -> Task<Option<SharedString>> {
-    let Some(asked) = ask(Some(line), 1, cx) else {
+    let is_on = setting_is_on(ids::SCM_LINE_HISTORY_HOVER, cx);
+    let Some(asked) = is_on.then(|| ask(Some(line), 1, cx)).flatten() else {
         return Task::ready(None);
     };
     cx.spawn(async move |cx| {

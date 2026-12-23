@@ -200,7 +200,7 @@ HikariSub doesn't ask Forgejo for the last one, because `write:user` also lets i
 
 ### Connect this host
 
-A remote whose host name isn't github.com, gitlab.com, codeberg.org or a saved instance shows **Connect this host…** in the Pull requests side bar and after a push (Q853). The app never guesses from the host name.
+A remote whose host name isn't github.com, gitlab.com, codeberg.org or a saved instance shows **Connect this host…** in the Pull requests side bar (Q853). The first push of a branch to such a host points to it. The app never guesses from the host name.
 
 1. The dialog names the host and asks **Look it up**. The app tries `/api/v4/version` (GitLab, where a "401 needs sign-in" answer also counts), then `/api/v1/version` (Forgejo or Gitea), then `/api/v3/meta` (GitHub Enterprise Server), over HTTPS.
 2. It shows what it found, such as "GitLab 17.6 at git.example.org". The user confirms with **Connect**. If nothing answers, they pick the kind and enter the API URL by hand.
@@ -210,7 +210,7 @@ A remote whose host name isn't github.com, gitlab.com, codeberg.org or a saved i
 
 Q852:
 
-- **HTTPS.** Every Git run gets `GIT_ASKPASS`, a small helper shipped with the app. Git asks the user's own credential helper first. When that has no answer, HikariSub answers for a signed-in Host instance with its Account. Otherwise it shows a dialog, "Sign in to git.example.org", with User name, Password or token, and **Sign in**. HikariSub keeps the answer only until the action that asked ends, for that address and user alone, so a push that has to pull first asks once. It forgets the answer at once when Git refuses it. For an address without encryption, the dialog warns about it. **Cancel** refuses every further prompt of that Git run.
+- **HTTPS.** Every Git run gets `GIT_ASKPASS`, a small helper shipped with the app. Git asks the user's own credential helper first. When that has no answer, HikariSub answers for a signed-in Host instance with its Account. Before a push to a known Host instance where neither has a sign-in, HikariSub offers the Host's own sign-in or **Use a password or token**, which it then keeps to for that Host until it closes. Otherwise it shows a dialog, "Sign in to git.example.org", with User name, Password or token, and **Sign in**. HikariSub keeps the answer only until the action that asked ends, for that address and user alone, so a push that has to pull first asks once. It forgets the answer at once when Git refuses it. For an address without encryption, the dialog warns about it. **Cancel** refuses every further prompt of that Git run.
 - **SSH.** Git uses the user's SSH agent and config. Passphrase prompts and new host key questions show in the app as dialogs, through `SSH_ASKPASS`. A host key question shows the fingerprint and **Trust this host**, which is never the default.
 - **Signing (Q854)** follows the user's Git config. The app adds no switch. Commits the Host verifies show a `verified` badge in history and in pull requests.
 
@@ -252,7 +252,7 @@ Q843:
 - **Discard and reset ask.** "Discard changes to 3 files? This can't be undone." with **Discard** as a danger button, never the default. New files go to the system trash, not away for good. Undo the last commit asks too, and keeps its changes staged.
 - **A rejected push** says that the remote branch has other commits and offers **Pull, then push**. **Force push (with lease)…** is offered only there, asks once more, and runs `--force-with-lease --force-if-includes`, so commits that somebody pushed and this branch never held stay. It's never offered for the branch that the remote itself calls its default, or when the remote names none.
 - **Unsaved work before a pull, switch, merge or stash.** If a tab in the Repository has unsaved changes, a dialog lists them and asks, each time: **Save and continue**, **Stash and continue** (saves, stashes those files with the rest, and pops them back after the switch, as Git allows), or **Cancel**. Tabs whose files change on disk reload afterwards.
-  For a stash, and for aborting a merge or rebase, only **Save and continue** and **Cancel** are offered. If the stashed changes don't fit the branch switched to, they stay in the newest stash and the app says so.
+  For a stash, and for aborting a merge or rebase, only **Save and continue** and **Cancel** are offered. If the stashed changes don't fit the branch switched to, they stay in the newest stash and the app says so. It says so again when the Repository opens the next time and they are still there.
 - **A leftover lock.** When a Git command fails on `index.lock`, or was cancelled and left one, a dialog says so. It offers **Remove the lock** only while no Git command of HikariSub runs there, never as the default, and only for the lock it asked about.
 - **A tab whose file Git changes** (pull, switch, discard or merge) reloads without asking when it has no unsaved changes.
 

@@ -9,10 +9,11 @@ use hikari_document::{
     BackgroundLoadOptions, DocumentId, LineId, Selection, SubtitleDocument, parse_subtitle_file,
 };
 use hikari_seams::{RowMark, RowMarkKind};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, HotkeyWindow, I18nHandle, LocaleChanged, PickRequest, ProblemsHandle,
-    QuickPickItem, WorkspaceHandle, pick_from,
+    QuickPickItem, SettingsChanged, SettingsHandle, WorkspaceHandle, pick_from,
 };
 use hikari_vcs::{
     FileVersion, GitEngine, LineField, RowChange, RowChangeKind, VCS_ROW_MARKS_SOURCE, VcsCommit,
@@ -25,6 +26,7 @@ use super::service::{Repository, SourceControl};
 use super::text::{tr, tr_args, tr_name};
 
 const COMPARE_WITH: &str = "source_control.compare_rows_with";
+const ANY_WINDOW: WindowId = WindowId(0);
 const LAST_COMMIT: &str = "HEAD";
 const AFTER_AN_EDIT: Duration = Duration::from_millis(300);
 const RECENT_COMMITS: usize = 30;
@@ -75,6 +77,11 @@ pub struct RowMarks {
     _watches: Vec<Subscription>,
 }
 
+pub(super) fn setting_is_on(id: &str, cx: &App) -> bool {
+    let settings = cx.try_global::<SettingsHandle>();
+    settings.is_none_or(|settings| settings.0.read(cx).boolean(id, ANY_WINDOW))
+}
+
 /// A ref or commit as the user knows it.
 pub(super) fn short_name(revision: &str) -> String {
     let kinds = ["refs/heads/", "refs/remotes/", "refs/tags/"];
@@ -117,6 +124,15 @@ impl RowMarks {
         }
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|it| it.0.clone()) {
             watches.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| this.publish(cx)));
+        }
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|it| it.0.clone()) {
+            watches.push(
+                cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::SCM_ROW_MARKS) {
+                        this.publish(cx);
+                    }
+                }),
+            );
         }
         Self {
             source_control,
@@ -265,7 +281,8 @@ impl RowMarks {
             return;
         };
         let name = short_name(self.revision());
-        let changes = self.changes.iter();
+        let is_on = setting_is_on(ids::SCM_ROW_MARKS, cx);
+        let changes = self.changes.iter().filter(|_| is_on);
         let marks = changes.map(|change| mark(change, &name, cx)).collect();
         problems.update(cx, |problems, cx| {
             problems.replace_row_marks(VCS_ROW_MARKS_SOURCE, marks, cx);

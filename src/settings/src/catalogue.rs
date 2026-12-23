@@ -412,6 +412,11 @@ pub const CATALOGUE_SECTIONS: &[CatalogueSection] = &[
         keywords_ftl: None,
     },
     CatalogueSection {
+        id: "sourceControl.grid",
+        title_ftl: "source-control-options-grid",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
         id: "ai.aiFeatures",
         title_ftl: "options-ai-features",
         keywords_ftl: None,
@@ -1308,6 +1313,18 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         section: "sourceControl.pullRequests",
         label_ftl: "source-control-options-notifications",
         description_ftl: Some("source-control-options-notifications-help"),
+    },
+    CatalogueRow {
+        setting: "scm.rowMarks",
+        section: "sourceControl.grid",
+        label_ftl: "source-control-options-row-marks",
+        description_ftl: Some("source-control-options-row-marks-help"),
+    },
+    CatalogueRow {
+        setting: "scm.lineHistoryHover",
+        section: "sourceControl.grid",
+        label_ftl: "source-control-options-line-history",
+        description_ftl: Some("source-control-options-line-history-help"),
     },
     CatalogueRow {
         setting: "ai.off",

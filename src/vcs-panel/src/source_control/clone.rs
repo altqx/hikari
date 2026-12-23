@@ -71,6 +71,16 @@ impl ClonePlace {
 
 impl EventEmitter<Accepted> for CloneFields {}
 
+/// What a clone dialog starts with.
+#[derive(Default)]
+struct Start {
+    address: String,
+    parent: Option<String>,
+    name: String,
+    suggested_name: String,
+    trusts: bool,
+}
+
 struct Wanted {
     address: String,
     dest: PathBuf,
@@ -80,14 +90,15 @@ struct Wanted {
 impl CloneFields {
     fn new(
         app: Rc<dyn SourceControlApp>,
-        address: String,
+        start: Start,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let parent = app.projects_folder(cx).to_string_lossy().into_owned();
-        let address = cx.new(|cx| InputState::new(window, cx).default_value(address));
+        let usual = || app.projects_folder(cx).to_string_lossy().into_owned();
+        let parent = start.parent.unwrap_or_else(usual);
+        let address = cx.new(|cx| InputState::new(window, cx).default_value(start.address));
         let parent = cx.new(|cx| InputState::new(window, cx).default_value(parent));
-        let name = cx.new(|cx| InputState::new(window, cx));
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(start.name));
         for field in [&address, &parent, &name] {
             cx.subscribe_in(
                 field,
@@ -120,8 +131,8 @@ impl CloneFields {
             address,
             parent,
             name,
-            suggested_name: String::new(),
-            trusts: false,
+            suggested_name: start.suggested_name,
+            trusts: start.trusts,
             place: ClonePlace::default(),
             known: None,
             _look: Task::ready(()),
@@ -163,6 +174,17 @@ impl CloneFields {
             });
         }));
         cx.notify();
+    }
+
+    /// What a new dialog starts with after the user picked `address` at a site.
+    fn start_again(&self, address: String, cx: &App) -> Start {
+        Start {
+            address,
+            parent: Some(self.parent.read(cx).value().to_string()),
+            name: self.name.read(cx).value().to_string(),
+            suggested_name: self.suggested_name.clone(),
+            trusts: self.trusts,
+        }
     }
 
     fn site_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
@@ -351,11 +373,11 @@ async fn pick_repository(
 
 fn clone_dialog(
     app: Rc<dyn SourceControlApp>,
-    address: String,
+    start: Start,
     window: &mut Window,
     cx: &mut App,
 ) -> (DialogSpec, Entity<CloneFields>) {
-    let body = cx.new(|cx| CloneFields::new(app, address, window, cx));
+    let body = cx.new(|cx| CloneFields::new(app, start, window, cx));
     accept_on_enter(&body, CLONE_DIALOG, window, cx);
     let first = body.read(cx).address.read(cx).focus_handle(cx);
     let state = body.clone();
@@ -426,11 +448,11 @@ async fn ask_and_clone(
     cx: &mut AsyncWindowContext,
 ) -> Result<(), Stop> {
     let app = source_control.read_with(cx, |it, _| it.app());
-    let mut address = String::new();
+    let mut start = Start::default();
     let wanted = loop {
         let mut fields = None;
         let pressed = ask(cx, |window, cx| {
-            let (spec, body) = clone_dialog(Rc::clone(&app), address.clone(), window, cx);
+            let (spec, body) = clone_dialog(Rc::clone(&app), start, window, cx);
             fields = Some(body);
             spec
         })
@@ -438,9 +460,11 @@ async fn ask_and_clone(
         let fields = fields.ok_or(Stop::ByUser)?;
         if pressed == FROM_SITE {
             let found = fields.update(cx, |it, _| std::mem::take(&mut it.found));
-            if let Some(picked) = pick_repository(found, cx).await {
-                address = picked;
-            }
+            let picked = pick_repository(found, cx).await;
+            start = fields.read_with(cx, |it, cx| {
+                let typed = || it.address.read(cx).value().to_string();
+                it.start_again(picked.unwrap_or_else(typed), cx)
+            });
             continue;
         }
         let wanted = fields.read_with(cx, |it, cx| it.wanted(cx));

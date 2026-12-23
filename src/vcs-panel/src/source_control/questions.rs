@@ -20,6 +20,7 @@ pub(super) const USE_LFS: &str = "lfs";
 pub(super) const NEW_BRANCH: &str = "branch";
 pub(super) const STASH: &str = "stash";
 pub(super) const FORCE: &str = "force";
+pub(super) const USE_PASSWORD: &str = "password";
 pub(super) const WITHOUT_IGNORE_FILE: &str = "without";
 
 pub(super) const FIELD_WIDTH: f32 = 300.0;
@@ -250,6 +251,28 @@ pub(super) fn rejected_push(on: &str, can_force: bool, cx: &App) -> DialogSpec {
         .message(tr_name(cx, "source-control-rejected-question", on))
         .buttons(buttons)
         .default_button(GO)
+}
+
+pub(super) fn sign_in_first(host: &str, cx: &App) -> DialogSpec {
+    DialogSpec::new(
+        "sourceControlQuestion",
+        "source-control-account-sign-in-title",
+    )
+    .message(tr_name(cx, "source-control-sign-in-first", host))
+    .buttons(vec![
+        button(
+            GO,
+            "source-control-account-sign-in",
+            DialogButtonRole::Primary,
+        ),
+        button(
+            USE_PASSWORD,
+            "source-control-use-password",
+            DialogButtonRole::Secondary,
+        ),
+        DialogButton::cancel(),
+    ])
+    .default_button(GO)
 }
 
 pub(super) fn force_push(on: &str, cx: &App) -> DialogSpec {

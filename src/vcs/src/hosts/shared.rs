@@ -95,6 +95,20 @@ impl Hosts {
         }
         answered
     }
+
+    /// The site that a push to `address` can't go to yet: neither an account here nor the user's
+    /// own credential helpers have a sign-in for it.
+    pub fn lacks_sign_in(
+        &self,
+        git: &GitEngine,
+        folder: &Path,
+        address: &str,
+    ) -> Option<HostInstance> {
+        let instances = self.instances().into_iter();
+        let site = { instances }.find(|instance| instance.is_at(address))?;
+        let is_signed_out = matches!(self.sign_ins.read(&site.host), Ok(None));
+        (is_signed_out && !git.has_own_sign_in(folder, site.web_url())).then_some(site)
+    }
 }
 
 /// The sites whose prompts one Git job gets answered without asking the user.

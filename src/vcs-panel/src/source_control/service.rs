@@ -10,7 +10,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
-use hikari_shell::show_dialog;
+use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{
     ChangeGroups, ChangedFile, Compared, GitEngine, GitProgress, GitVersion, JobId, RepoEvent,
@@ -24,6 +24,7 @@ use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide, real_pa
 use super::questions;
 use super::sign_in::{Answers, PromptSender, with_prompts};
 use super::sync::is_sync;
+use super::text::tr;
 
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
 const BETWEEN_FETCHES: Duration = Duration::from_secs(5 * 60);
@@ -161,6 +162,8 @@ pub struct SourceControl {
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
     hosts: Option<Hosts>,
+    /// The sites where the user answers Git instead of signing in, until HikariSub closes.
+    password_sites: HashSet<String>,
     /// `None` while the user fetches by hand.
     fetching: Option<Task<()>>,
     last_fetch: Option<Instant>,
@@ -186,6 +189,7 @@ impl SourceControl {
             waiting: BTreeMap::new(),
             _check: Task::ready(()),
             hosts: None,
+            password_sites: HashSet::new(),
             fetching: None,
             last_fetch: None,
         };
@@ -196,6 +200,18 @@ impl SourceControl {
     /// Git gets the user's accounts at these sites when it asks for a sign-in.
     pub fn set_hosts(&mut self, hosts: Hosts) {
         self.hosts = Some(hosts);
+    }
+
+    pub(super) fn hosts(&self) -> Option<Hosts> {
+        self.hosts.clone()
+    }
+
+    pub(super) fn uses_password_at(&self, host: &str) -> bool {
+        self.password_sites.contains(host)
+    }
+
+    pub(super) fn use_password_at(&mut self, host: String) {
+        self.password_sites.insert(host);
     }
 
     pub fn app(&self) -> Rc<dyn SourceControlApp> {
@@ -692,9 +708,17 @@ impl SourceControl {
         };
         match event {
             RepoEvent::Changed(snapshot) => {
-                repo.groups = ChangeGroups::new(&snapshot.status);
-                repo.snapshot = Some(*snapshot);
+                let is_first = repo.snapshot.is_none();
                 repo.cannot_read = None;
+                repo.groups = ChangeGroups::new(&snapshot.status);
+                let newest = snapshot.stashes.first().map(|stash| stash.message.clone());
+                repo.snapshot = Some(*snapshot);
+                let put_aside = tr(cx, "source-control-stash-message");
+                if is_first && newest.is_some_and(|newest| newest.ends_with(&*put_aside)) {
+                    let title = tr(cx, "source-control-panel-title");
+                    let text = tr(cx, "source-control-stash-left-behind");
+                    post_notice(cx, LogNoticeRequest::new(LogSeverity::Warning, title, text));
+                }
             }
             RepoEvent::CannotRead(failure) => repo.cannot_read = Some(failure),
             RepoEvent::CannotWatch(_) => repo.is_unwatched = true,

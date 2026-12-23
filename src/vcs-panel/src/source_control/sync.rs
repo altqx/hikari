@@ -1,13 +1,16 @@
 use std::path::Path;
 
+use futures::channel::oneshot;
 use gpui::{App, AsyncWindowContext, Window};
-use hikari_shell::LogSeverity;
-use hikari_vcs::{GitEngine, SideBar, VcsProblem};
+use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
+use hikari_vcs::{GitEngine, PushTarget, SideBar, VcsProblem};
 
 use super::actions::{Actions, change_files};
 use super::flow::{Action, Flow, Stop, ask, say};
 use super::questions;
 use super::service::Repository;
+use super::text::{tr, tr_name};
+use crate::accounts::sign_in_to;
 
 pub(super) const FETCH: Action = Action {
     doing: "source-control-fetching",
@@ -70,8 +73,7 @@ impl Actions<'_> {
     }
 }
 
-/// Pushes `branch`. When the remote has other commits, it offers to pull them first, or to
-/// replace them unless it is the remote's default branch.
+/// Pushes `branch`, once the user is signed in where it goes.
 pub(super) async fn push(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
@@ -85,6 +87,80 @@ pub(super) async fn push(
         say(cx, LogSeverity::Warning, "source-control-no-push-remote");
         return Ok(());
     };
+    let address = flow.source_control.read_with(cx, |it, _| {
+        let mut remotes = it.repository(&flow.root)?.snapshot.as_ref()?.remotes.iter();
+        let remote = remotes.find(|remote| remote.name == target.remote)?;
+        Some(remote.push_url.clone())
+    });
+    if let Some(address) = &address {
+        sign_in_first(flow, cx, address).await?;
+    }
+    push_to(flow, cx, branch, &target).await?;
+    if let Some(address) = address.filter(|_| target.sets_upstream) {
+        name_unknown_site(flow, cx, &address);
+    }
+    Ok(())
+}
+
+/// Offers the site's own sign-in before Git asks for a password, once per site.
+async fn sign_in_first(
+    flow: &Flow,
+    cx: &mut AsyncWindowContext,
+    address: &str,
+) -> Result<(), Stop> {
+    let hosts = flow.source_control.read_with(cx, |it, _| it.hosts());
+    let Some(hosts) = hosts else {
+        return Ok(());
+    };
+    let address = address.to_owned();
+    let lacking = flow
+        .job(cx, move |git, root| {
+            Ok(hosts.lacks_sign_in(git, root, &address))
+        })
+        .await?;
+    let uses_password = |host: &str| {
+        let source_control = &flow.source_control;
+        source_control.read_with(cx, |it, _| it.uses_password_at(host))
+    };
+    let Some(site) = lacking.filter(|site| !uses_password(&site.host)) else {
+        return Ok(());
+    };
+    let answer = ask(cx, |_, cx| questions::sign_in_first(&site.host, cx)).await?;
+    if answer == questions::USE_PASSWORD {
+        flow.source_control
+            .update(cx, |it, _| it.use_password_at(site.host));
+        return Ok(());
+    }
+    let (done, signed_in) = oneshot::channel();
+    let _ = cx.update(|window, cx| {
+        sign_in_to(site, window, cx, move |_, _| {
+            let _ = done.send(());
+        });
+    });
+    signed_in.await.map_err(|_| Stop::ByUser)
+}
+
+fn name_unknown_site(flow: &Flow, cx: &mut AsyncWindowContext, address: &str) {
+    let hosts = flow.source_control.read_with(cx, |it, _| it.hosts());
+    let Some((at, None)) = hosts.and_then(|hosts| hosts.find(address)) else {
+        return;
+    };
+    let _ = cx.update(|_, cx| {
+        let title = tr(cx, "source-control-panel-title");
+        let text = tr_name(cx, "source-control-pushed-to-unknown-site", &at.host);
+        post_notice(cx, LogNoticeRequest::new(LogSeverity::Info, title, text));
+    });
+}
+
+/// Pushes `branch` to `target`. When the remote has other commits, it offers to pull them first,
+/// or to replace them unless it is the remote's default branch.
+async fn push_to(
+    flow: &Flow,
+    cx: &mut AsyncWindowContext,
+    branch: &str,
+    target: &PushTarget,
+) -> Result<(), Stop> {
+    let target = target.clone();
     let send = {
         let (name, target) = (branch.to_owned(), target.clone());
         move |git: &GitEngine, root: &Path| git.push(root, &name, &target)
