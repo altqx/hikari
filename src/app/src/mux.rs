@@ -6,6 +6,7 @@ use std::thread;
 use futures::channel::oneshot;
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{SaveOptions, encode_ass};
+use hikari_fonts::FontAttachment;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, MuxPreset, build_plan_from_preset};
 use hikari_matroska::mux::{
     MkvToolNixTools, MuxError, MuxPlan, MuxSource, OutputTokens, deterministic_seed,
@@ -15,10 +16,12 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, Need, SettingsHandle, WorkspaceHandle, command_window,
 };
+use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use serde_json::json;
 
 use crate::video_wiring::LiveVideoHandle;
 
+mod fonts;
 mod text;
 mod window;
 
@@ -44,10 +47,12 @@ pub(crate) fn register(cx: &mut App) {
     });
 }
 
-/// The Document as it was when the window opened, unsaved edits included, written as ASS.
+/// The Document as it was when the window opened, unsaved edits included, written as ASS. The
+/// fonts attached to it are apart, because an MKV holds each font once for all its tracks.
 struct Script {
     folder: PathBuf,
     ass: PathBuf,
+    fonts: Vec<FontAttachment>,
     title: String,
     document: Option<PathBuf>,
 }
@@ -68,7 +73,7 @@ impl Script {
         let session = workspace
             .session(id, cx)
             .ok_or_else(|| refused("the document has no session"))?;
-        let bytes = encode_ass(session.parts(), SaveOptions::default());
+        let subtitles = Document::new(session.parts().clone());
         let document = workspace.destination(id).map(Path::to_path_buf);
         let title = document
             .as_deref()
@@ -76,11 +81,18 @@ impl Script {
             .map(|name| name.to_string_lossy().into_owned())
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
-        Self::write(&bytes, title, document)
+        Self::write(subtitles, title, document)
             .map_err(|e| CommandError::Execution(format!("could not write the subtitles: {e}")))
     }
 
-    fn write(bytes: &[u8], title: String, document: Option<PathBuf>) -> std::io::Result<Self> {
+    fn write(
+        mut subtitles: Document<SharedLine>,
+        title: String,
+        document: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
+        let fonts = attached_fonts(&subtitles);
+        while subtitles.remove_attachment(0) {}
+        let bytes = encode_ass(subtitles.parts(), SaveOptions::default());
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("hikarisub-mux-window-{}-{number}", std::process::id());
@@ -89,6 +101,7 @@ impl Script {
         let script = Self {
             ass: folder.join("subtitles.ass"),
             folder,
+            fonts,
             title,
             document,
         };
@@ -111,6 +124,18 @@ impl Drop for Script {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+fn attached_fonts(subtitles: &Document<SharedLine>) -> Vec<FontAttachment> {
+    attachments(subtitles.parts())
+        .into_iter()
+        .enumerate()
+        .filter(|(_, attachment)| attachment.kind == AttachmentKind::Font)
+        .map(|(index, attachment)| FontAttachment {
+            name: String::from_utf8_lossy(&attachment.name).into_owned(),
+            bytes: attachment_bytes(subtitles.parts(), index).into(),
+        })
+        .collect()
 }
 
 fn stem_of(file: &Path) -> String {
@@ -181,19 +206,26 @@ fn prepare(tools: &MkvToolNixTools, video: &Path, script: &Script) -> Result<Pre
 
 #[cfg(test)]
 mod tests {
+    use hikari_ass::load_ass;
+
     use super::*;
 
     #[test]
-    fn a_relative_output_goes_beside_the_document_and_the_script_goes_away() {
+    fn the_script_is_apart_from_its_fonts_and_goes_away_with_the_window() {
+        let load = |text: &[u8]| Document::new(load_ass(text).document);
         let video = Path::new("/videos/ep04.mkv");
         let document = Path::new("/subs/ep04.ass").to_path_buf();
-        let saved = Script::write(b"[Script Info]\n", "ep04.ass".into(), Some(document)).unwrap();
-        let unsaved = Script::write(b"", "Untitled".into(), None).unwrap();
+        let text = b"[Script Info]\nTitle: a\n\n[Fonts]\nfontname: a_0.ttf\n!!!!\n";
+        let saved = Script::write(load(text), "ep04.ass".into(), Some(document)).unwrap();
+        let unsaved = Script::write(load(b""), "Untitled".into(), None).unwrap();
         assert_ne!(saved.ass, unsaved.ass);
         assert_eq!(saved.output_folder(video), Path::new("/subs"));
         assert_eq!(unsaved.output_folder(video), Path::new("/videos"));
         let written = saved.ass.clone();
-        assert_eq!(fs::read(&written).unwrap(), b"[Script Info]\n");
+        let bytes = fs::read(&written).unwrap();
+        assert!(!bytes.windows(6).any(|part| part == b"[Fonts"));
+        assert_eq!(saved.fonts[0].name, "a_0.ttf");
+        assert_eq!(*saved.fonts[0].bytes, [0, 0, 0]);
         drop(saved);
         assert!(!written.exists());
     }
