@@ -11,7 +11,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
     PanelState,
 };
-use hikari_document::{DocumentId, SaveOptions};
+use hikari_document::{DocumentId, DocumentSession, SaveOptions};
 use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
     LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, SplitTimeMode, TagButton,
@@ -141,8 +141,6 @@ pub struct EditorPanel {
     tag_list_popup: Entity<TagListPopup>,
     spell_marks: [Vec<SpellMark>; 2],
     pub(crate) shown_grammar: ShownGrammar,
-    draft_undo: Vec<(EditorTextRole, String, usize)>,
-    draft_redo: Vec<(EditorTextRole, String, usize)>,
     last_active_line: Option<LineId>,
     context_menu: EditorContextMenuState,
     fix_suggestions: Option<FixSuggestions>,
@@ -295,8 +293,6 @@ impl EditorPanel {
             tag_list_popup: tag_list_popup.clone(),
             spell_marks: [Vec::new(), Vec::new()],
             shown_grammar: ShownGrammar::default(),
-            draft_undo: Vec::new(),
-            draft_redo: Vec::new(),
             last_active_line: None,
             context_menu: EditorContextMenuState::default(),
             fix_suggestions: None,
@@ -617,15 +613,17 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let Some(session) = self.active_session.clone() else {
+            return false;
+        };
+        let session = session.read(cx).session();
         match step {
             TypingStep::Undo => {
-                let has_draft = self
-                    .active_session
-                    .as_ref()
-                    .is_some_and(|s| s.read(cx).draft_line().is_some());
-                has_draft && !self.draft_undo.is_empty() && self.undo_in_editor(window, cx)
+                self.state.can_undo_typing(session) && self.undo_in_editor(window, cx)
             }
-            TypingStep::Redo => !self.draft_redo.is_empty() && self.redo_in_editor(window, cx),
+            TypingStep::Redo => {
+                self.state.can_redo_typing(session) && self.redo_in_editor(window, cx)
+            }
         }
     }
 
@@ -812,8 +810,7 @@ impl EditorPanel {
     }
 
     pub fn discard(&mut self, cx: &mut Context<Self>) {
-        self.draft_undo.clear();
-        self.draft_redo.clear();
+        self.state.clear_typing_steps();
         self.close_tag_list(cx);
         self.state.snippet_walk_mut().end();
         for field in &mut self.time_fields {
@@ -842,22 +839,19 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let role = self.active_role;
-        let (prev_text, sel) = {
-            let view = self.input_for(role).read(cx);
-            (view.content().to_owned(), view.selected_range_utf16())
-        };
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                state.insert_hard_space(session, role, sel.start, sel.end)
+                state.edit_as_step(session, |state, session| {
+                    state.insert_hard_space(session, role, sel.start, sel.end)
+                })
             })
         });
         if ok {
-            self.draft_undo.push((role, prev_text, sel.start));
-            self.draft_redo.clear();
             self.sync_inputs(cx);
             let win_ref = window.as_deref();
             self.apply_pending_selection(win_ref, cx);
@@ -886,21 +880,19 @@ impl EditorPanel {
             return false;
         };
         let target = self.line_text_role(LineText::Edited);
-        let input = self.input_for(target).read(cx);
-        let sel = input.selected_range_utf16();
-        let prev_text = input.content().to_owned();
+        let sel = self.input_for(target).read(cx).selected_range_utf16();
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                state.insert_time_difference(session, from_end, video_ms, sel.start, sel.end)
+                state.edit_as_step(session, |state, session| {
+                    state.insert_time_difference(session, from_end, video_ms, sel.start, sel.end)
+                })
             })
         });
         if ok {
-            self.draft_undo.push((target, prev_text, sel.start));
-            self.draft_redo.clear();
             self.sync_inputs(cx);
             self.apply_pending_selection(window.as_deref(), cx);
             cx.notify();
@@ -908,124 +900,73 @@ impl EditorPanel {
         ok
     }
 
-    pub fn undo_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let role = self.active_role;
-        let has_draft = self
-            .active_session
+    fn can_step_typing(
+        &self,
+        can_step: fn(&LineEditorState, &DocumentSession) -> bool,
+        cx: &App,
+    ) -> bool {
+        self.active_session
             .as_ref()
-            .is_some_and(|s| s.read(cx).session().draft_line().is_some());
-        if !has_draft {
-            self.draft_undo.clear();
-            self.draft_redo.clear();
-        }
-        let before = self.input_for(role).read(cx).content().to_owned();
-        if let Some((prev_role, prev_text, _prev_caret)) = self.draft_undo.pop() {
-            let cur_caret = self.input_for(prev_role).read(cx).cursor_utf16();
-            self.draft_redo.push((prev_role, before.clone(), cur_caret));
-            let caret = diff_caret_utf16(&before, &prev_text, true);
-            if let Some(session_entity) = self.active_session.clone() {
-                let is_back_to_committed = self.draft_undo.is_empty() && {
-                    let s = session_entity.read(cx).session();
-                    s.selection()
-                        .active
-                        .and_then(|id| s.document().line(id))
-                        .is_some_and(|l| {
-                            let committed = match prev_role {
-                                EditorTextRole::Original => String::from_utf8_lossy(&l.text),
-                                EditorTextRole::Translation => {
-                                    String::from_utf8_lossy(&l.translation)
-                                }
-                            };
-                            let shown = if self.state.show_tags() {
-                                committed.into_owned()
-                            } else {
-                                project(&committed).text
-                            };
-                            shown == prev_text
-                        })
-                };
-                let state = &mut self.state;
-                session_entity.update(cx, |doc, cx| {
-                    doc.update_session(cx, |session| {
-                        if is_back_to_committed {
-                            state.discard(session);
-                        } else {
-                            let _ = match prev_role {
-                                EditorTextRole::Original => {
-                                    state.text_edited(session, &prev_text, caret)
-                                }
-                                EditorTextRole::Translation => {
-                                    state.translation_edited(session, &prev_text, caret)
-                                }
-                            };
-                        }
-                    });
-                });
-            }
-            self.sync_inputs(cx);
-            self.input_for(prev_role).update(cx, |view, cx| {
-                view.select_utf16(caret, caret, Some(window), cx);
-            });
-            cx.notify();
-            return true;
-        }
-        let Some(session_entity) = self.active_session.clone() else {
-            return false;
-        };
-        let undone = session_entity.update(cx, |doc, cx| doc.undo(cx));
-        if undone {
-            self.reload_from_active(cx);
-            let after = self.input_for(role).read(cx).content().to_owned();
-            let caret = diff_caret_utf16(&before, &after, true);
-            self.input_for(role).update(cx, |view, cx| {
-                view.select_utf16(caret, caret, Some(window), cx);
-            });
-        }
-        undone
+            .is_some_and(|session| can_step(&self.state, session.read(cx).session()))
+    }
+
+    pub fn undo_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.step_in_editor(TypingStep::Undo, window, cx)
     }
 
     pub fn redo_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let role = self.active_role;
-        let before = self.input_for(role).read(cx).content().to_owned();
-        if let Some((next_role, next_text, _next_caret)) = self.draft_redo.pop() {
-            let cur_caret = self.input_for(next_role).read(cx).cursor_utf16();
-            self.draft_undo.push((next_role, before.clone(), cur_caret));
-            let caret = diff_caret_utf16(&before, &next_text, false);
-            if let Some(session_entity) = self.active_session.clone() {
-                let state = &mut self.state;
-                session_entity.update(cx, |doc, cx| {
-                    doc.update_session(cx, |session| {
-                        let _ = match next_role {
-                            EditorTextRole::Original => {
-                                state.text_edited(session, &next_text, caret)
-                            }
-                            EditorTextRole::Translation => {
-                                state.translation_edited(session, &next_text, caret)
-                            }
-                        };
-                    });
-                });
-            }
-            self.sync_inputs(cx);
-            self.input_for(next_role).update(cx, |view, cx| {
-                view.select_utf16(caret, caret, Some(window), cx);
-            });
-            cx.notify();
-            return true;
-        }
-        let Some(session_entity) = self.active_session.clone() else {
+        self.step_in_editor(TypingStep::Redo, window, cx)
+    }
+
+    fn step_in_editor(
+        &mut self,
+        step: TypingStep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = self.active_session.clone() else {
             return false;
         };
-        let redone = session_entity.update(cx, |doc, cx| doc.redo(cx));
-        if redone {
+        let shown =
+            |panel: &Self, role, cx: &App| panel.input_for(role).read(cx).content().to_owned();
+        let other = match self.active_role {
+            EditorTextRole::Original => EditorTextRole::Translation,
+            EditorTextRole::Translation => EditorTextRole::Original,
+        };
+        let before = [self.active_role, other].map(|role| (role, shown(self, role, cx)));
+        let state = &mut self.state;
+        let typing = session.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| match step {
+                TypingStep::Undo => state.undo_typing(session),
+                TypingStep::Redo => state.redo_typing(session),
+            })
+        });
+        if typing {
+            self.sync_inputs(cx);
+        } else {
+            let stepped = session.update(cx, |doc, cx| match step {
+                TypingStep::Undo => doc.undo(cx),
+                TypingStep::Redo => doc.redo(cx),
+            });
+            if !stepped {
+                return false;
+            }
             self.reload_from_active(cx);
-            let after = self.input_for(role).read(cx).content().to_owned();
-            let caret = diff_caret_utf16(&before, &after, false);
+        }
+        let changed = before.into_iter().find_map(|(role, before)| {
+            let after = shown(self, role, cx);
+            (after != before).then(|| {
+                let caret = diff_caret_utf16(&before, &after, step == TypingStep::Undo);
+                (role, caret)
+            })
+        });
+        if let Some((role, caret)) = changed {
             self.input_for(role).update(cx, |view, cx| {
                 view.select_utf16(caret, caret, Some(window), cx);
             });
         }
-        redone
+        cx.notify();
+        true
     }
 
     pub fn open_context_menu_for(
@@ -1048,12 +989,12 @@ impl EditorPanel {
         let read_only = input.is_read_only();
         let has_selection = !input.selected_range_utf8().is_empty();
         let has_text = !input.content().is_empty();
-        let can_undo = !self.draft_undo.is_empty()
+        let can_undo = self.can_step_typing(LineEditorState::can_undo_typing, cx)
             || self
                 .active_session
                 .as_ref()
                 .is_some_and(|s| s.read(cx).session().can_undo());
-        let can_redo = !self.draft_redo.is_empty()
+        let can_redo = self.can_step_typing(LineEditorState::can_redo_typing, cx)
             || self
                 .active_session
                 .as_ref()
@@ -1171,8 +1112,7 @@ impl EditorPanel {
     }
 
     pub(crate) fn show_fixed_text(&mut self, role: EditorTextRole, cx: &mut Context<Self>) {
-        self.draft_undo.clear();
-        self.draft_redo.clear();
+        self.state.clear_typing_steps();
         self.refresh_spell_marks(role, cx);
         self.sync_inputs(cx);
         cx.notify();
@@ -1646,22 +1586,19 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let role = self.active_role;
-        let (prev_text, sel) = {
-            let view = self.input_for(role).read(cx);
-            (view.content().to_owned(), view.selected_range_utf16())
-        };
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                state.toggle_tag_in(session, role, tag, sel.start, sel.end)
+                state.edit_as_step(session, |state, session| {
+                    state.toggle_tag_in(session, role, tag, sel.start, sel.end)
+                })
             })
         });
         if ok {
-            self.draft_undo.push((role, prev_text, sel.start));
-            self.draft_redo.clear();
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
             cx.notify();
@@ -1765,8 +1702,7 @@ impl EditorPanel {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
-        self.draft_undo.clear();
-        self.draft_redo.clear();
+        self.state.clear_typing_steps();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
@@ -1815,8 +1751,7 @@ impl EditorPanel {
         let Some(session) = self.active_session.clone() else {
             return;
         };
-        self.draft_undo.clear();
-        self.draft_redo.clear();
+        self.state.clear_typing_steps();
         let state = &mut self.state;
         session.update(cx, |doc, cx| {
             doc.update_session(cx, |session| state.commit_typing(session))
@@ -1834,8 +1769,7 @@ impl EditorPanel {
             doc.update_session(cx, |session| state.revert_line(session))
         });
         if ok {
-            self.draft_undo.clear();
-            self.draft_redo.clear();
+            self.state.clear_typing_steps();
             self.sync_inputs(cx);
             cx.notify();
         }
@@ -1852,8 +1786,7 @@ impl EditorPanel {
             doc.update_session(cx, |session| state.set_comment(session, next))
         });
         if ok {
-            self.draft_undo.clear();
-            self.draft_redo.clear();
+            self.state.clear_typing_steps();
         }
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
@@ -1873,8 +1806,7 @@ impl EditorPanel {
             doc.update_session(cx, |session| state.toggle_unconfirmed(session))
         });
         if ok {
-            self.draft_undo.clear();
-            self.draft_redo.clear();
+            self.state.clear_typing_steps();
         }
         cx.notify();
         ok
@@ -1889,8 +1821,7 @@ impl EditorPanel {
             doc.update_session(cx, |s| state.toggle_unconfirmed_and_advance(s))
         });
         if ok {
-            self.draft_undo.clear();
-            self.draft_redo.clear();
+            self.state.clear_typing_steps();
         }
         self.sync_inputs(cx);
         cx.notify();
@@ -1925,18 +1856,19 @@ impl EditorPanel {
 
     pub fn split_line(&mut self, window: Option<&Window>, cx: &mut Context<Self>) -> bool {
         let role = self.active_role;
-        let input = self.input_for(role).read(cx);
-        let (text_before, sel) = (input.content().to_owned(), input.selected_range_utf16());
+        let sel = self.input_for(role).read(cx).selected_range_utf16();
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |s| state.split_line(s, role, sel.start, sel.end))
+            doc.update_session(cx, |session| {
+                state.edit_as_step(session, |state, session| {
+                    state.split_line(session, role, sel.start, sel.end)
+                })
+            })
         });
         if ok {
-            self.draft_undo.push((role, text_before, sel.start));
-            self.draft_redo.clear();
             self.sync_inputs(cx);
             self.apply_pending_selection(window, cx);
             cx.notify();
@@ -3119,8 +3051,7 @@ impl EditorPanel {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
-        self.draft_undo.clear();
-        self.draft_redo.clear();
+        self.state.clear_typing_steps();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
@@ -3138,8 +3069,7 @@ impl EditorPanel {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
-        self.draft_undo.clear();
-        self.draft_redo.clear();
+        self.state.clear_typing_steps();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| state.apply_changes(session))
@@ -3678,8 +3608,6 @@ impl EditorPanel {
                 None
             };
         if let Some(session_entity) = self.active_session.clone() {
-            self.draft_undo.push((role, text, caret_utf16));
-            self.draft_redo.clear();
             let state = &mut self.state;
             let _ = session_entity.update(cx, |doc, cx| {
                 doc.update_session(cx, |session| match role {
@@ -3749,9 +3677,9 @@ impl EditorPanel {
                 let Some(session_entity) = self.active_session.clone() else {
                     return;
                 };
-                let prev_text = match role {
-                    EditorTextRole::Original => self.state.text().to_owned(),
-                    EditorTextRole::Translation => self.state.translation_text().to_owned(),
+                let prev_len = match role {
+                    EditorTextRole::Original => self.state.text().len(),
+                    EditorTextRole::Translation => self.state.translation_text().len(),
                 };
                 let (effective_text, effective_caret) = if self.state.snippet_walk().active()
                     && let Some(mirrored) = self.state.snippet_walk_mut().edited(text, *caret_utf16)
@@ -3774,11 +3702,6 @@ impl EditorPanel {
                 if edited {
                     self.state.note_typed(std::time::Instant::now());
                     self.commit_typing_later(cx);
-                    let prev_len = prev_text.len();
-                    if prev_text != effective_text {
-                        self.draft_undo.push((role, prev_text, effective_caret));
-                        self.draft_redo.clear();
-                    }
                     self.refresh_spell_marks(role, cx);
                     self.refresh_problem_marks(cx);
                     let runs = self.state.syntax_runs(role).to_vec();
@@ -4165,11 +4088,7 @@ impl EditorPanel {
         } else {
             self.state.close_document();
         }
-        if active_now != self.last_active_line {
-            self.last_active_line = active_now;
-            self.draft_undo.clear();
-            self.draft_redo.clear();
-        }
+        self.last_active_line = active_now;
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
             self.refresh_spell_marks(EditorTextRole::Translation, cx);
