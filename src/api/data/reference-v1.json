@@ -38,8 +38,22 @@
         "text",
         "translation",
         "unconfirmed",
-        "generatedFrom"
+        "generatedFrom",
+        "kind",
+        "includedFrom"
       ]
+    },
+    "LineKind": {
+      "enum": [
+        "line",
+        "comment",
+        "karaoke",
+        "karaoke_part",
+        "generated",
+        "template",
+        "group"
+      ],
+      "description": "What a Line is for: a dialogue line, a comment, a karaoke line, the kanji or translation of a karaoke block, a line a template or graph generated, a karaoke template, its code or a node graph, or the name of a group. First in 0.1.0."
     },
     "Line": {
       "type": "object",
@@ -102,6 +116,16 @@
             }
           ],
           "description": "The karaoke Line a templater run generated this one from."
+        },
+        "kind": {
+          "$ref": "#/$defs/LineKind"
+        },
+        "includedFrom": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The file the Line is included from, relative to the open .hss, or null. First in 0.1.0."
         }
       },
       "required": [

@@ -1150,13 +1150,14 @@ impl Render for AutomationPanelView {
                 this.record(&path, ordinal, window, cx);
             });
         }
-        if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run()) {
+        self.shell_window = Self::shell_window(window, cx);
+        let shell = self.shell_window;
+        if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run(shell)) {
             self.show_run(run, window, cx);
         }
         if let Some(path) = self.runtime.update(cx, |rt, _| rt.take_wanted_script()) {
             self.show_script(&path, window, cx);
         }
-        self.shell_window = Self::shell_window(window, cx);
         let roles = active_theme(cx).roles;
         let header = self.render_header(window, cx);
         let body = match self.view {

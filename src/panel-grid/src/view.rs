@@ -58,7 +58,7 @@ use crate::a11y::{
 };
 
 use crate::added_words::added_words;
-use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
+use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ElidedKey, ShapeCache, ShapeKey};
 use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
@@ -219,6 +219,7 @@ pub struct GridView {
     pub cache: ShapeCache,
     selection_facts: SelectionFacts,
     strips: StripCache,
+    elided_cache: ShapeCache<ElidedKey>,
     has_document: bool,
     has_review_marks: bool,
     pub(crate) focus_handle: FocusHandle,
@@ -294,6 +295,7 @@ impl GridView {
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             selection_facts: SelectionFacts::default(),
             strips: StripCache::default(),
+            elided_cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             has_document: false,
             has_review_marks: false,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -414,7 +416,7 @@ impl GridView {
         self.sync_i18n_headers(cx);
 
         if display_changed {
-            self.cache.clear();
+            self.clear_shaped_lines();
         }
         self.sync_from_model(cx);
         if emit_filter {
@@ -721,7 +723,7 @@ impl GridView {
     pub fn set_muted_number_and_times(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.muted_number_and_times != on {
             self.muted_number_and_times = on;
-            self.cache.clear();
+            self.clear_shaped_lines();
             cx.notify();
         }
     }
@@ -799,7 +801,7 @@ impl GridView {
             .is_some_and(|(shown_gen, _)| shown_gen != i18n_gen)
         {
             self.row_labels.clear();
-            self.cache.clear();
+            self.clear_shaped_lines();
         }
         self.header_i18n_state = Some((i18n_gen, orig_heading));
         self.header_cache_key.1 = None;
@@ -912,6 +914,11 @@ impl GridView {
 
     pub fn paint_count(&self) -> u64 {
         self.paint_count
+    }
+
+    fn clear_shaped_lines(&mut self) {
+        self.cache.clear();
+        self.elided_cache.clear();
     }
 
     pub fn last_prepaint_ms(&self) -> f64 {
@@ -1051,7 +1058,7 @@ impl GridView {
         self.prefs.tags_mode = mode;
         self.store_setting(ids::GRID_TAGS_MODE, SettingValue::Int(mode as i64), cx);
         self.apply_model_preferences();
-        self.cache.clear();
+        self.clear_shaped_lines();
         self.sync_from_model(cx);
     }
 
@@ -1218,7 +1225,7 @@ impl GridView {
             return;
         }
         self.model.set_source_rows(source_rows(doc));
-        self.cache.clear();
+        self.clear_shaped_lines();
         self.strips.clear();
     }
 
@@ -1233,7 +1240,7 @@ impl GridView {
         }
         self.sync_i18n_headers(cx);
         self.filter.sync(&self.model);
-        self.cache.clear();
+        self.clear_shaped_lines();
         self.hover_tooltip.clear();
         self.hover_tooltip_cell = None;
         self.a11y_state.update(cx, |state, _| {
@@ -2793,14 +2800,13 @@ impl Element for SubtitleGridElement {
                     };
                     let room = widths[vis_col] - CELL_PAD_X * 2.0 - indent - gutter;
                     let shaped = if f32::from(shaped.width) > room {
-                        Arc::new(elided(
-                            &shaped,
-                            room,
-                            cell_font,
-                            cell_font_size,
-                            ink,
-                            &text_system,
-                        ))
+                        let elided_key = ElidedKey {
+                            cell: key,
+                            room_bits: room.to_bits(),
+                        };
+                        view.elided_cache.get_or_shape(elided_key, || {
+                            elided(&shaped, room, cell_font, cell_font_size, ink, &text_system)
+                        })
                     } else {
                         shaped
                     };
@@ -3654,7 +3660,8 @@ fn elided(
     text_system: &gpui::WindowTextSystem,
 ) -> ShapedLine {
     let text = shaped.text.as_ref();
-    let tail = if starts_right_to_left(text) {
+    let right_to_left = starts_right_to_left(text);
+    let tail = if right_to_left {
         "\u{2026}\u{200F}"
     } else {
         "\u{2026}"
@@ -3673,7 +3680,15 @@ fn elided(
         let kept = if count == 0 { 0 } else { ends[count - 1] };
         f32::from(shape(kept).width) <= room
     };
-    let (mut lo, mut hi) = (0, ends.len());
+    let fitting = if right_to_left {
+        None
+    } else {
+        let tail_width = f32::from(shape(0).width);
+        let guess =
+            ends.partition_point(|&end| f32::from(shaped.x_for_index(end)) + tail_width <= room);
+        (fits(guess) && (guess == ends.len() || !fits(guess + 1))).then_some(guess)
+    };
+    let (mut lo, mut hi) = fitting.map_or((0, ends.len()), |count| (count, count));
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
         if fits(mid) {

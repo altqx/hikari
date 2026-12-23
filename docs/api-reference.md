@@ -2888,7 +2888,11 @@ Type: integer. Counts the Document's committed changes; a write names the revisi
 
 ### LineField
 
-Type: one of `comment`, `layer`, `start`, `end`, `style`, `actor`, `marginL`, `marginR`, `marginV`, `effect`, `text`, `translation`, `unconfirmed` or `generatedFrom`.
+Type: one of `comment`, `layer`, `start`, `end`, `style`, `actor`, `marginL`, `marginR`, `marginV`, `effect`, `text`, `translation`, `unconfirmed`, `generatedFrom`, `kind` or `includedFrom`.
+
+### LineKind
+
+Type: one of `line`, `comment`, `karaoke`, `karaoke_part`, `generated`, `template` or `group`. What a Line is for: a dialogue line, a comment, a karaoke line, the kanji or translation of a karaoke block, a line a template or graph generated, a karaoke template, its code or a node graph, or the name of a group. First in 0.1.0.
 
 ### Line
 
@@ -2912,6 +2916,8 @@ Times are milliseconds. In translation mode text is the original and translation
 | `translation` | string |  |  |
 | `unconfirmed` | boolean |  |  |
 | `generatedFrom` | [LineId](#lineid) or null |  | The karaoke Line a templater run generated this one from. |
+| `kind` | [LineKind](#linekind) |  |  |
+| `includedFrom` | string or null |  | The file the Line is included from, relative to the open .hss, or null. First in 0.1.0. |
 
 ### Style
 

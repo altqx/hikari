@@ -100,6 +100,7 @@ impl AgentPanelView {
         if !active.is_empty() {
             rows.push(
                 MenuItem::literal("active", active)
+                    .file_name()
                     .icon("open-subtitles")
                     .detail(tr_cx(cx, "agent-active-tab"))
                     .checked(true)
@@ -109,6 +110,7 @@ impl AgentPanelView {
         }
         rows.extend(attachable.into_iter().map(|doc| {
             MenuItem::literal(doc.id.to_string(), doc.title.clone())
+                .file_name()
                 .icon("open-subtitles")
                 .help(doc.title)
                 .checked(attached.contains(&doc.id))
@@ -226,7 +228,7 @@ impl AgentPanelView {
 
     fn mode_chosen(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
         if mode == DEFAULT_MODE {
-            self.open_settings("ai", hikari_settings::ids::AI_AGENT_MODE, window, cx);
+            self.open_settings(hikari_settings::ids::AI_AGENT_MODE, window, cx);
         } else {
             self.choose_mode(mode, window, cx);
         }

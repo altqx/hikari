@@ -8,10 +8,11 @@ use std::time::Duration;
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
+    Pixels, Point, Rems, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, Window, accesskit, div, prelude::FluentBuilder as _, px,
-    relative, size,
+    relative, rems, size,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_ai::agent_controller::{
     AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
@@ -61,6 +62,8 @@ pub const AGENT_COMPOSER_MAX_LINES: usize = 6;
 pub const AGENT_COMPOSER_LINE_HEIGHT_PX: f32 = 18.0;
 pub const AGENT_TIMELINE_MIN_HEIGHT_PX: f32 = 80.0;
 pub const AGENT_CHIP_FOLD_THRESHOLD: usize = 3;
+const COMPOSER_TEXT_INSET: f32 = 8.0;
+const COMPOSER_LINE_HEIGHT: Rems = rems(1.25);
 const EXPORT_TOAST_TTL: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,7 +191,6 @@ impl PanelRegistration for AgentPanelRegistration {
     }
 }
 
-type OpenSettingsCb = Arc<dyn Fn(&str) + Send + Sync>;
 type RestoreCheckpointCb = Arc<dyn Fn(i64) + Send + Sync>;
 
 pub struct AgentPanelView {
@@ -215,7 +217,6 @@ pub struct AgentPanelView {
     answer: answer::AnswerState,
     proposal_focus: FocusHandle,
     proposal_wants_focus: bool,
-    open_settings_cb: Option<OpenSettingsCb>,
     download: component::ComponentDownload,
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
@@ -325,17 +326,12 @@ impl AgentPanelView {
             answer: answer::AnswerState::default(),
             proposal_focus: cx.focus_handle(),
             proposal_wants_focus: false,
-            open_settings_cb: None,
             download,
             _controller_events,
             _i18n_sub,
             _settings_sub,
             _field_subs,
         }
-    }
-
-    pub fn set_open_settings(&mut self, cb: Arc<dyn Fn(&str) + Send + Sync>) {
-        self.open_settings_cb = Some(cb);
     }
 
     /// Shows "Restore checkpoint" under user messages and calls `cb` with the message's turn.
@@ -564,9 +560,15 @@ impl AgentPanelView {
             ModelPickerEvent::ActionRequested { action, key } if action == "retry" => {
                 self.controller.retry_agent_models(key);
             }
-            ModelPickerEvent::ActionRequested { action, key } => {
-                let page = if key.is_empty() { action } else { key };
-                self.open_settings(page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
+            ModelPickerEvent::ActionRequested { key, .. } => {
+                let section = if key.starts_with("ai.agent.") {
+                    "ai.externalAgents"
+                } else if key.starts_with("ai.provider.") {
+                    "ai.providers"
+                } else {
+                    "ai.models"
+                };
+                self.open_settings(section, window, cx);
             }
             ModelPickerEvent::Cancelled => {}
         }
@@ -624,11 +626,7 @@ impl AgentPanelView {
         cx.notify();
     }
 
-    fn open_settings(&self, page: &str, setting: &str, window: &mut Window, cx: &mut App) {
-        if let Some(cb) = &self.open_settings_cb {
-            cb(page);
-            return;
-        }
+    fn open_settings(&self, setting: &str, window: &mut Window, cx: &mut App) {
         let _ = CommandRegistry::dispatch_global(
             "GLOBAL_SETTINGS",
             &serde_json::json!({ "link": format!("hikarisub://settings/{setting}") }),
@@ -762,9 +760,7 @@ impl AgentPanelView {
         if composer == self.composer_placeholder {
             return;
         }
-        self.composer_placeholder = composer.clone();
-        self.composer
-            .update(cx, |field, cx| field.set_placeholder(composer, window, cx));
+        self.composer_placeholder = composer;
         for (field, text) in [
             (&self.thread_search, "agent-search-threads"),
             (&self.rename, "agent-thread-name"),
@@ -1013,10 +1009,27 @@ impl Render for AgentPanelView {
         } else {
             roles.disabled()
         };
+        let shows_hint = self.composer.read(cx).value().is_empty();
+        let hint = shows_hint.then(|| {
+            let ink = if ready {
+                roles.muted()
+            } else {
+                roles.disabled()
+            };
+            div()
+                .px(px(COMPOSER_TEXT_INSET))
+                .text_size(px(BODY_TEXT))
+                .line_height(COMPOSER_LINE_HEIGHT)
+                .text_color(colour_to_rgba(ink))
+                .child(self.composer_placeholder.clone())
+        });
         let composer_field = Textarea::new(&self.composer)
+            .small()
             .appearance(false)
             .disabled(!ready)
             .aria_label(tr_cx(cx, "agent-message"))
+            .aria_description(self.composer_placeholder.clone())
+            .when(shows_hint, |field| field.h(relative(1.0)).items_start())
             .px(px(0.0))
             .py(px(0.0))
             .text_size(px(BODY_TEXT))
@@ -1053,6 +1066,7 @@ impl Render for AgentPanelView {
         let button_row = div()
             .flex()
             .flex_row_for(dir)
+            .flex_wrap()
             .items_center()
             .gap(px(4.0))
             .child(
@@ -1097,15 +1111,30 @@ impl Render for AgentPanelView {
                     }))
                 }),
             )
-            .child(div().flex_1())
-            .child(send);
+            .child(
+                div()
+                    .map(|d| {
+                        if dir.is_rtl() {
+                            d.mr_auto()
+                        } else {
+                            d.ml_auto()
+                        }
+                    })
+                    .child(send),
+            );
 
         let mut composer = div()
             .id("agentComposer")
+            .relative()
             .when(running, |d| {
                 d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
             })
-            .child(composer_field);
+            .children(hint)
+            .child(
+                div()
+                    .when(shows_hint, |field| field.absolute().inset_0())
+                    .child(composer_field),
+            );
         if ready {
             composer = composer_menu.attach(composer, cx);
         }

@@ -169,6 +169,7 @@ impl<'a> Builder<'a> {
         label: impl Into<String>,
         reason: impl Into<String>,
     ) {
+        let reason = reason.into();
         self.items.push(ModelPickerItem {
             id: id.into(),
             label: label.into(),
@@ -177,8 +178,8 @@ impl<'a> Builder<'a> {
             action: None,
             key: None,
             icon: None,
-            tooltip: None,
-            disabled: Some(reason.into()),
+            tooltip: (reason != NO_REASON).then(|| reason.clone()),
+            disabled: Some(reason),
             group: self.group.clone(),
             always_show: false,
         });
@@ -581,10 +582,10 @@ mod tests {
                 "Try again",
             ]
         );
-        assert_eq!(
-            by_id(&items, "failed\tclaude").unwrap().disabled.as_deref(),
-            Some("It took longer than 30 seconds.")
-        );
+        let failed = by_id(&items, "failed\tclaude").unwrap();
+        let reason = Some("It took longer than 30 seconds.");
+        assert_eq!(failed.disabled.as_deref(), reason);
+        assert_eq!(failed.tooltip.as_deref(), reason);
         let retry = by_id(&items, "retry\tclaude").unwrap();
         assert_eq!(retry.action.as_deref(), Some("retry"));
         assert_eq!(retry.key.as_deref(), Some("claude"));

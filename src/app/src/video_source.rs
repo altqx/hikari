@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
-use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane};
+use crate::picture_memory::{WindowMemory, lent_upload};
+use gpui::{
+    VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane, VideoUploads,
+};
 use hikari_audio_core::DisplayAudio;
 use hikari_audio_panel::AudioOutputControl;
 use hikari_panel_video::{
@@ -17,8 +20,8 @@ use hikari_seams::{
 };
 use hikari_tools::AegisubFrameTimes;
 use hikari_video::frame::{
-    ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, PixelFormat, VideoDecodeError,
-    VideoDecoder, VideoDecoderFactory, VideoFrame,
+    ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, LentMemory, PictureLender,
+    PixelFormat, VideoDecodeError, VideoDecoder, VideoDecoderFactory, VideoFrame,
 };
 use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderCost, RenderError, RenderSnapshot,
@@ -530,6 +533,28 @@ fn cpu_planes_to_gpui(
         color_matrix: matrix,
         color_range: range,
         planes,
+        upload: None,
+        dirty_rect: None,
+    }))
+}
+
+fn lent_picture_to_gpui(
+    frame: &VideoFrame,
+    memory: &dyn LentMemory,
+    generation: u64,
+    color_matrix: VideoColorMatrix,
+    color_range: VideoColorRange,
+) -> Option<Arc<VideoFrameData>> {
+    let (format, upload) = lent_upload(memory, frame.format)?;
+    Some(Arc::new(VideoFrameData {
+        generation,
+        width: frame.width,
+        height: frame.height,
+        format,
+        color_matrix,
+        color_range,
+        planes: [None, None, None],
+        upload: Some(upload),
         dirty_rect: None,
     }))
 }
@@ -571,6 +596,7 @@ fn overlay_to_gpui(
             None,
             None,
         ],
+        upload: None,
         // MUST KILL: gpui can drop a drawn frame, and the area a partial rect would have cleared with it.
         dirty_rect: None,
     }))
@@ -826,16 +852,21 @@ impl LiveState {
             return;
         };
         let frame = &presented.frame;
+        let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
+        let generation = self.video_generation.saturating_add(1);
         let picture = match &frame.storage {
             FrameStorage::Cpu(_) => taken,
             FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
+            FrameStorage::Lent(_) => None,
         };
-        let Some(picture) = picture else {
-            return self.recolor_picture();
+        let shown = match (&frame.storage, picture) {
+            (FrameStorage::Lent(memory), _) => {
+                lent_picture_to_gpui(frame, &**memory, generation, matrix, range)
+            }
+            (_, Some(picture)) => cpu_planes_to_gpui(frame, picture, generation, matrix, range),
+            (_, None) => return self.recolor_picture(),
         };
-        let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
-        self.video_generation = self.video_generation.saturating_add(1);
-        let shown = cpu_planes_to_gpui(frame, picture, self.video_generation, matrix, range);
+        self.video_generation = generation;
         let previous = std::mem::replace(&mut self.cached_video, shown);
         self.retire_picture(previous);
     }
@@ -864,9 +895,36 @@ impl LiveState {
                     stride: p.stride,
                 })
             }),
+            upload: shown.upload.clone(),
             dirty_rect: None,
         }));
         self.retire_picture(Some(shown));
+    }
+
+    /// Only playing borrows the window's memory: a picture that stays is read back.
+    fn keep_picture(&mut self) {
+        let Some(upload) = self.cached_video.as_ref().and_then(|v| v.upload.clone()) else {
+            return;
+        };
+        let (Some(planes), Some(shown)) = (upload.read(), self.cached_video.take()) else {
+            let _ = self
+                .session
+                .seek_frame(self.session.shown_frame(), Instant::now());
+            return;
+        };
+        self.video_generation = self.video_generation.saturating_add(1);
+        self.cached_video = Some(Arc::new(VideoFrameData {
+            generation: self.video_generation,
+            width: shown.width,
+            height: shown.height,
+            format: shown.format,
+            color_matrix: shown.color_matrix,
+            color_range: shown.color_range,
+            planes,
+            upload: None,
+            dirty_rect: None,
+        }));
+        self.session.forget_presented_memory();
     }
 
     /// The decoder fills the memory of pictures that are no longer drawn.
@@ -896,6 +954,9 @@ impl LiveState {
             self.show_presented_picture();
         } else if force_video_rebuild {
             self.recolor_picture();
+        }
+        if !self.session.is_playing() {
+            self.keep_picture();
         }
 
         match overlay_clone {
@@ -927,6 +988,7 @@ pub struct LiveVideoFrameSource {
     subtitle_factory: Mutex<Arc<dyn SubtitleRendererFactory>>,
     subtitle_providers: Mutex<SubtitleProviders>,
     audio_output: Mutex<Option<VideoAudioOutput>>,
+    window_memory: Arc<WindowMemory>,
     inner: Mutex<LiveState>,
 }
 
@@ -1000,6 +1062,7 @@ impl LiveVideoFrameSource {
                 active: LIBASS_PROVIDER.to_owned(),
             }),
             audio_output: Mutex::new(None),
+            window_memory: Arc::default(),
             inner: Mutex::new(LiveState::new(Instant::now())),
         }
     }
@@ -1141,9 +1204,10 @@ impl LiveVideoFrameSource {
     pub fn show_opened(
         &self,
         path: &Path,
-        decoder: Box<dyn VideoDecoder>,
+        mut decoder: Box<dyn VideoDecoder>,
         now: Instant,
     ) -> Result<(), VideoDecodeError> {
+        decoder.borrow_from(Arc::clone(&self.window_memory) as Arc<dyn PictureLender>);
         let label = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -1166,10 +1230,11 @@ impl LiveVideoFrameSource {
     #[cfg(test)]
     pub fn open_decoder(
         &self,
-        decoder: Box<dyn VideoDecoder>,
+        mut decoder: Box<dyn VideoDecoder>,
         path_label: impl Into<String>,
         now: Instant,
     ) -> Result<(), VideoDecodeError> {
+        decoder.borrow_from(Arc::clone(&self.window_memory) as Arc<dyn PictureLender>);
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.ensure_renderer(&self.active_subtitle_factory());
         s.path = None;
@@ -1372,6 +1437,7 @@ impl LiveVideoFrameSource {
         s.last_overlay_gen = 0;
         s.last_pts_us = None;
         s.metrics.reset();
+        self.window_memory.free();
     }
 
     #[cfg(test)]
@@ -1493,6 +1559,19 @@ impl VideoFrameSource for LiveVideoFrameSource {
             self.follow_with_audio(None);
         }
         changed
+    }
+
+    fn use_window_memory(&self, uploads: Option<Arc<dyn VideoUploads>>) {
+        self.window_memory.use_window(uploads);
+    }
+
+    fn rest(&self) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.session.is_playing() {
+            s.sync_cached_frames(false);
+            s.session.rest();
+            self.window_memory.free();
+        }
     }
 
     fn ended(&self) -> bool {
@@ -1700,16 +1779,17 @@ impl VideoFrameSource for LiveVideoFrameSource {
 #[cfg(test)]
 mod tests {
     use std::any::Any;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
+    use gpui::VideoUpload;
     use hikari_seams::{
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleRenderCost,
         Timecodes, VideoMetadata,
     };
     use hikari_video::frame::{
         ChromaLocation, ColorPrimaries, ColorTransfer, GpuFrameLease, GpuSurfaceInfo,
-        GpuTextureKind, PlaneBuffer,
+        GpuTextureKind, Loan, PlaneBuffer,
     };
     use hikari_video::sources::DummyVideoDecoder;
 
@@ -1721,6 +1801,7 @@ mod tests {
         keyframes: Vec<i64>,
         use_gpu: bool,
         bad_frame: Option<i64>,
+        lender: Option<Arc<dyn PictureLender>>,
         decoded: Arc<Mutex<Vec<i64>>>,
     }
 
@@ -1746,6 +1827,7 @@ mod tests {
                 timecodes,
                 keyframes: vec![0, 10],
                 use_gpu,
+                lender: None,
                 bad_frame: None,
                 decoded: Arc::default(),
             }
@@ -1826,7 +1908,14 @@ mod tests {
             let w = self.meta.width as u32;
             let h = self.meta.height as u32;
             let fill = (frame.rem_euclid(200) + 20) as u8;
-            let storage = if self.use_gpu {
+            let format = PixelFormat::Yuv420p8;
+            let lent = self.lender.as_ref().map(|l| l.lend(format, w, h));
+            let storage = if let Some(Loan::Memory(mut memory)) = lent {
+                for (plane, fill) in memory.planes_mut().into_iter().zip([fill, 128, 128]) {
+                    plane.expect("three planes").0.fill(fill);
+                }
+                FrameStorage::Lent(Arc::from(memory))
+            } else if self.use_gpu {
                 FrameStorage::Gpu(Arc::new(FakeGpuLease {
                     info: GpuSurfaceInfo {
                         kind: GpuTextureKind::DmaBuf,
@@ -1887,6 +1976,10 @@ mod tests {
             })
         }
 
+        fn borrow_from(&mut self, lender: Arc<dyn PictureLender>) {
+            self.lender = Some(lender);
+        }
+
         fn decode_bgra(
             &mut self,
             _frame: i64,
@@ -1895,6 +1988,81 @@ mod tests {
             Err(VideoDecodeError::UnsupportedFormat(
                 "bgra unused".to_owned(),
             ))
+        }
+    }
+
+    const FAKE_UPLOADS: usize = 4;
+
+    #[derive(Debug, Default)]
+    struct FakeUploads {
+        out: Arc<AtomicUsize>,
+        cleared: AtomicBool,
+    }
+
+    #[derive(Debug)]
+    struct FakeUpload {
+        luma: Vec<u8>,
+        chroma: [Vec<u8>; 2],
+        width: u32,
+        out: Arc<AtomicUsize>,
+    }
+
+    impl VideoUploads for FakeUploads {
+        fn take(
+            &self,
+            format: VideoPixelFormat,
+            width: u32,
+            height: u32,
+        ) -> Option<Box<dyn VideoUpload>> {
+            assert_eq!(format, VideoPixelFormat::Yuv420p8);
+            if self.out.load(Ordering::SeqCst) == FAKE_UPLOADS {
+                return None;
+            }
+            self.out.fetch_add(1, Ordering::SeqCst);
+            let luma = vec![0; (width * height) as usize];
+            let chroma = vec![0; luma.len() / 4];
+            Some(Box::new(FakeUpload {
+                luma,
+                chroma: [chroma.clone(), chroma],
+                width,
+                out: Arc::clone(&self.out),
+            }))
+        }
+
+        fn clear(&self) {
+            self.cleared.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl VideoUpload for FakeUpload {
+        fn planes_mut(&mut self) -> [Option<(&mut [u8], u32)>; 3] {
+            let [u, v] = &mut self.chroma;
+            [
+                Some((&mut self.luma, self.width)),
+                Some((u, self.width / 2)),
+                Some((v, self.width / 2)),
+            ]
+        }
+
+        fn read(&self) -> Option<[Option<VideoPlane>; 3]> {
+            let plane = |bytes: &Vec<u8>, stride| {
+                Some(VideoPlane {
+                    bytes: bytes.clone(),
+                    stride,
+                })
+            };
+            let [u, v] = &self.chroma;
+            Some([
+                plane(&self.luma, self.width),
+                plane(u, self.width / 2),
+                plane(v, self.width / 2),
+            ])
+        }
+    }
+
+    impl Drop for FakeUpload {
+        fn drop(&mut self) {
+            self.out.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
@@ -2552,6 +2720,80 @@ mod tests {
             drop(window);
             assert!(shown.upgrade().is_none(), "kept after {ending}");
         }
+    }
+
+    #[test]
+    fn playing_borrows_the_window_s_memory_and_a_pause_keeps_the_picture() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::new(AtomicUsize::new(0)),
+            }),
+        );
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        source
+            .open_decoder(Box::new(FakeDecoder::new(240, false)), "lent.mkv", t0)
+            .expect("open decoder");
+        let uploads = Arc::new(FakeUploads::default());
+        let mut paused_at = 0;
+        for round in 0..2_u64 {
+            let start = round * 5_000;
+            source.use_window_memory(Some(Arc::clone(&uploads) as Arc<dyn VideoUploads>));
+            let mut borrowed = 0;
+            for tick in 0..20 {
+                source.poll_vsync(at(start + tick * 40), 0, true);
+                let shown = source.current_video_frame().expect("a picture");
+                assert!(shown.upload.is_some() != shown.planes[0].is_some());
+                borrowed += usize::from(shown.upload.is_some());
+            }
+            assert!(
+                borrowed > 10,
+                "only {borrowed} pictures in the window's memory"
+            );
+
+            if round == 0 {
+                assert!(source.poll_vsync(at(start + 800), 0, false), "drawn again");
+            } else {
+                source.on_play_pause_requested();
+                source.rest();
+            }
+            let kept = source.current_video_frame().expect("a picture");
+            let frame = source.presented_frame().expect("a frame");
+            assert!(frame > paused_at);
+            paused_at = frame;
+            assert!(kept.upload.is_none());
+            let luma = &kept.planes[0].as_ref().expect("luma").bytes;
+            assert!(luma.iter().all(|&y| i64::from(y) == frame + 20));
+
+            source.rest();
+            assert_eq!(uploads.out.load(Ordering::SeqCst), 0);
+            assert!(uploads.cleared.swap(false, Ordering::SeqCst));
+        }
+
+        let after_device_loss = Arc::new(FakeUploads::default());
+        for (start, memory) in [(20_000, &uploads), (25_000, &after_device_loss)] {
+            source.use_window_memory(Some(Arc::clone(memory) as Arc<dyn VideoUploads>));
+            for tick in 0..20 {
+                source.poll_vsync(at(start + tick * 40), 0, true);
+            }
+            let shown = source.current_video_frame().expect("a picture");
+            assert!(shown.upload.is_some());
+        }
+        assert_eq!(
+            uploads.out.load(Ordering::SeqCst),
+            0,
+            "kept from the old device"
+        );
+        let being_written = source.window_memory.lend(PixelFormat::Yuv420p8, 16, 8);
+        source.close(at(26_000));
+        assert!(after_device_loss.cleared.load(Ordering::SeqCst));
+        let Loan::Memory(mut being_written) = being_written else {
+            panic!("{being_written:?}");
+        };
+        assert!(being_written.planes_mut()[0].is_some());
+        drop(being_written);
+        assert_eq!(after_device_loss.out.load(Ordering::SeqCst), 0);
     }
 
     #[test]

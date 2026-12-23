@@ -15,8 +15,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -53,8 +52,7 @@ dependencies = [
 [[package]]
 name = "accesskit_unix"
 version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_atspi_common",
@@ -71,7 +69,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.34.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2954,7 +2952,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3270,7 +3268,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3384,7 +3382,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3420,7 +3418,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3437,9 +3435,10 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "anyhow",
+ "ash",
  "bytemuck",
  "cosmic-text",
  "etagere",
@@ -3795,6 +3794,8 @@ dependencies = [
  "hikari-base64",
  "hikari-document",
  "hikari-hotkeys",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-lua-protocol",
  "hikari-media-helper",
  "hikari-node-effects",
@@ -4574,7 +4575,9 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "image",
  "serde_json",
+ "smallvec",
 ]
 
 [[package]]

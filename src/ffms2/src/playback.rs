@@ -142,7 +142,7 @@ impl Stream {
     }
 
     /// Copies the last picture of [`Self::next_picture`] into `planes`, each with its stride.
-    pub fn copy_picture(&mut self, planes: &mut [(Vec<u8>, usize)]) -> Result<(), MediaError> {
+    pub fn copy_picture(&mut self, planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
         let mut raw = [const {
             Plane {
                 data: std::ptr::null_mut(),

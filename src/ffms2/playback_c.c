@@ -286,8 +286,10 @@ int32_t hk_playback_copy(hk_playback *playback, const hk_playback_plane *planes,
     for (int i = 0; i < count && code >= 0; ++i) {
         const int rows = i ? AV_CEIL_RSHIFT(picture->height, layout->log2_chroma_h) : picture->height;
         const int row = av_image_get_linesize(format, picture->width, i);
-        if (row <= 0 || planes[i].stride < row || planes[i].stride > INT32_MAX ||
-            planes[i].len / (size_t)planes[i].stride < (size_t)rows) {
+        /* CUDA copies whole strides, everything else only the pixels of the last row. */
+        const size_t last_row = picture->format == AV_PIX_FMT_CUDA ? (size_t)planes[i].stride : (size_t)row;
+        if (row <= 0 || rows < 1 || planes[i].stride < row || planes[i].stride > INT32_MAX ||
+            planes[i].len < last_row || (planes[i].len - last_row) / (size_t)planes[i].stride < (size_t)rows - 1) {
             code = AVERROR(EINVAL);
             break;
         }

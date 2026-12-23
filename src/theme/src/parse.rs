@@ -1,7 +1,7 @@
 use crate::colour::Colour;
 use crate::tokens::{
     AccentChoice, AudioColours, BuiltinTheme, ContentColours, GRID_LABEL_NAMES, GridColours,
-    PORT_KIND_COUNT, PORT_KIND_NAMES, ROLE_COUNT, ROLE_NAMES, ResolvedTheme, Roles,
+    PORT_KIND_COUNT, PORT_KIND_NAMES, PortKind, ROLE_COUNT, ROLE_NAMES, ResolvedTheme, Roles,
     SYNTAX_ROLE_COUNT, SYNTAX_ROLE_NAMES, ThemeFile, ThemePicks, ThemeProblem, ThemeRole,
     ThemeType, VisualToolColours,
 };
@@ -337,7 +337,12 @@ pub fn parse(json: &str) -> Result<ThemeFile, ThemeProblem> {
     check_allowed_keys(ports_obj, "/content/ports", &PORT_KIND_NAMES)?;
     let mut ports = [Colour::default(); PORT_KIND_COUNT];
     for (i, name) in PORT_KIND_NAMES.iter().enumerate() {
-        ports[i] = require_colour(ports_obj, "/content/ports", name, true)?;
+        ports[i] = if i == PortKind::Texture as usize {
+            let own = optional_colour(ports_obj, "/content/ports", name, true)?;
+            own.unwrap_or(ports[PortKind::Drawing as usize])
+        } else {
+            require_colour(ports_obj, "/content/ports", name, true)?
+        };
     }
 
     let audio_obj = require_object(content_obj, "/content", "audio")?;
@@ -894,6 +899,9 @@ fn content_json(c: &ContentColours) -> Value {
     for (name, &colour) in PORT_KIND_NAMES.iter().zip(&c.ports) {
         put_colour(&mut ports, name, colour);
     }
+    if c.port(PortKind::Texture) == c.port(PortKind::Drawing) {
+        ports.remove(PORT_KIND_NAMES[PortKind::Texture as usize]);
+    }
     content.insert("ports".to_owned(), Value::Object(ports));
 
     let a = &c.audio;
@@ -975,4 +983,24 @@ pub fn write(file: &ThemeFile) -> String {
     let mut text = serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default();
     text.push('\n');
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_theme_made_before_texture_ports_gives_them_drawings_colour_and_stays_as_it_was() {
+        let mut older: Value =
+            serde_json::from_str(builtin_json(BuiltinTheme::Dark)).expect("built-in theme");
+        let ports = older["content"]["ports"].as_object_mut().expect("ports");
+        assert!(ports.remove("texture").is_some());
+        let file = load(&older.to_string()).expect("loads without a texture colour");
+        let content = &file.content;
+        assert_eq!(
+            content.port(PortKind::Texture),
+            content.port(PortKind::Drawing)
+        );
+        assert!(!write(&file).contains("\"texture\""));
+    }
 }

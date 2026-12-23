@@ -1413,14 +1413,32 @@ impl VideoSession {
             FrameStorage::Cpu(picture) if picture.planes[0].is_some() => {
                 Some(std::mem::take(picture))
             }
-            FrameStorage::Cpu(_) => None,
-            FrameStorage::Gpu(_) => None,
+            FrameStorage::Cpu(_) | FrameStorage::Gpu(_) | FrameStorage::Lent(_) => None,
+        }
+    }
+
+    /// The caller has its own copy of the presented picture now.
+    pub fn forget_presented_memory(&mut self) {
+        if let Some(presented) = &mut self.current_presented {
+            presented.frame.storage = FrameStorage::Cpu(CpuPlanes::default());
         }
     }
 
     pub fn give_back(&mut self, buffers: impl IntoIterator<Item = Vec<u8>>) {
         for buffer in buffers {
             self.pool.recycle_vec(buffer);
+        }
+    }
+
+    /// Frees the pictures decoded ahead. Playing on decodes them again.
+    pub fn rest(&mut self) {
+        if self.is_playing() || self.is_seeking() {
+            return;
+        }
+        self.forget_ahead();
+        self.pool.clear();
+        if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
+            thread.rest();
         }
     }
 

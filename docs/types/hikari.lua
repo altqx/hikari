@@ -134,7 +134,10 @@ function Change:set_info(key, value) end
 ---Counts the Document's committed changes; a write names the revision it was prepared against.
 ---@alias hikari.Revision integer
 
----@alias hikari.LineField "comment"|"layer"|"start"|"end"|"style"|"actor"|"marginL"|"marginR"|"marginV"|"effect"|"text"|"translation"|"unconfirmed"|"generatedFrom"
+---@alias hikari.LineField "comment"|"layer"|"start"|"end"|"style"|"actor"|"marginL"|"marginR"|"marginV"|"effect"|"text"|"translation"|"unconfirmed"|"generatedFrom"|"kind"|"includedFrom"
+
+---What a Line is for: a dialogue line, a comment, a karaoke line, the kanji or translation of a karaoke block, a line a template or graph generated, a karaoke template, its code or a node graph, or the name of a group. First in 0.1.0.
+---@alias hikari.LineKind "line"|"comment"|"karaoke"|"karaoke_part"|"generated"|"template"|"group"
 
 ---Times are milliseconds. In translation mode text is the original and translation the translated text.
 ---@class hikari.Line
@@ -154,6 +157,8 @@ function Change:set_info(key, value) end
 ---@field translation? string
 ---@field unconfirmed? boolean
 ---@field generatedFrom? hikari.LineId|hikari.Null The karaoke Line a templater run generated this one from.
+---@field kind? hikari.LineKind
+---@field includedFrom? string|hikari.Null The file the Line is included from, relative to the open .hss, or null. First in 0.1.0.
 
 ---An ASS v4+ Style. Text fields hold the field's ASS text; colours are &HAABBGGRR.
 ---@class hikari.Style

@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, accesskit, div,
-    prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, Entity,
+    FocusHandle, Global, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription,
+    WeakEntity, Window, accesskit, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_matroska::mux::chapters::{ChapterDisplay, ChapterSet};
 use hikari_mkv_panel::chapter_draft::{
@@ -18,12 +19,12 @@ use hikari_mkv_panel::{chapter_time, chapters_not_changed};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, CheckBox, FooterRole, ScrollBar, TextField};
 use hikari_shell::{
-    DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, WorkspaceChanged,
-    WorkspaceHandle, active_theme, media_session_in, program_direction,
+    DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, UnappliedWork,
+    WorkspaceChanged, WorkspaceHandle, active_theme, media_session_in, program_direction,
 };
 use hikari_tools_ui::is_valid_language_tag;
 
-use super::import::{counted, snap_start_in};
+use super::import::{counted, nearest_end, nearest_start, video_timeline_in};
 use super::tr;
 use crate::lifecycle::dialog_window::{
     self, DialogChrome, DialogSpec, check_box, close_window, danger_button, dialog_chrome,
@@ -95,6 +96,7 @@ impl Render for DraggedChapter {
 
 pub(super) struct ChapterEditor {
     window: WindowId,
+    host: AnyWindowHandle,
     session: Entity<DocumentSessionEntity>,
     opened: ChapterSet,
     draft: ChapterDraft,
@@ -111,6 +113,38 @@ pub(super) struct ChapterEditor {
 }
 
 const WINDOW_ID: &str = "chapterEditor";
+
+struct OpenEditor(WeakEntity<ChapterEditor>);
+
+impl Global for OpenEditor {}
+
+pub(super) struct EditedChapters;
+
+impl EditedChapters {
+    fn editor_of(document: DocumentId, cx: &App) -> Option<Entity<ChapterEditor>> {
+        let editor = cx.try_global::<OpenEditor>()?.0.upgrade()?;
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let session = workspace.session_entity(document)?;
+        (editor.read(cx).session == session).then_some(editor)
+    }
+}
+
+impl UnappliedWork for EditedChapters {
+    fn has_pending(&self, document: DocumentId, cx: &App) -> bool {
+        Self::editor_of(document, cx).is_some_and(|editor| editor.read(cx).is_changed(cx))
+    }
+
+    fn apply(&self, document: DocumentId, cx: &mut App) -> bool {
+        Self::editor_of(document, cx)
+            .is_none_or(|editor| editor.update(cx, ChapterEditor::apply_before_closing))
+    }
+
+    fn discard(&self, document: DocumentId, cx: &mut App) {
+        if let Some(editor) = Self::editor_of(document, cx) {
+            editor.update(cx, ChapterEditor::start_over);
+        }
+    }
+}
 
 pub(super) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
     let opened = dialog_window::handle(WINDOW_ID, cx);
@@ -161,11 +195,23 @@ impl ChapterEditor {
                 .detach();
         }
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
-            cx.subscribe(&workspace, |_, _, _: &WorkspaceChanged, cx| cx.notify())
-                .detach();
+            cx.subscribe_in(
+                &workspace,
+                gpui_window,
+                |this, _, _: &WorkspaceChanged, window, cx| {
+                    if this.is_open(cx) || this.is_changed(cx) {
+                        cx.notify();
+                    } else {
+                        close_window(window);
+                    }
+                },
+            )
+            .detach();
         }
+        cx.set_global(OpenEditor(cx.weak_entity()));
         let mut editor = Self {
             window,
+            host: gpui_window.window_handle(),
             session: session.clone(),
             opened: ChapterSet::default(),
             draft: ChapterDraft::new(ChapterSet::default()),
@@ -192,15 +238,49 @@ impl ChapterEditor {
         cx: &mut Context<Self>,
     ) {
         self.follow_video_of(window, cx);
-        self.opened = chapters_in(session.read(cx)).unwrap_or_default();
-        self.draft = ChapterDraft::new(self.opened.clone());
         self.language = names_language(session.read(cx));
         self.session = session;
-        self.asking = None;
-        self.question = None;
+        self.read_file(cx);
         gpui_window.focus(&self.tree_focus, cx);
         let first = self.draft.rows().get(1).map(|row| row.place);
         self.select(first.unwrap_or(Place::Edition(0)), gpui_window, cx);
+    }
+
+    fn read_file(&mut self, cx: &App) {
+        self.opened = chapters_in(self.session.read(cx)).unwrap_or_default();
+        self.draft = ChapterDraft::new(self.opened.clone());
+        self.selected = Place::Edition(0);
+        self.fields = Fields::default();
+        self.asking = None;
+        self.question = None;
+    }
+
+    fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.read_file(cx);
+        let (host, editor) = (self.host, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = host.update(cx, |_, gpui_window, cx| {
+                editor.update(cx, |this, cx| {
+                    this.show(this.window, this.session.clone(), gpui_window, cx);
+                })
+            });
+        });
+    }
+
+    fn apply_before_closing(&mut self, cx: &mut Context<Self>) -> bool {
+        self.asking = None;
+        if self.is_changed(cx) && self.file_has_newer(cx) {
+            self.question = Some(Question::Replace(Next::Close));
+        } else if self.store(cx) {
+            self.start_over(cx);
+            return true;
+        }
+        cx.notify();
+        let host = self.host;
+        cx.defer(move |cx| {
+            let _ = host.update(cx, |_, gpui_window, _| gpui_window.activate_window());
+        });
+        false
     }
 
     fn follow_video_of(&mut self, window: WindowId, cx: &mut Context<Self>) {
@@ -221,7 +301,7 @@ impl ChapterEditor {
         gpui_window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if session == self.session {
+        if session == self.session && self.is_changed(cx) {
             self.follow_video_of(window, cx);
             cx.notify();
         } else {
@@ -554,10 +634,11 @@ impl ChapterEditor {
     }
 
     fn snap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let start_of = snap_start_in(self.window, cx);
+        let timeline = video_timeline_in(self.window, cx);
         self.change(window, cx, |this| {
-            if let Some(start_of) = start_of {
-                this.draft.snap(start_of);
+            if let Some(timeline) = timeline {
+                let start_of = |ms| nearest_start(&timeline, ms);
+                this.draft.snap(start_of, |ms| nearest_end(&timeline, ms));
             }
             None
         });
@@ -592,31 +673,39 @@ impl ChapterEditor {
         if !self.can_save(cx) {
             return;
         }
-        let now = chapters_in(self.session.read(cx)).unwrap_or_default();
         if !self.draft.is_changed() {
             self.go_on(next, window, cx);
-        } else if now != self.opened {
+        } else if self.file_has_newer(cx) {
             self.put_question(Question::Replace(next), window, cx);
         } else {
             self.write(next, window, cx);
         }
     }
 
+    fn file_has_newer(&self, cx: &App) -> bool {
+        chapters_in(self.session.read(cx)).unwrap_or_default() != self.opened
+    }
+
     fn write(&mut self, next: Next, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store(cx) {
+            self.go_on(next, window, cx);
+        }
+    }
+
+    fn store(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_save(cx) {
-            return;
+            return false;
         }
         let mut set = self.draft.clone().into_set();
         drop_empty_names(&mut set);
         let name = tr("matroska-edit-chapters-title", cx);
-        match change_chapters(&self.session, &name, |open| *open = set, cx) {
-            Ok(()) => self.go_on(next, window, cx),
-            Err(why) => {
-                self.question = None;
-                chapters_not_changed(&why, cx);
-                cx.notify();
-            }
+        let stored = change_chapters(&self.session, &name, |open| *open = set, cx);
+        if let Err(why) = &stored {
+            self.question = None;
+            chapters_not_changed(why, cx);
+            cx.notify();
         }
+        stored.is_ok()
     }
 
     fn is_open(&self, cx: &App) -> bool {
@@ -1117,7 +1206,7 @@ impl ChapterEditor {
                 let _ = editor.update(cx, |this, cx| this.ask(what, window, cx));
             }
         };
-        let snaps = snap_start_in(self.window, cx).is_some();
+        let snaps = video_timeline_in(self.window, cx).is_some();
         let snap = editor.clone();
         let label = |id: &str| tr(id, cx);
         vec![
@@ -1218,16 +1307,18 @@ impl Render for ChapterEditor {
 mod tests {
     use std::path::Path;
 
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, WindowHandle};
     use hikari_document::SubtitleDocument;
     use hikari_hss_session::open_hss_file;
-    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals, register_shell_window};
+    use hikari_shell::{
+        I18nEntity, WorkspaceEntity, apply_unapplied_work, discard_unapplied_work,
+        has_unapplied_work, install_shell_globals, register_shell_window, register_unapplied_work,
+    };
 
     use super::*;
     use crate::mux::pick_language;
 
-    #[gpui::test]
-    fn a_picked_language_is_saved_and_no_edit_is_dropped_unasked(cx: &mut TestAppContext) {
+    fn workspace_with_a_window(cx: &mut TestAppContext) -> (Entity<WorkspaceEntity>, WindowId) {
         let workspace = cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
@@ -1238,37 +1329,53 @@ mod tests {
         });
         let shell = cx
             .add_window(|_, _| gpui::Empty)
-            .update(cx, |_, window, cx| register_shell_window(window, cx))
-            .unwrap();
-        let [(_, first), (other_id, other)] = ["ep01.hss", "ep02.hss"].map(|name| {
-            let source = "HikariSub Source 1\nlanguage: en\n\n[style Default]\nfont: 72 Arial\n\n\
-                @aaaaaaaa 1 2\nstyle: Default\n> Own\n\n[chapter dddddddd] 1:00\nname: Opening\n";
-            let file = open_hss_file(source.as_bytes(), Path::new(name), None);
-            let document = SubtitleDocument::new(file.document);
-            workspace.update(cx, |workspace, cx| {
-                let id = workspace.create_unsaved(document, cx);
-                (id, workspace.session_entity(id).unwrap())
-            })
+            .update(cx, |_, window, cx| register_shell_window(window, cx));
+        (workspace, shell.unwrap())
+    }
+
+    fn open_episode(
+        workspace: &Entity<WorkspaceEntity>,
+        cx: &mut TestAppContext,
+    ) -> (DocumentId, Entity<DocumentSessionEntity>) {
+        let source = "HikariSub Source 1\nlanguage: en\n\n[style Default]\nfont: 72 Arial\n\n\
+            @aaaaaaaa 1 2\nstyle: Default\n> Own\n\n[chapter dddddddd] 1:00\nname: Opening\n";
+        let file = open_hss_file(source.as_bytes(), Path::new("ep01.hss"), None);
+        let document = SubtitleDocument::new(file.document);
+        workspace.update(cx, |workspace, cx| {
+            let id = workspace.create_unsaved(document, cx);
+            (id, workspace.session_entity(id).unwrap())
+        })
+    }
+
+    fn pick(
+        picked: usize,
+        editor: &WindowHandle<ChapterEditor>,
+        cx: &mut TestAppContext,
+    ) -> String {
+        let picked = editor.update(cx, |editor, window, cx| {
+            let field = editor.fields.names[0].language.clone();
+            pick_language(&field, picked, window, cx);
+            field.read(cx).value().to_string()
         });
+        cx.run_until_parked();
+        picked.unwrap()
+    }
+
+    fn language_in(session: &Entity<DocumentSessionEntity>, cx: &mut TestAppContext) -> String {
+        let set = session.read_with(cx, |session, _| chapters_in(session));
+        set.unwrap().editions[0].atoms[0].displays[0]
+            .language_bcp47
+            .clone()
+    }
+
+    #[gpui::test]
+    fn a_picked_language_is_saved_and_no_edit_is_dropped_unasked(cx: &mut TestAppContext) {
+        let (workspace, shell) = workspace_with_a_window(cx);
+        let (_, first) = open_episode(&workspace, cx);
+        let (other_id, other) = open_episode(&workspace, cx);
         let editor =
             cx.add_window(|window, cx| ChapterEditor::new(shell, first.clone(), window, cx));
-        let pick = |picked, cx: &mut TestAppContext| {
-            let picked = editor.update(cx, |editor, window, cx| {
-                let field = editor.fields.names[0].language.clone();
-                pick_language(&field, picked, window, cx);
-                field.read(cx).value().to_string()
-            });
-            cx.run_until_parked();
-            picked.unwrap()
-        };
-        let language_in = |session: &Entity<DocumentSessionEntity>, cx: &mut TestAppContext| {
-            let set = session
-                .read_with(cx, |session, _| chapters_in(session))
-                .unwrap();
-            set.editions[0].atoms[0].displays[0].language_bcp47.clone()
-        };
-
-        let german = pick(1, cx);
+        let german = pick(1, &editor, cx);
         assert_eq!(german, "de");
         editor
             .update(cx, |editor, window, cx| {
@@ -1283,13 +1390,50 @@ mod tests {
         assert_eq!(language_in(&first, cx), german);
         assert_eq!(language_in(&other, cx), "en");
 
-        pick(1, cx);
+        pick(1, &editor, cx);
         workspace.update(cx, |workspace, cx| workspace.close(other_id, cx));
         let asks = editor.update(cx, |editor, window, cx| {
             editor.enter(window, cx);
             !editor.may_close(window, cx)
         });
         assert_eq!(asks.ok(), Some(true));
+    }
+
+    #[gpui::test]
+    fn closing_the_file_asks_about_its_edited_chapters(cx: &mut TestAppContext) {
+        let (workspace, shell) = workspace_with_a_window(cx);
+        cx.update(|cx| register_unapplied_work(EditedChapters, cx));
+        let (id, session) = open_episode(&workspace, cx);
+        let (other, _) = open_episode(&workspace, cx);
+        let editor =
+            cx.add_window(|window, cx| ChapterEditor::new(shell, session.clone(), window, cx));
+        assert!(!cx.update(|cx| has_unapplied_work(id, cx)));
+
+        pick(1, &editor, cx);
+        assert!(cx.update(|cx| has_unapplied_work(id, cx) && !has_unapplied_work(other, cx)));
+        cx.update(|cx| discard_unapplied_work(id, cx));
+        assert!(!cx.update(|cx| has_unapplied_work(id, cx)));
+        assert_eq!(language_in(&session, cx), "en");
+        cx.run_until_parked();
+
+        let german = pick(1, &editor, cx);
+        assert!(cx.update(|cx| apply_unapplied_work(id, cx)));
+        assert_eq!(language_in(&session, cx), german);
+        cx.run_until_parked();
+
+        pick(0, &editor, cx);
+        let rename = |set: &mut ChapterSet| {
+            set.editions[0].atoms[0].displays[0].title = "Newer".into();
+        };
+        cx.update(|cx| change_chapters(&session, "Rename", rename, cx).unwrap());
+        assert!(!cx.update(|cx| apply_unapplied_work(id, cx)));
+        assert_eq!(language_in(&session, cx), german);
+        assert!(cx.update(|cx| has_unapplied_work(id, cx)));
+
+        cx.update(|cx| discard_unapplied_work(id, cx));
+        workspace.update(cx, |workspace, cx| workspace.close(id, cx));
+        cx.run_until_parked();
+        assert!(editor.update(cx, |_, _, _| ()).is_err());
     }
 
     #[test]
