@@ -205,10 +205,7 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
             .split(|c: char| c.is_whitespace() || "'\"“”:,".contains(c));
         let mut lines = failure.message.lines().map(str::trim);
         let mut quoted = failure.message.split(|c: char| "'\"“”\n".contains(c));
-        if { names }.any(|name| hides(name))
-            || lines.any(|line| hides(line))
-            || quoted.any(|name| hides(name))
-        {
+        if { names }.any(&hides) || lines.any(&hides) || quoted.any(&hides) {
             failure.message = "Git refused because of files that are kept from AI.".to_owned();
         }
         failure
