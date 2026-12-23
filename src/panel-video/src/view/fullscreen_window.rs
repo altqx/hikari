@@ -466,7 +466,7 @@ impl VideoPanelView {
         if !self.fullscreen {
             return root;
         }
-        self.stage.borrow_mut().pending_snap_stage = None;
+        self.stage.borrow_mut().fit_wanted = false;
         self.schedule_vsync_tick(window, cx);
 
         let pal = TransportPalette::from_app(cx);
@@ -476,6 +476,7 @@ impl VideoPanelView {
 
         let mut stage_wrap = self
             .render_stage_wrap(&pal, has_video, cx)
+            .children(self.render_seeking(cx))
             .children(self.render_undecodable_frame(window, cx))
             .children(self.render_fullscreen_progress(window, cx));
         let hint = self.render_fullscreen_hint(cx);

@@ -15,6 +15,7 @@ use crate::view_model::SourceGeometry;
 use hikari_seams::{PlaybackClock, Timecodes, VideoMetadata};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -645,6 +646,40 @@ pub struct PresentedFrame {
     pub overlay: Option<OverlayFrame>,
 }
 
+/// A picture in the video's own size, which the decoder may still be working on.
+pub struct OrderedPicture {
+    pub width: u32,
+    pub height: u32,
+    pub overlay: Option<OverlayFrame>,
+    index: i64,
+    pts_us: i64,
+    answer: Receiver<Result<BgraPicture, VideoDecodeError>>,
+}
+
+impl OrderedPicture {
+    /// Waits for the decoder, which finishes the picture also when the video closes meanwhile.
+    pub fn wait(self) -> Result<IndexedFrame, VideoDecodeError> {
+        let BgraPicture {
+            width,
+            height,
+            stride,
+            bgra,
+        } = self
+            .answer
+            .recv()
+            .unwrap_or(Err(VideoDecodeError::NotOpen))?;
+        Ok(IndexedFrame {
+            index: self.index,
+            pts_us: self.pts_us,
+            width,
+            height,
+            stride,
+            bgra: Arc::new(bgra),
+            ycbcr: None,
+        })
+    }
+}
+
 /// Core L0 video playback session coordinating a `VideoDecoder`, `SubtitleRendererPort`, `PlaybackClock`, and `LookaheadRing`.
 pub struct VideoSession {
     state: SessionState,
@@ -726,6 +761,7 @@ impl VideoSession {
         self.renderer = Some(renderer);
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
+            self.rerender_current_overlay();
         }
     }
 
@@ -1358,6 +1394,14 @@ impl VideoSession {
         }
     }
 
+    /// Why playing went back to the slower decoder, told once.
+    pub fn take_fallback_reason(&self) -> Option<String> {
+        match &self.decoder {
+            Some(DecoderSeat::Thread(thread)) => thread.take_fallback_reason(),
+            _ => None,
+        }
+    }
+
     /// Takes in what the decoder thread finished. Fails when it could not decode the frame a seek asked for.
     pub fn receive(&mut self) -> Result<(), VideoDecodeError> {
         self.receive_within(Duration::ZERO)
@@ -1618,36 +1662,30 @@ impl VideoSession {
         Ok((frame, overlay))
     }
 
-    /// Decodes `index` with its whole subtitle picture and leaves the shown frame alone.
-    pub fn picture(
+    /// Orders the picture of `index` with its whole subtitle picture and leaves the shown frame alone.
+    pub fn order_picture(
         &mut self,
         index: i64,
         with_subtitles: bool,
-    ) -> Result<(IndexedFrame, Option<OverlayFrame>), VideoDecodeError> {
+    ) -> Result<OrderedPicture, VideoDecodeError> {
         let decoder = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
-        let BgraPicture {
-            width,
-            height,
-            stride,
-            bgra,
-        } = decoder.picture(index)?;
+        let VideoMetadata { width, height, .. } = decoder.metadata();
+        let answer = decoder.picture(index);
         let pts_us = self.subtitle_time_us(index).unwrap_or_default();
-        let size = overlay_size_for(width as i32, height as i32, None);
+        let size = overlay_size_for(width, height, None);
         let overlay = self
             .renderer
             .as_mut()
             .filter(|_| with_subtitles && self.subtitles_enabled)
             .and_then(|renderer| render_overlay(renderer.as_mut(), pts_us, size).ok());
-        let frame = IndexedFrame {
+        Ok(OrderedPicture {
+            width: width.max(0) as u32,
+            height: height.max(0) as u32,
+            overlay,
             index,
             pts_us,
-            width,
-            height,
-            stride,
-            bgra: Arc::new(bgra),
-            ycbcr: None,
-        };
-        Ok((frame, overlay))
+            answer,
+        })
     }
 
     fn frame_overlay(&mut self, frame: &VideoFrame) -> Option<OverlayFrame> {

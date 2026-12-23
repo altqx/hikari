@@ -16,6 +16,7 @@ use hikari_tools::style_manager::StyleCatalogs;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{Then, tab_title};
+use crate::document_commands::SaveFailure;
 
 /// qt-final's `extensionFor`: the extension a document's own format is saved with.
 pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
@@ -192,12 +193,16 @@ pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, 
     );
 }
 
+fn refused(why: String) -> SaveFailure {
+    SaveFailure::Refused(CommandError::Execution(why))
+}
+
 /// Converts `id` in one undo step when it is about to be written to an `.ass` file in another format.
 pub(crate) fn convert_for_save(
     id: DocumentId,
     destination: &Path,
     cx: &mut App,
-) -> Result<(), CommandError> {
+) -> Result<(), SaveFailure> {
     let Some(entity) = session(id, cx) else {
         return Ok(());
     };
@@ -206,7 +211,7 @@ pub(crate) fn convert_for_save(
     }
     entity
         .update(cx, |doc, cx| doc.prepare_save_with_flush(cx).map(drop))
-        .map_err(|err| CommandError::Execution(format!("cannot save document: {err:?}")))?;
+        .map_err(|err| refused(format!("cannot save document: {err:?}")))?;
     let title = tr(cx, "documents-save-as-ass");
     let Some(result) = converted(id, entity.read(cx).document(), cx) else {
         let text = tr(cx, "documents-the-frame-rate-in-settings");
@@ -214,7 +219,9 @@ pub(crate) fn convert_for_save(
             cx,
             LogNoticeRequest::new(LogSeverity::Error, title, text.clone()),
         );
-        return Err(CommandError::Execution(text.to_string()));
+        return Err(SaveFailure::NotConverted(CommandError::Execution(
+            text.to_string(),
+        )));
     };
     let ConversionResult { document, report } = result;
     let ran = entity.update(cx, |doc, cx| {
@@ -245,7 +252,7 @@ pub(crate) fn convert_for_save(
         }
         ran
     });
-    ran.map_err(|err| CommandError::Execution(format!("cannot convert to ASS: {err:?}")))?;
+    ran.map_err(|err| refused(format!("cannot convert to ASS: {err:?}")))?;
     let changes = changes(id, &report, cx);
     if !changes.is_empty() {
         post_notice(
@@ -258,12 +265,15 @@ pub(crate) fn convert_for_save(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
+    use std::rc::Rc;
 
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_document::{LoadCompletion, start_background_load};
+    use hikari_document::{DraftChange, LoadCompletion, start_background_load};
     use hikari_settings::Defaults;
-    use hikari_shell::{SettingsEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{SettingsEntity, WorkspaceEntity, install_shell_globals, set_app_log_sink};
+    use hikari_subtitle::DocumentTime;
     use hikari_task_pool::TaskPool;
 
     use super::*;
@@ -365,8 +375,29 @@ mod tests {
                 .update(cx, |s, cx| s.set(ids::CONVERT_FPS, "0".to_owned(), cx))
                 .expect("setting");
             let refused = dir.join("refused.ass");
+            let notices = Rc::new(Cell::new(0));
+            let posted = Rc::clone(&notices);
+            set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1));
             assert!(save_document(id, Some(refused.clone()), cx).is_err());
             assert!(!refused.exists());
+            assert_eq!(notices.take(), 1, "refused conversion");
+
+            let folder = dir.join("folder.srt");
+            fs::create_dir(&folder).expect("folder");
+            assert!(save_document(id, Some(folder), cx).is_err());
+            assert_eq!(notices.take(), 1, "a folder has that name");
+
+            let session = workspace.read(cx).session_entity(id).expect("open");
+            session.update(cx, |doc, cx| {
+                let line = doc.document().lines().next().expect("a line").id;
+                let change = DraftChange {
+                    end: Some(DocumentTime::from_microseconds(0)),
+                    ..DraftChange::default()
+                };
+                doc.edit_draft(line, &change, cx);
+            });
+            assert!(save_document(id, None, cx).is_err());
+            assert_eq!(notices.take(), 1, "invalid line");
         });
 
         let target = |format, path: &str| save_target(format, path.into());

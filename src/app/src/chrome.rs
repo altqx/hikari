@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::Wording;
 use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::translation_question::TranslationQuestion;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -13,6 +14,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
     accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
@@ -21,7 +23,7 @@ use hikari_panel_explorer::{
 };
 use hikari_panel_home::{
     GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, SAMPLE_FRAME_HEIGHT,
-    SAMPLE_FRAME_WIDTH, open_getting_started,
+    SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
@@ -138,6 +140,14 @@ fn register_chrome_commands(cx: &mut App) {
             show_getting_started(false, window, cx);
             Ok(Value::Null)
         });
+        reg.register_handler("GLOBAL_IMPORT_LEGACY_SETTINGS", |args, window, cx| {
+            let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
+            let folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+            let renderers = crate::sample_frame::SampleRenderers::discover().names();
+            let roll_back = args["rollBack"] == true;
+            open_settings_import(folder.root(), &renderers, roll_back, window, cx);
+            Ok(Value::Null)
+        });
     });
     crate::tab_menu::register_tab_menu_commands(cx);
 }
@@ -145,7 +155,7 @@ fn register_chrome_commands(cx: &mut App) {
 fn style_catalogue_item(cx: &App) -> MenuItem {
     let catalogue = cx
         .try_global::<SettingsHandle>()
-        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId(0)))
+        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId::YOURS))
         .unwrap_or_default();
     let i18n = cx.global::<I18nHandle>().0.read(cx);
     let label = if catalogue.is_empty() {
@@ -330,6 +340,7 @@ pub struct WindowChrome {
     center: Option<Center>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
+    translation_question: Entity<TranslationQuestion>,
     lead_bounds: Rc<Cell<Bounds<Pixels>>>,
     tail_bounds: Rc<Cell<Bounds<Pixels>>>,
     title_stops: Vec<TitleStop>,
@@ -409,6 +420,13 @@ impl WindowChrome {
             }),
             cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
+        if let Some(hub) = AiReviewHub::global(cx) {
+            subscriptions.push(cx.subscribe(&hub, |this, hub, _: &ReviewHubChanged, cx| {
+                let reviews = crate::ai_review::tab_reviews(&hub, cx);
+                this.tabs
+                    .update(cx, |tabs, cx| tabs.set_reviews(reviews, cx));
+            }));
+        }
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe_in(
                 &ws,
@@ -427,6 +445,7 @@ impl WindowChrome {
             }
             cx.notify();
         }));
+        let switcher_bounds = Rc::new(Cell::new(Bounds::default()));
         Self {
             shell,
             dock,
@@ -438,7 +457,8 @@ impl WindowChrome {
             strip,
             center: None,
             custom: draws_own_frame(window, cx),
-            switcher_bounds: Rc::default(),
+            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
+            switcher_bounds,
             lead_bounds: Rc::default(),
             tail_bounds: Rc::default(),
             title_stops: Vec::new(),
@@ -1046,6 +1066,7 @@ impl Render for WindowChrome {
             .when(!self.custom && rtl, |d| d.mr(px(2.0)))
             .child(div().flex_none().h_full().child(self.menu_bar.clone()))
             .child(self.render_switcher(is_current(TitleStop::Switcher), window, cx))
+            .child(div().absolute().child(self.translation_question.clone()))
             .child(Self::command_tool(
                 "node-effects-toggle",
                 "node-editor",

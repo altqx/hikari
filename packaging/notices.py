@@ -33,7 +33,7 @@ BUILDS = {
     "linux-x86_64": (
         "x86_64-unknown-linux-gnu",
         (
-            (("--no-default-features",), ("hikari-app",)),
+            (("--no-default-features", "--features", "hikari-app/vcpkg"), ("hikari-app",)),
             (
                 ("--features", f"{HELPER_FEATURES},hikari-webview-addon-cdylib-sys/wry"),
                 (*HELPERS, "hikari-webview-addon-cdylib-sys"),
@@ -42,7 +42,10 @@ BUILDS = {
     ),
     "windows-x86_64": (
         "x86_64-pc-windows-msvc",
-        (((), ("hikari-app",)), (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks"))),
+        (
+            (("--features", "hikari-app/vcpkg"), ("hikari-app",)),
+            (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks")),
+        ),
     ),
 }
 

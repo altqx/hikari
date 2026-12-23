@@ -204,6 +204,7 @@ pub fn launch_files(arguments: &[String], working_dir: &Path) -> Vec<String> {
                 continue;
             }
             if arg == "--version"
+                || arg == "--check-libraries"
                 || arg == "-n"
                 || arg == "--new-window"
                 || arg == "-r"
@@ -291,7 +292,7 @@ pub fn open_kind_of(path: &str, single: bool, extra_subtitles: &[String]) -> Ope
     }
     if matches!(
         ext.as_str(),
-        "ass" | "ssa" | "txt" | "srt" | "sub" | "lrc" | "vtt" | "srv3" | "ytt"
+        "hss" | "ass" | "ssa" | "txt" | "srt" | "sub" | "lrc" | "vtt" | "srv3" | "ytt"
     ) {
         return OpenKind::Subtitles;
     }

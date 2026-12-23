@@ -26,8 +26,10 @@ pub mod font_catalog_bar;
 pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
+pub mod held_key;
 pub mod hotkey_capture;
 pub mod i18n_layout;
+pub mod inline_ai;
 pub mod inline_bars;
 pub mod inline_overlay;
 pub mod key_router;
@@ -56,7 +58,6 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
-pub mod qt_controls;
 mod questions;
 pub mod quick_input;
 pub mod save_request;
@@ -71,6 +72,7 @@ pub mod theme_bridge;
 pub mod timing_keys;
 pub mod typing_history;
 pub mod unapplied_work;
+pub mod video_cover;
 pub mod video_overlay;
 mod video_preview;
 pub mod wheel_scroll;
@@ -111,7 +113,10 @@ pub use dialog_frame::{
     restored_dialog_rect,
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
-pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
+pub use dynamic_menu::{
+    fill_open_submenus, refresh_open_submenus, register_submenu_closed, register_submenu_opened,
+    register_submenu_provider,
+};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };
@@ -143,6 +148,7 @@ pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
 };
+pub use held_key::{HeldKey, after_blur};
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
     DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
@@ -155,7 +161,11 @@ pub use hotkey_capture::{
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
-    program_direction,
+    program_direction, text_direction,
+};
+pub use inline_ai::{
+    EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
+    InlineAiHandle,
 };
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
@@ -167,9 +177,10 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, FULLSCREEN_BAR_COMMAND, GRID_KEY_CONTEXT,
-    NODE_GRAPH_KEY_CONTEXT, RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
-    dispatch_floating_shortcut, is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context,
-    menu_is_open, route_shell_keys,
+    NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
+    TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
+    dispatch_floating_shortcut, escape_is_free, is_user_guide_key, keep_shell_keys_reachable,
+    key_dispatch_context, menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -307,6 +318,7 @@ pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
 };
+pub use video_cover::{CompareKey, VideoCover, VideoCoverHandle};
 pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,

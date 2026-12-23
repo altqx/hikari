@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{App, BorrowAppContext as _, Entity, Global, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_os_hooks::is_remote_drive;
 use hikari_panel_workspace::{
     ProjectSessionFile, ProjectSessionTab, ProjectSessionWindow, read_project_session_json,
     write_project_session_json,
@@ -26,8 +28,9 @@ use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
 use hikari_workspace::project_keys::resolve_project_key;
 use hikari_workspace::{
-    FolderPlace, OpenEntryPoint, RecentFiles, RecentKind, WindowRequest, folder_trusted,
-    nearest_project_root, place_folder, project_key, project_name,
+    FolderPlace, OpenEntryPoint, RecentFiles, RecentKind, WindowRequest, behind_drive,
+    folder_trusted, native_path, nearest_project_root, place_folder, project_key, project_name,
+    same_path,
 };
 use serde_json::{Value, json};
 
@@ -156,7 +159,38 @@ fn canonical_folder(path: &Path) -> Option<PathBuf> {
     if !path.is_dir() {
         return None;
     }
-    Some(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    Some(fs::canonicalize(path).map_or_else(|_| path.to_path_buf(), without_prefix))
+}
+
+/// Windows adds `\\?\` to a resolved path. It stays where the path means another folder without it.
+fn without_prefix(resolved: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return resolved;
+    }
+    let plain = PathBuf::from(native_path(&display(&resolved), true));
+    let same = fs::canonicalize(&plain).is_ok_and(|again| again == resolved);
+    if same { plain } else { resolved }
+}
+
+/// Where the drives that can lead to `root` lead. The others aren't asked: a network drive that is away can take long.
+fn drive_target(root: &str) -> impl Fn(char) -> Option<String> + use<> {
+    let on_share = root.starts_with(r"\\");
+    let asked = RefCell::new(HashMap::new());
+    move |drive| {
+        let target = || {
+            let leads = is_remote_drive(drive) == on_share;
+            let root = leads.then(|| fs::canonicalize(format!(r"{drive}:\")).ok())?;
+            root.map(|root| display(&root))
+        };
+        let mut asked = asked.borrow_mut();
+        asked.entry(drive).or_insert_with(target).clone()
+    }
+}
+
+/// `root` as saved by beta.6, which kept the letter of a mapped drive, or with the `\\?\` prefix.
+fn names_root(saved: &str, root: &str, target: impl Fn(char) -> Option<String>) -> bool {
+    same_path(saved, root, true)
+        || behind_drive(saved, target).is_some_and(|saved| same_path(&saved, root, true))
 }
 
 fn trusted(root: &Path, cx: &App) -> bool {
@@ -164,7 +198,18 @@ fn trusted(root: &Path, cx: &App) -> bool {
         return false;
     };
     let folders = settings.0.read(cx).list(ids::TRUST_FOLDERS, MAIN);
-    folder_trusted(&display(root), &folders, cfg!(windows))
+    let root = display(root);
+    if !cfg!(windows) {
+        return folder_trusted(&root, &folders, false);
+    }
+    folder_trusted(&root, &folders, true) || {
+        let target = drive_target(&root);
+        let resolved: Vec<String> = folders
+            .iter()
+            .filter_map(|folder| behind_drive(folder, &target))
+            .collect();
+        folder_trusted(&root, &resolved, true)
+    }
 }
 
 fn post_file_notices(file: &ProjectFile, cx: &mut App) {
@@ -227,7 +272,17 @@ fn store_recent(cx: &mut App) {
 
 /// Binds `root` to `window`: the shell's project registry, its settings' project tier and the recent list.
 fn bind(window: WindowId, root: &Path, cx: &mut App) {
-    cx.update_global::<Projects, _>(|p, _| p.recent.add(display(root), Some(now_ms())));
+    if cfg!(windows) {
+        adopt_saved_tabs(root, cx);
+    }
+    cx.update_global::<Projects, _>(|p, _| {
+        let root = display(root);
+        if cfg!(windows) {
+            let target = drive_target(&root);
+            p.recent.prune(|saved| names_root(saved, &root, &target));
+        }
+        p.recent.add(root, Some(now_ms()));
+    });
     store_recent(cx);
     if let Some(projects) = projects(cx) {
         let project = OpenProject {
@@ -315,10 +370,9 @@ fn trust_project(window: WindowId, root: &Path, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, MAIN);
-    let folder = display(root);
-    if !folders.contains(&folder) {
-        folders.push(folder);
+    if !trusted(root, cx) {
+        let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, MAIN);
+        folders.push(display(root));
         settings.update(cx, |s, cx| {
             let _ = s.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
             s.flush();
@@ -511,6 +565,34 @@ fn tabs_file(root: &Path, cx: &App) -> Option<PathBuf> {
             .join("projects")
             .join(format!("{}.json", project_key(&display(root)))),
     )
+}
+
+/// Tabs saved under another spelling of `root` have another file name; the newest are copied to today's name.
+fn adopt_saved_tabs(root: &Path, cx: &App) {
+    let Some(file) = tabs_file(root, cx).filter(|file| !file.exists()) else {
+        return;
+    };
+    let Some(saved) = file.parent().and_then(|folder| fs::read_dir(folder).ok()) else {
+        return;
+    };
+    let root = display(root);
+    let target = drive_target(&root);
+    let newest = saved
+        .flatten()
+        .filter_map(|entry| {
+            let session: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            let project = session.pointer("/windows/0/project")?.as_str()?;
+            let time = entry.metadata().and_then(|m| m.modified()).ok()?;
+            names_root(project, &root, &target).then_some((time, session))
+        })
+        .max_by_key(|(time, _)| *time);
+    let Some((_, mut session)) = newest else {
+        return;
+    };
+    session["windows"][0]["project"] = root.into();
+    if let Ok(bytes) = serde_json::to_vec_pretty(&session) {
+        let _ = hikari_settings::write_file_atomically(&file, &bytes, None);
+    }
 }
 
 /// qt-final `ProjectWindows::keepTabs`: the project's saved tabs, for Home's "Reopen last tabs".
@@ -969,8 +1051,12 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
         cx.observe(&registry, |_, cx| refresh_titles(cx)).detach();
     }
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-        cx.subscribe(&settings, |_, _: &SettingsChanged, cx| follow_trust(cx))
-            .detach();
+        cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+            if event.full_reload || event.changed_ids.contains(&ids::TRUST_FOLDERS) {
+                follow_trust(cx);
+            }
+        })
+        .detach();
     }
     if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
         cx.observe(&i18n, |_, cx| refresh_titles(cx)).detach();

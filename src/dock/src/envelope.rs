@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use gpui::{Axis, Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
-use gpui_component::dock::{DockAreaState, DockPlacement, PanelInfo, PanelState};
+use gpui_component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DockError;
+use crate::floating::collect_state_panel_names;
 use crate::geometry::{ScreenRect, reachable_on_screens};
 use crate::header::DOCK_HEADER_HEIGHT;
 use crate::place::PanelPlace;
@@ -12,7 +13,7 @@ use crate::place::PanelPlace;
 pub const ENVELOPE_SCHEMA_VERSION: usize = 1;
 pub const DEFAULT_MAX_PANELS: usize = 64;
 const MIN_WINDOW_WIDTH: f32 = 240.0;
-const MIN_WINDOW_HEIGHT: f32 = 160.0;
+const MIN_WINDOW_HEIGHT: f32 = 100.0;
 
 /// Serializable window geometry preserving restore size across windowed, maximized, and fullscreen states.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -456,6 +457,7 @@ impl WorkspaceEnvelope {
                 };
             }
         };
+        parsed.drop_docked_copies_of_floats();
         if let Err(reason) = parsed.validate(max_panels) {
             return RestoreOutcome::Rejected {
                 rejected_text: raw.to_string(),
@@ -589,11 +591,75 @@ impl WorkspaceEnvelope {
         Ok(())
     }
 
+    fn drop_docked_copies_of_floats(&mut self) {
+        let mut floating = Vec::new();
+        for window in self.resolved_floating_windows() {
+            if !window.open {
+                continue;
+            }
+            let known = floating.len();
+            collect_state_panel_names(&window.dock.center, &mut floating);
+            if floating.len() == known {
+                let open = window.panels.into_iter().filter(|panel| panel.open);
+                floating.extend(open.map(|panel| panel.panel_name));
+            }
+        }
+        if floating.is_empty() {
+            return;
+        }
+        if let Some(center) = without_panels(&self.dock.center, &floating) {
+            self.dock.center = center;
+        }
+        for dock in [
+            &mut self.dock.left_dock,
+            &mut self.dock.right_dock,
+            &mut self.dock.bottom_dock,
+        ] {
+            *dock = dock.take().and_then(|dock| {
+                let panel = without_panels(dock.panel(), &floating)?;
+                Some(DockState::new(
+                    panel,
+                    dock.placement(),
+                    dock.size(),
+                    dock.open(),
+                ))
+            });
+        }
+    }
+
     pub fn structural_eq(&self, other: &Self) -> bool {
         self.locked == other.locked
             && self.dock == other.dock
             && self.resolved_floating_windows() == other.resolved_floating_windows()
     }
+}
+
+fn without_panels(state: &PanelState, gone: &[String]) -> Option<PanelState> {
+    if let PanelInfo::Panel(_) = state.info {
+        return (!gone.contains(&state.panel_name)).then(|| state.clone());
+    }
+    let kept: Vec<(usize, PanelState)> = state
+        .children
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, child)| Some((ix, without_panels(child, gone)?)))
+        .collect();
+    if kept.is_empty() && !state.children.is_empty() {
+        return None;
+    }
+    let mut left = state.clone();
+    match &mut left.info {
+        PanelInfo::Stack { sizes, .. } if sizes.len() == state.children.len() => {
+            *sizes = kept.iter().map(|(ix, _)| sizes[*ix]).collect();
+        }
+        PanelInfo::Tabs { active_index } => {
+            let before = kept.iter().filter(|(ix, _)| *ix < *active_index).count();
+            *active_index = before.min(kept.len().saturating_sub(1));
+        }
+        _ => {}
+    }
+    left.children = kept.into_iter().map(|(_, child)| child).collect();
+    Some(left)
 }
 
 fn collect_and_check_panels(
@@ -820,5 +886,42 @@ mod tests {
             re_dumped["floating_windows"].as_array().map(Vec::len),
             Some(2)
         );
+    }
+
+    #[test]
+    fn a_layout_saved_with_a_docked_copy_of_a_floating_panel_opens_with_the_floating_one() {
+        let mut envelope = WorkspaceEnvelope::new("Timing", main_dock());
+        envelope.dock.center.children =
+            vec![tabs(&["Editor", "video", "Grid"], 2), tabs(&["Styles"], 0)];
+        envelope.dock.center.info = PanelInfo::stack(vec![px(500.0), px(300.0)], Axis::Horizontal);
+        envelope.dock.left_dock = Some(DockState::new(
+            tabs(&["Styles"], 0),
+            DockPlacement::Left,
+            px(200.0),
+            true,
+        ));
+        for name in ["video", "Styles"] {
+            envelope.floating_windows.push(FloatingWindowState {
+                dock: DockAreaState {
+                    center: tabs(&[name], 0),
+                    ..Default::default()
+                },
+                bounds: None,
+                open: true,
+                panels: Vec::new(),
+            });
+        }
+        let raw = envelope.to_json().expect("json");
+        let RestoreOutcome::Restored(opened) = WorkspaceEnvelope::parse_and_validate(&raw, 40)
+        else {
+            panic!("the layout is still usable");
+        };
+        assert_eq!(opened.dock.center.children, [tabs(&["Editor", "Grid"], 1)]);
+        assert_eq!(
+            opened.dock.center.info,
+            PanelInfo::stack(vec![px(500.0)], Axis::Horizontal)
+        );
+        assert_eq!(opened.dock.left_dock, None);
+        assert_eq!(opened.floating_windows, envelope.floating_windows);
     }
 }

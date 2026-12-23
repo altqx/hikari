@@ -2,9 +2,9 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render, SharedString, Size,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    Global, KeyContext, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render,
+    SharedString, Size, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
@@ -22,14 +22,15 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
-    CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, EditedCaret, EditorFocusHandle,
-    HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
-    LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
+    EDITOR_AI_SUBMENU, EditedCaret, EditedText, EditorFocusHandle, HotkeyWindow, I18nEntity,
+    InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText, LocaleChanged,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
     ShellPreferences, TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged,
     WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
     clipboard_has_text, colour_to_rgba, menu_is_open, register_typing_history, shared_session,
-    shell_window_of, window_spell_checker,
+    shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -119,6 +120,7 @@ pub struct EditorPanel {
     translation_glossary: String,
     original_input: Entity<AssTextInput>,
     translation_input: Entity<AssTextInput>,
+    review_strip: Option<AnyView>,
     tag_buttons: TagButtonsModel,
     tag_button_popover: Entity<TagButtonEditorPopover>,
     colour_popover: Entity<ColourPopover>,
@@ -268,6 +270,7 @@ impl EditorPanel {
             translation_glossary: String::new(),
             original_input: original_input.clone(),
             translation_input: translation_input.clone(),
+            review_strip: None,
             tag_buttons: TagButtonsModel::new(),
             tag_button_popover: tag_button_popover.clone(),
             colour_popover: colour_popover.clone(),
@@ -4090,6 +4093,38 @@ impl EditorPanel {
         self.active_role
     }
 
+    pub(crate) fn has_ai_actions(&self, cx: &App) -> bool {
+        self.state.has_line() && InlineAiHandle::when_on(cx).is_some()
+    }
+
+    pub(crate) fn offer_text_to_ai(&self, cx: &mut App) {
+        let Some(ai) = InlineAiHandle::when_on(cx) else {
+            return;
+        };
+        let input = self.original_input.read(cx);
+        let selection = input.selected_range_utf8();
+        let edited = EditedText {
+            text: input.content().to_owned(),
+            start: selection.start,
+            end: selection.end,
+        };
+        ai.set_edited_text(edited, cx);
+    }
+
+    pub(crate) fn open_ai_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ai), Some(button)) = (InlineAiHandle::when_on(cx), self.anchors.ai.get()) else {
+            return;
+        };
+        self.offer_text_to_ai(cx);
+        let rows = ai.menu_rows(EDITOR_AI_SUBMENU, cx);
+        let spec = ContextMenuSpec::new(button.bottom_left(), rows).below(button);
+        show_context_menu(window, cx, spec);
+    }
+
+    pub(crate) fn line_text_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.original_input.focus_handle(cx).is_focused(window)
+    }
+
     pub(crate) fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,
@@ -4122,6 +4157,9 @@ impl Render for EditorPanel {
         {
             self.reported_minimum = Some(minimum);
         }
+        if self.review_strip.is_none() {
+            self.review_strip = InlineAiHandle::when_on(cx).map(|ai| ai.review_strip(cx));
+        }
         let strip = self.render_strip(window, cx);
         let messages = self.render_messages(window, cx);
         let inspector = self.render_inspector(window, cx);
@@ -4144,9 +4182,14 @@ impl Render for EditorPanel {
         .size_full();
 
         let pane_name = self.pane_name(cx);
+        let mut key_context = KeyContext::default();
+        key_context.add(hikari_shell::EDITOR_KEY_CONTEXT);
+        if self.state.tag_list().open() || self.tag_list_popup.read(cx).options_open() {
+            key_context.add(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT);
+        }
         div()
             .id("editor-panel")
-            .key_context(hikari_shell::EDITOR_KEY_CONTEXT)
+            .key_context(key_context)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.controls_focus.is_focused(window) {
@@ -4178,6 +4221,7 @@ impl Render for EditorPanel {
                             .flex_col()
                             .gap(px(6.0))
                             .child(strip)
+                            .children(self.review_strip.clone())
                             .when(!self.original_shown(), |el| {
                                 el.child(self.render_text_slot(
                                     EditorTextRole::Original,
@@ -4286,4 +4330,5 @@ pub fn register_editor_panel(cx: &mut App) {
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(EditorPanelRegistration);
     });
+    crate::tag_button_settings::register_tag_button_settings(cx);
 }

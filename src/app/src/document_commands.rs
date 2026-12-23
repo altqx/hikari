@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{SaveOptions, encode_subtitle, with_generator_comment};
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
-    SubtitleDocument, SubtitleFormat, atomic_write, document_with_save_extras,
+    SubtitleDocument, SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
@@ -21,6 +21,7 @@ use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
 use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
+use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
@@ -132,14 +133,15 @@ fn tell_not_written(document: DocumentId, destination: &Path, why: &str, cx: &mu
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut notice = not_saved_notice(&title, why, cx).details(destination.display().to_string());
-    notice.window = workspace_entity(cx)
-        .ok()
-        .and_then(|ws| ws.read(cx).window_of(document));
+    notice.window = window_of(document, cx);
     post_notice(cx, notice);
 }
 
 pub(crate) enum SaveFailure {
+    /// Nothing was written, and the user doesn't know yet.
     Refused(CommandError),
+    /// The document couldn't become ASS, and the user has been told why.
+    NotConverted(CommandError),
     /// The file is as it was, and the user has been told why.
     NotWritten(CommandError),
 }
@@ -147,17 +149,41 @@ pub(crate) enum SaveFailure {
 impl From<SaveFailure> for CommandError {
     fn from(failure: SaveFailure) -> Self {
         match failure {
-            SaveFailure::Refused(err) | SaveFailure::NotWritten(err) => err,
+            SaveFailure::Refused(err)
+            | SaveFailure::NotConverted(err)
+            | SaveFailure::NotWritten(err) => err,
         }
     }
 }
 
+/// Saves as [`try_save_document`] does and tells the user when nothing was saved.
 pub(crate) fn save_document(
     id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    try_save_document(id, save_as, cx).map_err(CommandError::from)
+    let saved = try_save_document(id, save_as, cx);
+    if let Err(SaveFailure::Refused(_)) = saved {
+        tell_refused(id, cx);
+    }
+    saved.map_err(CommandError::from)
+}
+
+fn tell_refused(id: DocumentId, cx: &mut App) {
+    let name = tab_title(id, cx);
+    let text = tr_args(
+        cx,
+        "documents-could-not-be-saved-d32f0e79",
+        &[("arg1", name)],
+    );
+    let mut notice =
+        LogNoticeRequest::new(LogSeverity::Error, tr(cx, "documents-save-b54d7141"), text);
+    notice.window = window_of(id, cx);
+    post_notice(cx, notice);
+}
+
+fn window_of(id: DocumentId, cx: &App) -> Option<hikari_settings::WindowId> {
+    workspace_entity(cx).ok()?.read(cx).window_of(id)
 }
 
 /// Why a save must leave `destination` alone: another tab has that file, or it isn't what this tab read or saved last.
@@ -202,6 +228,27 @@ pub(crate) fn mixes_encodings(id: DocumentId, cx: &App) -> bool {
         )
 }
 
+fn completion_of(
+    plan: SavePlan,
+    outcome: WriteOutcome,
+    written_bytes: Option<Vec<u8>>,
+) -> SaveCompletion {
+    SaveCompletion {
+        permit: PermitId(NEXT_SAVE_PERMIT.fetch_add(1, Ordering::Relaxed)),
+        document: plan.document,
+        generation: plan.generation,
+        content: plan.snapshot.content,
+        destination: plan.destination,
+        save_as: plan.save_as,
+        outcome,
+        written_bytes,
+        previous_bytes: None,
+        active_line: plan.active_line,
+        layout: plan.layout,
+        error: None,
+    }
+}
+
 /// Writes `id` to its destination, or to `save_as`, and marks the document saved.
 pub(crate) fn try_save_document(
     id: DocumentId,
@@ -220,7 +267,7 @@ pub(crate) fn try_save_document(
                 destination.display()
             ))));
         }
-        crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
+        crate::lifecycle::convert_for_save(id, &destination, cx)?;
     }
     crate::lifecycle::before_save(id, cx);
     let plan = ws
@@ -230,12 +277,17 @@ pub(crate) fn try_save_document(
                 "cannot save document: {err:?}"
             )))
         })?;
-    let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
+    let target = save_target_of(&plan.destination).map_err(|err| {
+        tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
+        SaveFailure::NotWritten(err)
+    })?;
     let document = document_with_save_extras(&plan)
         .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
     let (bytes, local_paths) = match encode_for_save(&document, &target) {
         Some(Err(why)) => {
             let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
+            let refused = completion_of(plan, WriteOutcome::Failed, None);
+            ws.update(cx, |w, cx| w.apply_save_completion(refused, cx));
             return Err(SaveFailure::NotWritten(CommandError::Execution(
                 text.to_string(),
             )));
@@ -246,40 +298,31 @@ pub(crate) fn try_save_document(
             let source = &plan.snapshot.parts.source;
             if would_mix_encodings(source, &bytes, ws.read(cx).known_bytes(id)) {
                 tell_not_written(id, &plan.destination, ENCODING_NOT_CHOSEN, cx);
-                return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+                let why = format!(
                     "nothing was written to {}: its encoding was not chosen",
                     plan.destination.display()
-                ))));
+                );
+                let refused = completion_of(plan, WriteOutcome::Failed, None);
+                ws.update(cx, |w, cx| w.apply_save_completion(refused, cx));
+                return Err(SaveFailure::NotWritten(CommandError::Execution(why)));
             }
             (bytes, Vec::new())
         }
     };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
-    let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
-        tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
-        SaveFailure::NotWritten(CommandError::Execution(format!(
-            "failed to save {}: {err:?}",
-            plan.destination.display()
-        )))
-    })?;
+    let written = atomic_write(&target, &bytes, None);
     let byte_count = bytes.len();
     let dest_display = plan.destination.display().to_string();
-    let completion = SaveCompletion {
-        permit: PermitId(NEXT_SAVE_PERMIT.fetch_add(1, Ordering::Relaxed)),
-        document: plan.document,
-        generation: plan.generation,
-        content: plan.snapshot.content,
-        destination: plan.destination,
-        save_as: plan.save_as,
-        outcome,
-        written_bytes: Some(bytes),
-        previous_bytes: None,
-        active_line: plan.active_line,
-        layout: plan.layout,
-        error: None,
-    };
-    let saved_to = completion.destination.clone();
+    let saved_to = plan.destination.clone();
+    let outcome = *written.as_ref().unwrap_or(&WriteOutcome::Failed);
+    let completion = completion_of(plan, outcome, Some(bytes));
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    if let Err(err) = written {
+        tell_not_written(id, &saved_to, SAVE_FAILED, cx);
+        return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+            "failed to save {dest_display}: {err:?}"
+        ))));
+    }
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     tell_local_paths(id, &saved_to, local_paths, cx);

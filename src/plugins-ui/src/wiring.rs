@@ -143,6 +143,14 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
     true
 }
 
+/// Updates what plugins add to the rest of the app. Call it after a plugin was installed, removed,
+/// turned on or turned off; [`PluginRuntimeGlobal`]'s observers hear of it too.
+pub fn refresh_contributions(rt: &PluginRuntimeGlobal, cx: &mut App) {
+    rt.sync_own_icons_to_bridge(cx);
+    refresh_plugin_menu(cx);
+    cx.update_global::<PluginRuntimeGlobal, _>(|_, _| {});
+}
+
 /// Turns a plugin on or off, saves it in `plugins.json` and updates its contributions.
 pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Result<(), String> {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
@@ -167,8 +175,7 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
         }
     });
     rt.sync_plugin_shortcuts_to_keymap(plugin_id, cx);
-    rt.sync_own_icons_to_bridge(cx);
-    refresh_plugin_menu(cx);
+    refresh_contributions(&rt, cx);
     Ok(())
 }
 
@@ -363,8 +370,7 @@ fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
             match manager_for(&rt).load_dev(&folder) {
                 Ok(_) => {
                     load_installed_plugins(&rt);
-                    rt.sync_own_icons_to_bridge(cx);
-                    refresh_plugin_menu(cx);
+                    refresh_contributions(&rt, cx);
                 }
                 Err(err) => toast(
                     ToastLevel::Error,
@@ -615,7 +621,6 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         install_host_services(cx);
         load_installed_plugins(&rt);
-        rt.sync_own_icons_to_bridge(cx);
     }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
@@ -647,5 +652,8 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
             });
         });
     }
-    refresh_plugin_menu(cx);
+    match cx.try_global::<PluginRuntimeGlobal>().cloned() {
+        Some(rt) => refresh_contributions(&rt, cx),
+        None => refresh_plugin_menu(cx),
+    }
 }

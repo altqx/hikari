@@ -425,6 +425,41 @@ fn arrange_lines_refuses_duplicate_or_missing_and_changes_nothing() {
 }
 
 #[test]
+fn many_new_lines_go_where_one_after_another_would() {
+    let source = b"[Events]\n\
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+          Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
+          ; kept above b\n\
+          Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,b\n\
+          ; kept at the end\n\n\
+          [Fonts]\n";
+    let new: Vec<_> = [b"x", b"y", b"z"]
+        .map(|text| {
+            SharedLine::new(Line {
+                text: text.to_vec(),
+                ..Line::default()
+            })
+        })
+        .to_vec();
+    let (mut together, mut one_by_one) = (doc_from(source), doc_from(source));
+    let b = one_by_one.lines().nth(1).expect("b").id;
+
+    assert!(together.insert_lines_before(b, &new) && together.append_lines(&new));
+    for line in &new {
+        assert!(one_by_one.insert_line_before(b, line).is_some());
+    }
+    for line in &new {
+        assert!(one_by_one.append_line(line).is_some());
+    }
+
+    let texts: Vec<_> = together.lines().map(|l| l.text.clone()).collect();
+    assert_eq!(texts, [b"a", b"x", b"y", b"z", b"b", b"x", b"y", b"z"]);
+    let written = |doc: &Document<SharedLine>| encode_ass(doc.parts(), SaveOptions::default());
+    assert_eq!(written(&together), written(&one_by_one));
+    assert!(!together.insert_lines_before(LineId(99), &new));
+}
+
+#[test]
 fn edit_lines_marks_only_the_lines_it_changed() {
     let mut doc = doc_from(
         b"[Events]\n\

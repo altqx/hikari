@@ -29,11 +29,10 @@ use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
     plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, edited_documents, save_failed};
+use super::file_menu::{Unsaved, edited_documents};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::document_commands::{
-    ENCODING_NOT_CHOSEN, SaveFailure, document_to_save, mixes_encodings, save_document,
-    try_save_document,
+    ENCODING_NOT_CHOSEN, document_to_save, mixes_encodings, save_document,
 };
 use crate::file_bars::choose_encoding;
 
@@ -145,7 +144,7 @@ fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     false
 }
 
-pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
+pub(crate) fn tab_title(id: DocumentId, cx: &App) -> String {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).name(id))
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
@@ -460,11 +459,9 @@ fn needs_dialog(id: DocumentId, cx: &App) -> bool {
 }
 
 fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) -> bool {
-    let saved = try_save_document(id, path, cx);
-    if let Err(SaveFailure::Refused(err)) = &saved {
-        save_failed(err, cx);
-    }
-    saved.is_ok()
+    save_document(id, path, cx)
+        .inspect_err(|err| eprintln!("saving {id:?}: {err}"))
+        .is_ok()
 }
 
 #[derive(Clone, Copy)]
