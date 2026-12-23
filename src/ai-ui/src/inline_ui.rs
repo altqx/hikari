@@ -20,7 +20,8 @@ use hikari_ai::inline_controller::{
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     BODY_TEXT, Button, CheckBox, ControlColours, EditableComboBox, FieldLook, HkTooltip as _,
-    ScrollBar, ToolButton, control_focus, control_scope, field_frame, rgba, tab_focused,
+    ProgressBar, ScrollBar, ToolButton, control_focus, control_scope, field_frame, rgba,
+    tab_focused,
 };
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, TextMenu, active_theme, colour_to_rgba,
@@ -30,7 +31,7 @@ use hikari_theme::ThemeMetrics;
 
 use crate::review_strip::word_diff_runs;
 use crate::translation_run::TranslationFailures;
-use crate::widgets::{ICON_PX, fusion_progress_bar, icon, themed_icon};
+use crate::widgets::{ICON_PX, icon, themed_icon};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub const INLINE_AI_OVERLAY_ID: &str = "inline-ai-box";
@@ -355,6 +356,7 @@ impl InlineAiBarView {
         if progress.cost_known {
             text = format!("{text} · {}", format_inline_money(progress.cost));
         }
+        let done = progress.done as f32 / progress.total.max(1) as f32;
         control_scope(div().id("inlineAiProgress"))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
@@ -401,12 +403,11 @@ impl InlineAiBarView {
                             .on_click(cx.listener(|this, _, _, _| this.controller.stop())),
                     ),
             )
-            .child(fusion_progress_bar(
-                tr_cx(cx, "inline-ai-progress"),
-                progress.done,
-                progress.total,
-                cx,
-            ))
+            .child(
+                ProgressBar::new("progress", Some(done))
+                    .fusion()
+                    .aria_label(tr_cx(cx, "inline-ai-progress")),
+            )
             .into_any_element()
     }
 
