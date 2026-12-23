@@ -9,8 +9,8 @@ use hikari_a11y::ControlA11yExt as _;
 use hikari_seams::FontQuery;
 use hikari_shell::controls::icon_element;
 use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, ServiceRegistryGlobal, TypeRole, UiFont,
-    active_theme, colour_to_rgba, program_direction,
+    LocaleDirectionExt as _, ServiceRegistryGlobal, TypeRole, UiFont, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_theme::Colour;
 
@@ -102,20 +102,6 @@ impl RenderOnce for ThemedIcon {
         let disabled = self.ink == active_theme(cx).roles.disabled();
         icon_element(self.role, self.size, self.ink, disabled, window, cx)
             .unwrap_or_else(|| div().size(px(self.size)).flex_none().into_any_element())
-    }
-}
-
-pub fn margin_start(row: Div, margin: f32, dir: LayoutDirection) -> Div {
-    match dir {
-        LayoutDirection::Ltr => row.ml(px(margin)),
-        LayoutDirection::Rtl => row.mr(px(margin)),
-    }
-}
-
-pub fn pad_start<E: gpui::Styled>(row: E, padding: f32, dir: LayoutDirection) -> E {
-    match dir {
-        LayoutDirection::Ltr => row.pl(px(padding)),
-        LayoutDirection::Rtl => row.pr(px(padding)),
     }
 }
 
@@ -263,7 +249,7 @@ impl FormSection {
             .when(!self.summary.is_empty(), |d| {
                 d.child(
                     div()
-                        .map(|d| margin_start(d, 4.0, dir))
+                        .margin_start_for(px(4.0), dir)
                         .text_color(colour_to_rgba(roles.muted()))
                         .whitespace_nowrap()
                         .child(self.summary.clone()),

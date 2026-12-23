@@ -23,7 +23,7 @@ use hikari_shell::{
 use hikari_subtitle::decode_styles;
 
 use super::{ExportDialogView, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, format_hex_rgb};
-use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, pad_start, role_px};
+use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, role_px};
 
 const SHADOW_WIDTH: f32 = 220.0;
 const KARAOKE_WIDTH: f32 = 62.0;
@@ -171,7 +171,7 @@ impl ExportDialogView {
                 div()
                     .relative()
                     .p(px(8.0))
-                    .map(|note| pad_start(note, 12.0, dir))
+                    .padding_start_for(px(12.0), dir)
                     .text_size(role_px(TypeRole::SMALL, cx))
                     .text_color(colour_to_rgba(c.muted))
                     .child(rule(&c).top(px(-1.0)))
@@ -287,7 +287,8 @@ impl ExportDialogView {
             .role(accesskit::Role::Row)
             .relative()
             .min_h(px(CONTROL_HEIGHT + 8.0))
-            .map(|row| pad_start(pad_start(row, 12.0, dir), 4.0, dir.flipped()))
+            .padding_start_for(px(12.0), dir)
+            .padding_start_for(px(4.0), dir.flipped())
             .flex()
             .flex_row_for(dir)
             .items_center()
@@ -443,7 +444,8 @@ fn srv3_header(c: &ControlColours, cx: &App) -> gpui::Div {
     let dir = program_direction(cx);
     div()
         .h(px(CONTROL_HEIGHT))
-        .map(|row| pad_start(pad_start(row, 12.0, dir), 4.0, dir.flipped()))
+        .padding_start_for(px(12.0), dir)
+        .padding_start_for(px(4.0), dir.flipped())
         .flex()
         .flex_row_for(dir)
         .items_center()

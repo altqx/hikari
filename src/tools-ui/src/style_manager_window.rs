@@ -35,7 +35,7 @@ use hikari_tools::style_manager::{
 use crate::dialog_window::{
     DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
 };
-use crate::qt_controls::{RADIUS, icon, margin_start, pad_start, role_px};
+use crate::qt_controls::{RADIUS, icon, role_px};
 use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
@@ -1493,7 +1493,7 @@ impl StyleManagerView {
         let heading = |label: SharedString| {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .map(|heading| margin_start(heading, 8.0, dir.flipped()))
+                .margin_start_for(px(8.0), dir.flipped())
                 .whitespace_nowrap()
                 .child(label)
         };
@@ -1662,7 +1662,8 @@ impl StyleManagerView {
             .italic(self.is_mixed(field.style_field()));
         if !unit.is_empty() {
             input = input.trailing(
-                pad_start(div(), 6.0, program_direction(cx).flipped())
+                div()
+                    .pr(px(6.0))
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(unit),
                 24.0,
@@ -1703,7 +1704,7 @@ impl StyleManagerView {
             .flex_row_for(dir)
             .items_center()
             .justify_end()
-            .map(|swatch| pad_start(swatch, 11.0, dir.flipped()))
+            .padding_start_for(px(11.0), dir.flipped())
             .when(mixed, |d| {
                 d.child(several_colours_hatch(roles.field(), roles.muted()))
             })
@@ -2446,7 +2447,8 @@ impl GridCells {
             let x = cells[column.min(last)].0;
             let right = cells[last].0 + cells[last].1;
             row = row.child(
-                margin_start(div(), x - end, self.dir)
+                div()
+                    .margin_start_for(px(x - end), self.dir)
                     .flex_none()
                     .w(px(right - x))
                     .child(child),

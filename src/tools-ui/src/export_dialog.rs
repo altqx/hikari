@@ -35,7 +35,7 @@ use hikari_shell::{
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
-use crate::qt_controls::{pad_start, role_px, text_width, text_width_at};
+use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
@@ -2579,7 +2579,8 @@ impl ExportDialogView {
             let language = self.widgets(window, cx).language.clone();
             let language_label = t("export-language", cx);
             col = col.child(
-                pad_start(div(), 20.0, dir)
+                div()
+                    .padding_start_for(px(20.0), dir)
                     .flex()
                     .flex_row_for(dir)
                     .items_center()
@@ -2602,7 +2603,8 @@ impl ExportDialogView {
             let fps = self.widgets(window, cx).fps.clone();
             let fps_label = t("export-frame-rate", cx);
             col = col.child(
-                pad_start(div(), 20.0, dir)
+                div()
+                    .padding_start_for(px(20.0), dir)
                     .flex()
                     .flex_row_for(dir)
                     .items_center()

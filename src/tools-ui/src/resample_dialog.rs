@@ -21,7 +21,7 @@ use hikari_tools::script_properties::matrix_names;
 use hikari_tools::script_resolution::Resolution;
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
-use crate::qt_controls::{FormSection, label, margin_start, pad_start, role_px, text_width};
+use crate::qt_controls::{FormSection, label, role_px, text_width};
 use crate::with_app_i18n;
 
 pub const RESAMPLE_COMMAND_ID: &str = "GLOBAL_OPEN_SUBS_RESAMPLE";
@@ -781,7 +781,7 @@ impl Render for ResampleDialogView {
                         .child(label(a.0).w(near_col))
                         .child(div().w(px(110.0)).child(this.spins[a.1 as usize].clone()))
                         .child(px_label(cx))
-                        .child(margin_start(label(b.0), 12.0, dir).w(far_col))
+                        .child(label(b.0).margin_start_for(px(12.0), dir).w(far_col))
                         .child(div().w(px(110.0)).child(this.spins[b.1 as usize].clone()))
                         .child(px_label(cx))
                 };
@@ -892,7 +892,8 @@ impl Render for ResampleDialogView {
                 }),
             )
             .child(
-                pad_start(div(), 20.0, dir)
+                div()
+                    .padding_start_for(px(20.0), dir)
                     .child(hint(t("conversion-rotated-lines-keep-their-shape", cx), cx)),
             );
         let ok = Button::new("resampleOk", t("conversion-resample", cx))

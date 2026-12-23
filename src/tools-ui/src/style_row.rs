@@ -10,8 +10,7 @@ use hikari_shell::{
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 
 use crate::qt_controls::{
-    RADIUS, icon, pad_start, resolve_font_family, role_px, substitute_family, text_width_at,
-    ui_font_family,
+    RADIUS, icon, resolve_font_family, role_px, substitute_family, text_width_at, ui_font_family,
 };
 
 const SAMPLE_WIDTH: f32 = 64.0;
@@ -285,7 +284,8 @@ pub(crate) fn style_row(
         .w_full()
         .min_h(px(SAMPLE_HEIGHT + 12.0))
         .py(px(6.0))
-        .map(|row| pad_start(pad_start(row, 8.0, dir), 12.0, dir.flipped()))
+        .padding_start_for(px(8.0), dir)
+        .padding_start_for(px(12.0), dir.flipped())
         .flex()
         .flex_row_for(dir)
         .items_center()

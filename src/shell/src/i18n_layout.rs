@@ -1,4 +1,4 @@
-use gpui::{App, Styled};
+use gpui::{App, Pixels, Styled};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -84,6 +84,22 @@ pub trait LocaleDirectionExt: Styled + Sized {
         match dir {
             LayoutDirection::Ltr => self.justify_end(),
             LayoutDirection::Rtl => self.justify_start(),
+        }
+    }
+
+    /// A margin on the side a row starts from.
+    fn margin_start_for(self, margin: Pixels, dir: LayoutDirection) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.ml(margin),
+            LayoutDirection::Rtl => self.mr(margin),
+        }
+    }
+
+    /// Padding on the side a row starts from.
+    fn padding_start_for(self, padding: Pixels, dir: LayoutDirection) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.pl(padding),
+            LayoutDirection::Rtl => self.pr(padding),
         }
     }
 }
