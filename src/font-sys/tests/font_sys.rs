@@ -32,7 +32,7 @@ mod vcpkg_tests {
         FontServicePort, INCOMPLETE_LABEL, NameMatch, ResolvedFace, SelectionStage,
         ZipCollectorOutput, sha256_hex,
     };
-    use hikari_seams::{FontQuery, FontResolver};
+    use hikari_seams::{FontQuery, FontResolver, TextMeasurePort, TextMeasureStyle};
     use hikari_subtitle::{Document, SharedLine};
 
     // Synthetic TrueType/OpenType/TTC/fvar fixture generator (CC0-1.0).
@@ -44,6 +44,7 @@ mod vcpkg_tests {
         width: i32,
         chars: Vec<u32>,
         weight: u16,
+        width_class: u16,
         subfamily: String,
         variable: bool,
     }
@@ -57,6 +58,7 @@ mod vcpkg_tests {
                 width,
                 chars: Vec::new(),
                 weight: 400,
+                width_class: 5,
                 subfamily: "Regular".to_owned(),
                 variable: false,
             }
@@ -299,7 +301,7 @@ mod vcpkg_tests {
         os2.u16(0)
             .i16(width as i16)
             .u16(spec.weight)
-            .u16(5)
+            .u16(spec.width_class)
             .u16(0)
             .i16(650)
             .i16(600)
@@ -522,6 +524,7 @@ mod vcpkg_tests {
                         width: 450,
                         chars: Vec::new(),
                         weight: 400,
+                        width_class: 5,
                         subfamily: "Regular".to_owned(),
                         variable: false,
                     }),
@@ -535,6 +538,7 @@ mod vcpkg_tests {
                         width: 500,
                         chars: vec![32, 0x301, 0x627, 0x639, 0x4e2d],
                         weight: 400,
+                        width_class: 5,
                         subfamily: "Regular".to_owned(),
                         variable: false,
                     }),
@@ -571,6 +575,7 @@ mod vcpkg_tests {
                         width: 520,
                         chars: Vec::new(),
                         weight: 700,
+                        width_class: 5,
                         subfamily: "Bold".to_owned(),
                         variable: false,
                     }),
@@ -592,6 +597,7 @@ mod vcpkg_tests {
                         width: 440,
                         chars: Vec::new(),
                         weight: 100,
+                        width_class: 5,
                         subfamily: "Regular".to_owned(),
                         variable: true,
                     }),
@@ -599,6 +605,18 @@ mod vcpkg_tests {
             ];
             for (name, bytes) in files {
                 fs::write(fixtures_dir.join(name), bytes).expect("write fixture");
+            }
+            for (width_class, width) in [(1, 130), (3, 220), (4, 320), (5, 420), (7, 620)] {
+                let spec = FontSpec {
+                    width_class,
+                    ..FontSpec::simple(
+                        "HikariProbeWidths",
+                        &format!("HikariProbeWidths-{width_class}"),
+                        width,
+                    )
+                };
+                let name = format!("width-{width_class}.ttf");
+                fs::write(fixtures_dir.join(name), build_ttf(&spec)).expect("write width");
             }
             fs::write(
                 refresh_source.join("refresh.ttf"),
@@ -1333,6 +1351,28 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             assert_eq!(face_at(&r, 0, 0).sha256, sha256_of(&fixture("base.ttf")));
             assert!(!face_at(&r, 0, 0).embedded);
             assert!(r.complete());
+        }
+
+        #[test]
+        fn text_is_measured_in_the_width_of_a_family_that_is_drawn() {
+            let _guard = env().fc_lock.lock().expect("lock");
+            let family = "HikariProbeWidths";
+            let drawn = resolve_ok(
+                &FontServiceEnvironment::default(),
+                &[req(family, false, false, "hoshino")],
+            );
+            assert_eq!(
+                face_at(&drawn, 0, 0).path,
+                fixture("width-5.ttf").to_string_lossy()
+            );
+            let style = TextMeasureStyle {
+                font_family: family.to_owned(),
+                font_size: 40.0,
+                ..TextMeasureStyle::default()
+            };
+            let port = LibassFontService::new().text_measure_port();
+            let widths = ["ho", "shi", "no"].map(|text| port.measure(&style, text).unwrap().width);
+            assert_eq!(widths, [40.0, 60.0, 40.0]);
         }
 
         #[test]

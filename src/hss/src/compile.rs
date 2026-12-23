@@ -727,7 +727,10 @@ impl<'a> Plan<'a> {
             }
         }
         let karaoke = || sung_blocks(blocks);
-        let runs = |t: &&&TemplateBlock| karaoke().any(|k| k.shown_styles().any(|s| t.replaces(s)));
+        let runs = |t: &&&TemplateBlock| {
+            karaoke()
+                .any(|k| t.class == TemplateClass::Once || k.shown_styles().any(|s| t.replaces(s)))
+        };
         plan.template_seed = plan.templates.iter().find(runs).map(|first| {
             let seed = first.seed.as_ref().unwrap_or(&plan.doc_seed);
             derive_line_seed(seed, &first.id, None)
@@ -789,23 +792,19 @@ impl<'a> Plan<'a> {
         }
     }
 
-    fn replacing<'b>(&'b self, karaoke: &'b KaraokeBlock) -> impl Iterator<Item = &'b HssId> {
-        let templates = self.templates.iter();
-        let replaces = |t: &&&TemplateBlock| karaoke.shown_styles().any(|s| t.replaces(s));
-        templates.filter(replaces).map(|template| &template.id)
+    /// The first karaoke also has the Lines of the templates that run once.
+    fn running_on<'b>(&'b self, karaoke: &'b KaraokeBlock) -> impl Iterator<Item = &'b HssId> {
+        let first = sung_blocks(self.blocks).next();
+        let is_first = first.is_some_and(|k| k.id == karaoke.id);
+        let runs = move |t: &&&TemplateBlock| {
+            (is_first && t.class == TemplateClass::Once)
+                || karaoke.shown_styles().any(|s| t.replaces(s))
+        };
+        self.templates.iter().filter(runs).map(|t| &t.id)
     }
 
-    /// The first karaoke also has the Lines of the templates that run once.
     fn uses_templates(&self, karaoke: &KaraokeBlock) -> bool {
-        let is_once = |t: &&TemplateBlock| t.class == TemplateClass::Once;
-        let is_first = || {
-            sung_blocks(self.blocks)
-                .next()
-                .is_some_and(|k| k.id == karaoke.id)
-        };
-        self.template_seed.is_some()
-            && (self.replacing(karaoke).next().is_some()
-                || (self.templates.iter().any(is_once) && is_first()))
+        self.running_on(karaoke).next().is_some()
     }
 
     fn events_of(
@@ -927,7 +926,7 @@ impl<'a> Plan<'a> {
                         &self.style_dirs,
                     ));
                 } else {
-                    not_run.extend(self.replacing(kara).cloned());
+                    not_run.extend(self.running_on(kara).cloned());
                 }
                 for (style, line) in compile_karaoke_builtin(kara, &self.style_dirs) {
                     if !is_made || !self.templates.iter().any(|t| t.replaces(style)) {
