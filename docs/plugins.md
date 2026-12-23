@@ -454,9 +454,11 @@ HikariSub runs git for a plugin, so the plugin needs no [program](#programs) of 
 
 Every plugin that asks gets them on the same terms. The [reference](api-reference.md) has each operation's parameters.
 
-- **What asks the user.** What sends or loses something shows a question each time, with what would happen as it stands then: `vcs.push`, `vcs.discard`, `vcs.stash_drop`, `vcs.clone`, `vcs.merge_resolve`, a commit with `amend`, a `vcs.branch_delete` with `force`, staging that loses a staged version, and every write of `hosts.`. A "no" answers `refused` with reason `denied`. A plugin has one question open at a time; another call that needs one answers `busy`.
-- **What was agreed is what happens.** When the branch, the commit or the pull request changed while the question was open, the call answers `refused` with reason `changed_meanwhile`.
+- **What asks the user.** What sends or loses something shows a question each time, with what would happen as it stands then: `vcs.push`, `vcs.discard`, `vcs.stash_drop`, `vcs.clone`, `vcs.merge_resolve`, a commit with `amend`, a `vcs.branch_delete` with `force`, staging a file in conflict, staging or unstaging that loses a staged version, and every write of `hosts.`. A "no" answers `refused` with reason `denied`. A plugin has one question open at a time; another call that needs one answers `busy`. So does one within 5 seconds after a "no", and longer after each further "no" that follows soon, up to 5 minutes. The question goes away when the plugin stops, and a call that still waits then isn't done.
+- **What was agreed is what happens.** When the branch, the commit, the remote's address, the file in conflict or the pull request changed while the question was open, the call answers `refused` with reason `changed_meanwhile`.
 - **Only in trusted folders.** Elsewhere every write answers `refused` with reason `untrusted`. No operation replaces commits on a remote.
+- **Never across the user's own change.** While the user commits, switches or does something else in the repository, the writes of `vcs.` answer `busy` with reason `locked`.
+- **Resolving a conflict keeps the user's work.** `vcs.merge_resolve` starts from the versions of both branches. A file that was edited by hand meanwhile goes to the trash first.
 - **Kept files.** Files the user keeps from AI with `ai.exclude` stay hidden from plugins too.
 - **Events.** `vcs.changed` and `hosts.pull_requests_changed` bring `{repository}`. While the plugin is busy only the newest of a name waits, so with several repositories open, read them all again.
 

@@ -1528,6 +1528,7 @@ function Change:set_info(key, value) end
 ---@field current? string The branch that has to be checked out. Without it, the current one.
 ---@field head? string The commit that has to be the last one of the current branch.
 ---@field to? string Where it has to go, such as origin/signs.
+---@field address? string The address the remote has to have.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.push.
@@ -1645,7 +1646,8 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsMergeResolveParams
 ---@field path string From vcs.status's conflicts.
 ---@field take? "yours"|"theirs" Whose version wins where both changed the same. Yours is the current branch's.
----@field text? string The whole merged file, instead of take.
+---@field text? string The whole merged file, instead of take. Only for a file in UTF-8.
+---@field seen? string What tells the conflict and the file from later ones.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.merge_resolve.
@@ -1703,6 +1705,7 @@ function Change:set_info(key, value) end
 ---@field method? "merge"|"squash"|"rebase" Defaults to the first way the site allows.
 ---@field to? string Where it has to go, such as github.com/fansub/show.
 ---@field head? string The commit that has to be the last one of the pull request.
+---@field target? string The branch it has to go into.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of hosts.merge.

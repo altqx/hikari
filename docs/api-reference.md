@@ -122,9 +122,9 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `vcs.remotes` | read | 1 | 0.1.0 | The remotes of a repository, with their addresses. User names and passwords are left out of web addresses. Plugins only. |
 | `vcs.branch_delete` | write | 1 | 0.1.0 | Deletes a branch of this computer. Without force, only one whose commits are all on another branch. With force, the user is asked. Plugins only. |
 | `vcs.stash_drop` | write | 1 | 0.1.0 | Deletes a stash with its changes. The user is asked. Plugins only. |
-| `vcs.init` | write | 1 | 0.1.0 | Makes the Project's folder a Git repository, if it is trusted and isn't in one. Plugins only. |
+| `vcs.init` | write | 1 | 0.1.0 | Makes the Project's folder a Git repository, if it is trusted, isn't in one and holds none. Plugins only. |
 | `vcs.clone` | write | 1 | 0.1.0 | Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only. |
-| `vcs.merge_resolve` | write | 1 | 0.1.0 | Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. |
+| `vcs.merge_resolve` | write | 1 | 0.1.0 | Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself, and a file that was edited by hand goes to the trash first. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. |
 | `hosts.instances` | read | 1 | 0.1.0 | The Git sites HikariSub knows, with the user's name at the ones they are signed in to. Never a token. Plugins only. |
 | `hosts.comment` | write | 1 | 0.1.0 | Comments on a pull request, on a text line of one of its files, or in a thread. The user is asked. Plugins only. |
 | `hosts.review_submit` | write | 1 | 0.1.0 | Reviews a pull request. The user is asked. Plugins only. |
@@ -2614,6 +2614,7 @@ Pushes the current branch. It never replaces commits on the remote.
 | `current` | string |  | The branch that has to be checked out. Without it, the current one. |
 | `head` | string |  | The commit that has to be the last one of the current branch. |
 | `to` | string |  | Where it has to go, such as origin/signs. |
+| `address` | string |  | The address the remote has to have. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**
@@ -2821,7 +2822,7 @@ Deletes a stash with its changes. The user is asked. Plugins only.
 
 Write. Since version 1.
 
-Makes the Project's folder a Git repository, if it is trusted and isn't in one. Plugins only.
+Makes the Project's folder a Git repository, if it is trusted, isn't in one and holds none. Plugins only.
 
 **Parameters**
 
@@ -2858,7 +2859,7 @@ Clones a repository into a new folder, without opening it. It is trusted only wh
 
 Write. Since version 1.
 
-Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only.
+Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself, and a file that was edited by hand goes to the trash first. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only.
 
 **Parameters**
 
@@ -2866,7 +2867,8 @@ Resolves the conflict in a subtitle file, and stages it. What only one branch ch
 | --- | --- | --- | --- |
 | `path` | string | yes | From vcs.status's conflicts. Not empty. |
 | `take` | one of `yours` or `theirs` |  | Whose version wins where both changed the same. Yours is the current branch's. |
-| `text` | string |  | The whole merged file, instead of take. At most 16777216 characters. |
+| `text` | string |  | The whole merged file, instead of take. Only for a file in UTF-8. At most 16777216 characters. |
+| `seen` | string |  | What tells the conflict and the file from later ones. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.
@@ -2962,6 +2964,7 @@ Merges a pull request at its site. The user is asked. Plugins only.
 | `method` | one of `merge`, `squash` or `rebase` |  | Defaults to the first way the site allows. |
 | `to` | string |  | Where it has to go, such as github.com/fansub/show. |
 | `head` | string |  | The commit that has to be the last one of the pull request. |
+| `target` | string |  | The branch it has to go into. 1 to 256 characters. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.

@@ -7887,6 +7887,10 @@
             "type": "string",
             "description": "Where it has to go, such as origin/signs."
           },
+          "address": {
+            "type": "string",
+            "description": "The address the remote has to have."
+          },
           "repository": {
             "type": "string",
             "minLength": 1,
@@ -8517,7 +8521,7 @@
     {
       "name": "vcs.init",
       "access": "write",
-      "summary": "Makes the Project's folder a Git repository, if it is trusted and isn't in one. Plugins only.",
+      "summary": "Makes the Project's folder a Git repository, if it is trusted, isn't in one and holds none. Plugins only.",
       "since": 1,
       "params": {
         "type": "object",
@@ -8587,7 +8591,7 @@
     {
       "name": "vcs.merge_resolve",
       "access": "write",
-      "summary": "Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only.",
+      "summary": "Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself, and a file that was edited by hand goes to the trash first. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only.",
       "since": 1,
       "params": {
         "type": "object",
@@ -8607,7 +8611,11 @@
           "text": {
             "type": "string",
             "maxLength": 16777216,
-            "description": "The whole merged file, instead of take."
+            "description": "The whole merged file, instead of take. Only for a file in UTF-8."
+          },
+          "seen": {
+            "type": "string",
+            "description": "What tells the conflict and the file from later ones."
           },
           "repository": {
             "type": "string",
@@ -8866,6 +8874,12 @@
           "head": {
             "type": "string",
             "description": "The commit that has to be the last one of the pull request."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The branch it has to go into."
           },
           "repository": {
             "type": "string",

@@ -2218,6 +2218,8 @@ export type VcsPushParams = {
     head?: string;
     /** Where it has to go, such as origin/signs. */
     to?: string;
+    /** The address the remote has to have. */
+    address?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 };
@@ -2397,7 +2399,7 @@ export type VcsStashDropParams = {
 
 export type VcsStashDropResult = Record<string, never>;
 
-/** Makes the Project's folder a Git repository, if it is trusted and isn't in one. Plugins only. */
+/** Makes the Project's folder a Git repository, if it is trusted, isn't in one and holds none. Plugins only. */
 export type VcsInitParams = {
     /** Adds a .gitignore that leaves out video, audio and HikariSub's own temporary files. */
     gitignore?: boolean;
@@ -2421,14 +2423,16 @@ export type VcsCloneResult = {
     repository: string;
 };
 
-/** Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. */
+/** Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself, and a file that was edited by hand goes to the trash first. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. */
 export type VcsMergeResolveParams = {
     /** From vcs.status's conflicts. */
     path: string;
     /** Whose version wins where both changed the same. Yours is the current branch's. */
     take?: "yours" | "theirs";
-    /** The whole merged file, instead of take. */
+    /** The whole merged file, instead of take. Only for a file in UTF-8. */
     text?: string;
+    /** What tells the conflict and the file from later ones. */
+    seen?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 };
@@ -2512,6 +2516,8 @@ export type HostsMergeParams = {
     to?: string;
     /** The commit that has to be the last one of the pull request. */
     head?: string;
+    /** The branch it has to go into. */
+    target?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 };
