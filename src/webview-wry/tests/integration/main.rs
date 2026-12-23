@@ -189,7 +189,8 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
             window::focus(next);
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        while window::focused() == window::id_of(parent) {
+        let others = [another, parent].map(window::id_of);
+        while others.contains(&window::focused()) {
             assert!(
                 Instant::now() < deadline,
                 "the page never got the keyboard back"
@@ -248,7 +249,9 @@ mod window {
     use super::*;
     use raw_window_handle::XlibWindowHandle;
     use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, InputFocus, WindowClass};
+    use x11rb::protocol::xproto::{
+        ConnectionExt as _, CreateWindowAux, InputFocus, MapState, WindowClass,
+    };
 
     pub const SUPPORT: DisplaySupport = DisplaySupport::ReadyX11;
 
@@ -272,6 +275,14 @@ mod window {
             )
             .unwrap();
         connection.map_window(id).unwrap().check().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let state = || {
+            let attributes = connection.get_window_attributes(id).unwrap();
+            attributes.reply().unwrap().map_state
+        };
+        while state() != MapState::VIEWABLE {
+            assert!(Instant::now() < deadline, "the window never showed");
+        }
         std::mem::forget(connection);
         RawWindowHandle::Xlib(XlibWindowHandle::new(id.into()))
     }
