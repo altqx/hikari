@@ -10,7 +10,8 @@ use hikari_seams::MarkColour;
 use hikari_settings::ids;
 use hikari_shell::controls::{Button, CheckBox, LinkButton, ScrollBar};
 use hikari_shell::{
-    I18nHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+    I18nHandle, KeymapHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 
@@ -18,11 +19,12 @@ use super::installed_list::{Failure, failure, trust_text};
 use super::program_rows::{programs, stopped_servers};
 use super::{PluginsPanelView, open_setting, set_enabled, with_i18n};
 use crate::controller::ChosenPlugin;
+use crate::dev_reload::{DevProblem, dev_plugin};
 use crate::files::forget_plugin_folder;
 use crate::installed_icon::{InstalledIcon, InstalledIcons};
 use crate::installing::{
-    ask_uninstall, edit_installed, no_user_folder, pick_plugin_package, plugin_installer,
-    roll_back, tell,
+    ask_uninstall, edit_installed, install_dev_folder, no_user_folder, pick_plugin_package,
+    plugin_installer, roll_back, tell,
 };
 use crate::manifest_text::{contribution_lines, permission_lines};
 use crate::market::{MarketplaceHandle, setting};
@@ -422,16 +424,62 @@ fn bar(
                 .children(icon)
                 .child(div().flex_1().min_w_0().child(text)),
         )
-        .child(
-            div()
+        .when(!buttons.is_empty(), |bar| {
+            let buttons = div()
                 .flex()
                 .flex_row_for(dir)
                 .flex_wrap()
                 .justify_end_for(dir)
                 .gap(px(8.0))
-                .children(buttons),
-        )
+                .children(buttons);
+            bar.child(buttons)
+        })
         .into_any_element()
+}
+
+fn dev_bars(plugin: &str, window: &Window, cx: &App) -> Vec<AnyElement> {
+    let Some(dev) = dev_plugin(plugin, cx) else {
+        return Vec::new();
+    };
+    let mut bars = Vec::new();
+    match &dev.problem {
+        Some(DevProblem::Broken(why)) => {
+            let text = t(cx, "plugins-its-files-changed-but-hikarisub", &[why]);
+            bars.push(bar("notice-error", true, text, Vec::new(), window, cx));
+        }
+        Some(DevProblem::AsksForMore) => {
+            let folder = dev.folder.clone();
+            let review = Button::new("pluginDevReview", t(cx, "plugins-review", &[]))
+                .min_width(0.0)
+                .on_click(move |_, _, cx| install_dev_folder(folder.clone(), cx));
+            let text = t(cx, "plugins-its-files-changed-and-ask", &[]);
+            let buttons = vec![review.into_any_element()];
+            bars.push(bar("plugin-update", false, text, buttons, window, cx));
+        }
+        None => {}
+    }
+    if let Some(version) = &dev.overrides {
+        let text = t(cx, "plugins-the-installed-is-overridden-by", &[version]);
+        bars.push(bar("folder-open", false, text, Vec::new(), window, cx));
+    }
+    bars
+}
+
+/// The keys the plugin asked for that something else already uses.
+fn taken_shortcuts(plugin: &str, cx: &App) -> Vec<AnyElement> {
+    let Some(keymap) = cx.try_global::<KeymapHandle>() else {
+        return Vec::new();
+    };
+    let prefix = format!("plugin.{plugin}.");
+    let warning = Colours::active(cx).warning;
+    let taken = keymap.0.read(cx).script_registry().taken_defaults().iter();
+    taken
+        .filter(|(command, _)| command.starts_with(&prefix))
+        .map(|(_, taken)| {
+            let text = t(cx, "plugins-is-taken-by", &[&taken.keys, &taken.owner]);
+            div().text_color(warning).child(text).into_any_element()
+        })
+        .collect()
 }
 
 impl PluginsPanelView {
@@ -539,6 +587,7 @@ impl PluginsPanelView {
             shown.push(heading(t(cx, "plugins-what-it-adds", &[])));
             shown.extend(points(adds));
         }
+        shown.extend(taken_shortcuts(&plugin.id, cx));
         if let Some(first) = plugin.manifest.settings.first() {
             let link = format!("hikarisub://settings/plugin.{}.{}", plugin.id, first.id);
             let open = Button::new("pluginOpenSettings", t(cx, "plugins-open-in-settings", &[]))
@@ -561,8 +610,9 @@ impl PluginsPanelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let mut bars = dev_bars(&plugin.id, window, cx);
         let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) else {
-            return Vec::new();
+            return bars;
         };
         let id = plugin.id.clone();
         let fetch = |button: &'static str, label: SharedString, last_good: bool| {
@@ -581,7 +631,6 @@ impl PluginsPanelView {
                 })
                 .into_any_element()
         };
-        let mut bars = Vec::new();
         if offer.can_move && !self.not_now.contains(&id) {
             let moving = id.clone();
             let not_now = Button::new("pluginMoveNotNow", t(cx, "plugins-not-now", &[]))
