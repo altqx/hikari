@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, IntoElement, Pixels, SharedString, Size, Subscription, Task, Window, px,
-    size,
+    Focusable, Global, IntoElement, Pixels, ScrollHandle, SharedString, Size, Subscription, Task,
+    Window, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
@@ -648,6 +648,7 @@ pub struct FindReplacePanelView {
     engine: FindReplace,
     opts: FindReplaceSettings,
     options_shown: bool,
+    options_scroll: ScrollHandle,
     opened: bool,
     results_closed: bool,
     results_list: ResultsList,
@@ -732,6 +733,7 @@ impl FindReplacePanelView {
             engine,
             opts,
             options_shown: false,
+            options_scroll: ScrollHandle::new(),
             opened: false,
             results_closed: false,
             results_list: ResultsList::new(cx),

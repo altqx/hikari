@@ -14,7 +14,7 @@ use hikari_shell::DialogContent;
 use super::active_session;
 use super::kit::{
     self, DialogBody, Palette, body_column, button, caption_cells, caption_grid, editable_combo,
-    input_text, label, tr, tr_args,
+    input_text, label, mirrored_row, tr, tr_args,
 };
 
 const DIALOG_ID: &str = "setNewFps";
@@ -195,12 +195,12 @@ impl Render for SetNewFpsWindow {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(Self::field(
+            .child(mirrored_row(cx).child(Self::field(
                 "oldFps",
                 tr(cx, "conversion-subtitles-fps"),
                 old_description,
                 &self.old_fps,
-            ))
+            )))
             .when(old.is_none(), |d| d.child(problem("oldFpsProblem")));
         let scale = old.zip(new).map(|(o, n)| {
             tr_args(
@@ -217,12 +217,12 @@ impl Render for SetNewFpsWindow {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(Self::field(
+            .child(mirrored_row(cx).child(Self::field(
                 "newFps",
                 tr(cx, "conversion-new-fps"),
                 new_description,
                 &self.new_fps,
-            ))
+            )))
             .when(new.is_none(), |d| d.child(problem("newFpsProblem")))
             .when_some(scale, |d, text| {
                 d.child(div().text_color(p.muted).child(text))
