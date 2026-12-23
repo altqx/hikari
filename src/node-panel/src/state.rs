@@ -6,7 +6,7 @@ use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
     Subscription, Task,
 };
-use hikari_document::{DocumentId, DocumentSession, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::I18n;
 use hikari_node_effects::sync_plugin_nodes_from_provider;
 use hikari_seams::{BlockedNodePlugin, NodePluginProvider, Point2D};
@@ -19,12 +19,14 @@ use hikari_shell::{
     VideoOverlayRegistry, WorkspaceHandle, document_project, hide_from_video, lua_trust,
     lua_trust_given, show_on_video,
 };
+use hikari_subtitle::LineId;
 
 use crate::controller::{Confirmation, NodeEffectsController};
 use crate::text::{tr, tr_args, tr_count};
 
 pub const COMMAND_NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
 
+const PREVIEW_DELAY: Duration = Duration::from_millis(150);
 const COMMIT_DELAY: Duration = Duration::from_millis(800);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -54,9 +56,10 @@ pub struct NodeEffects {
     graph_panels: usize,
     commit_task: Option<Task<()>>,
     timed_edits: u64,
+    preview_task: Option<Task<()>>,
+    timed_previews: u64,
     poll_task: Option<Task<()>>,
-    preview_pushed: bool,
-    comparison_shown: bool,
+    shown_on_video: Option<OnVideo>,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -71,6 +74,12 @@ struct VideoPick {
     nodes: Vec<String>,
     document: Option<DocumentId>,
     _escape: Subscription,
+}
+
+#[derive(PartialEq)]
+struct OnVideo {
+    document: SessionSerial,
+    preview: (u64, Option<LineId>, bool),
 }
 
 #[derive(Default)]
@@ -123,7 +132,7 @@ impl NodeEffects {
             }),
             cx.observe_self(|this, cx| {
                 this.drop_stale_pick(cx);
-                this.follow_comparison(cx);
+                this.push_video_preview(cx);
             }),
             cx.on_release(|this, cx| this.end_pick(cx)),
         ];
@@ -135,9 +144,10 @@ impl NodeEffects {
             graph_panels: 0,
             commit_task: None,
             timed_edits: 0,
+            preview_task: None,
+            timed_previews: 0,
             poll_task: None,
-            preview_pushed: false,
-            comparison_shown: false,
+            shown_on_video: None,
             attached: Attached::default(),
             _subscriptions: subscriptions,
             _session_sub: None,
@@ -548,6 +558,20 @@ impl NodeEffects {
         } else {
             self.commit_task = None;
         }
+        match self.controller.preview_wait() {
+            Some(wait) if self.preview_task.is_none() || wait != self.timed_previews => {
+                self.timed_previews = wait;
+                self.preview_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PREVIEW_DELAY).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.preview_task = None;
+                        this.start_preview(cx);
+                    });
+                }));
+            }
+            Some(_) => {}
+            None => self.preview_task = None,
+        }
         if self.controller.applying().is_some() && self.poll_task.is_none() {
             self.poll_task = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -563,6 +587,26 @@ impl NodeEffects {
         self.post_confirmation(cx);
         cx.emit(NodeEffectsEvent::Changed);
         cx.notify();
+    }
+
+    fn start_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        if let Some(job) = self.controller.start_preview(session.read(cx).session()) {
+            let run = cx.background_spawn(async move { job.run() });
+            cx.spawn(async move |this, cx| {
+                let result = run.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.controller.finish_preview(result) {
+                        this.start_preview(cx);
+                    }
+                    this.after_change(cx);
+                });
+            })
+            .detach();
+        }
+        self.after_change(cx);
     }
 
     fn post_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -632,34 +676,25 @@ impl NodeEffects {
             self.poll_task = None;
         }
         if finished || busy {
-            self.push_video_preview(cx);
-            cx.emit(NodeEffectsEvent::Changed);
-            cx.notify();
+            self.after_change(cx);
         }
         busy
     }
 
-    fn follow_comparison(&mut self, cx: &mut Context<Self>) {
-        let comparing = self.controller.comparing_source();
-        if self.comparison_shown != comparing {
-            self.comparison_shown = comparing;
-            self.push_video_preview(cx);
-        }
-    }
-
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {
-        let session = self
-            .session
-            .clone()
-            .filter(|_| self.controller.video_preview());
         let source = PreviewSource::NodeEffects(WindowId(0));
-        let Some(session) = session else {
-            if std::mem::take(&mut self.preview_pushed) {
-                hide_from_video(source, cx);
-            }
+        let session = self.session.clone();
+        let shown = session.as_ref().and_then(|session| {
+            Some(OnVideo {
+                document: session.read(cx).session().serial(),
+                preview: self.controller.video_state()?,
+            })
+        });
+        if shown == self.shown_on_video {
             return;
-        };
-        self.preview_pushed = true;
+        }
+        let shows = shown.is_some();
+        self.shown_on_video = shown;
         let effects = cx.weak_entity();
         let change: VideoChange = Rc::new(move |document, cx| {
             effects
@@ -667,7 +702,10 @@ impl NodeEffects {
                 .and_then(|effects| effects.read(cx).controller.video_document(document))
                 .unwrap_or_else(|| document.clone())
         });
-        show_on_video(source, &session, change, cx);
+        match session {
+            Some(session) if shows => show_on_video(source, &session, change, cx),
+            _ => hide_from_video(source, cx),
+        }
     }
 }
 
@@ -713,11 +751,14 @@ pub fn register_node_effects_command(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
 
     use gpui::TestAppContext;
     use hikari_ass::{SaveOptions, encode_ass, load_ass};
-    use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
+    use hikari_node_effects::{
+        GraphEnd, GraphNode, GraphWire, NodeGraph, document_graphs, edit_graph,
+    };
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodePluginBlock, NodePluginDescriptor,
         NodePluginListing, NodeRows, NodeValue, NoopTextMeasurePort,
@@ -728,17 +769,22 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct CountedLua(AtomicUsize);
+    struct RecordedLua(Mutex<Vec<String>>);
 
-    impl CountedLua {
+    impl RecordedLua {
         fn runs(&self) -> usize {
-            self.0.load(Ordering::Relaxed)
+            self.0.lock().expect("lock").len()
+        }
+
+        fn codes_after(&self, runs: usize) -> BTreeSet<String> {
+            let codes = self.0.lock().expect("lock");
+            codes[runs..].iter().cloned().collect()
         }
     }
 
-    impl LuaNodeExecutor for CountedLua {
+    impl LuaNodeExecutor for RecordedLua {
         fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.lock().expect("lock").push(call.code.clone());
             Ok(call
                 .rows
                 .iter()
@@ -747,70 +793,150 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn lua_that_another_caller_puts_in_a_trusted_graph_asks_again(cx: &mut TestAppContext) {
-        let song = load_ass(
-            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
-        );
-        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
-        let lua = Arc::new(CountedLua::default());
-        let effects = cx.new(NodeEffects::new);
-        effects.update(cx, |e, cx| {
-            let port = Arc::clone(&lua);
-            let c = e.controller_mut(cx);
-            c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
-            c.set_lua_factory(Some(Box::new(move || port.clone())));
-            e.bind_session(Some(session.clone()), cx);
-            e.set_mode(true, cx);
-            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
-        });
-        let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
-        let mut graph = entry.graph.expect("readable");
-        graph.nodes.push(GraphNode::new("lua", "lua.code"));
-        let end = |node: &str, port: &str| GraphEnd {
-            node: node.to_owned(),
-            port: port.to_owned(),
-        };
-        graph.wires.push(GraphWire {
-            from: end("lua", "n"),
-            to: end("emit", "layer"),
-            via: Vec::new(),
-        });
-        let mut put_code = |code: &str, cx: &mut TestAppContext| {
-            graph.nodes.last_mut().expect("added").fields =
-                json!({ "code": code, "outputs": [{ "name": "n", "type": "Number" }] });
-            session.update(cx, |s, cx| {
-                s.update_session(cx, |s| edit_graph(s, entry.line, &graph).expect("edits"));
+    struct LuaDocument {
+        session: Entity<DocumentSessionEntity>,
+        effects: Entity<NodeEffects>,
+        lua: Arc<RecordedLua>,
+        line: LineId,
+        graph: NodeGraph,
+    }
+
+    impl LuaDocument {
+        fn open(cx: &mut TestAppContext) -> Self {
+            let song = load_ass(
+                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+            );
+            let session =
+                cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+            let lua = Arc::new(RecordedLua::default());
+            let effects = cx.new(NodeEffects::new);
+            effects.update(cx, |e, cx| {
+                let port = Arc::clone(&lua);
+                let c = e.controller_mut(cx);
+                c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
+                c.set_lua_factory(Some(Box::new(move || port.clone())));
+                e.bind_session(Some(session.clone()), cx);
+                e.set_mode(true, cx);
+                assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
             });
-        };
-        let trusted = |cx: &mut TestAppContext| {
-            effects.read_with(cx, |e, _| {
+            let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
+            let mut graph = entry.graph.expect("readable");
+            graph.nodes.push(GraphNode::new("lua", "lua.code"));
+            let end = |node: &str, port: &str| GraphEnd {
+                node: node.to_owned(),
+                port: port.to_owned(),
+            };
+            graph.wires.push(GraphWire {
+                from: end("lua", "n"),
+                to: end("emit", "layer"),
+                via: Vec::new(),
+            });
+            Self {
+                session,
+                effects,
+                lua,
+                line: entry.line,
+                graph,
+            }
+        }
+
+        fn put_code(&mut self, code: &str, cx: &mut TestAppContext) {
+            self.graph.nodes.last_mut().expect("added").fields =
+                json!({ "code": code, "outputs": [{ "name": "n", "type": "Number" }] });
+            self.session.update(cx, |s, cx| {
+                s.update_session(cx, |s| {
+                    edit_graph(s, self.line, &self.graph).expect("edits");
+                });
+            });
+        }
+
+        fn trust(&self, cx: &mut TestAppContext) {
+            self.effects.update(cx, |e, cx| {
+                e.edit(cx, |c, doc| c.trust_document(doc));
+            });
+        }
+
+        fn trusted(&self, cx: &mut TestAppContext) -> bool {
+            self.effects.read_with(cx, |e, _| {
                 assert!(e.controller().has_lua());
                 e.controller().trusted()
             })
-        };
+        }
 
-        put_code("n = 1", cx);
-        assert!(!trusted(cx));
-        assert_eq!(lua.runs(), 0);
-        effects.update(cx, |e, cx| {
-            e.edit(cx, |c, doc| c.trust_document(doc));
-        });
-        assert!(trusted(cx));
-        let approved_runs = lua.runs();
+        fn runs_after_the_wait(&self, cx: &mut TestAppContext) -> usize {
+            cx.executor().advance_clock(PREVIEW_DELAY);
+            cx.run_until_parked();
+            self.lua.runs()
+        }
+    }
+
+    #[gpui::test]
+    fn lua_that_another_caller_puts_in_a_trusted_graph_asks_again(cx: &mut TestAppContext) {
+        let mut doc = LuaDocument::open(cx);
+        doc.put_code("n = 1", cx);
+        assert!(!doc.trusted(cx));
+        assert_eq!(doc.runs_after_the_wait(cx), 0);
+        doc.trust(cx);
+        assert!(doc.trusted(cx));
+        let approved_runs = doc.runs_after_the_wait(cx);
         assert!(approved_runs > 0);
 
-        put_code("n = 2", cx);
-        assert!(!trusted(cx));
-        assert_eq!(lua.runs(), approved_runs);
+        doc.put_code("n = 2", cx);
+        assert!(!doc.trusted(cx));
+        assert_eq!(doc.runs_after_the_wait(cx), approved_runs);
 
-        assert!(session.update(cx, |s, cx| s.undo(cx)));
-        assert!(trusted(cx));
-        let approved_runs = lua.runs();
-        assert!(session.update(cx, |s, cx| s.redo(cx)));
-        assert!(!trusted(cx));
-        assert_eq!(lua.runs(), approved_runs);
+        assert!(doc.session.update(cx, |s, cx| s.undo(cx)));
+        assert!(doc.trusted(cx));
+        let approved_runs = doc.runs_after_the_wait(cx);
+        assert!(doc.session.update(cx, |s, cx| s.redo(cx)));
+        assert!(!doc.trusted(cx));
+        assert_eq!(doc.runs_after_the_wait(cx), approved_runs);
+    }
+
+    #[gpui::test]
+    fn a_burst_of_edits_runs_one_preview_after_the_wait(cx: &mut TestAppContext) {
+        let mut doc = LuaDocument::open(cx);
+        doc.put_code("n = 1", cx);
+        doc.trust(cx);
+        let one_preview = doc.runs_after_the_wait(cx);
+        assert!(one_preview > 0);
+
+        for n in 2..6 {
+            doc.effects.update(cx, |e, cx| {
+                let code = json!(format!("n = {n}"));
+                e.with_document(cx, |c, s| c.set_field("lua", "code", &code, s));
+            });
+            cx.executor().advance_clock(PREVIEW_DELAY / 2);
+            cx.run_until_parked();
+            assert_eq!(doc.lua.runs(), one_preview);
+        }
+        assert_eq!(doc.runs_after_the_wait(cx), 2 * one_preview);
+        assert_eq!(doc.runs_after_the_wait(cx), 2 * one_preview);
+    }
+
+    #[gpui::test]
+    fn an_edit_during_a_preview_stops_it_and_the_next_one_uses_it(cx: &mut TestAppContext) {
+        let mut doc = LuaDocument::open(cx);
+        doc.put_code("n = 1", cx);
+        doc.trust(cx);
+        let earlier_runs = doc.runs_after_the_wait(cx);
+
+        doc.effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, s| {
+                c.set_field("lua", "code", &json!("n = 2"), s);
+                let running = c.start_preview(s).expect("a preview");
+                c.set_field("lua", "code", &json!("n = 3"), s);
+                assert!(c.start_preview(s).is_none());
+                assert!(c.finish_preview(running.run()));
+                let next = c.start_preview(s).expect("the next preview");
+                assert!(!c.finish_preview(next.run()));
+            });
+        });
+        assert_eq!(
+            doc.lua.codes_after(earlier_runs),
+            BTreeSet::from(["n = 3".to_owned()])
+        );
     }
 
     struct OnePlugin {
