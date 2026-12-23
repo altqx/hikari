@@ -1,12 +1,13 @@
 use crate::{Inputs, Made, WholeFile, generated_line, graph_code};
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock,
-    HssId, derive_line_seed,
+    HssId, MadePlace,
 };
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
-    AudioPeaksInput, NodeEffectOptions, NodeEffectProblem, NodeEffectProgress, NodeEffectRun,
-    NodeGraph, ProblemSeverity, chosen_sources, parse_graph, run_node_effect,
+    AudioPeaksInput, BlockSeeds, GeneratedPlace, NodeEffectOptions, NodeEffectProblem,
+    NodeEffectProgress, NodeEffectRun, NodeGraph, ProblemSeverity, chosen_sources_with,
+    parse_graph, run_node_effect,
 };
 use hikari_subtitle::{LineId, StyleRecord};
 use std::collections::{BTreeMap, HashMap};
@@ -38,11 +39,6 @@ pub(crate) fn lines(
     made.unwrap_or_else(|| Ok(Vec::new())).map(Some)
 }
 
-/// The seed of a graph's own draws. The seed in the graph's settings still tells two versions of it apart.
-fn graph_seed(block: &GraphBlock, seed: &HssId, settings: i64) -> i64 {
-    derive_line_seed(seed, &block.id, None).wrapping_add_signed(settings) as i64
-}
-
 fn run_graph(
     block: &GraphBlock,
     ctx: &GeneratorContext<'_>,
@@ -58,18 +54,17 @@ fn run_graph(
         other => GeneratorFailure::Script(other.to_string()),
     })?;
     let fallback = HssId::parse("aaaaaaaa").map_err(|_| GeneratorFailure::Field("seed".into()))?;
-    let seed = block.seed.as_ref().or(ctx.doc.header.seed.as_ref());
-    let seed = seed.unwrap_or(&fallback);
-    graph.seed = graph_seed(block, seed, graph.seed);
+    let seeds = BlockSeeds::new(block, ctx.doc.header.seed.as_ref().unwrap_or(&fallback));
+    graph.seed = seeds.of_graph(graph.seed);
     graph.all_styles |= block.style.is_none();
 
     let block_of: HashMap<LineId, &HssId> = file.lines().iter().map(|(l, id)| (*l, id)).collect();
     let line_seeds: BTreeMap<LineId, u64> = file
         .lines()
         .iter()
-        .map(|(line, source)| (*line, derive_line_seed(seed, &block.id, Some(source))))
+        .map(|(line, source)| (*line, seeds.of_source(source)))
         .collect();
-    let run = run(block, &graph, &file, line_seeds, inputs);
+    let run = run(block, &graph, &file, &block_of, line_seeds, inputs);
     if inputs.stop.is_stopped() {
         return Err(GeneratorFailure::Stopped);
     }
@@ -87,14 +82,22 @@ fn run_graph(
             ..StyleRecord::default()
         });
     }
+    let parts = karaoke_parts(ctx.blocks, &file);
     let mut by_source = BySource::new();
-    for line in &run.lines {
+    for (line, place) in run.lines.iter().zip(&run.places) {
         if let Some(source) = block_of.get(&line.generated_from)
             && let Ok(lines) = by_source
                 .entry((*source).clone())
                 .or_insert_with(|| Ok(Vec::new()))
         {
-            lines.push(generated_line(line));
+            lines.push(GeneratedAssLine {
+                place: Some(made_place(
+                    &block.id,
+                    parts.get(&line.generated_from).copied(),
+                    place,
+                )),
+                ..generated_line(line)
+            });
         }
     }
     for problem in errors {
@@ -116,6 +119,7 @@ fn run(
     block: &GraphBlock,
     graph: &NodeGraph,
     file: &WholeFile,
+    block_of: &HashMap<LineId, &HssId>,
     line_seeds: BTreeMap<LineId, u64>,
     inputs: &Inputs,
 ) -> NodeEffectRun {
@@ -140,14 +144,52 @@ fn run(
                 height: height.try_into().ok()?,
             })
         }),
-        sources: chosen_sources(&document, &block.name, style, graph),
+        sources: chosen_sources_with(&document, &block.name, style, graph, &|line| {
+            block_of.get(&line).map(|id| id.to_string())
+        }),
         line_seeds,
         trust_lua: true,
         threads: 0,
+        cache: services.graph_cache.as_deref(),
         progress: Some(&progress),
+        wants_places: true,
         ..NodeEffectOptions::default()
     };
     run_node_effect(&document, &block.name, style, graph, options)
+}
+
+/// Which of a karaoke block's Lines is its kanji or its translation.
+fn karaoke_parts(blocks: &[HssBlock], file: &WholeFile) -> HashMap<LineId, &'static str> {
+    let mut left: HashMap<&HssId, Vec<&'static str>> = HashMap::new();
+    for block in blocks {
+        if let HssBlock::Karaoke(karaoke) = block {
+            let mut words = vec![""];
+            words.extend((!karaoke.kanji.is_empty()).then_some("kanji"));
+            words.extend(karaoke.translation.is_some().then_some("translation"));
+            words.reverse();
+            left.insert(&karaoke.id, words);
+        }
+    }
+    let part = |(line, source): &(LineId, HssId)| Some((*line, left.get_mut(source)?.pop()?));
+    let parts = file.lines().iter().filter_map(part);
+    parts.filter(|(_, word)| !word.is_empty()).collect()
+}
+
+fn made_place(by: &HssId, part: Option<&str>, place: &GeneratedPlace) -> MadePlace {
+    let mut made = MadePlace::new(by.clone()).node(&place.emit);
+    if let Some(part) = part {
+        made = made.word(part);
+    }
+    for (word, number) in &place.units {
+        made = made.number(word, *number);
+    }
+    for (node, number) in &place.loops {
+        made = made.named("loop", node, *number);
+    }
+    match &place.unit_text {
+        Some(text) => made.unit(text),
+        None => made,
+    }
 }
 
 fn failure(problem: &NodeEffectProblem) -> GeneratorFailure {
@@ -171,7 +213,10 @@ mod tests {
         CompileError, CompileOptions, CompiledAss, GeneratorFailure, HssId, compile_to_ass,
         derive_line_seed, parse_hss,
     };
-    use hikari_node_effects::{NodeEffectOptions, parse_graph, run_node_effect};
+    use hikari_hss_session::open_hss;
+    use hikari_node_effects::{
+        NodeEffectOptions, document_graphs, file_run, parse_graph, run_node_effect,
+    };
     use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
     use std::sync::Arc;
 
@@ -283,6 +328,33 @@ mod tests {
         let both = texts(&compiled(&source, LuaPermission::Denied).expect("compiles"));
         assert_eq!(both[2..], alone[..]);
         assert_ne!(both[..2], alone[..], "a twin with another id draws its own");
+    }
+
+    #[test]
+    fn a_preview_in_the_document_draws_what_the_file_makes() {
+        let graph = SPARKLES.replace("SCOPE", "line");
+        let template =
+            "[template t5w7r2ba]\nclass: line\nstyle: Plain\ntemplater: karaok\nbody:\n  x\n\n";
+        let lines = karaoke("p7d4n2ce", "1") + &karaoke("p7d4n2cf", "2");
+        let source = file(&graph, &(template.to_owned() + &lines));
+        let made = compiled(&source, LuaPermission::Denied).expect("it compiles");
+
+        let document = SubtitleDocument::new(open_hss(source.as_bytes(), None).document);
+        let stored = document_graphs(&document).remove(0);
+        let mut graph = stored.graph.expect("it reads");
+        let sources = document.lines().map(|line| line.id);
+        let run = file_run(&document, stored.line, graph.seed, sources).expect("a .hss");
+        graph.seed = run.seed;
+        let options = NodeEffectOptions {
+            measure: Some(&Boxes),
+            line_seeds: run.line_seeds,
+            before_lines: run.before_lines.as_ref(),
+            ..NodeEffectOptions::default()
+        };
+        let shown = run_node_effect(&document, &stored.name, &stored.style, &graph, options);
+        let shown = shown.lines.iter().map(|line| line.text.clone());
+        let made = made.document.lines().map(|line| line.text.clone());
+        assert_eq!(made.collect::<Vec<_>>(), shown.collect::<Vec<_>>());
     }
 
     #[test]

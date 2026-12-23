@@ -4,7 +4,9 @@ use crate::rows::GeneratedLines;
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
 use hikari_hss::HssId;
-use hikari_subtitle::{Chunked, DocumentParts, Record, Section, SectionKind, Sections, SharedLine};
+use hikari_subtitle::{
+    Chunked, DocumentParts, LineId, Record, Section, SectionKind, Sections, SharedLine,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -216,7 +218,7 @@ impl OneChunk {
         for piece in pieces {
             match piece {
                 Piece::Own(record) => own.push(record.clone()),
-                Piece::Made(source, side, lines) => {
+                Piece::Made(source, side, lines, _) => {
                     if !own.is_empty() {
                         script.extend(self.write(std::mem::take(&mut own)));
                     }
@@ -225,7 +227,7 @@ impl OneChunk {
                     if written.is_empty() {
                         let mut records = Vec::with_capacity(lines.len());
                         let mut next = self.parts.next_line_id;
-                        push_generated(&mut records, lines, &mut next);
+                        push_generated(&mut records, lines, LineId(0), &mut next);
                         *written = self.write(records);
                     }
                     script.extend_from_slice(written);

@@ -2,6 +2,7 @@ use crate::diagnostics::{
     HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason,
 };
 use crate::generated_change::{ChangeBlock, MadePlace, SourceTimes, lay_changes};
+use crate::graph_scope::GraphScope;
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
@@ -696,7 +697,10 @@ impl<'a> Plan<'a> {
         for block in blocks {
             match block {
                 HssBlock::Template(template) => plan.templates.push(template),
-                HssBlock::Graph(graph) => plan.graphs.push(PlacedGraph::new(graph)),
+                HssBlock::Graph(graph) => plan.graphs.push(PlacedGraph {
+                    graph,
+                    scope: graph.scope(),
+                }),
                 HssBlock::Effect(effect) => {
                     for source in &effect.sources {
                         plan.effect_by_source.entry(source).or_insert(effect);
@@ -770,11 +774,7 @@ impl<'a> Plan<'a> {
 
     /// Whether a template, graph, effect or motion block makes Lines of `block`.
     fn takes(&self, block: &HssBlock) -> bool {
-        let has_graph = || {
-            let styles = shown_styles(block);
-            let mut graphs = self.graphs.iter();
-            graphs.any(|graph| styles.iter().any(|style| graph.takes(style)))
-        };
+        let has_graph = || self.graphs.iter().any(|graph| graph.scope.runs_on(block));
         match block {
             HssBlock::Line(line) => {
                 !line.comment
@@ -1140,9 +1140,8 @@ impl<'a> LineMaker<'a> {
     }
 
     fn has_graph(&self, source: &LiveSource<'_>) -> bool {
-        let styles = shown_styles(source.block);
         let mut graphs = self.plan.graphs.iter();
-        graphs.any(|graph| styles.iter().any(|style| graph.takes(style)))
+        graphs.any(|graph| graph.scope.runs_on(source.block))
     }
 
     /// Whether some of the source's Lines come from one run for the whole file, not from its own.
@@ -1865,28 +1864,7 @@ impl<'a> Laying<'a> {
 
 struct PlacedGraph<'a> {
     graph: &'a GraphBlock,
-    all_styles: bool,
-}
-
-impl<'a> PlacedGraph<'a> {
-    fn new(graph: &'a GraphBlock) -> Self {
-        let body: Option<serde_json::Value> = serde_json::from_str(&graph.body.join("\n")).ok();
-        let all_styles = body.is_some_and(|body| body["allStyles"] == true);
-        Self { graph, all_styles }
-    }
-
-    fn takes(&self, style: &str) -> bool {
-        self.all_styles || self.graph.style.as_deref().is_none_or(|own| own == style)
-    }
-}
-
-/// The styles of the Lines `source` shows as when nothing generates them.
-fn shown_styles(source: &HssBlock) -> Vec<&str> {
-    match source {
-        HssBlock::Line(line) => vec![&line.style],
-        HssBlock::Karaoke(kara) => kara.shown_styles().collect(),
-        _ => Vec::new(),
-    }
+    scope: GraphScope,
 }
 
 /// Runs the graphs on `source`, whose own events start at `first_event`. What a graph made Lines from no longer
@@ -1906,18 +1884,16 @@ fn append_matching_graphs<'a>(
     let Some(source_id) = source.id() else {
         return Ok(());
     };
-    let styles = shown_styles(source);
     let mut made = Vec::new();
     let mut effective = Vec::new();
-    for placed in graphs {
-        if !styles.iter().any(|style| placed.takes(style)) {
+    for PlacedGraph { graph, scope } in graphs {
+        if !scope.runs_on(source) {
             continue;
         }
-        let graph = placed.graph;
         match generators.run_graph(graph, source, &context(graph, source_id))? {
             Some(lines) if lines.is_empty() => {}
             Some(lines) => {
-                effective.push(placed);
+                effective.push(scope);
                 made.extend(map_generated_lines(
                     laying.lay(lines, source),
                     KARA_FROM_KEY,
@@ -1934,7 +1910,7 @@ fn append_matching_graphs<'a>(
         let style = String::from_utf8_lossy(&event.line.style);
         !event.generated
             && !event.is_for_aegisub
-            && effective.iter().any(|placed| placed.takes(&style))
+            && effective.iter().any(|scope| scope.takes_style(&style))
     };
     let mut own = events.split_off(first_event);
     if matches!(source, HssBlock::Karaoke(_)) {
