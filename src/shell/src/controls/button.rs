@@ -663,6 +663,36 @@ impl MenuChevron {
     }
 }
 
+/// A push button for the caller to draw, as qt-final's `Button`s with their own `background` are,
+/// with whether its focus outline shows.
+pub fn drawn_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id = id.into();
+    let focus = control_focus(&id, None, true, window, cx);
+    let outlined = tab_focused(&focus, window, cx);
+    note_push_button(&focus, window, cx);
+    let space = space_held(&id, window, cx);
+    let on_click = Rc::new(on_click);
+    let on_space = Rc::clone(&on_click);
+    let button = div().id(id).track_focus(&focus).a11y_button(name.into());
+    let button = space_activates(
+        button,
+        space,
+        Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+    )
+    .on_click(move |event, window, cx| {
+        if !is_space_click(event) {
+            on_click(event, window, cx);
+        }
+    });
+    (button, outlined)
+}
+
 fn keyboard_click() -> ClickEvent {
     ClickEvent::Keyboard(KeyboardClickEvent {
         button: KeyboardButton::Space,

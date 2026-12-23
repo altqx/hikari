@@ -117,7 +117,7 @@ fn commit_all_commits_new_subtitles_and_leaves_video_out() {
             })
             .await?;
         session.update(|cx| {
-            source_control.update(cx, |it, cx| it.set_project(SHELL, Some(opened), cx));
+            source_control.update(cx, |it, cx| it.set_project(SHELL, Some(opened.clone()), cx));
         });
         wait_for(&session, &source_control, |repo| {
             repo.groups.changes.len() == 2
@@ -126,8 +126,7 @@ fn commit_all_commits_new_subtitles_and_leaves_video_out() {
 
         session.update_window(window, |_, window, cx| {
             source_control.update(cx, |it, cx| {
-                let root = it.current(SHELL).unwrap().root.clone();
-                it.set_message(&root, "Episode 1".to_owned(), cx);
+                it.set_message(&opened, "Episode 1".to_owned(), cx);
             });
             Actions::new(&source_control, SHELL).commit(window, cx);
         })?;
