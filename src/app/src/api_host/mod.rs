@@ -126,7 +126,7 @@ struct GitPort<'a>(&'a RefCell<SlowWork>);
 
 impl GitHost for GitPort<'_> {
     fn work(&mut self, asked: AskedGit) -> Option<Result<Value, VcsFailure>> {
-        match self.0.borrow_mut().ask(Wanted::Git(Arc::new(asked)))? {
+        match self.0.borrow_mut().ask(Wanted::Git(Box::new(asked)))? {
             Done::Git(done) => Some(done),
             _ => None,
         }

@@ -82,7 +82,7 @@ pub(super) enum Wanted {
         request: AlignRequest,
         audio: Option<Arc<DisplayAudio>>,
     },
-    Git(Arc<AskedGit>),
+    Git(Box<AskedGit>),
 }
 
 impl Wanted {
