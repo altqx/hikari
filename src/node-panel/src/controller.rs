@@ -1923,6 +1923,12 @@ impl NodeEffectsController {
         std::mem::take(&mut self.preview_pending) && self.applying.is_none() && self.shown
     }
 
+    /// Whether the first preview since the last change of graph, file or line is still to come.
+    pub fn preview_awaited(&self) -> bool {
+        self.preview.is_none()
+            && (self.preview_due || self.preview_pending || self.preview_running.is_some())
+    }
+
     fn clear_preview(&mut self) {
         self.preview = None;
         self.previews += 1;
@@ -4403,7 +4409,14 @@ impl NodeEffectsController {
                     failed: true,
                     ..LastApplySummary::default()
                 });
-            } else if apply_node_effect_session(session, &run, owners.as_ref()).is_ok() {
+            } else {
+                let trusted = self.trust.borrow().trusts(session);
+                edited = apply_node_effect_session(session, &run, owners.as_ref()).is_ok();
+                if edited && trusted {
+                    self.trust.borrow_mut().trust(session);
+                }
+            }
+            if edited {
                 self.last_apply = Some(LastApplySummary {
                     lines: run.lines.len(),
                     sources: run.applied.len(),
@@ -4411,7 +4424,6 @@ impl NodeEffectsController {
                     failed: false,
                     changed_meanwhile: false,
                 });
-                edited = true;
             }
         }
         if edited {
@@ -4615,7 +4627,8 @@ fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hikari_seams::NoopLuaNodeExecutor;
+    use hikari_ass::load_ass;
+    use hikari_seams::{NoopLuaNodeExecutor, NoopTextMeasurePort};
     use serde_json::json;
 
     use super::*;
@@ -4692,6 +4705,26 @@ mod tests {
         c.trust_document(&mut doc);
         assert!(runs_lua(&mut c));
         (c, doc)
+    }
+
+    #[test]
+    fn applying_a_graph_keeps_the_trust_of_its_file() {
+        let mut doc = DocumentSession::from_loaded(load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,x = 1\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        ));
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
+        c.refresh(&doc);
+        assert!(c.new_graph(&mut doc));
+        c.trust_document(&mut doc);
+
+        assert!(c.apply(false, &mut doc));
+        c.finish_apply_blocking(&mut doc);
+        assert!(doc.document().lines().any(|l| l.effect == b"karaoke"));
+        assert!(c.trust.borrow().trusts(&doc));
     }
 
     #[test]

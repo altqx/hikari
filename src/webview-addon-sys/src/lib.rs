@@ -6,10 +6,10 @@ mod loader;
 
 pub use abi::{
     ADDON_LIBRARY_FILENAME, AbiEntryFn, AddonLoadError, CaptureSnapshotFn, CloseFn, CreateChildFn,
-    DestroyChildFn, HIKARI_WEBVIEW_ABI_MAGIC, HIKARI_WEBVIEW_ABI_SYMBOL,
+    DestroyChildFn, FinishTextMenuFn, HIKARI_WEBVIEW_ABI_MAGIC, HIKARI_WEBVIEW_ABI_SYMBOL,
     HIKARI_WEBVIEW_ABI_VERSION, HikariCallbacksV1, HikariCreateConfigV1, HikariErrSink, HikariRect,
-    HikariSlice, HikariSnapshotSink, HikariWebViewAbiV1, ParkOffscreenFn, PumpEventsFn,
-    SetBoundsFn, SetVisibleFn, StringOpFn, UnitOpFn,
+    HikariSlice, HikariSnapshotSink, HikariTextMenu, HikariWebViewAbiV1, ParkOffscreenFn,
+    PumpEventsFn, SetBoundsFn, SetVisibleFn, StringOpFn, UnitOpFn,
 };
 pub use export::export_backend_v1;
 pub use loader::DynamicWebViewBackend;
@@ -20,8 +20,8 @@ mod tests {
     use crate::abi::validate_abi_v1;
     use hikari_plugin_protocol::{PanelArea, TrustTier, WebViewPanelSpec};
     use hikari_webview_core::{
-        LimitsProof, LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks,
-        WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
+        LimitsProof, LogicalRect, PageTextCommand, PageTextMenu, SnapshotDone, WebViewBackend,
+        WebViewCallbacks, WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
     };
     use raw_window_handle::{RawWindowHandle, WaylandWindowHandle, XcbWindowHandle};
     use std::num::NonZeroU32;
@@ -128,6 +128,14 @@ mod tests {
         ));
     }
 
+    const TEXT_MENU: PageTextMenu = PageTextMenu {
+        at: (0.25, 0.5),
+        can_undo: true,
+        can_redo: false,
+        can_copy: false,
+        can_paste: true,
+    };
+
     #[derive(Default)]
     struct TestState {
         pumps: AtomicUsize,
@@ -195,6 +203,7 @@ mod tests {
                 (self.callbacks.on_ipc)("hello-ipc".to_owned());
                 (self.callbacks.on_blocked_navigation)("https://bad.example".to_owned());
                 (self.callbacks.on_blocked_popup)("https://popup.example".to_owned());
+                (self.callbacks.on_text_menu)(TEXT_MENU);
                 return Ok(());
             }
             Err(format!("eval-err:{js}"))
@@ -220,6 +229,12 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push("focus_parent".to_owned());
+            Ok(())
+        }
+
+        fn finish_text_menu(&self, chosen: Option<PageTextCommand>) -> Result<(), String> {
+            let event = format!("text_menu:{chosen:?}");
+            test_state().events.lock().unwrap().push(event);
             Ok(())
         }
 
@@ -326,6 +341,7 @@ mod tests {
         let got_ipc = Arc::new(Mutex::new(Vec::new()));
         let got_nav = Arc::new(Mutex::new(Vec::new()));
         let got_pop = Arc::new(Mutex::new(Vec::new()));
+        let got_menu = Arc::new(Mutex::new(Vec::new()));
         let probe = Arc::new(CallbackDropProbe);
 
         let callbacks = WebViewCallbacks {
@@ -344,6 +360,10 @@ mod tests {
             on_blocked_popup: {
                 let got = Arc::clone(&got_pop);
                 Arc::new(move |u| got.lock().unwrap().push(u))
+            },
+            on_text_menu: {
+                let got = Arc::clone(&got_menu);
+                Arc::new(move |menu| got.lock().unwrap().push(menu))
             },
         };
         drop(probe);
@@ -370,6 +390,16 @@ mod tests {
         handle.focus_parent().unwrap();
         handle.evaluate_script("emit").unwrap();
         assert_eq!(handle.evaluate_script("fail").unwrap_err(), "eval-err:fail");
+        let chosen = [
+            None,
+            Some(PageTextCommand::Undo),
+            Some(PageTextCommand::SelectAll),
+        ];
+        for chosen in chosen {
+            handle.finish_text_menu(chosen).unwrap();
+            let finished = state.events.lock().unwrap().pop();
+            assert_eq!(finished, Some(format!("text_menu:{chosen:?}")));
+        }
 
         state.panic_on_eval.store(true, Ordering::Relaxed);
         let panic_err = handle.evaluate_script("boom").unwrap_err();
@@ -410,6 +440,7 @@ mod tests {
         assert_eq!(*got_ipc.lock().unwrap(), vec!["hello-ipc"]);
         assert_eq!(*got_nav.lock().unwrap(), vec!["https://bad.example"]);
         assert_eq!(*got_pop.lock().unwrap(), vec!["https://popup.example"]);
+        assert_eq!(*got_menu.lock().unwrap(), vec![TEXT_MENU]);
         assert_eq!(
             *state.drop_order.lock().unwrap(),
             vec!["handle_drop", "callbacks_drop"]

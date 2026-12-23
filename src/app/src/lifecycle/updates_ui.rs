@@ -16,7 +16,7 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
-use hikari_shell::controls::{ScrollBar, focus_as_tab, scroll_area};
+use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
 use hikari_shell::{
     CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
     ToastHandle, ToastLevel, program_direction,
@@ -1292,7 +1292,6 @@ const INSTALLING: &str = "updateInstallingWindow";
 struct UpdateInstallingWindow {
     focus: FocusHandle,
     version: String,
-    turn: f32,
 }
 
 impl UpdateInstallingWindow {
@@ -1311,51 +1310,9 @@ impl UpdateInstallingWindow {
             window.on_window_should_close(cx, |_, _| false);
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
-                    if this
-                        .update(cx, |this: &mut Self, cx| {
-                            this.turn = (this.turn + 0.03) % 1.0;
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            Self {
-                focus,
-                version,
-                turn: 0.0,
-            }
+            Self { focus, version }
         });
     }
-}
-
-fn busy_indicator(turn: f32, cx: &App) -> impl IntoElement {
-    let p = palette(cx);
-    let lit = (turn * 8.0) as usize;
-    let mut ring = div().relative().size(px(40.0)).flex_shrink_0();
-    for i in 0..8 {
-        let angle = i as f32 / 8.0 * std::f32::consts::TAU;
-        let (x, y) = (16.0 + 14.0 * angle.cos(), 16.0 + 14.0 * angle.sin());
-        let age = (i + 8 - lit) % 8;
-        ring = ring.child(
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .size(px(8.0))
-                .rounded_full()
-                .bg(p.text.opacity(1.0 - age as f32 / 8.0)),
-        );
-    }
-    ring
 }
 
 impl Render for UpdateInstallingWindow {
@@ -1373,7 +1330,11 @@ impl Render for UpdateInstallingWindow {
         let body = row(cx)
             .gap(px(16.0))
             .w(px(392.0))
-            .child(busy_indicator(self.turn, cx))
+            .child(busy_ring(
+                "update-installing",
+                40.0,
+                &ControlColours::active(cx),
+            ))
             .child(
                 div()
                     .flex()

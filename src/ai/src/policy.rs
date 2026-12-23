@@ -1,4 +1,5 @@
 use crate::command_arguments::command_arguments_risk;
+use hikari_hotkeys::changes_repository;
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
@@ -385,6 +386,12 @@ where
                 reason: "It runs a plugin's command.".to_owned(),
             };
         }
+        if changes_repository(command) {
+            return RiskCheck {
+                risk: Risk::Files,
+                reason: "It changes the Git repository.".to_owned(),
+            };
+        }
         if command.starts_with("macro:") {
             return RiskCheck {
                 risk: Risk::Programs,
@@ -753,6 +760,14 @@ mod tests {
         ] {
             assert_eq!(command_risk(save), Risk::None, "{save}");
         }
+    }
+
+    #[test]
+    fn agent_policy_commands_that_change_the_repository_ask() {
+        for command in ["source_control.amend", "source_control.stash"] {
+            assert_eq!(command_risk(command), Risk::Files, "{command}");
+        }
+        assert_eq!(command_risk("source_control.show_in_folder"), Risk::None);
     }
 
     #[test]

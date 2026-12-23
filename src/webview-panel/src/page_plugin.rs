@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Global, WeakEntity};
+use gpui::{AnyView, App, Global, WeakEntity, WindowId};
 use hikari_plugin_protocol::{PluginRpcError, WebViewPanelSpec};
 use serde_json::Value;
 
@@ -15,7 +15,8 @@ pub trait PagePlugin {
     fn panel_shown(&self, panel: &WebViewPanelSpec, cx: &mut App) -> Box<dyn Any>;
 
     /// What the panel shows instead of its page while its plugin doesn't run.
-    fn stand_in(&self, panel: &WebViewPanelSpec, cx: &mut App) -> Option<AnyView>;
+    fn stand_in(&self, panel: &WebViewPanelSpec, window: WindowId, cx: &mut App)
+    -> Option<AnyView>;
 
     /// The panel as its plugin brings it now; `None` once the plugin no longer does.
     fn current(&self, dock_id: &str, cx: &App) -> Option<WebViewPanelSpec>;

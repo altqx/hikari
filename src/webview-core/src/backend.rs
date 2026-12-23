@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::limits::{LimitsProof, LimitsToken};
+use crate::text_menu::{PageTextCommand, PageTextMenu, TextMenuCallback};
 
 pub const OFFSCREEN_PARK_COORD: f32 = -20_000.0;
 pub const MAX_SNAPSHOT_DIM: u32 = 8192;
@@ -81,6 +82,8 @@ pub struct WebViewCallbacks {
     pub on_ipc: IpcCallback,
     pub on_blocked_navigation: IpcCallback,
     pub on_blocked_popup: IpcCallback,
+    /// The page waits until [`WebViewHandle::finish_text_menu`].
+    pub on_text_menu: TextMenuCallback,
 }
 
 impl Default for WebViewCallbacks {
@@ -89,6 +92,7 @@ impl Default for WebViewCallbacks {
             on_ipc: Arc::new(|_| {}),
             on_blocked_navigation: Arc::new(|_| {}),
             on_blocked_popup: Arc::new(|_| {}),
+            on_text_menu: Arc::new(|_| {}),
         }
     }
 }
@@ -108,6 +112,8 @@ pub trait WebViewHandle {
     fn load_url(&self, url: &str) -> Result<(), String>;
     fn focus(&self) -> Result<(), String>;
     fn focus_parent(&self) -> Result<(), String>;
+    /// Ends the text menu the page asked for with what the user chose, or `None` when they closed it.
+    fn finish_text_menu(&self, chosen: Option<PageTextCommand>) -> Result<(), String>;
     fn capture_snapshot(&self, scale_factor: f32, done: SnapshotDone);
     fn close(&mut self);
 }
@@ -179,6 +185,7 @@ pub struct FakeWebViewRecord {
     pub loaded_urls: Vec<String>,
     pub focus_calls: u32,
     pub focus_parent_calls: u32,
+    pub finished_text_menus: Vec<Option<PageTextCommand>>,
     pub snapshot_calls: u32,
     pub closed: bool,
 }
@@ -192,6 +199,7 @@ pub struct FakeWebViewBackend {
     next_snapshot: Mutex<Option<WebViewSnapshot>>,
     records: Mutex<Vec<Arc<Mutex<FakeWebViewRecord>>>>,
     ipc_emitters: Mutex<Vec<IpcCallback>>,
+    menu_emitters: Mutex<Vec<TextMenuCallback>>,
 }
 
 impl Default for FakeWebViewBackend {
@@ -217,6 +225,7 @@ impl FakeWebViewBackend {
             next_snapshot: Mutex::default(),
             records: Mutex::default(),
             ipc_emitters: Mutex::default(),
+            menu_emitters: Mutex::default(),
         }
     }
 
@@ -236,6 +245,13 @@ impl FakeWebViewBackend {
         let emitter = self.ipc_emitters.lock().expect("lock").get(index).cloned();
         if let Some(cb) = emitter {
             cb(raw.into());
+        }
+    }
+
+    pub fn emit_text_menu(&self, index: usize, menu: PageTextMenu) {
+        let emitter = self.menu_emitters.lock().expect("lock").get(index).cloned();
+        if let Some(emitter) = emitter {
+            emitter(menu);
         }
     }
 }
@@ -303,6 +319,12 @@ impl WebViewHandle for FakeWebViewHandle {
         Ok(())
     }
 
+    fn finish_text_menu(&self, chosen: Option<PageTextCommand>) -> Result<(), String> {
+        let mut record = self.record.lock().expect("lock");
+        record.finished_text_menus.push(chosen);
+        Ok(())
+    }
+
     fn capture_snapshot(&self, _scale_factor: f32, done: SnapshotDone) {
         self.record.lock().expect("lock").snapshot_calls += 1;
         done(self.snapshot.clone(), 50);
@@ -349,6 +371,8 @@ impl WebViewBackend for FakeWebViewBackend {
             .lock()
             .expect("lock")
             .push(callbacks.on_ipc);
+        let mut menu_emitters = self.menu_emitters.lock().expect("lock");
+        menu_emitters.push(callbacks.on_text_menu);
         let snapshot = self.next_snapshot.lock().expect("lock").clone();
         Ok(Box::new(FakeWebViewHandle { record, snapshot }))
     }

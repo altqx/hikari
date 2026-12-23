@@ -10,6 +10,7 @@ use crate::ledger::LoadedPanelsLedger;
 use crate::limits::{LIMITS_MISSING_ERROR, LimitsCheck, LimitsProof, LimitsToken};
 use crate::platform::DisplaySupport;
 use crate::protocol::{plugin_url, validate_panel_entry};
+use crate::text_menu::PageTextCommand;
 use crate::warnings::PanelWarningLimiter;
 use hikari_plugin_protocol::{
     PluginApiBridge, PluginLifecycleEvent, PluginRpcError, RpcResponse, WebViewPanelSpec,
@@ -627,6 +628,12 @@ impl WebViewPanelSession {
 
     pub fn focus_parent(&self) -> Result<(), String> {
         self.handle.as_ref().map_or(Ok(()), |h| h.focus_parent())
+    }
+
+    pub fn finish_text_menu(&self, chosen: Option<PageTextCommand>) -> Result<(), String> {
+        self.handle
+            .as_ref()
+            .map_or(Ok(()), |h| h.finish_text_menu(chosen))
     }
 
     pub fn handle_ipc_raw(

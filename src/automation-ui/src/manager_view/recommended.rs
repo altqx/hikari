@@ -585,7 +585,11 @@ impl RecommendedView {
                     .children(rows),
             )
             .when(overflows, |list| {
-                list.child(ScrollBar::vertical("recommendedBar", &self.scroll))
+                list.child(
+                    ScrollBar::vertical("recommendedBar", &self.scroll)
+                        .always_on()
+                        .at_edge(),
+                )
             })
             .when(
                 self.chosen.is_none() && tab_focused(&self.focus, window, cx),

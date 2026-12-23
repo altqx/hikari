@@ -4,6 +4,7 @@
 //! field; [`reply`] holds the same layouts as data.
 
 pub mod digest;
+pub mod probe;
 pub mod replies;
 pub mod reply;
 

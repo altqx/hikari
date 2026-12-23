@@ -12,7 +12,7 @@ use hikari_helper_messages::Reader;
 use hikari_media_protocol::{EOF, HELPER_NAME, NOT_OPEN, PROTOCOL_VERSION, Request};
 
 use crate::port::{
-    AudioBlock, AudioFailure, AudioInfo, AudioStage, AudioTrack, BlockRead, DisplayAudioOpened,
+    AudioBlock, AudioFailure, AudioInfo, AudioStage, BlockRead, DisplayAudioOpened,
     DisplayAudioPort, IndexRequest, MediaProbe, OpenedCallback, PcmChunk, PcmStream,
     ProbedCallback, ProgressCallback, ReadCallback, SampleFormat, SourceError, SourceTimeline,
 };
@@ -1052,30 +1052,10 @@ fn finish_pending(
                 done(Err(decode_staged_failure(outcome, payload)));
                 return;
             }
-            let mut r = Reader::new(payload);
-            let has_video = r.u8() != 0;
-            let count = r.i32().max(0) as usize;
-            let mut audio = Vec::with_capacity(count);
-            for _ in 0..count {
-                let index = r.i32();
-                let has_name = r.u8() != 0;
-                let name = String::from_utf8_lossy(r.str()).into_owned();
-                let has_language = r.u8() != 0;
-                let language = String::from_utf8_lossy(r.str()).into_owned();
-                let codec = String::from_utf8_lossy(r.str()).into_owned();
-                audio.push(AudioTrack {
-                    index,
-                    has_name,
-                    has_language,
-                    name,
-                    language,
-                    codec,
-                });
-            }
-            if !r.ok() {
+            let Some(probe) = MediaProbe::decode(payload) else {
                 done(Err(AudioFailure::default()));
                 return;
-            }
+            };
             if let Some(err) = display_superseded(state, generation) {
                 done(Err(AudioFailure {
                     error: err,
@@ -1085,7 +1065,7 @@ fn finish_pending(
                 }));
                 return;
             }
-            done(Ok(MediaProbe { has_video, audio }));
+            done(Ok(probe));
         }
         PendingKind::OpenDisplayAudio { done, .. } => {
             if outcome != Outcome::Ok {

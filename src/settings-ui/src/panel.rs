@@ -20,9 +20,9 @@ use hikari_settings::{
 use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
-    LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
-    SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry,
-    SettingsPageState, SettingsTab,
+    LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SectionTops,
+    SettingsChanged, SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta,
+    SettingsPageRegistry, SettingsPageState, SettingsTab,
 };
 use serde_json::json;
 
@@ -161,7 +161,9 @@ impl SettingsPanelView {
             search_query: String::new(),
             focus_section: None,
             focus_setting: None,
+            section_tops: SectionTops::default(),
         });
+        let section_tops = Rc::clone(&page_state.read(cx).section_tops);
 
         let mut subscriptions = vec![Self::follow_output_devices(cx)];
         subscriptions.push(
@@ -223,7 +225,7 @@ impl SettingsPanelView {
             style_choices: None,
             output_devices: crate::output_devices::OutputDevices::default(),
             messages,
-            column: ColumnScroll::default(),
+            column: ColumnScroll::new(section_tops),
             row_focus: HashMap::new(),
             open_row_menu: None,
             flash: None,
@@ -400,13 +402,7 @@ impl SettingsPanelView {
             state.focus_setting = None;
             cx.notify();
         });
-        let external = self.tab(cx) == SettingsTab::Yours
-            && self.external_page_of_section(section_id, cx).is_some();
-        self.column.go_to(if external {
-            Anchor::Page(page_id)
-        } else {
-            Anchor::Section(section_id.to_owned())
-        });
+        self.column.go_to(Anchor::Section(section_id.to_owned()));
         cx.notify();
     }
 

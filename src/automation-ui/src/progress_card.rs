@@ -62,7 +62,7 @@ fn one_or_many(one: &str, many: &str, count: usize) -> String {
 }
 
 /// The error itself, without Lua's `File "…", line …` lines around it.
-fn first_meaningful_line(text: &str) -> &str {
+pub(crate) fn first_meaningful_line(text: &str) -> &str {
     let parts = || text.lines().filter(|line| !line.trim().is_empty());
     parts()
         .find(|line| !(line.starts_with("File \"") && line.contains("\", line ")))

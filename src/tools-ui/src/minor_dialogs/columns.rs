@@ -14,7 +14,7 @@ use hikari_subtitle::SubtitleFormat;
 
 use super::kit::{
     self, DialogBody, Palette, body_column, button, checkbox, icon_flat_button, input_text,
-    menu_heading, new_input, text_field, tr, tr_args,
+    menu_heading, mirrored_row, new_input, text_field, tr, tr_args,
 };
 use super::{active_session, with_active_session};
 
@@ -373,9 +373,7 @@ impl Render for ColumnsWindow {
         let first: Vec<AnyElement> = plain[..half].iter().map(|i| self.box_for(*i, cx)).collect();
         let second: Vec<AnyElement> = plain[half..].iter().map(|i| self.box_for(*i, cx)).collect();
         let plain_frame = frame().child(
-            div()
-                .flex()
-                .flex_row()
+            mirrored_row(cx)
                 .gap(px(16.0))
                 .child(grid_column(plain_widths[0]).children(first))
                 .child(grid_column(plain_widths[1]).children(second)),
@@ -383,7 +381,7 @@ impl Render for ColumnsWindow {
         let tag_lines: Vec<gpui::Div> = tag_rows
             .chunks(2)
             .map(|pair| {
-                div().flex().flex_row().gap(px(16.0)).children(
+                mirrored_row(cx).gap(px(16.0)).children(
                     pair.iter()
                         .zip(tag_widths)
                         .map(|(i, width)| grid_column(width).child(self.box_for(*i, cx))),
@@ -392,9 +390,7 @@ impl Render for ColumnsWindow {
             .collect();
         let named_on = self.chosen & column::NAMED_TAGS != 0;
         let named_row = named.map(|i| {
-            div()
-                .flex()
-                .flex_row()
+            mirrored_row(cx)
                 .items_center()
                 .gap(px(8.0))
                 .child(self.box_for(i, cx))
@@ -421,7 +417,7 @@ impl Render for ColumnsWindow {
                 )
         });
         div().track_focus(&self.focus).flex().flex_col().child(
-            body_column()
+            body_column(cx)
                 .child(div().max_w(px(MAX_TEXT_WIDTH)).child(self.intro(cx)))
                 .child(plain_frame)
                 .when_some(tags_frame, |d, tags| {
@@ -429,9 +425,7 @@ impl Render for ColumnsWindow {
                         .child(tags)
                 })
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    mirrored_row(cx)
                         .gap(px(14.0))
                         .child(icon_flat_button(
                             "columnsAll",

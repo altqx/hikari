@@ -119,7 +119,7 @@ fn plugins(cx: &App) -> Vec<(String, SharedString)> {
             runtime.with_state(|state| {
                 let plugins = state.plugins.values();
                 plugins
-                    .filter(|p| p.enabled && p.manifest.permissions.presence.is_some())
+                    .filter(|p| state.runs(p) && p.manifest.permissions.presence.is_some())
                     .map(|p| (p.id.clone(), p.name.clone().into()))
                     .collect()
             })
@@ -145,7 +145,7 @@ fn enabled_plugins(cx: &App) -> BTreeSet<String> {
             runtime.with_state(|state| {
                 let plugins = state.plugins.values();
                 plugins
-                    .filter(|p| p.enabled)
+                    .filter(|p| state.runs(p))
                     .map(|p| p.id.clone())
                     .collect()
             })

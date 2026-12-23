@@ -308,15 +308,15 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
+    SectionTops, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
-    media_session_in, media_sessions, next_shell_window, note_window_panel, other_shell_windows,
-    panel_in, panel_window, register_shell_window, shared_session, shell_window_handle,
-    shell_window_of, window_of_panel,
+    media_session_in, media_sessions, next_shell_window, note_window_panel, open_shell_windows,
+    other_shell_windows, panel_in, panel_window, register_shell_window, shared_session,
+    shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
