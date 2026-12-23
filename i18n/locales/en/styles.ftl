@@ -417,6 +417,12 @@ styles-style-named-already-exists = Style named “{ $arg1 }” already exists.
 
 styles-none = None
 
+styles-styles-used-styles-deleted =
+    Styles used:
+    { $arg1 }
+    Styles deleted:
+    { $arg2 }
+
 styles-line = Line { $arg1 } · { $arg2 }
 
 styles-styles-aae0192b = Styles

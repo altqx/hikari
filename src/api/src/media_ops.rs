@@ -55,14 +55,7 @@ fn rect_json(r: PixelRect) -> Value {
 
 pub(crate) fn with_only_line(document: &SubtitleDocument, line_id: LineId) -> SubtitleDocument {
     let mut only = document.clone();
-    let to_remove: Vec<LineId> = only
-        .lines()
-        .map(|l| l.id)
-        .filter(|&id| id != line_id)
-        .collect();
-    for id in to_remove {
-        only.remove_line(id);
-    }
+    only.remove_lines_if(|line| line.id != line_id);
     only
 }
 

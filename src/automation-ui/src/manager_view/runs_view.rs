@@ -8,7 +8,6 @@ use gpui::{
     SharedString, Subscription, Window, div, list, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_a11y::ControlA11yExt as _;
 use hikari_automation::{AutomationRun, AutomationRunLines, AutomationRuns, RunLineLevel};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};

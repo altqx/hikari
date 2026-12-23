@@ -22,8 +22,8 @@ use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in, panel_window,
-    shell_window_of, window_value, windows_with_value,
+    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in, shell_window_of,
+    window_of_panel, window_value, windows_with_value,
 };
 use hikari_tools_ui::set_audio_mark;
 use serde_json::{Value, json};
@@ -121,6 +121,12 @@ pub(crate) fn publish_window_audio(cx: &mut App) {
     let audio = loaded_audio(cx);
     publish_peaks(audio, cx);
     crate::audio_player::publish_window_sound(cx);
+}
+
+/// The active window's audio, for the API.
+pub(crate) fn shown_audio_peaks(cx: &App) -> Option<Arc<SharedAudioPeaks>> {
+    cx.try_global::<AudioServices>()
+        .map(|services| Arc::clone(&services.peaks))
 }
 
 fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
@@ -248,7 +254,7 @@ fn follow_window_timeline(cx: &mut App) {
 
 fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>) {
     let panel = cx.entity();
-    let window = panel_window(&panel, cx).unwrap_or_else(|| media_window(cx));
+    let window = window_of_panel(&panel, cx).unwrap_or_else(|| media_window(cx));
     let frame = video.shown_frame(cx);
     let shown = video
         .time_and_length_ms(cx)
