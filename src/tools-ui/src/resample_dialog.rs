@@ -84,7 +84,6 @@ pub struct ResampleDialogView {
     matrix_index: usize,
     adjust_rotations: bool,
     spins: [Entity<SpinBox>; 8],
-    filling: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -174,9 +173,6 @@ impl ResampleDialogView {
                 &spin,
                 window,
                 move |this, _, event: &SpinBoxEvent, window, cx| {
-                    if this.filling {
-                        return;
-                    }
                     let SpinBoxEvent::Changed(v) = *event;
                     this.spin_changed(which, v as i32, window, cx);
                 },
@@ -206,7 +202,6 @@ impl ResampleDialogView {
             matrix_index: 0,
             adjust_rotations: true,
             spins,
-            filling: false,
             _subscriptions: subscriptions,
         }
     }
@@ -236,7 +231,8 @@ impl ResampleDialogView {
     }
 
     fn set_spin(&mut self, which: Spin, value: i32, window: &mut Window, cx: &mut Context<Self>) {
-        self.spins[which as usize].update(cx, |s, cx| s.set_value(i64::from(value), window, cx));
+        self.spins[which as usize]
+            .update(cx, |s, cx| s.set_value_quiet(i64::from(value), window, cx));
     }
 
     fn load_spins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -250,11 +246,9 @@ impl ResampleDialogView {
             self.edges.top,
             self.edges.bottom,
         ];
-        self.filling = true;
         for (spin, v) in self.spins.clone().iter().zip(values) {
-            spin.update(cx, |s, cx| s.set_value(i64::from(v), window, cx));
+            spin.update(cx, |s, cx| s.set_value_quiet(i64::from(v), window, cx));
         }
-        self.filling = false;
         self.sync_edge_enabled(cx);
     }
 
@@ -362,13 +356,11 @@ impl ResampleDialogView {
     }
 
     fn set_edges(&mut self, edges: Edges, window: &mut Window, cx: &mut Context<Self>) {
-        self.filling = true;
         self.edges = edges;
         self.set_spin(Spin::Left, edges.left, window, cx);
         self.set_spin(Spin::Right, edges.right, window, cx);
         self.set_spin(Spin::Top, edges.top, window, cx);
         self.set_spin(Spin::Bottom, edges.bottom, window, cx);
-        self.filling = false;
     }
 
     fn fit_edges(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -383,9 +375,6 @@ impl ResampleDialogView {
     }
 
     fn edge_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.filling {
-            return;
-        }
         if self.same_on_both_sides {
             let mut edges = self.edges;
             edges.right = edges.left;
@@ -403,10 +392,8 @@ impl ResampleDialogView {
         cx: &mut Context<Self>,
     ) {
         self.to = Resolution { width, height };
-        self.filling = true;
         self.set_spin(Spin::TargetW, width, window, cx);
         self.set_spin(Spin::TargetH, height, window, cx);
-        self.filling = false;
         self.fit_edges(window, cx);
         cx.notify();
     }
@@ -469,10 +456,9 @@ impl ResampleDialogView {
             self.initial = actual;
             if untouched {
                 self.from = actual;
-                self.filling = true;
                 self.set_spin(Spin::SubsW, actual.width, window, cx);
                 self.set_spin(Spin::SubsH, actual.height, window, cx);
-                self.filling = false;
+                self.fit_edges(window, cx);
                 cx.notify();
                 return false;
             }
@@ -531,10 +517,8 @@ impl ResampleDialogView {
                 let Some(res) = source else {
                     return;
                 };
-                this.filling = true;
                 this.set_spin(target.0, res.width, window, cx);
                 this.set_spin(target.1, res.height, window, cx);
-                this.filling = false;
                 this.spin_changed(target.0, res.width, window, cx);
                 this.spin_changed(target.1, res.height, window, cx);
             }))
