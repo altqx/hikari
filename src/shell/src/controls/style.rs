@@ -155,6 +155,28 @@ pub fn darker(colour: Colour, factor: f32) -> Colour {
     Colour::from_rgba(to(r), to(g), to(b), colour.a())
 }
 
+/// Qt's `QColor::lighter(factor * 100)`: multiplies the HSV value by `factor`, and takes what goes
+/// over the top off the saturation.
+pub fn lighter(colour: Colour, factor: f32) -> Colour {
+    let channels = [colour.r(), colour.g(), colour.b()].map(|c| f32::from(c) / 255.0);
+    let max = channels.into_iter().fold(0.0, f32::max);
+    let min = channels.into_iter().fold(1.0, f32::min);
+    if max <= 0.0 {
+        return colour;
+    }
+    let value = max * factor;
+    let saturation = ((max - min) / max - (value - 1.0).max(0.0)).max(0.0);
+    let [r, g, b] = channels.map(|c| {
+        let away = if max > min {
+            (max - c) / (max - min)
+        } else {
+            0.0
+        };
+        (value.min(1.0) * (1.0 - saturation * away) * 255.0).round() as u8
+    });
+    Colour::from_rgba(r, g, b, colour.a())
+}
+
 /// qt-final's `FocusFrame`: a 1 px outline just outside a control whose own border is `border` wide.
 /// Add it as the control's child.
 pub fn focus_outline(radius: f32, border: f32, colours: &ControlColours) -> Div {

@@ -6,6 +6,7 @@ pub mod crash_ui;
 pub mod getting_started_view;
 pub mod home_page;
 pub mod home_view;
+mod settings_import;
 
 pub use cold_start::{
     AudioDeviceEntry, AudioDevicesPort, ColdStartCallbacks, ColdStartShell,
@@ -28,3 +29,4 @@ pub use home_page::{
     ScrollingCardLayout, StartupOfferSnapshot, WhatsNewContent, WhatsNewItem, jpeg_dimensions,
 };
 pub use home_view::{HomeEvent, HomePageView, HomePluginsSummary, keys_for};
+pub use settings_import::open_settings_import;

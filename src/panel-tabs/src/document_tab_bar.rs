@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use gpui::accesskit::Role;
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, DragMoveEvent, Empty, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    App, AppContext as _, Bounds, ClickEvent, Context, DragMoveEvent, Empty, EventEmitter,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -195,6 +195,14 @@ impl DocumentTabBar {
         }
     }
 
+    /// Where `tab` was last drawn in the window.
+    pub fn tab_bounds(&self, tab: TabId) -> Option<Bounds<Pixels>> {
+        let index = self.drawn.iter().position(|&drawn| drawn == tab)?;
+        let mut bounds = self.scroll.bounds_for_item(index)?;
+        bounds.origin.x += self.scroll.offset().x;
+        Some(bounds)
+    }
+
     /// The AI changes waiting for review, by document; documents without any can be left out.
     pub fn set_reviews(&mut self, reviews: HashMap<DocumentId, TabReview>, cx: &mut Context<Self>) {
         if self.reviews != reviews {
@@ -301,10 +309,9 @@ impl DocumentTabBar {
             }
             "space" => Self::select(id, cx),
             "menu" => {
-                if let Some(tab) = self.scroll.bounds_for_item(index) {
+                if let Some(tab) = self.tab_bounds(id) {
                     let start = if rtl { tab.right() } else { tab.left() };
-                    let at = point(start + self.scroll.offset().x, tab.bottom());
-                    self.request_menu(Some(id), at, cx);
+                    self.request_menu(Some(id), point(start, tab.bottom()), cx);
                 }
             }
             _ => return,

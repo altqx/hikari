@@ -3765,8 +3765,10 @@ dependencies = [
  "hikari-a11y",
  "hikari-ai",
  "hikari-ass",
+ "hikari-base64",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-i18n",
  "hikari-icon-cache",
  "hikari-seams",
@@ -4196,6 +4198,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "notify",
  "serde_json",
 ]
 
@@ -4600,6 +4603,7 @@ version = "0.1.0"
 name = "hikari-panel-explorer"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "hikari-ass",
@@ -4612,6 +4616,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "notify",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -4715,14 +4720,12 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-i18n",
- "hikari-seams",
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
- "hikari-tools",
  "hikari-workspace",
  "serde",
  "serde_json",
@@ -4745,6 +4748,7 @@ dependencies = [
  "hikari-video",
  "hikari-video-panel-fit",
  "hikari-visual-tools",
+ "hikari-workspace",
  "image",
  "serde_json",
 ]
@@ -4918,6 +4922,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-dock",
  "hikari-i18n",
  "hikari-package-info",
@@ -4967,6 +4972,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sys-locale",
+ "unicode-bidi",
 ]
 
 [[package]]
@@ -5120,6 +5126,7 @@ dependencies = [
  "hikari-document",
  "hikari-editor-core",
  "hikari-export",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",
  "hikari-node-effects",
@@ -5343,6 +5350,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",

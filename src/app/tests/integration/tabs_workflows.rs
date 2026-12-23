@@ -5,14 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div,
 };
 use hikari_i18n::I18n;
-use hikari_panel_tabs::{
-    CloseDecision, CloseReason, CloseReviewController, CloseReviewView, TabBarView,
-    TabWorkspaceController,
-};
+use hikari_panel_tabs::{TabBarView, TabWorkspaceController};
 use hikari_panel_workspace::FileSessionPopupsController;
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId};
 use hikari_shell::{I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals};
@@ -82,20 +79,6 @@ impl Render for TabBarWorkflowHost {
     }
 }
 
-struct CloseWorkflowHost {
-    close_review: Entity<CloseReviewView>,
-}
-
-impl Render for CloseWorkflowHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(self.close_review.clone())
-    }
-}
-
 fn mount_tab_bar<'a>(
     cx: &'a mut TestAppContext,
     home: &Path,
@@ -115,21 +98,6 @@ fn mount_tab_bar<'a>(
     });
     let tab_bar = tab_bar_slot.expect("tab bar mounted");
     (visual, tab_bar)
-}
-
-fn mount_close_review(
-    cx: &mut TestAppContext,
-) -> (&mut VisualTestContext, Entity<CloseReviewView>) {
-    cx.update(install_tabs_globals);
-    let mut view_slot: Option<Entity<CloseReviewView>> = None;
-    let (_window, visual) = cx.add_window_view(|_window, cx| {
-        let controller = CloseReviewController::new(I18n::bundled());
-        let close_review = cx.new(|cx| CloseReviewView::new(controller, BuiltinTheme::Dark, cx));
-        view_slot = Some(close_review.clone());
-        CloseWorkflowHost { close_review }
-    });
-    let close_review = view_slot.expect("close review mounted");
-    (visual, close_review)
 }
 
 #[gpui::test]
@@ -409,99 +377,5 @@ fn tabs_workflow_cycles_wraps_marks_dirty_reviews_close_and_opens_untitled(
     assert_eq!(
         tab_bar.read_with(visual, |v, _| v.controller().current_tab()),
         Some(2)
-    );
-}
-
-#[gpui::test]
-fn close_workflow_reviews_cancel_discard_and_save_on_window_quit(cx: &mut TestAppContext) {
-    let dir = TempDirGuard::new("close");
-    let first = dir.path().join("first.ass");
-    let second = dir.path().join("second.ass");
-    write_ass(&first, "Gate");
-    write_ass(&second, "Door");
-    let first_before = fs::read(&first).expect("read first.ass");
-
-    let (visual, close_review) = mount_close_review(cx);
-
-    let first_id = visual.update(|window, cx| {
-        close_review.read(cx).focus_handle(cx).focus(window, cx);
-        close_review.update(cx, |view, cx| {
-            let id = view
-                .controller_mut()
-                .open_file(&first)
-                .expect("open first.ass");
-            assert!(view.controller_mut().edit_target_first_line("Gate edited"));
-            cx.notify();
-            id
-        })
-    });
-    visual.run_until_parked();
-
-    let rows = visual.update(|_window, cx| {
-        close_review.update(cx, |view, cx| {
-            let rows = view.controller_mut().review_close(CloseReason::Close);
-            cx.notify();
-            rows
-        })
-    });
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].id, first_id);
-
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    assert_eq!(
-        close_review.read_with(visual, |v, _| v.controller().editing_target()),
-        Some(first_id)
-    );
-    assert!(!close_review.read_with(visual, |v, _| v.controller().closed_to_home()));
-
-    visual.update(|_window, cx| {
-        close_review.update(cx, |view, cx| {
-            let rows = view.controller_mut().review_close(CloseReason::Close);
-            assert_eq!(rows.len(), 1);
-            view.controller_mut().resolve_close(&[CloseDecision {
-                id: first_id,
-                save: false,
-                path: None,
-            }]);
-            cx.notify();
-        });
-    });
-    visual.run_until_parked();
-    assert!(close_review.read_with(visual, |v, _| v.controller().closed_to_home()));
-    assert_eq!(
-        close_review.read_with(visual, |v, _| v.controller().editing_target()),
-        None
-    );
-    assert_eq!(fs::read(&first).expect("read first.ass"), first_before);
-
-    visual.update(|_window, cx| {
-        close_review.update(cx, |view, cx| {
-            assert!(view.controller_mut().open_file(&second).is_some());
-            assert!(view.controller_mut().edit_target_first_line("Door saved"));
-            view.controller_mut().request_window_close();
-            cx.notify();
-        });
-    });
-    visual.run_until_parked();
-    assert!(close_review.read_with(visual, |v, _| v.controller().single_question().visible));
-    assert!(close_review.read_with(visual, |v, _| v.controller().window_visible()));
-    assert!(!close_review.read_with(visual, |v, _| v.controller().quit_approved()));
-
-    visual.update(|_window, cx| {
-        close_review.update(cx, |view, cx| {
-            view.controller_mut().answer_single_question("save");
-            view.controller_mut().wait_for_writes();
-            cx.notify();
-        });
-    });
-    visual.run_until_parked();
-    assert!(!close_review.read_with(visual, |v, _| v.controller().window_visible()));
-    assert!(close_review.read_with(visual, |v, _| v.controller().quit_approved()));
-
-    let saved = fs::read_to_string(&second).expect("read saved second.ass");
-    assert!(
-        saved.contains(",,Door saved"),
-        "expected saved second.ass to contain edited line, got:\n{saved}"
     );
 }

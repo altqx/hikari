@@ -20,3 +20,4 @@ src/tools-ui/src/styles_panel.rs	stylesRow{vis_index}	element id of a style row,
 src/app/src/api_host/tests.rs	AI	test data: API caller label in a unit test, never shown
 src/app/src/api_host/tests.rs	Plugin	test data: API caller label in a unit test, never shown
 src/app/src/api_host/tests.rs	Chains	test data: plugin name in a unit test, never shown
+src/app/src/api_host/tests.rs	Claude Code	test data: an agent's name in a unit test, never shown

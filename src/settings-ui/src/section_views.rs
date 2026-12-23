@@ -1,5 +1,6 @@
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, App, Context, IntoElement as _, Window};
 use hikari_settings::{CATALOGUE_SECTIONS, section_shows_in_yours};
+use hikari_shell::SettingsPageRegistry;
 
 use crate::appearance_page::{has_accents, has_icon_themes, has_user_colours};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -15,8 +16,25 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.discord",
     "general.trustedFolders",
     "automation.keptAnswersAndPresets",
+    "editing.cycleValues",
     "updates.installing",
 ];
+
+pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
+    OWN_SECTIONS.contains(&section)
+        || cx
+            .try_global::<SettingsPageRegistry>()
+            .is_some_and(|registry| registry.has_section(section))
+}
+
+/// Whether `section` is its page's first, which has no line above its title.
+pub(crate) fn opens_page(section: &str) -> bool {
+    let page = parent_page_of(section);
+    CATALOGUE_SECTIONS
+        .iter()
+        .find(|other| parent_page_of(other.id) == page)
+        .is_some_and(|first| first.id == section)
+}
 
 impl SettingsPanelView {
     /// The section's own controls under its title, or `None` for one row per setting.
@@ -43,11 +61,12 @@ impl SettingsPanelView {
             "conversion.timing" => self.conversion_timing_section(rows, window, cx),
             "conversion.ass" => self.conversion_ass_section(rows, window, cx),
             "subtitleProperties.credits" => self.credits_section(rows, window, cx),
-            "automation.keptAnswersAndPresets" => self.kept_answers_section(cx),
+            "automation.keptAnswersAndPresets" => self.kept_answers_section(window, cx),
             "updates.checking" => self.update_checks_section(rows, window, cx),
             "updates.installing" => self.update_installs_section(rows, window, cx),
             "updates.privacy" => self.privacy_section(rows, window, cx),
-            _ => return None,
+            "editing.cycleValues" => self.cycle_values_section(window, cx),
+            _ => return self.registered_section(section, window, cx),
         })
     }
 
@@ -61,13 +80,27 @@ impl SettingsPanelView {
         }
     }
 
+    fn registered_section(
+        &mut self,
+        section: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.section_views.contains_key(section) {
+            let view = SettingsPageRegistry::build_section_global(section, window, cx)?;
+            self.section_views.insert(section.to_owned(), view);
+        }
+        let view = self.section_views.get(section)?.clone();
+        Some(view.into_any_element())
+    }
+
     /// The sections drawn on `page_id` for the current search, each with its setting rows.
     pub(crate) fn page_sections(
         &self,
         page_id: &str,
         cx: &App,
     ) -> Vec<(&'static str, Vec<VisibleSettingRow>)> {
-        let mut rows = self.visible_rows_for_page(page_id, cx);
+        let mut rows = self.rows_of_page(page_id, &self.modified, cx);
         CATALOGUE_SECTIONS
             .iter()
             .map(|section| section.id)
@@ -77,7 +110,7 @@ impl SettingsPanelView {
                 let found = self
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
-                let drawn = !own.is_empty() || (found && OWN_SECTIONS.contains(&id));
+                let drawn = !own.is_empty() || (found && has_own_view(id, cx));
                 (drawn && !self.section_hidden(id, cx)).then_some((id, own))
             })
             .collect()

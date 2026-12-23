@@ -76,26 +76,30 @@ struct SyncDedupe {
 struct FontsKey {
     document: Option<DocumentId>,
     attached: AttachedFontsKey,
-    external: Vec<(String, usize)>,
+    folders: Vec<(String, usize)>,
 }
 
-// MUST KILL: leaves out the project folder's fonts until W29's projects land
 fn sync_fonts(
     dedupe: &Mutex<SyncDedupe>,
     source: &LiveVideoFrameSource,
     document: Option<(DocumentId, &SubtitleDocument)>,
     cx: &App,
 ) {
-    let external = cx
+    let window = cx
+        .try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |workspace| {
+            workspace.0.read(cx).active_window()
+        });
+    let folders = cx
         .try_global::<FontCatalogsHandle>()
-        .map(|catalogs| catalogs.0.read(cx).external_font_leases())
+        .map(|catalogs| catalogs.0.read(cx).folder_font_leases(window, cx))
         .unwrap_or_default();
     let key = FontsKey {
         document: document.map(|(id, _)| id),
         attached: document
             .map(|(_, document)| attached_fonts_key(document.parts()))
             .unwrap_or_default(),
-        external: external
+        folders: folders
             .iter()
             .map(|font| (font.name.clone(), font.bytes.as_ptr() as usize))
             .collect(),
@@ -113,7 +117,7 @@ fn sync_fonts(
             family: String::from_utf8_lossy(&font.name).into_owned(),
             bytes: Arc::new(font.bytes),
         })
-        .chain(external.iter().map(|font| FontLease {
+        .chain(folders.iter().map(|font| FontLease {
             family: font.name.clone(),
             bytes: Arc::new(font.bytes.to_vec()),
         }))
@@ -349,7 +353,6 @@ pub fn install_video_wiring(
 struct SubtitleProviders {
     missing_reported: String,
     _follow_setting: Option<Subscription>,
-    _follow_drawing: Option<Subscription>,
 }
 
 impl Global for SubtitleProviders {}
@@ -360,12 +363,9 @@ pub fn install_subtitle_providers(cx: &mut App) {
     if cx.has_global::<SubtitleProviders>() {
         return;
     }
-    cx.set_global(InstalledSubtitleProviders::default());
-    let _follow_drawing = follow_subtitle_drawing_settings(cx);
     cx.set_global(SubtitleProviders {
         missing_reported: String::new(),
         _follow_setting: None,
-        _follow_drawing,
     });
     apply_subtitle_drawing_settings(cx);
     cx.spawn(async move |cx| {
@@ -387,32 +387,10 @@ pub fn install_subtitle_providers(cx: &mut App) {
                 None => {}
             }
             apply_subtitle_provider_setting(cx);
-            follow_subtitle_provider_setting(cx);
+            follow_subtitle_settings(cx);
         });
     })
     .detach();
-}
-
-fn follow_subtitle_provider_setting(cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let subscription = cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
-        if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
-            apply_subtitle_provider_setting(cx);
-        }
-    });
-    cx.global_mut::<SubtitleProviders>()._follow_setting = Some(subscription);
-}
-
-fn follow_subtitle_drawing_settings(cx: &mut App) -> Option<Subscription> {
-    let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())?;
-    Some(cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
-        let drawn_by = [ids::VIDEO_PREVIEW_SUBTITLES_AT, ids::VIDEO_RENDER_COST];
-        if event.full_reload || drawn_by.iter().any(|id| event.changed_ids.contains(id)) {
-            apply_subtitle_drawing_settings(cx);
-        }
-    }))
 }
 
 fn apply_subtitle_drawing_settings(cx: &mut App) {
@@ -426,6 +404,22 @@ fn apply_subtitle_drawing_settings(cx: &mut App) {
     if let Some(live) = cx.try_global::<LiveVideoHandle>() {
         live.0.set_subtitle_drawing(drawing);
     }
+}
+
+fn follow_subtitle_settings(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let subscription = cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+        if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
+            apply_subtitle_provider_setting(cx);
+        }
+        let drawn_by = [ids::VIDEO_PREVIEW_SUBTITLES_AT, ids::VIDEO_RENDER_COST];
+        if event.full_reload || drawn_by.iter().any(|id| event.changed_ids.contains(id)) {
+            apply_subtitle_drawing_settings(cx);
+        }
+    });
+    cx.global_mut::<SubtitleProviders>()._follow_setting = Some(subscription);
 }
 
 fn requested_subtitle_provider(cx: &App) -> String {
@@ -445,8 +439,9 @@ fn apply_subtitle_provider_setting(cx: &mut App) {
     } else {
         report_renderer_missing(requested, cx);
     }
-    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
-        live.select_subtitle_provider(&chosen);
+    let live = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0));
+    if live.is_some_and(|live| live.select_subtitle_provider(&chosen)) {
+        cx.refresh_windows();
     }
 }
 

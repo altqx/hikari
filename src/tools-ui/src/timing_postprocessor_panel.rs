@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -23,9 +25,10 @@ use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
 use serde_json::json;
 
 use crate::shift_parts::{
-    ShiftLines, ShiftPresetBar, changes_page, count_text, rule_line, shift_need, text, text_with,
+    ShiftLines, ShiftPresetBar, count_text, measure_width, rule_line, shift_need, shift_preview,
+    text, text_with,
 };
-use crate::shift_times_panel::SHOW_TIMING_POSTPROCESSOR_COMMAND_ID;
+use crate::shift_times_panel::{SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, focus_grid};
 use crate::shift_times_state::{
     ShiftTimesStateEntity, has_exact_timebase, has_keyframes, preview_shift, run_shift,
     shift_times_state,
@@ -136,6 +139,7 @@ pub struct TimingPostprocessorPanel {
     refreshing: Option<Task<()>>,
     form_scroll: ScrollHandle,
     changes_scroll: ScrollHandle,
+    width: Rc<Cell<f32>>,
     session: Option<Subscription>,
     _subs: Vec<Subscription>,
 }
@@ -171,7 +175,7 @@ pub fn open_timing_assistant(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-fn settings_window(window: &Window, cx: &App) -> WindowId {
+pub(crate) fn settings_window(window: &Window, cx: &App) -> WindowId {
     shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0))
 }
 
@@ -287,6 +291,7 @@ impl TimingPostprocessorPanel {
             refreshing: None,
             form_scroll: ScrollHandle::new(),
             changes_scroll: ScrollHandle::new(),
+            width: Rc::default(),
             session: None,
             _subs: subs,
         };
@@ -402,9 +407,10 @@ impl TimingPostprocessorPanel {
                     let _ = self.apply(cx);
                 }
             }
-            "escape" if !held.modified() && self.page != Page::Rules => {
-                self.back_to_rules(window, cx);
-            }
+            "escape" if !held.modified() => match self.page {
+                Page::Rules => focus_grid(window, cx),
+                Page::Changes | Page::Assistant => self.back_to_rules(window, cx),
+            },
             _ => return,
         }
         cx.stop_propagation();
@@ -813,7 +819,15 @@ impl Render for TimingPostprocessorPanel {
                 .flex()
                 .flex_col()
                 .child(self.page_header("time-shift-changes", cx))
-                .child(changes_page(&self.preview, &self.changes_scroll, cx))
+                .child(shift_preview(
+                    ShiftTool::Postprocessor,
+                    &self.preview,
+                    false,
+                    self.width.get(),
+                    &self.changes_scroll,
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
             Page::Assistant => div()
                 .flex_1()
@@ -839,6 +853,8 @@ impl Render for TimingPostprocessorPanel {
             .flex()
             .flex_col()
             .text_color(rgba(c.text))
+            .relative()
+            .child(measure_width(&self.width, cx))
             .child(page)
             .child(self.footer(cx))
     }

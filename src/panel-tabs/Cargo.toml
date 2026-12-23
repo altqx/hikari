@@ -1,6 +1,6 @@
 [package]
 name = "hikari-panel-tabs"
-description = "L3 GPUI document tab bar, tab context menus, association offers, and recovery/comparison surfaces"
+description = "L3 GPUI document tab bar, tab context menus, and association offers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,13 +15,11 @@ gpui.workspace = true
 hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-i18n.workspace = true
-hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
-hikari-tools = { path = "../tools" }
 hikari-workspace = { path = "../workspace" }
 serde.workspace = true
 serde_json.workspace = true

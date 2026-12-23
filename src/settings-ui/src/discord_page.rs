@@ -17,8 +17,9 @@ use hikari_shell::controls::{
 use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, SettingsChanged, program_direction};
 use hikari_theme::Colour;
 
+use crate::column::CONTENT_X;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{CONTENT_X, SIDEBAR_WIDTH, TEXT_FIELD_WIDTH};
+use crate::qt_page::{SIDEBAR_WIDTH, TEXT_FIELD_WIDTH};
 
 const ENABLED: &str = "privacy.discordPresence";
 const MODE: &str = "privacy.discordMode";

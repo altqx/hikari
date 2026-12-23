@@ -45,6 +45,7 @@ fn choose_title_bars(cx: &mut App) {
 /// again when following it is turned on.
 pub fn install(_user_session: bool, cx: &mut App) {
     publish_system_look(cx);
+    choose_title_bars(cx);
     cx.observe_global::<HikariTheme>(choose_title_bars).detach();
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
         return;

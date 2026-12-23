@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use gpui::{Animation, AnimationExt as _, AnyElement, TextRun, font, rgba};
+use hikari_shell::controls::busy_ring;
 use hikari_theme::{UiFont, UiFontStyled as _};
 use hikari_video::fullscreen::{fullscreen_progress_bar, fullscreen_progress_text};
 
@@ -14,6 +15,7 @@ const PROGRESS_TEXT_EXTRA_PX: f32 = 4.0 * 96.0 / 72.0;
 const COST_TEXT_EXTRA_PX: f32 = 96.0 / 72.0;
 const WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: u32 = 0x0000_00FF;
+const SEEKING_SHADE: u32 = 0x0000_0073;
 
 /// The "Press Esc" hint shown on entering full screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,7 +56,7 @@ impl VideoPanelView {
         let line_height = font.line_height + px(COST_TEXT_EXTRA_PX);
         div()
             .absolute()
-            .top(px(8.0))
+            .top(px(self.corner_text_top(cx)))
             .left(px(8.0))
             .flex()
             .flex_col()
@@ -117,6 +119,27 @@ impl VideoPanelView {
                 .child(hint)
                 .into_any_element(),
         )
+    }
+
+    pub(super) fn render_seeking(&self, cx: &App) -> Option<Div> {
+        (self.seek_is_slow && self.is_seeking(cx)).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .bg(rgba(SEEKING_SHADE))
+                .text_color(colour_to_rgba(STRIP_INK))
+                .child(busy_ring(
+                    "video-seeking",
+                    34.0,
+                    &ControlColours::active(cx),
+                ))
+                .child(self.t("video-seeking", cx))
+        })
     }
 
     pub(super) fn render_undecodable_frame(&self, window: &Window, cx: &App) -> Option<Div> {
