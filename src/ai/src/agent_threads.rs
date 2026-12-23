@@ -730,6 +730,13 @@ impl AgentThreads {
             .unwrap_or(0.0)
     }
 
+    pub fn spend(&self, dollars: f64) {
+        let day = self.today_iso();
+        if let Some(store) = &self.state.store {
+            store.lock().expect("store").spend(&day, dollars);
+        }
+    }
+
     pub fn create(&self) -> String {
         let defaults = self.defaults();
         let project = self

@@ -5,11 +5,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window};
+use gpui::{App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEntity, Window};
 use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelVideo, AudioPanelVideoHandle,
-    ShownVideo, active_audio_panel, register_audio_panel,
+    AudioPanelView, ShownVideo, active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
 use hikari_document::DocumentTime;
@@ -18,11 +18,13 @@ use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, PanelRegistrationStore,
+    MediaSessionHandle, PanelRegistrationStore, TimingKeys,
 };
+use hikari_tools_ui::AudioMark;
 use serde_json::{Value, json};
 
 use crate::media_tabs::{audio_of_video, audio_settled};
+use crate::panels::{PRESET_TIMING, current_preset};
 
 const MAX_WAV_BYTES: u64 = 256 << 20;
 const DECODE_CHUNK_FRAMES: usize = 16_384;
@@ -62,6 +64,7 @@ pub fn install_audio_wiring(
         });
     }
     cx.set_global(AudioPanelVideoHandle(Rc::new(ActiveVideo)));
+    cx.set_global(TimingKeys(Rc::new(run_in_audio_panel)));
     cx.set_global(AppAudioHandle {
         shared,
         peaks,
@@ -70,6 +73,32 @@ pub fn install_audio_wiring(
         open_request: 0,
         dock: None,
     });
+}
+
+fn run_in_audio_panel(
+    event: &KeyDownEvent,
+    typing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(panel) = active_audio_panel(cx) else {
+        return false;
+    };
+    let timing_layout = current_preset(cx).as_deref() == Some(PRESET_TIMING);
+    let action = panel
+        .read(cx)
+        .timing_key_action(&event.keystroke, typing, timing_layout, cx);
+    let Some(action) = action else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| {
+        panel.update(cx, |panel, cx| {
+            if !panel.repeats_too_soon(&action) {
+                panel.run_key_action(&action, window, cx);
+            }
+        });
+    });
+    true
 }
 
 /// The active Video panel, as the Audio panel moves and pauses it.
@@ -139,6 +168,17 @@ pub fn follow_media_timeline(cx: &mut App) {
         cx.observe_self(mark_shown_video).detach();
     })
     .detach();
+    cx.observe_new(|_: &mut AudioPanelView, _, cx| {
+        cx.observe_self(copy_audio_mark).detach();
+    })
+    .detach();
+}
+
+fn copy_audio_mark(audio: &mut AudioPanelView, cx: &mut Context<AudioPanelView>) {
+    let mark = audio.mark_ms();
+    if cx.try_global::<AudioMark>().and_then(|known| known.0) != mark {
+        cx.set_global(AudioMark(mark));
+    }
 }
 
 fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>) {
@@ -387,7 +427,7 @@ fn decode_wav_pcm16(path: &Path) -> Result<Arc<DisplayAudio>, String> {
 }
 
 #[cfg(feature = "vcpkg")]
-fn decode_ffms2_audio(
+pub fn decode_ffms2_audio(
     path: &Path,
     index_file: Option<&IndexFileOf>,
 ) -> Result<Arc<DisplayAudio>, String> {
@@ -468,7 +508,7 @@ fn decode_ffms2_audio(
 }
 
 #[cfg(not(feature = "vcpkg"))]
-fn decode_ffms2_audio(
+pub fn decode_ffms2_audio(
     path: &Path,
     _index_file: Option<&IndexFileOf>,
 ) -> Result<Arc<DisplayAudio>, String> {

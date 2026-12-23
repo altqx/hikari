@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 use std::sync::{Mutex, Once};
 
-const ERROR_LEN: usize = 1024;
+pub(crate) const ERROR_LEN: usize = 1024;
 const TEXT_GUESS: usize = 256;
 
 /// FFMS2's or FFmpeg's error text, as bytes.
@@ -17,7 +17,7 @@ const TEXT_GUESS: usize = 256;
 pub struct MediaError(pub Vec<u8>);
 
 impl MediaError {
-    fn from_buffer(buffer: &[c_char; ERROR_LEN]) -> MediaError {
+    pub(crate) fn from_buffer(buffer: &[c_char; ERROR_LEN]) -> MediaError {
         MediaError(
             buffer
                 .iter()

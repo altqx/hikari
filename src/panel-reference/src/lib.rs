@@ -15,6 +15,6 @@ pub use navigation::{LinkedSource, NavigationStep, ReferenceNavigation};
 pub use occurrences::{AlsoInRow, also_in, file_title};
 pub use panel::{
     MIN_BODY_ROWS, MIN_BODY_WIDTH, PANEL_REFERENCE, ReferenceAction, ReferencePanel,
-    clipboard_action, dock_title,
+    clipboard_action, dock_title, pane_name,
 };
 pub use toolbar::{ReferenceToolbar, TOOLBAR_COMMANDS, ToolbarState};

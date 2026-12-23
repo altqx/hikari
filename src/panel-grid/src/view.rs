@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
-    CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask,
+    Context, CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
@@ -33,11 +33,12 @@ use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
+    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow,
+    I18nEntity, InlineAiHandle, KeymapHandle, LocaleChanged, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged,
+    ProblemsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, ShowFocusedContextMenu, StatusBarHandle, WindowSpelling, WorkspaceHandle,
+    active_theme,
     controls::{BODY_TEXT, TextField},
     document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
 };
@@ -67,7 +68,8 @@ use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
     format_split_every, touches_filter_setting,
 };
-use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
+use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
+use crate::wheel::wheel_rows_distance;
 
 pub const PANEL_GRID: &str = "grid";
 
@@ -1709,6 +1711,14 @@ impl GridView {
         }
     }
 
+    pub(crate) fn show_ai_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ai) = InlineAiHandle::when_on(cx) {
+            let rows = ai.menu_rows(GRID_AI_SUBMENU, cx);
+            let spec = ContextMenuSpec::new(self.keyboard_menu_anchor(), rows);
+            show_context_menu(window, cx, spec);
+        }
+    }
+
     fn run_menu_action(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
         match id {
             context_menu::TOGGLE_SETTING | context_menu::SET_SETTING => {
@@ -1816,12 +1826,10 @@ impl GridView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let step = px(self.layout.geometry.row_height * 3.0);
-        let delta = event.delta.pixel_delta(step);
-        let dx = -f32::from(delta.x);
-        let dy = -f32::from(delta.y);
-        if dx != 0.0 || dy != 0.0 {
-            self.wheel_scroll(dx, dy, cx);
+        let row_height = self.layout.geometry.row_height;
+        let dy = wheel_rows_distance(event.delta, event.modifiers.shift, row_height);
+        if dy != 0.0 {
+            self.wheel_scroll(0.0, dy, cx);
         }
     }
 
@@ -2876,7 +2884,7 @@ impl Element for SubtitleGridElement {
                 Bounds::new(point(px(ox), px(track_y)), size(px(vw), px(SCROLLBAR_ROOM)));
             window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
             let cw = prepaint.content_width.max(1.0);
-            let thumb_w = ((vw / cw) * vw).clamp(24.0, vw);
+            let thumb_w = ((vw / cw) * vw).clamp(vw.min(24.0), vw);
             let max_x = (cw - vw).max(1.0);
             let thumb_x = ox + (prepaint.content_x / max_x).clamp(0.0, 1.0) * (vw - thumb_w);
             window.paint_quad(fill(
@@ -3153,6 +3161,7 @@ pub struct GridPanelView {
     delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     comparison: Option<Arc<[LineComparison]>>,
+    ai_progress: Option<AnyView>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -3213,6 +3222,7 @@ impl GridPanelView {
             delayed_frame_marks: None,
             filter_input: None,
             comparison: None,
+            ai_progress: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -3222,7 +3232,11 @@ impl GridPanelView {
                 && !this.scroll_restore_pending
             {
                 let row = grid.read(cx).top_visible_row();
+                let moved = grid_scroll_position(doc, cx) != Some(row);
                 record_grid_scroll_position(doc, row, cx);
+                if moved && let Some(row) = grid.read(cx).filter.source_row(row) {
+                    cx.set_global(GridTopRow { document: doc, row });
+                }
             }
         }));
 
@@ -3644,6 +3658,18 @@ impl GridPanelView {
                 _ => {}
             },
         ));
+        self._subs.push(cx.subscribe_in(
+            &self.i18n,
+            window,
+            |this, i18n, _: &LocaleChanged, window, cx| {
+                let placeholder = i18n.read(cx).get("grid-filter").into_owned();
+                if let Some(input) = &this.filter_input {
+                    input.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx);
+                    });
+                }
+            },
+        ));
         self.filter_input = Some(input.clone());
         input
     }
@@ -3768,7 +3794,9 @@ impl GridPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.grid.read(cx).editing_group_description() {
+        let grid = self.grid.focus_handle(cx);
+        let in_ai_bar = !self.focus_handle.is_focused(window) && !grid.contains_focused(window, cx);
+        if in_ai_bar || self.grid.read(cx).editing_group_description() {
             return;
         }
         let ks = &event.keystroke;
@@ -3817,11 +3845,17 @@ impl Focusable for GridPanelView {
 
 impl Render for GridPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ai_progress.is_none() {
+            self.ai_progress = InlineAiHandle::when_on(cx).map(|ai| ai.progress_bar(cx));
+        }
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .child(self.grid.clone())
+            .capture_key_down(cx.listener(Self::on_key_down))
+            .children(self.ai_progress.clone())
+            .child(div().flex_1().min_h_0().child(self.grid.clone()))
     }
 }
 

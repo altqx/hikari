@@ -227,6 +227,8 @@ fn translation_pipeline_handles_large_batch_and_dropped_keys() {
                 })),
                 ..InlineWiring::default()
             },
+            document: None,
+            before: Vec::new(),
             translator: Some(ModelRef::new("oa", "inline-upper")),
             reviewer: None,
             target_language: "French".to_owned(),

@@ -68,6 +68,13 @@ pub fn dock_title(file: &str, i18n: &I18nEntity) -> String {
     i18n.format("reference-reference-d360c10e", &args)
 }
 
+/// Screen reader name of the panel, "Reference (protected, read-only): <file>".
+pub fn pane_name(file: &str, i18n: &I18nEntity) -> String {
+    let mut args = FluentArgs::new();
+    args.set("arg1", file.to_owned());
+    i18n.format("reference-reference-protected-read-only", &args)
+}
+
 fn opens_menu(event: &KeyDownEvent) -> bool {
     let ks = &event.keystroke;
     ks.key == "menu" || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control)
@@ -132,7 +139,7 @@ impl Render for ReferencePanel {
             .id("referenceTray")
             .track_focus(&self.focus)
             .key_context("ReferenceTray")
-            .on_key_down(cx.listener(Self::on_key_down))
+            .capture_key_down(cx.listener(Self::on_key_down))
             .size_full()
             .flex()
             .flex_col()

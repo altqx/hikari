@@ -1,19 +1,20 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
     AnyView, App, Bounds, Context, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size,
-    StyledText, Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
-    px,
+    StyledText, Subscription, TextRun, UnderlineStyle, Window, WindowId, accesskit, canvas, div,
+    prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFontStyled as _};
+use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::CommandRegistry;
+use crate::controls::{HkTooltip as _, icon_element};
 use crate::dynamic_menu::fill_open_submenus;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
@@ -246,7 +247,9 @@ pub struct LiteralMenuItem {
     pub checked: Option<bool>,
     pub radio: bool,
     pub strong: bool,
+    pub danger: bool,
     pub help: Option<SharedString>,
+    pub description: Option<SharedString>,
     /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
     pub gesture: Option<(HotkeyWindow, bool)>,
     pub closes_menu: bool,
@@ -265,7 +268,9 @@ impl LiteralMenuItem {
             checked: None,
             radio: false,
             strong: false,
+            danger: false,
             help: None,
+            description: None,
             gesture: None,
             closes_menu: false,
         }
@@ -315,6 +320,17 @@ impl LiteralMenuItem {
 
     pub fn strong(mut self) -> Self {
         self.strong = true;
+        self
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Small text that wraps under the label.
+    pub fn description(mut self, text: impl Into<SharedString>) -> Self {
+        self.description = Some(text.into());
         self
     }
 
@@ -482,7 +498,40 @@ impl MenuOpenHooks {
 
 const TITLE_HEIGHT: f32 = 26.0;
 const TITLE_PADDING_X: f32 = 8.0;
-const BAR_INSET: f32 = 2.0;
+const MORE_WIDTH: f32 = 24.0;
+const MORE_ICON_SIZE: f32 = 14.0;
+
+/// How many leading titles stay in the bar. The More button needs room only once a title folds.
+fn unfolded_titles(titles: &[f32], more: f32, room: f32) -> usize {
+    if titles.iter().sum::<f32>() <= room {
+        return titles.len();
+    }
+    titles
+        .iter()
+        .scan(more, |used, title| {
+            *used += title;
+            Some(*used)
+        })
+        .take_while(|used| *used <= room)
+        .count()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyboardStop {
+    Title(usize),
+    More,
+    Trailing(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpenMenu {
+    /// `at_more`: opened at the More button on its own, so Left, Right and Up don't leave it.
+    Title {
+        index: usize,
+        at_more: bool,
+    },
+    More(Vec<MenuItem>),
+}
 
 /// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
@@ -490,9 +539,11 @@ pub struct MenuBarHost {
     contributed: Vec<usize>,
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
-    open_menu: Option<usize>,
+    open: Option<OpenMenu>,
     nav: MenuNav,
-    keyboard_title: Option<usize>,
+    keyboard_stop: Option<KeyboardStop>,
+    room: Option<Pixels>,
+    unfolded: usize,
     trailing_stops: usize,
     show_mnemonics: bool,
     alt_used_with_mouse: bool,
@@ -500,6 +551,7 @@ pub struct MenuBarHost {
     cached_top_labels: Vec<SharedString>,
     cached_top_mnemonics: Vec<Option<std::ops::Range<usize>>>,
     title_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
+    more_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
@@ -510,14 +562,17 @@ impl EventEmitter<MenuBarEvent> for MenuBarHost {}
 
 impl MenuBarHost {
     pub fn new(model: MenuBarModel, i18n: Entity<I18nEntity>, keymap: Keymap) -> Self {
+        let unfolded = model.menus.len();
         Self {
             contributed: vec![0; model.menus.len()],
             model,
             i18n,
             keymap,
-            open_menu: None,
+            open: None,
             nav: MenuNav::default(),
-            keyboard_title: None,
+            keyboard_stop: None,
+            room: None,
+            unfolded,
             trailing_stops: 0,
             show_mnemonics: false,
             alt_used_with_mouse: false,
@@ -525,6 +580,7 @@ impl MenuBarHost {
             cached_top_labels: Vec::new(),
             cached_top_mnemonics: Vec::new(),
             title_bounds: Rc::default(),
+            more_bounds: Rc::default(),
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
@@ -559,16 +615,24 @@ impl MenuBarHost {
     }
 
     pub fn open_menu_index(&self) -> Option<usize> {
-        self.open_menu
+        match self.open {
+            Some(OpenMenu::Title { index, .. }) => Some(index),
+            _ => None,
+        }
     }
 
     pub fn is_open(&self) -> bool {
-        self.open_menu.is_some()
+        self.open.is_some()
+    }
+
+    /// `true` while the More button's list of folded menus is open.
+    pub fn is_more_open(&self) -> bool {
+        matches!(self.open, Some(OpenMenu::More(_)))
     }
 
     /// `true` while F10 or an Alt tap has put the bar in keyboard mode (a title is focused).
     pub fn is_keyboard_active(&self) -> bool {
-        self.keyboard_title.is_some()
+        self.keyboard_stop.is_some()
     }
 
     pub fn nav(&self) -> &MenuNav {
@@ -576,6 +640,10 @@ impl MenuBarHost {
     }
 
     pub fn open_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.open_title(index, false, cx);
+    }
+
+    fn open_title(&mut self, index: usize, at_more: bool, cx: &mut Context<Self>) {
         if index >= self.model.menus.len() {
             return;
         }
@@ -595,33 +663,73 @@ impl MenuBarHost {
         for hook in hooks {
             cx.defer(move |cx| hook(cx));
         }
-        let switching = self.open_menu.is_some();
-        self.open_menu = Some(index);
+        let rows = self.model.menus[index].items.len();
+        if self.keyboard_stop.is_some() {
+            self.keyboard_stop = Some(KeyboardStop::Title(index));
+        }
+        self.show_popup(
+            OpenMenu::Title { index, at_more },
+            self.title_anchor(index),
+            rows,
+            cx,
+        );
+        cx.emit(MenuBarEvent::MenuOpened(index));
+    }
+
+    fn open_more(&mut self, cx: &mut Context<Self>) {
+        self.dismiss(cx);
+        let i18n = self.i18n.read(cx).runtime();
+        let rows: Vec<MenuItem> = self
+            .model
+            .menus
+            .iter()
+            .enumerate()
+            .skip(self.unfolded)
+            .map(|(index, menu)| {
+                MenuItem::literal("", i18n.get(menu.label_ftl.as_ref()).into_owned())
+                    .args(index.into())
+                    .enabled(true)
+                    .into()
+            })
+            .collect();
+        let count = rows.len();
+        self.show_popup(OpenMenu::More(rows), self.more_bounds.get(), count, cx);
+    }
+
+    fn open_folded(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.dismiss(cx);
+        self.open_title(index, true, cx);
+    }
+
+    fn show_popup(
+        &mut self,
+        menu: OpenMenu,
+        anchor: Option<Bounds<Pixels>>,
+        rows: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let switching = self.open.replace(menu).is_some();
         self.nav = MenuNav::opened();
         if switching {
             clear_menu_help(cx);
             self.nav.skip_hover_guard();
         }
-        if self.keyboard_title.is_some() {
-            self.keyboard_title = Some(index);
-        }
-        let region = OcclusionRegion::Rect(self.estimated_dropdown_bounds(index));
+        let region = OcclusionRegion::Rect(estimated_dropdown_bounds(anchor, rows));
         if self.occlusion_id.is_some() {
             update_global_occlusion(self.occlusion_id, region, cx);
         } else {
             self.occlusion_id = acquire_global_occlusion(self.window_id, region, cx);
         }
-        cx.emit(MenuBarEvent::MenuOpened(index));
         cx.notify();
     }
 
     fn open_menu_from_keyboard(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.keyboard_title = Some(index);
+        self.keyboard_stop = Some(KeyboardStop::Title(index));
         self.open_menu(index, cx);
     }
 
     pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.open_menu == Some(index) {
+        if self.open_menu_index() == Some(index) {
             self.close(cx);
         } else {
             self.open_menu(index, cx);
@@ -629,7 +737,7 @@ impl MenuBarHost {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open_menu.take().is_some() {
+        if self.open.take().is_some() {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
             clear_menu_help(cx);
@@ -640,7 +748,7 @@ impl MenuBarHost {
 
     /// Closes any open menu and leaves keyboard mode.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.keyboard_title = None;
+        self.keyboard_stop = None;
         self.show_mnemonics = false;
         self.close(cx);
         cx.notify();
@@ -648,10 +756,10 @@ impl MenuBarHost {
 
     /// F10 / Alt tap: focus the first title (or leave keyboard mode when already there).
     pub fn toggle_keyboard_focus(&mut self, cx: &mut Context<Self>) {
-        if self.keyboard_title.is_some() || self.open_menu.is_some() {
+        if self.keyboard_stop.is_some() || self.open.is_some() {
             self.dismiss(cx);
-        } else if !self.model.menus.is_empty() {
-            self.keyboard_title = Some(0);
+        } else if let Some(first) = self.keyboard_stops().first() {
+            self.keyboard_stop = Some(*first);
             self.show_mnemonics = true;
             cx.notify();
         }
@@ -669,38 +777,18 @@ impl MenuBarHost {
     }
 
     pub fn set_show_mnemonics(&mut self, show: bool, cx: &mut Context<Self>) {
-        let show = show || self.keyboard_title.is_some();
+        let show = show || self.keyboard_stop.is_some();
         if self.show_mnemonics != show {
             self.show_mnemonics = show;
             cx.notify();
         }
     }
 
-    fn estimated_dropdown_bounds(&self, index: usize) -> Bounds<Pixels> {
-        let item_count = self
-            .model
-            .menus
-            .get(index)
-            .map_or(1, |m| m.items.len().max(1));
-        let origin = self
-            .title_bounds
-            .borrow()
-            .get(index)
-            .copied()
-            .flatten()
-            .map_or(
-                Point {
-                    x: px(BAR_INSET),
-                    y: px(ThemeMetrics::HEADER_HEIGHT),
-                },
-                |b| b.bottom_left(),
-            );
-        Bounds {
-            origin,
-            size: Size {
-                width: px(240.0),
-                height: px(item_count as f32 * MENU_ROW_HEIGHT + 2.0),
-            },
+    fn title_anchor(&self, index: usize) -> Option<Bounds<Pixels>> {
+        if index < self.unfolded {
+            self.title_bounds.borrow().get(index).copied().flatten()
+        } else {
+            self.more_bounds.get()
         }
     }
 
@@ -710,12 +798,15 @@ impl MenuBarHost {
             .read(cx)
             .runtime()
             .pipe(|i18n| self.model.find_by_mnemonic(ch, i18n));
-        if let Some(index) = idx {
+        let Some(index) = idx else {
+            return false;
+        };
+        if index < self.unfolded {
             self.open_menu_from_keyboard(index, cx);
-            true
         } else {
-            false
+            self.open_folded(index, cx);
         }
+        true
     }
 
     /// Sets how many keyboard stops follow the menu titles in keyboard mode (title-row buttons
@@ -726,37 +817,57 @@ impl MenuBarHost {
             return;
         }
         self.trailing_stops = count;
-        let last = self.model.menus.len() + count;
-        if self.keyboard_title.is_some_and(|stop| stop >= last) {
-            self.keyboard_title = last.checked_sub(1);
+        if matches!(self.keyboard_stop, Some(KeyboardStop::Trailing(stop)) if stop >= count) {
+            self.keyboard_stop = self.keyboard_stops().last().copied();
         }
         cx.notify();
     }
 
+    /// Sets the room for the titles and the More button; the last menus that don't fit fold into
+    /// More. With `None`, the default, every title shows.
+    pub fn set_room(&mut self, room: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.room != room {
+            self.room = room;
+            cx.notify();
+        }
+    }
+
     /// The trailing stop that has keyboard focus, counted from 0 after the menu titles.
     pub fn keyboard_trailing_stop(&self) -> Option<usize> {
-        let titles = self.model.menus.len();
-        self.keyboard_title
-            .filter(|&stop| stop >= titles && self.open_menu.is_none())
-            .map(|stop| stop - titles)
+        match self.keyboard_stop {
+            Some(KeyboardStop::Trailing(stop)) if self.open.is_none() => Some(stop),
+            _ => None,
+        }
+    }
+
+    fn keyboard_stops(&self) -> Vec<KeyboardStop> {
+        (0..self.unfolded)
+            .map(KeyboardStop::Title)
+            .chain((self.unfolded < self.model.menus.len()).then_some(KeyboardStop::More))
+            .chain((0..self.trailing_stops).map(KeyboardStop::Trailing))
+            .collect()
     }
 
     pub fn move_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = if self.open_menu.is_some() {
-            self.model.menus.len()
-        } else {
-            self.model.menus.len() + self.trailing_stops
-        };
-        if len == 0 {
-            return;
-        }
-        let current = self.open_menu.or(self.keyboard_title).unwrap_or(0) as isize;
-        let next = (current + delta).rem_euclid(len as isize) as usize;
-        if self.open_menu.is_some() {
-            self.open_menu_from_keyboard(next, cx);
-        } else {
-            self.keyboard_title = Some(next);
-            cx.notify();
+        let step = |at: usize, len: usize| (at as isize + delta).rem_euclid(len as isize) as usize;
+        match self.open {
+            Some(OpenMenu::Title {
+                index,
+                at_more: false,
+            }) => self.open_menu_from_keyboard(step(index, self.model.menus.len()), cx),
+            Some(_) => {}
+            None => {
+                let stops = self.keyboard_stops();
+                if stops.is_empty() {
+                    return;
+                }
+                let at = stops
+                    .iter()
+                    .position(|stop| Some(*stop) == self.keyboard_stop)
+                    .unwrap_or(0);
+                self.keyboard_stop = Some(stops[step(at, stops.len())]);
+                cx.notify();
+            }
         }
     }
 
@@ -768,11 +879,11 @@ impl MenuBarHost {
         cx: &mut Context<Self>,
     ) -> bool {
         let rtl = self.i18n.read(cx).direction().is_rtl();
-        if let Some(open) = self.open_menu {
-            let Some(menu) = self.model.menus.get(open) else {
+        if let Some(open) = &self.open {
+            let stays_open = !matches!(open, OpenMenu::Title { at_more: false, .. });
+            let Some(items) = self.open_items().map(<[MenuItem]>::to_vec) else {
                 return false;
             };
-            let items = menu.items.clone();
             let outcome =
                 self.nav
                     .handle_key(&items, keystroke, self.i18n.read(cx).runtime(), rtl, cx);
@@ -781,6 +892,7 @@ impl MenuBarHost {
                 MenuKeyOutcome::Activate(item) => {
                     self.activate_item(item, Modifiers::default(), window, cx)
                 }
+                MenuKeyOutcome::PastFirstRow if stays_open => {}
                 MenuKeyOutcome::Dismiss | MenuKeyOutcome::PastFirstRow => self.dismiss(cx),
                 MenuKeyOutcome::NextMenu => self.move_menu(1, cx),
                 MenuKeyOutcome::PreviousMenu => self.move_menu(-1, cx),
@@ -788,7 +900,7 @@ impl MenuBarHost {
             }
             return true;
         }
-        let Some(title) = self.keyboard_title else {
+        let Some(stop) = self.keyboard_stop else {
             return false;
         };
         let m = keystroke.modifiers;
@@ -804,16 +916,21 @@ impl MenuBarHost {
         match keystroke.key.as_str() {
             key if key == forward => self.move_menu(1, cx),
             key if key == back => self.move_menu(-1, cx),
-            "down" | "up" | "enter" | "space" => match title.checked_sub(self.model.menus.len()) {
-                Some(stop) => {
+            "down" | "up" | "enter" | "space" => match stop {
+                KeyboardStop::Title(index) => self.open_menu_from_keyboard(index, cx),
+                KeyboardStop::More => self.open_more(cx),
+                KeyboardStop::Trailing(stop) => {
                     self.dismiss(cx);
                     cx.emit(MenuBarEvent::TrailingStopActivated(stop));
                 }
-                None => self.open_menu_from_keyboard(title, cx),
             },
             "home" | "end" => {
-                let last = (self.model.menus.len() + self.trailing_stops).saturating_sub(1);
-                self.keyboard_title = Some(if keystroke.key == "home" { 0 } else { last });
+                let stops = self.keyboard_stops();
+                self.keyboard_stop = if keystroke.key == "home" {
+                    stops.first().copied()
+                } else {
+                    stops.last().copied()
+                };
                 cx.notify();
             }
             "escape" | "f10" => self.dismiss(cx),
@@ -881,6 +998,12 @@ impl MenuBarHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_more_open() {
+            if let Some(index) = literal_args(&item).as_u64() {
+                self.open_folded(index as usize, cx);
+            }
+            return;
+        }
         let Some(command_id) = command_id_of(&item).map(str::to_owned) else {
             return;
         };
@@ -912,6 +1035,52 @@ impl MenuBarHost {
             .position(|b| b.is_some_and(|b| b.contains(&position)))
     }
 
+    fn open_items(&self) -> Option<&[MenuItem]> {
+        match self.open.as_ref()? {
+            OpenMenu::Title { index, .. } => Some(&self.model.menus.get(*index)?.items),
+            OpenMenu::More(rows) => Some(rows),
+        }
+    }
+
+    fn fold_titles(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let count = self.cached_top_labels.len();
+        self.unfolded = self.room.map_or(count, |room| {
+            let role = TypeRole::BODY;
+            let size = UiFont::current(cx).role_size(role);
+            let mut font = window.text_style().font();
+            font.weight = role.weight;
+            let widths: Vec<f32> = self
+                .cached_top_labels
+                .iter()
+                .map(|label| {
+                    let run = TextRun {
+                        len: label.len(),
+                        font: font.clone(),
+                        ..Default::default()
+                    };
+                    let line = window
+                        .text_system()
+                        .shape_line(label.clone(), size, &[run], None);
+                    f32::from(line.width) + 2.0 * TITLE_PADDING_X
+                })
+                .collect();
+            unfolded_titles(&widths, MORE_WIDTH, f32::from(room))
+        });
+        let folds = self.unfolded < count;
+        match self.keyboard_stop {
+            Some(KeyboardStop::Title(index)) if index >= self.unfolded && self.open.is_none() => {
+                self.keyboard_stop = Some(KeyboardStop::More);
+            }
+            Some(KeyboardStop::More) if !folds => {
+                self.keyboard_stop = self.unfolded.checked_sub(1).map(KeyboardStop::Title);
+            }
+            _ => {}
+        }
+        if !folds && self.is_more_open() {
+            self.close(cx);
+        }
+    }
+
     fn refresh_labels(&mut self, cx: &mut Context<Self>) {
         let i18n_gen = self.i18n.read(cx).generation();
         if self.cached_i18n_gen == i18n_gen
@@ -933,11 +1102,95 @@ impl MenuBarHost {
     }
 }
 
+impl MenuBarHost {
+    fn more_label(&self, cx: &App) -> SharedString {
+        let label = self.i18n.read(cx).get("main-window-more-menus");
+        label.into_owned().into()
+    }
+
+    fn render_more_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let raised = colour_to_rgba(roles.raised());
+        let is_open = self.is_more_open();
+        let keyboard_current =
+            self.keyboard_stop == Some(KeyboardStop::More) && self.open.is_none();
+        let label = self.more_label(cx);
+        let captured = self.more_bounds.clone();
+        let button = div()
+            .id("hikari-more-menus")
+            .role(accesskit::Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(is_open)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(MORE_WIDTH))
+            .h(px(TITLE_HEIGHT))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .hover(move |s| s.bg(raised))
+            .when(is_open || keyboard_current, |d| d.bg(raised))
+            .when(keyboard_current, |d| {
+                d.border_1().border_color(colour_to_rgba(roles.focus()))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    this.open_more(cx);
+                }),
+            )
+            .children(icon_element(
+                "menu-more",
+                MORE_ICON_SIZE,
+                roles.text(),
+                false,
+                window,
+                cx,
+            ))
+            .child(
+                canvas(
+                    move |bounds, _, _| captured.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+        if is_open {
+            button
+        } else {
+            button.hk_tooltip(label)
+        }
+    }
+}
+
+fn estimated_dropdown_bounds(anchor: Option<Bounds<Pixels>>, rows: usize) -> Bounds<Pixels> {
+    let origin = anchor.map_or(
+        Point {
+            x: px(0.0),
+            y: px(ThemeMetrics::HEADER_HEIGHT),
+        },
+        |b| b.bottom_left(),
+    );
+    Bounds {
+        origin,
+        size: Size {
+            width: px(240.0),
+            height: px(rows.max(1) as f32 * MENU_ROW_HEIGHT + 2.0),
+        },
+    }
+}
+
 impl MenuPopupHost for MenuBarHost {
     fn menu_parts(&mut self) -> Option<(&[MenuItem], &mut MenuNav)> {
-        let open = self.open_menu?;
-        let menu = self.model.menus.get(open)?;
-        Some((menu.items.as_slice(), &mut self.nav))
+        let items = match self.open.as_ref()? {
+            OpenMenu::Title { index, .. } => &self.model.menus.get(*index)?.items,
+            OpenMenu::More(rows) => rows,
+        };
+        Some((items, &mut self.nav))
     }
 
     fn menu_activate(
@@ -960,9 +1213,17 @@ impl MenuPopupHost for MenuBarHost {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let on_more = self
+            .more_bounds
+            .get()
+            .is_some_and(|b| b.contains(&position));
         match self.title_at(position) {
-            Some(idx) if Some(idx) != self.open_menu => {
+            Some(idx) if Some(idx) != self.open_menu_index() => {
                 self.open_menu(idx, cx);
+                true
+            }
+            None if on_more && !self.is_more_open() => {
+                self.open_more(cx);
                 true
             }
             _ => false,
@@ -975,8 +1236,9 @@ impl MenuPopupHost for MenuBarHost {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(idx) = self.title_at(position)
-            && Some(idx) != self.open_menu
+        if matches!(self.open, Some(OpenMenu::Title { at_more: false, .. }))
+            && let Some(idx) = self.title_at(position)
+            && Some(idx) != self.open_menu_index()
         {
             self.open_menu(idx, cx);
         }
@@ -1026,6 +1288,7 @@ impl Render for MenuBarHost {
             }));
         }
         self.refresh_labels(cx);
+        self.fold_titles(window, cx);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let raised = colour_to_rgba(roles.raised());
@@ -1047,18 +1310,21 @@ impl Render for MenuBarHost {
             .items_center()
             .h(px(ThemeMetrics::HEADER_HEIGHT))
             .w_full()
-            .px(px(BAR_INSET))
             .type_role(TypeRole::BODY, cx)
             .text_color(text);
 
         bar = bar.child(watch_mouse_during_alt(&cx.entity()));
 
-        self.title_bounds
-            .borrow_mut()
-            .resize(self.cached_top_labels.len(), None);
-        for (idx, label) in self.cached_top_labels.iter().cloned().enumerate() {
-            let is_open = self.open_menu == Some(idx);
-            let keyboard_current = self.keyboard_title == Some(idx) && self.open_menu.is_none();
+        {
+            let mut bounds = self.title_bounds.borrow_mut();
+            bounds.truncate(self.unfolded);
+            bounds.resize(self.unfolded, None);
+        }
+        let titles = self.cached_top_labels.iter().take(self.unfolded);
+        for (idx, label) in titles.cloned().enumerate() {
+            let is_open = self.open_menu_index() == Some(idx);
+            let keyboard_current =
+                self.keyboard_stop == Some(KeyboardStop::Title(idx)) && self.open.is_none();
             let title_text = match self
                 .cached_top_mnemonics
                 .get(idx)
@@ -1098,7 +1364,7 @@ impl Render for MenuBarHost {
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         window.prevent_default();
-                        this.keyboard_title = None;
+                        this.keyboard_stop = None;
                         this.toggle_menu(idx, cx);
                     }),
                 )
@@ -1127,45 +1393,43 @@ impl Render for MenuBarHost {
             }
             bar = bar.child(btn);
         }
+        if self.unfolded < self.cached_top_labels.len() {
+            bar = bar.child(self.render_more_button(window, cx));
+        } else {
+            self.more_bounds.set(None);
+        }
 
         let mut rendered_rows = Vec::new();
-        if let Some(open_idx) = self.open_menu
+        if let Some(open_idx) = self.open_menu_index()
             && let Some(menu) = self.model.menus.get_mut(open_idx)
         {
             fill_open_submenus(&mut menu.items, &mut self.nav, cx);
         }
-        if let Some(open_idx) = self.open_menu
-            && let Some(top_menu) = self.model.menus.get(open_idx)
-        {
-            let title = self
-                .title_bounds
-                .borrow()
-                .get(open_idx)
-                .copied()
-                .flatten()
-                .unwrap_or(Bounds {
-                    origin: Point {
-                        x: px(BAR_INSET),
-                        y: px(2.0),
-                    },
-                    size: Size {
-                        width: px(40.0),
-                        height: px(TITLE_HEIGHT),
-                    },
-                });
-            let a11y_name = self
-                .cached_top_labels
-                .get(open_idx)
-                .cloned()
-                .unwrap_or_else(|| SharedString::from(top_menu.id.as_ref()));
-            let items = top_menu.items.clone();
+        if let Some(items) = self.open_items().map(<[MenuItem]>::to_vec) {
+            let (anchor, a11y_name) = match self.open_menu_index() {
+                Some(index) => (
+                    self.title_anchor(index),
+                    self.cached_top_labels.get(index).cloned(),
+                ),
+                None => (self.more_bounds.get(), Some(self.more_label(cx))),
+            };
+            let anchor = anchor.unwrap_or(Bounds {
+                origin: Point {
+                    x: px(0.0),
+                    y: px(2.0),
+                },
+                size: Size {
+                    width: px(40.0),
+                    height: px(TITLE_HEIGHT),
+                },
+            });
             let keymap = self.keymap.clone();
             let mut nav = std::mem::take(&mut self.nav);
             let popups = render_menu_popups(
                 MenuPopupProps {
                     root: &items,
-                    anchor: MenuAnchor::Below(title),
-                    a11y_name,
+                    anchor: MenuAnchor::Below(anchor),
+                    a11y_name: a11y_name.unwrap_or_default(),
                     id_prefix: "hikari-menu",
                     keymap: &keymap,
                     i18n: self.i18n.clone(),
@@ -1185,5 +1449,25 @@ impl Render for MenuBarHost {
 
         self.last_rendered_rows = rendered_rows;
         bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unfolded_titles;
+
+    #[test]
+    fn the_last_menus_fold_once_the_titles_do_not_fit() {
+        let titles = [40.0, 50.0, 60.0];
+        for (room, shown) in [
+            (150.0, 3),
+            (149.0, 2),
+            (114.0, 2),
+            (113.0, 1),
+            (63.0, 0),
+            (-20.0, 0),
+        ] {
+            assert_eq!(unfolded_titles(&titles, 24.0, room), shown, "room {room}");
+        }
     }
 }

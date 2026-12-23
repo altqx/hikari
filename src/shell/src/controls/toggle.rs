@@ -325,6 +325,7 @@ pub struct SegmentedButtons {
     current: usize,
     label: SharedString,
     disabled: bool,
+    wraps_labels: bool,
     on_activate: Option<IndexHandler>,
 }
 
@@ -336,6 +337,7 @@ impl SegmentedButtons {
             current,
             label: SharedString::default(),
             disabled: false,
+            wraps_labels: false,
             on_activate: None,
         }
     }
@@ -347,6 +349,12 @@ impl SegmentedButtons {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Lets the strip get narrower than its labels, which then break over two lines.
+    pub fn wraps_labels(mut self) -> Self {
+        self.wraps_labels = true;
         self
     }
 
@@ -372,24 +380,33 @@ impl RenderOnce for SegmentedButtons {
         let count = self.segments.len();
         let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
+        let dir = program_direction(cx);
         let mut strip = div()
             .id(self.id.clone())
             .role(accesskit::Role::RadioGroup)
             .aria_label(self.label.clone())
             .flex()
-            .flex_row()
-            .h(px(CONTROL_HEIGHT))
-            .min_w(px(least_width))
+            .flex_row_for(dir)
+            .map(|strip| {
+                if self.wraps_labels {
+                    strip.w_full().min_h(px(CONTROL_HEIGHT))
+                } else {
+                    strip.size_full()
+                }
+            })
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
             .overflow_hidden();
+        let mut focused = None;
         for (index, segment) in self.segments.into_iter().enumerate() {
             let enabled = segment.enabled && !self.disabled;
             let checked = index == self.current;
             let cell_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&cell_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
+            if focus.as_ref().is_some_and(|f| tab_focused(f, window, cx)) {
+                focused = Some(index);
+            }
             let base = if checked { Some(c.select) } else { None };
             let mut cell = div()
                 .id(cell_id)
@@ -408,18 +425,25 @@ impl RenderOnce for SegmentedButtons {
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .px(px(10.0))
                 .bg(base.map_or_else(transparent, rgba))
-                .text_color(rgba(if enabled { c.text } else { c.disabled }))
-                .whitespace_nowrap();
-            if index == 0 {
+                .text_color(rgba(if enabled { c.text } else { c.disabled }));
+            cell = if self.wraps_labels {
+                cell.min_w_0().py(px(3.0))
+            } else {
+                cell.px(px(10.0)).whitespace_nowrap()
+            };
+            let (leftmost, rightmost) = if dir.is_rtl() {
+                (index + 1 == count, index == 0)
+            } else {
+                (index == 0, index + 1 == count)
+            };
+            if leftmost {
                 cell = cell.rounded_l(corner);
-            }
-            if index + 1 == count {
-                cell = cell.rounded_r(corner);
-            }
-            if index > 0 {
+            } else {
                 cell = cell.border_l_1().border_color(rgba(rule));
+            }
+            if rightmost {
+                cell = cell.rounded_r(corner);
             }
             if checked {
                 cell = cell.font_weight(FontWeight::SEMIBOLD).child(
@@ -438,17 +462,23 @@ impl RenderOnce for SegmentedButtons {
                     .hover(move |s| s.bg(rgba(hover)))
                     .active(move |s| s.bg(rgba(down)));
             }
-            if ring {
-                let rule_width = if index > 0 { 1.0 } else { 0.0 };
-                cell = cell.child(focus_outline(0.0, 0.0, &c).left(px(-1.0 - rule_width)));
-            }
             if let Some(role) = &segment.icon
                 && let Some(icon) =
                     super::button::icon_element(role, 16.0, c.text, !enabled, window, cx)
             {
                 cell = cell.child(icon);
             }
-            cell = cell.child(segment.text.clone());
+            cell = if self.wraps_labels {
+                cell.child(
+                    div()
+                        .min_w_0()
+                        .text_center()
+                        .line_clamp(2)
+                        .child(segment.text.clone()),
+                )
+            } else {
+                cell.child(segment.text.clone())
+            };
             if let Some(focus) = &focus {
                 cell = cell.track_focus(focus);
             }
@@ -461,39 +491,59 @@ impl RenderOnce for SegmentedButtons {
             }
             strip = strip.child(with_tooltip(cell, segment.tip));
         }
-        strip
+        let outline = focused.map(|focused| {
+            div()
+                .absolute()
+                .inset(px(1.0))
+                .flex()
+                .flex_row_for(dir)
+                .children((0..count).map(|index| {
+                    let cell = div().relative().flex_1().flex_basis(px(0.0));
+                    cell.when(index == focused, |d| d.child(focus_outline(0.0, 0.0, &c)))
+                }))
+        });
+        div()
+            .relative()
+            .map(|frame| {
+                if self.wraps_labels {
+                    frame.min_h(px(CONTROL_HEIGHT)).min_w_0()
+                } else {
+                    frame.h(px(CONTROL_HEIGHT)).min_w(px(least_width))
+                }
+            })
+            .child(strip)
+            .children(outline)
     }
 }
 
 /// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
 /// icon and its 6 px spacing.
 fn segment_width(segment: &Segment, window: &Window) -> f32 {
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let width = |weight: FontWeight| {
-        let mut font = style.font();
-        font.weight = weight;
-        let run = TextRun {
-            len: segment.text.len(),
-            font,
-            ..Default::default()
-        };
-        f32::from(
-            window
-                .text_system()
-                .shape_line(segment.text.clone(), size, &[run], None)
-                .width,
-        )
-    };
-    let label = width(FontWeight::NORMAL)
-        .max(width(FontWeight::SEMIBOLD))
-        .ceil();
+    let width = |weight| label_width(&segment.text, weight, window);
+    let label = width(FontWeight::NORMAL).max(width(FontWeight::SEMIBOLD));
     let icon = if segment.icon.is_some() {
         16.0 + 6.0
     } else {
         0.0
     };
     label + 20.0 + icon
+}
+
+/// The whole pixels `text` takes in the window's current text style, at `weight`.
+pub(crate) fn label_width(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let mut font = style.font();
+    font.weight = weight;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    let shaped = window
+        .text_system()
+        .shape_line(text.clone(), size, &[run], None);
+    f32::from(shaped.width).ceil()
 }
 
 /// One tab of a [`TabBar`].

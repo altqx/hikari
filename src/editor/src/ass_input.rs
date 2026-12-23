@@ -312,6 +312,7 @@ pub struct AssTextInput {
     content: SharedString,
     syntax_runs: Vec<SyntaxRun>,
     spell_marks: Vec<SpellMark>,
+    grammar_marks: Vec<Range<usize>>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -344,6 +345,7 @@ impl AssTextInput {
             content: SharedString::default(),
             syntax_runs: Vec::new(),
             spell_marks: Vec::new(),
+            grammar_marks: Vec::new(),
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -677,6 +679,7 @@ impl AssTextInput {
             self.selected_range = caret..caret;
             self.selection_reversed = false;
             self.marked_range = None;
+            self.grammar_marks.clear();
         }
         if runs_changed {
             self.syntax_runs.clear();
@@ -701,6 +704,13 @@ impl AssTextInput {
         if self.spell_marks.as_slice() != marks {
             self.spell_marks.clear();
             self.spell_marks.extend_from_slice(marks);
+            cx.notify();
+        }
+    }
+
+    pub fn set_grammar_marks(&mut self, marks: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        if self.grammar_marks != marks {
+            self.grammar_marks = marks;
             cx.notify();
         }
     }
@@ -1565,6 +1575,7 @@ pub fn build_text_runs(
     theme: &ResolvedTheme,
     syntax_runs: &[SyntaxRun],
     spell_marks: &[SpellMark],
+    grammar_marks: &[Range<usize>],
     marked_range: Option<&Range<usize>>,
 ) -> Vec<TextRun> {
     if text.is_empty() {
@@ -1583,9 +1594,10 @@ pub fn build_text_runs(
             cuts.push(e);
         }
     }
-    for mark in spell_marks {
-        let s = mark.range.start.min(len);
-        let e = mark.range.end.min(len);
+    let spelled = spell_marks.iter().map(|mark| &mark.range);
+    for range in spelled.chain(grammar_marks) {
+        let s = range.start.min(len);
+        let e = range.end.min(len);
         if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
             cuts.push(s);
             cuts.push(e);
@@ -1615,7 +1627,7 @@ pub fn build_text_runs(
         thickness: px(1.5),
         wavy: true,
     };
-    let bracket_underline = UnderlineStyle {
+    let grammar_underline = UnderlineStyle {
         color: Some(theme.content.grammar.to_hsla()),
         thickness: px(1.5),
         wavy: true,
@@ -1641,9 +1653,13 @@ pub fn build_text_runs(
         let (background_color, underline) = if in_preedit {
             (Some(preedit_bg), Some(preedit_underline))
         } else {
+            let grammar = grammar_marks
+                .iter()
+                .any(|range| start >= range.start && end <= range.end);
             let ul = match spell_kind {
+                _ if grammar => Some(grammar_underline),
                 Some(SpellMarkKind::Misspelled) => Some(spell_underline),
-                Some(SpellMarkKind::BracketError) => Some(bracket_underline),
+                Some(SpellMarkKind::BracketError) => Some(grammar_underline),
                 None => None,
             };
             (None, ul)
@@ -1776,6 +1792,7 @@ impl Element for AssTextElement {
                     &theme,
                     &input.syntax_runs,
                     &input.spell_marks,
+                    &input.grammar_marks,
                     input.marked_range.as_ref(),
                 );
                 if single_row {
@@ -2037,6 +2054,9 @@ impl Render for AssTextInput {
         let mut key_context = gpui::KeyContext::default();
         key_context.add(ASS_TEXT_INPUT_CONTEXT);
         key_context.add(hikari_shell::TEXT_INPUT_KEY_CONTEXT);
+        if self.marked_range.is_some() {
+            key_context.add(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT);
+        }
         let single_row = self.kind.single_row();
         let container = div()
             .id(("ass-text-input", cx.entity_id()))

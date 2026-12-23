@@ -5,8 +5,9 @@ use gpui::{
     prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_theme::{IconManifest, ThemeMetrics, bundled_icon_svg};
+use hikari_theme::{IconManifest, ThemeMetrics, TypeRole, UiFontStyled, bundled_icon_svg};
 
+use crate::controls::Button;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Standard inner content padding shared by dockable panel bodies (#1663).
@@ -44,6 +45,7 @@ pub struct EmptyStateView {
     icon: Option<SharedString>,
     action_label: Option<SharedString>,
     action: Option<EmptyStateAction>,
+    button: Option<Button>,
 }
 
 impl EmptyStateView {
@@ -54,6 +56,7 @@ impl EmptyStateView {
             icon: None,
             action_label: None,
             action: None,
+            button: None,
         }
     }
 
@@ -74,6 +77,11 @@ impl EmptyStateView {
     ) -> Self {
         self.action_label = Some(label.into());
         self.action = Some(Arc::new(action));
+        self
+    }
+
+    pub fn with_button(mut self, button: Button) -> Self {
+        self.button = Some(button);
         self
     }
 
@@ -107,7 +115,8 @@ impl RenderOnce for EmptyStateView {
             .text_center()
             .gap(px(ThemeMetrics::SPACING[1]))
             .w_full()
-            .max_w(px(360.0));
+            .max_w(px(360.0))
+            .type_role(TypeRole::BODY, cx);
 
         if let Some(icon) = self.icon {
             if let Some(asset_path) = empty_state_icon_asset_path(icon.as_ref()) {
@@ -147,6 +156,10 @@ impl RenderOnce for EmptyStateView {
                     })
                     .child(label),
             );
+        }
+
+        if let Some(button) = self.button {
+            column = column.child(div().mt(px(ThemeMetrics::SPACING[1])).child(button));
         }
 
         div()

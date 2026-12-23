@@ -10,9 +10,10 @@ use hikari_plugin_protocol::text::{
 };
 use serde_json::Value;
 
-use crate::archive::good_package_path;
+use crate::archive::{UnpackLimits, UnpackProblem, UnpackProblemKind, good_package_path};
 use crate::media::{interface_icon_problem, media_problem};
 use crate::qml_imports::{is_qml_source, qml_import_problem};
+use crate::zip::zip_entries;
 
 pub const MANIFEST_NAME: &str = "hikari-plugin.json";
 pub const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -65,6 +66,8 @@ pub struct PackageFile {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageProblemKind {
+    NotAPackage,
+    Link,
     TooLarge,
     BadPath,
     NoManifest,
@@ -420,6 +423,37 @@ fn check_texts(
         return Some(p);
     }
     None
+}
+
+fn unpack_problem(problem: UnpackProblem) -> PackageProblem {
+    let kind = match problem.kind {
+        UnpackProblemKind::Link => PackageProblemKind::Link,
+        UnpackProblemKind::TooLarge => PackageProblemKind::TooLarge,
+        _ => PackageProblemKind::NotAPackage,
+    };
+    PackageProblem {
+        limit: MAX_PLATFORM_PACKAGE_BYTES,
+        ..PackageProblem::new(kind, problem.path, "")
+    }
+}
+
+/// Unpacks a `.hikariplugin` file in memory; [`open_package`] checks what it holds.
+pub fn unpack_package(package: &[u8]) -> Result<Vec<PackageFile>, PackageProblem> {
+    let limits = UnpackLimits {
+        bytes: MAX_PLATFORM_PACKAGE_BYTES as u64,
+        files: MAX_PACKAGE_FILES,
+    };
+    let entries = zip_entries(package, limits).map_err(unpack_problem)?;
+    entries
+        .iter()
+        .filter(|entry| !entry.is_folder())
+        .map(|entry| {
+            Ok(PackageFile {
+                path: entry.path.to_owned(),
+                data: entry.read().map_err(unpack_problem)?,
+            })
+        })
+        .collect()
 }
 
 /// Validates and opens an in-memory plugin package against manifest, path, media, panel, content, and i18n rules.

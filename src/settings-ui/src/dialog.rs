@@ -10,10 +10,12 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::SettingLink;
 use hikari_shell::controls::{Button, ControlColours, rgba};
 use hikari_shell::{
-    AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle,
-    SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
+    AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality,
+    SettingsHandle, SettingsTab, dialog_body, dialog_window_handle, shell_window_of,
+    show_dialog_window,
 };
 
+use crate::menus::without_broken_filter;
 use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
@@ -31,29 +33,65 @@ impl SettingsDialogView {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let i18n = cx.global::<I18nHandle>().0.clone();
         let placeholder = i18n.read(cx).get("options-search-settings").into_owned();
-        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
+        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n.clone(), cx));
+        if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
+            panel.update(cx, |panel, cx| panel.set_shell_window(shell, cx));
+        }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        panel.update(cx, |panel, _| panel.search_field = Some(search.clone()));
         let panel_for_search = panel.clone();
         let search_sub = cx.subscribe_in(
             &search,
             window,
-            move |_, state, event: &InputEvent, _, cx| {
+            move |_, state, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    let query = state.read(cx).value().to_string();
+                    let mut query = state.read(cx).value().to_string();
+                    let before = panel_for_search.read(cx).search_query().to_owned();
+                    if let Some(rest) = without_broken_filter(&before, &query) {
+                        query = rest;
+                        state.update(cx, |state, cx| state.set_value(query.clone(), window, cx));
+                    }
                     panel_for_search.update(cx, |panel, cx| panel.set_search_query(query, cx));
                 }
             },
         );
         let notify = cx.observe(&panel, |_, _, cx| cx.notify());
+        let locale = cx.subscribe_in(
+            &i18n,
+            window,
+            |this, i18n, _: &LocaleChanged, window, cx| {
+                let placeholder = i18n.read(cx).get("options-search-settings").into_owned();
+                this.search.update(cx, |search, cx| {
+                    search.set_placeholder(placeholder, window, cx);
+                });
+                if let Some(handle) = dialog_window_handle(SETTINGS_DIALOG_ID, cx) {
+                    let title = i18n.read(cx).get("options-settings").into_owned();
+                    handle.set_title(title, cx);
+                }
+            },
+        );
         Self {
             panel,
             search,
-            _subscriptions: vec![search_sub, notify],
+            _subscriptions: vec![search_sub, notify, locale],
         }
     }
 
     pub fn panel(&self) -> &Entity<SettingsPanelView> {
         &self.panel
+    }
+
+    /// Empties the search field when the key was pressed in it and it holds text.
+    fn clear_search(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let search = self.search.read(cx);
+        if search.value().is_empty() || !search.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.panel
+            .update(cx, |panel, cx| panel.set_search_query("", cx));
+        true
     }
 
     fn close(&self, cx: &mut Context<Self>) {
@@ -91,10 +129,21 @@ impl Render for SettingsDialogView {
             .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "escape" {
                     cx.stop_propagation();
-                    this.close(cx);
+                    let undone = this.clear_search(window, cx)
+                        || this
+                            .panel
+                            .update(cx, |panel, cx| panel.undo_typing(window, cx));
+                    if !undone {
+                        this.close(cx);
+                    }
+                } else if key.key == "f" && key.modifiers.secondary(cx) {
+                    cx.stop_propagation();
+                    this.search
+                        .update(cx, |search, cx| search.focus(window, cx));
                 }
             }))
             .child(header)
@@ -130,7 +179,7 @@ impl DialogContent for SettingsDialogView {
             Button::new("settings-reset-all", reset_all)
                 .icon("restore-default")
                 .tooltip(reset_tip)
-                .on_click(move |_, window, cx| confirm_reset_all(panel.clone(), window, cx))
+                .on_click(move |_, _, cx| panel.update(cx, SettingsPanelView::ask_reset_all))
                 .into_any_element(),
         ]
     }
@@ -155,30 +204,6 @@ struct OpenSettingsDialog(WeakEntity<SettingsDialogView>);
 
 impl Global for OpenSettingsDialog {}
 
-fn confirm_reset_all(panel: Entity<SettingsPanelView>, window: &mut Window, cx: &mut App) {
-    let i18n = cx.global::<I18nHandle>().0.read(cx);
-    let title = i18n.get("options-reset-all-settings-7aabd440").into_owned();
-    let text = i18n.get("options-reset-all-settings-to-their").into_owned();
-    let detail = i18n
-        .get("options-shortcuts-and-the-appearance-stay")
-        .into_owned();
-    let reset = i18n.get("options-reset-all-b4e682e5").into_owned();
-    let cancel = i18n.get("options-cancel").into_owned();
-    let answer = window.prompt(
-        gpui::PromptLevel::Warning,
-        &format!("{title}\n\n{text}"),
-        Some(&detail),
-        &[reset.as_str(), cancel.as_str()],
-        cx,
-    );
-    cx.spawn(async move |cx| {
-        if answer.await == Ok(0) {
-            panel.update(cx, |panel, cx| panel.reset_all(cx));
-        }
-    })
-    .detach();
-}
-
 type PanelStep = Rc<dyn Fn(&mut SettingsPanelView, &mut Context<SettingsPanelView>)>;
 
 /// Opens Settings as a modal window over the main window (or raises it), at `link` when given.
@@ -198,6 +223,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
     };
     open_settings_with(
         Some(Rc::new(move |panel, cx| {
+            panel.show_search("", cx);
             panel.set_tab(tab, cx);
             panel.select_page(&page_id, cx);
         })),

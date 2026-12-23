@@ -1728,14 +1728,25 @@ pub fn load_project_file(path: &Path) -> Result<MemoryStorage, FileProblem> {
 pub struct FileStore {
     files: FileStorage,
     hub: Hub,
+    first_start: bool,
 }
 
 impl FileStore {
     pub fn open(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
+        let first_start = !FileStorage::exists(folder.as_ref());
         let files = FileStorage::open_with_defaults(folder, defaults);
         let mut hub = Hub::new(defaults);
         hub.reload(files.to_memory_storage());
-        Self { files, hub }
+        Self {
+            files,
+            hub,
+            first_start,
+        }
+    }
+
+    /// Whether the folder had no settings file when it was opened.
+    pub fn first_start(&self) -> bool {
+        self.first_start
     }
 
     pub fn files(&self) -> &FileStorage {

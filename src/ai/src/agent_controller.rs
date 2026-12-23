@@ -17,6 +17,7 @@ use crate::cited_answer::{
     CitationSpan, SearchSuggestionsViewModel, cited_answer_html, search_suggestions_view, site_of,
 };
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
+use crate::instructions::agent_instructions;
 use crate::model_picker::{
     ModelPickerGroup, ModelPickerModel, ModelPickerRequest, ModelPickerRow,
     filter_model_picker_rows, model_picker_items,
@@ -230,7 +231,6 @@ struct ControllerState {
     agent_models_revision: usize,
     current: String,
     items: Vec<Value>,
-    extra_spent_today: f64,
     busy_source_id: u64,
     callbacks: Callbacks,
 }
@@ -324,7 +324,6 @@ impl AgentController {
             agent_models_revision: 0,
             current: String::new(),
             items: Vec::new(),
-            extra_spent_today: 0.0,
             busy_source_id: 0,
             callbacks: Callbacks::default(),
         }));
@@ -491,6 +490,13 @@ impl AgentController {
 
     pub fn engine(&self) -> Option<AgentThreads> {
         self.state.lock().expect("agent ctrl").threads.clone()
+    }
+
+    /// A change the agent proposed for an older revision of `document` can't be applied any more.
+    pub fn document_changed(&self, document: DocumentId, revision: i64) {
+        if let Some(threads) = self.engine() {
+            threads.document_changed(document, revision);
+        }
     }
 
     pub fn apply(&self) {
@@ -1063,20 +1069,17 @@ impl AgentController {
     }
 
     pub fn spent_today(&self) -> f64 {
-        let base = self.engine().map_or(0.0, |t| t.spent_today());
-        let extra = self.state.lock().expect("agent ctrl").extra_spent_today;
-        base + extra
+        self.engine().map_or(0.0, |t| t.spent_today())
     }
 
     pub fn spend(&self, dollars: f64) {
         if dollars <= 0.0 {
             return;
         }
-        {
-            let mut st = self.state.lock().expect("agent ctrl");
-            st.extra_spent_today += dollars;
+        if let Some(threads) = self.engine() {
+            threads.spend(dollars);
+            self.emit_thread_changed();
         }
-        self.emit_thread_changed();
     }
 
     pub fn daily_cap(&self) -> f64 {
@@ -1483,6 +1486,7 @@ impl AgentController {
         let host_now = Arc::clone(&self.host);
         let host_today = Arc::clone(&self.host);
         let user_folder = self.user_folder.clone();
+        let instructions_folder = self.user_folder.clone();
 
         AgentWiring {
             requests: Some(Arc::new(move || {
@@ -1544,7 +1548,9 @@ impl AgentController {
                 host_proj.project_folder().unwrap_or_default()
             })),
             agent_refusal: Some(Arc::new(move |agent| ai_refusal.agent_refusal(agent))),
-            instructions: None,
+            instructions: Some(Arc::new(move |project| {
+                agent_instructions(instructions_folder.as_deref(), project)
+            })),
             script_needs: Some(Arc::new(move |script| host_needs.script_needs(script))),
             agents: Some(Arc::new(move || {
                 let mut out = Vec::new();
