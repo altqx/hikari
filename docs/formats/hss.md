@@ -906,7 +906,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 | Comment, Effect `template …` or `code …` | `[template]` with its modifiers as fields; unknown ones in `extra:` |
 | Comment, Effect `graph <name>` | `[graph]` |
 | Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style |
-| Lines with `_hikari_kara_from`, or Effect `fx` or `fx <graph>` | Dropped if regenerating gives the same Lines, otherwise kept as Lines (Q887) |
+| Lines with `_hikari_kara_from`, or Effect `fx` or `fx <graph>` | Dropped if regenerating gives the same Lines, otherwise kept as Lines (Q887). Then the karaoke blocks of the Comment Lines have the `comment` flag, as after Bake |
 | TLMode pairs (an original as a Comment above its translation) | The translation Line's `source:` |
 | Group markers in Actor (`[tree_description]` …), `_aegi_folddata` folds | `[group]` blocks and `group:` (Q887) |
 | `_hikari_tm_order`, `_aegi_perspective_ambient_plane`, `_hikari_kanji_skip` | `run-order:`, `plane:`, `kanji-skip` |

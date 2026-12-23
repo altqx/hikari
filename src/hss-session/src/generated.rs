@@ -1,5 +1,5 @@
 use crate::binding::{HssBinding, document_styles};
-use crate::project::effective_styles;
+use crate::project::{KaraokePart, OriginKind, effective_styles};
 use crate::rows::GeneratedLines;
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
@@ -11,7 +11,7 @@ use hikari_subtitle::{
     Chunked, DocumentParts, IntField, Line, LineId, Record, SectionKind, SharedLine, StyleRecord,
     TimeField,
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// What the templates, graphs, effects and motion of an open `.hss` have made. It lives beside the
@@ -96,11 +96,16 @@ impl GeneratedView {
 }
 
 impl HssBinding {
+    /// The included blocks, then the file's own, as a compile takes them.
+    pub fn blocks(&self) -> impl Iterator<Item = &HssBlock> {
+        let included = self.included.iter().flat_map(|included| &included.blocks);
+        let included = included.map(|(block, _)| block);
+        included.chain(&self.hss.blocks)
+    }
+
     /// Whether the file has a block that makes Lines.
     pub fn makes_lines(&self) -> bool {
-        let included = self.included.iter().flat_map(|included| &included.blocks);
-        let blocks = self.hss.blocks.iter();
-        blocks.chain(included.map(|(block, _)| block)).any(|block| {
+        self.blocks().any(|block| {
             matches!(
                 block,
                 HssBlock::Template(_)
@@ -280,18 +285,46 @@ impl Composer<'_> {
         pieces
     }
 
+    fn part_lines(&self, records: &[&LineRecord]) -> PartLines {
+        let shown = |record: &&LineRecord| {
+            let line = line_id(record);
+            let origin = self.binding.origin(line)?;
+            let part = match origin.kind {
+                OriginKind::KaraokePart(part) => Some(part),
+                OriginKind::Karaoke { .. } => None,
+                _ => return None,
+            };
+            Some(((origin.id.clone(), part), line))
+        };
+        records.iter().filter_map(shown).collect()
+    }
+
     pub fn shown(&self, records: &[&LineRecord], next: &mut u64) -> Vec<LineRecord> {
+        let part_lines = self.part_lines(records);
         let mut shown = Vec::with_capacity(records.len());
         for piece in self.pieces(records, None, None) {
             match piece {
                 Piece::Own(record) => shown.push(record.clone()),
-                Piece::Made(_, _, lines, of) => {
-                    push_generated(&mut shown, lines, line_id(of), next);
+                Piece::Made(source, _, lines, of) => {
+                    let source_line = |made: &GeneratedAssLine| {
+                        let of_part = part_lines.get(&(source.clone(), part_of(made)));
+                        of_part.copied().unwrap_or_else(|| line_id(of))
+                    };
+                    push_generated(&mut shown, lines, source_line, next);
                 }
             }
         }
         shown
     }
+}
+
+type PartLines = HashMap<(HssId, Option<KaraokePart>), LineId>;
+
+fn part_of(made: &GeneratedAssLine) -> Option<KaraokePart> {
+    let place = made.place.as_ref()?;
+    [KaraokePart::Kanji, KaraokePart::Translation]
+        .into_iter()
+        .find(|part| place.has_word(part.word()))
 }
 
 fn line_id(record: &LineRecord) -> LineId {
@@ -317,12 +350,12 @@ pub(crate) enum Piece<'a> {
 pub(crate) fn push_generated(
     shown: &mut Vec<LineRecord>,
     lines: &[GeneratedAssLine],
-    source: LineId,
+    source: impl Fn(&GeneratedAssLine) -> LineId,
     next: &mut u64,
 ) {
     shown.extend(lines.iter().map(|made| {
         let line = Line {
-            generated_from: source,
+            generated_from: source(made),
             ..shown_line(made, LineId(*next))
         };
         *next += 1;

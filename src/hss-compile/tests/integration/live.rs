@@ -100,7 +100,7 @@ impl GeneratorProvider for Two {
             return Err(CompileError::Generator {
                 block: effect.id.clone(),
                 source: line.id.clone(),
-                failure: GeneratorFailure::NoFrameTimes,
+                failure: GeneratorFailure::LuaNotAllowed,
             });
         }
         let made = |nth| placed(line, &effect.id, nth);
@@ -159,7 +159,7 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
         view.sources[&id("cccccccc")],
         SourceState::Failed(vec![BlockFailure {
             block: id("gggggggg"),
-            failure: GeneratorFailure::NoFrameTimes,
+            failure: GeneratorFailure::LuaNotAllowed,
         }])
     );
     assert!(compile_document(&document, &job).is_err());
@@ -239,6 +239,9 @@ fn an_edit_makes_only_what_it_changed() {
     let (made, ran_last) = next(&made, &ordinary, &[]);
     assert_eq!(texts(&made), ["made 1", "made 2"]);
     assert_eq!([ran, ran_again, ran_last].concat(), ["bbbbbbbb"]);
+
+    let (made, ran) = next(&made.with_other_permission(), &ordinary, &[]);
+    assert_eq!(ran, ["cccccccc"], "only what waited for the user's yes");
 
     let restyled = ordinary.replace("50 Arial", "60 Arial");
     let (_, ran) = next(&made, &restyled, &[]);

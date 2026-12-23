@@ -28,14 +28,15 @@ use hikari_shell::{
     CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, GeneratedLinesStore, HotkeyWindow,
     I18nEntity, Keymap, KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, MediaSessionChanged, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, PlayingWindow, SHOW_GENERATED_LINES, SettingsChanged, SettingsHandle,
-    ShellPreferences, ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest,
-    VideoFullscreenState, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, VideoRequest, VideoToolChrome, VideoToolChromeFactory, VideoWheelEvent,
-    WorkspaceHandle, active_theme, colour_to_rgba, command_window, generated_lines,
-    is_playback_taken, key_dispatch_context, media_session_in, note_window_panel,
-    open_shortcut_gesture, picture_shows_generated_lines, program_direction, run_timing_key,
-    shared_session, shown_session, shows_generated_lines, take_playback, window_or_app_value,
+    PanelRegistrationStore, PlayingWindow, SELECT_GENERATED_AT, SHOW_GENERATED_LINES,
+    SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest, VideoToolChrome,
+    VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme, colour_to_rgba,
+    command_window, generated_lines, is_playback_taken, key_dispatch_context, media_session_in,
+    note_window_panel, open_shortcut_gesture, picture_shows_generated_lines, program_direction,
+    run_timing_key, shared_session, shown_session, shows_generated_lines, take_playback,
+    window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2557,7 +2558,12 @@ impl VideoPanelView {
             if self.has_video(cx) {
                 self.show_context_menu_at(ev.position, window, cx);
             }
-        } else if clicked && self.pause_on_click && !ev.modifiers.control && self.has_video(cx) {
+            return;
+        }
+        if clicked && !ev.modifiers.modified() {
+            self.select_generated_line_at(pos, window, cx);
+        }
+        if clicked && self.pause_on_click && !ev.modifiers.control && self.has_video(cx) {
             self.toggle_play_pause(window, cx);
         }
     }

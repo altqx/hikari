@@ -46,6 +46,26 @@ impl VideoPanelView {
         document.is_some()
     }
 
+    /// Selects the source of the generated text under the pointer.
+    pub(super) fn select_generated_line_at(
+        &self,
+        at: Point2D,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = self.viewport();
+        let picture = viewport.image_rect;
+        let (x, y) = (
+            (at.x - picture.x) / picture.width,
+            (at.y - picture.y) / picture.height,
+        );
+        let is_inside = (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y);
+        if is_inside && self.document_with_generated_lines(cx).is_some() {
+            let place = json!({ "x": x, "y": y, "ms": viewport.pts_ms });
+            let _ = CommandRegistry::dispatch_global(SELECT_GENERATED_AT, &place, Some(window), cx);
+        }
+    }
+
     pub(super) fn document_with_generated_lines(&self, cx: &App) -> Option<DocumentId> {
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
         let document = workspace.active_in(self.shell)?;

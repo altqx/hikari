@@ -58,10 +58,15 @@ impl LuaPermission {
     }
 }
 
-fn is_filled_into_code(karaoke: &Line) -> impl Iterator<Item = &[u8]> {
-    [&karaoke.style[..], &karaoke.actor[..]]
+/// `$style` and `$actor` are filled in before a template's `!code!` is looked for.
+fn filled_into_code(karaoke: &KaraokeBlock) -> impl Iterator<Item = &[u8]> {
+    let other = [&karaoke.kanji_style, &karaoke.translation_style];
+    let other = other.into_iter().flatten();
+    [&karaoke.style, &karaoke.actor]
         .into_iter()
-        .filter(|field| field.contains(&b'!'))
+        .chain(other)
+        .filter(|field| field.contains('!'))
+        .map(String::as_bytes)
 }
 
 /// The Lua that a file's templates run together, `None` when they hold none.
@@ -78,8 +83,7 @@ pub fn templates_code(
                 .map(move |line| (templater, line))
         })
         .collect();
-    let sources: Vec<Line> = karaoke.iter().flat_map(|k| k.template_sources()).collect();
-    let fields: BTreeSet<&[u8]> = sources.iter().flat_map(is_filled_into_code).collect();
+    let fields: BTreeSet<&[u8]> = karaoke.iter().flat_map(|k| filled_into_code(k)).collect();
     if lines.is_empty()
         || (fields.is_empty() && !lines.iter().any(|(_, line)| template_holds_lua(line)))
     {
@@ -103,8 +107,8 @@ pub fn graph_code(block: &GraphBlock) -> Option<LuaCodeId> {
     })
 }
 
-/// All the Lua that compiling `blocks` runs.
-pub fn lua_codes(blocks: &[HssBlock]) -> BTreeSet<LuaCodeId> {
+/// All the Lua that compiling `blocks` runs: a file's included blocks, then its own.
+pub fn lua_codes<'a>(blocks: impl IntoIterator<Item = &'a HssBlock>) -> BTreeSet<LuaCodeId> {
     let mut templates = Vec::new();
     let mut karaoke = Vec::new();
     let mut codes = BTreeSet::new();

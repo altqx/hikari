@@ -54,6 +54,19 @@ impl LiveLines {
         }
     }
 
+    /// The same Lines, of which the next run makes those again that Lua without permission stopped.
+    pub fn with_other_permission(&self) -> Self {
+        let mut again = self.clone();
+        again.made.retain(|id, _| {
+            let Some(SourceState::Failed(failures)) = self.view.sources.get(id) else {
+                return true;
+            };
+            let mut failures = failures.iter();
+            failures.all(|failed| failed.failure != GeneratorFailure::LuaNotAllowed)
+        });
+        again
+    }
+
     /// As [`to_make_again`](Self::to_make_again), for one source.
     pub fn to_make_source_again(&self, source: &HssId) -> Self {
         let mut again = self.clone();
