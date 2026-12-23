@@ -4,6 +4,7 @@ mod cache;
 mod frames;
 mod gradient;
 mod graph;
+mod installed_fonts;
 mod layers;
 mod motion;
 mod motion_edit;
@@ -19,9 +20,8 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use cache::{
-    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
-};
+pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, read_back};
+pub use installed_fonts::InstalledFonts;
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, Services};

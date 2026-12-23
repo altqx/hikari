@@ -13,6 +13,7 @@ layer = "L0"
 [dependencies]
 hikari-ass.workspace = true
 hikari-document.workspace = true
+hikari-fonts = { path = "../fonts" }
 hikari-hss.workspace = true
 hikari-hss-session = { path = "../hss-session" }
 hikari-motion-data = { path = "../motion-data" }

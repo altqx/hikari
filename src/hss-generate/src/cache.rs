@@ -1,4 +1,4 @@
-use crate::Inputs;
+use crate::{Inputs, InstalledFonts};
 use hikari_ass::KARA_FROM_KEY;
 use hikari_hss::{
     CompileError, CompileOptions, CompiledAssReadBack, EFFECT_FROM_KEY, EffectBlock,
@@ -202,12 +202,6 @@ fn output_of(key: &Digest32, entry: &[u8]) -> Option<GeneratedOutput> {
     Some(output)
 }
 
-/// Tells the installed fonts apart by content.
-pub trait FontContents: Send + Sync {
-    /// A digest of the files of `family`, or `None` when no such font is installed.
-    fn digest(&self, family: &str) -> Option<[u8; 32]>;
-}
-
 /// What [`CachedGenerators`] works with.
 #[derive(Clone, Copy)]
 pub struct CacheSetup<'a> {
@@ -218,7 +212,7 @@ pub struct CacheSetup<'a> {
     pub app_version: &'a str,
     /// LuaJIT's `jit.version`.
     pub lua_version: &'a str,
-    pub fonts: Option<&'a dyn FontContents>,
+    pub fonts: Option<&'a InstalledFonts>,
     /// `None` makes every Line again.
     pub cache: Option<&'a GeneratedCache>,
     pub finished: Option<&'a FinishedLines>,
@@ -294,10 +288,8 @@ impl<'a> CachedGenerators<'a> {
             None => hasher.part([]),
         };
         if let Some(fonts) = self.setup.fonts {
-            for family in font_names(file) {
-                if let Some(digest) = fonts.digest(&family) {
-                    hasher = hasher.part(&family).part(digest);
-                }
+            for (family, digest) in fonts.digests(&font_names(file)) {
+                hasher = hasher.part(&family).part(digest);
             }
         }
         hasher.finish()
@@ -724,27 +716,29 @@ fn is_generator(block: &HssBlock) -> bool {
     )
 }
 
-/// Every name in the file that can be a font's.
-fn font_names(file: &GeneratorFile<'_>) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    let mut add = |name: &str| {
+/// Every name in the file that can be a font's, and whether it is one for sure.
+fn font_names(file: &GeneratorFile<'_>) -> BTreeMap<String, bool> {
+    let mut names: BTreeMap<String, bool> = BTreeMap::new();
+    let mut add = |name: &str, is_font: bool| {
         let name = name.trim().trim_start_matches('@');
         if !name.is_empty() && name.len() <= LONGEST_FONT_NAME {
-            names.insert(name.to_owned());
+            *names.entry(name.to_owned()).or_default() |= is_font;
         }
     };
-    file.styles.iter().for_each(|style| add(&style.font_name));
-    for block in file
-        .blocks
-        .iter()
-        .filter(|block| !matches!(block, HssBlock::Motion(_)))
-    {
+    for style in file.styles {
+        add(&style.font_name, true);
+    }
+    let blocks = file.blocks.iter();
+    for block in blocks.filter(|block| !matches!(block, HssBlock::Motion(_))) {
         let text = encode_block(block);
         let text = String::from_utf8_lossy(&text);
-        let tags = text.split("\\fn").skip(1);
-        tags.for_each(|rest| add(rest.split(['\\', '}', '\n']).next().unwrap_or_default()));
+        for tag in text.split("\\fn").skip(1) {
+            let name = tag.split(['\\', '}', '\n']).next();
+            add(name.unwrap_or_default(), true);
+        }
         if is_generator(block) {
-            text.split(['"', '\'', '\n']).for_each(&mut add);
+            let words = text.split(['"', '\'', '\n']);
+            words.for_each(|word| add(word, false));
         }
     }
     names
@@ -809,10 +803,14 @@ impl GeneratorProvider for CachedGenerators<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_fonts::{
+        FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
+        FontServicePort, ReimportCheck, RequestReport, ResolvedFace, SystemFace,
+    };
     use hikari_hss::{CompiledAss, has_changed_generated_lines, parse_hss};
     use hikari_motion_data::FrameTimes;
     use hikari_subtitle::DocumentTime;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     const FILE: &str = "HikariSub Source 1
 seed: a2b3c4d5
@@ -939,12 +937,59 @@ style: Song
         }
     }
 
-    struct Fonts(u8);
+    struct Fonts(&'static str);
 
-    impl FontContents for Fonts {
-        fn digest(&self, family: &str) -> Option<[u8; 32]> {
-            (family == "Fancy").then_some([self.0; 32])
+    impl FontServicePort for Fonts {
+        fn resolve(
+            &self,
+            _: &FontServiceEnvironment,
+            requests: &[FontRequest],
+        ) -> Result<FontReport, FontError> {
+            let faces = [self.0, "fallback"].map(|sha256| ResolvedFace {
+                sha256: sha256.to_owned(),
+                ..ResolvedFace::default()
+            });
+            let requests = requests.iter().map(|request| {
+                let is_found = request.family == "Fancy";
+                RequestReport {
+                    request: request.clone(),
+                    faces: vec![usize::from(!is_found)],
+                    requested_family_found: is_found,
+                    ..RequestReport::default()
+                }
+            });
+            Ok(FontReport {
+                faces: faces.to_vec(),
+                requests: requests.collect(),
+                ..FontReport::default()
+            })
         }
+
+        fn system_faces(&self) -> Vec<SystemFace> {
+            Vec::new()
+        }
+
+        fn collect(
+            &self,
+            _: &[u8],
+            _: &FontServiceEnvironment,
+            _: Option<&AtomicBool>,
+        ) -> Result<FontCollection, FontError> {
+            Err(FontError::InvalidInput)
+        }
+
+        fn verify_reimport(
+            &self,
+            _: &[u8],
+            _: &FontCollection,
+            _: &str,
+        ) -> Result<ReimportCheck, FontError> {
+            Err(FontError::InvalidInput)
+        }
+    }
+
+    fn fonts(content: &'static str) -> InstalledFonts {
+        InstalledFonts::new(Arc::new(Fonts(content)), FontServiceEnvironment::default())
     }
 
     struct Folder(PathBuf);
@@ -981,7 +1026,7 @@ style: Song
             file: Path::new("/show/ep01.hss"),
             app_version: "1",
             lua_version: "LuaJIT 2.1",
-            fonts: Some(&Fonts(1)),
+            fonts: None,
             cache: Some(cache),
             finished: None,
         }
@@ -1005,6 +1050,11 @@ style: Song
         let cache = GeneratedCache::new(folder.0.clone());
         let (runs, inputs) = (Counting::default(), Inputs::default());
         let setup = setup(&runs, &inputs, &cache);
+        let (old_fonts, new_fonts) = (fonts("old"), fonts("new"));
+        let setup = CacheSetup {
+            fonts: Some(&old_fonts),
+            ..setup
+        };
         let first = compiled(setup, FILE);
         assert_eq!(runs.count(), 7);
         let again = GeneratedCache::new(folder.0.clone());
@@ -1047,7 +1097,7 @@ style: Song
                 ..setup
             },
             CacheSetup {
-                fonts: Some(&Fonts(2)),
+                fonts: Some(&new_fonts),
                 ..setup
             },
             CacheSetup {

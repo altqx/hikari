@@ -4310,6 +4310,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-fonts",
  "hikari-hss",
  "hikari-hss-session",
  "hikari-motion-data",
