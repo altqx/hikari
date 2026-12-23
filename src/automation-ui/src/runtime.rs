@@ -111,6 +111,7 @@ impl AutomationRuntimeConfig {
         include_dir: &Path,
         user_dir: Option<PathBuf>,
     ) -> Self {
+        let include_dir = std::path::absolute(include_dir).unwrap_or_else(|_| include_dir.into());
         let shipped_dir = include_dir
             .parent()
             .and_then(Path::parent)

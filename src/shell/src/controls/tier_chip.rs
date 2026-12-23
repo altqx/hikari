@@ -1,16 +1,29 @@
 use gpui::{
-    App, ElementId, Entity, IntoElement, RenderOnce, Window, accesskit, div, prelude::*, px,
+    App, ElementId, Entity, IntoElement, RenderOnce, SharedString, TextRun, Window, accesskit, div,
+    font, prelude::*, px,
 };
 use hikari_settings::Tier;
 use hikari_theme::IconBridge;
 
 use super::style::{ControlColours, rgba};
+use crate::UiFont;
 use crate::adapters::I18nEntity;
 use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 const HEIGHT: f32 = 20.0;
 const ICON: f32 = 14.0;
 const TEXT: f32 = 11.0;
+const ICON_SIDE: f32 = 4.0;
+const TEXT_SIDE: f32 = 6.0;
+const GAP: f32 = 4.0;
+
+fn text_key(tier: Option<Tier>) -> &'static str {
+    match tier {
+        Some(Tier::Project) => "main-window-project",
+        Some(Tier::Mine) => "main-window-yours",
+        None => "options-built-in-5ab392f7",
+    }
+}
 
 /// qt-final's `TierChip`: a 20 px outlined pill naming the tier an item is saved in.
 #[derive(IntoElement)]
@@ -47,6 +60,21 @@ impl TierChip {
         self
     }
 
+    /// How wide the chip of `tier` is.
+    pub fn width(i18n: &Entity<I18nEntity>, tier: Tier, window: &Window, cx: &App) -> f32 {
+        let text: SharedString = i18n.read(cx).get(text_key(Some(tier))).into_owned().into();
+        let run = TextRun {
+            len: text.len(),
+            font: font(UiFont::current(cx).family),
+            ..Default::default()
+        };
+        let text = (window.text_system())
+            .shape_line(text, px(TEXT), &[run], None)
+            .width()
+            .ceil();
+        2.0 + ICON_SIDE + ICON + GAP + f32::from(text) + TEXT_SIDE
+    }
+
     /// Draws for a row filled with the accent colour.
     pub fn on_accent(mut self, on_accent: bool) -> Self {
         self.on_accent = on_accent;
@@ -57,12 +85,12 @@ impl TierChip {
 impl RenderOnce for TierChip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
-        let (role, key) = match self.tier {
-            Some(Tier::Project) => ("project", "main-window-project"),
-            Some(Tier::Mine) => ("mine", "main-window-yours"),
-            None => ("builtin-script", "options-built-in-5ab392f7"),
+        let role = match self.tier {
+            Some(Tier::Project) => "project",
+            Some(Tier::Mine) => "mine",
+            None => "builtin-script",
         };
-        let text = self.i18n.read(cx).get(key).into_owned();
+        let text = self.i18n.read(cx).get(text_key(self.tier)).into_owned();
         let project = self.tier == Some(Tier::Project);
         let (border, ink, icon_ink, icon_accent) = if self.disabled {
             (c.disabled, c.disabled, c.disabled, c.disabled)
@@ -78,9 +106,9 @@ impl RenderOnce for TierChip {
         });
         let dir = program_direction(cx);
         let chip = if dir.is_rtl() {
-            div().pr(px(4.0)).pl(px(6.0))
+            div().pr(px(ICON_SIDE)).pl(px(TEXT_SIDE))
         } else {
-            div().pl(px(4.0)).pr(px(6.0))
+            div().pl(px(ICON_SIDE)).pr(px(TEXT_SIDE))
         };
         chip.id(self.id)
             .role(accesskit::Role::Label)
@@ -90,7 +118,7 @@ impl RenderOnce for TierChip {
             .items_center()
             .flex_shrink_0()
             .h(px(HEIGHT))
-            .gap(px(4.0))
+            .gap(px(GAP))
             .rounded(px(HEIGHT / 2.0))
             .border_1()
             .border_color(rgba(border))

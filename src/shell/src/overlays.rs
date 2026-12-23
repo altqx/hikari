@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AvailableSpace, Bounds, Context, Entity,
     EventEmitter, FocusHandle, Global, Modifiers, MouseButton, Pixels, Point, Render, SharedString,
-    Size, Subscription, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds,
+    Size, Subscription, Task, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds,
     WindowId, WindowKind, WindowOptions, accesskit, canvas, div, point, prelude::*, px, size,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
@@ -52,6 +52,7 @@ use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resi
 pub const MAX_TOASTS: usize = 3;
 /// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
 pub const TOAST_FADE_AFTER: Duration = Duration::from_millis(5_000);
+const HELD_FADE_CHECK: Duration = Duration::from_millis(500);
 const TOAST_WIDTH: f32 = 360.0;
 pub const MAX_DIALOG_MEMORY: usize = 256;
 
@@ -2174,6 +2175,8 @@ pub struct ToastHost {
     enabled: bool,
     folded: usize,
     hovered: Option<u64>,
+    drawn: bool,
+    fade: Option<Task<()>>,
     closed: Vec<FocusHandle>,
     focus_outside: Option<WeakFocusHandle>,
     pinned: Vec<PinnedCard>,
@@ -2198,6 +2201,8 @@ impl ToastHost {
             enabled: true,
             folded: 0,
             hovered: None,
+            drawn: false,
+            fade: None,
             closed: Vec::new(),
             focus_outside: None,
             pinned: Vec::new(),
@@ -2427,9 +2432,6 @@ impl ToastHost {
             && toast.ttl.is_none();
         let ttl = toast.ttl.or(fades.then_some(TOAST_FADE_AFTER));
         let expires_at = ttl.map(|d| Instant::now() + d);
-        if let Some(ttl) = ttl {
-            self.schedule_prune(ttl, cx);
-        }
         self.toasts.push_back(ToastItem {
             id,
             level: toast.level,
@@ -2442,6 +2444,7 @@ impl ToastHost {
             expires_at,
             focus: cx.focus_handle(),
         });
+        self.schedule_prune(cx);
         cx.emit(ToastHostEvent::Shown(id));
         cx.notify();
         id
@@ -2475,12 +2478,29 @@ impl ToastHost {
         }
     }
 
-    fn schedule_prune(&self, after: Duration, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(after).await;
-            let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
-        })
-        .detach();
+    fn fades_are_held(&self, cx: &App) -> bool {
+        !self.drawn || is_modal_dialog_open(cx)
+    }
+
+    fn schedule_prune(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .toasts
+            .iter()
+            .filter(|toast| self.hovered != Some(toast.id))
+            .filter_map(|toast| toast.expires_at)
+            .min();
+        self.fade = next.map(|next| {
+            let left = next.saturating_duration_since(Instant::now());
+            let after = if self.fades_are_held(cx) {
+                left.min(HELD_FADE_CHECK)
+            } else {
+                left
+            };
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
+            })
+        });
     }
 
     pub fn folded(&self) -> usize {
@@ -2497,9 +2517,9 @@ impl ToastHost {
             && toast.expires_at.is_some()
         {
             toast.expires_at = Some(Instant::now() + TOAST_FADE_AFTER);
-            self.schedule_prune(TOAST_FADE_AFTER, cx);
         }
         self.hovered = id;
+        self.schedule_prune(cx);
         cx.notify();
     }
 
@@ -2515,7 +2535,16 @@ impl ToastHost {
         }
     }
 
+    /// Closes the notices whose time is over. Before the first draw and under a modal dialog
+    /// nobody can read them, so their time starts again.
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
+        if self.fades_are_held(cx) {
+            for expires_at in self.toasts.iter_mut().filter_map(|t| t.expires_at.as_mut()) {
+                *expires_at = now + TOAST_FADE_AFTER;
+            }
+            self.schedule_prune(cx);
+            return 0;
+        }
         let mut removed = 0;
         let mut idx = 0;
         while idx < self.toasts.len() {
@@ -2528,6 +2557,7 @@ impl ToastHost {
                 idx += 1;
             }
         }
+        self.schedule_prune(cx);
         removed
     }
 
@@ -2573,6 +2603,7 @@ impl Render for ToastHost {
                 cx.notify();
             }));
         }
+        self.drawn = true;
         self.give_focus_back(window, cx);
         let dir = self.i18n.read(cx).direction();
         let latest_polite = self

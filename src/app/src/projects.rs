@@ -42,7 +42,7 @@ pub(crate) const OPEN_FOLDER: &str = "GLOBAL_OPEN_FOLDER";
 pub(crate) const CLOSE_PROJECT: &str = "GLOBAL_CLOSE_PROJECT";
 const LAST_TABS: &str = "project.last_tabs";
 const REOPEN_TABS: &str = "project.reopen_tabs";
-const TRUST: &str = "project.trust";
+pub(crate) const TRUST: &str = "project.trust";
 const RELOAD: &str = "project.reload";
 const TRUST_NOT_NOW: &str = "project.trust_not_now";
 const KEY_VALUES_SETTINGS: &str = "project.key_values_settings";
@@ -325,6 +325,7 @@ fn reload(window: WindowId, cx: &mut App) {
     };
     if let Some(file) = load_project_tier(window, cx) {
         refresh_bars(window, &root, &file, cx);
+        crate::automation_plugins::follow_window_projects(cx);
     }
 }
 

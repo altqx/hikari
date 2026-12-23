@@ -25,14 +25,15 @@ use hikari_i18n::FluentValue;
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::controls::{ComboBox, ScrollBar, TextField, ToolButton};
 use hikari_shell::{
-    DialogContent, DocumentSessionChanged, I18nHandle, MessageBoxSpec, MessageChoice,
-    MessageChoiceRole, MessageHost, NoticeSeverity, ServiceRegistryGlobal, SettingsHandle,
-    UnappliedWork, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle, colour_to_rgba,
+    DialogContent, DocumentSessionChanged, I18nHandle, LocaleDirectionExt as _, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity, ServiceRegistryGlobal,
+    SettingsHandle, UnappliedWork, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
+    colour_to_rgba, program_direction,
 };
 use hikari_theme::{Colour, TypeRole, UiFont, UiFontStyled as _};
 
 use super::active_session;
-use super::kit::{self, DialogBody, Palette, button, label, list_frame, tr, tr_args};
+use super::kit::{self, DialogBody, Palette, button, label, list_frame, mirrored_row, tr, tr_args};
 
 const DIALOG_ID: &str = "kanjiTimer";
 const LIST_WIDTH: f32 = 300.0;
@@ -556,12 +557,14 @@ impl KanjiTimerDialog {
                 .whitespace_nowrap()
                 .overflow_hidden()
                 .text_ellipsis()
+                .text_align_by(text)
                 .child(SharedString::from(if text.is_empty() {
                     "\u{2014}".to_owned()
                 } else {
                     text.to_owned()
                 }))
         };
+        let dir = program_direction(cx);
         div()
             .id(("kanjiPair", index))
             .role(Role::ListItem)
@@ -570,11 +573,11 @@ impl KanjiTimerDialog {
             .relative()
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(10.0))
-            .pl(px(10.0))
-            .pr(px(12.0))
+            .ps_for(dir, px(10.0))
+            .pe_for(dir, px(12.0))
             .py(px(5.0))
             .when(current, |d| d.bg(p.select))
             .when(!current, |d| d.hover(|s| s.bg(p.raised)))
@@ -597,7 +600,7 @@ impl KanjiTimerDialog {
                     div()
                         .absolute()
                         .top_0()
-                        .left_0()
+                        .end_for(dir.flipped(), px(0.0))
                         .h_full()
                         .w(px(3.0))
                         .bg(ink(p.roles.accent())),
@@ -607,7 +610,7 @@ impl KanjiTimerDialog {
                 div()
                     .w(px(22.0))
                     .flex_none()
-                    .text_right()
+                    .text_align_for(program_direction(cx).flipped())
                     .type_role(TypeRole::SMALL, cx)
                     .text_color(p.muted)
                     .child(row.number.to_string()),
@@ -638,7 +641,7 @@ impl KanjiTimerDialog {
                 div()
                     .flex_none()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(4.0))
                     .children(icon.map(|role| kit::icon(role, 14.0, icon_tint, window, cx)))
@@ -712,12 +715,12 @@ impl KanjiTimerDialog {
         div()
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .child(label(tr(cx, "karaoke-romaji-eaf98cd8")))
             .child(div().w(px(180.0)).flex_none().child(romaji_combo))
-            .child(label(tr(cx, "karaoke-kanji-e4729446")).ml(px(12.0)))
+            .child(label(tr(cx, "karaoke-kanji-e4729446")).ms_for(program_direction(cx), px(12.0)))
             .child(div().w(px(180.0)).flex_none().child(kanji_combo))
             .child(div().flex_1())
             .child(switch(
@@ -1135,7 +1138,11 @@ impl KanjiTimerDialog {
         cx: &mut Context<Self>,
     ) -> Div {
         let p = Palette::of(cx);
-        let row = div().w_full().flex().flex_row().gap(px(8.0));
+        let row = div()
+            .w_full()
+            .flex()
+            .flex_row_for(program_direction(cx))
+            .gap(px(8.0));
         if !pair.no_kanji_left.is_empty() {
             let text = tr_args(
                 cx,
@@ -1226,7 +1233,7 @@ impl KanjiTimerDialog {
             .relative()
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .child(
                 canvas(
                     move |bounds, _, _| given.set(bounds.size.width),
@@ -1241,7 +1248,7 @@ impl KanjiTimerDialog {
                     .flex_none()
                     .min_w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(6.0))
                     .child(grow_window_to_fit(room))
@@ -1321,7 +1328,7 @@ impl KanjiTimerDialog {
         div()
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .child(label(tr(cx, "karaoke-result-f3cdc4a1")))
@@ -1398,9 +1405,7 @@ impl KanjiTimerDialog {
         );
         column
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                mirrored_row(cx)
                     .items_center()
                     .gap(px(10.0))
                     .child(div().mono_font(cx).child(pair.times.clone()))
@@ -1452,7 +1457,7 @@ fn dictionary_note(text: SharedString, small: bool, p: &Palette, window: &Window
     div()
         .flex_none()
         .flex()
-        .flex_row()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(if small { 5.0 } else { 6.0 }))
         .text_color(p.muted)
@@ -1586,7 +1591,7 @@ fn keycap(text: impl Into<SharedString>, p: &Palette, cx: &App) -> Div {
 fn key_hints(p: &Palette, cx: &App) -> Div {
     let hint = |id: &str| {
         div()
-            .pr(px(6.0))
+            .pe_for(program_direction(cx), px(6.0))
             .type_role(TypeRole::SMALL, cx)
             .text_color(p.muted)
             .child(tr(cx, id))
@@ -1613,7 +1618,7 @@ fn key_hints(p: &Palette, cx: &App) -> Div {
     div()
         .w_full()
         .flex()
-        .flex_row()
+        .flex_row_for(program_direction(cx))
         .flex_wrap()
         .gap(px(5.0))
         .children(hints)
@@ -1741,9 +1746,7 @@ impl Render for KanjiTimerDialog {
             ))
         });
         let same = same_style.then(|| {
-            div()
-                .flex()
-                .flex_row()
+            mirrored_row(cx)
                 .items_center()
                 .gap(px(6.0))
                 .text_color(p.danger)
@@ -1759,7 +1762,7 @@ impl Render for KanjiTimerDialog {
         let styles = self.render_styles(cx);
         let pairs = self.render_pairs(cx);
         let pair = self.render_pair(window, cx);
-        kit::body_column()
+        kit::body_column(cx)
             .min_w_full()
             .h_full()
             .child(styles)
@@ -1773,7 +1776,7 @@ impl Render for KanjiTimerDialog {
                     .flex_basis(px(LIST_HEIGHT))
                     .min_h_0()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .gap(px(16.0))
                     .child(pairs)
                     .child(pair),

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{AnyView, App};
+use gpui::{AnyView, App, WindowId};
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::WebViewPanelSpec;
 use hikari_plugin_protocol::rpc::{PluginApiBridge, PluginRpcError};
@@ -13,7 +13,7 @@ use hikari_plugins_ui::{
     PluginRuntimeGlobal, ShownMark, call_from_page, keep_plugin_setting, on_plugins_changed,
     panel_stand_in, plugin_name, send_page_message,
 };
-use hikari_shell::{I18nHandle, LogSeverity, log_line};
+use hikari_shell::{I18nHandle, LogSeverity, active_shell_window, log_line, shell_window_of};
 use hikari_webview_panel::{PageAnswer, PagePlugin, PagePluginHandle, follow_page_plugins};
 use serde_json::Value;
 
@@ -34,8 +34,14 @@ impl PagePlugin for AppPagePlugin {
         Box::new(ShownMark::new(&panel.dock_id, cx))
     }
 
-    fn stand_in(&self, panel: &WebViewPanelSpec, cx: &mut App) -> Option<AnyView> {
-        panel_stand_in(&panel.plugin_id, &panel.panel_id, &panel.title, cx)
+    fn stand_in(
+        &self,
+        panel: &WebViewPanelSpec,
+        window: WindowId,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let shell = shell_window_of(window, cx).unwrap_or_else(|| active_shell_window(cx));
+        panel_stand_in(&panel.plugin_id, &panel.panel_id, &panel.title, shell, cx)
     }
 
     fn current(&self, dock_id: &str, cx: &App) -> Option<WebViewPanelSpec> {

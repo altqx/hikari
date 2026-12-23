@@ -439,6 +439,13 @@ pub struct PopupDropdownHandle {
     pub layout: PopupDropdownLayout,
 }
 
+fn whole_rows(rows: f32, rest: &mut f32) -> isize {
+    *rest += rows;
+    let whole = rest.trunc();
+    *rest -= whole;
+    whole as isize
+}
+
 pub struct PopupDropdownWindow {
     state: PopupDropdownState,
     layout: PopupDropdownLayout,
@@ -449,6 +456,7 @@ pub struct PopupDropdownWindow {
     window_id: Option<WindowId>,
     on_outcome: Option<PopupDropdownCallback>,
     resolved: bool,
+    wheel_rest: f32,
     _host_hold: Option<PopupHold>,
     _window_closed_sub: gpui::Subscription,
 }
@@ -659,14 +667,9 @@ impl Render for PopupDropdownWindow {
                 }
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                let delta_y = f32::from(event.delta.pixel_delta(this.layout.row_height).y);
-                let step = if delta_y < 0.0 {
-                    3
-                } else if delta_y > 0.0 {
-                    -3
-                } else {
-                    0
-                };
+                let row_height = this.layout.row_height;
+                let rows = event.delta.pixel_delta(row_height).y / row_height;
+                let step = whole_rows(-rows, &mut this.wheel_rest);
                 if step != 0 {
                     this.state.scroll_by_rows(step, this.layout.visible_rows);
                     cx.notify();
@@ -844,6 +847,7 @@ pub fn open_popup_dropdown(
                 window_id: Some(target_window_id),
                 on_outcome: Some(callback),
                 resolved: false,
+                wheel_rest: 0.0,
                 _host_hold: host_hold,
                 _window_closed_sub: window_closed_sub,
             }
@@ -867,4 +871,17 @@ pub fn open_popup_dropdown(
             layout,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_rows;
+
+    #[test]
+    fn a_touchpads_small_moves_add_up_to_rows() {
+        let mut rest = 0.0;
+        let moves = [0.25, 0.25, 0.25, 0.25, 0.5, -0.5, -0.75, -0.25, 3.0];
+        let rows = moves.map(|rows| whole_rows(rows, &mut rest));
+        assert_eq!(rows, [0, 0, 0, 1, 0, 0, 0, -1, 3]);
+    }
 }

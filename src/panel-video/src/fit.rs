@@ -201,7 +201,9 @@ impl VideoResizeSink for DockVideoResizeSink {
         let floating = floating_host.is_floating(panel_name);
         let (panel, width, height) = if floating {
             let shown_in = floating_host.floating_window(panel_name)?;
-            if shown_in.window_id() != window.window_handle().window_id() {
+            if shown_in.window_id() != window.window_handle().window_id()
+                || floating_host.is_growing(panel_name)
+            {
                 return None;
             }
             let least = ws.panel_least_size(panel_name)?;
@@ -598,6 +600,55 @@ mod tests {
             video.update(vcx, |_, cx| cx.notify());
             assert_eq!(shown_stage(&video, vcx), after);
         }
+    }
+
+    #[gpui::test]
+    fn a_video_opened_before_its_window_is_active_is_fitted_later(cx: &mut TestAppContext) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        vcx.update(|_, cx| cx.remove_global::<VideoResizeSinkHandle>());
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(640, 480, cx);
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        assert!(!has_no_bars(shown_stage(&video, vcx), 3.0 / 4.0));
+        vcx.update(|window, cx| {
+            install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+            window.refresh();
+        });
+        assert!(has_no_bars(shown_stage(&video, vcx), 3.0 / 4.0));
+    }
+
+    #[gpui::test]
+    fn a_panel_that_starts_to_float_is_fitted(cx: &mut TestAppContext) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(640, 480, cx);
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        shown_stage(&video, vcx);
+        vcx.update(|window, cx| {
+            DockWorkspace::toggle_floating(&dock, PANEL_VIDEO, window, cx).detach();
+        });
+        shown_stage(&video, vcx);
+        let floating = dock.read_with(vcx, |dock, cx| {
+            let host = dock.floating_host().read(cx);
+            host.floating_window(PANEL_VIDEO).unwrap()
+        });
+        let asked_for = vcx
+            .update_window(floating, |_, window, _| window.bounds().size)
+            .unwrap();
+        let floating = &mut VisualTestContext::from_window(floating, vcx);
+        floating.simulate_resize(asked_for);
+        let stage = shown_stage(&video, floating);
+        assert!(has_no_bars(stage, 3.0 / 4.0), "{stage:?}");
     }
 
     #[gpui::test]

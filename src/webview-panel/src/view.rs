@@ -481,7 +481,7 @@ impl WebViewPanelView {
         let spec = self.session.spec().clone();
         let current = plugin.current(&spec.dock_id, cx).filter(|now| *now != spec);
         let had_stand_in = self.stand_in.is_some();
-        self.stand_in = plugin.stand_in(&spec, cx);
+        self.stand_in = plugin.stand_in(&spec, self.window.window_id(), cx);
         let event = match (&self.stand_in, &current) {
             (Some(_), _) if had_stand_in || self.is_held() => None,
             (Some(_), _) => Some(PluginLifecycleEvent::Stopped),
@@ -1421,7 +1421,12 @@ mod tests {
             Box::new(())
         }
 
-        fn stand_in(&self, _: &WebViewPanelSpec, cx: &mut App) -> Option<AnyView> {
+        fn stand_in(
+            &self,
+            _: &WebViewPanelSpec,
+            _: gpui::WindowId,
+            cx: &mut App,
+        ) -> Option<AnyView> {
             self.stopped.get().then(|| cx.new(|_| Popup).into())
         }
 

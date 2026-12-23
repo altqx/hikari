@@ -168,6 +168,23 @@ fn an_inline_table_is_patched_in_place_and_stays_inline() {
 }
 
 #[test]
+fn reading_the_plugins_leaves_a_file_with_conflict_marks_in_place() {
+    let project = TempProject::new("conflict");
+    let text = "<<<<<<< ours\n[plugins]\nenabled = [\"a\"]\n";
+    let shared = project.write(".hikari/project.toml", text);
+    project.write(
+        ".hikari/project.local.toml",
+        "version = 1\n[plugins]\ndisabled = [\"b\"]\n",
+    );
+    let plugins = ProjectFile::read_plugins(project.path());
+    assert_eq!(
+        (plugins.enabled, plugins.disabled),
+        (vec![], vec!["b".to_owned()])
+    );
+    assert_eq!(fs::read_to_string(shared).unwrap(), text);
+}
+
+#[test]
 fn a_plugin_id_with_dots_is_one_quoted_key() {
     let text =
         "version = 1\n[plugins.\"com.example.kf\"]\nsize = 12 # team size\nname = \"team\"\n";

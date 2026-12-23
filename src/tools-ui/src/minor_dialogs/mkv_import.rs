@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -20,11 +20,11 @@ use hikari_shell::{
     BarCommand, CommandAvailability, DialogContent, InlineBarAction, InlineBarProgress,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, MediaSessionHandle,
     PickRequest, PushButtonKind, QuickPickItem, ToastHandle, ToastLevel, WorkspaceHandle,
-    pick_from, post_notice, save_document_then,
+    is_shell_window_open, pick_from, post_notice, save_document_then, shell_window_handle,
 };
 use serde_json::Value;
 
-use super::kit::{self, DialogBody, Palette, body_column, button, tr, tr_args};
+use super::kit::{self, DialogBody, Palette, body_column, button, mirrored_row, tr, tr_args};
 
 pub(super) const CANCEL_COMMAND_ID: &str = "matroska.cancel_import";
 const SAVE_QUESTION_ID: &str = "mkvSaveQuestion";
@@ -34,6 +34,9 @@ const POLL_EVERY: Duration = Duration::from_millis(30);
 pub struct MediaHelperPath(pub PathBuf);
 
 impl Global for MediaHelperPath {}
+
+/// The percentage and the tenths of a second the progress bar shows.
+type Progress = (i32, u128);
 
 #[derive(Default)]
 struct Outcome {
@@ -83,6 +86,7 @@ struct Import {
     target: Target,
     new_tab: bool,
     mkv: PathBuf,
+    shown: Cell<Option<Progress>>,
 }
 
 #[derive(Default)]
@@ -220,6 +224,9 @@ fn hooks(outcome: &Rc<RefCell<Outcome>>) -> MatroskaLoadHooks {
 }
 
 fn start(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
+    if running(cx).is_some() {
+        return;
+    }
     let helper = cx
         .try_global::<MediaHelperPath>()
         .map_or_else(PathBuf::new, |helper| helper.0.clone());
@@ -233,6 +240,7 @@ fn start(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
         target: Target::of(window, cx),
         new_tab,
         mkv: path.clone(),
+        shown: Cell::default(),
     });
     cx.set_global(MkvImport {
         running: Some(import.clone()),
@@ -248,8 +256,12 @@ fn start(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
 
 /// Takes what the helper has sent and shows it; `false` once the import is over.
 fn advance(import: &Rc<Import>, cx: &mut App) -> bool {
-    import.port.poll();
-    let (no_tracks, choose, loaded, cannot_open, failure, reading) = {
+    if is_shell_window_open(import.target.window, cx) {
+        import.port.poll();
+    } else {
+        import.load.cancel();
+    }
+    let (no_tracks, choose, loaded, cannot_open, failure, progress) = {
         let mut o = import.outcome.borrow_mut();
         (
             std::mem::take(&mut o.no_tracks),
@@ -257,7 +269,8 @@ fn advance(import: &Rc<Import>, cx: &mut App) -> bool {
             o.loaded.take(),
             o.cannot_open.take(),
             o.failure.take(),
-            o.reading_since.is_some(),
+            o.reading_since
+                .map(|since| (o.percent, since.elapsed().as_millis() / 100)),
         )
     };
     if let Some(labels) = choose {
@@ -288,8 +301,10 @@ fn advance(import: &Rc<Import>, cx: &mut App) -> bool {
     if let Some(loaded) = loaded {
         apply(import, loaded, cx);
     }
-    if over || reading {
-        cx.refresh_windows();
+    if (over || import.shown.replace(progress) != progress)
+        && let Some(window) = shell_window_handle(import.target.window, cx)
+    {
+        let _ = window.update(cx, |_, window, _| window.refresh());
     }
     !over
 }
@@ -509,10 +524,8 @@ impl Render for SaveQuestion {
             .flex()
             .flex_col()
             .child(
-                body_column().child(
-                    div()
-                        .flex()
-                        .flex_row()
+                body_column(cx).child(
+                    mirrored_row(cx)
                         .gap(px(12.0))
                         .child(kit::icon(
                             "notice-warning",
