@@ -43,6 +43,7 @@ use super::dialog_window::{
     scroll_list, tr, tr_args, tr_count,
 };
 use crate::background_save::{Awaited, are_over, drain, is_given_up};
+use crate::panels::tab_layouts::layout_for_file;
 
 use super::local_time::{local, short_date, short_time};
 
@@ -407,7 +408,9 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     };
     let destination = workspace.destination(id).unwrap_or(Path::new(""));
     request.project_garbage = workspace.project_garbage_to_save(id, destination, cx);
+    request.layout = layout_for_file(id, cx);
     let version = request.version;
+    let state = cx.global::<Autosave>();
     let write = start_background_autosave(&state.pool, Arc::clone(&state.store), request, None);
     let state = cx.global_mut::<Autosave>();
     state.changing.insert(id, Change::Write(write));
