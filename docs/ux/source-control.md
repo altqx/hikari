@@ -203,7 +203,7 @@ HikariSub doesn't ask Forgejo for the last one, because `write:user` also lets i
 A remote whose host name isn't github.com, gitlab.com, codeberg.org or a saved instance shows **Connect this host…** in the Pull requests side bar (Q853). The first push of a branch to such a host points to it. The app never guesses from the host name.
 
 1. The dialog names the host and asks **Look it up**. The app tries `/api/v4/version` (GitLab, where a "401 needs sign-in" answer also counts), then `/api/v1/version` (Forgejo or Gitea), then `/api/v3/meta` (GitHub Enterprise Server), over HTTPS.
-2. It shows what it found, such as "GitLab 17.6 at git.example.org". The user confirms with **Connect**. If nothing answers, they pick the kind and enter the API URL by hand.
+2. It shows what it found, such as "GitLab 17.6 · git.example.org". If nothing answers, the user picks the kind and enters the API address by hand. An optional **Client ID** says how to register an app at that kind of site; without one, the user signs in with a token. **Connect** goes on.
 3. The instance is saved in `hosts.instances` (user setting), then sign-in starts.
 
 ### Git sign-in for HTTPS and SSH
@@ -333,7 +333,7 @@ None of these can be set by a Project.
 A new node after AI (glyph `account`). It lists one row per Host instance with an Account: the Host's glyph, the instance ("github.com", "git.example.org"), the user name, how it signed in (Device code, Browser or Token), the token's scopes, and **Sign out**. Under the list:
 
 - **Add account ▸** lists GitHub, GitLab, Codeberg and Another host…, which opens [Connect this host](#connect-this-host);
-- **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**.
+- **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**. Edit changes the kind, the API address and the client ID. It signs the Account out when the old sign-in can't be used any more: another kind, another address, or another app than the one it was made with.
 
 It lists Git Host instances only. AI sign-ins stay in Settings › AI › Providers (Q878). The Accounts node can't be set by a Project.
 
