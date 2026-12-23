@@ -459,6 +459,8 @@ pub(super) fn field_name(field: LineField) -> &'static str {
 }
 
 /// Marks changed rows in the Grid from now on, and registers the commands for them.
+type CanRun = fn(&RowMarks, &App) -> bool;
+
 pub fn install_row_marks(source_control: &Entity<SourceControl>, cx: &mut App) {
     let marks = cx.new(|cx| RowMarks::new(source_control.clone(), cx));
     marks.update(cx, |marks, cx| marks.follow(cx));
@@ -467,7 +469,7 @@ pub fn install_row_marks(source_control: &Entity<SourceControl>, cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|registry, _| {
-        let commands: [(_, fn(&RowMarks, &App) -> bool); 3] = [
+        let commands: [(_, CanRun); 3] = [
             (COMPARE_WITH, |it, cx| it.wanted(cx).is_some()),
             (NEXT_CHANGE, |it, _| !it.changes.is_empty()),
             (PREVIOUS_CHANGE, |it, _| !it.changes.is_empty()),

@@ -326,7 +326,7 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), ABORT, window, cx, work);
     }
 
-    pub fn switch_to(&self, target: PickedRef, window: &Window, cx: &mut App) {
+    pub(super) fn switch_to(&self, target: PickedRef, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             change_files(flow, cx, move |git, root| {
                 git.switch_to(root, target.for_git())
@@ -368,7 +368,7 @@ impl<'a> Actions<'a> {
     }
 
     /// Shows a file of the side bar in the Changes tab.
-    pub fn show_changes(&self, section: Section, path: &str, cx: &mut App) {
+    pub(super) fn show_changes(&self, section: Section, path: &str, cx: &mut App) {
         let compared = match section {
             Section::Staged => Compared::Staged,
             Section::Changes => Compared::WorkingTree,
@@ -389,19 +389,19 @@ impl<'a> Actions<'a> {
         }
     }
 
-    pub fn stage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+    pub(super) fn stage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
         Flow::queue(self.within(), STAGE, window, cx, move |git, root| {
             git.stage_part(root, &part.of, part.chosen.for_git())
         });
     }
 
-    pub fn unstage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+    pub(super) fn unstage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
         Flow::queue(self.within(), UNSTAGE, window, cx, move |git, root| {
             git.unstage_part(root, &part.of, part.chosen.for_git())
         });
     }
 
-    pub fn discard_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+    pub(super) fn discard_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let is_line = part.chosen.is_line();
             ask(cx, |_, cx| questions::discard_part(is_line, cx)).await?;
@@ -463,7 +463,7 @@ impl<'a> Actions<'a> {
     }
 
     /// Asks for a name, creates the branch at `from` or the current commit, and switches to it.
-    pub fn new_branch(&self, from: Option<PickedRef>, window: &Window, cx: &mut App) {
+    pub(super) fn new_branch(&self, from: Option<PickedRef>, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let title = "source-control-new-branch-title";
             let accept = "source-control-new-branch-now";
@@ -511,7 +511,7 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), DELETE_BRANCH, window, cx, work);
     }
 
-    pub fn merge(&self, from: PickedRef, window: &Window, cx: &mut App) {
+    pub(super) fn merge(&self, from: PickedRef, window: &Window, cx: &mut App) {
         let Some(into) = self.current(cx).and_then(Repository::head) else {
             return;
         };
