@@ -186,7 +186,7 @@ pub(crate) fn border_layer(
     Some(
         div()
             .absolute()
-            .size_full()
+            .inset_0()
             .children(lines)
             .children(handles)
             .on_drag_move(move |moved: &DragMoveEvent<CrossingDrag>, window, cx| {
