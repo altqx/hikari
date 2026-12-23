@@ -828,6 +828,10 @@ impl FontCatalogsEntity {
         self.sync_video_fonts(cx);
     }
 
+    pub(crate) fn video(&self, document: DocumentId, cx: &App) -> Option<PathBuf> {
+        self.video_fonts.read(cx).video(document).cloned()
+    }
+
     /// The fonts `window` draws `document` with besides those attached to it: its video's first,
     /// then its Project's folders and the external folder.
     pub fn font_leases(

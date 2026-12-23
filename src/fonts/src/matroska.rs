@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -121,32 +121,39 @@ fn attachment_name(a: &MatroskaAttachmentInput) -> String {
 }
 
 /// Leaves out repeated fonts and gives another font with a used name its own: `Name (2).ttf`.
-fn with_own_names(fonts: impl IntoIterator<Item = MatroskaFont>) -> Vec<MatroskaFont> {
-    let mut seen = HashSet::new();
-    let mut taken = HashSet::new();
-    let mut own = Vec::new();
-    for mut font in fonts {
-        if !seen.insert((font.name.to_lowercase(), Arc::clone(&font.data))) {
-            continue;
+#[derive(Default)]
+struct OwnNames {
+    seen: HashSet<(String, Arc<[u8]>)>,
+    taken: HashSet<String>,
+}
+
+impl OwnNames {
+    fn give(&mut self, fonts: impl IntoIterator<Item = MatroskaFont>) -> Vec<MatroskaFont> {
+        let mut own = Vec::new();
+        for mut font in fonts {
+            let known = (font.name.to_lowercase(), Arc::clone(&font.data));
+            if !self.seen.insert(known) {
+                continue;
+            }
+            let (stem, dot, extension) = match font.name.rfind('.') {
+                Some(at) if at > 0 => (&font.name[..at], ".", &font.name[at + 1..]),
+                _ => (font.name.as_str(), "", ""),
+            };
+            let numbered = (2..).map(|n| format!("{stem} ({n}){dot}{extension}"));
+            let free = std::iter::once(font.name.clone())
+                .chain(numbered)
+                .find(|name| self.taken.insert(name.to_lowercase()));
+            font.name = free.unwrap_or_default();
+            own.push(font);
         }
-        let (stem, dot, extension) = match font.name.rfind('.') {
-            Some(at) if at > 0 => (&font.name[..at], ".", &font.name[at + 1..]),
-            _ => (font.name.as_str(), "", ""),
-        };
-        let numbered = (2..).map(|n| format!("{stem} ({n}){dot}{extension}"));
-        let free = std::iter::once(font.name.clone())
-            .chain(numbered)
-            .find(|name| taken.insert(name.to_lowercase()));
-        font.name = free.unwrap_or_default();
-        own.push(font);
+        own
     }
-    own
 }
 
 /// Filters `attachments` to font payloads and sanitizes each attachment's basename.
 pub fn matroska_fonts(attachments: &[MatroskaAttachmentInput]) -> Vec<MatroskaFont> {
     let fonts = attachments.iter().filter(|a| is_font_mimetype(&a.mimetype));
-    with_own_names(fonts.map(|a| MatroskaFont {
+    OwnNames::default().give(fonts.map(|a| MatroskaFont {
         track: a.track,
         name: attachment_name(a),
         data: Arc::clone(&a.data),
@@ -162,22 +169,47 @@ pub fn matroska_fonts_from_attachments(attachments: &[MatroskaAttachment]) -> Ve
     matroska_fonts(&inputs)
 }
 
-/// Lists container attachments through `reader`, skipping non-font MIME types before reading payloads.
-pub fn read_matroska_fonts(
+/// Reads the fonts of every tab's video. A font that several videos hold is listed once, and names
+/// are unique across all of them. `None` when `cancel` was set.
+pub fn read_matroska_font_tabs(
     reader: &dyn AttachmentReader,
-    path: &Path,
+    videos: &[PathBuf],
     limits: AttachmentReadLimits,
-) -> Result<Vec<MatroskaFont>, MatroskaError> {
-    read_fonts(reader, path, limits, false)
+    cancel: &AtomicBool,
+) -> Option<Vec<MatroskaFontTab>> {
+    let mut names = OwnNames::default();
+    let mut tabs = Vec::with_capacity(videos.len());
+    for video in videos {
+        let video_path = video.to_string_lossy().into_owned();
+        let (status, fonts) = if !is_mkv_extension(&video_path) {
+            (MatroskaFontTabStatus::NotMkv, Vec::new())
+        } else {
+            match read_fonts(reader, video, limits, false) {
+                Err(_) => (MatroskaFontTabStatus::CannotOpen, Vec::new()),
+                Ok(fonts) if fonts.is_empty() => (MatroskaFontTabStatus::NoFonts, fonts),
+                Ok(fonts) => (MatroskaFontTabStatus::Fonts, names.give(fonts)),
+            }
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        tabs.push(MatroskaFontTab {
+            video_path,
+            status,
+            fonts,
+        });
+    }
+    Some(tabs)
 }
 
-/// Like [`read_matroska_fonts`], but leaves out fonts that are too large or can't be read.
+/// Reads the fonts attached to one video, without those that are too large or can't be read.
 pub fn usable_matroska_fonts(
     reader: &dyn AttachmentReader,
     path: &Path,
     limits: AttachmentReadLimits,
 ) -> Vec<MatroskaFont> {
-    read_fonts(reader, path, limits, true).unwrap_or_default()
+    let fonts = read_fonts(reader, path, limits, true).unwrap_or_default();
+    OwnNames::default().give(fonts)
 }
 
 fn read_fonts(
@@ -216,7 +248,7 @@ fn read_fonts(
             data: input.data,
         });
     }
-    Ok(with_own_names(fonts))
+    Ok(fonts)
 }
 
 /// Returns `true` if `video_path` has a `.mkv` extension (ASCII case-insensitive).

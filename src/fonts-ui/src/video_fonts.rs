@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{Context, EventEmitter, Task};
 use hikari_document::DocumentId;
-use hikari_fonts::{FontAttachment, fonts_from_mkv_enabled, memory_fonts, usable_matroska_fonts};
+use hikari_fonts::{FontAttachment, is_mkv_extension, memory_fonts, usable_matroska_fonts};
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_seams::{MemoryFont, MemoryFontSource};
 
@@ -12,7 +12,7 @@ use hikari_seams::{MemoryFont, MemoryFontSource};
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoFontsChanged;
 
-/// The fonts attached to the MKV each open document has as its video. They are read when the
+/// The video of each open document and the fonts attached to it, if it is an MKV. They are read when the
 /// document is first shown and kept until no document has that video.
 #[derive(Default)]
 pub(crate) struct VideoFontsEntity {
@@ -32,13 +32,16 @@ impl VideoFontsEntity {
             .unwrap_or_default()
     }
 
+    pub(crate) fn video(&self, document: DocumentId) -> Option<&PathBuf> {
+        self.videos.get(&document)
+    }
+
     pub(crate) fn set_videos(
         &mut self,
-        mut videos: HashMap<DocumentId, PathBuf>,
+        videos: HashMap<DocumentId, PathBuf>,
         shown: Option<DocumentId>,
         cx: &mut Context<Self>,
     ) {
-        videos.retain(|_, video| fonts_from_mkv_enabled(&video.to_string_lossy()));
         if self.videos != videos {
             self.videos = videos;
             let used: HashSet<&PathBuf> = self.videos.values().collect();
@@ -46,6 +49,7 @@ impl VideoFontsEntity {
             self.fonts.retain(|video, _| used.contains(video));
         }
         if let Some(video) = shown.and_then(|document| self.videos.get(&document))
+            && is_mkv_extension(&video.to_string_lossy())
             && !self.fonts.contains_key(video)
             && !self.reading.contains_key(video)
         {
