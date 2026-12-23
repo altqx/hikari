@@ -811,6 +811,10 @@ impl AudioBoxPlayer {
         self.inner.lock.lock().unwrap().chosen_device == ChosenDevice::Lost
     }
 
+    pub fn uses_chosen_device(&self) -> bool {
+        self.inner.lock.lock().unwrap().chosen_device == ChosenDevice::Open
+    }
+
     pub fn switch_output(&self) {
         let mut s = self.inner.lock.lock().unwrap();
         s.rescan = true;
