@@ -171,8 +171,8 @@ pub use inline_ai::{
     InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
 };
 pub use inline_bars::{
-    BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
-    register_inline_bar_source,
+    BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
+    inline_bar_order, inline_bars, register_inline_bar_source,
 };
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
@@ -226,16 +226,16 @@ pub use occlusion::{
     cuts_into_web_views,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
-    DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState, DialogCallback,
-    DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle, DialogWindowSpec,
-    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
-    SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
-    ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
-    dialog_value_type, filled_by_name, initial_dialog_result, is_modal_dialog_open, is_question,
-    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
-    same_dialog,
+    AdmitClose, ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec,
+    DialogAction, DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState,
+    DialogCallback, DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore,
+    DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle,
+    DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues,
+    SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost,
+    ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
+    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
+    is_modal_dialog_open, is_question, last_dialog_answer, named_dialog_values, open_dialog_window,
+    replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
@@ -285,8 +285,9 @@ pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_do
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
-    ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
+    ProblemsEntity, ProblemsHandle, QcMarks, ServiceRegistryGlobal, SettingsHandle,
+    SharedSessionHandle, StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest,
+    WorkspaceHandle,
 };
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;

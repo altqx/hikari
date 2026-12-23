@@ -5,15 +5,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{
     AnyElement, App, BorrowAppContext as _, ClickEvent, Context, Global, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
+    px,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
 use hikari_settings::WindowId;
+use hikari_shell::controls::ProgressBar;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
-    InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, inline_bar,
-    inline_bar_order, inline_bars, register_inline_bar_source, shell_window_of,
+    InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, active_theme,
+    colour_to_rgba, inline_bar, inline_bar_order, inline_bars, register_inline_bar_source,
+    shell_window_of,
 };
 use serde_json::Value;
 
@@ -176,6 +179,7 @@ fn query_bar_specs(query: &str, value: &Value) -> Vec<InlineBarSpec> {
             },
             icon_role: bar["icon_role"].as_str().map(str::to_owned),
             text: text(bar, "text"),
+            progress: None,
             actions: bar["actions"]
                 .as_array()
                 .into_iter()
@@ -278,6 +282,7 @@ fn startup_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         },
         icon_role: None,
         text: text(offer, "bar_text"),
+        progress: None,
         actions,
         close: command(offer, "dismiss_command"),
     }]
@@ -468,20 +473,27 @@ fn render_bar(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let actions = spec
-        .actions
-        .iter()
-        .enumerate()
-        .map(|(i, action)| {
-            let id = SharedString::from(format!("{}-action-{i}", spec.key));
-            let command = action.command.clone();
-            let strip = strip.clone();
-            action
-                .button(id)
-                .on_click(move |_, window, cx| run(&command, &strip, window, cx))
-                .into_any_element()
-        })
-        .collect();
+    let progress = spec.progress.iter().flat_map(|progress| {
+        let bar = ProgressBar::new("inline-bar-progress", Some(progress.fraction));
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        [
+            div().w(px(180.0)).child(bar).into_any_element(),
+            div()
+                .text_color(muted)
+                .child(progress.note.clone())
+                .into_any_element(),
+        ]
+    });
+    let buttons = spec.actions.iter().enumerate().map(|(i, action)| {
+        let id = SharedString::from(format!("{}-action-{i}", spec.key));
+        let command = action.command.clone();
+        let strip = strip.clone();
+        action
+            .button(id)
+            .on_click(move |_, window, cx| run(&command, &strip, window, cx))
+            .into_any_element()
+    });
+    let actions = progress.chain(buttons).collect();
     let on_close = spec.close.map(|command| {
         let strip = strip.clone();
         Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {

@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
@@ -20,6 +21,7 @@ use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
     GRID_AI_MENU, HotkeyWindow, I18nHandle, LogSeverity, MediaSessionHandle, MenuItem,
     ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice, register_panel_menu,
+    show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -60,7 +62,22 @@ const HSS_COLUMN_TOGGLES: [(&str, GridColumn, &str, &str); 2] = [
     ),
 ];
 
+const TAGS_MODE_MESSAGE_TIME: Duration = Duration::from_secs(5);
+
 const TOGGLE_FILTER_STYLE: &str = "grid.toggle_filter_style";
+
+fn show_tags_mode(mode: GridTagsMode, cx: &mut App) {
+    let message = match mode {
+        GridTagsMode::Show => "grid-tags-in-the-grid-show",
+        GridTagsMode::ReplaceWithSymbol => "grid-tags-in-the-grid-replace",
+        GridTagsMode::Hide => "grid-tags-in-the-grid-hide",
+    };
+    let Some(i18n) = cx.try_global::<I18nHandle>() else {
+        return;
+    };
+    let text = i18n.0.read(cx).get(message).into_owned();
+    show_status_message(text, TAGS_MODE_MESSAGE_TIME, cx);
+}
 
 /// Rows the Grid adds to the top of its panel ⋯ menu, in qt-final order (Main.qml `hostedMenus`, `panelOwnItems`).
 fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
@@ -1024,6 +1041,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
                 g.set_tags_mode_setting(next, cx);
                 next
             })?;
+            show_tags_mode(mode, cx);
             Ok(json!({ "mode": mode as i64 }))
         });
     });

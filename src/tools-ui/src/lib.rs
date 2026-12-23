@@ -4,9 +4,13 @@ pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
+mod find_files;
+mod find_questions;
 pub mod find_replace_panel;
+mod minor_dialogs;
 mod original_text_tools;
 pub mod problems_panel;
+mod qc_notes_panel;
 pub mod qt_controls;
 pub mod resample_dialog;
 pub mod resample_interpolate;
@@ -40,14 +44,15 @@ use hikari_export::{ExportOptions, export_document};
 use hikari_i18n::I18n;
 use hikari_seams::{NoopRegexEngine, RegexEngine};
 use hikari_shell::{
-    CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, I18nHandle, Need,
-    PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, commit_pending_edits,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
+    I18nHandle, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
+    commit_pending_edits, needs_met,
 };
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
 };
 use hikari_tools::find_replace::{
-    FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
+    FileWrite, FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
     FindQuestionInfo, FindReplace, FindReplaceHost, FindReplaceSettings, FindScope,
 };
 use serde_json::{Value, json};
@@ -86,19 +91,24 @@ pub use external_problems::{
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
-    FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
+    FindReplacePanelRegistration, FindReplacePanelView, OpenFoundFile, OpenedFound,
+    SEARCH_COMMAND_ID,
 };
 pub use hikari_shell::{ShownLines, shown_lines};
+pub use minor_dialogs::{
+    MediaHelperPath, begin_mkv_import, lyrics_problem_text, register_minor_dialogs,
+};
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
-    ProblemsPanelView, QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, QcAddEditorState,
-    QcDeleteAllPrompt, READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource,
-    SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle, apply_problem_fix,
-    compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
-    compute_reading_problems_with, line_editor_squiggles, problem_markers,
-    project_problems_to_entity, project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity,
-    severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
+    ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
+    QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
+    QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, READING_SOURCE, ReadingProblemsSettings,
+    ReadingProblemsSource, SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle,
+    apply_problem_fix, compute_graph_line_problems, compute_graph_line_problems_with,
+    compute_reading_problems, compute_reading_problems_with, line_editor_squiggles,
+    problem_markers, project_utf16_for_hidden_tags, qc_notes_menu_rows, quick_fixes_at_caret,
+    seam_severity, severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
@@ -223,7 +233,11 @@ impl FindReplaceHost for ActiveDocReadHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -314,7 +328,11 @@ impl FindReplaceHost for ActiveDocMutHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -409,7 +427,7 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     if replace_all {
         let (replaced, revision, err) = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                let mut engine = FindReplace::new(regex_engine, None);
+                let mut engine = FindReplace::new(regex_engine);
                 let mut host = ActiveDocMutHost {
                     id: doc_id,
                     name,
@@ -433,7 +451,7 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     } else {
         let (matches, revision, err) = {
             let doc = session_entity.read(cx);
-            let mut engine = FindReplace::new(regex_engine, None);
+            let mut engine = FindReplace::new(regex_engine);
             let mut host = ActiveDocReadHost {
                 id: doc_id,
                 name,
@@ -622,6 +640,20 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     }))
 }
 
+fn require_open_document(cx: &App) -> CommandAvailability {
+    if needs_met(&[Need::Document], cx) {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+type QcMenuCommand = (
+    &'static str,
+    fn(&mut ProblemsPanelView, &mut gpui::Context<ProblemsPanelView>),
+    fn(&App) -> CommandAvailability,
+);
+
 /// Registers all B6a/B6b L3 tool panels (`PanelRegistrationStore`) and global commands
 /// (`CommandRegistry`, including `GLOBAL_SHIFT_TIMES`, `GLOBAL_TIMING_POSTPROCESSOR`, and
 /// `GLOBAL_EXPORT_SUBS_AS`) on `cx`.
@@ -637,6 +669,9 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             store.register(OriginalTextPanelRegistration);
         });
     }
+
+    problems_panel::ensure_qc_notes_panel(cx);
+    hikari_shell::register_panel_menu(cx, PROBLEMS_PANEL_NAME, |_| qc_notes_menu_rows());
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
@@ -685,6 +720,99 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             reg.register_handler(FIND_REPLACE_COMMAND_ID, |args, _window, cx| {
                 run_find_replace_command(args, cx)
             });
+
+            if reg.descriptor(ADD_QC_NOTE_COMMAND_ID).is_none() {
+                reg.register(CommandDescriptor::custom(
+                    ADD_QC_NOTE_COMMAND_ID,
+                    HotkeyWindow::Global,
+                ));
+            }
+            reg.register_handler(ADD_QC_NOTE_COMMAND_ID, |args, _window, cx| {
+                let ms = args.get("ms").and_then(Value::as_i64);
+                problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
+                    panel.start_adding(ms, window, cx);
+                });
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME, "addQcNote": true }))
+            });
+            for (cmd, forward) in [
+                (problems_panel::NEXT_QC_NOTE_COMMAND_ID, true),
+                (problems_panel::PREVIOUS_QC_NOTE_COMMAND_ID, false),
+            ] {
+                if reg.descriptor(cmd).is_none() {
+                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
+                }
+                reg.register_handler(cmd, move |_args, _window, cx| {
+                    let moved = problems_panel::step_qc_note(forward, cx);
+                    Ok(json!({ "moved": moved }))
+                });
+                reg.set_availability(cmd, require_open_document);
+            }
+            if reg
+                .descriptor(problems_panel::QUICK_FIX_COMMAND_ID)
+                .is_none()
+            {
+                reg.register(CommandDescriptor::custom(
+                    problems_panel::QUICK_FIX_COMMAND_ID,
+                    HotkeyWindow::Global,
+                ));
+            }
+            reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |_args, window, cx| {
+                let Some(window) = window else {
+                    return Err(CommandError::WindowRequired(
+                        problems_panel::QUICK_FIX_COMMAND_ID.into(),
+                    ));
+                };
+                if !problems_panel::quick_fix_in_panel(window, cx) {
+                    problems_panel::quick_fix_at_caret(window, cx);
+                }
+                Ok(json!({ "handled": true }))
+            });
+            reg.set_availability(
+                ADD_QC_NOTE_COMMAND_ID,
+                problems_panel::add_qc_note_availability,
+            );
+
+            let qc_menu_commands: [QcMenuCommand; 5] = [
+                (
+                    QC_IMPORT_COMMAND_ID,
+                    ProblemsPanelView::open_qc_import,
+                    problems_panel::add_qc_note_availability,
+                ),
+                (
+                    QC_IMPORT_CLIPBOARD_COMMAND_ID,
+                    ProblemsPanelView::import_qc_clipboard,
+                    problems_panel::qc_import_clipboard_availability,
+                ),
+                (
+                    QC_EXPORT_COMMAND_ID,
+                    ProblemsPanelView::open_qc_export,
+                    problems_panel::qc_export_availability,
+                ),
+                (
+                    QC_MARK_ALL_NOT_DONE_COMMAND_ID,
+                    |p, cx| {
+                        p.mark_all_qc_notes_not_done(cx);
+                    },
+                    problems_panel::qc_mark_all_not_done_availability,
+                ),
+                (
+                    QC_DELETE_ALL_COMMAND_ID,
+                    ProblemsPanelView::delete_all_qc_notes,
+                    problems_panel::qc_delete_all_availability,
+                ),
+            ];
+            for (cmd, run, availability) in qc_menu_commands {
+                if reg.descriptor(cmd).is_none() {
+                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
+                }
+                reg.register_handler(cmd, move |_args, _window, cx| {
+                    problems_panel::in_shown_qc_notes_panel(cx, move |panel, _window, cx| {
+                        run(panel, cx);
+                    });
+                    Ok(json!({ "panel": PROBLEMS_PANEL_NAME, "command": cmd }))
+                });
+                reg.set_availability(cmd, availability);
+            }
 
             type DialogOpener = fn(Option<&mut gpui::Window>, &mut App) -> Result<(), CommandError>;
             let dialogs: [(&str, &str, &'static [Need], DialogOpener); 4] = [

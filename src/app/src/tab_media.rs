@@ -7,7 +7,7 @@ use hikari_shell::{WorkspaceChanged, WorkspaceHandle};
 use hikari_tools::AegisubFrameTimes;
 use hikari_workspace::TabMediaPaths;
 
-use crate::media_tabs::{audio_of_video, media_document};
+use crate::media_tabs::{audio_of_video, media_document, shown_document_replaced};
 use crate::video_wiring::LiveVideoHandle;
 use crate::window_media::window_state;
 
@@ -96,14 +96,20 @@ struct TabMediaStore(HashMap<DocumentId, TabMedia>);
 
 impl Global for TabMediaStore {}
 
-/// Drops a document's media when it closes.
+/// Drops a document's media when it closes, or hands it to the document that replaces it.
 pub(crate) fn install(cx: &mut App) {
     cx.default_global::<TabMediaStore>();
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
-            if let WorkspaceChanged::Closed(document) = event {
+        cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| match event {
+            WorkspaceChanged::Closed(document) => {
                 cx.global_mut::<TabMediaStore>().0.remove(document);
             }
+            WorkspaceChanged::Replaced {
+                old,
+                new,
+                keeps_video: true,
+            } => hand_over_tab_media(*old, *new, cx),
+            _ => {}
         })
         .detach();
     }
@@ -156,6 +162,17 @@ pub(crate) fn carry_tab_media(old: DocumentId, replacement: DocumentId, cx: &mut
     });
 }
 
+fn hand_over_tab_media(old: DocumentId, new: DocumentId, cx: &mut App) {
+    let Some(mut media) = tab_media(old, cx).cloned() else {
+        return;
+    };
+    if let Some(position_ms) = shown_video_position(old, cx) {
+        media.position_ms = position_ms;
+    }
+    update_tab_media(new, cx, |handed_over| *handed_over = media);
+    shown_document_replaced(old, new, cx);
+}
+
 /// Where the loaded video stands, if it is this document's.
 pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64> {
     if media_document(cx) != Some(document) {
@@ -167,4 +184,41 @@ pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64
     }
     let (timebase, _, frame) = live.timing_snapshot()?;
     Some(i64::from(timebase.ms_at(i32::try_from(frame).ok()?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::text_import_file;
+    use hikari_shell::WorkspaceEntity;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_replaced_document_leaves_its_media_to_the_new_one(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            install(cx);
+            workspace
+        });
+        let old = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let recorded = TabMedia {
+            video: "episode.mkv".into(),
+            position_ms: 1500,
+            keyframes: "episode.key".into(),
+            ..TabMedia::default()
+        };
+        cx.update(|cx| update_tab_media(old, cx, |media| *media = recorded.clone()));
+
+        let new = workspace.update(cx, |ws, cx| {
+            ws.replace_with_unsaved(old, text_import_file(&[]).document, cx)
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert_eq!(tab_media(new.expect("open"), cx), Some(&recorded));
+            assert_eq!(tab_media(old, cx), None);
+        });
+    }
 }
