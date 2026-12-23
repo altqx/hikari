@@ -535,13 +535,14 @@ The recipe for muxing this track into a video ([Muxing to MKV](../ux/mkv-mux.md)
 | Field | Value | Default |
 | --- | --- | --- |
 | `source:` | The source video, a relative path | the header's `video:` |
+| `append:` | A file that goes on where the source video ends, a relative path. Repeated, in order. Each kept track of the video goes on with the track of the same number. Empty turns off the files of the series | none |
 | `output:` | The output name pattern, with [the tokens](../ux/mkv-mux.md#output-names) | the preset's, or `mux/{video}.mkv` |
 | `title:` | The segment title, with the tokens | none |
 | `chapters:` | `hss`, `video` or `none` (Q931) | `hss` when this file has chapters, else `video` when the video has some, else `none` |
 | `legacy-font-types` | Flag (Q935) | the preset's |
 | `subset-fonts` | Flag (Q934) | the preset's |
 | `global-tags:`, `segment-info:` | A relative path | none |
-| `split:` | mkvmerge's `--split` value | none |
+| `split:` | mkvmerge's `--split` value. Empty turns off the split of the series | none |
 | `options:` | Additional mkvmerge options, as one shell-quoted line (Q947) | none |
 
 ### `[mux-track key]`

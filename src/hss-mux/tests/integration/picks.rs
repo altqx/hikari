@@ -83,6 +83,10 @@ fn no_block_or_comment_goes_away_when_choices_are_written() {
 
 # The raws are on the big disk.
 [mux]
+# The first half.
+append: ../raws/ep04b.mkv
+# The credits.
+append: ../raws/ep04c.mkv
 # Kana asked for this title.
 title: Four
 x-note: keep
@@ -112,6 +116,7 @@ later-field: 7
         ..TrackPicks::default()
     };
     let picks = MuxPicks {
+        append: vec!["../raws/ep04b.mkv".into()],
         track: vec![
             track("source audio ja", None),
             track("this", Some("English")),
@@ -128,7 +133,9 @@ later-field: 7
     let places: Vec<_> = [
         "# The raws",
         "[mux]",
+        "# The first half.\nappend: ../raws/ep04b.mkv",
         "x-note: keep",
+        "# The credits.",
         "# Kana asked for this title.",
         "[mux-track source audio ja]",
         "[mux-track this]",
@@ -219,7 +226,7 @@ impl IncludeResolver for Files {
 
 #[test]
 fn a_series_gives_choices_with_its_own_paths_and_the_episode_changes_some() {
-    let series = "HikariSub Source 1\n\n[mux]\nglobal-tags: tags.xml\noutput: done/{video}.mkv\n\n\
+    let series = "HikariSub Source 1\n\n[mux]\nappend: b.mkv\nglobal-tags: tags.xml\noutput: done/{video}.mkv\n\n\
         [mux-track source audio ja]\nname: Japanese\ntimestamps: ../ja.txt\n\n\
         [mux-track extra/more.mka#1]\nname: More\n\n\
         [mux-attachment cover.jpg]\ndrop\n\n[mux-attachment old.ttf]\ndrop\n";
@@ -232,6 +239,7 @@ fn a_series_gives_choices_with_its_own_paths_and_the_episode_changes_some() {
     let limits = IncludeLimits::default();
     let resolved = resolve_includes(&episode, "ep04.hss", &files, limits).unwrap();
     let picks = picks_with_includes(&resolved);
+    assert_eq!(picks.append, ["series/b.mkv"]);
     assert_eq!(picks.global_tags.as_deref(), Some("series/tags.xml"));
     assert_eq!(picks.output.as_deref(), Some("done/{video}.mkv"));
     let [ja, more] = &picks.track[..] else {

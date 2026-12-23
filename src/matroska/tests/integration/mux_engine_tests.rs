@@ -9,21 +9,21 @@ use hikari_matroska::mux::chapters::{
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::presets::preset_from_plan;
+use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
 };
-#[cfg(windows)]
-use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
     AttachmentEdit, GuiMessage, InPlaceTrackEdit, build_attachment_propedit_args,
-    build_header_propedit_args, edit_attachments_in_place, parse_gui_line,
+    build_header_propedit_args, edit_attachments_in_place, parse_gui_line, run_mkvmerge,
 };
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
-    MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan, MuxError,
-    MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch, TrackType,
-    VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
-    font_mime_type, mkvmerge_version, parse_mkvmerge_version, verify_muxed_output,
+    MIN_MKVTOOLNIX_VERSION, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan,
+    MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch,
+    TrackType, VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
+    find_mkvtoolnix, font_mime_type, mkvmerge_version, parse_mkvmerge_version, read_source,
+    verify_muxed_output,
 };
 use hikari_matroska::timecodes::Timecodes;
 
@@ -547,6 +547,26 @@ fn options_hold_every_choice_and_only_what_the_version_knows() {
     assert_eq!((no_chapters(before_video), no_chapters(from_video)), (1, 0));
     assert!(!options.contains(&"unticked.ass".to_owned()));
 
+    let mut longer = plan.clone();
+    longer.appended = vec!["ep04b.mkv".into(), "ep04c.mkv".into()];
+    let after = MuxTrackPlan::new("after.ass", 0, TrackType::Subtitles, "SubStationAlpha");
+    longer.tracks.push(after);
+    let options = build_mkvmerge_options(&longer, NEWEST).unwrap();
+    assert!(has_pair(&options, "--track-order", "0:0,1:0,1:1,4:0"));
+    let last = ["--no-attachments", "+", "(", "ep04c.mkv", ")"];
+    assert!(options.windows(last.len()).any(|part| part == last));
+    longer.tracks[2].delay_ms = Some(500);
+    let options = build_mkvmerge_options(&longer, NEWEST).unwrap();
+    let delays = options
+        .windows(2)
+        .filter(|pair| *pair == ["--sync", "0:500"]);
+    assert_eq!(delays.count(), 3);
+    longer.tracks[2].stretch_by = Some("24/25".into());
+    assert_eq!(
+        build_mkvmerge_options(&longer, NEWEST),
+        Err(MuxError::StretchWithAppended)
+    );
+
     let for_54 = build_mkvmerge_options(&plan, MIN_MKVTOOLNIX_VERSION).unwrap();
     assert!(options.contains(&"--track-enabled-flag".to_owned()));
     assert!(!for_54.contains(&"--track-enabled-flag".to_owned()));
@@ -681,7 +701,80 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
         version: NEWEST,
         bundled: false,
     };
-    let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}, |_| Ok(Vec::new())).unwrap_err();
+    let refused = run_mkvmerge(
+        &tools,
+        &plan,
+        &MayReplace::anything(),
+        None,
+        |_| {},
+        |_| Ok(Vec::new()),
+    )
+    .unwrap_err();
     assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
+}
+
+#[test]
+fn a_split_output_gets_every_part_or_none() {
+    let Ok(tools) = find_mkvtoolnix(None, None) else {
+        return;
+    };
+    let tmp = TempDir::new("split");
+    let video = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/playback/h264-open-gop.mkv");
+    let source = read_source(&tools, &video, None).unwrap();
+    let output = tmp.path.join("ep [{crc32}].mkv");
+    let inputs = MuxInputs {
+        source_file: &video,
+        source: &source,
+        subtitles: &[],
+        hss_chapters: None,
+        tokens: &tokens(),
+    };
+    let mut plan = build_plan_from_preset(&MuxPreset::default(), inputs, output).unwrap();
+    let mut names_of = |split: &str, name: &str| {
+        plan.split = Some(split.to_owned());
+        plan.output_path = tmp.path.join(split.split(':').next().unwrap()).join(name);
+        let folder = plan.output_path.parent().unwrap();
+        fs::create_dir_all(folder).unwrap();
+        let made = run_mkvmerge(
+            &tools,
+            &plan,
+            &MayReplace::default(),
+            None,
+            |_| {},
+            |_| Ok(Vec::new()),
+        )
+        .unwrap();
+        assert_ne!(made.state(), MuxJobState::Failed, "{made:?}");
+        assert!(made.final_output.is_file());
+        let names = fs::read_dir(folder).unwrap().flatten();
+        let mut names: Vec<_> = names
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let again = run_mkvmerge(
+            &tools,
+            &plan,
+            &MayReplace::default(),
+            None,
+            |_| {},
+            |_| Ok(Vec::new()),
+        );
+        let is_refused = matches!(again, Err(MuxError::OutputExists { .. }));
+        (names, plan.first_output(), is_refused)
+    };
+    let (names, first, is_refused) = names_of("frames:20", "ep.mkv");
+    assert_eq!(names, ["ep-001.mkv", "ep-002.mkv"]);
+    assert!(first.ends_with("ep-001.mkv") && is_refused);
+    let one_part = "parts:00:00:00-00:00:00.5,+00:00:01-00:00:02";
+    let (names, first, is_refused) = names_of(one_part, "ep.mkv");
+    assert_eq!(names, ["ep.mkv"]);
+    assert!(first.ends_with("ep.mkv") && is_refused);
+    let (names, ..) = names_of("timestamps:00:00:01", "ep [{crc32}].mkv");
+    let parts = names.iter().map(|name| name.rsplit_once("]-").unwrap());
+    let (sums, mut numbers): (Vec<_>, Vec<_>) = parts.unzip();
+    numbers.sort_unstable();
+    assert_eq!(numbers, ["001.mkv", "002.mkv"]);
+    assert_ne!(sums[0], sums[1]);
 }

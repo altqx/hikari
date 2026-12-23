@@ -290,16 +290,21 @@ impl Script {
 
     /// Refuses an output that is one of the files the user made this from. mkvmerge only sees
     /// copies of them.
-    fn refuse_own_files(&self, output: &Path, video: Option<&Video>) -> Result<(), MuxError> {
-        refuse_subtitles_as_output(output)?;
-        let place = output_place(output);
+    fn refuse_own_files(&self, plan: &MuxPlan, video: Option<&Video>) -> Result<(), MuxError> {
+        plan.refuse_linked_parts()?;
+        let mut places = plan.existing_outputs();
+        places.push(plan.first_output());
+        for output in &mut places {
+            refuse_subtitles_as_output(output)?;
+            *output = output_place(output);
+        }
         let hss = self.hss.iter().flat_map(|hss| &hss.includes);
         let video = video.into_iter().flat_map(|video| {
             let added = video.added.iter().map(|added| &added.file);
             added.chain([&video.file])
         });
         let mut own = self.document.iter().chain(hss).chain(video);
-        if own.any(|file| output_place(file) == place) {
+        if own.any(|file| places.contains(&output_place(file))) {
             return Err(MuxError::OutputReplacesInput);
         }
         Ok(())

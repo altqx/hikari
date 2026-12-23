@@ -94,6 +94,9 @@ impl FontInputs {
         let video = plan.tracks.iter().find(|track| track.from_source);
         if let Some(video) = video.filter(|_| source.container_type == MATROSKA) {
             inputs.read_video(tools, source, &video.source_file, plan, cancel)?;
+            for (at, file) in plan.appended.iter().enumerate() {
+                inputs.read_appended(tools, at, file, plan, cancel)?;
+            }
         }
         for (track, planned) in plan.tracks.iter().enumerate() {
             if planned.from_source || planned.codec != ASS_CODEC {
@@ -142,6 +145,34 @@ impl FontInputs {
         extract_to_files(tools, video, MatroskaPart::Tracks, &files, Some(cancel))?;
         for (track, file) in &texts {
             self.add_text(track, file)?;
+        }
+        Ok(())
+    }
+
+    /// The subtitles that go on in the ones of the video.
+    fn read_appended(
+        &mut self,
+        tools: &MkvToolNixTools,
+        at: usize,
+        file: &Path,
+        plan: &MuxPlan,
+        cancel: &AtomicBool,
+    ) -> Result<(), MuxError> {
+        let source = read_source(tools, file, Some(cancel))?;
+        if source.container_type != MATROSKA {
+            return Ok(());
+        }
+        let has = |track: &&MuxTrackPlan| {
+            let mut same = source.tracks.iter();
+            same.any(|other| other.id == track.source_track_id && other.codec == ASS_CODEC)
+        };
+        let of_video = plan.tracks.iter().filter(|track| track.from_source);
+        for track in of_video.filter(has) {
+            let id = track.source_track_id;
+            let text = self.folder.join(format!("appended-{at}-{id}.ass"));
+            let part = [(id, text.clone())];
+            extract_to_files(tools, file, MatroskaPart::Tracks, &part, Some(cancel))?;
+            self.add_text(track, &text)?;
         }
         Ok(())
     }

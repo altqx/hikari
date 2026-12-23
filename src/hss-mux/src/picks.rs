@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::{iter, mem};
 
 use hikari_hss::{
@@ -54,6 +54,7 @@ fn picks_in<'a>(
 ) -> MuxPicks {
     let of_file = mux.map(|mux| MuxPicks {
         source: mux.source.clone(),
+        append: mux.append.clone(),
         output: mux.output.clone(),
         title: mux.title.clone(),
         chapters: mux.chapters.map(|chapters| match chapters {
@@ -304,6 +305,7 @@ fn put_mux(blocks: &mut Vec<HssBlock>, picks: &MuxPicks) {
 
 fn set_mux(mux: &mut MuxBlock, picks: &MuxPicks) {
     mux.source.clone_from(&picks.source);
+    mux.append.clone_from(&picks.append);
     mux.output.clone_from(&picks.output);
     mux.title.clone_from(&picks.title);
     mux.chapters = picks.chapters.map(|chapters| match chapters {
@@ -325,15 +327,21 @@ fn set_mux(mux: &mut MuxBlock, picks: &MuxPicks) {
 /// Moves the comments above fields that `written`, the block as text, doesn't have to its end.
 fn keep_comments_of_removed_fields(meta: &mut BlockMeta, written: &[u8]) {
     let written = String::from_utf8_lossy(written);
-    let is_written = |key: &str| {
-        written.lines().any(|line| {
+    let times_written = |key: &str| {
+        let is_field = |line: &&str| {
             let rest = line.strip_prefix(key);
             rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-        })
+        };
+        written.lines().filter(is_field).count()
     };
+    let mut times_kept: HashMap<String, usize> = HashMap::new();
     let (kept, removed): (Vec<_>, Vec<_>) = mem::take(&mut meta.field_comments)
         .into_iter()
-        .partition(|(key, _)| is_written(key));
+        .partition(|(key, _)| {
+            let times = times_kept.entry(key.clone()).or_default();
+            *times += 1;
+            *times <= times_written(key)
+        });
     meta.field_comments = kept;
     let removed = removed.into_iter().flat_map(|(_, comments)| comments);
     meta.trailing_comments.splice(..0, removed);

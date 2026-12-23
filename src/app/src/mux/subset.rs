@@ -10,7 +10,9 @@ use hikari_fonts::subset::{
 };
 use hikari_matroska::mux::picks::free_name;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
-use hikari_matroska::mux::{MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan, font_mime_type};
+use hikari_matroska::mux::{
+    MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan, font_mime_type,
+};
 
 use super::fonts::{Font, FontProof, Text};
 use super::{not_writable, unreadable};
@@ -313,7 +315,7 @@ pub(super) fn run(
     tools: &MkvToolNixTools,
     plan: MuxPlan,
     proof: Option<FontProof>,
-    may_replace: bool,
+    may_replace: &MayReplace,
     cancel: &AtomicBool,
     report: impl FnMut(&GuiMessage),
 ) -> Result<MuxRunOutcome, MuxError> {

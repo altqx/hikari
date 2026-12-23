@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mux::error::{not_writable, unreadable};
 use crate::mux::presets::stays_inside;
-use crate::mux::{MuxError, MuxPlan, output_place};
+use crate::mux::{MayReplace, MuxError, MuxPlan, OutputPlaces};
 
 const MOST_QUEUE_BYTES: u64 = 16 << 20;
 /// The log of a job has every note.
@@ -35,14 +35,13 @@ pub struct MuxJob {
     pub id: u64,
     pub label: String,
     pub plan: MuxPlan,
-    /// Whether the user agreed to replace a file that is in the output's place.
-    pub may_replace: bool,
-    /// Whether `may_replace` is only for a file that HikariSub muxed.
     #[serde(default)]
-    pub replaces_only_muxed: bool,
-    /// Where the output goes, whatever its path looks like.
+    pub replaces: MayReplace,
+    /// The jobs whose outputs, once made, this one may replace.
     #[serde(default)]
-    pub place: PathBuf,
+    pub replaces_outputs_of: Vec<u64>,
+    #[serde(default)]
+    pub places: OutputPlaces,
     #[serde(default)]
     pub confined: Option<Confined>,
     pub state: MuxJobState,
@@ -86,14 +85,21 @@ impl Confined {
     }
 }
 
+/// A file that a job in the queue writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedOutput {
+    pub job: u64,
+    pub file: PathBuf,
+    /// Whether it is the first of the parts that both write.
+    pub has_other_parts: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct NewMuxJob {
     pub label: String,
     pub plan: MuxPlan,
-    pub may_replace: bool,
-    pub replaces_only_muxed: bool,
-    /// See [`output_place`].
-    pub place: PathBuf,
+    pub replaces: MayReplace,
+    pub replaces_outputs_of: Vec<u64>,
     pub confined: Option<Confined>,
 }
 
@@ -137,10 +143,10 @@ impl MuxQueue {
         self.jobs.push(MuxJob {
             id,
             label: job.label,
+            places: OutputPlaces::of(&job.plan),
             plan: job.plan,
-            may_replace: job.may_replace,
-            replaces_only_muxed: job.replaces_only_muxed,
-            place: job.place,
+            replaces: job.replaces,
+            replaces_outputs_of: job.replaces_outputs_of,
             confined: job.confined,
             state: MuxJobState::Pending,
             progress: None,
@@ -161,11 +167,31 @@ impl MuxQueue {
         self.jobs.iter().filter(|job| job.state.is_active()).count()
     }
 
-    pub fn will_write(&self, output: &Path) -> bool {
-        let place = output_place(output);
-        self.jobs
-            .iter()
-            .any(|job| job.state.is_active() && job.place == place)
+    /// What the jobs that haven't ended write in the places of `plan`.
+    pub fn will_write(&self, plan: &MuxPlan) -> Vec<QueuedOutput> {
+        let places = OutputPlaces::of(plan);
+        let jobs = self.jobs.iter().filter(|job| job.state.is_active());
+        let jobs = jobs.filter(|job| job.places.meet(&places));
+        let outputs = jobs.map(|job| {
+            let both_split = job.plan.has_numbered_parts() && plan.has_numbered_parts();
+            QueuedOutput {
+                job: job.id,
+                file: match job.plan.has_numbered_parts() {
+                    true => plan.first_output(),
+                    false => job.plan.output_path.clone(),
+                },
+                has_other_parts: both_split,
+            }
+        });
+        outputs.collect()
+    }
+
+    /// Lets the jobs whose user agreed to replace what job `id` makes replace `files`.
+    pub fn made(&mut self, id: u64, files: &[PathBuf]) {
+        let jobs = self.jobs.iter_mut().filter(|job| job.state.is_active());
+        for job in jobs.filter(|job| job.replaces_outputs_of.contains(&id)) {
+            job.replaces.agree(files.iter().cloned());
+        }
     }
 
     /// The next job to start while `at_once` may run, passing over one whose output is being written.
@@ -178,7 +204,7 @@ impl MuxQueue {
         if running().count() >= at_once {
             return None;
         }
-        let is_free = |job: &&MuxJob| running().all(|other| other.place != job.place);
+        let is_free = |job: &&MuxJob| running().all(|other| !other.places.meet(&job.places));
         self.jobs
             .iter()
             .filter(|job| job.state == MuxJobState::Pending)
@@ -252,8 +278,8 @@ impl MuxQueue {
             .filter_map(|job| serde_json::from_value(job).ok())
             .collect();
         for job in &mut jobs {
-            if job.place.as_os_str().is_empty() {
-                job.place = output_place(&job.plan.output_path);
+            if job.places.is_unknown() {
+                job.places = OutputPlaces::of(&job.plan);
             }
         }
         let used = jobs.iter().map(|job| job.id).max().unwrap_or_default();
@@ -289,6 +315,7 @@ pub fn keep_files(plan: &mut MuxPlan, from: &Path, into: &Path) -> Result<(), Mu
     let attached = plan.attachments.iter_mut();
     let files = tracks
         .chain(named.into_iter().flatten())
+        .chain(&mut plan.appended)
         .chain(in_sources.map(|attachment| &mut attachment.source_file))
         .chain(attached.map(|attachment| &mut attachment.path));
     for file in files {
@@ -324,7 +351,6 @@ mod tests {
             let id = queue.new_id();
             let job = NewMuxJob {
                 label: output.to_owned(),
-                place: output_place(Path::new(output)),
                 plan: plan(output),
                 ..NewMuxJob::default()
             };
@@ -335,7 +361,54 @@ mod tests {
             queue.job_mut(id)?.state = MuxJobState::Running;
             Some(id)
         };
-        assert!(queue.will_write(Path::new("./new/../a.mkv")));
+        let writes = |queue: &MuxQueue, plan: &MuxPlan| {
+            let outputs = queue.will_write(plan).into_iter();
+            let outputs = outputs.map(|output| (output.job, output.file, output.has_other_parts));
+            outputs.collect::<Vec<_>>()
+        };
+        assert_eq!(writes(&queue, &plan("./new/../a.mkv")).len(), 2);
+        assert!(queue.will_write(&plan("ep-002.mkv")).is_empty());
+        let split = MuxPlan {
+            split: Some("size:1G".to_owned()),
+            ..plan("ep.mkv")
+        };
+        let job = NewMuxJob {
+            plan: split.clone(),
+            ..NewMuxJob::default()
+        };
+        let mut with_parts = MuxQueue::default();
+        with_parts.add(1, job);
+        let single = plan("ep-002.mkv");
+        let expected = [(1, "ep-002.mkv".into(), false)];
+        assert_eq!(writes(&with_parts, &single), expected);
+        assert_eq!(
+            writes(&with_parts, &split),
+            [(1, "ep-001.mkv".into(), true)]
+        );
+        for other in ["ep.mkv", "ep-1080.mkv", "ep-0002.mkv"] {
+            assert!(with_parts.will_write(&plan(other)).is_empty(), "{other}");
+        }
+        let mut with_episode = MuxQueue::default();
+        let episode = NewMuxJob {
+            plan: single,
+            ..NewMuxJob::default()
+        };
+        with_episode.add(1, episode);
+        assert_eq!(
+            writes(&with_episode, &split),
+            [(1, "ep-002.mkv".into(), false)]
+        );
+        let after_it = NewMuxJob {
+            plan: split,
+            replaces_outputs_of: vec![1],
+            ..NewMuxJob::default()
+        };
+        with_episode.add(2, after_it);
+        with_episode.made(1, &["ep-002.mkv".into()]);
+        with_episode.made(3, &["ep-003.mkv".into()]);
+        let agreed = with_episode.job(2).unwrap().replaces.files.iter();
+        let agreed: Vec<_> = agreed.map(|agreed| agreed.file.as_path()).collect();
+        assert_eq!(agreed, [Path::new("ep-002.mkv")]);
         assert_eq!(start(&mut queue, 1), Some(1));
         assert_eq!(start(&mut queue, 1), None);
         assert_eq!(start(&mut queue, 3), Some(3));
