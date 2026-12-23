@@ -525,10 +525,10 @@ impl RenderOnce for Button {
             .when_some(self.aria_description, |button, description| {
                 button.aria_description(description)
             })
-            .h(px(if icon_only {
-                ICON + 6.0
-            } else {
-                self.height.unwrap_or_else(|| button_height(window, cx))
+            .h(px(match self.height {
+                Some(height) => height,
+                None if icon_only => ICON + 6.0,
+                None => button_height(window, cx),
             }))
             .when(self.opens_list, |button| button.w_full())
             .min_w(px(if self.elide || icon_only || self.opens_list {
