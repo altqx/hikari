@@ -328,4 +328,10 @@ fn letters_typed_in_a_full_screen_field_stay_out_of_the_video_shortcuts(cx: &mut
     assert!(panel.read_with(vcx, |panel, _| panel.is_typesetting_fullscreen()));
     let family = tools.read_with(vcx, |tools, _| tools.active_family());
     assert_eq!(family, Family::Hydra);
+
+    let field = vcx.update(|window, cx| window.focused(cx));
+    vcx.simulate_keystrokes("tab");
+    assert_ne!(vcx.update(|window, cx| window.focused(cx)), field);
+    vcx.simulate_keystrokes("shift-tab");
+    assert_eq!(vcx.update(|window, cx| window.focused(cx)), field);
 }
