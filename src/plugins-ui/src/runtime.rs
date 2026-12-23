@@ -755,6 +755,13 @@ impl PluginRuntimeGlobal {
         })
     }
 
+    pub(crate) fn sync_all_plugin_shortcuts_to_keymap(&self, cx: &mut App) {
+        let plugins: Vec<String> = self.with_state(|st| st.plugins.keys().cloned().collect());
+        for plugin in plugins {
+            self.sync_plugin_shortcuts_to_keymap(&plugin, cx);
+        }
+    }
+
     /// Mirrors `plugin_id`'s enabled/disabled commands into the L2 [`KeymapHandle`] global (#2166).
     pub fn sync_plugin_shortcuts_to_keymap(&self, plugin_id: &str, cx: &mut App) {
         let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {

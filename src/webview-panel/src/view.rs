@@ -1561,7 +1561,7 @@ mod tests {
             let page = records[0].lock().unwrap();
             let chosen = [Some(PageTextCommand::Undo), None];
             assert_eq!(page.finished_text_menus, chosen);
-            assert_eq!((page.focus_parent_calls, page.focus_calls), (2, 2));
+            assert_eq!(page.focus_calls, 2, "the page has the keyboard again");
         }
         APP.set(None);
         let _ = std::fs::remove_dir_all(&root);

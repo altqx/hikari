@@ -370,11 +370,17 @@ fn a_new_portable_copy_names_the_normal_profile_once_and_changes_neither() {
     let env = UserFolderEnv {
         portable: true,
         program_folder: Some(program.clone()),
+        windows: cfg!(windows),
+        app_data: Some(home.join("config").to_string_lossy().into_owned()),
         xdg_config_home: Some(home.join("config").to_string_lossy().into_owned()),
         xdg_data_home: Some(home.join("data").to_string_lossy().into_owned()),
         ..Default::default()
     };
-    let profile = home.join("config").join("hikarisub");
+    let profile = home.join("config").join(if cfg!(windows) {
+        "HikariSub"
+    } else {
+        "hikarisub"
+    });
     write_file(&profile.join("settings.toml"), b"theirs");
     let folder = UserFolder::locate(&env);
     let old = OldAppFolders::of(&env);
