@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, Styled,
-    Subscription, TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement,
+    Render, Styled, Subscription, TestAppContext, VisualTestContext, Window, actions, div, point,
+    px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -15,13 +16,14 @@ use hikari_i18n::{I18n, Pseudo};
 use hikari_settings::Tier;
 use hikari_shell::controls::{TextField, TierTransfer, tier_transfer_menu};
 use hikari_shell::{
-    CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
-    GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
-    I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
-    ensure_theme_initialized, escape_is_free, focus_stays, hotkey_id_of, install_shell_globals,
-    keep_shell_keys_reachable, open_dialog_window, register_submenu_closed,
-    register_submenu_provider, route_shell_keys, update_context_menu,
+    AppDialog, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost,
+    DialogWindowSpec, GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode,
+    HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapHandle, LiteralMenuItem,
+    MenuBarHost, MenuBarModel, MenuItem, RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost,
+    ToastLevel, TopMenu, dialog_window_handle, ensure_theme_initialized, escape_is_free,
+    focus_stays, hotkey_id_of, install_shell_globals, keep_shell_keys_reachable,
+    open_dialog_window, register_submenu_closed, register_submenu_provider, route_shell_keys,
+    show_dialog_window, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -500,6 +502,23 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         clicked.lock().unwrap().take()
     };
 
+    let in_the_corner = clicked.clone();
+    vcx.update(|window, cx| {
+        let spec = ContextMenuSpec::new(point(px(580.0), px(380.0)), (0..=2).map(row).collect())
+            .on_activate(move |id, _, _, _| {
+                *in_the_corner.lock().unwrap() = Some(id.to_owned());
+                true
+            });
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_click(point(px(590.0), px(390.0)), Modifiers::default());
+    assert_eq!(
+        clicked.lock().unwrap().take().as_deref(),
+        Some("ROW_2"),
+        "a menu that doesn't fit slides back into the window instead of flipping"
+    );
+
     let (top, bottom) = (6.0, 394.0);
     assert_eq!(row_at(vcx, "down", top).as_deref(), Some("ROW_0"));
     assert_eq!(row_at(vcx, "end", bottom).as_deref(), Some("ROW_40"));
@@ -526,6 +545,30 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
     );
     vcx.simulate_click(on_first_row, Modifiers::default());
     assert_eq!(clicked.lock().unwrap().take().as_deref(), Some("ROW_0"));
+
+    i18n.update(vcx, |i18n, cx| i18n.set_pseudo(Pseudo::RightToLeft, cx));
+    let button = Bounds::new(point(px(200.0), px(80.0)), size(px(30.0), px(20.0)));
+    let at_button = || ContextMenuSpec::new(button.bottom_left(), vec![row(0)]);
+    for (spec, x) in [
+        (at_button(), 240.0),
+        (at_button().below(button), 240.0),
+        (at_button().below_right(button), 190.0),
+    ] {
+        let clicked_cb = clicked.clone();
+        let spec = spec.on_activate(move |id, _, _, _| {
+            *clicked_cb.lock().unwrap() = Some(id.to_owned());
+            true
+        });
+        vcx.update(|window, cx| hikari_shell::show_context_menu(window, cx, spec));
+        vcx.run_until_parked();
+        vcx.simulate_click(point(px(x), px(110.0)), Modifiers::default());
+        assert_eq!(
+            clicked.lock().unwrap().take().as_deref(),
+            Some("ROW_0"),
+            "right-to-left menu covers x {x}"
+        );
+        vcx.simulate_keystrokes("escape");
+    }
 }
 
 #[gpui::test]
@@ -648,6 +691,95 @@ fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
     in_dialog.simulate_keystrokes("escape");
     in_dialog.run_until_parked();
     assert_eq!(chosen.lock().unwrap().len(), 2);
+    assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
+}
+
+struct FocusedNote(FocusHandle);
+
+impl Render for FocusedNote {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.0)
+    }
+}
+
+impl Focusable for FocusedNote {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.0.clone()
+    }
+}
+
+impl DialogContent for FocusedNote {}
+impl AppDialog for FocusedNote {}
+
+#[gpui::test]
+fn a_dialog_asked_for_twice_at_once_opens_once_and_closes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(i18n))));
+    vcx.update(|_, cx| {
+        for _ in 0..2 {
+            show_dialog_window(
+                DialogWindowSpec::new("settings", "Settings"),
+                |_, cx| cx.new(|cx| FocusedNote(cx.focus_handle())),
+                cx,
+            );
+        }
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.windows().len(), 2);
+    let window = vcx
+        .update(|_, cx| dialog_window_handle("settings", cx)?.window(cx))
+        .expect("the dialog opened");
+    let mut in_dialog = VisualTestContext::from_window(window, vcx);
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert_eq!(vcx.windows().len(), 1);
+}
+
+struct ClosingForm(Option<FocusHandle>);
+
+impl Render for ClosingForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().children(self.0.as_ref().map(|button| div().track_focus(button)))
+    }
+}
+
+impl DialogContent for ClosingForm {}
+
+#[gpui::test]
+fn escape_closes_a_dialog_window_whose_focused_control_went_away(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(i18n))));
+    let form = vcx.new(|cx| ClosingForm(Some(cx.focus_handle())));
+    let dialog = vcx
+        .update(|window, cx| {
+            let spec = DialogWindowSpec::new("settings", "Settings");
+            open_dialog_window(window, cx, form.clone(), spec)
+        })
+        .expect("the window has a dialog host");
+    vcx.run_until_parked();
+    let window = vcx
+        .update(|_, cx| dialog.window(cx))
+        .expect("the dialog opened");
+    let mut in_dialog = VisualTestContext::from_window(window, vcx);
+
+    let button = form.read_with(&in_dialog, |form, _| form.0.clone().unwrap());
+    in_dialog.update(|window, cx| window.focus(&button, cx));
+    in_dialog.run_until_parked();
+    form.update(&mut in_dialog, |form, cx| {
+        form.0 = None;
+        cx.notify();
+    });
+    in_dialog.run_until_parked();
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
     assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
 }
 
@@ -1005,6 +1137,25 @@ fn a_recorded_key_press_is_stored_by_its_key_and_runs(cx: &mut TestAppContext) {
             press(vcx, reported, false);
             assert_eq!(runs.load(Ordering::SeqCst), before + 1, "main Enter");
         }
+    }
+
+    for (keystroke, window, on_numpad, expected) in [
+        ("alt-up", HotkeyWindow::Grid, false, true),
+        ("alt-up", HotkeyWindow::Grid, true, false),
+        ("ctrl-up", HotkeyWindow::Grid, true, true),
+    ] {
+        press(vcx, keystroke, on_numpad);
+        let found = vcx.update(|_, cx| {
+            let keymap = cx.global::<KeymapHandle>().0.read(cx).keymap();
+            let keystroke = Keystroke::parse(keystroke).unwrap();
+            keymap
+                .resolve_keystroke(window, &keystroke, false, false)
+                .is_some()
+        });
+        assert_eq!(
+            found, expected,
+            "{keystroke} on the number pad: {on_numpad}"
+        );
     }
 }
 

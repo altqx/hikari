@@ -67,7 +67,7 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = Self::active_session(cx) else {
+        let Some(session) = self.own_session(cx) else {
             return;
         };
         let Some(title) = session
@@ -149,7 +149,7 @@ impl GridView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let edit = self.group_description.as_ref()?;
-        if Self::active_session(cx).as_ref() != Some(&edit.session) {
+        if self.own_session(cx).as_ref() != Some(&edit.session) {
             self.group_description = None;
             let grid_focus = self.focus_handle.clone();
             window.defer(cx, move |window, cx| window.focus(&grid_focus, cx));

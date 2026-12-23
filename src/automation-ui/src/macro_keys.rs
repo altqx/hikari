@@ -7,7 +7,7 @@ use hikari_automation::{
 use hikari_hotkeys::{
     MacroProblem, RegisteredMacroCommand, UnusableMacro, is_plugin_command, legacy_name_of,
 };
-use hikari_lua_protocol::ScriptStatus;
+use hikari_lua_protocol::{ScriptState, ScriptStatus};
 use hikari_settings::AutomationHotkey;
 use hikari_shell::{CommandRegistry, KeymapEntity, KeymapHandle};
 use serde_json::json;
@@ -51,6 +51,41 @@ fn problem_of(problem: AliasProblem) -> MacroProblem {
         AliasProblem::OrdinalOutOfRange => MacroProblem::NoSuchMacro,
         AliasProblem::RegistrationChanged => MacroProblem::Changed,
     }
+}
+
+/// Says why a shortcut imported for a macro would run nothing with the scripts loaded now; empty
+/// when it works or its script is still loading.
+pub fn imported_macro_problems(cx: &mut App) -> impl Fn(&str) -> String + Send + Sync + use<> {
+    let scripts = runtime(cx).ok().map(|handle| {
+        let registry = handle.update(cx, |rt, _| rt.registry().clone());
+        (registry, handle.read(cx).scripts().to_vec())
+    });
+    move |alias| {
+        let problem = scripts
+            .as_ref()
+            .and_then(|(registry, scripts)| imported_macro_problem(alias, registry, scripts));
+        problem.unwrap_or_default().to_owned()
+    }
+}
+
+fn imported_macro_problem(
+    alias: &str,
+    registry: &AutomationRegistry,
+    scripts: &[ScriptStatus],
+) -> Option<&'static str> {
+    let file = alias.rsplit_once(':').map_or(alias, |(file, _)| file);
+    let mut same_file = scripts.iter().filter(|s| script_file_name(&s.path) == file);
+    if same_file.any(|s| s.state == ScriptState::Loading) {
+        return None;
+    }
+    Some(match registry.resolve(alias, None).problem? {
+        AliasProblem::MissingScript => "no loaded script has this file name",
+        AliasProblem::BasenameCollision => "several loaded scripts have this file name",
+        AliasProblem::OrdinalOutOfRange => "the script has no macro of this ordinal",
+        AliasProblem::MalformedAlias | AliasProblem::RegistrationChanged => {
+            "the script's registration differs"
+        }
+    })
 }
 
 /// Whether several loaded scripts share the file name, so a shortcut can't tell their macros apart.
@@ -118,7 +153,8 @@ pub(crate) fn sync(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                 let ordinal = usize::try_from(identity.ordinal).unwrap_or_default();
                 let (path, guarded) = (identity.script_path.clone(), identity.script_path.clone());
                 registry.register_handler(id, move |_, _, cx| {
-                    let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&path, ordinal, cx));
+                    let ran =
+                        runtime(cx)?.update(cx, |rt, cx| rt.run_from_shortcut(&path, ordinal, cx));
                     Ok(json!({ "ran": ran }))
                 });
                 registry.set_api_guard(id, script_guard(move |_| Some(guarded.clone())));
@@ -156,4 +192,45 @@ pub(crate) fn keys_of(id: &str, cx: &App) -> Option<(String, String)> {
     let keymap = keymap.read(cx);
     let (_, accel) = keymap.script_registry().active_shortcut(id)?;
     Some((keymap.display_shortcut_for(id, None)?, accel.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_automation::RegisteredScript;
+
+    use super::*;
+
+    #[test]
+    fn an_imported_shortcut_names_its_problem_unless_its_script_is_still_loading() {
+        let mut registry = AutomationRegistry::new();
+        for path in ["/a/one.lua", "/a/twice.lua", "/b/twice.lua"] {
+            registry.set_script(RegisteredScript {
+                path: path.to_owned(),
+                sha256: String::new(),
+                macros: vec!["First".to_owned()],
+            });
+        }
+        let loading = [ScriptStatus {
+            path: "/a/late.lua".to_owned(),
+            state: ScriptState::Loading,
+            ..ScriptStatus::default()
+        }];
+        let cases = [
+            ("one.lua:0", None),
+            ("late.lua:0", None),
+            ("one.lua:1", Some("the script has no macro of this ordinal")),
+            ("gone.lua:0", Some("no loaded script has this file name")),
+            (
+                "twice.lua:0",
+                Some("several loaded scripts have this file name"),
+            ),
+        ];
+        for (alias, problem) in cases {
+            assert_eq!(
+                imported_macro_problem(alias, &registry, &loading),
+                problem,
+                "{alias}"
+            );
+        }
+    }
 }

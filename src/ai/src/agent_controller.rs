@@ -19,12 +19,12 @@ use crate::cited_answer::{
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
 use crate::instructions::agent_instructions;
 use crate::model_picker::{
-    ModelPickerGroup, ModelPickerModel, ModelPickerRequest, ModelPickerRow,
-    filter_model_picker_rows, model_picker_items,
+    ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, ModelPickerTexts,
+    model_picker_items,
 };
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id};
 use crate::providers::{
-    AGENT_PROVIDER_PREFIX, Config, Model, ModelRef, context_window_of, external_agent_of,
+    AGENT_PROVIDER_PREFIX, Config, Model, ModelRef, Preset, context_window_of, external_agent_of,
 };
 use crate::tasks::{TaskScope, TaskStatus, task_status_id};
 use crate::thread::{AgentThread, ThreadRepository};
@@ -60,18 +60,28 @@ pub fn model_value(model: &ModelRef) -> String {
     format!("{}\t{}", model.provider_id, model.model_id)
 }
 
-fn failure_text(failure: &AgentModelsFailure) -> String {
+/// Why the picker can't offer an agent's or provider's models, worded by the UI in its language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentPickerText<'a> {
+    SignInWith(&'a str),
+    AddKeyFor(&'a str),
+    AgentRefused,
+    NoComponent,
+    TimedOut,
+    NoList,
+}
+
+pub type AgentPickerWords<'a> = &'a dyn Fn(AgentPickerText<'_>) -> String;
+
+fn failure_text(failure: &AgentModelsFailure, words: AgentPickerWords<'_>) -> String {
     match failure.kind {
-        AgentModelsFailureKind::Refused => "This agent can’t start here".to_owned(),
-        AgentModelsFailureKind::NoComponent => "AI component isn’t ready".to_owned(),
-        AgentModelsFailureKind::TimedOut => "It took longer than 30 seconds.".to_owned(),
-        AgentModelsFailureKind::Failed => {
-            if failure.detail.is_empty() {
-                "The agent sent no list.".to_owned()
-            } else {
-                failure.detail.clone()
-            }
+        AgentModelsFailureKind::Refused => words(AgentPickerText::AgentRefused),
+        AgentModelsFailureKind::NoComponent => words(AgentPickerText::NoComponent),
+        AgentModelsFailureKind::TimedOut => words(AgentPickerText::TimedOut),
+        AgentModelsFailureKind::Failed if failure.detail.is_empty() => {
+            words(AgentPickerText::NoList)
         }
+        AgentModelsFailureKind::Failed => failure.detail.clone(),
     }
 }
 
@@ -177,6 +187,10 @@ pub trait AgentWorkspaceHost: Send + Sync {
     fn open_url(&self, _url: &str) -> bool {
         false
     }
+    /// Opens `path` in the program the system uses for it.
+    fn open_file(&self, _path: &Path) -> bool {
+        false
+    }
     fn edit_script(&self, _path: &Path) -> bool {
         false
     }
@@ -205,7 +219,7 @@ struct AgentModelList {
     models: Vec<(String, String)>,
     loading: bool,
     asked: bool,
-    failure: Option<String>,
+    failure: Option<AgentModelsFailure>,
 }
 
 type VoidCb = Arc<dyn Fn() + Send + Sync>;
@@ -486,6 +500,10 @@ impl AgentController {
 
     pub fn on(&self) -> bool {
         self.state.lock().expect("agent ctrl").threads.is_some()
+    }
+
+    pub fn features(&self) -> &AiFeatures {
+        &self.ai
     }
 
     pub fn engine(&self) -> Option<AgentThreads> {
@@ -863,7 +881,7 @@ impl AgentController {
                         true
                     }
                     Err(err) => {
-                        entry.failure = Some(failure_text(&err));
+                        entry.failure = Some(err);
                         false
                     }
                 };
@@ -890,13 +908,20 @@ impl AgentController {
         self.load_agent_models(agent);
     }
 
-    pub fn picker_items(&self, current: &str, filter: &str) -> Vec<ModelPickerRow> {
+    pub fn picker_items(
+        &self,
+        current: &str,
+        filter: &str,
+        texts: ModelPickerTexts,
+        words: AgentPickerWords<'_>,
+    ) -> Vec<ModelPickerItem> {
         let recent = self
             .settings
             .lock()
             .expect("settings")
             .list(setting_ids::AI_MODELS_RECENT);
         let mut request = ModelPickerRequest {
+            texts,
             recent,
             current: current.to_owned(),
             filter: filter.to_owned(),
@@ -923,7 +948,7 @@ impl AgentController {
                     failure: None,
                 };
                 if key == "codex" && self.host.codex_signed_out() {
-                    group.blocked_by = "Sign in with ChatGPT…".to_owned();
+                    group.blocked_by = words(AgentPickerText::SignInWith("ChatGPT"));
                     group.blocked_row = format!("ai.agent.{key}");
                 }
                 if let Some(list) = st.agent_models.get(key) {
@@ -936,7 +961,7 @@ impl AgentController {
                         });
                     }
                     group.loading = list.loading;
-                    group.failure = list.failure.clone();
+                    group.failure = list.failure.as_ref().map(|f| failure_text(f, words));
                 }
                 groups.push(group);
             };
@@ -981,26 +1006,22 @@ impl AgentController {
                             }
                         })
                         .collect(),
-                    blocked_by: if self.host.lacks_key(&p.id) {
-                        "Add an API key…".to_owned()
-                    } else {
-                        String::new()
-                    },
-                    blocked_row: if self.host.lacks_key(&p.id) {
-                        format!("ai.provider.{}", p.id)
-                    } else {
-                        String::new()
-                    },
-                    loading: false,
-                    failure: None,
+                    ..ModelPickerGroup::default()
                 };
+                if p.needs_key && self.host.lacks_key(&p.id) {
+                    group.blocked_by = words(if p.preset == Preset::OpenRouter {
+                        AgentPickerText::SignInWith(&p.name)
+                    } else {
+                        AgentPickerText::AddKeyFor(&p.name)
+                    });
+                    group.blocked_row = format!("ai.provider.{}", p.id);
+                }
                 if !group.models.is_empty() {
                     request.groups.push(std::mem::take(&mut group));
                 }
             }
         }
-        let items = model_picker_items(&request);
-        filter_model_picker_rows(&items, filter)
+        model_picker_items(&request)
     }
 
     pub fn default_model(&self) -> String {
@@ -1462,10 +1483,7 @@ impl AgentController {
         let Some(file) = self.project_instructions_file(&t) else {
             return false;
         };
-        let Ok(url) = Url::from_file_path(&file) else {
-            return false;
-        };
-        self.host.open_url(url.as_str())
+        self.host.open_file(&file)
     }
 
     fn build_wiring(&self) -> AgentWiring {

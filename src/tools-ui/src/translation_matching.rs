@@ -6,9 +6,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, TextRun, Window,
-    div, font, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, StyledText,
+    Subscription, TextRun, Window, div, font, px,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::LineId;
@@ -18,9 +18,9 @@ pub(crate) use hikari_shell::shown_lines;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowHandle,
     DialogWindowSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, OpenFileRequest, ToastHandle,
-    ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba, controls::Button,
-    open_dialog_window,
+    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, LocaleDirectionExt as _,
+    LogNoticeRequest, LogSeverity, OpenFileRequest, WorkspaceHandle, active_theme, colour_to_rgba,
+    controls::Button, open_dialog_window, post_notice, program_direction,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
@@ -62,14 +62,6 @@ fn target_folder(cx: &App) -> Option<PathBuf> {
     destination.parent().map(Path::to_path_buf)
 }
 
-fn notify_error(text: String, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, text, None, cx);
-        });
-    }
-}
-
 struct TranslationText {
     text: String,
     extension: String,
@@ -107,12 +99,18 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let message = crate::with_app_i18n(cx, |rt| {
+        let (title, message) = crate::with_app_i18n(cx, |rt| {
             let mut args = FluentArgs::new();
             args.set("arg1", FluentValue::from(name));
-            rt.format("translation-could-not-open-nothing-was", &args)
+            (
+                rt.get("translation-paste-translation").into_owned(),
+                rt.format("translation-could-not-open-nothing-was", &args),
+            )
         });
-        notify_error(message, cx);
+        post_notice(
+            cx,
+            LogNoticeRequest::new(LogSeverity::Error, title, message),
+        );
         return false;
     };
     let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
@@ -272,12 +270,11 @@ fn open_translation_matching_window(window: &mut Window, cx: &mut App) -> bool {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    let title = i18n
-        .read(cx)
-        .get("translation-translation-matching-options")
-        .into_owned();
     let view = cx.new(|cx| TranslationMatchingView::new(i18n, cx));
-    let mut spec = DialogWindowSpec::new("translationShift", title);
+    let mut spec = DialogWindowSpec::titled(
+        "translationShift",
+        "translation-translation-matching-options",
+    );
     spec.default_button = Some(view.read(cx).close_focus.clone());
     spec.on_enter = Some(Rc::new(|_, cx| close_matching_window(cx)));
     match open_dialog_window(window, cx, view, spec) {
@@ -366,23 +363,15 @@ const MOVES: [(TranslationMove, &str, &str, &str); 6] = [
     ),
 ];
 
-fn lead_in_bold(text: &str) -> gpui::Div {
-    let row = div().flex().flex_row().flex_wrap();
-    match text.split_once(':') {
-        Some((head, rest)) => row
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(head.to_owned()),
-            )
-            .child(div().child(format!(":{rest}"))),
-        None => row.child(text.to_owned()),
-    }
+fn lead_in_bold(text: String) -> StyledText {
+    let bold = text.find(':').map(|end| (0..end, FontWeight::BOLD.into()));
+    StyledText::new(text).with_highlights(bold)
 }
 
 impl Render for TranslationMatchingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let width = self.columns_width(window, cx);
         let i18n = self.i18n.read(cx);
         let text = |key: &str| i18n.get(key).into_owned();
@@ -396,16 +385,16 @@ impl Render for TranslationMatchingView {
             .bg(colour_to_rgba(roles.raised()))
             .border_1()
             .border_color(colour_to_rgba(roles.line()))
-            .child(lead_in_bold(&text("translation-original-the-text")))
-            .child(lead_in_bold(&text("translation-translation-the-text")));
+            .child(lead_in_bold(text("translation-original-the-text")))
+            .child(lead_in_bold(text("translation-translation-the-text")));
 
-        let row = || div().flex().flex_row().gap(px(COLUMN_GAP_PX));
+        let row = || div().flex().flex_row_for(dir).gap(px(COLUMN_GAP_PX));
         let heading = |key: &str| {
             div()
                 .flex_1()
                 .min_w_0()
                 .text_color(muted)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(text(key))
         };
         let mut grid = div().flex().flex_col().gap(px(12.0)).w(width).child(
@@ -423,11 +412,13 @@ impl Render for TranslationMatchingView {
                     .items_start()
                     .gap(px(4.0))
                     .child(
-                        Button::new(id, text(label))
-                            .min_width(MOVE_BUTTON_MIN_WIDTH_PX)
-                            .on_click(move |_, _, cx| {
-                                shift_translation(mv, cx);
-                            }),
+                        div().w_full().flex().flex_row_for(dir).child(
+                            Button::new(id, text(label))
+                                .min_width(MOVE_BUTTON_MIN_WIDTH_PX)
+                                .on_click(move |_, _, cx| {
+                                    shift_translation(mv, cx);
+                                }),
+                        ),
                     )
                     .child(div().w_full().text_color(muted).child(text(hint)))
             })));
@@ -437,6 +428,7 @@ impl Render for TranslationMatchingView {
             .flex()
             .flex_col()
             .gap(px(BODY_GAP_PX))
+            .text_align_for(dir)
             .text_color(colour_to_rgba(roles.text()))
             .child(help)
             .child(grid)

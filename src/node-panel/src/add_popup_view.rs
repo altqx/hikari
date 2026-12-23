@@ -3,6 +3,8 @@ use gpui::{
     ScrollHandle, SharedString, anchored, deferred, div, point, prelude::*, px,
 };
 
+use hikari_shell::controls::{ScrollBar, scroll_area};
+
 use crate::controller::{CanvasWireItem, CatalogueEntry};
 use crate::geometry::Pt;
 use crate::graph_view::{NodeGraphView, PendingWire};
@@ -75,6 +77,7 @@ pub struct AddPopup {
     pub search: TextInput,
     pub current: Option<usize>,
     scroll: ScrollHandle,
+    preview_scroll: ScrollHandle,
 }
 
 pub(crate) fn type_title(cx: &App, t: &str) -> String {
@@ -109,6 +112,7 @@ impl AddPopup {
             search: TextInput::new(text),
             current: None,
             scroll: ScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
         };
         popup.reset_current(effects, cx);
         popup
@@ -348,6 +352,7 @@ impl AddPopup {
         let rows = self.rows(effects.read(cx), cx);
         self.current = Self::next_choosable(&rows, None, true);
         self.scroll.scroll_to_item(0);
+        self.preview_scroll.scroll_to_item(0);
     }
 
     /// Shift+Enter added a node: the popup stays for the next one, a step down and right.
@@ -410,6 +415,7 @@ impl AddPopup {
             key @ (TextKey::Up | TextKey::Down) => {
                 let rows = self.rows(effects.read(cx), cx);
                 self.current = Self::next_choosable(&rows, self.current, key == TextKey::Down);
+                self.preview_scroll.scroll_to_item(0);
                 if let Some(i) = self.current {
                     self.scroll.scroll_to_item(i);
                 }
@@ -562,9 +568,7 @@ pub fn render(
 
     let mut list = div()
         .id("node-add-list")
-        .flex_1()
-        .h_full()
-        .m(px(6.0))
+        .size_full()
         .flex()
         .flex_col()
         .overflow_y_scroll()
@@ -638,7 +642,7 @@ pub fn render(
     }
 
     let current = popup.current.and_then(|i| rows.get(i));
-    let preview = render_preview(current, &effects, pal, cx);
+    let preview = render_preview(current, &popup.preview_scroll, &effects, pal, cx);
 
     let mut frame = div()
         .id("node-add-popup")
@@ -674,7 +678,11 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_row()
-                .child(list)
+                .child(scroll_area(
+                    div().flex_1().min_w_0().m(px(6.0)),
+                    list,
+                    ScrollBar::vertical("node-add-list-scroll-bar", &popup.scroll),
+                ))
                 .child(div().w(px(1.0)).h_full().bg(pal.line))
                 .child(preview),
         );
@@ -737,18 +745,14 @@ pub fn render(
 
 fn render_preview(
     row: Option<&Row>,
+    scroll: &ScrollHandle,
     effects: &Entity<NodeEffects>,
     pal: &Pal,
     cx: &App,
 ) -> AnyElement {
-    let mut col = div()
-        .id("node-add-preview")
-        .w(px(240.0))
-        .flex_shrink_0()
-        .h_full()
-        .overflow_y_scroll();
+    let area = div().w(px(240.0)).flex_shrink_0().h_full();
     let Some(row) = row else {
-        return col.into_any_element();
+        return area.into_any_element();
     };
     let summary = match row {
         Row::Node { entry, .. } => entry.summary.clone(),
@@ -840,6 +844,15 @@ fn render_preview(
         inner = inner.child(card);
     }
     let _ = alpha;
-    col = col.child(inner);
-    col.into_any_element()
+    scroll_area(
+        area,
+        div()
+            .id("node-add-preview")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .child(inner),
+        ScrollBar::vertical("node-add-preview-scroll-bar", scroll),
+    )
+    .into_any_element()
 }

@@ -1,12 +1,11 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, ListAlignment, ListState, Render,
-    SharedString, Subscription, Window, div, list, prelude::*, px,
+    SharedString, Subscription, Window, accesskit, div, list, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
@@ -22,7 +21,6 @@ use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
 pub const MAX_UNSHOWN_NOTICES: usize = 10;
-const INFO_NOTICE_FADES_AFTER: Duration = Duration::from_secs(5);
 
 pub use hikari_shell::LogSeverity;
 
@@ -482,18 +480,18 @@ fn pop_notice(request: &LogNoticeRequest, cx: &mut App) {
     else {
         return;
     };
-    let (level, fades_after) = match request.severity {
-        LogSeverity::Info => (ToastLevel::Info, Some(INFO_NOTICE_FADES_AFTER)),
-        LogSeverity::Warning => (ToastLevel::Warning, None),
-        LogSeverity::Error => (ToastLevel::Error, None),
+    let level = match request.severity {
+        LogSeverity::Info => ToastLevel::Info,
+        LogSeverity::Warning => ToastLevel::Warning,
+        LogSeverity::Error => ToastLevel::Error,
     };
-    let message = if request.title.is_empty() {
-        request.text.clone()
-    } else {
-        format!("{}: {}", request.title, request.text)
-    };
+    let (title, text) = (request.title.clone(), request.text.clone());
     toasts.update(cx, |host, cx| {
-        host.push(level, message, fades_after, cx);
+        if title.is_empty() {
+            host.push(level, text, None, cx);
+        } else {
+            host.push_notice(level, title, text, cx);
+        }
     });
 }
 
@@ -701,7 +699,16 @@ impl LogPanelView {
             );
         }
         text = text.child(SharedString::from(entry.text.clone()));
+        let spoken = [&entry.title, &entry.text, &entry.details]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(". ");
         div()
+            .id(("log-entry", entry.id as usize))
+            .role(accesskit::Role::ListItem)
+            .aria_label(spoken)
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -914,6 +921,9 @@ impl Render for LogPanelView {
                     .bg(colour_to_rgba(roles.field()))
                     .border_1()
                     .border_color(colour_to_rgba(roles.line()))
+                    .id("log-list")
+                    .role(accesskit::Role::List)
+                    .aria_label(self.title.clone())
                     .child(list),
             )
     }

@@ -25,10 +25,10 @@ pub use hikari_hotkeys::{
     FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID, GLOBAL_FIRST_ID, GLOBAL_ORDER, GRID_FIRST_ID,
     GRID_ORDER, HOTKEY_ACTIONS, HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HOTKEY_WINDOWS,
     HotkeyActionDef, HotkeyBinding, HotkeyCapture, HotkeyDefaultDef, HotkeyKey, HotkeyWindow,
-    LegacyMacroBinding, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID, NODE_GRAPH_ORDER,
-    ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable, alias_of_legacy_name,
-    audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
-    hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
+    LegacyMacroBinding, LegacyScriptImport, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID,
+    NODE_GRAPH_ORDER, ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable,
+    alias_of_legacy_name, audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id,
+    hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
     is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_legacy_script_hotkeys,
     portable_keys, shown_keys,
 };
@@ -351,9 +351,9 @@ impl PressDetails {
 /// The key press as stored shortcuts name it. Use it before [`capture_hotkey`] and
 /// [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
 pub(crate) fn pressed_keystroke(ks: &Keystroke, details: PressDetails) -> Cow<'_, Keystroke> {
-    if details.on_numpad && ks.key == "enter" {
+    if details.on_numpad && (ks.key == "enter" || is_navigation_key(ks)) {
         return Cow::Owned(Keystroke {
-            key: "numpadenter".to_owned(),
+            key: format!("numpad{}", ks.key),
             ..ks.clone()
         });
     }
@@ -367,7 +367,27 @@ fn numpad_character(ks: &Keystroke) -> Option<&str> {
         .filter(|character| character.len() == 1)
 }
 
-fn main_row_keystroke(ks: &Keystroke) -> Option<Keystroke> {
+fn is_navigation_key(ks: &Keystroke) -> bool {
+    matches!(
+        ks.key.as_str(),
+        "left"
+            | "right"
+            | "up"
+            | "down"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+            | "insert"
+            | "delete"
+    )
+}
+
+/// The key outside the number pad that a number pad key stands for.
+fn main_row_keystroke(ks: &Keystroke, details: PressDetails) -> Option<Keystroke> {
+    if details.on_numpad && is_navigation_key(ks) {
+        return Some(ks.clone());
+    }
     Some(Keystroke {
         key: numpad_character(ks)?.to_owned(),
         ..ks.clone()
@@ -636,7 +656,12 @@ impl Keymap {
         }
         let global = |key| self.dispatch.get(&(HotkeyWindow::Global, key));
         global(key)
-            .or_else(|| global(NormalizedKey::from_keystroke(&main_row_keystroke(ks)?)?))
+            .or_else(|| {
+                global(NormalizedKey::from_keystroke(&main_row_keystroke(
+                    ks,
+                    self.last_press,
+                )?)?)
+            })
             .map(String::as_str)
     }
 
@@ -1080,6 +1105,22 @@ impl KeymapEntity {
         self.sync_script_bindings_into_keymap();
         self.persist_scripts(cx);
         self.emit_changed(cx);
+    }
+
+    /// Adds and saves the free script shortcuts of a legacy `Hotkeys.txt`.
+    pub fn import_legacy_script_shortcuts(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> LegacyScriptImport {
+        let done = self.scripts.import_legacy(text);
+        if done.added > 0 {
+            self.scripts.resolve(&self.hotkey_map);
+            self.sync_script_bindings_into_keymap();
+            self.persist_scripts(cx);
+            self.emit_changed(cx);
+        }
+        done
     }
 
     /// Explicitly clears a macro or plugin shortcut (storing a clear tombstone for plugin defaults).

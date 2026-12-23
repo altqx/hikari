@@ -458,11 +458,10 @@ impl ModelPickerView {
             )
             .when(top > height, |list| {
                 list.child(
-                    div().absolute().top_0().right_0().h_full().child(
-                        ScrollBar::vertical("quickPickScrollBar", &self.scroll)
-                            .thickness(2.0)
-                            .always_on(),
-                    ),
+                    ScrollBar::vertical("quickPickScrollBar", &self.scroll)
+                        .thickness(2.0)
+                        .always_on()
+                        .at_edge(),
                 )
             })
             .into_any_element()

@@ -89,6 +89,10 @@ pub fn show_dialog_window<V: AppDialog>(
     }
     let build: BuildView<V> = Rc::new(build);
     cx.defer(move |cx| {
+        if let Some(handle) = dialog_window_handle(&spec.dialog_id, cx) {
+            handle.raise(cx);
+            return;
+        }
         let candidates: Vec<AnyWindowHandle> =
             cx.active_window().into_iter().chain(cx.windows()).collect();
         for candidate in candidates {

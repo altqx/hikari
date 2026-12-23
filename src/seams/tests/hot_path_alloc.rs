@@ -82,6 +82,7 @@ fn hot_path_seams_allocate_nothing() {
             code: Cow::Borrowed("qc"),
             message_ftl: Cow::Borrowed("problems-qc"),
             fallback_text: String::new(),
+            source_name: None,
             fixes: Vec::new(),
         })
         .collect();

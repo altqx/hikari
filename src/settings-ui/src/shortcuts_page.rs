@@ -748,17 +748,7 @@ impl ShortcutsPageView {
                 )
                 .track_scroll(&self.scroll),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical(
-                        "hotkeyScroll",
-                        self.scroll.base_handle(),
-                    )),
-            )
+            .child(ScrollBar::vertical("hotkeyScroll", self.scroll.base_handle()).at_edge())
     }
 
     /// The "+" of a row lies across its lower edge, so the next item draws it and stays below it.

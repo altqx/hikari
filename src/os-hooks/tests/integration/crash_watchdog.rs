@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hikari_crash_report::{CrashRecord, FREEZE_TYPE, parse_strict_crash_record};
-use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig, discover_pending_dumps};
+use hikari_crash_report::{CrashRecord, FREEZE_TYPE, RUST_PANIC_TYPE, parse_strict_crash_record};
+use hikari_os_hooks::{
+    CRASH_RECORD_FILE, HangWatchdog, HangWatchdogConfig, discover_pending_dumps,
+};
 
 const HELPER_BIN: &str = env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper");
 
@@ -55,31 +57,6 @@ fn wait_recovered(records: &Arc<Mutex<Vec<CrashRecord>>>, expected: usize) -> Ve
     records.lock().unwrap().clone()
 }
 
-#[test]
-fn crash_leads_to_report_at_next_start() {
-    for how in ["segfault", "abort", "rust-panic"] {
-        let dir = TempDir::new(how);
-        let record_path = dir.join("crash-record.txt");
-        let status = Command::new(HELPER_BIN)
-            .args([
-                "crash-probe",
-                &record_path.to_string_lossy(),
-                "0.1.0-test.1",
-                how,
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .expect("spawn crash probe");
-        assert!(!status.success(), "{how} must exit abnormally");
-        let record = read_record(&record_path)
-            .unwrap_or_else(|| panic!("expected valid crash record for {how}"));
-        assert_eq!(record.version, "0.1.0-test.1");
-        assert!(!record.record_type.is_empty());
-        assert!(!record.frames.is_empty());
-    }
-}
-
 fn appears(path: &Path, within: Duration) -> bool {
     let deadline = Instant::now() + within;
     while !path.exists() {
@@ -93,10 +70,17 @@ fn appears(path: &Path, within: Duration) -> bool {
 
 #[test]
 fn an_app_with_a_crash_monitor_always_ends_and_its_monitor_with_it() {
-    for (how, ends_cleanly, dumps, monitor_was_running) in [
-        ("fault", false, 1, true),
-        ("fault-after-monitor-ended", false, 0, false),
-        ("exit", true, 0, true),
+    let fault = if cfg!(windows) {
+        "EXCEPTION_ACCESS_VIOLATION"
+    } else {
+        "SIGSEGV"
+    };
+    for (how, ends_cleanly, dumps, monitor_was_running, recorded) in [
+        ("fault", false, 1, true, Some(fault)),
+        ("abort", false, 1, true, Some("SIGABRT")),
+        ("panic", false, 0, true, Some(RUST_PANIC_TYPE)),
+        ("fault-after-monitor-ended", false, 0, false, None),
+        ("exit", true, 0, true, None),
     ] {
         let dir = TempDir::new(how);
         let status = Command::new(HELPER_BIN)
@@ -124,6 +108,17 @@ fn an_app_with_a_crash_monitor_always_ends_and_its_monitor_with_it() {
             dumps,
             "{how}"
         );
+        let record = read_record(&dir.join("dumps").join(CRASH_RECORD_FILE));
+        assert_eq!(record.as_ref().map(|r| r.record_type.as_str()), recorded);
+        if let Some(record) = record {
+            assert_eq!(record.version, "0.1.0-test.1");
+            let own = record
+                .frames
+                .iter()
+                .filter(|frame| frame.module.starts_with("hikari-os-hooks-test-helper"))
+                .filter(|frame| frame.debug_id.is_some());
+            assert!(own.count() >= 3, "{how}: {:?}", record.frames);
+        }
     }
 }
 

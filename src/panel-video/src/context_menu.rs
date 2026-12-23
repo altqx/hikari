@@ -36,7 +36,7 @@ pub struct RecentMenuFile {
 pub struct VideoContextMenuModel {
     pub opened: bool,
     pub playing: bool,
-    pub show_export_frame: bool,
+    pub has_video: bool,
     pub show_chapters: bool,
     pub show_recent: bool,
     /// The full screen bar's settings, only in full screen.
@@ -161,8 +161,8 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             id: "videoMenuCopyCoords",
             text: i18n.get("video-copy-video-position").into_owned(),
             keys_text: keys("VIDEO_COPY_COORDS", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video && !inputs.is_fullscreen,
-            enabled: inputs.has_video,
+            visible: !inputs.is_fullscreen,
+            enabled: true,
             checkable: false,
             checked: false,
         },
@@ -222,7 +222,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             text: i18n.get("video-change-aspect-ratio-95545b04").into_owned(),
             keys_text: keys("VIDEO_ASPECT_RATIO", Some(HotkeyWindow::Video)),
             visible: true,
-            enabled: inputs.has_video,
+            enabled: true,
             checkable: false,
             checked: false,
         },
@@ -230,7 +230,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             id: "videoMenuSaveSubbedFrame",
             text: i18n.get("video-save-with-subtitles-as-png").into_owned(),
             keys_text: keys("VIDEO_SAVE_SUBBED_FRAME_TO_PNG", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video,
+            visible: true,
             enabled: inputs.has_video && !inputs.is_playing,
             checkable: false,
             checked: false,
@@ -242,7 +242,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
                 "VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD",
                 Some(HotkeyWindow::Video),
             ),
-            visible: inputs.has_video,
+            visible: true,
             enabled: inputs.has_video && !inputs.is_playing,
             checkable: false,
             checked: false,
@@ -251,7 +251,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             id: "videoMenuSaveSubtitles",
             text: i18n.get("video-save-subtitles-only-as-png").into_owned(),
             keys_text: keys("VIDEO_SAVE_SUBTITLES_TO_PNG", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video,
+            visible: true,
             enabled: inputs.has_video && !inputs.is_playing,
             checkable: false,
             checked: false,
@@ -263,7 +263,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
                 "VIDEO_COPY_SUBTITLES_TO_CLIPBOARD",
                 Some(HotkeyWindow::Video),
             ),
-            visible: inputs.has_video,
+            visible: true,
             enabled: inputs.has_video && !inputs.is_playing,
             checkable: false,
             checked: false,
@@ -272,7 +272,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             id: "videoMenuSaveFrame",
             text: i18n.get("video-save-as-png").into_owned(),
             keys_text: keys("VIDEO_SAVE_FRAME_TO_PNG", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video,
+            visible: true,
             enabled: inputs.has_video && !inputs.is_playing,
             checkable: false,
             checked: false,
@@ -281,7 +281,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
             id: "videoMenuCopyFrame",
             text: i18n.get("video-copy").into_owned(),
             keys_text: keys("VIDEO_COPY_FRAME_TO_CLIPBOARD", Some(HotkeyWindow::Video)),
-            visible: inputs.has_video,
+            visible: true,
             enabled: inputs.has_video && !inputs.is_playing,
             checkable: false,
             checked: false,
@@ -291,7 +291,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
     VideoContextMenuModel {
         opened: inputs.opened,
         playing: inputs.is_playing,
-        show_export_frame: inputs.has_video,
+        has_video: inputs.has_video,
         show_chapters: inputs.has_chapters,
         show_recent: inputs.is_fullscreen && has_recent,
         fullscreen_bar: inputs.is_fullscreen.then_some(inputs.fullscreen_bar),
@@ -365,6 +365,7 @@ fn monitors_menu(model: &VideoContextMenuModel, i18n: &I18n) -> hikari_shell::Me
         .collect();
     hikari_shell::MenuItem::submenu("video-full-screen-on", "video-full-screen-on", rows)
         .submenu_icon("monitor")
+        .submenu_enabled(model.has_video)
 }
 
 fn recent_menu(model: &VideoContextMenuModel) -> hikari_shell::MenuItem {
@@ -505,17 +506,23 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
 }
 
 /// The `qt-final` Video panel menu (`tests/ui/context_menus.txt`, section "Video"), rows hidden
-/// in the docked panel left out.
-pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikari_shell::MenuItem> {
+/// in the docked panel left out. `at` is the window point the menu belongs to.
+pub fn video_panel_menu(
+    model: &VideoContextMenuModel,
+    at: gpui::Point<gpui::Pixels>,
+    i18n: &I18n,
+) -> Vec<hikari_shell::MenuItem> {
     use hikari_shell::{LiteralMenuItem, MenuItem as M};
     let row = |id: &str| model_row(model, id);
-    let command = |command: &'static str, ftl: &str| -> M {
-        LiteralMenuItem::new(command, i18n.get(ftl).into_owned())
-            .enabled(true)
-            .into()
-    };
     let mut items: Vec<M> = Vec::new();
-    items.extend(row("videoMenuCopyCoords"));
+    items.extend(row("videoMenuCopyCoords").map(|copy| {
+        match copy {
+            M::Literal(copy) => copy
+                .args(json!({ "x": f32::from(at.x), "y": f32::from(at.y) }))
+                .into(),
+            other => other,
+        }
+    }));
     items.extend(row("videoMenuPlayPause"));
     items.extend(row("videoMenuStop"));
     items.push(M::command("VIDEO_PREVIOUS_FILE", "video-previous-file"));
@@ -533,32 +540,30 @@ pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikar
         items.push(recent_menu(model));
     }
     items.push(M::Separator);
-    if model.show_export_frame {
-        let export: Vec<M> = [
-            "videoMenuSaveFrame",
-            "videoMenuCopyFrame",
-            "",
-            "videoMenuSaveSubbedFrame",
-            "videoMenuCopySubbedFrame",
-            "",
-            "videoMenuSaveSubtitles",
-            "videoMenuCopySubtitles",
-        ]
-        .iter()
-        .filter_map(|id| {
-            if id.is_empty() {
-                Some(M::Separator)
-            } else {
-                row(id)
-            }
-        })
-        .collect();
-        items.push(M::submenu(
-            "video-export-frame",
-            "video-export-frame",
-            export,
-        ));
-    }
+    let export: Vec<M> = [
+        "videoMenuSaveFrame",
+        "videoMenuCopyFrame",
+        "",
+        "videoMenuSaveSubbedFrame",
+        "videoMenuCopySubbedFrame",
+        "",
+        "videoMenuSaveSubtitles",
+        "videoMenuCopySubtitles",
+    ]
+    .iter()
+    .filter_map(|id| {
+        if id.is_empty() {
+            Some(M::Separator)
+        } else {
+            row(id)
+        }
+    })
+    .collect();
+    items.push(M::submenu(
+        "video-export-frame",
+        "video-export-frame",
+        export,
+    ));
     if model.show_chapters {
         items.push(M::submenu("video-chapters", "video-chapters", Vec::new()));
     }
@@ -586,17 +591,17 @@ pub fn video_panel_menu(model: &VideoContextMenuModel, i18n: &I18n) -> Vec<hikar
         "video-zoom-level",
         "video-zoom-level",
         vec![
-            command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
-            command("GLOBAL_VIDEO_ZOOM_50", "main-window-zoom-50"),
-            command("GLOBAL_VIDEO_ZOOM_100", "main-window-zoom-100"),
-            command("GLOBAL_VIDEO_ZOOM_200", "main-window-zoom-200"),
-            command(
+            M::command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
+            M::command("GLOBAL_VIDEO_ZOOM_50", "main-window-zoom-50"),
+            M::command("GLOBAL_VIDEO_ZOOM_100", "main-window-zoom-100"),
+            M::command("GLOBAL_VIDEO_ZOOM_200", "main-window-zoom-200"),
+            M::command(
                 "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
                 "main-window-1-1-device-pixels",
             ),
             M::Separator,
-            command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
-            command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
+            M::command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
+            M::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
         ],
     ));
     items.push(M::Separator);

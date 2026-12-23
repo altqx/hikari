@@ -1,31 +1,36 @@
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Entity, EntityInputHandler as _, KeyUpEvent, Keystroke, TestAppContext,
-    VisualTestContext,
+    App, AppContext as _, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ParentElement as _, Render,
+    TestAppContext, VisualTestContext, Window, div,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_editor::{
-    EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines,
+    EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines, WritesWhileTyping,
     bind_ass_input_keys, register_editor_commands, register_editor_panel,
 };
 use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, EditorTextRole, TagCleanupOptions, TagFamilies,
-    TagFamily,
+    TagFamily, TimeFieldRole,
 };
 use hikari_grammar::checked_text;
-use hikari_seams::{EditorField, TextOffsetSpace};
+use hikari_seams::{
+    EditorField, ProblemMarker, ProblemSeverity, TextOffsetSpace, Timecodes, VideoMetadata,
+};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
     CommandRegistry, EditorFocusEntity, EditorFocusHandle, GrammarMark, HotkeyWindow, I18nEntity,
     I18nHandle, InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText,
-    MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, WindowGrammar, WorkspaceEntity, WorkspaceHandle, edited_caret,
-    install_shell_globals, line_selection, register_shell_window, select_in_line,
+    MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
+    SettingsHandle, SharedSessionEntity, SharedSessionHandle, WindowGrammar, WorkspaceEntity,
+    WorkspaceHandle, edited_caret, install_shell_globals, line_selection, register_shell_window,
+    select_in_line,
 };
 
 const TAGGED_ASS: &str = "\
@@ -71,8 +76,12 @@ fn install_editor_globals(cx: &mut App) {
 }
 
 fn open_sample_line(vcx: &mut VisualTestContext, row: usize) {
+    open_line(vcx, TAGGED_ASS, row);
+}
+
+fn open_line(vcx: &mut VisualTestContext, script: &str, row: usize) {
     vcx.update(|_window, cx| {
-        let doc = SubtitleDocument::new(load_ass(TAGGED_ASS.as_bytes()).document);
+        let doc = SubtitleDocument::new(load_ass(script.as_bytes()).document);
         let line_id = doc.lines().nth(row).expect("sample row").id;
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let doc_id = workspace.update(cx, |ws, cx| ws.create_unsaved(doc, cx));
@@ -476,6 +485,107 @@ fn edited_caret_maps_raw_problem_spans_onto_the_shown_text(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_dragged_time_is_marked_until_it_is_applied(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+    let end = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let panel = panel.read(cx);
+            let text = panel.time_field(TimeFieldRole::End).text.clone();
+            (text, panel.field_pending(EditorFocusField::End))
+        })
+    };
+    let (before, _) = end(vcx);
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.right_press_time_field(TimeFieldRole::End, before.len(), 0, 0, cx);
+            assert!(p.right_move_time_field(TimeFieldRole::End, 20, 0, cx));
+        });
+    });
+    vcx.run_until_parked();
+    let (dragged, pending) = end(vcx);
+    assert_ne!(dragged, before);
+    assert!(pending);
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.right_release_time_field(TimeFieldRole::End, cx);
+            p.blur_editor_fields(cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(end(vcx), (dragged, false));
+}
+
+#[gpui::test]
+fn problems_mark_the_shown_text_until_it_changes(cx: &mut TestAppContext) {
+    let problems = cx.new(|_| ProblemsEntity::new());
+    cx.update(|cx| cx.set_global(ProblemsHandle(problems.clone())));
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+    let line = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity();
+        let session = session.expect("active session");
+        session
+            .read(cx)
+            .session()
+            .selection()
+            .active
+            .expect("active line")
+    });
+    let problem = |source_name: Option<&str>| ProblemMarker {
+        line,
+        field: EditorField::Text,
+        byte_range: Some(5..7),
+        severity: ProblemSeverity::Warning,
+        code: "".into(),
+        message_ftl: "".into(),
+        fallback_text: "Too short".to_owned(),
+        source_name: source_name.map(str::to_owned),
+        fixes: Vec::new(),
+    };
+    problems.update(vcx, |store, cx| {
+        for store_source in ["problems", "api"] {
+            store.replace_source(store_source, vec![problem(Some("Checker"))], 1, cx);
+        }
+        store.replace_source("grammar", vec![problem(None)], 1, cx);
+    });
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| panel.read(cx).problem_marks(EditorTextRole::Original, cx))
+    };
+    let marked = |vcx: &mut VisualTestContext| {
+        let marks = marks(vcx);
+        let ranges: Vec<_> = marks
+            .iter()
+            .map(|mark| (mark.range.start, mark.range.end))
+            .collect();
+        ranges
+    };
+    assert_eq!(marked(vcx), [(5, 7)]);
+    assert_eq!(marks(vcx)[0].tip, "Too short · Checker");
+
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.set_show_tags(false, cx)));
+    assert_eq!(marked(vcx), [(0, 2)]);
+
+    vcx.update(|window, cx| {
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |input, cx| {
+            input.select_utf8(0..0, Some(window), cx);
+            input.replace_text_in_range(None, "x", window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert!(marked(vcx).is_empty());
+}
+
+#[gpui::test]
 fn moved_shortcuts_apply_in_the_line_text(cx: &mut TestAppContext) {
     const ADD_LINE_WRAP: i32 = 3014;
     let (panel, vcx) = build_panel(cx);
@@ -512,6 +622,7 @@ fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
     for (field, key) in [
         (EditorFocusField::StyleChoice, "down"),
         (EditorFocusField::Comment, "space"),
+        (EditorFocusField::Comment, "enter"),
     ] {
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| p.focus_field(field, Some(window), cx));
@@ -522,9 +633,153 @@ fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
     }
     vcx.update(|_, cx| {
         let state = panel.read(cx).state();
+        assert_eq!(state.text(), "{\\i1}Hi{\\i0} there");
         assert_eq!(state.style(), "Sign");
         assert!(state.comment());
     });
+}
+
+struct BetweenTabStops {
+    before: FocusHandle,
+    editor: Entity<EditorPanel>,
+    after: FocusHandle,
+}
+
+impl Render for BetweenTabStops {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .child(div().track_focus(&self.before))
+            .child(self.editor.clone())
+            .child(div().track_focus(&self.after))
+    }
+}
+
+#[gpui::test]
+fn tab_enters_and_leaves_the_editor_at_its_ends(cx: &mut TestAppContext) {
+    cx.update(install_editor_globals);
+    let (host, vcx) = cx.add_window_view(|window, cx| {
+        register_shell_window(window, cx);
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        BetweenTabStops {
+            before: cx.focus_handle().tab_stop(true),
+            editor: cx.new(|cx| EditorPanel::new(i18n, window, cx)),
+            after: cx.focus_handle().tab_stop(true),
+        }
+    });
+    vcx.update(|window, _| window.activate_window());
+    open_sample_line(vcx, 0);
+    let (before, editor, after) = host.read_with(vcx, |h, _| {
+        (h.before.clone(), h.editor.clone(), h.after.clone())
+    });
+    let focused_field = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        editor.read_with(vcx, |editor, _| editor.focused_field())
+    };
+
+    vcx.update(|window, cx| {
+        window.focus(&before, cx);
+        window.focus_next(cx);
+    });
+    assert_eq!(focused_field(vcx), EditorFocusField::Alignment);
+    vcx.simulate_keystrokes("shift-tab");
+    assert!(vcx.update(|window, _| before.is_focused(window)));
+
+    vcx.update(|window, cx| {
+        window.focus(&after, cx);
+        window.focus_prev(cx);
+    });
+    assert_eq!(focused_field(vcx), EditorFocusField::MarginVertical);
+    vcx.simulate_keystrokes("tab");
+    assert!(vcx.update(|window, _| after.is_focused(window)));
+}
+
+#[gpui::test]
+fn time_difference_goes_to_the_translation_caret(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    let script = TAGGED_ASS
+        .replace("PlayResX", "TLMode: Yes\nTLMode Style: Sign\nPlayResX")
+        .replace(
+            "Default,,0,0,0,,{\\i1}Hi{\\i0} there",
+            "Sign,,0,0,0,,Hi there",
+        )
+        .replace(
+            "0:00:02.00,0:00:03.00,Sign,,0,0,0,,sign",
+            "0:00:01.00,0:00:02.00,Default,,0,0,0,,a\u{1F600}b",
+        );
+    open_line(vcx, &script, 0);
+    vcx.update(|window, cx| {
+        let media = cx.global::<MediaSessionHandle>().0.clone();
+        media.update(cx, |media, cx| {
+            let timecodes = Timecodes::Cfr {
+                fps_num: 10,
+                fps_den: 1,
+                frame_count: 100,
+            };
+            media.set_video(None, VideoMetadata::default(), timecodes, Vec::new(), cx);
+            media.set_current_frame(Some(14), cx);
+        });
+        let (original, translation) = {
+            let panel = panel.read(cx);
+            assert!(panel.state().translation_mode());
+            (
+                panel.original_input().clone(),
+                panel.translation_input().clone(),
+            )
+        };
+        translation.update(cx, |input, cx| input.select_utf16(3, 4, Some(window), cx));
+        original.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_utf16(2, 2, Some(window), cx);
+        });
+        panel.update(cx, |panel, cx| {
+            assert!(panel.insert_time_difference(false, Some(window), cx));
+        });
+        assert_eq!(panel.read(cx).state().translation_text(), "a\u{1F600}400");
+    });
+}
+
+#[gpui::test]
+fn typing_in_the_karaoke_layout_is_written_as_one_step(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    vcx.update(|window, cx| {
+        window.activate_window();
+        cx.set_global(WritesWhileTyping(Box::new(|_| true)));
+    });
+    open_sample_line(vcx, 1);
+    let session = vcx.update(|window, cx| {
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_utf16(0, 0, Some(window), cx);
+        });
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        workspace.active_session_entity().expect("active session")
+    });
+    let steps = session.read_with(vcx, |session, _| session.session().history_size());
+    let written = |text: &str, vcx: &mut VisualTestContext| {
+        session.read_with(vcx, |session, _| {
+            let session = session.session();
+            assert!(session.draft_line().is_none());
+            assert_eq!(session.history_size(), steps + 1);
+            let line = session.document().lines().nth(1).expect("typed line");
+            assert_eq!(line.text, text.as_bytes());
+        });
+    };
+
+    vcx.simulate_input("ab");
+    assert!(session.read_with(vcx, |session, _| session.session().draft_line().is_some()));
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.run_until_parked();
+    written("absign", vcx);
+
+    vcx.simulate_input("c");
+    vcx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.focus_field(EditorFocusField::Start, Some(window), cx);
+        });
+    });
+    vcx.run_until_parked();
+    written("abcsign", vcx);
 }
 
 #[gpui::test]
@@ -547,6 +802,36 @@ fn closing_the_last_document_empties_the_editor(cx: &mut TestAppContext) {
         assert_eq!(panel.state().style(), "");
         assert_eq!(panel.original_input().read(cx).content(), "");
     });
+}
+
+#[gpui::test]
+fn the_text_position_grid_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 1);
+    for (keys, expected) in [
+        ("shift-tab enter down left enter", "{\\an4}sign"),
+        ("shift-tab space 9", "{\\an9}sign"),
+        ("shift-tab enter numpad3", "{\\an3}sign"),
+        ("shift-tab enter 7", "{\\an7}sign"),
+        ("shift-tab enter right escape tab", "{\\an7}sign"),
+    ] {
+        vcx.update(|window, cx| {
+            let input = panel.read(cx).original_input().clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
+        vcx.simulate_keystrokes(keys);
+        vcx.update(|window, cx| {
+            let panel = panel.read(cx);
+            assert_eq!(
+                panel.state().text(),
+                expected,
+                "{keys}: {:?}",
+                panel.focused_field()
+            );
+            let text_box = panel.original_input().focus_handle(cx);
+            assert!(text_box.is_focused(window), "{keys}");
+        });
+    }
 }
 
 #[gpui::test]
@@ -675,9 +960,11 @@ fn a_grammar_suggestion_changes_only_its_words_when_tags_are_hidden(cx: &mut Tes
     });
     open_sample_line(vcx, 0);
     let menu_at = |offset: usize, vcx: &mut VisualTestContext| {
-        panel.update(vcx, |p, cx| {
-            p.open_context_menu_for(EditorTextRole::Original, offset, false, cx);
-            p.context_menu().spelling_suggestions.clone()
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.open_context_menu_for(EditorTextRole::Original, offset, false, window, cx);
+                p.context_menu().spelling_suggestions.clone()
+            })
         })
     };
     panel.update(vcx, |p, cx| p.set_show_tags(false, cx));

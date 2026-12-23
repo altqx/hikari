@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use gpui::{App, BorrowAppContext as _, Global, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::{
-    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, active_video_panel,
+use hikari_panel_video::{ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, WindowDocumentChanged, WorkspaceChanged,
+    WorkspaceHandle,
 };
-use hikari_shell::{CommandError, CommandRegistry, I18nHandle, WorkspaceChanged, WorkspaceHandle};
 use hikari_workspace::{
     AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, association_load,
     association_offer, find_same_named_file, resolve_media_associations, saved_view,
@@ -16,10 +17,13 @@ use serde_json::{Value, json};
 
 use crate::audio_wiring::main_dock;
 use crate::media_commands::{open_audio, open_keyframes, open_timecodes_path};
-use crate::media_tabs::{media_document, seek_shown_video};
+use crate::media_tabs::{seek_shown_video, window_showing};
 use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
 use crate::video_open::{VideoAudio, open_video_then};
 use crate::video_wiring::ensure_video_panel_visible;
+use crate::window_media::{
+    for_document, for_window, main_window, media_window, window_video_panel,
+};
 
 #[derive(Default)]
 struct PendingOffers(HashMap<DocumentId, AssociationOffer>);
@@ -36,14 +40,17 @@ pub fn install_media_association(cx: &mut App) {
                 if !came_with_media {
                     offer_associations(*document, cx);
                 }
-                show_association_offer(cx);
+                for_document(*document, cx, show_association_offer);
             }
-            WorkspaceChanged::Activated(_) => show_association_offer(cx),
             WorkspaceChanged::Closed(document) => {
                 cx.global_mut::<PendingOffers>().0.remove(document);
                 show_association_offer(cx);
             }
             _ => {}
+        })
+        .detach();
+        cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {
+            for_window(event.window, cx, show_association_offer);
         })
         .detach();
     }
@@ -112,19 +119,20 @@ fn active_document(cx: &App) -> Option<DocumentId> {
     cx.try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
-        .active_document()
+        .active_in(media_window(cx))
 }
 
 fn show_association_offer(cx: &mut App) {
     let asks =
         active_document(cx).is_some_and(|id| cx.global::<PendingOffers>().0.contains_key(&id));
-    let window = cx.active_window().or_else(|| cx.windows().first().copied());
-    if let (true, Some(dock), Some(window)) = (asks, main_dock(cx), window) {
+    let shown_in = (main_dock(cx), main_window(cx));
+    if let (true, (Some(dock), Some(window))) = (asks, shown_in) {
+        let shell = media_window(cx);
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 ensure_video_panel_visible(&dock, window, cx);
             });
-            show_offer_in_panel(cx);
+            for_window(shell, cx, show_offer_in_panel);
         });
     } else {
         show_offer_in_panel(cx);
@@ -135,7 +143,7 @@ fn show_offer_in_panel(cx: &mut App) {
     let prompt = active_document(cx)
         .and_then(|document| cx.global::<PendingOffers>().0.get(&document))
         .map(|offer| offer_prompt(offer, cx));
-    if let Some(panel) = active_video_panel(cx) {
+    if let Some(panel) = window_video_panel(cx) {
         panel.update(cx, |panel, cx| panel.set_association_offer(prompt, cx));
     }
 }
@@ -251,10 +259,11 @@ fn answer_association(
 }
 
 fn load_associations(document: DocumentId, load: &AssociationLoad, cx: &mut App) {
-    if media_document(cx) == Some(document) {
-        load_into_shown_tab(load, cx);
-    } else {
-        load_into_hidden_tab(document, load, cx);
+    match window_showing(document, cx) {
+        Some(window) => {
+            for_window(window, cx, |cx| load_into_shown_tab(load, cx));
+        }
+        None => load_into_hidden_tab(document, load, cx),
     }
     if load.video.is_empty() {
         return;
@@ -311,7 +320,7 @@ fn load_into_hidden_tab(document: DocumentId, load: &AssociationLoad, cx: &mut A
 
 /// Applies the frame and width / height a subtitle file keeps for its video.
 pub(crate) fn show_saved_view(frame: Option<i64>, aspect: Option<f64>, cx: &mut App) {
-    if let Some((panel, aspect)) = active_video_panel(cx).zip(aspect) {
+    if let Some((panel, aspect)) = window_video_panel(cx).zip(aspect) {
         panel.update(cx, |panel, cx| {
             panel.set_aspect_choice(aspect_choice(aspect), cx);
         });

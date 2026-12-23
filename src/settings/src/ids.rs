@@ -338,6 +338,8 @@ pub const GRID_AUTO_HIDE_COLUMNS: &str = "grid.autoHideColumns";
 pub const GRID_COLUMN_WIDTHS: &str = "grid.columnWidths";
 pub const GRID_FOLD_GENERATED: &str = "grid.foldGenerated";
 pub const GRID_MARK_CURRENT_FRAME: &str = "grid.markCurrentFrame";
+/// 0 shows the minimap, 1 the plain scroll bar.
+pub const GRID_SCROLL_BAR: &str = "grid.scrollBar";
 pub const GRID_CPS_WARNING: &str = "grid.cpsWarning";
 pub const GRID_CPS_ERROR: &str = "grid.cpsError";
 pub const GRID_LINE_LENGTH: &str = "grid.lineLength";
@@ -762,6 +764,7 @@ pub const ALL_IDS: &[&str] = &[
     GRID_COLUMN_WIDTHS,
     GRID_FOLD_GENERATED,
     GRID_MARK_CURRENT_FRAME,
+    GRID_SCROLL_BAR,
     GRID_CPS_WARNING,
     GRID_CPS_ERROR,
     GRID_LINE_LENGTH,

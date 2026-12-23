@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_tools::qc_notes::{
-    QcNote, document_qc_notes, import_qc_notes, parse_qc_note_text, qc_note_line,
+    QcNote, document_qc_notes, import_qc_notes, parse_qc_note_text, qc_note_line, qc_note_lines,
     set_document_qc_notes,
 };
 
@@ -224,14 +224,22 @@ fn marks_the_line_on_screen_then_the_nearest_start() {
     let document = load(SCRIPT);
     let all: Vec<_> = document.lines().map(|l| &**l).collect();
     let line_at = |i: usize| all[i].id;
-    assert_eq!(qc_note_line(all.iter().copied(), 204_000), Some(line_at(1)));
-    assert_eq!(qc_note_line(all.iter().copied(), 208_000), Some(line_at(4)));
-    assert_eq!(qc_note_line(all.iter().copied(), 221_500), Some(line_at(4)));
-    assert_eq!(qc_note_line(all.iter().copied(), 200_000), Some(line_at(1)));
-    assert_eq!(qc_note_line(all.iter().copied(), 199_000), Some(line_at(0)));
-    assert_eq!(qc_note_line(all.iter().copied(), 191_000), Some(line_at(0)));
-    assert_eq!(qc_note_line(all.iter().copied(), 180_200), None);
-    assert_eq!(qc_note_line(all.iter().copied(), 1_307_000), None);
+    let expected = [
+        (180_200, None),
+        (191_000, Some(line_at(0))),
+        (199_000, Some(line_at(0))),
+        (200_000, Some(line_at(1))),
+        (204_000, Some(line_at(1))),
+        (208_000, Some(line_at(4))),
+        (221_500, Some(line_at(4))),
+        (1_307_000, None),
+    ];
+    let times = expected.map(|(ms, _)| ms);
+    let together = qc_note_lines(all.iter().copied(), &times);
+    for ((ms, line), at) in expected.into_iter().zip(together) {
+        assert_eq!(at.map(|at| at.line), line, "{ms}");
+        assert_eq!(qc_note_line(all.iter().copied(), ms), line, "{ms}");
+    }
 }
 
 #[test]

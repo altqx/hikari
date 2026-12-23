@@ -278,10 +278,6 @@ video-the-keyframes-file-could-not = கீஃப்ரேம் கோப்ப
 
 video-invalid-fps-value = தவறான FPS மதிப்பு.
 
-video-the-file-is-not-a =
-    கோப்பு சரியான வீடியோ கோப்பு அல்ல அல்லது சிதைந்துள்ளது{" "}
-    அல்லது கோடெக்குகள் அல்லது ச்ப்ளிட்டர் காணாமல் போகலாம்
-
 video-no-video-open = வீடியோ எதுவும் திறக்கப்படவில்லை
 
 video-opening-dummy-video = போலி வீடியோவைத் திறக்கிறது…

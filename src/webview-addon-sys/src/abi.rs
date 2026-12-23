@@ -7,7 +7,7 @@ use std::slice;
 pub const HIKARI_WEBVIEW_ABI_MAGIC: u32 = 0x484B_5756;
 
 /// Current C ABI version checked before any function pointer is invoked.
-pub const HIKARI_WEBVIEW_ABI_VERSION: u32 = 1;
+pub const HIKARI_WEBVIEW_ABI_VERSION: u32 = 2;
 
 /// Exported C symbol name looked up in `libhikari_webview.so`.
 pub const HIKARI_WEBVIEW_ABI_SYMBOL: &[u8] = b"hikari_webview_abi_v1\0";
@@ -80,6 +80,7 @@ pub struct HikariCreateConfigV1 {
     pub initial_bounds: HikariRect,
     pub https_scheme: u8,
     pub _reserved: [u8; 7],
+    pub data_folder: HikariSlice,
 }
 
 /// Host-owned error callback sink; the add-on borrows bytes during the call so no cross-allocator free occurs.

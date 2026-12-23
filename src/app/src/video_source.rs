@@ -11,7 +11,7 @@ use hikari_panel_video::{
     VideoSnapshotMode, VideoSourceMeta,
 };
 use hikari_seams::{
-    SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
+    MediaIndex, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
     SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata,
     VideoViewport,
 };
@@ -671,6 +671,7 @@ struct LiveState {
     renderer_attached: bool,
     path: Option<PathBuf>,
     path_label: String,
+    index: Option<MediaIndex>,
     matrix_override: VideoMatrixChoice,
     aspect_override: Option<f64>,
     volume: f32,
@@ -703,6 +704,7 @@ impl LiveState {
             renderer_attached: false,
             path: None,
             path_label: String::new(),
+            index: None,
             matrix_override: VideoMatrixChoice::Auto,
             aspect_override: None,
             volume: 1.0,
@@ -1113,6 +1115,7 @@ impl LiveVideoFrameSource {
         s.ensure_renderer(&self.active_subtitle_factory());
         s.path = Some(path.to_path_buf());
         s.path_label = label;
+        s.index = decoder.index().cloned();
         s.session.open_threaded_decoder(decoder, now)?;
         s.drop_pictures();
         s.last_pts_us = None;
@@ -1141,6 +1144,14 @@ impl LiveVideoFrameSource {
         s.refresh_meta();
         s.sync_cached_frames(true);
         Ok(())
+    }
+
+    pub fn media_index(&self) -> Option<MediaIndex> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .index
+            .clone()
     }
 
     /// The legacy timebase, the shown frame's time in ms and that frame, for timing commands.
@@ -1305,6 +1316,7 @@ impl LiveVideoFrameSource {
         s.session.close(now);
         s.path = None;
         s.path_label.clear();
+        s.index = None;
         s.cached_meta = None;
         s.drop_pictures();
         s.cached_subtitle = None;
@@ -1856,7 +1868,7 @@ mod tests {
             Ok(())
         }
 
-        fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+        fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
 
         fn clear_memory_fonts(&mut self) {}
 

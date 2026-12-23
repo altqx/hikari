@@ -45,8 +45,7 @@ use serde_json::Value;
 
 use crate::audio_wiring::AppAudioHandle;
 use crate::video_wiring::LiveVideoHandle;
-use automation::AutomationPort;
-pub(crate) use automation::watch_macros;
+use automation::{AutomationPort, watch_macros};
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
@@ -86,6 +85,7 @@ pub(crate) struct AppApi {
     in_grid: ShownInGrid,
     subscriptions: Vec<Subscription>,
     panels_sub: Option<Subscription>,
+    macros_sub: Option<Subscription>,
     session_subs: HashMap<DocumentId, Subscription>,
 }
 
@@ -111,6 +111,7 @@ impl AppApi {
             in_grid: ShownInGrid::default(),
             subscriptions: Vec::new(),
             panels_sub: None,
+            macros_sub: None,
             session_subs: HashMap::new(),
         }
     }
@@ -545,6 +546,7 @@ fn watch_app(cx: &mut App) {
     cx.global_mut::<AppApi>().subscriptions = subs;
     watch_commands(cx);
     watch_panels(cx);
+    watch_macros(cx);
 }
 
 fn active_document(cx: &App) -> Option<DocumentId> {

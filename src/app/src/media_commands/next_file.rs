@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, BorrowAppContext as _, Global, Window};
-use hikari_panel_video::active_video_panel;
 use hikari_settings::ids;
 use hikari_shell::{
     CommandError, MessageBoxSpec, MessageChoice, MessageChoiceRole, ask_hidable, withdraw_question,
@@ -11,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::{current_video_path, settings_list, translate};
 use crate::video_open::open_video;
+use crate::window_media::{for_window, media_window, window_video_panel};
 
 const QUESTION: &str = "videoFileWalk";
 
@@ -25,7 +25,7 @@ pub(super) fn ask_to_walk(
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let over = active_video_panel(cx)
+    let over = window_video_panel(cx)
         .and_then(|panel| panel.read(cx).fullscreen_window())
         .or_else(|| window.map(|window| window.window_handle()));
     let (title, text) = if next {
@@ -48,10 +48,13 @@ pub(super) fn ask_to_walk(
         ],
         ..Default::default()
     };
+    let shell = media_window(cx);
     let asked = ask_hidable(QUESTION, over, spec, cx, move |choice, cx| {
-        if choice == "open" && file_to_open(next, cx) == file {
-            walk(next, cx);
-        }
+        for_window(shell, cx, |cx| {
+            if choice == "open" && file_to_open(next, cx) == file {
+                walk(next, cx);
+            }
+        });
     });
     if asked {
         Ok(json!({ "asked": true }))
@@ -75,7 +78,7 @@ fn walk(next: bool, cx: &mut App) {
     match step {
         NextFileStep::Open(path) => open_video(PathBuf::from(path), cx),
         NextFileStep::Restart => {
-            if let Some(panel) = active_video_panel(cx) {
+            if let Some(panel) = window_video_panel(cx) {
                 let dummy = is_dummy_video(&current);
                 panel.update(cx, |panel, cx| {
                     if dummy {

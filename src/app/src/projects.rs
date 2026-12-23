@@ -422,6 +422,20 @@ fn unbind(window: WindowId, cx: &mut App) {
     }
 }
 
+/// qt-final `applySession`: the project a session saved for `window`, or none if its folder is gone.
+pub(crate) fn restore_project(window: WindowId, folder: &str, cx: &mut App) {
+    if !cx.has_global::<Projects>() {
+        return;
+    }
+    let root = (!folder.is_empty())
+        .then(|| canonical_folder(Path::new(folder)))
+        .flatten();
+    match root {
+        Some(root) => bind(window, &root, cx),
+        None => unbind(window, cx),
+    }
+}
+
 fn window_documents(window: WindowId, cx: &App) -> Vec<DocumentId> {
     workspace(cx).map_or_else(Vec::new, |ws| ws.read(cx).documents_in(window).collect())
 }
@@ -837,6 +851,7 @@ fn register_bar_sources(cx: &mut App) {
                     severity: InlineBarSeverity::Info,
                     icon_role: Some("trust".into()),
                     text,
+                    progress: None,
                     actions: vec![
                         action(tr(cx, "project-trust-folder", &[]), Some("trust"), TRUST),
                         action(tr(cx, "main-window-not-now", &[]), None, TRUST_NOT_NOW),
@@ -858,6 +873,7 @@ fn register_bar_sources(cx: &mut App) {
                     severity: InlineBarSeverity::Warning,
                     icon_role: None,
                     text,
+                    progress: None,
                     actions: vec![action(
                         tr(cx, "project-project-settings-5b75c9c0", &[]),
                         None,
@@ -880,6 +896,7 @@ fn register_bar_sources(cx: &mut App) {
                     severity: InlineBarSeverity::Info,
                     icon_role: None,
                     text,
+                    progress: None,
                     actions: vec![action(
                         tr(cx, "project-open-project", &[]),
                         Some("open-project"),

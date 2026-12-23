@@ -31,13 +31,15 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn read_fixture(rel: &str) -> Arc<Vec<u8>> {
+fn read_fixture(rel: &str) -> Arc<[u8]> {
     let path = repo_root().join(rel);
-    Arc::new(fs::read(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display())))
+    fs::read(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+        .into()
 }
 
-fn test_font() -> Arc<Vec<u8>> {
-    let mut bytes = (*read_fixture("tests/fixtures/libass-fork/forktest-sym0020.ttf")).clone();
+fn test_font() -> Arc<[u8]> {
+    let mut bytes = read_fixture("tests/fixtures/libass-fork/forktest-sym0020.ttf").to_vec();
     let num_tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
     for i in 0..num_tables {
         let rec = 12 + i * 16;
@@ -66,12 +68,11 @@ fn test_font() -> Arc<Vec<u8>> {
             break;
         }
     }
-    Arc::new(bytes)
+    bytes.into()
 }
 
 fn fallback_font() -> Arc<[u8]> {
-    let bytes = read_fixture("tests/fixtures/attachments/HikariAttachedTest.ttf");
-    Arc::from(bytes.as_slice())
+    read_fixture("tests/fixtures/attachments/HikariAttachedTest.ttf")
 }
 
 fn header() -> String {
@@ -255,7 +256,7 @@ impl LeasedFontMeasure {
                 .iter()
                 .find(|l| l.family.eq_ignore_ascii_case(&style.font_family))
             {
-                return Some((Arc::from(lease.bytes.as_slice()), 0));
+                return Some((Arc::clone(&lease.bytes), 0));
             }
             Some((Arc::clone(&fallback), 0))
         });

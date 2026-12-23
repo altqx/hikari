@@ -1,10 +1,11 @@
 use gpui::App;
-use hikari_audio_panel::active_audio_panel;
 use hikari_shell::{CommandError, CommandRegistry};
 use hikari_video::timing::join_previous_to_audio_selection;
 use serde_json::{Value, json};
 
-use super::{enabled_if, has_editing_target, live_video, loaded_audio, write_active_session};
+use super::{enabled_if, has_editing_target, loaded_audio, write_active_session};
+use crate::video_wiring::live_video;
+use crate::window_media::window_audio_panel;
 
 const COMMANDS: [&str; 3] = [
     "GLOBAL_SET_AUDIO_FROM_VIDEO",
@@ -35,14 +36,14 @@ fn video_time_ms(cx: &App) -> i32 {
 fn show_video_time(mark: bool, cx: &mut App) -> Result<Value, CommandError> {
     let ms = video_time_ms(cx);
     let panel =
-        active_audio_panel(cx).ok_or_else(|| CommandError::Execution("no audio panel".into()))?;
+        window_audio_panel(cx).ok_or_else(|| CommandError::Execution("no audio panel".into()))?;
     panel.update(cx, |panel, cx| panel.show_time(ms, mark, cx));
     Ok(json!({ "ms": ms }))
 }
 
 fn join_previous(cx: &mut App) -> Result<Value, CommandError> {
     let panel =
-        active_audio_panel(cx).ok_or_else(|| CommandError::Execution("no audio panel".into()))?;
+        window_audio_panel(cx).ok_or_else(|| CommandError::Execution("no audio panel".into()))?;
     let (start, end) = {
         let panel = panel.read(cx);
         (panel.selection_start_ms(), panel.selection_end_ms())

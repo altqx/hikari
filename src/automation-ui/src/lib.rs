@@ -38,12 +38,11 @@ pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
     SavedMacroHotkeyRecord,
 };
+pub use macro_keys::imported_macro_problems;
 pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
-    AutomationResetPopupController, PackageEntry, PackageFailure, PackageJob, PackageJobKind,
-    PackageState, RecommendedScript, ResetReinstallRow, ScriptPackagesController,
-    dependency_control_scripts, install_error_reason, recommended_script_groups,
-    recommended_scripts,
+    AutomationResetPopupController, PackageFailure, PackageJob, PackageJobKind, PackageState,
+    ResetReinstallRow, ScriptPackages, dependency_control_scripts,
 };
 pub use panel::{
     AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,
@@ -57,13 +56,14 @@ pub use progress::{
 };
 pub use repeat::{
     AutomationRepeatController, DialogControlInfo, DialogReplayDecision, GivenAnswer, GivenAnswers,
-    LastMacroRun, RecordedDialogAnswer, controls_with_values, dialog_values_as_map,
-    same_dialog_shape, shown_button_label,
+    LastMacroRun, RecordedDialogAnswer, controls_with_values, same_dialog_shape,
+    shown_button_label,
 };
 pub use runtime::{
     ApprovedScript, ApprovedScriptEnd, AskedAbout, AutomationRuntime, AutomationRuntimeConfig,
-    AutomationRuntimeEvent, AutomationRuntimeHandle, FinishedRun, MacroOutcome, MacroRequest,
-    MediaAnswers, NotStarted, ScriptAnswer, ScriptNotStarted, ScriptQuestion, edit_script,
+    AutomationRuntimeEvent, AutomationRuntimeHandle, FinishedRun, MacroNotice, MacroOutcome,
+    MacroRequest, MediaAnswers, NotStarted, ScriptAnswer, ScriptNotStarted, ScriptQuestion,
+    edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
@@ -86,5 +86,6 @@ pub use template_presets::{
 };
 pub use template_state::{TemplateEditor, TemplateEditorEvent, set_up_template_editor};
 pub use wiring::{
-    MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id, register_automation_runtime,
+    COMMAND_SHORTCUTS_IN_SETTINGS, MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id,
+    register_automation_runtime,
 };

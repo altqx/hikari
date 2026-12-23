@@ -264,62 +264,60 @@ fn dialog_value(value: &Value) -> DialogValue {
     }
 }
 
-fn dialog_answer(answer: &RecordedDialogAnswer) -> DialogAnswer {
-    let json = |value: &DialogValue| match value {
-        DialogValue::None => Value::Null,
-        DialogValue::Text(text) => text.clone().into(),
-        DialogValue::Integer(whole) => (*whole).into(),
-        DialogValue::Number(number) => (*number).into(),
-        DialogValue::Boolean(on) => (*on).into(),
-    };
+fn dialog_answer(answered: &RecordedDialogAnswer) -> DialogAnswer {
+    let controls = answered.controls.iter().map(|control| DialogControlInfo {
+        name: control.name.clone(),
+        kind: control.kind.clone(),
+        label: control.label.clone(),
+        hint: control.hint.clone(),
+        items: control.items.clone(),
+        min: control.min,
+        max: control.max,
+        step: control.step,
+    });
     DialogAnswer {
-        key: answer.key.clone(),
-        values: answer
-            .values
-            .iter()
-            .map(|(name, value)| (name.clone(), json(value)))
-            .collect(),
-        button: answer.button_label.clone(),
-        controls: answer
-            .controls
-            .iter()
-            .map(|control| DialogControlInfo {
-                name: control.name.clone(),
-                kind: control.kind.clone(),
-                label: control.label.clone(),
-                hint: control.hint.clone(),
-                items: control.items.clone(),
-                min: control.min,
-                max: control.max,
-                step: control.step,
-            })
-            .collect(),
+        key: answered.key.clone(),
+        values: answered.json_values(),
+        button: answered.button_label.clone(),
+        controls: controls.collect(),
     }
 }
 
-/// Announces every macro that ends, whoever started it.
-pub(crate) fn watch_macros(cx: &mut App) {
-    let Some(runtime) = runtime(cx) else {
+fn announce(run: &FinishedRun, cx: &mut App) {
+    let Some(document) = run.document.filter(|_| !is_api_busy(cx)) else {
         return;
     };
-    cx.subscribe(&runtime, |_, event: &AutomationRuntimeEvent, cx| {
-        let AutomationRuntimeEvent::RunFinished(finished) = event else {
-            return;
-        };
-        let Some(document) = finished.document.filter(|_| !is_api_busy(cx)) else {
-            return;
-        };
-        let run = lua_run(finished);
-        with_api_host(cx, |api, host| {
-            api.macro_ran(
-                host,
-                document,
-                &run.file,
-                &finished.macro_name,
-                &run.outcome,
-                &run.dialogs,
-            );
-        });
-    })
-    .detach();
+    let dialogs: Vec<_> = run.dialogs.iter().map(dialog_answer).collect();
+    with_api_host(cx, |api, host| {
+        api.macro_ran(
+            host,
+            document,
+            script_file_name(&run.script),
+            &run.macro_name,
+            run.outcome.as_str(),
+            &dialogs,
+        );
+    });
+}
+
+/// Announces the macros that ran, once there is something to run them.
+pub(super) fn watch_macros(cx: &mut App) {
+    follow_macros(cx);
+    cx.observe_global::<AutomationRuntimeHandle>(follow_macros)
+        .detach();
+}
+
+fn follow_macros(cx: &mut App) {
+    let Some(runtime) = cx
+        .try_global::<AutomationRuntimeHandle>()
+        .map(|handle| handle.0.clone())
+    else {
+        return;
+    };
+    let sub = cx.subscribe(&runtime, |_, event: &AutomationRuntimeEvent, cx| {
+        if let AutomationRuntimeEvent::RunFinished(run) = event {
+            announce(run, cx);
+        }
+    });
+    cx.global_mut::<AppApi>().macros_sub = Some(sub);
 }

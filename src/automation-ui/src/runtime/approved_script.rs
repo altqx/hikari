@@ -7,7 +7,7 @@ use hikari_document::atomic_write;
 use hikari_lua_protocol::ScriptState;
 use hikari_shell::CommandCaller;
 
-use super::{AutomationRuntime, FinishedRun, active_session};
+use super::{AutomationRuntime, FinishedRun, RunOrigin, active_session};
 
 /// A script an AI agent wrote, whose text the user approved for one run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,7 +112,7 @@ impl AutomationRuntime {
         };
         let caller = CommandCaller::current(cx);
         cx.set_global(CommandCaller::Api);
-        let started = self.start(&path, ordinal, false, cx);
+        let started = self.start(&path, ordinal, RunOrigin::Menu, false, cx);
         cx.set_global(caller);
         if !started {
             let why = self.last_message.clone();

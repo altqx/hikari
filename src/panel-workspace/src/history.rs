@@ -6,11 +6,12 @@ use gpui::{
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::controls::Button;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
-    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
+    DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WindowDocumentChanged,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, panel_window,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use std::borrow::Cow;
@@ -24,6 +25,7 @@ const CURRENT_STRIPE: f32 = 3.0;
 
 pub struct HistoryPanelView {
     workspace: Entity<WorkspaceEntity>,
+    window: WindowId,
     active_session: Option<Entity<DocumentSessionEntity>>,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
@@ -47,21 +49,25 @@ impl Focusable for HistoryPanelView {
 impl HistoryPanelView {
     pub fn new(
         workspace: Entity<WorkspaceEntity>,
+        window: WindowId,
         i18n: Entity<I18nEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
         let workspace_sub = cx.subscribe(
             &workspace,
-            |this, _ws, event: &ActiveDocumentChanged, cx| {
-                this.bind_session(event.session.clone(), cx);
+            move |this, _ws, event: &WindowDocumentChanged, cx| {
+                if event.window == window {
+                    this.bind_session(event.session.clone(), cx);
+                }
             },
         );
         let i18n_sub = cx.subscribe(&i18n, |_this, _i18n, _: &LocaleChanged, cx| {
             cx.notify();
         });
-        let initial_session = workspace.read(cx).active_session_entity();
+        let initial_session = workspace.read(cx).active_session_in(window);
         let mut view = Self {
             workspace,
+            window,
             active_session: None,
             i18n,
             focus_handle: cx.focus_handle(),
@@ -180,7 +186,7 @@ impl HistoryPanelView {
 
     fn document_name(&self, cx: &App) -> Option<String> {
         let workspace = self.workspace.read(cx);
-        let id = workspace.active_document()?;
+        let id = workspace.active_in(self.window)?;
         Some(
             workspace
                 .destination(id)
@@ -459,13 +465,72 @@ impl PanelRegistration for HistoryPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let i18n = i18n.clone();
-        let entity = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));
+        let window = panel_window(window, cx);
+        let entity = cx.new(|cx| HistoryPanelView::new(workspace, window, i18n, cx));
         DockPanelEntry::new(meta, entity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{App, AppContext as _, Entity};
+    use hikari_settings::WindowId;
+    use hikari_shell::{I18nHandle, WorkspaceEntity, install_shell_globals};
+
+    use super::HistoryPanelView;
+
+    const FIRST: WindowId = WindowId(0);
+    const SECOND: WindowId = WindowId(1);
+
+    fn commit_text(workspace: &Entity<WorkspaceEntity>, window: WindowId, cx: &mut App) {
+        let session = workspace.read(cx).active_session_in(window).expect("tab");
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("line").id;
+            session.edit_draft_text(line, b"changed".to_vec(), cx);
+            assert!(session.commit_draft(cx));
+        });
+    }
+
+    #[test]
+    fn a_windows_history_goes_back_in_its_own_document_only() {
+        hikari_test_support::run_headless(|session| async move {
+            let (workspace, history) = session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                workspace.update(cx, |w, cx| {
+                    w.create_new_in(FIRST, cx);
+                    w.create_new_in(SECOND, cx);
+                    w.activate_window(SECOND, cx);
+                });
+                let i18n = cx.global::<I18nHandle>().0.clone();
+                let history =
+                    cx.new(|cx| HistoryPanelView::new(workspace.clone(), FIRST, i18n, cx));
+                (workspace, history)
+            });
+            session.update(|cx| {
+                commit_text(&workspace, FIRST, cx);
+                commit_text(&workspace, SECOND, cx);
+            });
+            session.update(|cx| {
+                history.update(cx, |history, cx| {
+                    history.select_previous(cx);
+                    assert!(history.go_to_selected_step(cx));
+                });
+                let edited = |window| {
+                    let tab = workspace.read(cx).active_session_in(window).expect("tab");
+                    tab.read(cx).session().history_cursor() > 0
+                };
+                assert!(!edited(FIRST));
+                assert!(edited(SECOND));
+            });
+            Ok(())
+        })
+        .expect("headless history");
     }
 }

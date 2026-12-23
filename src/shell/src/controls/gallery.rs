@@ -481,6 +481,28 @@ impl Render for ControlGallery {
                     .disabled(true),
             )
             .child(CheckBox::new("g-check-du", t("select-lines-selection")).disabled(true));
+        let state = |on| t(if on { "options-on" } else { "options-off" });
+        let mut switches = Self::row("Switch", &c);
+        for (index, on) in self.checks.into_iter().enumerate() {
+            let entity = entity.clone();
+            switches = switches.child(
+                CheckBox::switch(("g-switch", index), state(on))
+                    .checked(on)
+                    .on_toggle(move |on, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.checks[index] = on;
+                            cx.notify();
+                        })
+                    }),
+            );
+        }
+        for on in [true, false] {
+            switches = switches.child(
+                CheckBox::switch(("g-switch-disabled", usize::from(on)), state(on))
+                    .checked(on)
+                    .disabled(true),
+            );
+        }
         let radio_labels = [t("select-lines-with"), t("select-lines-without")];
         let mut radios = Self::row("RadioButton", &c);
         for (index, label) in radio_labels.into_iter().enumerate() {
@@ -908,6 +930,7 @@ impl Render for ControlGallery {
             .child(tools)
             .child(tier_saves)
             .child(checks)
+            .child(switches)
             .child(radios)
             .child(text_fields)
             .child(combos)

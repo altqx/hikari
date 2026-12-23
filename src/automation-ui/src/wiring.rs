@@ -7,7 +7,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Global, Modifiers,
     SharedString,
 };
-use hikari_automation::{measure_service_handler, script_file_name};
+use hikari_automation::{RecommendedScriptSpec, measure_service_handler, script_file_name};
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
 use hikari_settings::WindowId;
@@ -16,8 +16,9 @@ use hikari_shell::{
     FileDialogRole, FileDialogService, FileFilter, I18nHandle, KeymapChanged, KeymapHandle,
     LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
-    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastHandle, ToastLevel, ask_message,
-    is_question_open, next_shell_window, shell_window_handle,
+    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle,
+    ToastLevel, ask_message, is_question_open, next_shell_window, register_panel_menu,
+    shell_window_handle,
 };
 use serde_json::{Value, json};
 
@@ -31,12 +32,16 @@ use crate::panel::{AutomationPanelController, MacroMenuNode, PANEL_AUTOMATION};
 use crate::progress_card::ProgressCard;
 use crate::runtime::{
     AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
-    AutomationRuntimeHandle, ScriptAnswer, ScriptQuestion, show_unapproved,
+    AutomationRuntimeHandle, MacroNotice, ScriptAnswer, ScriptQuestion, edit_in_set_editor,
+    edit_script, show_unapproved,
 };
 
 pub const COMMAND_LOAD_LAST_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT";
 pub const COMMAND_CANCEL_MACRO: &str = "GLOBAL_AUTOMATION_CANCEL_MACRO";
 pub const COMMAND_SHOW_PANEL: &str = "GLOBAL_AUTOMATION_SHOW_PANEL";
+/// Opens the macros' rows in Settings; the app registers it because it owns the Settings window.
+pub const COMMAND_SHORTCUTS_IN_SETTINGS: &str = "automation.shortcuts_in_settings";
+const COMMAND_CLEAR_RUNS: &str = "automation.clear_runs";
 pub const MACRO_COMMAND_PREFIX: &str = "automation.macro:";
 const ASK_AGAIN: Duration = Duration::from_millis(250);
 const AUTOMATION_MENU: &str = "automation";
@@ -63,29 +68,25 @@ pub fn register_automation_runtime(
         });
     }
     register_commands(Arc::clone(&show_panel), cx);
+    register_panel_menu(cx, PANEL_AUTOMATION, panel_rows);
 
+    let shows_panel = Arc::clone(&show_panel);
     pin_progress_card(&runtime, show_panel, cx);
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
             match event {
-                AutomationRuntimeEvent::Notice { error, message } => {
-                    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
-                        let level = if *error {
-                            ToastLevel::Error
-                        } else {
-                            ToastLevel::Info
-                        };
-                        let text = message.clone();
-                        toasts.update(cx, |host, cx| {
-                            host.push(level, text, Some(Duration::from_secs(8)), cx);
-                        });
-                    }
-                }
+                AutomationRuntimeEvent::Notice(notice) => cx.defer({
+                    let notice = notice.clone();
+                    move |cx| show_notice(notice, cx)
+                }),
                 AutomationRuntimeEvent::Ask => cx.defer({
                     let runtime = runtime.clone();
                     move |cx| show_question(&runtime, cx)
                 }),
+                AutomationRuntimeEvent::Installed(script) => {
+                    tell_installed(script, &shows_panel, cx);
+                }
                 AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished(_) => {}
             }
             sync_macro_menu(&runtime, cx);
@@ -124,6 +125,78 @@ pub fn register_automation_runtime(
         autoload.update(cx, |rt, cx| rt.autoload(cx));
     });
     runtime
+}
+
+fn show_notice(mut notice: MacroNotice, cx: &mut App) {
+    if !notice.error {
+        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+            toasts.update(cx, |host, cx| {
+                host.push_notice(ToastLevel::Info, notice.title, notice.text, cx);
+            });
+        }
+        return;
+    }
+    let Some(window) = cx.active_window().or_else(|| shell_window(WindowId(0), cx)) else {
+        return;
+    };
+    let busy = window.update(cx, |_, window, cx| is_question_open(window, cx));
+    if busy.unwrap_or(true) {
+        ask_again_later(cx, move |cx| show_notice(notice, cx));
+        return;
+    }
+    notice.edit = notice.edit.and_then(|path| edit_in_set_editor(path, cx));
+    let again = notice.clone();
+    let ok = tr(cx, "automation-ok", &[]);
+    let spec = MessageBoxSpec {
+        title: notice.title,
+        text: notice.text,
+        severity: NoticeSeverity::Error,
+        details: notice.details,
+        choices: vec![MessageChoice::new(
+            "ok",
+            ok,
+            MessageChoiceRole::Accept,
+            true,
+        )],
+        ..MessageBoxSpec::default()
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        ask_message(spec, window, cx, move |choice, cx| {
+            if choice.is_none() {
+                show_notice(again, cx);
+            } else if let Some(path) = notice.edit {
+                edit_script(&path, false, cx);
+            }
+        });
+    });
+}
+
+fn tell_installed(
+    script: &'static RecommendedScriptSpec,
+    show_panel: &ShowPanelHook,
+    cx: &mut App,
+) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    let name = [("arg1", script.name.to_owned())];
+    let title = tr(cx, "automation-is-installed", &name);
+    let text = tr(cx, "automation-its-macros-are-in-automation", &name);
+    let show_panel = Arc::clone(show_panel);
+    let show: ToastAction = Arc::new(move |cx| {
+        let Ok(runtime) = runtime(cx) else {
+            return;
+        };
+        let Some(file) = runtime.read(cx).package_file(script).map(str::to_owned) else {
+            return;
+        };
+        show_panel(PANEL_AUTOMATION, cx);
+        runtime.update(cx, |rt, cx| rt.ask_script(&file, cx));
+    });
+    let actions = vec![ToastButton::new("automation-show", Some(show))];
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(ToastLevel::Info, title, text, actions, cx);
+    });
 }
 
 const PATHS_SHOWN: usize = 8;
@@ -235,12 +308,16 @@ pub(crate) fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
         return;
     }
     let runtime = runtime.clone();
+    ask_again_later(cx, move |cx| {
+        cx.remove_global::<AskingUser>();
+        show_question(&runtime, cx);
+    });
+}
+
+fn ask_again_later(cx: &mut App, ask: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(ASK_AGAIN).await;
-        cx.update(|cx| {
-            cx.remove_global::<AskingUser>();
-            show_question(&runtime, cx);
-        });
+        cx.update(ask);
     })
     .detach();
 }
@@ -305,6 +382,29 @@ pub(crate) fn script_guard(
     }
 }
 
+fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
+    let row = |command, label, icon| {
+        MenuItem::literal(command, tr(cx, label, &[]))
+            .icon(icon)
+            .into()
+    };
+    vec![
+        row(COMMAND_LOAD_SCRIPT, "automation-load-script", "automation"),
+        row(
+            COMMAND_RELOAD_AUTOLOAD,
+            "automation-refresh-autoload-scripts",
+            "refresh",
+        ),
+        row(
+            COMMAND_SHORTCUTS_IN_SETTINGS,
+            "automation-shortcuts-in-settings",
+            "hotkeys",
+        ),
+        MenuItem::Separator,
+        row(COMMAND_CLEAR_RUNS, "automation-clear-runs", "remove"),
+    ]
+}
+
 fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -360,6 +460,14 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             runtime(cx)?.update(cx, |rt, cx| rt.cancel_run(cx));
             Ok(Value::Null)
         });
+        registry.register_handler(COMMAND_CLEAR_RUNS, |_, _, cx| {
+            runtime(cx)?.update(cx, |rt, cx| {
+                rt.progress_mut().clear_runs();
+                cx.emit(AutomationRuntimeEvent::Changed);
+                cx.notify();
+            });
+            Ok(Value::Null)
+        });
         let show = Arc::clone(&show_panel);
         registry.register_handler(COMMAND_SHOW_PANEL, move |_, _, cx| {
             show(PANEL_AUTOMATION, cx);
@@ -372,6 +480,10 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             }
         };
         registry.set_availability(COMMAND_RELOAD_AUTOLOAD, probe(|rt| when(!rt.running())));
+        registry.set_availability(
+            COMMAND_CLEAR_RUNS,
+            probe(|rt| when(rt.progress().runs().count() > usize::from(rt.running()))),
+        );
         registry.set_availability(COMMAND_LOAD_LAST_SCRIPT, probe(|rt| when(!rt.running())));
         registry.set_availability(COMMAND_RERUN_LAST, probe(|rt| when(rt.can_rerun())));
         registry.set_availability(COMMAND_REPEAT_LAST, probe(|rt| when(rt.can_repeat())));

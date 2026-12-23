@@ -27,7 +27,8 @@ struct WorkspaceSnapshot {
 }
 
 pub(crate) enum HostRequest {
-    OpenUrl(String),
+    OpenLink(String),
+    OpenFile(PathBuf),
     EditScript(PathBuf),
     ForceStopScript,
 }
@@ -135,7 +136,11 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 
     fn open_url(&self, url: &str) -> bool {
         let allowed = url.starts_with("https://") || url.starts_with("http://");
-        allowed && self.request(HostRequest::OpenUrl(url.to_owned()))
+        allowed && self.request(HostRequest::OpenLink(url.to_owned()))
+    }
+
+    fn open_file(&self, path: &Path) -> bool {
+        self.request(HostRequest::OpenFile(path.to_owned()))
     }
 
     fn edit_script(&self, path: &Path) -> bool {
@@ -210,6 +215,16 @@ pub(crate) fn bind_agent_host(
             let refresh = refresh.clone();
             move |ws, _: &ActiveDocumentChanged, cx| refresh(&ws, cx)
         }),
+        cx.observe(&workspace, {
+            let refresh = refresh.clone();
+            let mut active = workspace.read(cx).active_window();
+            move |ws, cx| {
+                let now = ws.read(cx).active_window();
+                if std::mem::replace(&mut active, now) != now {
+                    refresh(&ws, cx);
+                }
+            }
+        }),
     ];
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|p| p.0.clone()) {
         subs.push(cx.subscribe(&projects, move |_, _: &ProjectChanged, cx| {
@@ -220,11 +235,64 @@ pub(crate) fn bind_agent_host(
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(request) = requests.next().await {
             cx.update(|cx| match request {
-                HostRequest::OpenUrl(url) => cx.open_url(&url),
+                HostRequest::OpenLink(url) => cx.open_url(&url),
+                HostRequest::OpenFile(path) => cx.open_with_system(&path),
                 HostRequest::EditScript(path) => edit_script(&path.to_string_lossy(), cx),
                 HostRequest::ForceStopScript => force_stop_script(cx),
             });
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_ai::features::{AiFeaturePorts, AiFeatures};
+    use hikari_ai::{ApiCaller, ApiError};
+    use hikari_ai_ui::new_ai_settings_store;
+    use hikari_settings::WindowId;
+    use hikari_shell::{OpenProject, SettingsHandle, install_shell_globals};
+    use serde_json::Value;
+
+    use super::*;
+
+    struct NoApi;
+
+    impl AiApiHost for NoApi {
+        fn call(&self, _: &ApiCaller, _: &str, _: Value) -> Result<Value, ApiError> {
+            Ok(Value::Null)
+        }
+    }
+
+    #[gpui::test]
+    fn the_agent_follows_the_window_in_use_when_no_window_has_a_document(cx: &mut TestAppContext) {
+        let (host, urls) =
+            AppAgentWorkspaceHost::new(Arc::new(NoApi), Arc::new(ReviewController::new()));
+        let second = WindowId(1);
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let projects = cx.global::<ProjectsHandle>().0.clone();
+            for (window, root) in [(WindowId(0), "/first"), (second, "/second")] {
+                let project = OpenProject {
+                    root: root.into(),
+                    name: root.to_owned(),
+                    trusted: false,
+                };
+                projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
+            }
+            let settings = cx.global::<SettingsHandle>().0.clone();
+            let store = new_ai_settings_store(settings.read(cx));
+            let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+            let controller = AgentController::new(features, store, host.clone(), None);
+            bind_agent_host(host.clone(), controller, urls, cx);
+        });
+        assert_eq!(host.project_folder().as_deref(), Some("/first"));
+
+        cx.update(|cx| {
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            workspace.update(cx, |ws, cx| ws.activate_window(second, cx));
+        });
+        assert_eq!(host.project_folder().as_deref(), Some("/second"));
+    }
 }
