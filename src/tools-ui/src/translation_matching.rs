@@ -18,9 +18,9 @@ pub(crate) use hikari_shell::shown_lines;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowHandle,
     DialogWindowSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, OpenFileRequest, ToastHandle,
-    ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba, controls::Button,
-    open_dialog_window,
+    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, LogNoticeRequest,
+    LogSeverity, OpenFileRequest, WorkspaceHandle, active_theme, colour_to_rgba, controls::Button,
+    open_dialog_window, post_notice,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
@@ -62,14 +62,6 @@ fn target_folder(cx: &App) -> Option<PathBuf> {
     destination.parent().map(Path::to_path_buf)
 }
 
-fn notify_error(text: String, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, text, None, cx);
-        });
-    }
-}
-
 struct TranslationText {
     text: String,
     extension: String,
@@ -107,12 +99,18 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let message = crate::with_app_i18n(cx, |rt| {
+        let (title, message) = crate::with_app_i18n(cx, |rt| {
             let mut args = FluentArgs::new();
             args.set("arg1", FluentValue::from(name));
-            rt.format("translation-could-not-open-nothing-was", &args)
+            (
+                rt.get("translation-paste-translation").into_owned(),
+                rt.format("translation-could-not-open-nothing-was", &args),
+            )
         });
-        notify_error(message, cx);
+        post_notice(
+            cx,
+            LogNoticeRequest::new(LogSeverity::Error, title, message),
+        );
         return false;
     };
     let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));

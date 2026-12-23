@@ -278,10 +278,6 @@ video-the-keyframes-file-could-not = Nie udało się zapisać pliku klatek klucz
 
 video-invalid-fps-value = Nieprawidłowa wartość fps.
 
-video-the-file-is-not-a =
-    Plik nie jest poprawnym plikiem wideo albo jest uszkodzony,
-    bądź brakuje kodeków czy też splittera
-
 video-no-video-open = Brak otwartego wideo
 
 video-opening-dummy-video = Otwieranie atrapy wideo…

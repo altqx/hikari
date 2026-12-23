@@ -241,7 +241,6 @@ pub struct FontsFromSubtitlesState {
     replace: bool,
     active_file_name: String,
     open_file_count: usize,
-    last_notice: Option<String>,
 }
 
 impl FontsFromSubtitlesState {
@@ -256,7 +255,6 @@ impl FontsFromSubtitlesState {
             replace: false,
             active_file_name: String::new(),
             open_file_count: 1,
-            last_notice: None,
         }
     }
 
@@ -278,10 +276,6 @@ impl FontsFromSubtitlesState {
 
     pub fn replace(&self) -> bool {
         self.replace
-    }
-
-    pub fn last_notice(&self) -> Option<&str> {
-        self.last_notice.as_deref()
     }
 
     pub fn open_file_count(&self) -> usize {
@@ -380,8 +374,7 @@ impl FontsFromSubtitlesState {
         let outcome = self.catalogs.update(cx, |cats, cx| {
             cats.add_fonts_from_subtitles(&name, all, replace, cx)
         });
-        if let Some(ref res) = outcome {
-            self.last_notice = Some(res.notice.clone());
+        if outcome.is_some() {
             self.visible = false;
             self.catalog_input_focused = false;
             cx.notify();
