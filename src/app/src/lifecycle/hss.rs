@@ -346,6 +346,10 @@ style: Default
             });
         }
 
+        fn save_text(&self, cx: &App) -> Option<&'static str> {
+            self.workspace.read(cx).save_status_ftl(self.id, cx)
+        }
+
         fn dirty(&self, cx: &App) -> bool {
             self.workspace
                 .read(cx)
@@ -376,11 +380,13 @@ style: Default
             assert!(save_document(opened.id, None, cx).is_err());
             assert_eq!(opened.file(), EPISODE);
             assert!(opened.dirty(cx));
+            assert_eq!(opened.save_text(cx), Some("editor-save-failed-the-file-on"));
 
             opened.edit(cx, |doc| set_text(doc, 0, "La la"));
             save_document(opened.id, None, cx).unwrap();
             assert_eq!(opened.file(), EPISODE.replace("One", "Two"));
             assert!(!opened.dirty(cx));
+            assert_eq!(opened.save_text(cx), Some("editor-saved"));
             let other = opened.dir.join("ep04.ass");
             assert!(save_document(opened.id, Some(other.clone()), cx).is_err());
             assert!(!other.exists());

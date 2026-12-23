@@ -39,7 +39,9 @@ pub use hikari_video::properties::{
     apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
 };
 pub use hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
-pub use snapshot::{SnapshotPixels, VideoSnapshot, VideoSnapshotMode};
+pub use snapshot::{
+    SnapshotPicture, SnapshotPixels, UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode,
+};
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,
     VideoFrameSourceHandle, VideoMatrixChoice, VideoSourceMeta, install_video_frame_source,

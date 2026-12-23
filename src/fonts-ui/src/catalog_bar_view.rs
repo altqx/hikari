@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
@@ -9,16 +10,16 @@ use gpui::{
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     FontCatalogBarFonts, FontCatalogBarHandle, FontCatalogBarProvider, I18nHandle, LocaleChanged,
-    ProjectChanged, ProjectsHandle, SettingsEntity, SettingsHandle,
+    SettingsEntity, SettingsHandle,
     controls::{
         ComboPopupList, ControlColours, FieldLook, ToolButton, field_frame, icon_element, over,
         paint_chevron, rgba,
     },
 };
-use hikari_workspace::project_file::ProjectFile;
 
 use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent};
 use crate::collector_view::tr;
+use crate::project_fonts::ProjectFontsChanged;
 use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
 
 const BAR_SPACING: f32 = 5.0;
@@ -44,7 +45,7 @@ pub struct FontCatalogBarView {
     add_target: String,
     choice_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     project_window: Option<WindowId>,
-    project_fonts: FolderFonts,
+    project_fonts: Arc<FolderFonts>,
     _subs: Vec<Subscription>,
 }
 
@@ -55,6 +56,7 @@ impl FontCatalogBarView {
         fonts: Entity<FontCatalogBarFonts>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let project_fonts = catalogs.read(cx).project_fonts().clone();
         let mut subs = vec![
             cx.subscribe(
                 &catalogs,
@@ -70,20 +72,19 @@ impl FontCatalogBarView {
                 let window = fonts.read(cx).project_window();
                 if window != this.project_window {
                     this.project_window = window;
-                    this.load_project_fonts(cx);
+                    this.show_project_fonts(cx);
                 }
                 cx.notify();
             }),
-        ];
-        if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
-            subs.push(
-                cx.subscribe(&projects, |this, _, event: &ProjectChanged, cx| {
+            cx.subscribe(
+                &project_fonts,
+                |this, _, event: &ProjectFontsChanged, cx| {
                     if this.project_window == Some(event.window) {
-                        this.load_project_fonts(cx);
+                        this.show_project_fonts(cx);
                     }
-                }),
-            );
-        }
+                },
+            ),
+        ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
                 this.choices = this.catalogs.read(cx).catalog_choices(cx);
@@ -103,7 +104,7 @@ impl FontCatalogBarView {
             add_target: String::new(),
             choice_bounds: Rc::new(Cell::new(None)),
             project_window: None,
-            project_fonts: FolderFonts::default(),
+            project_fonts: Arc::default(),
             _subs: subs,
         };
         bar.reset(cx);
@@ -114,18 +115,15 @@ impl FontCatalogBarView {
         &self.fonts
     }
 
-    fn load_project_fonts(&mut self, cx: &mut Context<Self>) {
-        let folders = self
+    fn show_project_fonts(&mut self, cx: &mut Context<Self>) {
+        self.project_fonts = self
             .project_window
-            .and_then(|window| {
-                let projects = cx.try_global::<ProjectsHandle>()?.0.read(cx);
-                Some(ProjectFile::open(projects.root(window)?).font_folders())
+            .map(|window| {
+                let catalogs = self.catalogs.read(cx);
+                catalogs.project_fonts().read(cx).listed(window)
             })
             .unwrap_or_default();
-        if folders != self.project_fonts.folders {
-            self.project_fonts = FolderFonts::load(folders);
-            self.change_catalog(false, cx);
-        }
+        self.change_catalog(false, cx);
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {

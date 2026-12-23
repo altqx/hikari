@@ -28,8 +28,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    show_status_message,
+    SettingsChanged, SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged,
+    WorkspaceHandle, show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
@@ -126,6 +126,32 @@ fn session_ended(dir: &Path, session: &str) -> bool {
     }
 }
 
+fn stores(dir: &Path, session: &str, cx: &App) -> (Arc<RecoveryStore>, Arc<RecoveryStore>) {
+    let max_files = setting(ids::AUTOSAVE_MAX_FILES, cx).clamp(2, 1_000_000) as usize;
+    let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(0, 100) as usize;
+    let store = RecoveryStore::new(dir.to_path_buf(), session.to_owned(), max_files);
+    let saves = RecoveryStore::new(dir.join("saves"), "saves".into(), copies);
+    (Arc::new(store), Arc::new(saves))
+}
+
+fn follow_limits(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+        let limits = [ids::AUTOSAVE_MAX_FILES, ids::AUTOSAVE_SAVED_COPIES];
+        if !event.full_reload && !limits.iter().any(|id| event.changed_ids.contains(id)) {
+            return;
+        }
+        let state = cx.global::<Autosave>();
+        let (store, saves) = stores(&state.dir, &state.session, cx);
+        let state = cx.global_mut::<Autosave>();
+        state.store = store;
+        state.saves = saves;
+    })
+    .detach();
+}
+
 pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let Some(root) = user_folder else {
         return;
@@ -133,15 +159,8 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let dir = root.join("recovery");
     let session = new_session_id();
     let lock = lock_session(&dir, &session);
-    let max_files = setting(ids::AUTOSAVE_MAX_FILES, cx).clamp(2, 1_000_000) as usize;
-    let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(0, 100) as usize;
-    let store = Arc::new(RecoveryStore::new(dir.clone(), session.clone(), max_files));
+    let (store, saves) = stores(&dir, &session, cx);
     store.prune(SystemTime::now(), PRUNE_AGE);
-    let saves = Arc::new(RecoveryStore::new(
-        dir.join("saves"),
-        "saves".into(),
-        copies,
-    ));
     let pool = cx
         .try_global::<TaskPoolGlobal>()
         .map_or_else(|| Arc::new(TaskPool::new(1)), |p| Arc::clone(&p.0));
@@ -158,6 +177,7 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
         pool,
     });
     register(cx);
+    follow_limits(cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
             if let WorkspaceChanged::Closed(document) = event {
@@ -1250,7 +1270,8 @@ fn register(cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
-    use hikari_shell::WorkspaceEntity;
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, WorkspaceEntity};
 
     #[gpui::test]
     fn closing_a_tab_drops_its_autosave_and_keeps_the_others(cx: &mut TestAppContext) {
@@ -1280,6 +1301,52 @@ mod tests {
             let left: Vec<_> = state.store.list().into_iter().map(|b| b.key).collect();
             assert_eq!(left, [key(&state.session, kept)]);
         });
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn new_limits_count_from_the_next_autosave(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-autosave-max-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.update(|cx| {
+            cx.set_global(SettingsHandle(settings.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), cx);
+        });
+        let kept_after_five_writes = |cx: &mut TestAppContext| {
+            cx.read(|cx| {
+                let store = &cx.global::<Autosave>().store;
+                for text in ["1", "2", "3", "4", "5"] {
+                    let content = RecoveryContent {
+                        extension: "ass".into(),
+                        title: "episode".into(),
+                        original_path: String::new(),
+                        written_ms: 1,
+                        bytes: text.into(),
+                        draft_row: None,
+                        draft: None,
+                        frame_rate: None,
+                        files: Vec::new(),
+                    };
+                    store.write("episode", &content).expect("written");
+                }
+                store.bundles()[0].generations.len()
+            })
+        };
+        assert_eq!(kept_after_five_writes(cx), 3);
+        assert!(cx.read(|cx| cx.global::<Autosave>().saves.enabled()));
+
+        settings.update(cx, |settings, cx| {
+            settings
+                .set(ids::AUTOSAVE_MAX_FILES, 2_i64, cx)
+                .expect("set");
+            settings
+                .set(ids::AUTOSAVE_SAVED_COPIES, 0_i64, cx)
+                .expect("set");
+        });
+        assert_eq!(kept_after_five_writes(cx), 2);
+        assert!(!cx.read(|cx| cx.global::<Autosave>().saves.enabled()));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

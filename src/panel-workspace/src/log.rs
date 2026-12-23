@@ -7,14 +7,16 @@ use gpui::{
     FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, ListAlignment, ListState, Render,
     SharedString, Subscription, Window, div, list, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
-use hikari_shell::qt_controls::{button as qt_button, tinted_icon, tool_button};
+use hikari_shell::controls::{Button, TextField, ToolButton, tinted_icon};
 use hikari_shell::{
-    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogPost,
-    PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
+    EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
-use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
+use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
@@ -50,6 +52,7 @@ pub enum LogEvent {
 }
 
 pub type LogClock = Arc<dyn Fn() -> String + Send + Sync>;
+pub type LogMask = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 enum QueuedLogOp {
     Log {
@@ -110,6 +113,7 @@ pub struct LogController {
     unshown: VecDeque<(i32, i32)>,
     has_notice_listener: bool,
     clock: LogClock,
+    mask: LogMask,
     tx: mpsc::SyncSender<QueuedLogOp>,
     rx: mpsc::Receiver<QueuedLogOp>,
     emitted_notices: VecDeque<LogNotice>,
@@ -135,6 +139,7 @@ impl LogController {
             unshown: VecDeque::new(),
             has_notice_listener: false,
             clock: Arc::new(|| "00:00:00".to_owned()),
+            mask: Arc::new(str::to_owned),
             tx,
             rx,
             emitted_notices: VecDeque::new(),
@@ -150,6 +155,11 @@ impl LogController {
 
     pub fn set_clock(&mut self, clock: LogClock) {
         self.clock = clock;
+    }
+
+    /// Passes every text through `mask` before it is stored.
+    pub fn set_mask(&mut self, mask: LogMask) {
+        self.mask = mask;
     }
 
     pub fn set_notice_listener_connected(&mut self, connected: bool) {
@@ -296,9 +306,9 @@ impl LogController {
             id,
             time,
             severity,
-            title,
-            text,
-            details,
+            title: (self.mask)(&title),
+            text: (self.mask)(&text),
+            details: (self.mask)(&details),
         });
         id
     }
@@ -493,17 +503,32 @@ pub struct LogPanelView {
     i18n: Option<Entity<I18nEntity>>,
     log: AppLog,
     focus_handle: FocusHandle,
-    filter_focused: bool,
+    filter: Entity<InputState>,
+    filter_placeholder: SharedString,
     rows: ListState,
     shown_ids: Vec<i32>,
     revealed_mark: i32,
     _i18n_sub: Option<Subscription>,
+    _filter_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for LogPanelView {}
 
 impl LogPanelView {
-    pub fn new(i18n: Option<Entity<I18nEntity>>, log: AppLog, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        i18n: Option<Entity<I18nEntity>>,
+        log: AppLog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let filter = cx.new(|cx| InputState::new(window, cx));
+        let filter_sub = cx.subscribe(&filter, |this, filter, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = filter.read(cx).value().to_string();
+                this.log.lock().set_filter_text(text);
+                cx.notify();
+            }
+        });
         let (title, empty_title, cached_i18n_gen, i18n_sub) = match &i18n {
             Some(entity) => {
                 let r = entity.read(cx);
@@ -534,11 +559,13 @@ impl LogPanelView {
             i18n,
             log,
             focus_handle: cx.focus_handle(),
-            filter_focused: false,
+            filter,
+            filter_placeholder: SharedString::default(),
             rows: ListState::new(0, ListAlignment::Top, px(200.0)),
             shown_ids: Vec::new(),
             revealed_mark: 0,
             _i18n_sub: i18n_sub,
+            _filter_sub: filter_sub,
         }
     }
 
@@ -718,25 +745,33 @@ impl LogPanelView {
             .into_any_element()
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.filter_focused {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let filter = self.filter.read(cx);
+        if event.keystroke.key != "escape"
+            || !filter.focus_handle(cx).is_focused(window)
+            || filter.value().is_empty()
+        {
             return;
         }
-        let mut text = self.log.lock().filter_text().to_owned();
-        match event.keystroke.key.as_str() {
-            "escape" if text.is_empty() => return,
-            "escape" => text.clear(),
-            "backspace" => {
-                text.pop();
-            }
-            _ => match event.keystroke.key_char.as_deref() {
-                Some(typed) if !event.keystroke.modifiers.control => text.push_str(typed),
-                _ => return,
-            },
-        }
-        self.log.lock().set_filter_text(text);
+        self.log.lock().set_filter_text("");
+        self.show_filter(window, cx);
         cx.stop_propagation();
         cx.notify();
+    }
+
+    fn show_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.log.lock().filter_text().to_owned();
+        let placeholder = self.tr("main-window-filter", cx);
+        let placeholder_changed = placeholder != self.filter_placeholder;
+        self.filter.update(cx, |filter, cx| {
+            if filter.value() != text {
+                filter.set_value(text, window, cx);
+            }
+            if placeholder_changed {
+                filter.set_placeholder(placeholder.clone(), window, cx);
+            }
+        });
+        self.filter_placeholder = placeholder;
     }
 }
 
@@ -759,50 +794,57 @@ fn severity_ink(severity: LogSeverity, roles: &Roles) -> (Colour, Colour) {
 impl Render for LogPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        self.show_filter(window, cx);
         let dir = self.layout_direction(cx);
         let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
 
         let (infos, warnings, errors) = {
             let log = self.log.lock();
             (log.info_count(), log.warning_count(), log.error_count())
         };
         let toggles = [
-            ("logShowInfo", LogSeverity::Info, infos),
-            ("logShowWarnings", LogSeverity::Warning, warnings),
-            ("logShowErrors", LogSeverity::Error, errors),
+            (
+                "logShowInfo",
+                LogSeverity::Info,
+                infos,
+                "main-window-information",
+            ),
+            (
+                "logShowWarnings",
+                LogSeverity::Warning,
+                warnings,
+                "main-window-warnings",
+            ),
+            (
+                "logShowErrors",
+                LogSeverity::Error,
+                errors,
+                "main-window-errors",
+            ),
         ];
-        let pressed = colour_to_rgba(roles.pressed().composite(roles.raised()));
         let mut strip = div()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .m(px(6.0));
-        for (id, severity, count) in toggles {
+            .m(panel_padding_px());
+        for (id, severity, count, name) in toggles {
+            let name = self.tr(name, cx);
             let checked = self.log.lock().shows_severity(severity);
             let (ink, accent) = severity_ink(severity, &roles);
             strip = strip.child(
-                qt_button(id, SharedString::from(count.to_string()), true, cx)
-                    .gap(px(4.0))
-                    .flex_row_reverse()
-                    .child(tinted_icon(
-                        severity_icon(severity),
-                        16.0,
-                        ink,
-                        accent,
-                        window,
-                        cx,
-                    ))
-                    .when(checked, |b| b.bg(pressed))
+                Button::new(id, SharedString::from(count.to_string()))
+                    .aria_label(name.clone())
+                    .tooltip(name)
+                    .icon(severity_icon(severity))
+                    .icon_colours(ink, accent)
+                    .checked(checked)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.log.lock().set_show_severity(severity, !checked);
                         cx.notify();
                     })),
             );
         }
-        let filter = self.log.lock().filter_text().to_owned();
-        let filter_focused = self.filter_focused;
         strip = strip
             .child(
                 div()
@@ -812,48 +854,22 @@ impl Render for LogPanelView {
                     .bg(colour_to_rgba(roles.line())),
             )
             .child(
-                div()
-                    .id("logFilter")
-                    .flex_1()
-                    .min_w(px(120.0))
-                    .max_w(px(220.0))
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(roles.field()))
-                    .border_1()
-                    .border_color(colour_to_rgba(if filter_focused {
-                        roles.focus()
-                    } else {
-                        roles.control()
-                    }))
-                    .cursor_text()
-                    .when(filter.is_empty(), |d| {
-                        d.text_color(muted).child(self.tr("main-window-filter", cx))
-                    })
-                    .when(!filter.is_empty(), |d| {
-                        d.child(SharedString::from(filter.clone()))
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.filter_focused = true;
-                        window.focus(&this.focus_handle, cx);
-                        cx.notify();
-                    })),
+                div().flex_1().min_w(px(120.0)).max_w(px(220.0)).child(
+                    TextField::new("logFilter", &self.filter)
+                        .aria_label(self.tr("main-window-filter-the-log", cx)),
+                ),
             )
             .child(div().flex_1());
         self.sync_rows();
         self.reveal_marked_row();
         let can_copy = !self.shown_ids.is_empty();
         strip = strip.child(
-            tool_button("logCopy", "edit-copy", false, can_copy, window, cx).when(can_copy, |b| {
-                b.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            ToolButton::new("logCopy", "edit-copy", self.tr("main-window-copy", cx))
+                .tip(self.tr("main-window-copy-the-entries-shown", cx))
+                .disabled(!can_copy)
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(this.log.lock().shown_text()));
-                }))
-            }),
+                })),
         );
 
         let list = if self.shown_ids.is_empty() {
@@ -865,10 +881,7 @@ impl Render for LogPanelView {
             div()
                 .id("logEntries")
                 .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().text_color(muted).child(empty))
+                .child(EmptyStateView::new(empty))
                 .into_any_element()
         } else {
             list(
@@ -917,13 +930,13 @@ impl PanelRegistration for LogPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let i18n = i18n.clone();
         let log = app_log(cx);
-        let entity = cx.new(|cx| LogPanelView::new(Some(i18n), log, cx));
+        let entity = cx.new(|cx| LogPanelView::new(Some(i18n), log, window, cx));
         DockPanelEntry::new(meta, entity)
     }
 }

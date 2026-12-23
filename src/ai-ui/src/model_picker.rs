@@ -17,6 +17,7 @@ use hikari_shell::controls::{
     BODY_TEXT, ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, icon_element, list_surface,
     rgba, with_opacity,
 };
+use hikari_shell::{TextMenu, menu_is_open};
 use hikari_theme::Colour;
 use hikari_workspace::quick_pick::{
     QuickPickItem, QuickPickMatchField, QuickPickModel, QuickPickRow,
@@ -496,8 +497,10 @@ impl Render for ModelPickerView {
         let height = 2.0 * PADDING + FIELD + PADDING + list_height + if empty { ROW } else { 0.0 };
         let (left, top, width) = self.placed(height, window);
         let inner = width - 2.0 * PADDING;
-        let focused = self.field.focus_handle(cx).is_focused(window);
-        let field = div()
+        let menu = TextMenu::new(&self.field, window, cx);
+        let focused = self.field.focus_handle(cx).is_focused(window) && !menu.is_open(cx);
+        let field = menu
+            .attach(div(), cx)
             .id("quickPickField")
             .relative()
             .w_full()
@@ -534,7 +537,11 @@ impl Render for ModelPickerView {
             .text_color(rgba(c.text))
             .when(!c.high_contrast, |panel| panel.shadow(vec![drop_shadow()]))
             .capture_key_down(cx.listener(Self::key_down))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                if !menu_is_open(window.window_handle().window_id(), cx) {
+                    this.cancel(window, cx);
+                }
+            }))
             .child(field)
             .child(div().h(px(PADDING)).flex_none())
             .child(self.list(inner, window, cx))

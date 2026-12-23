@@ -17,9 +17,9 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, I18nHandle,
-    LogSeverity, MediaSessionHandle, MenuItem, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceHandle, log_notice, register_panel_menu,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
+    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogSeverity, MediaSessionHandle, MenuItem,
+    ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice, register_panel_menu,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -989,6 +989,13 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         });
         reg.set_availability("grid.reset_column_widths", move |cx| {
             enabled_if(active_grid(cx).is_some_and(|g| g.read(cx).has_custom_column_widths()))
+        });
+        reg.register(CommandDescriptor::custom(GRID_AI_MENU, HotkeyWindow::Grid));
+        reg.register_handler(GRID_AI_MENU, |_args, window, cx| {
+            if let Some(window) = window {
+                update_active_grid(cx, |grid, cx| grid.show_ai_menu(window, cx))?;
+            }
+            Ok(Value::Null)
         });
         reg.register_handler(
             "grid.toggle_hide_empty_columns",

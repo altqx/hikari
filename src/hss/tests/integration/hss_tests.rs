@@ -578,6 +578,22 @@ fn bodies_preserve_internal_empty_lines_and_end_before_trailing_empty_line() {
 }
 
 #[test]
+fn only_chapters_whose_parents_never_end_are_reported() {
+    let src = b"HikariSub Source 1\nseed: a2b3c4d5\n\n[chapter a2a2a2a2] 1\nname: Loop\nparent: b2b2b2b2\n\n[chapter b2b2b2b2] 2\nname: Loop\nparent: a2a2a2a2\n\n[chapter c2c2c2c2] 3\nname: Under the loop\nparent: a2a2a2a2\n\n[chapter d2d2d2d2] 4\nname: Itself\nparent: d2d2d2d2\n\n[chapter e2e2e2e2] 5\nname: Top\n\n[chapter f2f2f2f2] 6\nname: Nested\nparent: e2e2e2e2\n\n[chapter g2g2g2g2] 7\nname: Nested twice\nparent: f2f2f2f2\n";
+    let parsed = parse_hss(src);
+    let mut reported: Vec<_> = parsed
+        .diagnostics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            HssDiagnosticKind::ChapterParentCycle { chapter_id } => Some(chapter_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    reported.sort_unstable();
+    assert_eq!(reported, ["a2a2a2a2", "b2b2b2b2", "c2c2c2c2", "d2d2d2d2"]);
+}
+
+#[test]
 fn duplicate_keys_keep_first_value_and_warn() {
     let src = b"HikariSub Source 1\nseed: a2b3c4d5\ntitle: First Title\ntitle: Second Title\n\n@k3m5x2qa 1 2\nstyle: Default\nactor: Hana\nactor: Ren\n> Hi\n";
     let parsed = parse_hss(src);

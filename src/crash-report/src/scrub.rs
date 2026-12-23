@@ -25,6 +25,7 @@ const KNOWN_EXTENSIONS: &[&str] = &[
     "flv",
     "gif",
     "hikarisub",
+    "hss",
     "idx",
     "ini",
     "jpeg",

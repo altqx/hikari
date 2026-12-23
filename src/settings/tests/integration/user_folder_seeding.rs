@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_settings::{MANIFEST_NAME, OldAppFolders, UserFolder, UserFolderEnv};
+use hikari_settings::{MANIFEST_NAME, OldAppFolders, SeedReport, UserFolder, UserFolderEnv};
 use sha2::{Digest, Sha256};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -71,6 +71,12 @@ fn bundle(program: &Path, files: &[(&str, &[u8])]) {
         manifest.push_str(&format!("{} {rel}\n", sha256_hex(bytes)));
     }
     write_file(&program.join(MANIFEST_NAME), manifest.as_bytes());
+}
+
+fn seed(folder: &UserFolder, program: &Path) -> SeedReport {
+    folder
+        .seed_automation(program)
+        .and(folder.seed_dictionaries(program))
 }
 
 fn entries(root: &Path) -> Vec<String> {
@@ -142,7 +148,7 @@ fn seeding_copies_updates_and_keeps() {
     let dic = "Dictionary/en_US.dic";
     bundle(program.path(), &[(a, b"a 1"), (b, b"b 1"), (dic, b"dic 1")]);
 
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert_eq!(
         r.copied,
         vec![
@@ -163,7 +169,7 @@ fn seeding_copies_updates_and_keeps() {
 
     fs::remove_file(user.join("automation/include/l0/b.moon")).unwrap();
     write_file(&user.join("automation/autoload/a.lua"), b"mine");
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert_eq!(r.copied, vec!["automation/include/l0/b.moon"]);
     assert!(r.updated.is_empty() && r.kept.is_empty());
     assert_eq!(
@@ -172,7 +178,7 @@ fn seeding_copies_updates_and_keeps() {
     );
 
     bundle(program.path(), &[(a, b"a 2"), (b, b"b 2"), (dic, b"dic 2")]);
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert!(r.copied.is_empty());
     assert_eq!(
         r.updated,
@@ -192,20 +198,87 @@ fn seeding_copies_updates_and_keeps() {
         b"dic 2"
     );
 
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert!(r.copied.is_empty() && r.updated.is_empty() && r.kept.is_empty());
 
     write_file(&user.join("automation/autoload/a.lua"), b"a 3");
     bundle(program.path(), &[(a, b"a 3"), (b, b"b 2"), (dic, b"dic 2")]);
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert!(r.copied.is_empty() && r.updated.is_empty() && r.kept.is_empty());
     bundle(program.path(), &[(a, b"a 4"), (b, b"b 2"), (dic, b"dic 2")]);
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert_eq!(r.updated, vec!["automation/autoload/a.lua"]);
     assert_eq!(
         fs::read(user.join("automation/autoload/a.lua")).unwrap(),
         b"a 4"
     );
+}
+
+#[test]
+fn an_update_from_the_qt_app_replaces_untouched_files_and_keeps_changed_ones() {
+    let program = TempDir::new("beta6-prog");
+    let user = TempDir::new("beta6-user");
+    let folder = UserFolder::new(user.path().to_path_buf(), user.join("cache"));
+    let mut record = format!("{} *\n", sha256_hex(b"the listing of beta.6"));
+    for (rel, bundled, now) in [
+        ("automation/autoload/untouched.lua", "old", "old"),
+        ("automation/autoload/changed.lua", "old", "mine"),
+        ("automation/include/dropped.lua", "old", "old"),
+        ("automation/include/dropped-changed.lua", "old", "mine"),
+        ("dictionaries/en_US.dic", "old", "old"),
+        ("dictionaries/de_DE.dic", "old", "old"),
+    ] {
+        write_file(&user.join(rel), now.as_bytes());
+        record.push_str(&format!("{} {rel}\n", sha256_hex(bundled.as_bytes())));
+    }
+    write_file(&user.join("automation/autoload/own.lua"), b"own");
+    write_file(&user.join(".bundled-files"), record.as_bytes());
+    bundle(
+        program.path(),
+        &[
+            ("Automation/automation/Autoload/untouched.lua", b"new"),
+            ("Automation/automation/Autoload/changed.lua", b"new"),
+            ("Dictionary/en_US.dic", b"new"),
+        ],
+    );
+    let read = |rel: &str| fs::read_to_string(user.join(rel)).ok();
+
+    let scripts = folder.seed_automation(program.path());
+    assert_eq!(scripts.updated, vec!["automation/autoload/untouched.lua"]);
+    assert_eq!(scripts.kept, vec!["automation/autoload/changed.lua"]);
+    assert_eq!(scripts.removed, vec!["automation/include/dropped.lua"]);
+    assert!(scripts.copied.is_empty() && scripts.failed.is_empty());
+    assert_eq!(
+        read("automation/autoload/changed.lua").as_deref(),
+        Some("mine")
+    );
+    assert_eq!(
+        read("automation/include/dropped-changed.lua").as_deref(),
+        Some("mine")
+    );
+    assert_eq!(read("automation/autoload/own.lua").as_deref(), Some("own"));
+    assert_eq!(read("dictionaries/de_DE.dic").as_deref(), Some("old"));
+
+    let dictionaries = folder.seed_dictionaries(program.path());
+    assert_eq!(dictionaries.updated, vec!["dictionaries/en_US.dic"]);
+    assert_eq!(dictionaries.removed, vec!["dictionaries/de_DE.dic"]);
+    assert_eq!(seed(&folder, program.path()), SeedReport::default());
+}
+
+#[test]
+fn a_listing_without_dictionaries_leaves_the_seeded_ones() {
+    let program = TempDir::new("no-dic-prog");
+    let user = TempDir::new("no-dic-user");
+    let folder = UserFolder::new(user.path().to_path_buf(), user.join("cache"));
+    let script = "Automation/automation/Autoload/a.lua";
+    bundle(
+        program.path(),
+        &[(script, b"1"), ("Dictionary/en_US.dic", b"1")],
+    );
+    seed(&folder, program.path());
+    bundle(program.path(), &[(script, b"2")]);
+    assert!(seed(&folder, program.path()).removed.is_empty());
+    assert!(user.join("dictionaries/en_US.dic").exists());
 }
 
 #[test]
@@ -227,7 +300,7 @@ fn a_large_read_only_bundled_file_seeds_whole() {
     ro.set_readonly(true);
     fs::set_permissions(&bundled, ro).unwrap();
 
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     fs::set_permissions(&bundled, orig_perms).unwrap();
     assert_eq!(r.copied, vec!["dictionaries/en_GB.dic"]);
     let seeded = user.join("dictionaries/en_GB.dic");
@@ -246,7 +319,7 @@ fn a_failed_update_is_retried() {
         let folder = UserFolder::new(user.path().to_path_buf(), user.join("cache"));
         let a = "Automation/automation/Include/BM/BadMutex/a.so";
         bundle(program.path(), &[(a, b"a 1")]);
-        assert_eq!(folder.seed(program.path()).copied.len(), 1);
+        assert_eq!(seed(&folder, program.path()).copied.len(), 1);
         bundle(program.path(), &[(a, b"a 2")]);
 
         let locked = user.join("automation/include/BM/BadMutex");
@@ -258,10 +331,10 @@ fn a_failed_update_is_retried() {
             let _ = fs::set_permissions(&locked, orig);
             return;
         }
-        let r = folder.seed(program.path());
+        let r = seed(&folder, program.path());
         fs::set_permissions(&locked, orig).unwrap();
         assert_eq!(r.failed, vec!["automation/include/BM/BadMutex/a.so"]);
-        let r = folder.seed(program.path());
+        let r = seed(&folder, program.path());
         assert_eq!(r.updated, vec!["automation/include/BM/BadMutex/a.so"]);
         assert_eq!(
             fs::read(user.join("automation/include/BM/BadMutex/a.so")).unwrap(),
@@ -389,7 +462,7 @@ fn tampered_seed_record_and_oversized_manifest_cannot_escape_user_folder() {
     );
 
     let folder = UserFolder::new(user_root.clone(), sandbox.join("cache"));
-    let report = folder.seed(program.path());
+    let report = seed(&folder, program.path());
     assert_eq!(report.copied, vec!["automation/autoload/ok.lua"]);
     assert!(report.removed.is_empty());
     assert_eq!(fs::read(&outside).unwrap(), b"do not delete");
@@ -405,7 +478,7 @@ fn tampered_seed_record_and_oversized_manifest_cannot_escape_user_folder() {
         &huge_prog.join(MANIFEST_NAME),
         &vec![b'a'; 1024 * 1024 + 64],
     );
-    let huge_report = folder.seed(huge_prog.path());
+    let huge_report = seed(&folder, huge_prog.path());
     assert!(huge_report.copied.is_empty());
     assert!(huge_report.removed.is_empty());
 }
