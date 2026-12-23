@@ -267,6 +267,7 @@ pub struct LiteralMenuItem {
     pub gesture: Option<(HotkeyWindow, bool)>,
     pub closes_menu: bool,
     pub toggles: bool,
+    pub hides_icon_and_shortcut: bool,
 }
 
 impl LiteralMenuItem {
@@ -289,7 +290,13 @@ impl LiteralMenuItem {
             gesture: None,
             closes_menu: false,
             toggles: false,
+            hides_icon_and_shortcut: false,
         }
+    }
+
+    pub fn without_icon_and_shortcut(mut self) -> Self {
+        self.hides_icon_and_shortcut = true;
+        self
     }
 
     pub fn help(mut self, help: impl Into<SharedString>) -> Self {
