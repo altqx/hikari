@@ -4,11 +4,14 @@ use std::fs::{self, OpenOptions};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use hikari_document::atomic_write;
+use hikari_document::{DocumentSession, SubtitleDocument, atomic_write};
+use hikari_hss::{IncludeError, IncludeResolver};
+use hikari_hss_session::{FsIncludeResolver, HSS_EXTENSION, HssBinding, IncludeSource, open_hss};
 use hikari_text_encoding::{
     LegacyTextPlatform, decode_legacy_text, encode_utf8, legacy_detect_charset,
 };
 use hikari_tools::{FileWrite, replace_keeps_file_bytes};
+use hikari_workspace::nearest_project_root;
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -62,13 +65,30 @@ impl FindFiles {
             },
             _ => (utf8_with_bom(text), FileWrite::Written),
         };
-        if OpenOptions::new().write(true).open(path).is_ok()
-            && atomic_write(path, &bytes, None).is_ok()
-        {
+        if overwrite(path, &bytes) {
             written
         } else {
             FileWrite::Failed
         }
+    }
+
+    pub fn read_native(&self, path: &Path) -> Option<DocumentSession> {
+        let bytes = regular_file_bytes(path)?;
+        let name = path.file_name()?.to_string_lossy();
+        let project = nearest_project_root(path);
+        let source = IncludeSource {
+            root_path: &name,
+            resolver: &IncludesOnly(FsIncludeResolver::new(path, project.as_deref())),
+            unsaved: false,
+            folder: path.parent(),
+        };
+        let document = SubtitleDocument::new(open_hss(&bytes, Some(source)).document);
+        Some(DocumentSession::new(document, false))
+    }
+
+    pub fn write_native(&self, path: &Path, document: &SubtitleDocument) -> bool {
+        let save = HssBinding::of(document).and_then(|binding| binding.encode(document).ok());
+        is_regular_file(path) && save.is_some_and(|save| overwrite(path, &save.bytes))
     }
 
     fn unused_copy_name(&mut self, name: &OsStr) -> String {
@@ -86,6 +106,24 @@ impl FindFiles {
         }
         copy
     }
+}
+
+/// Leaves the fonts and graphics a file names unread; a save keeps their entries as they are.
+struct IncludesOnly(FsIncludeResolver);
+
+impl IncludeResolver for IncludesOnly {
+    fn load(&self, path: &str) -> Result<Vec<u8>, IncludeError> {
+        let extension = Path::new(path).extension();
+        if extension.is_some_and(|e| e.eq_ignore_ascii_case(HSS_EXTENSION)) {
+            self.0.load(path)
+        } else {
+            Err(IncludeError::NotFound(path.to_owned()))
+        }
+    }
+}
+
+fn overwrite(path: &Path, bytes: &[u8]) -> bool {
+    OpenOptions::new().write(true).open(path).is_ok() && atomic_write(path, bytes, None).is_ok()
 }
 
 fn text_with_its_line_ends(bytes: &[u8]) -> Option<String> {
