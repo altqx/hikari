@@ -587,6 +587,19 @@ pub fn ensure_default_extension(
     path
 }
 
+/// `path` with the extension of the `chosen` file type, if it still has the one that was offered.
+/// Linux file dialogs leave the name as it is when another type is chosen.
+fn with_chosen_type(path: &Path, offered: Option<&str>, chosen: &FileFilter) -> PathBuf {
+    let offered = offered.and_then(|name| Path::new(name).extension());
+    let kept_offered = offered.is_some() && path.extension() == offered;
+    match chosen.extensions.first() {
+        Some(extension) if kept_offered && !chosen.matches(path) => {
+            path.with_extension(extension.as_ref())
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Keeps only paths matching at least one filter (or all paths if filters are empty or include a wildcard).
 pub fn filter_matching_paths(paths: Vec<PathBuf>, filters: &[FileFilter]) -> Vec<PathBuf> {
     if filters.is_empty() || filters.iter().any(FileFilter::is_wildcard) {
@@ -824,12 +837,13 @@ impl FileDialogBackend for GpuiFileDialogBackend {
         let receiver = cx.prompt_for_new_path_with(NewPathPromptOptions {
             title: dialog_title(prompt),
             directory: start,
-            suggested_name: request.suggested_name,
+            suggested_name: request.suggested_name.clone(),
             filters: prompt_filters(&request.filters, cx),
             ..Default::default()
         });
         let mut filters = request.filters;
         let default_ext = request.default_extension;
+        let offered = request.suggested_name;
         let role = request.role;
         let popups_open = hold_popups_open(cx);
         cx.spawn(async move |cx| {
@@ -847,7 +861,11 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                         let default_ext = default_ext
                             .as_deref()
                             .filter(|_| picked.is_none() || filters[0].is_wildcard());
-                        let target = ensure_default_extension(path.clone(), &filters, default_ext);
+                        let named = match picked {
+                            Some(_) => with_chosen_type(&path, offered.as_deref(), &filters[0]),
+                            None => path.clone(),
+                        };
+                        let target = ensure_default_extension(named, &filters, default_ext);
                         confirm_completed_name(
                             &path,
                             target,
@@ -897,6 +915,24 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn the_chosen_type_replaces_only_the_offered_extension() {
+        let ass = FileFilter::new("documents-ass-subtitles-ass", ["ass"]);
+        let text = FileFilter::new("documents-subtitle-file", ["txt", "sub"]);
+        let all = FileFilter::new("documents-all-files", ["*"]);
+        for (path, offered, chosen, saved) in [
+            ("/s/ep.01.srt", "ep.01.srt", &ass, "/s/ep.01.ass"),
+            ("/s/other.srt", "ep.srt", &ass, "/s/other.ass"),
+            ("/s/ep.hss", "ep.srt", &ass, "/s/ep.hss"),
+            ("/s/ep.sub", "ep.sub", &text, "/s/ep.sub"),
+            ("/s/ep.srt", "ep.srt", &all, "/s/ep.srt"),
+            ("/s/ep", "ep.srt", &ass, "/s/ep"),
+        ] {
+            let named = with_chosen_type(Path::new(path), Some(offered), chosen);
+            assert_eq!(named, Path::new(saved), "{path}");
+        }
+    }
 
     #[gpui::test]
     fn a_completed_name_never_replaces_a_file_unasked(cx: &mut gpui::TestAppContext) {

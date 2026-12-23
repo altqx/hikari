@@ -114,7 +114,7 @@ fn read_timecodes(path: &Path, cx: &App) -> Result<Timecodes, SharedString> {
         translate_args("video-could-not-open-the-timecodes", &args, cx)
     })?;
     let text = String::from_utf8_lossy(&bytes);
-    parse_timecodes(&text, TimecodesRules::AEGISUB).map_err(|err| parse_error_text(err, cx))
+    parse_timecodes(&text, TimecodesRules::default()).map_err(|err| parse_error_text(err, cx))
 }
 
 fn seams_timecodes(times: &AegisubFrameTimes, frame_count: i64) -> SeamsTimecodes {
@@ -355,11 +355,31 @@ pub(super) fn close_timecodes_command(
 mod tests {
     use super::*;
 
+    #[gpui::test]
+    fn timecodes_files_of_mkvmerge_and_aegisub_open(cx: &mut gpui::TestAppContext) {
+        let path =
+            std::env::temp_dir().join(format!("hikari-timecodes-{}.txt", std::process::id()));
+        for (text, starts_ms) in [
+            ("# timestamp format v1\nassume 25\n1,1,50\n", [0, 40, 60]),
+            ("# timestamp format v2\n0\n41.7\n83.4\n", [0, 42, 83]),
+            ("# timestamp format v4\n0\n80\n40\n", [0, 40, 80]),
+            (
+                "# timecode format v2\n0\n41.7\n\n# end\n83.4\n",
+                [0, 42, 83],
+            ),
+        ] {
+            std::fs::write(&path, text).expect("written");
+            let read = cx.update(|cx| read_timecodes(&path, cx));
+            assert_eq!(read.map(|t| t.starts_ms), Ok(starts_ms.to_vec()), "{text}");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn seams_timecodes_maps_and_extrapolates_aegisub_frame_times() {
         let parsed = parse_timecodes(
             "# timecode format v2\n100\n140\n180\n",
-            TimecodesRules::AEGISUB,
+            TimecodesRules::default(),
         )
         .expect("v2");
         let times = AegisubFrameTimes::from_timecodes(&parsed);
@@ -376,7 +396,7 @@ mod tests {
 
         let v1 = parse_timecodes(
             "# timecode format v1\nAssume 25\n0,1,50\n",
-            TimecodesRules::AEGISUB,
+            TimecodesRules::default(),
         )
         .expect("v1");
         let v1_times = AegisubFrameTimes::from_timecodes(&v1);

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::audio_open::{accepted_streams, ask_track};
 use crate::audio_wiring::main_dock;
+use crate::lifecycle::telemetry;
 use crate::media_association::withdraw_offer;
 use crate::media_commands::next_file::withdraw_walk_question;
 use crate::media_commands::{close_timecodes, open_audio, post_notice, translate, translate_args};
@@ -164,6 +165,7 @@ fn start(
         audio,
         opened_for,
         stop,
+        opening_since: None,
         then: Box::new(then),
     };
     let prober = request.live.decoder_factory().prober();
@@ -196,6 +198,7 @@ struct VideoRequest {
     audio: VideoAudio,
     opened_for: OpenedFor,
     stop: Arc<AtomicBool>,
+    opening_since: Option<Instant>,
     then: OnShown,
 }
 
@@ -214,6 +217,7 @@ impl VideoRequest {
             Err(error) => {
                 self.close_old_video(cx);
                 finish(self.number, cx);
+                telemetry::video_opened(&self.path, Duration::ZERO, false, cx);
                 self.failed(&error, cx);
                 return;
             }
@@ -256,8 +260,9 @@ impl VideoRequest {
         }
     }
 
-    fn index(self, probed: Option<(Probed, Option<i32>)>, cx: &mut App) {
+    fn index(mut self, probed: Option<(Probed, Option<i32>)>, cx: &mut App) {
         self.close_old_video(cx);
+        self.opening_since = Some(Instant::now());
         let name = self.path.file_name().unwrap_or(self.path.as_os_str());
         let indexing = VideoIndexing {
             file_name: SharedString::from(name.to_string_lossy().into_owned()),
@@ -309,8 +314,10 @@ impl VideoRequest {
         if !finish(self.number, cx) {
             return;
         }
+        let took = self.opening_since.map_or(Duration::ZERO, |at| at.elapsed());
         let shown = opened
             .and_then(|decoder| show_opened_video(&self.live, &self.path, decoder, self.audio, cx));
+        telemetry::video_opened(&self.path, took, shown.is_ok(), cx);
         match shown {
             Ok(meta) => {
                 (self.then)(meta, cx);

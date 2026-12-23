@@ -12,7 +12,9 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use crate::panels::{self, PRESET_EDITING, close_panel, in_shell_window, show_panel_without_focus};
+use crate::panels::{
+    self, PRESET_EDITING, close_unless_in_side_bar, in_shell_window, show_panel_without_focus,
+};
 
 pub(crate) fn install(cx: &mut App) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
@@ -51,8 +53,8 @@ fn show(panel: &str, window: Option<&Window>, cx: &mut App) -> Result<Value, Com
     }
 }
 
-/// Opens the Explorer when `shell` gets a project and closes it with the project, as qt-final's
-/// `followProject`.
+/// Opens the Explorer when `shell` gets a project and closes a docked one with the project, as
+/// qt-final's `followProject`.
 pub(crate) fn explorer_follows_project(shell: WindowId, cx: &mut App) {
     let has_project = window_project(shell, cx).is_some();
     in_shell_window(shell, cx, move |dock, window, cx| {
@@ -60,7 +62,7 @@ pub(crate) fn explorer_follows_project(shell: WindowId, cx: &mut App) {
         let may_open = panels::current_preset(shell, cx).as_deref() == Some(PRESET_EDITING)
             && !panels::is_locked(shell, cx);
         if !has_project && shown {
-            close_panel(dock, EXPLORER_PANEL_NAME, window, cx);
+            close_unless_in_side_bar(dock, EXPLORER_PANEL_NAME, window, cx);
         } else if has_project && !shown && may_open {
             show_panel_without_focus(dock, EXPLORER_PANEL_NAME, window, cx);
         }

@@ -1278,6 +1278,7 @@ impl PanelRegistration for WebViewPanelRegistration {
             name: self.spec.dock_id.clone(),
             title: SharedString::from(self.spec.title.clone()),
             icon: Some(icon_role),
+            tip: None,
             min_size: size(px(min_w as f32), px(min_h as f32)),
             closable: true,
             floatable: true,

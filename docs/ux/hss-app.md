@@ -49,9 +49,9 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 | | When | Text | Buttons |
 | --- | --- | --- | --- |
-| 1 | Newer version | ep04.hss was made by a newer HikariSub, so it is open read-only. | Check for updates |
-| 2 | Unknown feature | ep04.hss uses "vertical karaoke", which this HikariSub doesn't know. It is open read-only and can't be exported. | Check for updates |
-| 3 | Errors in the file | ep04.hss has 3 errors, so it is open read-only. | Show problems |
+| 1 | Newer version | ep04.hss was made by a newer HikariSub, so it is open read-only. | Check for updates · Save a copy… |
+| 2 | Unknown feature | ep04.hss uses "vertical karaoke", which this HikariSub doesn't know. It is open read-only and can't be exported. | Check for updates · Save a copy… |
+| 3 | Errors in the file | ep04.hss has 3 errors, so it is open read-only. | Show problems · Save a copy… |
 | 4 | Missing include | op.hss can't be found, so its lines and styles are missing here. | Find file… · Remove from this file · × |
 | 5 | Finished `.ass` edited by hand | ep04.ass was changed in another program. Making its lines again would lose those changes. | Bake the edits · Make them again… · × |
 | 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. | Run templates · Trust this folder… · × |
@@ -60,7 +60,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | 9 | The offer, on an `.ass` | [Above](#convert-to-hss-2) | Convert to .hss… · Not now · × |
 
 - **Why this order.** 1 to 3 explain why typing does nothing, and a newer version or an unknown feature often causes the errors. 4 comes before 5 to 7 because Lines that are missing change what those say. 5 comes before 6 because running the templates would replace the edits.
-- **1 to 3 have no ×.** They stay as long as the file is read-only.
+- **1 to 3 have no ×.** They stay as long as the file is read-only, and until then no edit is taken. **Save a copy…**, and Save as, write the file as it was read under another name, and the tab stays as it is.
 - **5: Make them again…** asks first: "Make the lines again? The changes in ep04.ass are lost." **Make them again** · **Cancel**.
 - **7** names what differs: the frames, the frame rate or the length. **Use this video** is one undo step.
 - **8** shows once for each path and file.

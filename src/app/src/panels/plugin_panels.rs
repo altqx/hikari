@@ -1,6 +1,8 @@
-use gpui::{App, BorrowAppContext as _};
+use gpui::{App, BorrowAppContext as _, Entity};
+use hikari_dock::PanelCatalog;
+use hikari_i18n::FluentArgs;
 use hikari_plugins_ui::{on_plugins_changed, plugin_panels};
-use hikari_shell::{CommandRegistry, MenuItem, register_submenu_additions};
+use hikari_shell::{CommandRegistry, I18nEntity, MenuItem, register_submenu_additions};
 
 use super::commands::register_panel_commands;
 use super::view_menu::panel_rows;
@@ -23,6 +25,18 @@ fn add_commands(cx: &mut App) {
             register_panel_commands(reg, &panel.dock_id);
         }
     });
+}
+
+/// Gives the plugin panels in `catalog` their titles, and tooltips that name their plugins.
+pub(super) fn name_in(catalog: &PanelCatalog, i18n: &Entity<I18nEntity>, cx: &App) {
+    for panel in plugin_panels(cx) {
+        let mut args = FluentArgs::new();
+        args.set("arg1", panel.title.as_str());
+        args.set("arg2", panel.plugin_name.as_str());
+        let tip = i18n.read(cx).runtime().format("plugins-from", &args);
+        catalog.set_title(&panel.dock_id, panel.title.into());
+        catalog.set_tip(&panel.dock_id, Some(tip.into()));
+    }
 }
 
 fn panel_submenus(cx: &mut App) -> Vec<MenuItem> {

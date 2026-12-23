@@ -18,6 +18,7 @@ pub mod inline_bar_order {
     pub const MKV_PROGRESS: u32 = 70;
     pub const DISK_CHANGE: u32 = 80;
     pub const ENCODING: u32 = 90;
+    pub const HSS_FILE: u32 = 95;
     pub const UNRESOLVED_RESTORES: u32 = 100;
     pub const HSS_OFFER: u32 = 110;
 }

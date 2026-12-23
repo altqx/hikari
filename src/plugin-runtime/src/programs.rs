@@ -18,6 +18,7 @@ use crate::confinement::{
 };
 use crate::output::{OutputPiece, ProcessOutput};
 use crate::package::this_platform;
+use crate::program_clean_up::{ProgramCleanUp, RunningDownload};
 use crate::secrets::SecretMask;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
@@ -235,6 +236,33 @@ impl ProgramInput {
     }
 }
 
+struct DownloadedProcess {
+    process: Box<dyn ProcessHandle>,
+    _download: RunningDownload,
+}
+
+impl ProcessHandle for DownloadedProcess {
+    fn id(&self) -> u32 {
+        self.process.id()
+    }
+
+    fn wait(&mut self) -> io::Result<i32> {
+        self.process.wait()
+    }
+
+    fn wait_timeout(&mut self, timeout: Duration) -> io::Result<Option<i32>> {
+        self.process.wait_timeout(timeout)
+    }
+
+    fn kill_tree(&mut self) {
+        self.process.kill_tree();
+    }
+
+    fn runs(&self, pid: u32) -> bool {
+        self.process.runs(pid)
+    }
+}
+
 type SharedChild = Arc<Mutex<Box<dyn ProcessHandle>>>;
 
 struct RunningProcess {
@@ -286,6 +314,7 @@ pub struct PluginPrograms {
     log: PluginLog,
     event_sink: EventSinkFn,
     started: Arc<Mutex<StartedTable>>,
+    clean_up: Option<Arc<ProgramCleanUp>>,
 }
 
 impl PluginPrograms {
@@ -307,7 +336,14 @@ impl PluginPrograms {
             },
             event_sink: Arc::new(event_sink),
             started: Arc::new(Mutex::new(StartedTable::default())),
+            clean_up: None,
         }
+    }
+
+    /// Never removes a download a program runs from.
+    pub fn with_clean_up(mut self, clean_up: Arc<ProgramCleanUp>) -> Self {
+        self.clean_up = Some(clean_up);
+        self
     }
 
     /// Never cuts a long output line inside a secret `mask` hides.
@@ -341,7 +377,7 @@ impl PluginPrograms {
         &self,
         plugin_id: &str,
         req: &ProgramRunRequest,
-    ) -> Result<(SandboxProfile, ProcessStart), ProgramError> {
+    ) -> Result<(SandboxProfile, ProcessStart, Option<RunningDownload>), ProgramError> {
         let ctx = (self.lookup)(plugin_id)
             .ok_or_else(|| ProgramError::NotFound(format!("unknown plugin {plugin_id}")))?;
         let prog = ctx
@@ -359,6 +395,10 @@ impl PluginPrograms {
                 message: format!("{} is not available on {plat}", req.program),
             })?;
 
+        let held = run.download.as_ref().and_then(|download| {
+            let clean_up = self.clean_up.as_ref()?;
+            Some(clean_up.hold(plugin_id, &download.sha256))
+        });
         let (exe, folders_above) = if let Some(download) = &run.download {
             let exe = (self.download_resolver)(plugin_id, run).ok_or_else(|| {
                 ProgramError::Unavailable {
@@ -436,7 +476,7 @@ impl PluginPrograms {
             environment,
             working_directory: Some(ctx.data_dir),
         };
-        Ok((profile, start))
+        Ok((profile, start, held))
     }
 
     fn start_process(
@@ -444,22 +484,28 @@ impl PluginPrograms {
         plugin_id: &str,
         req: &ProgramRunRequest,
     ) -> Result<StartedProcess, ProgramError> {
-        let (profile, start) = self.prepare(plugin_id, req)?;
-        start_confined(self.confinement.launcher.as_ref(), &profile, &start).map_err(|refusal| {
-            match refusal {
-                StartRefusal::Sandbox(why) => {
-                    (self.confinement.refused)(plugin_id, &why);
-                    ProgramError::Unavailable {
-                        reason: "sandbox".to_owned(),
-                        message: format!("The sandbox can’t apply here: {why}"),
-                    }
+        let (profile, start, held) = self.prepare(plugin_id, req)?;
+        let started = start_confined(self.confinement.launcher.as_ref(), &profile, &start);
+        let mut started = started.map_err(|refusal| match refusal {
+            StartRefusal::Sandbox(why) => {
+                (self.confinement.refused)(plugin_id, &why);
+                ProgramError::Unavailable {
+                    reason: "sandbox".to_owned(),
+                    message: format!("The sandbox can’t apply here: {why}"),
                 }
-                StartRefusal::Spawn(e) => ProgramError::Unavailable {
-                    reason: "spawn_failed".to_owned(),
-                    message: format!("failed to spawn {}: {e}", req.program),
-                },
             }
-        })
+            StartRefusal::Spawn(e) => ProgramError::Unavailable {
+                reason: "spawn_failed".to_owned(),
+                message: format!("failed to spawn {}: {e}", req.program),
+            },
+        })?;
+        if let Some(download) = held {
+            started.handle = Box::new(DownloadedProcess {
+                process: started.handle,
+                _download: download,
+            });
+        }
+        Ok(started)
     }
 
     /// Logs one line of a program or language server, at most `MAX_STDERR_LINES_PER_MINUTE` per plugin.

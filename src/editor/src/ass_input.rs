@@ -153,6 +153,7 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         KeyBinding::new(sel_all, SelectAll, ctx),
         KeyBinding::new(copy, Copy, ctx),
         KeyBinding::new(cut, Cut, ctx),
+        KeyBinding::new("shift-delete", Cut, ctx),
         KeyBinding::new(paste, Paste, ctx),
         KeyBinding::new("enter", Enter, ctx),
         KeyBinding::new("shift-enter", ShiftEnter, ctx),

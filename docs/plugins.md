@@ -802,7 +802,7 @@ The palette itself is #1236's, in the command palette spec (`docs/ux/command-pal
 - **Downloaded.**
   - **When.** HikariSub downloads the file when the plugin starts and lacks it: after an install, after an update, or after a download that failed. It uses the same request rules as [`net.fetch`](#network): HTTPS, at most 5 redirects, no cookies.
   - **The check.** It checks `size` (at most 1 GiB) and `sha256` before unpacking. A `zip` or `tar.gz` archive is unpacked with the [package path rules](#the-package), into at most 16384 files and 1 GiB, with no links. `entry` names the program inside it. A file that isn't an archive keeps the name its URL ends in.
-  - **Where it goes.** It is kept in `<user folder>/plugin-programs/<plugin id>/<sha256>/` until neither the installed version nor the one kept for Roll back names that hash, or the plugin is uninstalled.
+  - **Where it goes.** It is kept in `<user folder>/plugin-programs/<plugin id>/<sha256>/` until neither the installed version nor the one kept for Roll back names that hash, or the plugin is uninstalled. While a program from it or another running copy of HikariSub still needs it, it stays; HikariSub then removes it when the program has ended, or at a later start.
   - **The install question** shows each download's host and size.
   - **When it can't.** The download obeys "Let plugins connect to the internet". With that off, or offline, the program is "not downloaded", and the plugin's details offer Download now.
 - **Arguments and environment.** In `args` and `env` values:

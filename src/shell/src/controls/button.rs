@@ -682,12 +682,25 @@ pub fn drawn_button(
 ) -> (Stateful<Div>, bool) {
     let id = id.into();
     let focus = control_focus(&id, None, true, window, cx);
-    let outlined = tab_focused(&focus, window, cx);
-    note_push_button(&focus, window, cx);
+    drawn_button_with_focus(id, &focus, name, on_click, window, cx)
+}
+
+/// [`drawn_button`] with the caller's own focus handle.
+pub fn drawn_button_with_focus(
+    id: impl Into<ElementId>,
+    focus: &FocusHandle,
+    name: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id = id.into();
+    let outlined = tab_focused(focus, window, cx);
+    note_push_button(focus, window, cx);
     let space = space_held(&id, window, cx);
     let on_click = Rc::new(on_click);
     let on_space = Rc::clone(&on_click);
-    let button = div().id(id).track_focus(&focus).a11y_button(name.into());
+    let button = div().id(id).track_focus(focus).a11y_button(name.into());
     let button = space_activates(
         button,
         space,

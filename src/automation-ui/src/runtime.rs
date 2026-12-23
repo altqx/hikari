@@ -152,8 +152,35 @@ pub enum AutomationRuntimeEvent {
     /// [`AutomationRuntime::question`] has a new question for the user.
     Ask,
     RunFinished(Rc<FinishedRun>),
+    ScriptFailed {
+        script: String,
+        failure: ScriptFailure,
+    },
     Installed(&'static RecommendedScriptSpec),
     Notice(MacroNotice),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptFailure {
+    NotLoaded,
+    RunFailed,
+    HelperLost,
+    ForceStopped,
+}
+
+impl ScriptFailure {
+    fn of(event: &ScriptHostEvent) -> Option<Self> {
+        match event {
+            ScriptHostEvent::LoadFailed(_) => Some(Self::NotLoaded),
+            ScriptHostEvent::Finished { outcome, .. } => match outcome {
+                RunOutcome::Failed => Some(Self::RunFailed),
+                RunOutcome::HelperLost => Some(Self::HelperLost),
+                RunOutcome::ForceStopped => Some(Self::ForceStopped),
+                RunOutcome::Ok | RunOutcome::Cancelled | RunOutcome::NotValid => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 /// Something the user is told: an error in a message box, anything else in a passing notice.
@@ -902,6 +929,10 @@ impl AutomationRuntime {
             )
         });
         for (path, event) in events {
+            if let Some(failure) = ScriptFailure::of(&event) {
+                let script = path.clone();
+                cx.emit(AutomationRuntimeEvent::ScriptFailed { script, failure });
+            }
             match event {
                 ScriptHostEvent::Logged { text, level } => {
                     if let Some(run) = self.run.as_mut() {

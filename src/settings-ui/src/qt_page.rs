@@ -15,7 +15,7 @@ use hikari_settings::{
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
-    paint_chevron, rgba, spin_box_height, tab_focused,
+    paint_chevron, rgba, spin_box_height, tab_focused, with_tooltip,
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
@@ -720,14 +720,16 @@ impl SettingsPanelView {
                     .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(6.0))
-                    .child(
+                    .child(with_tooltip(
                         input_frame(&input, false, window, cx)
+                            .id(SharedString::from(format!("number-{id}")))
                             .w(px(NUMBER_WIDTH))
                             .h(px(spin_box_height(window, cx)))
                             .pe_for(program_direction(cx), px(12.0))
                             .child(sized_input(&input, name, font_px, cx).text_center())
                             .child(stepper),
-                    )
+                        number_tip(id).map(|tip| self.tr(tip, cx)),
+                    ))
                     .when_some(unit, |el, unit| {
                         el.child(div().text_color(rgba(c.muted)).child(unit))
                     })
@@ -1060,6 +1062,10 @@ fn start_zoom_shown(stored: i64) -> i64 {
     } else {
         200
     }
+}
+
+fn number_tip(setting: &str) -> Option<&'static str> {
+    (setting == ids::AUDIO_CACHE_FILES_LIMIT).then_some("options-0-10000-at-0-audio")
 }
 
 fn number_shown(setting: &str, stored: &SettingValue) -> i64 {

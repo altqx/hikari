@@ -186,7 +186,11 @@ fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContex
                     field: None,
                 });
                 let view = view.into();
-                CenterOverlay { view, focus }
+                CenterOverlay {
+                    view,
+                    focus,
+                    beside: None,
+                }
             });
             dock.update(cx, |dock, cx| dock.set_center_overlay(overlay, window, cx));
         });

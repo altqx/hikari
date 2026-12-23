@@ -1,0 +1,68 @@
+use super::*;
+
+/// qt-final `ProjectWindows::keepTabs`: writes `window`'s tabs to `file`, for its project at `root`.
+pub(crate) fn keep(window: WindowId, root: &str, file: &Path, cx: &mut App) {
+    let documents = session_documents(cx);
+    let mut session = current_session(cx);
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return;
+    };
+    let shown = ws.last_document_in(window);
+    session.tabs = documents
+        .into_iter()
+        .zip(session.tabs)
+        .filter(|(document, _)| ws.window_of(*document) == Some(window))
+        .map(|(document, mut tab)| {
+            forget_arrangement(&mut tab);
+            tab.active = shown == Some(document);
+            tab
+        })
+        .collect();
+    if session.tabs.is_empty() {
+        return;
+    }
+    session.windows = vec![json!({ "project": root })];
+    write_session(file, &session);
+}
+
+fn read(root: &str, file: &Path, cx: &App) -> Option<SessionJson> {
+    let session = read_session_at(file, cx)?;
+    let ours = session.windows.first()?["project"].as_str() == Some(root);
+    (ours && !session.tabs.is_empty()).then_some(session)
+}
+
+/// The names of the tabs kept in `file` for the project at `root`.
+pub(crate) fn names(root: &str, file: &Path, cx: &App) -> Vec<String> {
+    read(root, file, cx).map_or_else(Vec::new, |session| session.names())
+}
+
+/// qt-final `reopenProjectTabs`: opens the tabs kept in `file` in `window`, as a restored session does.
+pub(crate) fn reopen(window: WindowId, root: &str, file: &Path, cx: &mut App) -> usize {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return 0;
+    };
+    let Some(session) = read(root, file, cx).filter(|_| cx.has_global::<SessionState>()) else {
+        return 0;
+    };
+    ws.update(cx, |ws, cx| ws.activate_window(window, cx));
+    let count = session.tabs.len();
+    let mut shown: Option<(DocumentId, bool)> = None;
+    let mut for_plugins = Vec::new();
+    for mut tab in session.tabs {
+        forget_arrangement(&mut tab);
+        let document = open_saved_tab(&tab, &mut for_plugins, cx);
+        if tab.active || shown.is_none_or(|(_, active)| !active) {
+            shown = Some((document, tab.active));
+        }
+        carry(tab, cx);
+    }
+    if let Some((document, _)) = shown {
+        ws.update(cx, |ws, cx| ws.set_active(document, cx));
+    }
+    for document in for_plugins {
+        open_with_plugins(document, cx);
+    }
+    crate::banners::changed(cx);
+    save_last_session_soon(cx);
+    count
+}

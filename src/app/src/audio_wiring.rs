@@ -8,7 +8,9 @@ use gpui::{
     App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEntity, Window,
     WindowId as GpuiWindowId,
 };
-use hikari_audio_core::{AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks};
+use hikari_audio_core::{
+    AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks, SourceError,
+};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioLoading, AudioMinBodySink, AudioPanelShared, AudioPanelVideo,
     AudioPanelVideoHandle, AudioPanelView, ShownVideo, register_audio_panel,
@@ -24,13 +26,14 @@ use hikari_shell::{
     PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in,
     register_panel_commands, shell_window_of, window_of_panel, window_value, windows_with_value,
 };
-use hikari_tools_ui::set_audio_mark;
+use hikari_tools_ui::{set_audio_mark, timing_assistant::SyllableEnd};
 use serde_json::{Value, json};
 
 use crate::audio_open::{
     AudioOpen, AudioSources, AudioStep, TrackToOpen, cache_settings, dismiss_track_question,
     open_and_wait, open_in_background, share_in_background,
 };
+use crate::lifecycle::telemetry;
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::panels::{PRESET_TIMING, current_preset, show_panel_without_focus};
 use crate::window_media::{
@@ -46,6 +49,7 @@ pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub path: Option<PathBuf>,
     track: Option<i32>,
+    from_video: bool,
     modified: Option<SystemTime>,
     read_with: Option<ReadOptions>,
     opening: Option<AudioOpen>,
@@ -102,6 +106,7 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>, sources:
     }
     cx.set_global(AudioServices { peaks, sources });
     cx.set_global(TimingKeys(Rc::new(run_in_audio_panel)));
+    cx.set_global(SyllableEnd(Rc::new(nudge_syllable_end)));
     add_window_audio(shared, cx);
 }
 
@@ -114,6 +119,7 @@ pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
             shared,
             path: None,
             track: None,
+            from_video: false,
             modified: None,
             read_with: None,
             opening: None,
@@ -147,6 +153,12 @@ fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
             audio => services.peaks.set_audio(audio),
         }
     }
+}
+
+fn nudge_syllable_end(delta_ms: i32, shift_following: bool, cx: &mut App) -> Option<bool> {
+    window_audio_panel(cx)?.update(cx, |panel, cx| {
+        panel.nudge_syllable_end(delta_ms, shift_following, cx)
+    })
 }
 
 fn run_in_audio_panel(
@@ -271,12 +283,13 @@ fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>
     let panel = cx.entity();
     let window = window_of_panel(&panel, cx).unwrap_or_else(|| media_window(cx));
     let frame = video.shown_frame(cx);
+    let playing = video.is_playing();
     let shown = video
         .time_and_length_ms(cx)
         .zip(frame)
         .map(|((ms, _), frame)| ShownVideo {
-            frame,
-            playing_ms: video.is_playing().then_some(ms),
+            paused_frame: (!playing && !video.is_stopped()).then_some(frame),
+            playing_ms: playing.then_some(ms),
         });
     for_window(window, cx, |cx| {
         if window_video_panel(cx).is_some_and(|current| current == panel)
@@ -354,6 +367,7 @@ pub fn close_audio(cx: &mut App) {
     };
     let had_audio = handle.path.take().is_some();
     handle.track = None;
+    handle.from_video = false;
     handle.unload();
     crate::audio_player::silence(media_window(cx), cx);
     publish_peaks(None, cx);
@@ -424,14 +438,26 @@ pub fn open_audio_file(
     cx: &mut App,
 ) -> Result<AudioMetadata, String> {
     close_audio(cx);
-    let audio = match audio_of_another_window(path, cx) {
-        Some((audio, _)) => audio,
+    let started = Instant::now();
+    let read = match audio_of_another_window(path, cx) {
+        Some((audio, _)) => Ok(audio),
         None => {
             let (helper, settings) = open_settings(cx);
-            open_and_wait(path, &helper, &settings)?
+            open_and_wait(path, &helper, &settings)
         }
     };
-    install_loaded_audio(path, audio, window, cx)
+    telemetry::audio_opened(usage_kind(path, false), started.elapsed(), read.is_ok(), cx);
+    install_loaded_audio(path, read?, window, cx)
+}
+
+fn usage_kind(path: &Path, from_video: bool) -> &'static str {
+    if AudioBox::is_dummy_name(&path.to_string_lossy()) {
+        "dummy"
+    } else if from_video {
+        "from_video"
+    } else {
+        "file"
+    }
 }
 
 fn open_settings(cx: &App) -> (PathBuf, AudioCacheSettings) {
@@ -480,7 +506,7 @@ pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     let track = index_of_shown_video(&path, cx).and_then(|index| index.audio_track());
     let shared = audio_of_another_window(&path, cx)
         .filter(|(_, shared)| track.is_none_or(|track| track == *shared));
-    show_when_read(path, chosen(track), shared, |_| {}, cx);
+    show_when_read(path, chosen(track), shared, true, |_| {}, cx);
 }
 
 fn chosen(track: Option<i32>) -> TrackToOpen {
@@ -489,30 +515,48 @@ fn chosen(track: Option<i32>) -> TrackToOpen {
 
 /// Reads the open audio's track of `path` again, also when another window has it open.
 pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
-    let track = window_state::<AppAudioHandle>(cx)
+    let open = window_state::<AppAudioHandle>(cx);
+    let from_video = open.is_some_and(|audio| audio.from_video);
+    let track = open
         .and_then(|audio| audio.track)
         .filter(|&track| track >= 0);
-    show_when_read(path, chosen(track), None, |_| {}, cx);
+    let place = window_audio_panel(cx).map(|panel| panel.read(cx).view_state().position_sample());
+    show_when_read(path, chosen(track), None, from_video, |_| {}, cx);
+    if let Some((panel, sample)) = window_audio_panel(cx).zip(place) {
+        panel.update(cx, |panel, _| panel.start_next_audio_at(sample, true));
+    }
 }
 
 pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
     let shared = audio_of_another_window(&path, cx);
-    show_when_read(path, TrackToOpen::AskIfSeveral, shared, on_failure, cx);
+    let track = TrackToOpen::AskIfSeveral;
+    show_when_read(path, track, shared, false, on_failure, cx);
 }
 
 fn show_when_read(
     path: PathBuf,
     track: TrackToOpen,
     shared: Option<(Arc<DisplayAudio>, i32)>,
+    from_video: bool,
     on_failure: fn(&mut App),
     cx: &mut App,
 ) {
     if window_state::<AppAudioHandle>(cx).is_none() {
         return;
     }
+    let panel = window_audio_panel(cx);
+    let place = panel
+        .as_ref()
+        .map(|panel| panel.read(cx).view_state().position_sample());
     close_audio(cx);
+    if let Some((panel, sample)) = panel.zip(place) {
+        panel.update(cx, |panel, _| panel.start_next_audio_at(sample, false));
+    }
     let window = media_window(cx);
     let source = path.clone();
+    let kind = usage_kind(&path, from_video);
+    let may_have_no_audio = from_video && track == TrackToOpen::AskIfSeveral;
+    let started = Instant::now();
     let mut installed = false;
     let mut follow = move |step: AudioStep, cx: &mut App| match step {
         AudioStep::Indexing { percent } => {
@@ -526,6 +570,7 @@ fn show_when_read(
             show_audio_loading(Some(AudioLoading::Reading(progress)), cx);
         }
         AudioStep::Ready { audio, track } => {
+            telemetry::audio_opened(kind, started.elapsed(), true, cx);
             forget_audio_open(cx);
             show_audio_loading(None, cx);
             if installed {
@@ -537,7 +582,15 @@ fn show_when_read(
                 handle.track = Some(track);
             }
         }
-        AudioStep::Failed { declined } => {
+        AudioStep::Failed { declined, error } => {
+            let no_failure = match error {
+                None | Some(SourceError::Cancelled) => true,
+                Some(SourceError::Unsupported) => may_have_no_audio,
+                Some(_) => false,
+            };
+            if !no_failure {
+                telemetry::audio_opened(kind, started.elapsed(), false, cx);
+            }
             close_audio(cx);
             if !declined {
                 on_failure(cx);
@@ -558,6 +611,7 @@ fn show_when_read(
     };
     if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
         handle.opening = Some(opening);
+        handle.from_video = from_video;
     }
 }
 
@@ -828,9 +882,13 @@ pub fn register_app_audio_commands(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;
+    use hikari_ass::load_ass;
+    use hikari_document::{LineId, Selection, SubtitleDocument};
     use hikari_shell::{
-        WorkspaceEntity, WorkspaceHandle, install_shell_globals, register_shell_window,
+        DocumentSessionEntity, SharedSessionEntity, SharedSessionHandle, WorkspaceEntity,
+        WorkspaceHandle, install_shell_globals, register_shell_window,
     };
+    use hikari_tools_ui::register_timing_helper_commands;
 
     use super::*;
     use crate::window_media;
@@ -882,6 +940,81 @@ mod tests {
             let stopped = CommandRegistry::dispatch_global("audio.stop", &json!({}), None, cx)
                 .expect("audio.stop");
             assert_eq!(stopped["playing"], false);
+        });
+    }
+
+    #[gpui::test]
+    fn end_frame_keys_move_the_syllable_end_and_another_line_starts_at_its_first_syllable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let ass = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra{\\k100}o\n\
+            Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,{\\k100}ke{\\k100}ko\n";
+        let (panel, session, lines) = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let shared = cx.new(|cx| {
+                let mut shared = SharedSessionEntity::new();
+                shared.bind_workspace(&workspace, cx);
+                shared
+            });
+            cx.set_global(SharedSessionHandle(shared));
+            let session = workspace.update(cx, |workspace, cx| {
+                let document = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+                let document = workspace.create_unsaved(document, cx);
+                workspace.set_active(document, cx);
+                workspace.session_entity(document).expect("open")
+            });
+            let lines: Vec<_> = {
+                let session = session.read(cx).session();
+                session.document().lines().map(|line| line.id).collect()
+            };
+            select(&session, lines[0], cx);
+            let peaks = Arc::new(SharedAudioPeaks::new());
+            install_audio_wiring(cx, peaks, AudioSources::default());
+            cx.update_global::<CommandRegistry, _>(|commands, _| {
+                register_timing_helper_commands(commands);
+            });
+            let shared = window_state::<AppAudioHandle>(cx).expect("audio");
+            let shared = shared.shared.clone();
+            let panel = cx.new(|cx| AudioPanelView::new(shared, cx));
+            let audio = AudioBox::dummy_name(480_000);
+            open_audio_file(Path::new(&audio), None, cx).expect("the dummy opens");
+            panel.update(cx, |panel, cx| panel.set_karaoke_mode(true, cx));
+            (panel, session, lines)
+        });
+        let run = |id: &str| {
+            cx.update(|cx| {
+                CommandRegistry::dispatch_global(id, &json!({}), None, cx).expect("runs");
+            });
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let session = session.read(cx).session();
+                let line = session.document().line(lines[0]).expect("a line");
+                let end_ms = line.end.value.microseconds() / 1000;
+                (String::from_utf8_lossy(&line.text).into_owned(), end_ms)
+            })
+        };
+
+        let earlier = run("GLOBAL_END_FRAME_EARLIER");
+        assert_eq!(earlier, (r"{\k99}ka{\k101}ra{\k100}o".to_owned(), 3_000));
+        let later = run("GLOBAL_END_LATER_SHIFT_FOLLOWING");
+        assert_eq!(later, (r"{\k100}ka{\k101}ra{\k99}o".to_owned(), 3_000));
+
+        cx.update(|cx| {
+            panel.update(cx, |panel, cx| panel.step_active_line(1, cx));
+            assert_eq!(panel.read(cx).karaoke().current, 1);
+            select(&session, lines[1], cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(panel.read(cx).karaoke().current, 0));
+    }
+
+    fn select(session: &Entity<DocumentSessionEntity>, line: LineId, cx: &mut App) {
+        session.update(cx, |session, cx| {
+            session.update_session(cx, |session| session.set_selection(Selection::single(line)));
         });
     }
 

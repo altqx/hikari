@@ -1,5 +1,5 @@
-use gpui::{Axis, Context, Pixels, Size, Window, px, size};
-use gpui_component::dock::{NodeId, PaneRef};
+use gpui::{Axis, Bounds, Context, Pixels, Size, Window, px, size};
+use gpui_component::dock::{NodeId, PaneNode, PaneRef};
 
 use crate::panel::{DockPlacement, find_panel_placement};
 use crate::workspace::{DockWorkspace, along, layout_least, middle_bounds, scaled_to};
@@ -255,6 +255,41 @@ fn holds_node(node: &gpui_component::dock::PaneNode, target: NodeId) -> bool {
             }
             PaneRef::Tabs { .. } => false,
         }
+}
+
+/// Where `target` lies when `node` fills `room`.
+pub(crate) fn node_rect(
+    node: &PaneNode,
+    target: NodeId,
+    room: Bounds<Pixels>,
+) -> Option<Bounds<Pixels>> {
+    if node.id() == target {
+        return Some(room);
+    }
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        return None;
+    };
+    let extents = shown_sizes(sizes, along(room.size, axis));
+    let mut part = room;
+    for (child, extent) in children.iter().zip(extents) {
+        match axis {
+            Axis::Horizontal => part.size.width = px(extent),
+            Axis::Vertical => part.size.height = px(extent),
+        }
+        if let Some(found) = node_rect(child, target, part) {
+            return Some(found);
+        }
+        match axis {
+            Axis::Horizontal => part.origin.x += px(extent),
+            Axis::Vertical => part.origin.y += px(extent),
+        }
+    }
+    None
 }
 
 /// The sizes a split's children are drawn with when it has `room`.
