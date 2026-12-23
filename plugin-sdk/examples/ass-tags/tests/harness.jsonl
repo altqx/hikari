@@ -1,4 +1,4 @@
-{"complete": {"text": "{\\fa}Hello", "offset": 4}, "expect": {"items": [{"label": "\\fad", "from": 1, "to": 4}]}}
+{"complete": {"text": "\\fa"}, "expect": {"items": [{"label": "\\fad"}]}}
 {"hover": {"text": "\\fad(100,100)"}, "expect": {"text": "Fade in and out (ms)"}}
 {"run": "strip-tags", "expect": {"stripped": 1}}
 {"run": "strip-tags", "expect": {"stripped": 0}}

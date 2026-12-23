@@ -4,8 +4,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, Focusable as _, SharedString, Stateful,
-    Subscription, Window, WindowId, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, SharedString,
+    Stateful, Subscription, Window, WindowId, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_shell::controls::{
@@ -140,7 +140,8 @@ impl<K: Copy + Eq + Hash + 'static, V: 'static> TextBoxes<K, V> {
             });
             (input, edits)
         });
-        if *input.read(cx).value() != *text {
+        let shown = input.read(cx);
+        if !shown.is_composing() && *shown.value() != *text {
             let text = text.to_owned();
             input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
@@ -244,13 +245,15 @@ impl<V: 'static> NumberBoxes<V> {
         div().w(px(96.0)).flex_none().child(shown.spin.clone())
     }
 
-    /// The numbers typed but not confirmed yet, for a window that is about to use them.
+    pub(crate) fn focus_handle(&self, id: &str, cx: &App) -> Option<FocusHandle> {
+        Some(self.boxes.get(id)?.spin.focus_handle(cx))
+    }
+
+    /// The numbers in the boxes, for a window that is about to use them: Enter reaches the window
+    /// before a box reports what was typed in it.
     pub(crate) fn typed(&self, cx: &App) -> Vec<(NumberChanged<V>, i32)> {
         let typed = |number: &NumberBox<V>| {
-            let spin = number.spin.read(cx);
-            let value = spin
-                .typed_value(cx)
-                .filter(|&typed| typed != spin.value())?;
+            let value = number.spin.read(cx).typed_value(cx)?;
             Some((number.changed, i32::try_from(value).ok()?))
         };
         self.boxes.values().filter_map(typed).collect()
@@ -351,4 +354,100 @@ pub(crate) fn history_buttons<V: 'static>(
             on_redo,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Render, TestAppContext, VisualTestContext};
+    use hikari_shell::{
+        DialogContent, DialogHost, DialogWindowSpec, I18nEntity, I18nHandle, install_shell_globals,
+        open_dialog_window,
+    };
+
+    use super::*;
+
+    struct Opener(Entity<DialogHost>);
+
+    impl Render for Opener {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    struct FramesDialog {
+        numbers: NumberBoxes<Self>,
+        frames: i32,
+        applied: Option<i32>,
+    }
+
+    impl FramesDialog {
+        fn apply(&mut self, cx: &mut Context<Self>) {
+            for (changed, value) in self.numbers.typed(cx) {
+                changed(self, value, cx);
+            }
+            self.applied = Some(self.frames);
+        }
+    }
+
+    impl Render for FramesDialog {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let frames = Number {
+                id: "frames",
+                name_id: "tracking-frames-to-add",
+                value: self.frames,
+                enabled: true,
+            };
+            let changed: NumberChanged<Self> = |dialog, frames, cx| {
+                dialog.frames = frames;
+                cx.notify();
+            };
+            self.numbers.show(frames, changed, window, cx)
+        }
+    }
+
+    impl DialogContent for FramesDialog {}
+
+    #[gpui::test]
+    fn enter_in_a_number_box_applies_the_number_just_typed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+        });
+        let opener = cx.add_window(|_, cx| {
+            let i18n = cx.global::<I18nHandle>().0.clone();
+            Opener(cx.new(|_| DialogHost::new(i18n)))
+        });
+        cx.run_until_parked();
+
+        let dialog = cx.new(|_| FramesDialog {
+            numbers: NumberBoxes::default(),
+            frames: 5,
+            applied: None,
+        });
+        let entered = dialog.clone();
+        let mut spec = DialogWindowSpec::new("frames", "Frames");
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            entered.update(cx, |dialog, cx| dialog.apply(cx));
+        }));
+        let opened = opener
+            .update(cx, |_, window, cx| {
+                open_dialog_window(window, cx, dialog.clone(), spec)
+            })
+            .expect("opener")
+            .expect("dialog");
+        cx.run_until_parked();
+
+        let window = cx.update(|cx| opened.window(cx)).expect("dialog window");
+        let cx = &mut VisualTestContext::from_window(window, cx);
+        cx.update(|window, cx| {
+            let frames = dialog.read(cx).numbers.focus_handle("frames", cx);
+            window.focus(&frames.expect("number box"), cx);
+        });
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("20");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(dialog.read_with(cx, |dialog, _| dialog.applied), Some(20));
+    }
 }

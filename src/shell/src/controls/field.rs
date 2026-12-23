@@ -1248,9 +1248,7 @@ impl RenderOnce for EditableComboBox {
         .left(px(-1.0))
         .right(px(-1.0));
         let dir = program_direction(cx);
-        if dir.is_rtl() {
-            input = input.text_right();
-        }
+        input = input.text_align_by(&text);
         let opener = div()
             .id(ElementId::from((self.id.clone(), "opener")))
             .absolute()

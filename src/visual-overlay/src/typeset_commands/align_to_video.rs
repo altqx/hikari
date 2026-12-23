@@ -632,11 +632,7 @@ impl Render for AlignToVideoWindow {
             );
         if let Some(search) = self.search.as_ref() {
             body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
+                row(8.0, dir)
                     .child(busy_ring(
                         "align-to-video-searching",
                         20.0,
