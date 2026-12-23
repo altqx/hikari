@@ -45,7 +45,7 @@ pub(super) struct ListRow {
     is_dev: bool,
 }
 
-fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String {
+pub(super) fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String {
     if plugin.is_dev {
         let folder = plugin.package_root.display().to_string();
         return say(i18n, "plugins-dev-plugin-runs-from", &[&folder]);

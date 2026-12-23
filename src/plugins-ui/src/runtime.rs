@@ -116,7 +116,6 @@ pub struct ManagedPluginSnapshot {
     pub package_root: PathBuf,
     pub data_dir: PathBuf,
     pub remembered_folders: Vec<RememberedFolder>,
-    pub marked_lines: usize,
     pub last_error: Option<String>,
     pub settings: Map<String, Value>,
     /// Its place in the order plugins were installed.
@@ -443,13 +442,6 @@ impl PluginRuntimeState {
         p.remembered_folders.len() != before
     }
 
-    pub fn clear_plugin_marks(&mut self, plugin_id: &str) -> usize {
-        let Some(p) = self.plugins.get_mut(plugin_id) else {
-            return 0;
-        };
-        std::mem::take(&mut p.marked_lines)
-    }
-
     pub fn set_plugin_setting(&mut self, plugin_id: &str, key: String, value: Value) -> bool {
         let Some(p) = self.plugins.get_mut(plugin_id) else {
             return false;
@@ -521,7 +513,6 @@ impl PluginRuntimeState {
             package_root: PathBuf::new(),
             data_dir,
             remembered_folders,
-            marked_lines: 0,
             last_error: None,
             settings: installed.settings.clone(),
         }

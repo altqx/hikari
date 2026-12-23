@@ -37,9 +37,7 @@ pub use commands::{
     CommandConditions, PluginApiCommand, PluginPaletteCommand, api_commands, command_facts,
     palette_commands, run_palette_command,
 };
-pub use controller::{
-    PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
-};
+pub use controller::{ChosenPlugin, PluginsPanelController, PluginsTab, SelectedPluginTarget};
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use files::{PluginFileAccess, PluginFileAccessHandle, forget_plugin_folder};
 pub use formats::{
