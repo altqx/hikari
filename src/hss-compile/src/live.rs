@@ -10,7 +10,11 @@ use hikari_hss::{
 use hikari_hss_session::{BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState};
 use hikari_subtitle::StyleRecord;
 use std::collections::BTreeMap;
+use std::iter::once_with;
+use std::ops::ControlFlow;
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 type Made = Result<Option<Vec<GeneratedAssLine>>, CompileError>;
@@ -22,6 +26,13 @@ const BETWEEN_NEWS: Duration = Duration::from_millis(100);
 pub struct LiveLines {
     pub view: GeneratedView,
     made: BTreeMap<HssId, MadeSource>,
+}
+
+struct Finished {
+    id: HssId,
+    made: Result<SourceLines, CompileError>,
+    failures: Vec<BlockFailure>,
+    from: MadeSource,
 }
 
 #[derive(Debug, Clone)]
@@ -72,8 +83,6 @@ impl LiveLines {
         let run = CompileRun::default();
         let maker = blocks.maker(&run, &options);
 
-        job.generators.outside_inputs(&blocks.file());
-
         let known = Known::new(&self.made, &blocks);
         let mut next = LiveLines::default();
         let mut to_make: Vec<LiveSource<'_>> = Vec::new();
@@ -114,35 +123,71 @@ impl LiveLines {
         };
         to_make.sort_by_key(place);
 
+        job.generators.outside_inputs(&blocks.file());
         tell(&next);
         let mut told = Instant::now();
-        for source in to_make {
-            let id = source.id;
+        let make = |source: LiveSource<'_>| {
             let each = EachAlone::new(job.generators);
             let made = maker.make(&source, &each);
             let (calls, failures) = each.finish();
-            if failures
-                .iter()
-                .any(|failure| failure.failure == GeneratorFailure::Stopped)
-            {
-                return Ok(None);
+            Finished {
+                id: source.id.clone(),
+                from: MadeSource::new(&source, Arc::new(calls), &blocks),
+                made,
+                failures,
+            }
+        };
+        let mut keep = |finished: Finished| -> Result<ControlFlow<()>, CompileFailure> {
+            let Finished { id, failures, .. } = finished;
+            let is_stopped = |failed: &BlockFailure| failed.failure == GeneratorFailure::Stopped;
+            if failures.iter().any(is_stopped) {
+                return Ok(ControlFlow::Break(()));
             }
             let state = if failures.is_empty() {
                 SourceState::Ready
             } else {
                 SourceState::Failed(failures)
             };
-            let calls = Arc::new(calls);
-            next.put(id, made.map_err(refused)?, state, Arc::clone(&calls));
-            next.made
-                .insert(id.clone(), MadeSource::new(&source, calls, &blocks));
+            let calls = Arc::clone(&finished.from.calls);
+            next.put(&id, finished.made.map_err(refused)?, state, calls);
+            next.made.insert(id, finished.from);
             next.view.styles = Arc::new(newer_styles(run.added_styles(), &self.view.styles));
             if told.elapsed() >= BETWEEN_NEWS {
                 tell(&next);
                 told = Instant::now();
             }
-        }
-        Ok(Some(next))
+            Ok(ControlFlow::Continue(()))
+        };
+        let (whole_runs, own_runs): (Vec<_>, Vec<_>) = to_make
+            .into_iter()
+            .partition(|source| maker.is_in_a_whole_run(source));
+        let all = thread::scope(|scope| {
+            let (done, finished) = channel();
+            if !whole_runs.is_empty() {
+                scope.spawn(|| {
+                    let done = done;
+                    let mut made = whole_runs.into_iter().map(make);
+                    made.try_for_each(|made| done.send(made).ok())
+                });
+            } else {
+                drop(done);
+            }
+            for source in own_runs {
+                let ready = finished.try_iter();
+                for made in ready.chain(once_with(|| make(source))) {
+                    if keep(made)?.is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                }
+            }
+            for made in finished {
+                if keep(made)?.is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+            Ok(ControlFlow::Continue(()))
+        })?;
+        Ok(all.is_continue().then_some(next))
     }
 
     fn take(&mut self, id: &HssId, from: &GeneratedView, state: SourceState) {

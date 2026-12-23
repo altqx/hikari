@@ -415,7 +415,6 @@ pub fn import_ass(
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
                 group: current_group,
-                comment: v.comment,
                 kanji_skip: line.extra().any(|(k, _)| k == b"_hikari_kanji_skip"),
                 ..KaraokeBlock::from_source_text(kid, v.start, v.end, &text)
             }));
@@ -858,6 +857,30 @@ fn parse_fold_name(folddata: &str) -> Option<String> {
     }
 }
 
+fn is_template_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    TemplateClass::parse(&word).is_some()
+        || matches!(
+            word.as_str(),
+            "all"
+                | "keeptags"
+                | "notext"
+                | "noblank"
+                | "multi"
+                | "nok0"
+                | "keepspace"
+                | "nomerge"
+                | "prefix"
+                | "loop"
+                | "repeat"
+                | "fx"
+                | "fxgroup"
+                | "if"
+                | "unless"
+                | "style"
+        )
+}
+
 fn parse_template_comment(
     id: HssId,
     effect: &str,
@@ -868,12 +891,16 @@ fn parse_template_comment(
     default_templater: TemplaterKind,
 ) -> TemplateBlock {
     let tokens: Vec<&str> = effect.split_whitespace().collect();
-    let kind = if tokens.first().is_some_and(|t| *t == "code") {
+    let kind = if tokens
+        .first()
+        .is_some_and(|t| t.eq_ignore_ascii_case("code"))
+    {
         TemplateKind::Code
     } else {
         TemplateKind::Template
     };
-    let mut class = TemplateClass::Line;
+    let mut class = None;
+    let mut name = None;
     let mut all = false;
     let mut keeptags = false;
     let mut notext = false;
@@ -893,18 +920,23 @@ fn parse_template_comment(
 
     let mut i = 1usize;
     while i < tokens.len() {
-        match tokens[i] {
-            "line" | "syl" | "furi" | "once" | "pre-line" | "word" | "lword" | "lsyl" | "lchar"
-            | "furichar" => {
-                if let Some(parsed_class) = TemplateClass::parse(tokens[i]) {
-                    class = parsed_class;
-                }
+        let word = tokens[i].to_ascii_lowercase();
+        match word.as_str() {
+            "char" if class.is_some() => char_flag = true,
+            "syl" if class == Some(TemplateClass::Char) => {
+                class = Some(TemplateClass::Syl);
+                char_flag = true;
             }
-            "char" => {
-                if class == TemplateClass::Line {
-                    class = TemplateClass::Char;
-                } else {
-                    char_flag = true;
+            other if class.is_none() && TemplateClass::parse(other).is_some() => {
+                class = TemplateClass::parse(other);
+                let takes_name = kind == TemplateKind::Template
+                    && matches!(other, "line" | "pre-line" | "lword" | "lsyl" | "lchar");
+                if takes_name
+                    && let Some(next) = tokens.get(i + 1)
+                    && !is_template_word(next)
+                {
+                    name = Some((*next).to_owned());
+                    i += 1;
                 }
             }
             "all" => all = true,
@@ -958,7 +990,7 @@ fn parse_template_comment(
                     i += 1;
                 }
             }
-            other => extra_tokens.push(other),
+            _ => extra_tokens.push(tokens[i]),
         }
         i += 1;
     }
@@ -977,8 +1009,11 @@ fn parse_template_comment(
     TemplateBlock {
         id,
         kind,
-        class,
-        name: None,
+        class: class.unwrap_or(match kind {
+            TemplateKind::Code => TemplateClass::Once,
+            TemplateKind::Template | TemplateKind::Mixin => TemplateClass::Syl,
+        }),
+        name,
         templater: default_templater,
         styles,
         all,

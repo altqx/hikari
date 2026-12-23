@@ -202,7 +202,7 @@ pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) 
     }
 }
 
-fn line_editor(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<EditorPanel>> {
+pub(crate) fn line_editor(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<EditorPanel>> {
     let entry = dock.read(cx).catalog().get(EDITOR_PANEL_NAME)?;
     entry.any_view().downcast().ok()
 }

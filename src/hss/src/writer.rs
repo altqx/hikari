@@ -59,11 +59,15 @@ pub(crate) fn push_block(out: &mut Vec<u8>, doc: &HssDocument, block: &HssBlock)
 /// Encodes a single block in canonical `.hss` layout (for diffing, merging, and canonicalization).
 pub fn encode_block(block: &HssBlock) -> Vec<u8> {
     let mut out = Vec::new();
-    match block {
-        HssBlock::Comment(c) => write_standalone_comment(&mut out, c),
-        _ => write_canonical_block(&mut out, block),
-    }
+    write_block(&mut out, block);
     out
+}
+
+pub(crate) fn write_block(out: &mut Vec<u8>, block: &HssBlock) {
+    match block {
+        HssBlock::Comment(c) => write_standalone_comment(out, c),
+        _ => write_canonical_block(out, block),
+    }
 }
 
 fn span_valid(source: &[u8], span: SourceSpan) -> bool {

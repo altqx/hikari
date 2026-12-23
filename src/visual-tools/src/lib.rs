@@ -114,8 +114,10 @@ pub use view::{
     ZoomModel, source_aspect, source_aspect_ratio, wheel_zoom_percent,
 };
 pub use visual_gradient::{
-    GradientLineIn, GradientMaskShape, GradientMode, GradientProblem, GradientSpec, GradientTag,
-    GradientTagStops, GradientTool, gradient_problem_text, gradient_tags,
+    GradientChange, GradientLineIn, GradientMaskShape, GradientMode, GradientProblem,
+    GradientSource, GradientSpec, GradientTag, GradientTagStops, GradientTool, gradient_change,
+    gradient_changes, gradient_is_between_lines, gradient_problem_id, gradient_problem_text,
+    gradient_tags,
 };
 pub use visual_text_on_path::{TextOnPathProblem, TextOnPathTool, text_on_path_problem_text};
 

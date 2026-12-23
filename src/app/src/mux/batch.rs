@@ -8,7 +8,6 @@ use gpui::{App, SharedString};
 use hikari_ass::load_ass;
 use hikari_fonts::{FontAttachment, FontError, FontServicePort};
 use hikari_hss::{HssBlock, IncludeError};
-use hikari_hss_generate::Inputs;
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
@@ -17,6 +16,8 @@ use hikari_matroska::mux::{
 };
 use hikari_shell::OpenProject;
 use hikari_subtitle::Document;
+
+use crate::line_generators::LineGenerators;
 
 use super::fonts::{FontCheck, FontCheckError, FontInputs, FontProof, check_fonts, unchecked};
 use super::hashes::input_hash;
@@ -216,7 +217,7 @@ impl Batch {
                 &document,
                 name.into_owned(),
                 Some(file.to_path_buf()),
-                Inputs::default(),
+                &LineGenerators::default(),
             );
             (script.map_err(not_copied)?, picks)
         } else {

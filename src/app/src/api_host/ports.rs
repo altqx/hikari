@@ -16,6 +16,7 @@ use hikari_api::{
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
 };
+use hikari_hss_session::GeneratedView;
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, load_registry};
 use hikari_settings::{
@@ -40,6 +41,7 @@ pub(super) struct DocumentsPort {
     pub(super) editing_target: Option<DocumentId>,
     pub(super) reference: Option<DocumentId>,
     pub(super) sessions: HashMap<DocumentId, DocumentSession>,
+    pub(super) generated: HashMap<DocumentId, GeneratedView>,
 }
 
 impl DocumentHost for DocumentsPort {
@@ -61,6 +63,10 @@ impl DocumentHost for DocumentsPort {
 
     fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
         self.sessions.get_mut(&document)
+    }
+
+    fn generated(&self, document: DocumentId) -> Option<GeneratedView> {
+        self.generated.get(&document).cloned()
     }
 
     fn select(&mut self, document: DocumentId, selection: Selection) -> bool {

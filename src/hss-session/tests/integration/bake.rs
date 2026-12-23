@@ -7,9 +7,9 @@ use hikari_hss::{
 };
 use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all, edit_hss,
-    remove_effects, reroll, reroll_all,
+    edit_karaoke, remove_effects, reroll, reroll_all,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{Line, LineId, Record, StyleRecord};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -18,6 +18,9 @@ seed: q4m7d2xa
 include: op.hss
 
 [style Default]
+font: 48 Arial
+
+[style Graphed]
 font: 48 Arial
 
 [style Hebrew]
@@ -54,18 +57,36 @@ style: Default
 kanji-style: Default
 kanji:
   2 光
-translation-style: Default
+translation-style: Hebrew
 translation: Light
 
 [karaoke r6m2q4zb] 13 16
 style: Hebrew
 ~ 0 no
 
+[karaoke r6m2q4zc] 17 18
+style: Graphed
+~ 0 mi
+~ 50 zu
+kanji-style: Hebrew
+kanji-skip
+kanji:
+  2 水
+translation-style: Graphed
+translation: Water
+
 [template t4m7k2qa]
 class: syl
 style: Default
 body:
   {\\an5}
+
+[graph h3m6k2qb] Bubbles
+style: Graphed
+body:
+  {
+    \"nodes\": []
+  }
 
 [graph h3m6k2qa] Sparkles
 style: Default
@@ -132,21 +153,32 @@ fn two(
 impl GeneratorProvider for Two {
     fn run_templates(
         &self,
-        _: &[&TemplateBlock],
+        templates: &[&TemplateBlock],
         karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        if !templates[0].selects(&karaoke.style) {
+            return Ok(Some(Vec::new()));
+        }
         two("template", &HssBlock::Karaoke(karaoke.clone()), ctx)
     }
 
     fn run_graph(
         &self,
-        _: &GraphBlock,
+        graph: &GraphBlock,
         source: &HssBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
         match source {
-            HssBlock::Karaoke(_) => two("graph", source, ctx),
+            HssBlock::Karaoke(_) => {
+                let made = two("graph", source, ctx)?;
+                Ok(made.map(|mut lines| {
+                    for line in &mut lines {
+                        line.effect = format!("fx {}", graph.name);
+                    }
+                    lines
+                }))
+            }
             _ => Ok(None),
         }
     }
@@ -234,7 +266,8 @@ fn baking_keeps_every_line_that_compiles_and_undo_brings_the_blocks_back() {
 
     let (_, made) = compiled(session.document());
     run(&mut session, |doc| {
-        assert_eq!(bake_all(doc, &made).unwrap().line_count(), 2 + 2 + 2 + 4);
+        let baked = bake_all(doc, &made).unwrap();
+        assert_eq!((baked.line_count(), baked.left), (2 + 2 + 2 + 4 + 2, 1));
         true
     });
     let baked = saved(session.document());
@@ -249,6 +282,26 @@ fn baking_keeps_every_line_that_compiles_and_undo_brings_the_blocks_back() {
 
     assert!(session.undo() && session.undo());
     assert_eq!(saved(session.document()), opened);
+}
+
+#[test]
+fn a_bake_keeps_what_was_typed_in_the_karaoke_before() {
+    let mut doc = open(SOURCE, &includes());
+    let karaoke = id_of(&doc, "r6m2q4za");
+    let translate = |doc: &mut SubtitleDocument, to: &str| {
+        edit_karaoke(doc, karaoke, |block| block.translation = Some(to.into())).unwrap();
+    };
+    translate(&mut doc, "Lamp");
+    let (before, made) = compiled(&doc);
+    bake(&mut doc, &made, &[karaoke]).unwrap();
+    assert_eq!(compiled(&doc).0, before);
+    let baked = saved(&doc);
+    assert!(baked.contains("comment") && baked.contains("translation: Lamp"));
+    translate(&mut doc, "Light");
+    assert_eq!(
+        saved(&doc),
+        baked.replace("translation: Lamp", "translation: Light")
+    );
 }
 
 #[test]
@@ -306,6 +359,43 @@ fn reroll_and_remove_change_only_their_blocks() {
 }
 
 #[test]
+fn bake_and_remove_leave_the_other_lines_of_a_motion_block_moving() {
+    const MOVING: &str = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> One
+
+@k3m5x2qb 3 4
+style: Default
+> Two
+
+[motion m3m6k2qa]
+source: k3m5x2qa
+source: k3m5x2qb
+track:
+  0 0 100 100 0
+";
+    let opened = open(MOVING, &includes());
+    let (before, made) = compiled(&opened);
+    let one = id_of(&opened, "k3m5x2qa");
+
+    let mut baked = opened.clone();
+    assert_eq!(bake(&mut baked, &made, &[one]).unwrap().line_count(), 2);
+    let mut removed = opened.clone();
+    assert_eq!(remove_effects(&mut removed, &[one]), Ok(1));
+    for doc in [&baked, &removed] {
+        let left = compiled(doc).1;
+        let left: Vec<&str> = left.lines.keys().map(|id| id.as_str()).collect();
+        assert_eq!(left, ["k3m5x2qb"]);
+    }
+    assert_eq!(compiled(&baked).0, before);
+}
+
+#[test]
 fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     let mut session = DocumentSession::new(open(SOURCE, &includes()), false);
     let shown = |doc: &SubtitleDocument, id: &str| -> Vec<String> {
@@ -347,4 +437,42 @@ fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     }
     assert!(session.undo());
     assert_eq!(saved(session.document()), before);
+}
+
+#[test]
+fn baked_lines_bring_the_styles_their_generator_made() {
+    let mut doc = open(SOURCE, &includes());
+    let (_, mut made) = compiled(&doc);
+    let source = id_of(&doc, "k3m5x2qa");
+    let style = |name: &str| {
+        let sections = doc.parts().sections.iter();
+        let mut records = sections.flat_map(|section| section.records.iter());
+        let found = records.find_map(|record| match record {
+            Record::Style(style) => Some(StyleRecord::clone(style)),
+            _ => None,
+        });
+        let mut style = found.unwrap();
+        style.name = name.into();
+        style.fields[0] = name.into();
+        style
+    };
+    made.styles = Arc::new(vec![
+        style("Default-furigana"),
+        style("Unused"),
+        style("Hebrew"),
+    ]);
+    for line in Arc::make_mut(&mut made.lines).values_mut().flatten() {
+        line.style = "Default-furigana".to_owned();
+    }
+    bake(&mut doc, &made, &[source]).unwrap();
+    let styles: Vec<String> = parse_hss(saved(&doc).as_bytes())
+        .document
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            HssBlock::Style(style) => Some(style.name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(styles, ["Default", "Graphed", "Hebrew", "Default-furigana"]);
 }

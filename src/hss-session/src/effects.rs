@@ -1,16 +1,18 @@
 use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
 use crate::project::OriginKind;
-use hikari_document::SubtitleDocument;
+use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, EffectBlock, EffectKind, ExtraItem, HssBlock, HssDocument, HssId, IdError,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{GroupMarker, LineId};
+use std::collections::BTreeSet;
 
 /// Why a tool can't make a Line the source of its effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectRefusal {
-    Karaoke(LineId),
+    /// It is karaoke, from an included file, or the name of a group.
+    NotALine(LineId),
     /// Another effect or motion makes Lines from it, see [`generator_of`].
     OtherGenerator(LineId),
     Id(IdError),
@@ -93,6 +95,33 @@ fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem>
     items
 }
 
+/// Whether [`set_effect`] can give each of `lines` an effect of this kind.
+pub fn check_effect(
+    document: &SubtitleDocument,
+    lines: &[LineId],
+    kind: &EffectKind,
+) -> Result<(), EffectRefusal> {
+    let Some(binding) = HssBinding::of(document) else {
+        return Ok(());
+    };
+    for &line in lines {
+        let names_group = document
+            .line(line)
+            .is_some_and(|line| line.group == GroupMarker::Description);
+        let origin = binding.origin(line).map(|origin| &origin.kind);
+        if names_group || !matches!(origin, None | Some(OriginKind::Own { .. })) {
+            return Err(EffectRefusal::NotALine(line));
+        }
+        let made_by = binding.hss_id(line);
+        let made_by = made_by.and_then(|id| generator_of(&binding.hss, &id));
+        let same = |made_by: &HssBlock| matches!(made_by, HssBlock::Effect(e) if e.kind == *kind);
+        if made_by.is_some_and(|made_by| !same(made_by)) {
+            return Err(EffectRefusal::OtherGenerator(line));
+        }
+    }
+    Ok(())
+}
+
 /// Gives each of `lines` an effect with these settings: changes the one of this kind it has, or adds one.
 /// `false` when every Line had it already. Run it in a Command.
 pub fn set_effect(
@@ -101,19 +130,12 @@ pub fn set_effect(
     kind: &EffectKind,
     items: &[ExtraItem],
 ) -> Result<bool, HssEditError<EffectRefusal>> {
-    let binding = HssBinding::of(document)
-        .ok_or(HssEditError::NotHss)?
-        .clone();
+    let binding = HssBinding::of(document).ok_or(HssEditError::NotHss)?;
+    let binding = binding.clone();
+    check_effect(document, lines, kind).map_err(HssEditError::Edit)?;
     let mut changed = false;
     edit_hss(document, |hss| {
         for &line in lines {
-            let origin = binding.origin(line).map(|origin| &origin.kind);
-            if matches!(
-                origin,
-                Some(OriginKind::Karaoke { .. } | OriginKind::KaraokePart(_))
-            ) {
-                return Err(EffectRefusal::Karaoke(line));
-            }
             let source = binding.id_for(line).map_err(EffectRefusal::Id)?;
             let made_by = hss.blocks.iter().position(|b| makes_lines_of(b, &source));
             match made_by.map(|at| &mut hss.blocks[at]) {
@@ -148,4 +170,24 @@ pub fn set_effect(
         Ok(())
     })?;
     Ok(changed)
+}
+
+/// [`set_effect`] as one undo step called `name`, or none when nothing changes.
+pub fn apply_effect(
+    session: &mut DocumentSession,
+    name: &str,
+    lines: &[LineId],
+    kind: &EffectKind,
+    items: &[ExtraItem],
+) -> Result<(), HssEditError<EffectRefusal>> {
+    let mut outcome = Err(HssEditError::ReadOnly);
+    let command = Command::new(name, session.revision(), BTreeSet::new(), true, |doc| {
+        outcome = set_effect(doc, lines, kind, items);
+        outcome == Ok(true)
+    });
+    let ran = session.run(command);
+    if outcome? && ran.is_err() {
+        return Err(HssEditError::ReadOnly);
+    }
+    Ok(())
 }

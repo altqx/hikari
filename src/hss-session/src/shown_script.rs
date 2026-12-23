@@ -168,6 +168,8 @@ impl OneChunk {
             frame_rate: None,
             native: None,
         };
+        let mut head = encode_ass(&parts, options);
+        drop_last_newline(&mut head);
         Self {
             head: encode_to_continue(&parts, options).len(),
             parts,
@@ -183,6 +185,11 @@ impl OneChunk {
         });
         encode_to_continue(&parts, self.options).split_off(self.head)
     }
+}
+
+fn drop_last_newline(script: &mut Vec<u8>) {
+    let newline = if script.ends_with(b"\r\n") { 2 } else { 1 };
+    script.truncate(script.len().saturating_sub(newline));
 }
 
 #[cfg(test)]

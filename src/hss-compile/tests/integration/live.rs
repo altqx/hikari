@@ -3,12 +3,15 @@ use hikari_document::SubtitleDocument;
 use hikari_export::ExportOptions;
 use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorFailure,
-    GeneratorProvider, GraphBlock, HssBlock, HssId, LineBlock, MadePlace,
+    GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineBlock, MadePlace,
+    TemplateBlock,
 };
 use hikari_hss_compile::{CompileJob, LiveLines, compile_document};
 use hikari_hss_session::{BlockFailure, SourceState, open_hss_file, with_generated_lines};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 const FILE: &str = "HikariSub Source 1
 
@@ -240,4 +243,88 @@ fn an_edit_makes_only_what_it_changed() {
     let restyled = ordinary.replace("50 Arial", "60 Arial");
     let (_, ran) = next(&made, &restyled, &[]);
     assert_eq!(ran, ["aaaaaaaa", "bbbbbbbb", "cccccccc"]);
+}
+
+const SONG: &str = "HikariSub Source 1
+
+[style Song]
+font: 50 Arial
+
+[style Sign]
+font: 50 Arial
+
+[karaoke kkkkkkkk] 0:01 0:02
+style: Song
+~ 0 ka
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Sign
+> gradient
+
+[template tttttttt]
+style: Song
+body:
+  fx
+
+[effect eeeeeeee] gradient
+source: aaaaaaaa
+";
+
+/// Its templates end only after an effect did.
+struct SlowTemplates {
+    effect_is_made: Sender<()>,
+    effects: Mutex<Receiver<()>>,
+}
+
+impl GeneratorProvider for SlowTemplates {
+    fn run_templates(
+        &self,
+        _: &[&TemplateBlock],
+        _: &KaraokeBlock,
+        _: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        let effect = self.effects.lock().unwrap();
+        let effect = effect.recv_timeout(Duration::from_secs(10));
+        effect.expect("the effect doesn't wait for the templates");
+        Ok(Some(Vec::new()))
+    }
+
+    fn run_effect(
+        &self,
+        _: &EffectBlock,
+        _: &HssBlock,
+        _: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        self.effect_is_made.send(()).unwrap();
+        Ok(Some(Vec::new()))
+    }
+}
+
+#[test]
+fn a_sign_does_not_wait_for_the_templates_of_the_song() {
+    let project = Project::new("live-song", &[("ep.hss", SONG)]);
+    let file = project.0.join("ep.hss");
+    let opened = open_hss_file(SONG.as_bytes(), &file, Some(&project.0));
+    let document = SubtitleDocument::new(opened.document);
+    let (effect_is_made, effects) = channel();
+    let slow = SlowTemplates {
+        effect_is_made,
+        effects: Mutex::new(effects),
+    };
+    let job = CompileJob {
+        file: &file,
+        project: Some(&project.0),
+        output: &file,
+        target: ASS,
+        forced_only: false,
+        no_sdh: false,
+        app_version: "test",
+        export: ExportOptions::default(),
+        generators: &slow,
+    };
+    let song = HssId::parse("kkkkkkkk").unwrap();
+    let live = LiveLines::default().next(&document, &job, &[song], &mut |_| {});
+    let sources = live.unwrap().unwrap().view.sources;
+    assert_eq!(sources.len(), 2);
+    assert!(sources.values().all(|state| *state == SourceState::Ready));
 }

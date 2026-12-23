@@ -9188,6 +9188,189 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "generated.bake",
+      "access": "write",
+      "summary": "Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 100000,
+            "description": "The source Lines. Without it, every source of the file whose Lines are made and that no included file has."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "baked": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LineId"
+                  }
+                }
+              },
+              "required": [
+                "source",
+                "lines"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The new Lines of each source, in the order they were generated."
+          },
+          "left": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many sources with generated Lines weren't baked."
+          }
+        },
+        "required": [
+          "revision",
+          "baked",
+          "left"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "generated.remove",
+      "access": "write",
+      "summary": "Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 100000,
+            "description": "The source Lines."
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "removed": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many blocks went."
+          }
+        },
+        "required": [
+          "revision",
+          "removed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "generated.reroll",
+      "access": "write",
+      "summary": "Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 100000,
+            "description": "The source Lines. A block's other sources change too. Without it, the file's own seed and that of each block that has one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "generated.update_rules",
+      "access": "write",
+      "summary": "Moves a .hss to this version's rules for generated Lines as one undo step.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "False when the file has them already."
+          }
+        },
+        "required": [
+          "revision",
+          "changed"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "events": [

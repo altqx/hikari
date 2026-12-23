@@ -63,10 +63,15 @@ impl GeneratorProvider for RecordingGenerator {
         karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        let seed = derive_line_seed(
+            &ctx.block_seed(templates[0].seed.as_ref()),
+            &templates[0].id,
+            Some(&karaoke.id),
+        );
         self.seen_seeds.lock().unwrap().push((
             format!("template:{}:{}", templates[0].id, karaoke.id),
-            ctx.derived_seed,
-            ctx.lua_seed_53,
+            seed,
+            lua_seed_53(seed),
         ));
         Ok(Some(vec![GeneratedAssLine {
             comment: false,

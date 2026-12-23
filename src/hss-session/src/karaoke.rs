@@ -336,7 +336,7 @@ impl HssBinding {
                     margin_right: line.margin_right.value,
                     margin_vertical: line.margin_vertical.value,
                     kanji_skip: is_skipped(line),
-                    comment: line.comment,
+                    comment: false,
                     group,
                     ..KaraokeBlock::from_source_text(
                         id,
@@ -348,6 +348,7 @@ impl HssBinding {
                 let (shown, _) = karaoke_lines(&block).swap_remove(0);
                 let retyped = Line {
                     text: line.text.clone(),
+                    comment: line.comment,
                     ..shown
                 };
                 same_locked_line(&retyped, line).then_some((line.id, block, kind))
