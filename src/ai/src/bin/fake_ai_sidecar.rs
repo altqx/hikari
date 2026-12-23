@@ -304,6 +304,7 @@ fn run_as_agent(args: &[String]) {
         &mut out,
         &json!({ "started": {
             "args": args,
+            "folder": env::current_dir().unwrap_or_default(),
             "entry": variable("CLAUDE_CODE_ENTRYPOINT"),
             "secret": variable("HIKARI_TEST_SECRET"),
             "mcpToken": variable("HIKARI_MCP_TOKEN"),
@@ -862,6 +863,26 @@ fn main() {
             "_hikari/providers.set" => {
                 providers_set = params;
                 respond(&mut out, req_id, Value::Null);
+            }
+            "_hikari/mcpServers.set" => {
+                respond(&mut out, req_id, json!({}));
+                for server in params["servers"].as_array().into_iter().flatten() {
+                    let mine = next_id;
+                    next_id += 1;
+                    send(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": mine,
+                            "method": "_hikari/mcpServers.status",
+                            "params": {
+                                "server": server["id"],
+                                "state": "ready",
+                                "tools": server["revision"],
+                            },
+                        }),
+                    );
+                }
             }
             "providers_seen" => {
                 respond(&mut out, req_id, providers_set.clone());

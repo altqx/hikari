@@ -65,18 +65,18 @@ pub struct GuardLines {
 }
 
 impl GuardLines {
-    fn agent(message: &Value) -> Self {
+    pub(crate) fn agent(message: &Value) -> Self {
         Self {
             to_agent: vec![message.to_string().into_bytes()],
             to_sidecar: Vec::new(),
         }
     }
 
-    fn sidecar(message: &Value) -> Self {
+    pub(crate) fn sidecar(message: &Value) -> Self {
         Self::pass_on(message.to_string().as_bytes())
     }
 
-    fn pass_on(line: &[u8]) -> Self {
+    pub(crate) fn pass_on(line: &[u8]) -> Self {
         Self {
             to_agent: Vec::new(),
             to_sidecar: vec![line.to_vec()],
@@ -134,7 +134,7 @@ fn only_sdk_servers(config: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn error_reply(id: &Value, message: String) -> Value {
+pub(crate) fn error_reply(id: &Value, message: String) -> Value {
     json!({ "id": id, "error": { "code": rpc::METHOD_NOT_FOUND, "message": message } })
 }
 
