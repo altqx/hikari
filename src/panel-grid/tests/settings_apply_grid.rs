@@ -913,6 +913,7 @@ fn load_hss(text: &str) -> SubtitleDocument {
         root_path: "ep.hss",
         resolver: &Opening,
         unsaved: true,
+        folder: None,
     };
     Document::new(open_hss(text.as_bytes(), Some(includes)).document)
 }

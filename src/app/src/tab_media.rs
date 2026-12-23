@@ -199,7 +199,7 @@ pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_document::text_import_file;
+    use hikari_document::{SubtitleDocument, text_import_file};
     use hikari_shell::WorkspaceEntity;
 
     use super::*;
@@ -222,7 +222,11 @@ mod tests {
         cx.update(|cx| update_tab_media(old, cx, |media| *media = recorded.clone()));
 
         let new = workspace.update(cx, |ws, cx| {
-            ws.replace_with_unsaved(old, text_import_file(&[]).document, cx)
+            ws.replace_with_unsaved(
+                old,
+                SubtitleDocument::new(text_import_file(&[]).document),
+                cx,
+            )
         });
         cx.run_until_parked();
 

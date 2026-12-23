@@ -213,9 +213,13 @@ pub fn wav_bytes(samples: &[i16], sample_rate: u32) -> Vec<u8> {
 }
 
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    let mut folder = std::fs::DirBuilder::new();
+    let folder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    let folder = {
+        let mut private = folder;
+        std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
+        private
+    };
     folder.create(path)
 }
 

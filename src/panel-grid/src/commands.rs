@@ -90,6 +90,11 @@ fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
                 .into()
         })
         .collect();
+    grid_panel_menu(styles, active_is_ass(cx))
+}
+
+/// The Grid's panel menu with these rows in "Hide lines with styles".
+pub fn grid_panel_menu(styles: Vec<MenuItem>, has_styles: bool) -> Vec<MenuItem> {
     let filtering = vec![
         MenuItem::command("GRID_FILTER", "grid-filter"),
         MenuItem::command("GRID_FILTER_BY_NOTHING", "grid-turn-off-filtering"),
@@ -101,7 +106,7 @@ fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
         MenuItem::command("GRID_FILTER_BY_DIALOGUES", "grid-hide-comments"),
         MenuItem::submenu("grid.filter_styles", "grid-hide-lines-with-styles", styles)
             .submenu_icon("styles")
-            .submenu_enabled(active_is_ass(cx)),
+            .submenu_enabled(has_styles),
         MenuItem::command("GRID_FILTER_BY_DOUBTFUL", "grid-show-unconfirmed"),
         MenuItem::command("GRID_FILTER_BY_UNTRANSLATED", "grid-show-untranslated"),
         MenuItem::Separator,
@@ -208,9 +213,7 @@ pub fn grid_action_lines(cx: &App) -> Option<HashSet<LineId>> {
 
 /// "Ignore filtering in actions", qt-final's `ignoreInActions()`.
 pub fn grid_ignores_filter_in_actions(cx: &App) -> bool {
-    cx.try_global::<GridMenuGrid>()
-        .and_then(|grid| grid.0.upgrade())
-        .is_some_and(|grid| grid.read(cx).ignore_filtering())
+    active_grid(cx).is_some_and(|grid| grid.read(cx).ignore_filtering())
 }
 
 pub fn update_grid_original_columns(

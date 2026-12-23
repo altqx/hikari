@@ -3025,7 +3025,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3066,7 +3066,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3113,7 +3113,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3124,7 +3124,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "anyhow",
  "gpui",
@@ -5110,7 +5110,6 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
- "hikari-export",
  "hikari-keyframes",
  "hikari-override-tags",
  "hikari-perf",

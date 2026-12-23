@@ -43,8 +43,8 @@ use hikari_vcs::GitEngine;
 use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
-use crate::audio_wiring::AppAudioHandle;
-use crate::video_wiring::LiveVideoHandle;
+use crate::audio_wiring::shown_audio_peaks;
+use crate::video_wiring::live_video;
 use automation::{AutomationPort, watch_macros};
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
@@ -227,12 +227,8 @@ fn with_slow_work<R>(
     let services = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| services.0.clone());
-    let video = cx
-        .try_global::<LiveVideoHandle>()
-        .and_then(|handle| OpenVideo::of(&handle.0));
-    let audio = cx
-        .try_global::<AppAudioHandle>()
-        .map(|handle| Arc::clone(&handle.peaks));
+    let video = live_video(cx).and_then(|live| OpenVideo::of(&live));
+    let audio = shown_audio_peaks(cx);
     let shown = open.as_ref().and_then(|open| {
         let session = open.port.sessions.get(&open.port.editing_target?)?;
         Some(session.document().clone())
@@ -651,8 +647,7 @@ fn close_other_videos(cx: &App) {
         .try_global::<AppApi>()
         .and_then(|api| api.studio.as_ref())
     {
-        let live = cx.try_global::<LiveVideoHandle>();
-        studio.keep_only(live.and_then(|live| live.0.path()));
+        studio.keep_only(live_video(cx).and_then(|live| live.path()));
     }
 }
 
