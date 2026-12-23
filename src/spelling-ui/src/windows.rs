@@ -8,7 +8,7 @@ use hikari_shell::{
     ActiveDocumentChanged, ProjectChanged, ProjectsHandle, WindowGrammar, WindowSpelling,
     WorkspaceHandle, grammar_changed, is_shell_window_open, spelling_changed, window_project,
 };
-use hikari_spelling::WordTier;
+use hikari_spelling::{WalkOptions, WordTier};
 
 use crate::controller::{SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent};
 use crate::grammar::{GrammarServiceEntity, GrammarUiEvent};
@@ -39,6 +39,20 @@ pub fn window_spelling_service(window: WindowId, cx: &mut App) -> Entity<Spellin
         .0
         .insert(window, service.clone());
     service
+}
+
+/// The options the active window checks a file with.
+pub(crate) fn active_walk_options(cx: &App) -> WalkOptions {
+    let window = active_window(cx);
+    let service = if window == FIRST_WINDOW {
+        cx.try_global::<SpellingServiceHandle>().map(|h| &h.0)
+    } else {
+        cx.try_global::<WindowServices>()
+            .and_then(|services| services.0.get(&window))
+    };
+    service
+        .map(|service| service.read(cx).walk_options())
+        .unwrap_or_default()
 }
 
 fn open_services(cx: &mut App) -> Vec<Entity<SpellingServiceEntity>> {

@@ -1,13 +1,17 @@
 use std::ffi::OsString;
 use std::io;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use hikari_seams::{
-    ProcessHandle, ProcessStart, SandboxCoverage, SandboxLauncher, SandboxProfile, StartedProcess,
+    ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, SandboxLauncher, SandboxProfile,
+    StartedProcess,
 };
 
 use crate::sandbox::{
-    ChildSetup, Coverage, Launcher, Network, PipedChild, Profile, system_coverage,
+    ChildSetup, Coverage, Launcher, Network, OwnProfile, PipedChild, Profile, profile_name,
+    system_coverage,
 };
 
 /// The platform's sandbox for the AI component, its agents, and plugins with their programs.
@@ -46,15 +50,39 @@ fn reported(coverage: &Coverage) -> SandboxCoverage {
     }
 }
 
+impl From<&SandboxProfile> for Profile {
+    fn from(profile: &SandboxProfile) -> Self {
+        Self {
+            name: profile.name.clone(),
+            read_execute: profile.read_execute.clone(),
+            read: profile.read.clone(),
+            read_write: profile.read_write.clone(),
+            network: network(profile.network),
+            low_rights_helper: profile.low_rights_helper.clone(),
+        }
+    }
+}
+
 fn launcher(profile: &SandboxProfile) -> Launcher {
-    Launcher::new(Some(Profile {
-        name: profile.name.clone(),
-        read_execute: profile.read_execute.clone(),
-        read: profile.read.clone(),
-        read_write: profile.read_write.clone(),
-        network: network(profile.network),
-        low_rights_helper: profile.low_rights_helper.clone(),
-    }))
+    Launcher::new(Some(profile.into()))
+}
+
+/// The sandbox `hikari-lua-helper` runs Lua nodes in: its own folder and no network.
+pub fn lua_node_sandbox(helper: &Path) -> Sandbox {
+    let helper = std::path::absolute(helper).unwrap_or_else(|_| helper.to_path_buf());
+    Sandbox {
+        profile: SandboxProfile {
+            name: profile_name(OwnProfile::LuaNodes).to_owned(),
+            read_execute: helper
+                .parent()
+                .filter(|folder| !folder.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .into_iter()
+                .collect(),
+            ..SandboxProfile::default()
+        },
+        launcher: Arc::new(OsSandbox),
+    }
 }
 
 impl SandboxLauncher for OsSandbox {

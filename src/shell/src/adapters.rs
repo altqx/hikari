@@ -19,9 +19,8 @@ use hikari_document::{
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStorage, FileStore, HotkeyOverride, Hub, MemoryStorage,
-    Reloaded, SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting,
-    ids,
+    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
+    SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting, ids,
 };
 use hikari_task_pool::TaskPool;
 
@@ -86,6 +85,11 @@ impl SettingsEntity {
             },
             file_problem_line: None,
         }
+    }
+
+    /// Whether the settings folder had no settings file when it was opened.
+    pub fn first_start(&self) -> bool {
+        self.file_store().is_some_and(FileStore::first_start)
     }
 
     pub fn file_store(&self) -> Option<&FileStore> {
@@ -642,10 +646,7 @@ impl I18nEntity {
         system_languages: &[String],
         cx: &mut Context<Self>,
     ) {
-        let first_start = settings
-            .read(cx)
-            .file_store()
-            .is_some_and(|store| !FileStorage::exists(store.files().folder()));
+        let first_start = settings.read(cx).first_start();
         settings.update(cx, |s, cx| {
             if matches!(s.text(ids::PROGRAM_LANGUAGE, window).as_str(), "0" | "1") {
                 let _ = s.set(ids::PROGRAM_LANGUAGE, "", cx);
