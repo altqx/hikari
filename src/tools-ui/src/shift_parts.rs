@@ -19,10 +19,10 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
-    ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LayoutDirection,
-    LiteralMenuItem, LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity,
-    SettingsHandle, WorkspaceHandle, open_clash_review, program_direction, show_context_menu,
-    show_dialog, update_context_menu,
+    ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
+    LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity, SettingsHandle,
+    WorkspaceHandle, open_clash_review, program_direction, show_context_menu, show_dialog,
+    update_context_menu,
 };
 use hikari_subtitle::decode_styles;
 use hikari_theme::UiFontStyled as _;

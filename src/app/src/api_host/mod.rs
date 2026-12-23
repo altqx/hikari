@@ -43,7 +43,7 @@ use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
 use crate::audio_wiring::AppAudioHandle;
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
 use automation::watch_macros;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
@@ -226,11 +226,8 @@ fn with_slow_work<R>(
     let services = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| services.0.clone());
-    let video = cx
-        .try_global::<LiveVideoHandle>()
-        .and_then(|handle| OpenVideo::of(&handle.0));
-    let audio = cx
-        .try_global::<AppAudioHandle>()
+    let video = live_video(cx).and_then(|live| OpenVideo::of(&live));
+    let audio = window_state::<AppAudioHandle>(cx)
         .map(|handle| Arc::clone(&handle.peaks));
     let shown = open.as_ref().and_then(|open| {
         let session = open.port.sessions.get(&open.port.editing_target?)?;
@@ -612,8 +609,7 @@ fn close_other_videos(cx: &App) {
         .try_global::<AppApi>()
         .and_then(|api| api.studio.as_ref())
     {
-        let live = cx.try_global::<LiveVideoHandle>();
-        studio.keep_only(live.and_then(|live| live.0.path()));
+        studio.keep_only(live_video(cx).and_then(|live| live.path()));
     }
 }
 
