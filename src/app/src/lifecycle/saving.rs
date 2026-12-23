@@ -33,6 +33,7 @@ use super::dialog_window::{
 };
 use super::file_menu::{Unsaved, edited_documents};
 use super::hss::{NewFormat, new_format};
+use super::hss_convert::{can_convert, convert};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
 use crate::background_save::file_of;
@@ -301,7 +302,8 @@ fn completed_target(id: DocumentId, format: SubtitleFormat, path: PathBuf, cx: &
     let names_a_new_file = ["ass", HSS_EXTENSION]
         .iter()
         .any(|extension| has_extension(&path, extension));
-    if names_a_new_file && new_format(id, cx).is_some() {
+    let converts = has_extension(&path, HSS_EXTENSION) && can_convert(id, cx);
+    if converts || (names_a_new_file && new_format(id, cx).is_some()) {
         return path;
     }
     if format_to_save(id, &path, true, cx).is_some() {
@@ -337,7 +339,7 @@ fn save_filters(id: DocumentId, format: SubtitleFormat, cx: &App) -> Vec<FileFil
     if offers_ass {
         filters.push(FileFilter::new("documents-ass-subtitles-ass", ["ass"]));
     }
-    if new == Some(NewFormat::Ass) {
+    if new == Some(NewFormat::Ass) || can_convert(id, cx) {
         filters.push(FileFilter::new(
             "documents-hikarisub-source-hss",
             [HSS_EXTENSION],
@@ -430,6 +432,10 @@ pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
                 warn_read_only(name, again_or(id, done), cx);
                 return;
             }
+            if has_extension(&path, HSS_EXTENSION) && can_convert(id, cx) {
+                convert(id, Some(path), done, cx);
+                return;
+            }
             save_after_script_info(id, Some(path), done, cx);
         }),
         cx,
@@ -454,7 +460,12 @@ fn either(accepted: impl FnOnce(SaveAnswer, &mut App) + 'static, done: SaveAnswe
     )
 }
 
-fn save_after_script_info(id: DocumentId, path: Option<PathBuf>, done: SaveAnswer, cx: &mut App) {
+pub(super) fn save_after_script_info(
+    id: DocumentId,
+    path: Option<PathBuf>,
+    done: SaveAnswer,
+    cx: &mut App,
+) {
     let (save, cancelled) = either(move |done, cx| save_to(id, path, done, cx), done);
     confirm_script_info(vec![id], save, cancelled, cx);
 }

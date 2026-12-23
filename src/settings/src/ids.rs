@@ -427,6 +427,7 @@ pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
 pub const DOCUMENTS_ALSO_WRITE_ASS: &str = "documents.alsoWriteAss";
 pub const WORKSPACE_TOLD_HSS_PLAYERS: &str = "workspace.toldHssPlayers";
+pub const WORKSPACE_OFFERED_HSS: &str = "workspace.offeredHss";
 pub const DOCUMENTS_NEW_FORMAT: &str = "documents.newFormat";
 pub const SCM_GIT_PATH: &str = "scm.gitPath";
 pub const MUX_MKVTOOLNIX_FOLDER: &str = "mux.mkvToolNixFolder";
@@ -857,6 +858,7 @@ pub const ALL_IDS: &[&str] = &[
     DOCUMENTS_NEW_FORMAT,
     DOCUMENTS_ALSO_WRITE_ASS,
     WORKSPACE_TOLD_HSS_PLAYERS,
+    WORKSPACE_OFFERED_HSS,
     SCM_GIT_PATH,
     MUX_MKVTOOLNIX_FOLDER,
 ];

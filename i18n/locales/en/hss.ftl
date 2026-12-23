@@ -58,3 +58,61 @@ hss-ass-not-written = { $ass } couldn’t be written. If there was one before, i
 hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
 
 hss-ass-not-made = The file has a problem in line { $line } of { $file }.
+
+hss-convert-title = Convert to .hss
+
+hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it. The subtitles look the same.
+
+hss-convert-makes = This makes { $hss } and opens it. The subtitles look the same.
+
+hss-convert-changes = What changes
+
+hss-convert-notes = { $count ->
+    [one] { $count } QC note is kept as a note
+   *[other] { $count } QC notes are kept as notes
+}
+
+hss-convert-groups = { $count ->
+    [one] { $count } group gets its own place in the file
+   *[other] { $count } groups get their own place in the file
+}
+
+hss-convert-left-behind = What isn’t carried over
+
+hss-convert-everything = Everything is carried over.
+
+hss-convert-hidden-style = An earlier style with the name { $name }, which a later one replaces
+
+hss-convert-project-key = Project setting { $name }
+
+hss-convert-hikari-section = What an older HikariSub kept in its own section
+
+hss-convert-scripts = Scripts that can load now
+
+hss-convert-scripts-ask = HikariSub asks before it runs one.
+
+hss-convert-delete = Delete { $ass } afterwards
+
+hss-convert-convert = Convert
+
+hss-convert-other-name = Choose another name…
+
+hss-converted = Converted to { $hss }
+
+hss-convert-ass-stays = { $ass } is still in the folder.
+
+hss-convert-ass-changed = { $ass } was changed in another program, so it wasn’t deleted.
+
+hss-convert-ass-not-deleted = { $ass } couldn’t be moved to the trash, so it is still in the folder.
+
+hss-not-converted = This file couldn’t be converted. Nothing was written.
+
+hss-convert-is-hss = This file is a .hss already
+
+hss-convert-only-ass = Only an .ass file can be converted
+
+hss-offer = A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git.
+
+hss-offer-convert = Convert to .hss…
+
+hss-offer-not-now = Not now

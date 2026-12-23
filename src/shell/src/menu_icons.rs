@@ -46,6 +46,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_CLOSE_WINDOW", "window-close"),
     ("GLOBAL_COMMAND_PALETTE", "command-palette"),
     ("GLOBAL_CONVERT_FOLDS_TO_GROUPS", "convert-folds"),
+    ("GLOBAL_CONVERT_TO_HSS", "convert-to-hss"),
     ("GLOBAL_COPY_MOTION_DATA", "motion-copy"),
     ("GLOBAL_COPY_POWER_PIN_TRACK", "perspective-plane"),
     ("GLOBAL_DELETE_TEMPORARY_FILES", "remove-temporary"),

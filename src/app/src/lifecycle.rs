@@ -18,6 +18,7 @@ pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+mod hss_convert;
 pub(crate) mod hss_saved;
 mod line_groups;
 mod local_time;

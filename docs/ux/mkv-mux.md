@@ -319,7 +319,7 @@ hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss>
 | 5399 | Import MKVToolNix settings… | Global | none |
 | 2047 | Add chapter here | Video | none |
 
-The next free ids are Global 5400 and Video 2048. The part that adds each key checks at its main merge and recounts the rows `hotkeys_tests` and `settings_import` expect.
+The next free ids are Global 5401 and Video 2048. The part that adds each key checks at its main merge and recounts the rows `hotkeys_tests` and `settings_import` expect.
 
 ## Icons
 

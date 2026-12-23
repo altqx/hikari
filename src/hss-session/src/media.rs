@@ -230,7 +230,10 @@ pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdi
         let keys = || {
             section.records.iter().filter_map(|record| match record {
                 Record::Property(p) => Some(text(&p.key)),
-                _ => None,
+                _ => {
+                    let line = stray_text(record, source)?;
+                    Some(line.split_once(':')?.0.trim_end().to_owned())
+                }
             })
         };
         let filled = section.records.iter().any(|record| {

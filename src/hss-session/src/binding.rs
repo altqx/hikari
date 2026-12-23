@@ -1,4 +1,5 @@
 use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_files};
+use crate::convert::shown_styles;
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
@@ -97,6 +98,7 @@ pub struct HssBinding {
     diagnostics: Vec<HssDiagnostic>,
     new_ids: Arc<Mutex<NewIds>>,
     folder: Option<PathBuf>,
+    converted: Option<Vec<UnsupportedEdit>>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -229,7 +231,7 @@ fn document_info(document: &SubtitleDocument) -> Vec<InfoPair> {
         .collect()
 }
 
-fn document_styles(document: &SubtitleDocument) -> Vec<&StyleRecord> {
+pub(crate) fn document_styles(document: &SubtitleDocument) -> Vec<&StyleRecord> {
     document
         .parts()
         .sections
@@ -337,6 +339,32 @@ impl HssBinding {
             diagnostics,
             new_ids: Arc::default(),
             folder: None,
+            converted: None,
+        }
+    }
+
+    /// For the `.ass` at `file`, whose user agreed to leave `left_behind` out.
+    pub(crate) fn converted_from(self, file: &Path, left_behind: Vec<UnsupportedEdit>) -> Self {
+        Self {
+            folder: file.parent().map(Path::to_path_buf),
+            converted: Some(left_behind),
+            ..self
+        }
+    }
+
+    fn unheld(&self, document: &SubtitleDocument) -> Vec<UnsupportedEdit> {
+        let mut unheld = unheld_sections(document);
+        if let Some(left_behind) = &self.converted {
+            unheld.retain(|problem| !left_behind.contains(problem));
+        }
+        unheld
+    }
+
+    fn styles_of<'a>(&self, document: &'a SubtitleDocument) -> Vec<&'a StyleRecord> {
+        let styles = document_styles(document);
+        match self.converted {
+            Some(_) => shown_styles(styles),
+            None => styles,
         }
     }
 
@@ -638,7 +666,7 @@ impl HssBinding {
             );
         }
         hss.insert_in_order(new_groups);
-        let styles = document_styles(document);
+        let styles = self.styles_of(document);
         let renames = reconcile_styles(
             &mut hss,
             &styles,
@@ -681,7 +709,7 @@ impl HssBinding {
         let added_files = self
             .attachments
             .reconcile(&mut hss, document, moved.is_some(), on_disk);
-        problems.extend(unheld_sections(document));
+        problems.extend(self.unheld(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
         }
