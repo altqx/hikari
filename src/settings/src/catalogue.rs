@@ -540,6 +540,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-ass-is-written-beside-the-hss"),
     },
     CatalogueRow {
+        setting: "documents.generatedLines",
+        section: "general.saving",
+        label_ftl: "options-generated-lines",
+        description_ftl: Some("options-what-to-do-when-a-finished-ass"),
+    },
+    CatalogueRow {
         setting: "autosave.maxFiles",
         section: "general.saving",
         label_ftl: "options-autosave-files-kept",

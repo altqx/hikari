@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cache;
 #[cfg(test)]
 mod effect_tests;
 mod fields;
@@ -21,6 +22,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use cache::{
+    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
+};
 pub use frames::{frames_animations, frames_items};
 pub use layers::{layer_items, layer_options};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};

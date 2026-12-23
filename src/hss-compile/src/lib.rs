@@ -13,6 +13,7 @@ use hikari_hss::{
     CompileOptions, CompiledAss, GeneratorProvider, HssId, HssSeverity, IncludeError,
     IncludeResolver, StyleBlock, TextDirection, compile_to_ass, parse_hss,
 };
+use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
 use std::path::{Component, Path};
@@ -106,6 +107,30 @@ pub fn export_source(
         warnings: made.warnings,
         not_run: made.ass.not_run,
     })
+}
+
+/// The generated Lines of `ass`, when it was compiled from what `document` is now. `file` and
+/// `project` are as in [`CompileJob`].
+pub fn finished_lines(
+    document: &SubtitleDocument,
+    file: &Path,
+    project: Option<&Path>,
+    setup: CacheSetup<'_>,
+    ass: &[u8],
+) -> Option<FinishedLines> {
+    let save = saved_as(document, file).ok()?;
+    let files = SourceFiles {
+        added: &save.added_files,
+        disk: FsIncludeResolver::new(file, project),
+    };
+    let root_path = file.file_name().unwrap_or_default().to_string_lossy();
+    let options = CompileOptions {
+        app_version: setup.app_version,
+        root_path: &root_path,
+        ..CompileOptions::default()
+    };
+    let document = parse_hss(&save.bytes).document;
+    read_back(setup, &document, Some(&files), ass, &options).unwrap_or_default()
 }
 
 /// The files a save would add, then the ones on disk.
