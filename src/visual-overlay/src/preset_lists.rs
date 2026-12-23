@@ -132,6 +132,10 @@ impl<T: PresetItem> PresetList<T> {
         self.load();
     }
 
+    pub(crate) fn has_project(&self) -> bool {
+        self.project_file.is_some()
+    }
+
     /// Every preset, including the user's own that a project preset of the same name hides.
     pub(crate) fn tiered(&self) -> &[T] {
         &self.tiered

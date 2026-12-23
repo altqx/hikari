@@ -1,6 +1,6 @@
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EntityId, Focusable as _, HighlightStyle,
-    IntoElement, KeyDownEvent, Render, Subscription, Window, div, prelude::*, px,
+    App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle, Focusable as _,
+    HighlightStyle, IntoElement, KeyDownEvent, Render, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, OutdentInline, Redo, TextDecoration, TextareaState,
@@ -122,6 +122,11 @@ impl LineBox {
 
     fn shell(&self, cx: &App) -> WindowId {
         self.tools.read(cx).shell()
+    }
+
+    pub(crate) fn text_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let (field, _) = self.field.as_ref()?;
+        Some(field.read(cx).focus_handle(cx))
     }
 
     fn observe_session(&mut self, cx: &mut Context<Self>) {

@@ -139,6 +139,9 @@ impl GitEngine {
         base: &str,
         head: &str,
     ) -> Result<Vec<RequestedFile>, VcsFailure> {
+        for commit in [base, head] {
+            validate_ref_syntax(commit)?;
+        }
         self.files_of_diff(repo, &[base, head])
     }
 
@@ -147,22 +150,45 @@ impl GitEngine {
         repo: &Path,
         commit: &str,
     ) -> Result<Vec<RequestedFile>, VcsFailure> {
-        self.files_of_diff(repo, &[commit])
+        validate_ref_syntax(commit)?;
+        match self.commit_named(repo, &format!("{commit}^1"))? {
+            Some(parent) => self.files_of_diff(repo, &[&parent, commit]),
+            None => self.files_of_diff(repo, &["--root", "--no-commit-id", commit]),
+        }
+    }
+
+    fn commit_named(&self, repo: &Path, name: &str) -> Result<Option<String>, VcsFailure> {
+        let args = svec(&["rev-parse", "--verify", "--quiet", name]);
+        let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
+        let commit = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        Ok((!commit.is_empty()).then_some(commit))
+    }
+
+    /// The files of a stash, each with the commit that holds it: Git keeps new files in one of
+    /// their own.
+    pub fn files_in_stash(
+        &self,
+        repo: &Path,
+        stash: &str,
+    ) -> Result<Vec<(String, RequestedFile)>, VcsFailure> {
+        let of = |commit: &str, files: Vec<RequestedFile>| {
+            let commit = commit.to_owned();
+            files.into_iter().map(move |file| (commit.clone(), file))
+        };
+        let mut files: Vec<_> = of(stash, self.files_in_commit(repo, stash)?).collect();
+        if let Some(new_files) = self.commit_named(repo, &format!("{stash}^3"))? {
+            files.extend(of(&new_files, self.files_in_commit(repo, &new_files)?));
+        }
+        Ok(files)
     }
 
     fn files_of_diff(
         &self,
         repo: &Path,
-        commits: &[&str],
+        compared: &[&str],
     ) -> Result<Vec<RequestedFile>, VcsFailure> {
         let mut args = svec(&["diff-tree", "-r", "-z", "-M", "--name-status"]);
-        if commits.len() == 1 {
-            args.extend(svec(&["--root", "--no-commit-id", "-m", "--first-parent"]));
-        }
-        for commit in commits {
-            validate_ref_syntax(commit)?;
-        }
-        args.extend(svec(commits));
+        args.extend(svec(compared));
         args.push("--".to_owned());
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
         check_output(&out, repo)?;
