@@ -716,6 +716,7 @@ impl DocumentSession {
         if !locked.is_empty() {
             self.leave_locked(locked);
         }
+        changed = changed && self.follow_native(&mut next);
         if !changed {
             if was_dirty != self.is_dirty() {
                 self.notify_save_state(None);
@@ -846,9 +847,7 @@ impl DocumentSession {
             }
             self.leave_locked(locked);
         }
-        if let Some(native) = working.parts().native.clone()
-            && !native.format().follow(self.document(), &mut working)
-        {
+        if !self.follow_native(&mut working) {
             return Err(CommandRefusal::Invalid);
         }
         if mark {
@@ -868,6 +867,12 @@ impl DocumentSession {
         native.map_or_else(Vec::new, |native| {
             native.format().locked_changes(self.document(), working)
         })
+    }
+
+    /// Brings what the file format holds beside the Lines in line with the edits of `working`. `false` refuses them.
+    fn follow_native(&self, working: &mut SubtitleDocument) -> bool {
+        let native = working.parts().native.clone();
+        native.is_none_or(|native| native.format().follow(self.document(), working))
     }
 
     /// Undoes what `working` changed in the `locked` Lines. `false` when it changed no other Line, or removed or moved any.
@@ -1333,6 +1338,9 @@ impl DocumentSession {
         let locked = self.settle_native(&mut next);
         if !locked.is_empty() {
             self.refuse_locked(locked);
+            return false;
+        }
+        if !self.follow_native(&mut next) {
             return false;
         }
         self.push_state(next, name, amending, was_dirty);
