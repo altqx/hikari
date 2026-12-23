@@ -11,6 +11,7 @@ pub use history::{HistoryPanelRegistration, HistoryPanelView, PANEL_HISTORY};
 pub use log::{
     AppLog, LogClock, LogController, LogEntry, LogEvent, LogMask, LogNotice, LogPanelRegistration,
     LogPanelView, LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG, app_log,
+    watch_app_log,
 };
 pub use popups::{
     CloseQuestionAnswer, CloseQuestionState, ComparisonLineEntry, ContinueCardMode,

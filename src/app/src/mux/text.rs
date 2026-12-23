@@ -23,13 +23,12 @@ pub(super) fn not_compiled(why: &NotCompiled, title: &str, cx: &App) -> SharedSt
     let at = |id: &str, file: &Path, line: &usize| {
         tr_args(cx, id, &[("file", name(file)), ("line", line.to_string())])
     };
+    let about = |id: &str| tr_args(cx, id, &[("file", title.to_owned())]);
     match why {
         NotCompiled::Error { file, line } => at("matroska-mux-hss-error", file, line),
         NotCompiled::NamedFile { file, line } => at("matroska-mux-hss-named-file", file, line),
-        NotCompiled::NotSaveable => {
-            let args = [("file", title.to_owned())];
-            tr_args(cx, "matroska-mux-hss-not-saveable", &args)
-        }
+        NotCompiled::ReadOnly => about("matroska-mux-hss-read-only"),
+        NotCompiled::NotSaveable => about("matroska-mux-hss-not-saveable"),
     }
 }
 
