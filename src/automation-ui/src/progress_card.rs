@@ -5,7 +5,10 @@ use gpui::{
 use hikari_shell::controls::{
     BusyIcon, Button, ControlColours, ProgressBar, ScrollBar, ToolButton, popover_surface, rgba,
 };
-use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, program_direction};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, VideoFullscreenControl, VideoFullscreenRequest,
+    program_direction,
+};
 use hikari_theme::{Colour, UiFont};
 
 use crate::panel::PANEL_AUTOMATION;
@@ -379,6 +382,7 @@ impl ProgressCard {
 
     fn open_run(&mut self, cx: &mut Context<Self>) {
         let run = self.run;
+        VideoFullscreenControl::request(VideoFullscreenRequest::Leave, None, cx);
         (self.show_panel)(PANEL_AUTOMATION, cx);
         self.runtime.update(cx, |rt, cx| rt.ask_run(run, cx));
     }
