@@ -11,7 +11,7 @@ export const kGroups = {
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
     automation: "Automation macros and AI-written Lua.",
-    effects: "The node-effect editor's node types and graphs.",
+    effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
     plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
         "package the user granted, once they approve.",
     git: "Git: a repository's state, changes per Line, commits and a Line's history; staging, committing, branches, " +
@@ -62,6 +62,10 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "lines.get": { group: "core" },
     "lines.find": { group: "core" },
     "blocks.list": { group: "core" },
+    "generated.bake": { group: "effects" },
+    "generated.remove": { group: "effects" },
+    "generated.reroll": { group: "effects" },
+    "generated.update_rules": { group: "effects" },
     "styles.list": { group: "core" },
     "info.list": { group: "core" },
     "selection.get": { group: "core" },

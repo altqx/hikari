@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::SubtitleDocument;
 use hikari_export::ExportOptions;
-use hikari_hss::{HssDiagnosticKind, HssSeverity, NoopGeneratorProvider, parse_hss};
+use hikari_hss::{HssDiagnosticKind, HssSeverity, parse_hss};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
 };
@@ -12,6 +12,8 @@ use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
 use hikari_workspace::nearest_project_root;
 use serde::{Deserialize, Serialize};
 
+use crate::line_generators::LineGenerators;
+
 /// What a `.hss` gives a mux besides its compiled subtitles.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct FromHss {
@@ -20,7 +22,6 @@ pub(super) struct FromHss {
     pub title: String,
     pub episode: String,
     pub seed: Option<String>,
-    pub effects_left_out: usize,
     pub included_chapters_left_out: bool,
     /// The files that its header includes, which no output may replace.
     #[serde(default)]
@@ -49,17 +50,18 @@ pub(super) fn is_hss(document: &SubtitleDocument) -> bool {
     HssBinding::of(document).is_some()
 }
 
-/// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be.
+/// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be, and
+/// `generators` what makes its Lines.
 pub(super) fn compile(
     document: &SubtitleDocument,
     file: &Path,
+    generators: &LineGenerators,
 ) -> Result<(Vec<u8>, FromHss), NotCompiled> {
     if let Some(why) = read_only(document, file) {
         return Err(why);
     }
-    let compiled = compile_document(
-        document,
-        &CompileJob {
+    let compiled = generators.run(file, |generators| {
+        let job = CompileJob {
             file,
             project: nearest_project_root(file).as_deref(),
             output: file,
@@ -71,10 +73,11 @@ pub(super) fn compile(
             no_sdh: false,
             app_version: &crate::app_version(),
             export: ExportOptions::default(),
-            generators: &NoopGeneratorProvider,
-        },
-    )
-    .map_err(not_compiled)?;
+            generators,
+        };
+        compile_document(document, &job)
+    });
+    let compiled = compiled.map_err(not_compiled)?;
     let saved = HssBinding::of(document)
         .and_then(|binding| binding.encode(document).ok())
         .ok_or(NotCompiled::NotSaveable)?;
@@ -98,7 +101,6 @@ pub(super) fn compile(
         title: hss.header.title.unwrap_or_default(),
         episode: hss.header.episode.unwrap_or_default(),
         seed: hss.header.seed.map(|seed| seed.to_string()),
-        effects_left_out: compiled.not_run.len(),
         included_chapters_left_out: compiled
             .warnings
             .iter()

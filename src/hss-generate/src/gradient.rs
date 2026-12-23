@@ -143,7 +143,7 @@ fn tag_stops(text: &str) -> Option<GradientTagStops> {
 }
 
 /// The gradient tool's settings in an `[effect]` block.
-pub(crate) fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFailure> {
+pub fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFailure> {
     read_items(&effect.items, effect.sources.len())
 }
 
@@ -275,7 +275,7 @@ fn fields(spec: &GradientSpec) -> Vec<(&'static str, Option<String>)> {
 }
 
 /// Gives the block these settings. Its comments stay on the settings they were written for.
-pub(crate) fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
+pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
     write_items(&mut effect.items, spec);
 }
 

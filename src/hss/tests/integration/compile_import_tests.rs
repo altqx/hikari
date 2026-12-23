@@ -63,10 +63,15 @@ impl GeneratorProvider for RecordingGenerator {
         karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        let seed = derive_line_seed(
+            &ctx.block_seed(templates[0].seed.as_ref()),
+            &templates[0].id,
+            Some(&karaoke.id),
+        );
         self.seen_seeds.lock().unwrap().push((
             format!("template:{}:{}", templates[0].id, karaoke.id),
-            ctx.derived_seed,
-            ctx.lua_seed_53,
+            seed,
+            lua_seed_53(seed),
         ));
         Ok(Some(vec![GeneratedAssLine {
             comment: false,
@@ -81,6 +86,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: "Generated karaoke".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -109,6 +115,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: format!("fx {}", graph.name),
             text: "Generated graph".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -145,6 +152,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: format!("Effect {:?}", effect.kind),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -181,6 +189,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: String::new(),
             text: "Tracked frame".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 }
@@ -260,7 +269,7 @@ fn compile_karaoke_and_bidi_fixture_emits_rtl_vertical_and_builtin_karaoke() {
     assert!(text.contains("Style: VerticalSign,@Noto Serif JP,56,"));
     assert!(text.contains("\u{200F}Line one\\N\u{200F}Line two"));
     assert!(text.contains("{\\kf45}hi{\\kf45}ka{\\kf260}ri"));
-    assert!(text.contains("OP Kanji,,0,0,0,,光"));
+    assert!(text.contains("OP Kanji,,0,0,0,,{\\kf350}光"));
     assert!(text.contains("OP TL,,0,0,0,,Light"));
 }
 

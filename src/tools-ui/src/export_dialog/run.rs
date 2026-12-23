@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui::Task;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions, ExportResult, Srv3StyleOptions, export_document};
+use hikari_hss::{has_changed_generated_lines, without_source_stamp};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportStepOutcome, ExportStepsContext,
@@ -113,6 +114,8 @@ pub(super) struct WrittenExport {
     pub document: SubtitleDocument,
     pub result: ExportResult,
     pub steps: Vec<ExportStepOutcome>,
+    /// Whether the open `.hss` can take its generated Lines back from the file.
+    pub is_finished_ass: bool,
 }
 
 struct Made {
@@ -225,6 +228,11 @@ impl ExportJob {
             return Err(ExportOutcome::Refused(result.refusal));
         }
         let mut bytes = std::mem::take(&mut result.bytes);
+        let is_ass_of_hss = self.hss.is_some() && self.format == ExportFormat::Ass;
+        let is_changed = is_ass_of_hss && has_changed_generated_lines(&bytes);
+        if is_changed {
+            bytes = without_source_stamp(&bytes);
+        }
         let mut unencodable = Vec::new();
         if format_takes_encoding(self.format) {
             let encoded = encode_text_for_export(&bytes, self.encoding);
@@ -236,6 +244,7 @@ impl ExportJob {
                 document,
                 result,
                 steps,
+                is_finished_ass: is_ass_of_hss && !is_changed && version == HssVersion::Everything,
             },
             bytes,
             unencodable,

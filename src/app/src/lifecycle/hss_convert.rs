@@ -1,7 +1,7 @@
 //! Turns the open `.ass` into a `.hss`.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -14,11 +14,11 @@ use gpui::{
 use hikari_document::document_files::{
     ProjectGarbageEdit, apply_project_garbage_edits, edited_keys,
 };
-use hikari_document::{DocumentId, SubtitleDocument, WriteOutcome};
+use hikari_document::{Command, DocumentId, SubtitleDocument, WriteOutcome};
 use hikari_hss::SOURCE_STAMP_KEY;
 use hikari_hss_session::{
     Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk, NotCarried,
-    convert_to_hss, hss_save_as_path,
+    convert_to_hss, hss_save_as_path, karaoke_to_blocks,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::FooterRole;
@@ -268,6 +268,7 @@ impl Trial {
         let mut document = self.document;
         let conversion = convert_to_hss(&document, &self.source).ok()?;
         document.set_native(Some(conversion.native.clone()));
+        karaoke_to_blocks(&mut document);
         let placed_media = edited_keys(&self.edits);
         apply_project_garbage_edits(&mut document, self.edits);
         let place = SavePlace {
@@ -685,8 +686,18 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         return;
     }
     let known = workspace.read(cx).known_bytes(id).map(<[u8]>::to_vec);
-    session.update(cx, |session, cx| {
+    let with_blocks = session.update(cx, |session, cx| {
         session.set_native(Some(&plan.conversion.native), cx);
+        session.update_session(cx, |session| {
+            let command = Command::new(
+                "Convert to .hss",
+                session.revision(),
+                BTreeSet::new(),
+                false,
+                |document| karaoke_to_blocks(document) > 0,
+            );
+            session.run(command).ok().map(|()| session.revision())
+        })
     });
     let limits = SaveLimits {
         only_new_file: !plan.may_replace,
@@ -718,7 +729,14 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
                 let file = workspace.read(cx).destination(id);
                 if file.is_some_and(|file| !has_extension(file, HSS_EXTENSION)) {
                     let take_away = |cx: &mut App| {
-                        session.update(cx, |session, cx| session.set_native(None, cx))
+                        session.update(cx, |session, cx| {
+                            session.update_session(cx, |session| {
+                                if with_blocks == Some(session.revision()) {
+                                    session.undo();
+                                }
+                            });
+                            session.set_native(None, cx);
+                        })
                     };
                     change_format(id, take_away, cx);
                 }

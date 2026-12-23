@@ -188,7 +188,11 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
     let mut sessions = HashMap::with_capacity(open.len());
     let mut taken = Vec::with_capacity(open.len());
     let mut paths = HashMap::new();
+    let mut generated = HashMap::new();
     for (id, entity, path) in open {
+        if let Some(view) = hikari_shell::generated_lines(id, cx) {
+            generated.insert(id, view);
+        }
         let title = path
             .as_deref()
             .and_then(Path::file_name)
@@ -212,6 +216,7 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
             editing_target,
             reference,
             sessions,
+            generated,
         },
         taken,
         paths,
