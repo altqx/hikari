@@ -224,6 +224,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
     };
     open_settings_with(
         Some(Rc::new(move |panel, cx| {
+            panel.landing_note = None;
             panel.show_search("", cx);
             panel.set_tab(tab, cx);
             panel.select_page(&page_id, cx);
