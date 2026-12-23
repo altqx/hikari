@@ -9,8 +9,8 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions, ExportResult, Srv3StyleOptions, export_document};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
-    AvailableStep, ExportFilterRunner, ExportRecipe, ExportStepOutcome, ExportStepState,
-    ExportStepsContext, run_export_steps,
+    AvailableStep, ExportFilterRunner, ExportRecipe, ExportStepOutcome, ExportStepsContext,
+    run_export_steps,
 };
 
 use crate::hss_export::{HssExport, HssNotExported, HssVersion, set_compiled_srv3_options};
@@ -109,7 +109,7 @@ pub(super) struct WrittenExport {
     pub file: PathBuf,
     pub document: SubtitleDocument,
     pub result: ExportResult,
-    pub ran_before: Vec<ExportStepOutcome>,
+    pub steps: Vec<ExportStepOutcome>,
 }
 
 /// One version, ready to be written.
@@ -182,7 +182,7 @@ impl ExportJob {
         let (mut document, mut options) = self
             .start_document(version)
             .map_err(ExportOutcome::NotCompiled)?;
-        let mut ran_before = Vec::new();
+        let mut steps = Vec::new();
         if self.recipe.steps.iter().any(|step| step.on) {
             let mut started = |index: usize, count: usize, name: &str| {
                 signals.start(StartedStep {
@@ -210,11 +210,7 @@ impl ExportJob {
             if ran.stopped {
                 return Err(ExportOutcome::Stopped);
             }
-            ran_before = ran
-                .steps
-                .into_iter()
-                .filter(|step| step.state == ExportStepState::Done)
-                .collect();
+            steps = ran.steps;
             keep_step_lines(&mut options.lines, &before, &ran.document);
             document = ran.document;
         }
@@ -234,7 +230,7 @@ impl ExportJob {
                 file: version.file(&self.destination),
                 document,
                 result,
-                ran_before,
+                steps,
             },
             bytes,
             unencodable,

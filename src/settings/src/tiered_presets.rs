@@ -2,7 +2,7 @@ use crate::files::{
     dialog_preset_rows, dialog_preset_table, format_toml_document, parse_toml_document,
     setting_from_toml, toml_erase, toml_node, toml_put_value,
 };
-use crate::owned_file::{load_owned_file, write_file_atomically};
+use crate::owned_file::{read_owned_file, write_in_project};
 use crate::tiers::{
     ClashAction, ClashChoice, HasTierMark, Tier, TieredName, hide_by_name, items_in, landing_name,
     landing_name_by, other_tier, project_path_of, resolve_by_name,
@@ -10,6 +10,7 @@ use crate::tiers::{
 use crate::value::SettingValue;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 const DIALOG_PRESETS_SETTING: &str = "automation.dialogPresets";
@@ -283,7 +284,7 @@ pub fn tier_clash_suggestion<T: HasTierMark + Clone>(
 pub struct PresetsFile {
     root: PathBuf,
     table: toml::Table,
-    writable: bool,
+    readable: bool,
 }
 
 impl PresetsFile {
@@ -292,29 +293,17 @@ impl PresetsFile {
     /// Opens the Project's presets file; an empty root represents no active Project.
     pub fn open(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref().to_path_buf();
-        let mut table = toml::Table::new();
-        let mut writable = true;
-        if !root.as_os_str().is_empty()
-            && let Some(file_path) = project_path_of("shiftPresets", &root)
-        {
-            let loaded = load_owned_file(&file_path, |text| {
-                match parse_toml_document(text, Self::VERSION) {
-                    Ok(parsed) => {
-                        table = parsed;
-                        Ok(())
-                    }
-                    Err(failure) => Err(failure),
-                }
-            });
-            if let Some(problem) = loaded.problem {
-                writable = problem.kept_as.is_some();
-            }
-        }
+        let table = read_table(&root);
         Self {
+            readable: table.is_some(),
+            table: table.unwrap_or_default(),
             root,
-            table,
-            writable,
         }
+    }
+
+    /// `false` when there is a file that can't be read; it is left as it is and never written.
+    pub fn is_readable(&self) -> bool {
+        self.readable
     }
 
     pub fn empty() -> Self {
@@ -344,37 +333,52 @@ impl PresetsFile {
         Vec::new()
     }
 
+    /// Changes one list of the file as it is on disk now; [`Self::list`] keeps giving the others as
+    /// they were when the file was opened.
     pub fn set(&mut self, id: &str, rows: &[String]) -> bool {
-        if self.root.as_os_str().is_empty() || !self.writable {
+        if self.root.as_os_str().is_empty() {
             return false;
         }
-        let Some(path) = self.path() else {
+        let (Some(path), Some(mut updated)) = (self.path(), read_table(&self.root)) else {
             return false;
         };
-        let mut updated = self.table.clone();
-        if rows.is_empty() {
-            toml_erase(&mut updated, id);
-        } else if id == DIALOG_PRESETS_SETTING
-            && let Some(presets) = dialog_preset_table(rows)
-        {
-            toml_put_value(&mut updated, id, toml::Value::Table(presets));
-        } else {
-            let arr = rows
-                .iter()
-                .map(|r| toml::Value::String(r.clone()))
-                .collect();
-            toml_put_value(&mut updated, id, toml::Value::Array(arr));
-        }
-        if let Some(parent) = path.parent()
-            && fs::create_dir_all(parent).is_err()
-        {
-            return false;
-        }
+        put_rows(&mut updated, id, rows);
         let formatted = format_toml_document(&updated, Self::VERSION);
-        if write_file_atomically(&path, formatted.as_bytes(), None).is_err() {
+        if write_in_project(&self.root, &path, formatted.as_bytes()).is_err() {
             return false;
         }
-        self.table = updated;
+        if self.readable {
+            put_rows(&mut self.table, id, rows);
+        } else {
+            self.table = updated;
+            self.readable = true;
+        }
         true
+    }
+}
+
+fn put_rows(table: &mut toml::Table, id: &str, rows: &[String]) {
+    if rows.is_empty() {
+        toml_erase(table, id);
+    } else if id == DIALOG_PRESETS_SETTING
+        && let Some(presets) = dialog_preset_table(rows)
+    {
+        toml_put_value(table, id, toml::Value::Table(presets));
+    } else {
+        let rows = rows.iter().cloned().map(toml::Value::String).collect();
+        toml_put_value(table, id, toml::Value::Array(rows));
+    }
+}
+
+fn read_table(root: &Path) -> Option<toml::Table> {
+    let path = (!root.as_os_str().is_empty())
+        .then(|| project_path_of("shiftPresets", root))
+        .flatten();
+    let Some(path) = path else {
+        return Some(toml::Table::new());
+    };
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(toml::Table::new()),
+        _ => parse_toml_document(&read_owned_file(&path)?, PresetsFile::VERSION).ok(),
     }
 }

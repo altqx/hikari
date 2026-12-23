@@ -11,7 +11,7 @@ use crate::style_manager_window::StyleCatalogDir;
 
 const NAMED_BY_EVERY_NEW_FILE: &[u8] = b"Default";
 
-fn project_root(window: WindowId, cx: &App) -> PathBuf {
+pub(crate) fn project_root(window: WindowId, cx: &App) -> PathBuf {
     cx.try_global::<ProjectsHandle>()
         .and_then(|projects| projects.0.read(cx).root(window))
         .map_or_else(PathBuf::new, PathBuf::from)

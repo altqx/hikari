@@ -295,7 +295,7 @@ pub use projects::{
     OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
     ProjectsEntity, ProjectsHandle, active_project, active_settings_window, document_project,
     document_settings_window, load_project_tier, project_overrides, project_values,
-    put_project_setting, set_project_trusted, window_project,
+    put_project_setting, set_project_trusted, tell_unreadable_settings, window_project,
 };
 pub use questions::{ask_hidable, ask_question, question_layer, withdraw_question};
 pub use quick_input::{

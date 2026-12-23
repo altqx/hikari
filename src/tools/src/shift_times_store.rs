@@ -458,6 +458,11 @@ impl ShiftTimesState {
         if !self.has_project() {
             return true;
         }
+        if !self.reread_project() {
+            return [&self.shift, &self.postprocessor]
+                .iter()
+                .all(|presets| presets.tiers.of(Tier::Project).is_empty());
+        }
         let lists = [
             (ids::SHIFT_TIMES_PRESETS, &self.shift),
             (ids::POSTPROCESSOR_PRESETS, &self.postprocessor),
@@ -470,6 +475,29 @@ impl ShiftTimesState {
             }
         }
         saved
+    }
+
+    /// Takes in the presets of a file that couldn't be read before. `false` when it still can't.
+    fn reread_project(&mut self) -> bool {
+        if self.project.is_readable() {
+            return true;
+        }
+        let file = PresetsFile::open(self.project.root());
+        if !file.is_readable() {
+            return false;
+        }
+        for (id, presets) in [
+            (ids::SHIFT_TIMES_PRESETS, &mut self.shift),
+            (ids::POSTPROCESSOR_PRESETS, &mut self.postprocessor),
+        ] {
+            let project = presets.tiers.of_mut(Tier::Project);
+            let unsaved = std::mem::replace(project, presets_of_rows(&file.list(id)));
+            for preset in unsaved {
+                presets.tiers.save(Tier::Project, preset);
+            }
+        }
+        self.project = file;
+        true
     }
 
     fn presets(&self, tool: ShiftTool) -> &ToolPresets {

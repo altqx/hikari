@@ -202,6 +202,8 @@ export-line-s-made-eaeae06a =
 
 export-ran-before-export = Ran before export: { $arg1 }.
 
+export-steps-not-run = Not run, because their scripts aren’t loaded: { $arg1 }.
+
 export-before-export-step-of = Before export · { $arg1 } · step { $arg2 } of { $arg3 }
 
 export-before-export-b309536e = Before export: { $arg1 }
@@ -279,6 +281,8 @@ export-reverse-the-transformation = Reverse the transformation
 export-settings-from = Settings from { $arg1 }
 
 export-asking-the-script = Asking the script…
+
+export-project-recipes-unread = { $arg1 } can’t be read, so the project’s recipes aren’t listed.
 
 export-save-recipe-344ada8e = Save recipe
 
