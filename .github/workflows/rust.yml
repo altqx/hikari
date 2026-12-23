@@ -209,7 +209,7 @@ jobs:
           python3 tools/rust/check-webview-feature.py
 
       - name: clippy
-        run: cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
+        run: cargo clippy --workspace --all-targets --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
 
       - name: Build hikari-media-helper (vcpkg FFMS2)
         run: CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
@@ -219,7 +219,7 @@ jobs:
           RUST_BACKTRACE: '1'
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
-        run: '"$NEXTEST" nextest run --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast'
+        run: '"$NEXTEST" nextest run --workspace --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast'
 
       - name: Media helper conformance and goldens (vcpkg FFMS2 + FFmpeg 7.1.2)
         env:
@@ -280,7 +280,10 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf target/debug plugin-sdk/target
-          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub
+          CARGO_NET_OFFLINE=true cargo build --release --frozen -p hikari-app --features vcpkg
+          mkdir -p target/release/Dictionary
+          cp out/language-data/Dictionary/en_US.* target/release/Dictionary/
+          HIKARI_UNIDIC_DIR="$HIKARI_VCPKG_INSTALLED/share/hikari-unidic-lite/dicdir" target/release/hikarisub --check-libraries
           trace="$RUNNER_TEMP/hikarisub-trace.log"
           rm -f "$trace"
           timeout 60s xvfb-run -a dbus-run-session -- \
@@ -396,15 +399,16 @@ jobs:
           export PATH="$rust_bin:$PATH"
           cargo fetch --locked
 
-          CARGO_NET_OFFLINE=true cargo build --release --frozen --bin hikarisub --no-default-features
+          CARGO_NET_OFFLINE=true cargo build --release --frozen -p hikari-app --no-default-features --features vcpkg
           ldd target/release/hikarisub
           if ldd target/release/hikarisub | grep -qiE 'webkit|libgtk'; then
             echo "::error::hikarisub on AlmaLinux 9 links WebKitGTK or GTK"
             exit 1
           fi
           ver_info=$(readelf -V target/release/hikarisub)
-          if grep -q 'GLIBCXX_' <<< "$ver_info"; then
-            echo "::error::hikarisub depends on GLIBCXX_ symbols"
+          bad_cxx=$({ grep -oE 'GLIBCXX_[0-9]+\.[0-9]+\.[0-9]+' <<< "$ver_info" || true; } | sort -uV | awk -F'[_.]' '$2 > 3 || ($2 == 3 && $3 > 4) || ($2 == 3 && $3 == 4 && $4 > 29)')
+          if [ -n "$bad_cxx" ]; then
+            echo "::error::hikarisub requires libstdc++ newer than GLIBCXX_3.4.29: $bad_cxx"
             exit 1
           fi
           bad=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$ver_info" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)')
@@ -571,7 +575,7 @@ jobs:
 
       - name: clippy
         run: |
-          cargo clippy --workspace --all-targets --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
+          cargo clippy --workspace --all-targets --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build hikari-media-helper (vcpkg FFMS2)
@@ -586,7 +590,7 @@ jobs:
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: |
-          & $env:NEXTEST nextest run --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast
+          & $env:NEXTEST nextest run --workspace --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: VSFilterMod renderer against the pinned fork release
@@ -602,8 +606,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if (Test-Path target\debug) { Remove-Item -Recurse -Force target\debug }
           $env:CARGO_NET_OFFLINE = 'true'
-          cargo build --release --frozen --bin hikarisub
+          cargo build --release --frozen -p hikari-app --features vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/language_data.py windows-x86_64 out/language-data
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force target/release/Dictionary | Out-Null
+          Copy-Item out/language-data/Dictionary/en_US.* target/release/Dictionary/
+          $env:HIKARI_UNIDIC_DIR = "$env:HIKARI_VCPKG_INSTALLED/share/hikari-unidic-lite/dicdir"
+          $libraries = & target/release/hikarisub.exe --check-libraries
+          Write-Host ($libraries -join "`n")
+          if ($LASTEXITCODE -ne 0) { throw "hikarisub.exe --check-libraries exited $LASTEXITCODE" }
           $trace = Join-Path $env:RUNNER_TEMP 'hikarisub-trace.log'
           if (Test-Path $trace) { Remove-Item $trace }
           $env:HIKARISUB_PERF_TRACE = $trace
