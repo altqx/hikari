@@ -22,7 +22,7 @@ use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     AiReviewHost, Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost,
     EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
-    WorkspaceDocument,
+    WorkspaceDocument, check_write_place,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -284,6 +284,10 @@ enum Job {
         params: Value,
         reply: mpsc::SyncSender<Option<String>>,
     },
+    HoldsCodeOrSettings {
+        path: String,
+        reply: mpsc::SyncSender<bool>,
+    },
 }
 
 fn to_api_caller(caller: &ApiCaller) -> Caller {
@@ -379,6 +383,18 @@ impl AiApiHost for AppAiApiHost {
         rx.recv().ok().flatten()
     }
 
+    fn holds_code_or_settings(&self, path: &str) -> bool {
+        if self.on_ui_thread() {
+            return true;
+        }
+        let (reply, answer) = mpsc::sync_channel(1);
+        let path = path.to_owned();
+        self.sender
+            .unbounded_send(Job::HoldsCodeOrSettings { path, reply })
+            .is_err()
+            || answer.recv().unwrap_or(true)
+    }
+
     fn operation_summary(&self, method: &str) -> Option<String> {
         Registry::global().find(method).map(|op| op.summary.clone())
     }
@@ -467,6 +483,12 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .active_document()
 }
 
+fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
+    with_api_host(cx, |_, host| {
+        check_write_place(host, &Caller::default(), path, path).is_err()
+    })
+}
+
 /// Tells the agents about every edit, so that a change proposed for an older text can't be applied.
 pub(crate) fn watch_proposals(agent: AgentController, cx: &mut App) {
     let (sender, mut edits) = async_mpsc::unbounded();
@@ -527,6 +549,10 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                             .and_then(|app_api| app_api.state.as_ref())
                             .and_then(|state| state.api.write_target(&caller, &params))
                     });
+                    let _ = reply.send(result);
+                }
+                Job::HoldsCodeOrSettings { path, reply } => {
+                    let result = cx.update(|cx| holds_code_or_settings(&path, cx));
                     let _ = reply.send(result);
                 }
             }

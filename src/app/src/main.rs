@@ -5,6 +5,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod agent_host;
+mod ai_agents;
 mod ai_channel;
 mod ai_ports;
 mod ai_review;
@@ -151,6 +152,7 @@ use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
 
+use ai_agents::ProjectFolders;
 use mcp_switch::McpSwitch;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
@@ -480,7 +482,11 @@ fn install_ai_runtime(
             let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
         });
     }
+    let agent_folders = ProjectFolders::default();
+    let codex_sign_in = ai_agents::agent_ports(user_folder, &agent_folders, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    agent_folders.follow(&features, cx);
+    ai_agents::lend_while_running(&features, codex_sign_in, cx);
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
     }

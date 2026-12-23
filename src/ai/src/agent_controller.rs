@@ -375,8 +375,28 @@ impl AgentController {
             }
         }));
 
+        let ctrl_ending = ctrl.downgrade();
+        ctrl.ai.on_agent_ending(Arc::new(move |agent| {
+            if let Some(c) = ctrl_ending.upgrade() {
+                c.end_agent(agent);
+            }
+        }));
+
         ctrl.apply();
         ctrl
+    }
+
+    fn end_agent(&self, agent: &str) {
+        let threads = {
+            let mut st = self.state.lock().expect("agent ctrl");
+            if let Some(list) = st.agent_models.get_mut(agent) {
+                list.asked = false;
+            }
+            st.threads.clone()
+        };
+        if let Some(threads) = threads {
+            threads.end_agent(agent);
+        }
     }
 
     pub fn shutdown(&self) {
