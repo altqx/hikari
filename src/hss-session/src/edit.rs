@@ -113,9 +113,12 @@ pub fn edit_hss<E>(
     let mut karaoke = Vec::new();
     for ((at, before), (now_at, after)) in placed_blocks(&before).zip(placed_blocks(&hss)) {
         places.insert(at, now_at);
-        if let HssBlock::Karaoke(after) = after
-            && !matches!(before, HssBlock::Karaoke(before) if before == after)
+        if let (HssBlock::Karaoke(before), HssBlock::Karaoke(after)) = (before, after)
+            && before != after
         {
+            let known = &mut Arc::make_mut(&mut changed.karaoke).blocks;
+            let known = known.entry(before.id.clone());
+            known.or_insert_with(|| Arc::new(before.clone()));
             karaoke.push(after.clone());
         }
     }
