@@ -16,6 +16,7 @@ use hikari_settings::{
     ClashAction as TierClashAction, ClashChoice, Tier, WindowId, ids, remember_save_tier,
     remembered_save_tier,
 };
+use hikari_shell::style_preview::StyleSample;
 use hikari_shell::{
     AppDialog, ClashAction, ClashReviewSpec, ClashRow, ClashRowResult, DialogContent,
     DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
@@ -33,8 +34,8 @@ use crate::catalogs::{CatalogLoadCounts, CatalogLoadPreview, FontCatalogsEvent};
 use crate::collector_view::{BODY_TEXT_PX, text_tooltip, tr, tr_args, tr_count};
 use crate::tiered_catalogs::{CatalogKey, CatalogRow, same_name};
 use crate::widgets::{
-    NOTE_TEXT_PX, below, body_input, font_sample_preview, popup_frame, resolution_note, segmented,
-    small_label, tr_arg,
+    NOTE_TEXT_PX, below, body_input, font_preview_style, font_sample, font_sample_preview,
+    popup_frame, resolution_note, segmented, small_label, tr_arg,
 };
 
 pub const FONT_CATALOGS_DIALOG_ID: &str = "fontCatalogs";
@@ -46,6 +47,7 @@ const ROW_HEIGHT: f32 = 28.0;
 const FONT_COLUMN: f32 = 170.0;
 const CATALOGUES_COLUMN: f32 = 130.0;
 const SAMPLE_TEXT_PX: f32 = 15.0;
+const PREVIEW_SIDE_MARGIN: u32 = 120;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ShowFonts {
@@ -140,7 +142,18 @@ impl FontCatalogWindowView {
             ),
         ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subs.push(
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    for (field, text) in [
+                        (&this.search, "fonts-search-fonts"),
+                        (&this.name, "fonts-catalogue-name"),
+                    ] {
+                        let text = tr(cx, text);
+                        field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
+                    }
+                    cx.notify();
+                }),
+            );
         }
         let mut view = Self {
             state,
@@ -245,7 +258,7 @@ impl FontCatalogWindowView {
         let catalogs = self.state.read(cx).catalogs().clone();
         let text = catalogs.read(cx).resolved_preview_text();
         self.resolve_request = catalogs.update(cx, |cats, cx| {
-            cats.resolve_family(font, false, false, text, cx)
+            cats.resolve_family(font, true, false, text, cx)
         });
     }
 
@@ -1220,8 +1233,9 @@ impl FontCatalogWindowView {
                 ToolButton::new(
                     "font-catalog-refresh",
                     "refresh",
-                    tr(cx, "fonts-refresh-fonts-reads-the-installed"),
+                    tr(cx, "fonts-refresh-fonts"),
                 )
+                .tip(tr(cx, "fonts-refresh-fonts-reads-the-installed"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let font = this.current_font(cx);
                     let catalogs = this.state.read(cx).catalogs().clone();
@@ -1301,6 +1315,7 @@ impl FontCatalogWindowView {
                     .child(tr(cx, "fonts-sample")),
             );
         let count = shown.len();
+        let catalogue = chosen.clone();
         let rows = uniform_list(
             "font-catalog-list",
             count,
@@ -1320,8 +1335,15 @@ impl FontCatalogWindowView {
                             held.join(", ")
                         };
                         let toggled = font.clone();
+                        let member_name = tr_args(
+                            cx,
+                            "fonts-in-b901f49a",
+                            &[("arg1", font.clone()), ("arg2", catalogue.clone())],
+                        );
                         div()
                             .id(("font-catalog-row", index))
+                            .role(accesskit::Role::ListItem)
+                            .aria_label(font.clone())
                             .relative()
                             .w_full()
                             .h(px(ROW_HEIGHT))
@@ -1356,6 +1378,7 @@ impl FontCatalogWindowView {
                                 let view = view.clone();
                                 div().id(("font-catalog-member", index)).w(px(20.0)).child(
                                     CheckBox::new(("font-catalog-member-box", index), "")
+                                        .aria_label(member_name)
                                         .checked(member)
                                         .disabled(!can_toggle)
                                         .on_toggle(move |checked, _, cx| {
@@ -1396,6 +1419,8 @@ impl FontCatalogWindowView {
         .flex_1();
         let mut table = div()
             .id("font-catalog-table")
+            .role(accesskit::Role::List)
+            .aria_label(tr(cx, "fonts-fonts-fd226a15"))
             .flex_1()
             .min_h(px(200.0))
             .flex()
@@ -1432,16 +1457,12 @@ impl FontCatalogWindowView {
                 .catalogs()
                 .read(cx)
                 .resolved_preview_text();
-            font_sample_preview(
-                "font-catalog-preview",
-                &current_font,
-                text,
-                44.0,
-                100.0,
-                [false; 4],
-                cx,
-            )
-            .into_any_element()
+            let sample = StyleSample {
+                fit_margin: Some(PREVIEW_SIDE_MARGIN),
+                ..font_sample(&current_font, &text, font_preview_style())
+            };
+            font_sample_preview("font-catalog-preview", sample, 100.0, window, cx)
+                .into_any_element()
         };
         div()
             .flex_1()
@@ -1575,10 +1596,8 @@ fn open_window(font: Option<String>, then_new: bool, cx: &mut App) {
         handle.raise(cx);
         return;
     }
-    let mut spec = DialogWindowSpec::new(
-        FONT_CATALOGS_DIALOG_ID,
-        tr(cx, "fonts-manage-font-catalogues"),
-    );
+    let mut spec =
+        DialogWindowSpec::titled(FONT_CATALOGS_DIALOG_ID, "fonts-manage-font-catalogues");
     spec.resizable = true;
     let closed = state.clone();
     spec.on_reject = Some(Rc::new(move |_, cx| {

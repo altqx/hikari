@@ -12,7 +12,7 @@ use hikari_plugins_ui::{
     FormatProblem, PluginFormat, export_through_plugin, import_through_plugin,
     once_plugins_may_start, plugin_formats,
 };
-use hikari_shell::{FileFilter, MediaSessionHandle, WorkspaceHandle};
+use hikari_shell::{FileFilter, WorkspaceHandle, document_settings_window, media_session_in};
 use hikari_tools_ui::{
     PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
 };
@@ -341,11 +341,13 @@ fn copy_document(
 }
 
 /// What an exporter is told besides the document; `frame_rate` counts while no video is open.
-fn export_options(frame_rate: Option<f64>, path: &Path, cx: &App) -> Value {
-    let video = cx
-        .try_global::<MediaSessionHandle>()
-        .and_then(|handle| handle.0.read(cx).timeline().video_path());
-    let of_video = video_frame_ms(cx).map(|frame_ms| 1000.0 / frame_ms);
+fn export_options(document: DocumentId, frame_rate: Option<f64>, path: &Path, cx: &App) -> Value {
+    let window = document_settings_window(document, cx);
+    let media = media_session_in(window, cx);
+    let video = media
+        .as_ref()
+        .and_then(|media| media.read(cx).timeline().video_path());
+    let of_video = video_frame_ms(window, cx).map(|frame_ms| 1000.0 / frame_ms);
     let frame_rate = of_video.or(frame_rate).filter(|rate| *rate >= 1.0);
     json!({
         "frameRate": frame_rate,
@@ -371,7 +373,7 @@ pub(crate) fn bytes_to_save(
         return;
     };
     let copy = copy_document(document, None, cx);
-    let options = export_options(None, path, cx);
+    let options = export_options(document, None, path, cx);
     let plugin = format.plugin_name.clone();
     let written = move |bytes: Result<Vec<u8>, FormatProblem>, cx: &mut App| {
         let bytes = bytes.map_err(|problem| match problem {
@@ -421,7 +423,7 @@ fn export_as(export: PluginExport, done: PluginExportDone, cx: &mut App) {
     let mut formats = exporting_formats(cx).into_iter();
     let format = formats.find(|format| format.id == export.format);
     let copy = copy_document(export.document, export.lines, cx);
-    let options = export_options(export.frame_rate, &export.destination, cx);
+    let options = export_options(export.document, export.frame_rate, &export.destination, cx);
     cx.spawn(async move |cx| {
         let copied = match copy {
             Some(copy) => copy.await,

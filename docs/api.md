@@ -152,7 +152,7 @@ An error is `{code, message, data}`. The message is English text for developers 
 | `plugins.run` | write | all | Gains `args` and gives the command's `result`. | #1228 |
 | `presence.set_text` | write | plugins | Sets or clears the caller's text for `{plugin}` in the user's Discord status. | #1245 |
 
-"Plugins" means every plugin, Lua or program; AI and MCP callers get `not_granted`. `programs.*` need the plugin's `programs` permission, and `presence.set_text` its `presence` permission. While a plugin runs as a `read` [AI tool](plugins.md#ai-tools-and-mcp-servers), each of its write operations, and the services `net.fetch`, `files.write` and `hikari/settings.set`, answer `refused` with reason `read_tool`.
+"Plugins" means every plugin with code; AI and MCP callers get `not_granted`. `programs.*` need the plugin's `programs` permission, and `presence.set_text` its `presence` permission. While a plugin runs as a `read` [AI tool](plugins.md#ai-tools-and-mcp-servers), each of its write operations, and the services `net.fetch`, `files.write` and `hikari/settings.set`, answer `refused` with reason `read_tool`.
 
 | Event | When | Card |
 | --- | --- | --- |
@@ -405,7 +405,7 @@ Each setting in their results gains three optional fields:
 "projectable": {"type": "boolean", "description": "Whether a Project can override it on the Project tab."}
 ```
 
-They also list each running plugin's settings, as `plugin.<plugin id>.<setting id>` with that plugin as `source`. A `secret` setting is left out of the list. `settings.get` and `settings.set` refuse a `secret` with reason `private` for every caller; its plugin reads it with `hikari.settings.get`. For AI callers, `settings.set` of a `plugin.` setting joins the always-ask list beside `plugins.*` (#1228 amends [ai-agent.md](ai-agent.md)).
+They also list each running plugin's settings, as `plugin.<plugin id>.<setting id>` with that plugin as `source`. A `secret` setting is left out of the list. `settings.get` and `settings.set` refuse a `secret` with reason `private` for every caller; its plugin reads it with `settings::get`. For AI callers, `settings.set` of a `plugin.` setting joins the always-ask list beside `plugins.*` (#1228 amends [ai-agent.md](ai-agent.md)).
 
 ### `presence.set_text`
 
@@ -525,7 +525,7 @@ A `pattern` that isn't a valid expression answers `invalid_params`. A `validatio
 "busy": {"type": "boolean", "description": "A check is pending: Enter waits for it."}
 ```
 
-`input_box.close` takes `{box}`. Both answer `{box}`, and a box that has closed answers `not_found`. A plugin has at most one open, apart from its quick pick. Its events reach `hikari.input_box.on`, or a program plugin's `input_box` request:
+`input_box.close` takes `{box}`. Both answer `{box}`, and a box that has closed answers `not_found`. A plugin has at most one open, apart from its quick pick. Its events reach the plugin as `input_box.event`:
 
 ```json
 {"type": "object", "properties": {
@@ -549,7 +549,7 @@ A `pattern` that isn't a valid expression answers `invalid_params`. A `validatio
 
 It answers `{"pick": "q1"}` (`{"type": "string", "pattern": "^q[0-9]{1,9}$"}`). `quick_pick.update` takes `{pick}` and any field `open` takes, and replaces what it names. `quick_pick.close` takes `{pick}`. Both answer `{pick}`, and a quick pick that has closed answers `not_found`. A plugin has at most one open.
 
-Its events reach the plugin's `hikari.quick_pick.on` handler, or a program plugin's `quick_pick` request:
+Its events reach the plugin as `quick_pick.event`:
 
 ```json
 {"type": "object", "properties": {

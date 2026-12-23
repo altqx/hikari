@@ -4,7 +4,7 @@ use crate::backend::{
 use crate::bridge::{
     ForwardedShortcut, InitPayload, IpcEnvelope, ThemeTokens, build_init_script,
     locale_push_script, open_page_script, panel_message_push_script, parse_ipc_envelope,
-    reply_script, theme_push_script,
+    reply_script, settings_push_script, theme_push_script,
 };
 use crate::ledger::LoadedPanelsLedger;
 use crate::limits::{LIMITS_MISSING_ERROR, LimitsCheck, LimitsProof, LimitsToken};
@@ -12,9 +12,10 @@ use crate::platform::DisplaySupport;
 use crate::protocol::{plugin_url, validate_panel_entry};
 use crate::warnings::PanelWarningLimiter;
 use hikari_plugin_protocol::{
-    PluginApiBridge, PluginLifecycleEvent, RpcResponse, WebViewPanelSpec,
+    PluginApiBridge, PluginLifecycleEvent, PluginRpcError, RpcResponse, WebViewPanelSpec,
 };
 use serde_json::Value;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,10 +31,29 @@ pub enum PanelLifecycleState {
     DisabledAlmaLinux9,
 }
 
+/// A question of one page, which only that page hears the answer to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageQuestion {
+    view: Option<u64>,
+    id: Option<Value>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     Shortcut(ForwardedShortcut),
     PanelMessage(Value),
+    /// The page wants the plugin's API: `answer` the question.
+    Call {
+        question: PageQuestion,
+        operation: String,
+        params: Value,
+    },
+    /// The page wants to keep a setting of its plugin: `answer` the question.
+    SetSetting {
+        question: PageQuestion,
+        setting: String,
+        value: Value,
+    },
     WarningLogged(String),
     WarningSuppressed,
     InvalidIpc(String),
@@ -87,7 +107,7 @@ impl ViewRequest {
 }
 
 /// Manages one full-trust plugin web view panel's lifecycle, trust/entry validation,
-/// crash-hold state, warning rate limiting, and RPC/theme/locale dispatch.
+/// crash-hold state, warning rate limiting, and what passes between its page and the app.
 pub struct WebViewPanelSession {
     spec: WebViewPanelSpec,
     support: DisplaySupport,
@@ -107,6 +127,7 @@ pub struct WebViewPanelSession {
     warnings: PanelWarningLimiter,
     theme: ThemeTokens,
     locale: String,
+    settings: Value,
     shown: bool,
 }
 
@@ -149,6 +170,7 @@ impl WebViewPanelSession {
             warnings: PanelWarningLimiter::new(),
             theme,
             locale: locale.into(),
+            settings: Value::Object(Default::default()),
             shown: false,
         }
     }
@@ -215,6 +237,7 @@ impl WebViewPanelSession {
         &mut self,
         bounds: LogicalRect,
         backend: &dyn WebViewBackend,
+        data_folder: &Path,
         bridge: &dyn PluginApiBridge,
     ) -> Option<ViewRequest> {
         self.shown = true;
@@ -233,7 +256,7 @@ impl WebViewPanelSession {
             | PanelLifecycleState::Error(_)
             | PanelLifecycleState::Ready => {}
         }
-        match self.prepare_view(bounds, backend) {
+        match self.prepare_view(bounds, backend, data_folder) {
             Ok(request) => {
                 self.requested = Some(request.number);
                 self.state = PanelLifecycleState::Idle;
@@ -250,6 +273,7 @@ impl WebViewPanelSession {
         &mut self,
         bounds: LogicalRect,
         backend: &dyn WebViewBackend,
+        data_folder: &Path,
     ) -> Result<ViewRequest, String> {
         validate_panel_entry(&self.spec)?;
         let https_scheme = backend.uses_https_scheme();
@@ -275,6 +299,7 @@ impl WebViewPanelSession {
                 initial_url,
                 initial_bounds: bounds.parked_offscreen(),
                 https_scheme,
+                data_folder: data_folder.to_path_buf(),
             },
             number: self.last_request,
             page,
@@ -344,6 +369,7 @@ impl WebViewPanelSession {
                 plugin_id: self.spec.plugin_id.clone(),
                 panel_id: self.spec.panel_id.clone(),
                 locale: self.locale.clone(),
+                settings: self.settings.clone(),
                 theme: self.theme.clone(),
             },
             spec: self.spec.clone(),
@@ -466,8 +492,7 @@ impl WebViewPanelSession {
     }
 
     fn fail_load(&mut self, reason: String, bridge: &dyn PluginApiBridge) {
-        let logged = format!("Its panel “{}” couldn't load: {reason}", self.spec.title);
-        bridge.log_panel_warning(&self.spec.plugin_id, &self.spec.title, &logged);
+        bridge.log_panel_failure(&self.spec.plugin_id, &self.spec.title, &reason);
         self.state = PanelLifecycleState::Error(reason);
     }
 
@@ -570,6 +595,32 @@ impl WebViewPanelSession {
         self.run_in_page(panel_message_push_script(payload));
     }
 
+    pub fn push_settings(&mut self, settings: Value) {
+        if self.settings == settings {
+            return;
+        }
+        self.settings = settings;
+        self.run_in_page(settings_push_script(&self.settings));
+    }
+
+    fn question(&self, id: Option<Value>) -> PageQuestion {
+        PageQuestion {
+            view: self.current_view,
+            id,
+        }
+    }
+
+    pub fn answer(&mut self, question: PageQuestion, answer: Result<Value, PluginRpcError>) {
+        if question.view.is_none() || question.view != self.current_view {
+            return;
+        }
+        let reply = match answer {
+            Ok(value) => RpcResponse::ok(question.id, value),
+            Err(error) => RpcResponse::err(question.id, error),
+        };
+        self.run_in_page(reply_script(&reply));
+    }
+
     pub fn focus_webview(&self) -> Result<(), String> {
         self.handle.as_ref().map_or(Ok(()), |h| h.focus())
     }
@@ -598,16 +649,16 @@ impl WebViewPanelSession {
             return None;
         }
         match env {
-            IpcEnvelope::Rpc { id, method, params } => {
-                let response = match bridge.dispatch_rpc(&self.spec.plugin_id, &method, params) {
-                    Ok(value) => RpcResponse::ok(id, value),
-                    Err(err) => RpcResponse::err(id, err),
-                };
-                if let Some(handle) = self.handle.as_ref() {
-                    let _ = handle.evaluate_script(&reply_script(&response));
-                }
-                None
-            }
+            IpcEnvelope::Rpc { id, method, params } => Some(SessionEvent::Call {
+                question: self.question(id),
+                operation: method,
+                params,
+            }),
+            IpcEnvelope::SetSetting { id, setting, value } => Some(SessionEvent::SetSetting {
+                question: self.question(id),
+                setting,
+                value,
+            }),
             IpcEnvelope::Shortcut {
                 key,
                 ctrl,
@@ -723,12 +774,14 @@ mod tests {
     use super::*;
     use crate::backend::{FakeWebViewBackend, WebViewCallbacks};
 
-    use hikari_plugin_protocol::{PanelArea, PluginRpcError, TrustTier};
+    use hikari_plugin_protocol::{PanelArea, TrustTier};
     use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
     use serde_json::json;
     use std::num::NonZeroU32;
     use std::path::PathBuf;
     use std::sync::Mutex;
+
+    const DATA_FOLDER: &str = "web-view";
 
     #[derive(Default)]
     struct TestBridge {
@@ -738,19 +791,6 @@ mod tests {
     }
 
     impl PluginApiBridge for TestBridge {
-        fn dispatch_rpc(
-            &self,
-            _plugin_id: &str,
-            method: &str,
-            _params: Value,
-        ) -> Result<Value, PluginRpcError> {
-            match method {
-                "lines.count" => Ok(json!({ "count": 2 })),
-                "files.read_secret" => Err(PluginRpcError::permission_denied("denied")),
-                other => Err(PluginRpcError::unknown_operation(other)),
-            }
-        }
-
         fn notify_panel_ready(&self, _plugin_id: &str, _panel_id: &str) {
             *self.ready_count.lock().unwrap() += 1;
         }
@@ -820,7 +860,9 @@ mod tests {
     fn show_checked(session: &mut WebViewPanelSession, backend: &FakeWebViewBackend) {
         let bridge = TestBridge::default();
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
-        if let Some(request) = session.request_view(bounds, backend, &bridge) {
+        if let Some(request) =
+            session.request_view(bounds, backend, Path::new(DATA_FOLDER), &bridge)
+        {
             let created = create(backend, &request);
             session.take_view(request, created, &bridge, None);
         }
@@ -891,8 +933,14 @@ mod tests {
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
         let mut session = checked_session(&base);
 
-        let closed = session.request_view(bounds, &backend, &bridge).unwrap();
-        assert!(session.request_view(bounds, &backend, &bridge).is_none());
+        let closed = session
+            .request_view(bounds, &backend, Path::new(DATA_FOLDER), &bridge)
+            .unwrap();
+        assert!(
+            session
+                .request_view(bounds, &backend, Path::new(DATA_FOLDER), &bridge)
+                .is_none()
+        );
         session.close(&bridge, None);
         let created = create(&backend, &closed);
         let late_view = closed.number();
@@ -966,6 +1014,36 @@ mod tests {
     }
 
     #[test]
+    fn only_the_page_that_asked_hears_the_answer() {
+        let base = temp_dir("answers");
+        std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
+        let backend = FakeWebViewBackend::new(false);
+        let bridge = TestBridge::default();
+        let mut session = checked_session(&base);
+        let open = |session: &mut WebViewPanelSession| {
+            show_checked(session, &backend);
+            session.handle_ipc_raw(r#"{"kind":"page_opened"}"#, Instant::now(), &bridge);
+        };
+        open(&mut session);
+        let call = r#"{"kind":"rpc","id":7,"method":"lines.count","params":{}}"#;
+        let event = session.handle_ipc_raw(call, Instant::now(), &bridge);
+        let Some(SessionEvent::Call { question, .. }) = event else {
+            panic!("{event:?}");
+        };
+        let scripts = |view: usize| backend.records()[view].lock().unwrap().scripts.clone();
+        assert!(scripts(0).is_empty());
+        session.answer(question.clone(), Ok(json!(2)));
+        let told = reply_script(&RpcResponse::ok(Some(json!(7)), json!(2)));
+        assert_eq!(scripts(0), [told]);
+
+        session.close(&bridge, None);
+        open(&mut session);
+        session.answer(question, Ok(json!(3)));
+        assert!(scripts(1).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn non_full_trust_plugin_is_refused_without_creating_handle() {
         let base = temp_dir("restricted");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
@@ -980,7 +1058,11 @@ mod tests {
             "en-US",
         );
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
-        assert!(session.request_view(bounds, &backend, &bridge).is_none());
+        assert!(
+            session
+                .request_view(bounds, &backend, Path::new(DATA_FOLDER), &bridge)
+                .is_none()
+        );
         assert!(!session.has_handle());
         assert!(backend.records().is_empty());
         assert_eq!(

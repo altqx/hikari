@@ -93,6 +93,10 @@ pub(crate) fn send_panel_event(dock: &str, mut event: Map<String, Value>, cx: &m
         return;
     };
     let known = rt.with_state_mut(|st, _| {
+        if let Some(page) = st.webview_panels.get(dock) {
+            event.insert("panel".to_owned(), json!(page.panel_id));
+            return Some((page.plugin_id.clone(), None));
+        }
         let panel = st.widget_panels.get_mut(dock)?;
         let replaces = take_event(dock, &event, &mut panel.values);
         event.insert("panel".to_owned(), json!(panel.panel_id));
@@ -104,19 +108,28 @@ pub(crate) fn send_panel_event(dock: &str, mut event: Map<String, Value>, cx: &m
     }
 }
 
+/// Gives a plugin what the page of its web view panel sent it.
+pub fn send_page_message(dock: &str, data: Value, cx: &mut App) {
+    let event = Map::from_iter([
+        ("kind".to_owned(), json!("message")),
+        ("data".to_owned(), data),
+    ]);
+    send_panel_event(dock, event, cx);
+}
+
 #[derive(Clone, Default)]
 struct ShownPanels(Rc<RefCell<BTreeMap<String, usize>>>);
 
 impl Global for ShownPanels {}
 
 /// Counts a panel as shown for as long as it lives.
-pub(crate) struct ShownMark {
+pub struct ShownMark {
     dock: String,
     shown: ShownPanels,
 }
 
 impl ShownMark {
-    pub(crate) fn new(dock: &str, cx: &mut App) -> Self {
+    pub fn new(dock: &str, cx: &mut App) -> Self {
         let shown = cx.default_global::<ShownPanels>().clone();
         *shown.0.borrow_mut().entry(dock.to_owned()).or_default() += 1;
         let opened = dock.to_owned();

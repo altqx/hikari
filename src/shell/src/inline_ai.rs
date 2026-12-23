@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Global};
+use gpui::{AnyView, App, Entity, Global};
+use hikari_document::{DocumentId, Line, LineId};
 
 use crate::menu_bar::MenuItem;
 
@@ -38,6 +40,36 @@ impl InlineAiHandle {
             .filter(|ai| ai.is_on(cx))
     }
 }
+
+/// A Line with a waiting AI change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingLine {
+    /// The Line before the first waiting change; none for a Line the AI added.
+    pub before: Option<Line>,
+    /// Whether the user has edited the Line since.
+    pub edited_since: bool,
+}
+
+/// The Lines of the open Documents whose AI changes wait for the user's review.
+#[derive(Default)]
+pub struct LinesToReview(HashMap<DocumentId, HashMap<LineId, WaitingLine>>);
+
+impl LinesToReview {
+    pub fn of(&self, document: DocumentId) -> Option<&HashMap<LineId, WaitingLine>> {
+        self.0.get(&document)
+    }
+
+    /// Answers whether that changed anything.
+    pub fn replace(&mut self, lines: HashMap<DocumentId, HashMap<LineId, WaitingLine>>) -> bool {
+        let is_new = self.0 != lines;
+        self.0 = lines;
+        is_new
+    }
+}
+
+pub struct LinesToReviewHandle(pub Entity<LinesToReview>);
+
+impl Global for LinesToReviewHandle {}
 
 /// The "AI actions" submenu of the line editor's and the Grid's context menus. Their AI menus, which
 /// `GLOBAL_AI_ACTIONS` opens where the keyboard is, have the same rows.

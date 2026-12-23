@@ -37,6 +37,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod line_jumps;
 pub mod line_loop;
 pub mod lua_trust;
 pub mod menu_bar;
@@ -63,14 +64,17 @@ mod questions;
 pub mod quick_input;
 pub mod save_request;
 pub mod seams_adapters;
+pub mod search_hits;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
 pub mod status_bar;
+pub mod style_preview;
 pub mod text_menu;
 pub mod theme_bridge;
 pub mod timing_keys;
+pub mod typing_history;
 pub mod unapplied_work;
 pub mod video_cover;
 pub mod video_overlay;
@@ -80,12 +84,14 @@ pub mod widgets;
 pub mod window_frame;
 pub mod window_grammar;
 pub mod window_spelling;
+pub mod window_values;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
-    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
+    I18nEntity, LocaleChanged, NewFileStylesSource, OpenedFileHook, ProjectGarbageSource,
+    SettingsChanged, SettingsEntity, SharedSessionEntity, TabId, TabText, TabView, ViewTabId,
+    ViewTabState, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity, ask_view_to_close,
+    open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -165,11 +171,11 @@ pub use i18n_layout::{
 };
 pub use inline_ai::{
     EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
-    InlineAiHandle,
+    InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
 };
 pub use inline_bars::{
-    BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
-    register_inline_bar_source,
+    BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
+    inline_bar_order, inline_bars, register_inline_bar_source,
 };
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
@@ -179,8 +185,8 @@ pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, FULLSCREEN_BAR_COMMAND, GRID_KEY_CONTEXT,
     NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
     TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
-    dispatch_floating_shortcut, escape_is_free, is_user_guide_key, keep_shell_keys_reachable,
-    key_dispatch_context, menu_is_open, route_shell_keys,
+    dispatch_floating_shortcut, dispatch_global_shortcut, escape_is_free, is_user_guide_key,
+    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -201,6 +207,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
@@ -211,8 +218,8 @@ pub use menu_bar::{
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
-    MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
-    menu_bar_for, show_context_menu, show_dialog, update_context_menu,
+    MenuHosts, ShowFocusedContextMenu, command_dialog_host, context_menu_for, dialog_host_for,
+    dismiss_menus, menu_bar_for, show_context_menu, show_dialog, update_context_menu,
 };
 pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
@@ -222,16 +229,16 @@ pub use occlusion::{
     cuts_into_web_views,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
-    DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState, DialogCallback,
-    DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle, DialogWindowSpec,
-    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
-    SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
-    ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
-    dialog_value_type, filled_by_name, initial_dialog_result, is_modal_dialog_open, is_question,
-    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
-    same_dialog,
+    AdmitClose, ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec,
+    DialogAction, DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState,
+    DialogCallback, DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore,
+    DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle,
+    DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues,
+    SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost,
+    ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
+    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
+    is_modal_dialog_open, is_question, last_dialog_answer, named_dialog_values, open_dialog_window,
+    replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
@@ -262,8 +269,8 @@ pub use popup_kit::{
     MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent,
     MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
     MessageHost, MessageHostCallback, NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode,
-    StackedToast, ToastLogRecord, ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month,
-    field_opens_context_menu, is_leap_year,
+    StackedToast, ToastLogRecord, ToastStackEvent, ToastStackHost, ToolTipTiming, ask_message,
+    days_in_month, field_opens_context_menu, is_leap_year, is_question_open,
 };
 pub use popup_window::{
     PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
@@ -285,9 +292,11 @@ pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_do
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
-    ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
+    ProblemsEntity, ProblemsHandle, QcMarks, ServiceRegistryGlobal, SettingsHandle,
+    SharedSessionHandle, StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest,
+    WorkspaceHandle,
 };
+pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
@@ -295,9 +304,10 @@ pub use settings_page::{
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_handle, shell_window_of,
+    ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
+    media_session_in, next_shell_window, note_window_panel, other_shell_windows, panel_in,
+    panel_window, register_shell_window, shared_session, shell_window_handle, shell_window_of,
+    window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -317,6 +327,7 @@ pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
 pub use timing_keys::{TimingKeys, run_timing_key};
+pub use typing_history::{TypingStep, register_typing_history, step_typing};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
@@ -326,7 +337,7 @@ pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, VisualTool,
+    VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
     PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
@@ -352,6 +363,11 @@ pub use window_grammar::{
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
     window_spell_checker,
+};
+pub use window_values::{
+    PlayingWindow, drop_window_values, is_playback_taken, set_window_value, shown_session,
+    take_playback, window_or_app_value, window_value, window_value_mut, window_value_or_default,
+    windows_with_value,
 };
 
 use gpui::AppContext as _;

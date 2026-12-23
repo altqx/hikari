@@ -989,7 +989,7 @@ mod tests {
             Ok(())
         }
 
-        fn project_folder(&self, _: &App) -> Option<PathBuf> {
+        fn project_folder(&self, _: WindowId, _: &App) -> Option<PathBuf> {
             None
         }
 

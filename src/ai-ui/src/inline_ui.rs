@@ -607,15 +607,7 @@ impl InlineAiBarView {
                     .w_full()
                     .max_h(px(RESULTS_HEIGHT)),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(px(ScrollBar::THICKNESS + 4.0))
-                    .child(ScrollBar::vertical("inlineAiResultsScrollBar", list_state)),
-            );
+            .child(ScrollBar::vertical("inlineAiResultsScrollBar", list_state).at_edge());
         let footer = div()
             .m(px(10.0))
             .flex()

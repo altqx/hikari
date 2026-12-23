@@ -24,6 +24,7 @@ mod question;
 pub mod quick_input;
 pub mod runtime;
 pub mod settings_page;
+mod stand_in;
 pub mod status_items;
 mod suggestions;
 mod surface;
@@ -52,8 +53,8 @@ pub use market::{MarketplaceHandle, follow_install_link, install_marketplace, st
 pub use package_files::package_file;
 pub use panel::{PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView};
 pub use panels::{
-    COMMAND_PANEL_MENU, PluginPanel, plugin_panel_about, plugin_panel_menu, plugin_panel_missing,
-    plugin_panels,
+    COMMAND_PANEL_MENU, PluginPanel, ShownMark, plugin_panel_about, plugin_panel_menu,
+    plugin_panel_missing, plugin_panels, send_page_message,
 };
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
@@ -72,6 +73,7 @@ pub use settings_page::{
     PluginsSettingsPageRegistration, PluginsSettingsPageView, ProjectPluginSettings,
     ProjectPluginSettingsGlobal, plugin_secrets, set_plugin_setting,
 };
+pub use stand_in::panel_stand_in;
 pub use status_items::{StatusItemOutcome, set_status_item};
 pub use suggestions::{
     EditorPlace, complete_with_plugins, hover_with_plugins, plugins_complete, plugins_hover,
@@ -79,9 +81,10 @@ pub use suggestions::{
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, COMMAND_PLUGINS, PLUGIN_SERVICES,
-    PluginApi, PluginApiFallback, PluginMarks, PluginsUnsandboxed, QuestionAnswer, ShowPanel,
-    clear_plugin_marks, open_plugins_panel, plugin_marks, plugins_changed, register_plugins_wiring,
-    report_program_refusal, report_sandbox_refusal, set_plugin_enabled,
+    PluginAnswer, PluginApi, PluginApiFallback, PluginMarks, PluginsUnsandboxed, QuestionAnswer,
+    ShowPanel, call_from_page, clear_plugin_marks, keep_plugin_setting, open_plugins_panel,
+    plugin_marks, plugin_name, plugins_changed, register_plugins_wiring, report_program_refusal,
+    report_sandbox_refusal, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

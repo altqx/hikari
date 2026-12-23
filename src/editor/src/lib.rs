@@ -6,6 +6,7 @@ mod context_menu;
 pub mod fields;
 mod grammar;
 pub mod panel;
+mod problem_marks;
 pub mod remove_tags_options;
 mod tag_button_settings;
 pub mod tag_buttons;
@@ -19,19 +20,19 @@ pub use commands::register_editor_commands;
 pub use fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
     InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState, NumberFieldState,
-    SlotPlacement, TagStripFoldState, alignment_cell_grid, alignment_from_grid,
-    alignment_icon_role, alignment_tooltip, editor_problem_text, editor_tab_order,
-    field_base_tooltip, field_label_text, inspector_label_font_pt, margin_hint_text,
-    pending_field_text,
+    SlotPlacement, alignment_cell_grid, alignment_from_grid, alignment_icon_role,
+    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, field_label_text,
+    inspector_label_font_pt, margin_hint_text, pending_field_text,
 };
 pub use hikari_shell::colour_popover::{
     self, ColourMode, ColourPickerOptions, ColourPopover, ColourPopoverEvent,
     FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 pub use panel::{
-    EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID, bind_editor_dock,
-    register_editor_panel,
+    EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,
+    WritesWhileTyping, bind_editor_dock, register_editor_panel,
 };
+pub use problem_marks::ProblemMark;
 pub use remove_tags_options::{
     MAX_REMOVE_OPTIONS_JSON_BYTES, RememberedRemoveTagsOptions, RemoveTagsLines,
     load_remove_tags_options, parse_remove_tags_options, save_remove_tags_options,
@@ -43,10 +44,10 @@ pub use tag_buttons::{
     visual_button_indices,
 };
 pub use tag_popup::{
-    TagListPopup, TagListPopupEvent, format_selected_announcement, format_tag_row, tag_description,
+    TagListPopup, TagListPopupEvent, TagListView, selected_announcement, tag_description,
 };
 pub use text_menu::{
-    EditorContextMenuState, FixSuggestionsState, GRID_ALIGN_DISTRIBUTE_ICON_ROLE,
+    EditorContextMenuState, FixSuggestions, GRID_ALIGN_DISTRIBUTE_ICON_ROLE,
     PHANTOM_KEEP_END_ICON_ROLE, PHANTOM_KEEP_START_ICON_ROLE, add_tag_button_label,
     check_spelling_label, folded_alignment_label, tag_strip_more_label,
 };

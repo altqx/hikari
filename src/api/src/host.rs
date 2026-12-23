@@ -376,6 +376,13 @@ pub struct VideoFrameRequest {
     pub luma: bool,
 }
 
+impl VideoFrameRequest {
+    pub fn frames(self) -> impl Iterator<Item = u64> {
+        let step = usize::try_from(self.stride.max(1)).unwrap_or(usize::MAX);
+        (self.from..=self.to).step_by(step)
+    }
+}
+
 /// A decoded picture: `width * 4` BGRA bytes per row, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoFrameData {
@@ -461,8 +468,12 @@ pub trait MediaHost {
         None
     }
     fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData>;
-    /// Frames without subtitles, shrunk where they are decoded; `None` when not offered or one failed.
-    fn small_frames(&mut self, _req: VideoFrameRequest) -> Option<SmallFrames> {
+    /// Frames shrunk where they are decoded, or the first frame that couldn't be; `None` when not offered.
+    fn small_frames(
+        &mut self,
+        _request: VideoFrameRequest,
+        _with_subtitles: bool,
+    ) -> Option<Result<SmallFrames, u64>> {
         None
     }
     fn audio_open(&self) -> bool {

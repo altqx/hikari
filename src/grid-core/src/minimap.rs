@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hikari_subtitle::LineId;
 
@@ -20,7 +20,7 @@ pub enum SourceControlMark {
 pub struct MinimapExternalMarks {
     pub source_control: HashMap<LineId, SourceControlMark>,
     pub problems: HashMap<LineId, u8>,
-    pub overlaps: HashMap<LineId, bool>,
+    pub search_hits: HashSet<LineId>,
 }
 
 /// Aggregated flags for one vertical pixel bucket in the Grid minimap (#1667).
@@ -40,6 +40,7 @@ pub struct MinimapBucket {
     pub has_qc_note: bool,
     pub has_plugin_mark: bool,
     pub has_overlap: bool,
+    pub has_search_hit: bool,
     pub worst_problem: u8,
     pub source_control: SourceControlMark,
 }
@@ -50,6 +51,33 @@ pub struct MinimapProjection {
     pub buckets: Vec<MinimapBucket>,
 }
 
+/// For each source row, whether it's a shown dialogue line that starts before an earlier one
+/// ends, the rule of Select lines' "Overlapping lines".
+pub fn overlapping_rows(model: &LineTableModel, filter: &LineFilterModel) -> Vec<bool> {
+    let mut dialogue: Vec<(i64, i64, usize)> = (0..filter.row_count())
+        .filter_map(|proxy_row| filter.source_row(proxy_row))
+        .filter_map(|row| {
+            let line = model.record_at(row).filter(|line| !line.comment)?;
+            Some((
+                line.start.value.microseconds(),
+                line.end.value.microseconds(),
+                row,
+            ))
+        })
+        .collect();
+    dialogue.sort_by_key(|&(start, _, _)| start);
+    let mut shown_until = 0;
+    let mut overlapping = vec![false; model.row_count()];
+    for (start, end, row) in dialogue {
+        if start >= shown_until {
+            shown_until = end;
+        } else {
+            overlapping[row] = true;
+        }
+    }
+    overlapping
+}
+
 impl MinimapProjection {
     /// Projects all visible rows of `filter` into `bucket_count` vertical buckets for off-thread rendering.
     pub fn build(
@@ -57,6 +85,7 @@ impl MinimapProjection {
         filter: &LineFilterModel,
         bucket_count: usize,
         external: &MinimapExternalMarks,
+        overlaps: &[bool],
     ) -> Self {
         let visible_row_count = filter.row_count();
         if visible_row_count == 0 || bucket_count == 0 {
@@ -81,6 +110,9 @@ impl MinimapProjection {
                 RowKind::KaraokeBlock => b.has_karaoke_block = true,
                 RowKind::IncludedLine => b.has_included = true,
             }
+            if overlaps.get(source_row) == Some(&true) {
+                b.has_overlap = true;
+            }
             if model.is_selected(source_row) {
                 b.has_selected = true;
             }
@@ -100,8 +132,8 @@ impl MinimapProjection {
                 if !model.row_marks_at(source_row).is_empty() {
                     b.has_plugin_mark = true;
                 }
-                if external.overlaps.get(&rec.id).copied().unwrap_or(false) {
-                    b.has_overlap = true;
+                if external.search_hits.contains(&rec.id) {
+                    b.has_search_hit = true;
                 }
                 if let Some(&sev) = external.problems.get(&rec.id) {
                     b.worst_problem = b.worst_problem.max(sev);

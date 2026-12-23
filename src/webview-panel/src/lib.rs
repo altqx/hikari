@@ -2,6 +2,7 @@
 
 //! L3 GPUI panel hosting full-trust plugin web views over `hikari-webview-core` and `OverlayOcclusion`.
 
+mod page_plugin;
 mod view;
 
 use std::path::PathBuf;
@@ -18,6 +19,9 @@ use hikari_webview_core::{
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 
+pub use page_plugin::{
+    PageAnswer, PagePlugin, PagePluginHandle, follow_page_plugins, post_to_page,
+};
 pub use view::{WebViewPanelRegistration, WebViewPanelView};
 
 /// Shared runtime installed by `hikari-app` (L4) supplying the L1 web view backend,
@@ -27,6 +31,7 @@ pub struct WebViewRuntime {
     pub bridge: Arc<dyn PluginApiBridge>,
     pub ledger: Arc<Mutex<LoadedPanelsLedger>>,
     pub support_override: Option<DisplaySupport>,
+    pub data_folder: PathBuf,
 }
 
 impl Global for WebViewRuntime {}
@@ -36,6 +41,7 @@ impl WebViewRuntime {
         backend: Arc<dyn WebViewBackend>,
         bridge: Arc<dyn PluginApiBridge>,
         ledger_path: PathBuf,
+        data_folder: PathBuf,
     ) -> (Self, Option<String>) {
         let (ledger, warning) = LoadedPanelsLedger::open(ledger_path);
         (
@@ -44,6 +50,7 @@ impl WebViewRuntime {
                 bridge,
                 ledger: Arc::new(Mutex::new(ledger)),
                 support_override: None,
+                data_folder,
             },
             warning,
         )
@@ -67,9 +74,10 @@ pub fn install_webview_runtime(
     backend: Arc<dyn WebViewBackend>,
     bridge: Arc<dyn PluginApiBridge>,
     ledger_path: PathBuf,
+    data_folder: PathBuf,
     cx: &mut App,
 ) -> Option<String> {
-    let (runtime, warning) = WebViewRuntime::new(backend, bridge, ledger_path);
+    let (runtime, warning) = WebViewRuntime::new(backend, bridge, ledger_path, data_folder);
     cx.set_global(runtime);
     warning
 }
@@ -123,6 +131,9 @@ pub fn theme_tokens_from_resolved(resolved: &ResolvedTheme) -> ThemeTokens {
         muted: colour_hex(roles.muted()),
         accent: colour_hex(roles.accent()),
         border: colour_hex(roles.line()),
+        field: colour_hex(roles.field()),
+        warning: colour_hex(roles.warning()),
+        danger: colour_hex(roles.danger()),
     }
 }
 

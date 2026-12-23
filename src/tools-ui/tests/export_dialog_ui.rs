@@ -8,14 +8,15 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::LineId;
 use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_export::{ExportFormat, srv3_style_options};
+use hikari_i18n::Pseudo;
 use hikari_settings::{MemoryStorage, SettingValue, SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{CommandRegistry, UiFont, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
@@ -108,7 +109,7 @@ fn the_first_windows_project_does_not_choose_the_format_of_a_file_outside_it(
             settings
                 .set("export.format", "vtt", cx)
                 .expect("set the user's format");
-            settings.set_project(WindowId(0), Some(project), cx);
+            settings.open_window(WindowId(0), Some(project), false, cx);
             assert_eq!(settings.text("export.format", WindowId(0)), "srt");
         });
         let dialog = cx.new(|cx| {
@@ -134,8 +135,16 @@ fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
     let script = K_SUBTITLES.replace("Default,", &format!("{},", long_name.trim()));
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
     cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &script, cx));
-    for points in [10.0, 14.0] {
-        cx.update(|cx| UiFont::install("Tahoma".into(), points, cx));
+    let layouts = [
+        (10.0, Pseudo::None),
+        (14.0, Pseudo::None),
+        (10.0, Pseudo::RightToLeft),
+    ];
+    for (points, pseudo) in layouts {
+        cx.update(|cx| {
+            UiFont::install("Tahoma".into(), points, cx);
+            env.i18n.update(cx, |i18n, cx| i18n.set_pseudo(pseudo, cx));
+        });
         let (_, cx) = cx.add_window_view(|_, cx| {
             let mut dialog = ExportDialogView::new(
                 env.workspace.clone(),
@@ -148,11 +157,20 @@ fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
             dialog.toggle_srv3_karaoke(0, cx);
             dialog
         });
-        let mut right_edge = |selector| cx.debug_bounds(selector).expect(selector).right();
-        let options = right_edge("exportOptions");
-        assert_eq!(right_edge("exportSrv3Styles"), options, "{points} pt");
-        assert_eq!(options, px(24.0 + 712.0), "{points} pt");
-        assert_eq!(right_edge("beforeExport"), options, "{points} pt");
+        let mut end_edge = |selector| {
+            let bounds = cx.debug_bounds(selector).expect(selector);
+            match pseudo {
+                Pseudo::RightToLeft => px(760.0) - bounds.left(),
+                _ => bounds.right(),
+            }
+        };
+        for part in ["exportOptions", "exportSrv3Styles", "beforeExport"] {
+            assert_eq!(
+                end_edge(part),
+                px(24.0 + 712.0),
+                "{part}, {points} pt, {pseudo:?}"
+            );
+        }
     }
 }
 
@@ -496,4 +514,100 @@ fn an_export_goes_on_without_its_window_and_a_stopped_one_writes_nothing(cx: &mu
     assert!(!stopped.exists() && next.exists());
     let destination = window.update(cx, |d, _, _| d.destination().to_owned());
     assert_eq!(destination.expect("window"), next.to_string_lossy());
+}
+
+#[gpui::test]
+fn an_ass_export_opens_as_the_same_file_and_never_replaces_the_open_one(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-ass");
+    let script = format!("{K_SUBTITLES}\n[Fonts]\nfontname: a_0.ttf\n!!!!\n");
+    let own = dir.join("episode.ass");
+    let (dialog, session, revision) = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &script, cx);
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        let line = session.read(cx).document().lines().next().unwrap().id;
+        session.update(cx, |s, cx| {
+            s.edit_draft_text(line, b"still typing".to_vec(), cx)
+        });
+        let revision = session.read(cx).session().revision();
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("ass", own.to_string_lossy(), cx);
+        });
+        (dialog, session, revision)
+    });
+    run(&dialog, cx);
+    dialog.read_with(cx, |d, _| {
+        assert_eq!(d.question(), None);
+        assert!(d.problem().contains("File › Save"), "{}", d.problem());
+    });
+    cx.update(|cx| {
+        let args = json!({ "path": own.to_string_lossy(), "format": "ass" });
+        assert!(CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &args, None, cx).is_err());
+    });
+    assert_eq!(fs::read_to_string(&own).expect("the open file"), script);
+
+    let exported = dir.join("copy.ass");
+    dialog.update(cx, |d, cx| d.choose("ass", exported.to_string_lossy(), cx));
+    run(&dialog, cx);
+    assert!(dialog.read_with(cx, |d, _| d.report().nothing_lost));
+    assert_eq!(
+        fs::read_to_string(&exported).expect("the export"),
+        script.replace("{\\i1}first{\\i0}", "still typing")
+    );
+    session.read_with(cx, |session, _| {
+        assert_eq!(session.session().revision(), revision);
+        assert_eq!(session.draft_text(), Some(b"still typing".as_slice()));
+    });
+}
+
+#[gpui::test]
+fn only_an_ass_export_goes_on_to_the_mux_window(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-mux");
+    let muxed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&muxed);
+    let env = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        cx.default_global::<CommandRegistry>().register_handler(
+            "GLOBAL_MUX_TO_MKV",
+            move |args, _, _| {
+                let file = args["subtitles"].as_str().expect("a file").to_owned();
+                assert!(
+                    Path::new(&file).exists(),
+                    "opened before the file was written"
+                );
+                seen.lock().unwrap().push(file);
+                Ok(json!({}))
+            },
+        );
+        env
+    });
+    for (format, name) in [("srt", "out.srt"), ("ass", "out.ass")] {
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.set_mux(true, cx);
+            d.choose(format, dir.join(name).to_string_lossy(), cx);
+        });
+        run(&dialog, cx);
+        assert_eq!(dialog.read_with(cx, |d, _| d.is_visible()), format == "srt");
+    }
+    let expected = dir.join("out.ass").to_string_lossy().into_owned();
+    assert_eq!(*muxed.lock().unwrap(), [expected]);
 }

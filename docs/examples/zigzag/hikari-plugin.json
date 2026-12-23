@@ -4,7 +4,6 @@
   "name": "Zigzag",
   "version": "1.0.0",
   "api": 1,
-  "main": "main.lua",
   "authors": ["HikariSub"],
   "description": "Adds a node-effects node that moves every other unit up and the rest down.",
   "license": "MIT",

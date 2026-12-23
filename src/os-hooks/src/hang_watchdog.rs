@@ -5,10 +5,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-use hikari_crash_report::MAX_CRASH_FRAMES;
 use hikari_crash_report::{
-    CrashFrame, CrashRecord, FREEZE_TYPE, SLOW_START_TYPE, diagnose_freeze, format_crash_record,
+    CrashRecord, FREEZE_TYPE, SLOW_START_TYPE, diagnose_freeze, format_crash_record,
 };
 
 const REWRITE_INTERVAL_MS: i64 = 5_000;
@@ -18,45 +16,20 @@ pub fn disable_core_dumps() {
     platform::disable_core_dumps();
 }
 
-/// Installs an OS signal/exception handler that writes a `hikari-crash 1` record to `record_path`.
-pub fn install_crash_signal_handler(record_path: &Path, version: &str) {
-    platform::install_crash_signal_handler(record_path, version);
-}
-
-/// Triggers an intentional crash (`segfault`, `abort`, or `rust-panic`) after disabling core dumps.
-pub fn trigger_crash_for_test(how: &str, record_path: &Path, version: &str) -> ! {
-    disable_core_dumps();
-    match how {
-        "rust-panic" => {
-            let path = record_path.to_path_buf();
-            let ver = version.to_owned();
-            std::panic::set_hook(Box::new(move |_| {
-                let record = CrashRecord {
-                    record_type: "RUST_PANIC".to_owned(),
-                    mechanism: "panic".to_owned(),
-                    version: ver.clone(),
-                    frames: vec![CrashFrame::plain("hikari-os-hooks-test-helper", 0x1000)],
-                    ..CrashRecord::default()
-                };
-                write_record_atomic(&path, &record);
-            }));
-            panic!("intentional crash probe panic");
-        }
-        "abort" => {
-            install_crash_signal_handler(record_path, version);
-            platform::trigger_abort(record_path, version);
-        }
-        _ => {
-            install_crash_signal_handler(record_path, version);
-            platform::trigger_segfault();
-        }
-    }
-}
-
 /// Writes to a null pointer, leaving the crash to whatever handler the process has.
 pub fn fault_for_test() -> ! {
     disable_core_dumps();
     platform::trigger_segfault()
+}
+
+/// Ends the process the way C libraries do. On Windows no handler hears of `std::process::abort`.
+pub fn c_abort_for_test() -> ! {
+    unsafe extern "C" {
+        fn abort() -> !;
+    }
+    disable_core_dumps();
+    // SAFETY: The C library's `abort` has no preconditions.
+    unsafe { abort() }
 }
 
 /// Configuration for [`HangWatchdog`].
@@ -269,19 +242,12 @@ fn watch_loop(shared: &WatchdogShared) {
                 frozen = true;
                 frozen_from = beat;
                 let startup = !shared.shown.load(Ordering::Acquire);
-                let mut frames = platform::capture_stack(&shared.watched);
-                if frames.is_empty() {
-                    frames.push(CrashFrame::plain("hikarisub", 0x1000));
-                }
+                let frames = platform::capture_stack(&shared.watched);
                 let render_frames = {
                     let render_guard = shared.render.lock().unwrap_or_else(|e| e.into_inner());
-                    render_guard.as_ref().map(|(_, handle)| {
-                        let mut rf = platform::capture_stack(handle);
-                        if rf.is_empty() {
-                            rf.push(CrashFrame::plain("hikarisub", 0x2000));
-                        }
-                        rf
-                    })
+                    render_guard
+                        .as_ref()
+                        .map(|(_, handle)| platform::capture_stack(handle))
                 }
                 .unwrap_or_default();
                 record = CrashRecord {
@@ -373,26 +339,19 @@ fn write_record_atomic(path: &Path, record: &CrashRecord) {
 
 #[cfg(unix)]
 mod platform {
-    use super::{CrashFrame, MAX_CRASH_FRAMES};
-    use std::ffi::{CStr, c_int, c_void};
+    use std::ffi::{c_int, c_void};
     use std::fs;
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
     use std::ptr;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicI32, Ordering};
     use std::thread;
     use std::time::Duration;
 
-    const MAX_STATIC_PATH: usize = 512;
-    const MAX_STATIC_VER: usize = 128;
+    use hikari_crash_report::{CrashFrame, STRICT_MAX_FRAMES};
 
-    static mut CRASH_PATH_BUF: [u8; MAX_STATIC_PATH] = [0u8; MAX_STATIC_PATH];
-    static CRASH_PATH_LEN: AtomicUsize = AtomicUsize::new(0);
-    static mut CRASH_VER_BUF: [u8; MAX_STATIC_VER] = [0u8; MAX_STATIC_VER];
-    static CRASH_VER_LEN: AtomicUsize = AtomicUsize::new(0);
+    use crate::loaded::frames_at;
 
-    const STACK_ROOM: usize = MAX_CRASH_FRAMES + 2;
+    const STACK_ROOM: usize = STRICT_MAX_FRAMES + 2;
     static mut STACK_ADDRS: [*mut c_void; STACK_ROOM] = [ptr::null_mut(); STACK_ROOM];
     static STACK_COUNT: AtomicI32 = AtomicI32::new(-1);
     static STACK_CAPTURE_LOCK: Mutex<()> = Mutex::new(());
@@ -431,106 +390,6 @@ mod platform {
         unsafe {
             libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
         }
-    }
-
-    extern "C" fn on_crash_signal(sig: c_int) {
-        let path_len = CRASH_PATH_LEN.load(Ordering::Acquire);
-        if path_len > 0 {
-            let path_ptr = &raw const CRASH_PATH_BUF as *const libc::c_char;
-            // SAFETY: Async-signal-safe open of pre-populated static NUL-terminated path.
-            let fd = unsafe {
-                libc::open(
-                    path_ptr,
-                    libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
-                    0o600,
-                )
-            };
-            if fd >= 0 {
-                let mut msg = [0u8; 512];
-                let mut pos = 0usize;
-                let mut push = |bytes: &[u8]| {
-                    let avail = msg.len().saturating_sub(pos);
-                    let take = bytes.len().min(avail);
-                    msg[pos..pos + take].copy_from_slice(&bytes[..take]);
-                    pos += take;
-                };
-                push(b"hikari-crash 1\nversion ");
-                let ver_len = CRASH_VER_LEN.load(Ordering::Acquire);
-                // SAFETY: Reading static buffer written before signal handler installation.
-                let ver_slice = unsafe {
-                    std::slice::from_raw_parts(&raw const CRASH_VER_BUF as *const u8, ver_len)
-                };
-                push(ver_slice);
-                push(b"\ntype ");
-                let kind: &[u8] = match sig {
-                    libc::SIGSEGV => b"SIGSEGV",
-                    libc::SIGABRT => b"SIGABRT",
-                    libc::SIGILL => b"SIGILL",
-                    libc::SIGFPE => b"SIGFPE",
-                    libc::SIGBUS => b"SIGBUS",
-                    _ => b"SIGNAL",
-                };
-                push(kind);
-                push(b"\nmechanism signal\nframe hikari-os-hooks-test-helper 0x1000\n");
-                // SAFETY: Async-signal-safe write and close on valid fd.
-                unsafe {
-                    let _ = libc::write(fd, msg.as_ptr().cast(), pos);
-                    libc::close(fd);
-                }
-            }
-        }
-        // SAFETY: Re-raising signal with default handler (SA_RESETHAND restored it).
-        unsafe {
-            libc::raise(sig);
-        }
-    }
-
-    pub fn install_crash_signal_handler(record_path: &Path, version: &str) {
-        let path_bytes = record_path.as_os_str().as_bytes();
-        let ver_bytes = version.as_bytes();
-        if path_bytes.len() >= MAX_STATIC_PATH || ver_bytes.len() >= MAX_STATIC_VER {
-            return;
-        }
-        // SAFETY: Initializing static signal-handler buffers before registering sigaction.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                path_bytes.as_ptr(),
-                (&raw mut CRASH_PATH_BUF).cast::<u8>(),
-                path_bytes.len(),
-            );
-            (&raw mut CRASH_PATH_BUF)
-                .cast::<u8>()
-                .add(path_bytes.len())
-                .write(0);
-            ptr::copy_nonoverlapping(
-                ver_bytes.as_ptr(),
-                (&raw mut CRASH_VER_BUF).cast::<u8>(),
-                ver_bytes.len(),
-            );
-        }
-        CRASH_PATH_LEN.store(path_bytes.len(), Ordering::Release);
-        CRASH_VER_LEN.store(ver_bytes.len(), Ordering::Release);
-
-        // SAFETY: Registering async-signal-safe crash handler for fatal signals.
-        unsafe {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = on_crash_signal as *const () as usize;
-            action.sa_flags = libc::SA_RESETHAND;
-            libc::sigemptyset(&mut action.sa_mask);
-            for sig in [
-                libc::SIGSEGV,
-                libc::SIGABRT,
-                libc::SIGILL,
-                libc::SIGFPE,
-                libc::SIGBUS,
-            ] {
-                libc::sigaction(sig, &action, ptr::null_mut());
-            }
-        }
-    }
-
-    pub fn trigger_abort(_record_path: &Path, _version: &str) -> ! {
-        std::process::abort()
     }
 
     pub fn trigger_segfault() -> ! {
@@ -665,7 +524,7 @@ mod platform {
             return Vec::new();
         }
         let count = (n as usize).min(STACK_ROOM);
-        let mut frames = Vec::new();
+        let mut addresses = Vec::new();
         for idx in 2..count {
             // SAFETY: Reading addresses written by `on_stack_signal` before `STACK_COUNT` release store.
             let addr = unsafe {
@@ -677,27 +536,9 @@ mod platform {
             if addr.is_null() {
                 continue;
             }
-            frames.push(resolve_frame(addr));
+            addresses.push(addr as u64);
         }
-        frames
-    }
-
-    fn resolve_frame(addr: *mut c_void) -> CrashFrame {
-        // SAFETY: Querying dladdr for a captured return address.
-        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is a properly aligned stack Dl_info struct.
-        if unsafe { libc::dladdr(addr, &mut info) } != 0 && !info.dli_fname.is_null() {
-            // SAFETY: `dli_fname` is a valid NUL-terminated string returned by `dladdr`.
-            let fname = unsafe { CStr::from_ptr(info.dli_fname) }.to_string_lossy();
-            let module = Path::new(fname.as_ref())
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("hikarisub")
-                .to_owned();
-            let offset = (addr as usize).saturating_sub(info.dli_fbase as usize) as u64;
-            return CrashFrame::plain(module, offset);
-        }
-        CrashFrame::plain("hikarisub", addr as u64)
+        frames_at(&addresses)
     }
 
     pub fn memory_stall_us() -> Option<i64> {
@@ -744,82 +585,29 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{CrashFrame, CrashRecord, write_record_atomic};
-    use std::path::{Path, PathBuf};
     use std::ptr;
-    use std::sync::Mutex;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HMODULE};
+
+    use hikari_crash_report::CrashFrame;
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        CONTEXT, CONTEXT_FULL_AMD64, EXCEPTION_POINTERS, GetThreadContext, SEM_FAILCRITICALERRORS,
-        SEM_NOGPFAULTERRORBOX, SetErrorMode, SetUnhandledExceptionFilter,
-    };
-    use windows_sys::Win32::System::LibraryLoader::{
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        GetModuleFileNameW, GetModuleHandleExW,
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
     };
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows_sys::Win32::System::Threading::{
-        GetCurrentThreadId, GetThreadTimes, OpenThread, ResumeThread, SuspendThread,
+        GetCurrentThreadId, GetCurrentThreadStackLimits, GetThreadTimes, OpenThread,
         THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
     };
+    #[cfg(target_arch = "x86_64")]
+    use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
 
-    static CRASH_TARGET: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+    #[cfg(target_arch = "x86_64")]
+    use crate::{loaded::frames_at, stack::Copied};
 
     pub fn disable_core_dumps() {
         // SAFETY: Suppresses Windows crash/error dialogs in test child processes.
         unsafe {
             SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         }
-    }
-
-    unsafe extern "system" fn seh_filter(info: *const EXCEPTION_POINTERS) -> i32 {
-        let code = if !info.is_null() {
-            // SAFETY: Reading exception code from OS-provided EXCEPTION_POINTERS.
-            unsafe {
-                let rec = (*info).ExceptionRecord;
-                if rec.is_null() {
-                    0
-                } else {
-                    (*rec).ExceptionCode
-                }
-            }
-        } else {
-            0
-        };
-        if let Ok(guard) = CRASH_TARGET.try_lock()
-            && let Some((path, version)) = guard.as_ref()
-        {
-            let record = CrashRecord {
-                record_type: format!("0x{:08x}", code as u32),
-                mechanism: "seh".to_owned(),
-                version: version.clone(),
-                frames: vec![CrashFrame::plain("hikari-os-hooks-test-helper.exe", 0x1000)],
-                ..CrashRecord::default()
-            };
-            write_record_atomic(path, &record);
-        }
-        1
-    }
-
-    pub fn install_crash_signal_handler(record_path: &Path, version: &str) {
-        *CRASH_TARGET.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((record_path.to_path_buf(), version.to_owned()));
-        // SAFETY: Installing top-level SEH filter for crash-probe recording.
-        unsafe {
-            SetUnhandledExceptionFilter(Some(seh_filter));
-        }
-    }
-
-    pub fn trigger_abort(record_path: &Path, version: &str) -> ! {
-        let record = CrashRecord {
-            record_type: "SIGABRT".to_owned(),
-            mechanism: "signal".to_owned(),
-            version: version.to_owned(),
-            frames: vec![CrashFrame::plain("hikari-os-hooks-test-helper.exe", 0x1000)],
-            ..CrashRecord::default()
-        };
-        write_record_atomic(record_path, &record);
-        std::process::exit(134)
     }
 
     pub fn trigger_segfault() -> ! {
@@ -840,6 +628,8 @@ mod platform {
 
     pub struct ThreadHandle {
         handle: HANDLE,
+        #[cfg_attr(not(target_arch = "x86_64"), expect(dead_code))]
+        stack_base: u64,
     }
 
     // SAFETY: Win32 thread handle is closed once on Drop.
@@ -857,7 +647,13 @@ mod platform {
                     GetCurrentThreadId(),
                 )
             };
-            Self { handle }
+            let (mut lowest, mut base) = (0, 0);
+            // SAFETY: Both are live out pointers.
+            unsafe { GetCurrentThreadStackLimits(&mut lowest, &mut base) };
+            Self {
+                handle,
+                stack_base: base as u64,
+            }
         }
 
         pub fn cpu_ns(&self) -> Option<i64> {
@@ -900,63 +696,26 @@ mod platform {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
     pub fn capture_stack(target: &ThreadHandle) -> Vec<CrashFrame> {
-        if target.handle.is_null() {
+        let mut copied = Copied::with_room();
+        // SAFETY: The handle was opened with the right to suspend, and a null one only fails.
+        if unsafe { SuspendThread(target.handle) } == u32::MAX {
             return Vec::new();
         }
-        #[cfg(target_arch = "x86_64")]
-        {
-            // SAFETY: Suspending target thread briefly to read its RIP via GetThreadContext.
-            if unsafe { SuspendThread(target.handle) } == u32::MAX {
-                return Vec::new();
-            }
-            // SAFETY: Zero-initializing aligned CONTEXT struct for GetThreadContext.
-            let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
-            ctx.ContextFlags = CONTEXT_FULL_AMD64;
-            // SAFETY: Reading context of suspended thread.
-            let ok = unsafe { GetThreadContext(target.handle, &mut ctx) } != 0;
-            // SAFETY: Always resuming target thread immediately after reading context.
-            unsafe { ResumeThread(target.handle) };
-            if !ok || ctx.Rip == 0 {
-                return Vec::new();
-            }
-            vec![resolve_windows_frame(ctx.Rip)]
+        // SAFETY: The thread is stopped, and its base was read on that thread.
+        let is_copied = unsafe { copied.copy_stopped(target.handle, target.stack_base) };
+        // SAFETY: Every successful suspension is undone once.
+        unsafe { ResumeThread(target.handle) };
+        if !is_copied {
+            return Vec::new();
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        {
-            Vec::new()
-        }
+        frames_at(copied.unwind().addresses())
     }
 
-    #[cfg(target_arch = "x86_64")]
-    fn resolve_windows_frame(rip: u64) -> CrashFrame {
-        use std::ffi::OsStr;
-        let mut hmod: HMODULE = ptr::null_mut();
-        // SAFETY: Looking up module containing `rip` without bumping refcount.
-        let ok = unsafe {
-            GetModuleHandleExW(
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
-                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                rip as *const u16,
-                &mut hmod,
-            )
-        };
-        if ok != 0 && !hmod.is_null() {
-            let mut buf = vec![0u16; 512];
-            // SAFETY: Reading module filename into fixed UTF-16 buffer.
-            let len = unsafe { GetModuleFileNameW(hmod, buf.as_mut_ptr(), buf.len() as u32) };
-            if len > 0 {
-                let full = String::from_utf16_lossy(&buf[..len as usize]);
-                let module = Path::new(&full)
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .unwrap_or("hikarisub.exe")
-                    .to_owned();
-                let offset = rip.saturating_sub(hmod as usize as u64);
-                return CrashFrame::plain(module, offset);
-            }
-        }
-        CrashFrame::plain("hikarisub.exe", rip)
+    #[cfg(not(target_arch = "x86_64"))]
+    pub fn capture_stack(_target: &ThreadHandle) -> Vec<CrashFrame> {
+        Vec::new()
     }
 
     pub fn memory_stall_us() -> Option<i64> {

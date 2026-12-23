@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
+use std::sync::{RwLock, RwLockWriteGuard};
 
 use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::grants::{GrantScope, GrantSet, path_inside};
 use hikari_plugin_protocol::manifest::{Manifest, NodeContribution, NodePort};
-use hikari_plugin_protocol::rpc::{PluginApiBridge, PluginRpcError, check_rpc_grant};
+use hikari_plugin_protocol::rpc::{PluginRpcError, check_rpc_grant};
 use hikari_seams::{
     BlockedNodePlugin, CompletionItem, EditorCompletionProvider, EditorField, HoverInfo,
     NodePluginBlock, NodePluginDescriptor, NodePluginListing, NodePluginPort, NodePluginProvider,
@@ -46,15 +46,11 @@ fn grants_for_manifest(manifest: &Manifest) -> GrantSet {
     grants
 }
 
-type RpcHandler = Arc<dyn Fn(&str, &str, Value) -> Result<Value, PluginRpcError> + Send + Sync>;
-
-/// L0 bridge tying enabled plugin manifests to `hikari_seams::{NodePluginProvider, EditorCompletionProvider}` and `PluginApiBridge`.
+/// L0 bridge tying enabled plugin manifests to `hikari_seams::{NodePluginProvider, EditorCompletionProvider}`.
 pub struct PluginRegistryBridge {
     manifests: RwLock<BTreeMap<String, (Manifest, PathBuf)>>,
     nodes_off: RwLock<BTreeMap<String, String>>,
     generation: AtomicU64,
-    rpc_handler: RwLock<Option<RpcHandler>>,
-    panel_events: Mutex<Vec<(String, String, &'static str)>>,
     trigger_chars: Vec<char>,
 }
 
@@ -70,15 +66,8 @@ impl PluginRegistryBridge {
             manifests: RwLock::new(BTreeMap::new()),
             nodes_off: RwLock::new(BTreeMap::new()),
             generation: AtomicU64::new(1),
-            rpc_handler: RwLock::new(None),
-            panel_events: Mutex::new(Vec::new()),
             trigger_chars: vec!['\\', '{'],
         }
-    }
-
-    pub fn set_rpc_handler(&self, handler: RpcHandler) {
-        let mut guard = self.rpc_handler.write().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(handler);
     }
 
     pub fn upsert_manifest(&self, manifest: Manifest, root: PathBuf) {
@@ -121,11 +110,6 @@ impl PluginRegistryBridge {
             return Err(PluginRpcError::unknown_operation(operation));
         };
         check_rpc_grant(&grants_for_manifest(manifest), operation, params)
-    }
-
-    pub fn take_panel_events(&self) -> Vec<(String, String, &'static str)> {
-        let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
     }
 }
 
@@ -267,38 +251,5 @@ impl EditorCompletionProvider for PluginRegistryBridge {
 
     fn hover(&self, _field: EditorField, _text: &str, _offset_utf8: usize) -> Option<HoverInfo> {
         None
-    }
-}
-
-impl PluginApiBridge for PluginRegistryBridge {
-    fn dispatch_rpc(
-        &self,
-        plugin_id: &str,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, PluginRpcError> {
-        self.check_grant(plugin_id, method, &params)?;
-        let handler = self
-            .rpc_handler
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        match handler {
-            Some(f) => f(plugin_id, method, params),
-            None => Err(PluginRpcError::refused(
-                "unavailable",
-                "HikariSub offers no API here",
-            )),
-        }
-    }
-
-    fn notify_panel_ready(&self, plugin_id: &str, panel_id: &str) {
-        let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
-        guard.push((plugin_id.to_owned(), panel_id.to_owned(), "ready"));
-    }
-
-    fn notify_panel_closed(&self, plugin_id: &str, panel_id: &str) {
-        let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
-        guard.push((plugin_id.to_owned(), panel_id.to_owned(), "closed"));
     }
 }

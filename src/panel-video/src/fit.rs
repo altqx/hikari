@@ -376,7 +376,7 @@ mod tests {
             (size(800, 360), before, roomy, size(840, 550)),
             (size(640, 450), before, roomy, size(840, 550)),
             (size(480, 360), before, roomy, size(520, 370)),
-            (size(640, 450), None, roomy, size(756, 503)),
+            (size(640, 450), None, roomy, size(756, 502)),
             (
                 size(800, 360),
                 before,
@@ -459,7 +459,7 @@ mod tests {
         let mut video = None;
         let (dock, vcx) = cx.add_window_view(|window, cx| {
             let catalog = PanelCatalog::new();
-            let view = cx.new(|cx| VideoPanelView::new(i18n, cx));
+            let view = cx.new(|cx| VideoPanelView::new(WindowId(0), i18n, cx));
             video = Some(view.clone());
             catalog.insert(DockPanelEntry::new(
                 DockPanelMeta::new(PANEL_VIDEO, PANEL_VIDEO),
@@ -581,10 +581,17 @@ mod tests {
         });
         let before = shown_stage(&video, vcx);
         for _ in 0..3 {
-            video.update(vcx, |video, cx| {
+            video.update_in(vcx, |video, window, cx| {
                 let over = video.viewport().image_rect;
                 let at = Point2D::new(over.x + 20.0, over.y + 20.0);
-                assert!(video.handle_wheel_notches(at, Modifiers::default(), 0.0, -1.0, cx));
+                assert!(video.handle_wheel_notches(
+                    at,
+                    Modifiers::default(),
+                    0.0,
+                    -1.0,
+                    window,
+                    cx
+                ));
             });
         }
         let after = shown_stage(&video, vcx);

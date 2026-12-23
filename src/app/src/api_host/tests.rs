@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
@@ -8,26 +9,30 @@ use hikari_ai::review_controller::ReviewController;
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
-use hikari_document::{DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
+use hikari_automation_ui::{
+    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
+    FinishedRun, MacroOutcome,
+};
+use hikari_document::{DocumentId, DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_runtime::api_hosts::plugin_caller;
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::programs::PluginPrograms;
-use hikari_plugins_ui::PLUGIN_SERVICES;
+use hikari_plugins_ui::{PLUGIN_SERVICES, PluginRuntimeGlobal};
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{
     Defaults, MemoryStorage, SettingType, UserFolderEnv, WindowId, find_setting, ids,
 };
 use hikari_shell::{
-    CommandRegistry, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
-    WorkspaceEntity, WorkspaceHandle,
+    CommandRegistry, LinesToReviewHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
+    SettingsHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
 use super::{
-    AppApi, PluginAnswer, call_for_plugin, end_open_group, forget_caller, install_api_host,
-    marks_of_caller, with_api_host,
+    AppApi, PluginAnswer, call_for_plugin, end_open_group, forget_caller, holds_code_or_settings,
+    install_api_host, marks_of_caller, with_api_host,
 };
 
 const SAMPLE_ASS: &[u8] = concat!(
@@ -174,9 +179,20 @@ fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
         .expect("the edit applies at once");
         cx.run_until_parked();
     };
+    let marked = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let lines = cx.global::<LinesToReviewHandle>().0.read(cx);
+            let lines = lines.of(document).into_iter().flatten();
+            lines
+                .map(|(_, line)| line.before.clone().expect("an edited Line").text)
+                .collect::<Vec<_>>()
+        })
+    };
     let (_, _, before, _) = state(cx);
 
     edit("Kept", cx);
+    assert_eq!(marked(cx), [b"Hello"], "the Grid marks the Line");
     let callers = cx.read(|cx| {
         let controller = review.read(cx).controller();
         controller.with_review(|review| {
@@ -192,6 +208,7 @@ fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
     );
 
     review.update(cx, |review, cx| review.keep(None, None, cx));
+    assert!(marked(cx).is_empty());
     let (_, text, kept, waiting) = state(cx);
     assert_eq!((text.as_slice(), kept, waiting), (&b"Kept"[..], applied, 0));
 
@@ -335,19 +352,17 @@ fn a_call_from_the_window_thread_is_answered_later_and_never_waits(cx: &mut Test
     let waited = host.call(&caller, "documents.list", json!({}));
     assert_eq!(waited.unwrap_err().code, errors::UNAVAILABLE);
 
-    let answers = Arc::new(Mutex::new(Vec::new()));
-    let answered = Arc::clone(&answers);
+    let (answered, answers) = mpsc::channel();
     host.submit(
         &caller,
         "documents.list",
         json!({}),
-        Box::new(move |result| answered.lock().unwrap().push(result.unwrap())),
+        Box::new(move |result| answered.send(result.unwrap()).unwrap()),
     );
-    assert!(answers.lock().unwrap().is_empty());
+    assert!(answers.try_recv().is_err());
     cx.run_until_parked();
-    let answers = answers.lock().unwrap();
-    assert_eq!(answers.len(), 1);
-    assert_eq!(answers[0]["documents"][0]["document"], json!(document.0));
+    let answer = answers.recv().unwrap();
+    assert_eq!(answer["documents"][0]["document"], json!(document.0));
 }
 
 #[gpui::test]
@@ -399,6 +414,7 @@ fn no_caller_changes_a_setting_kept_for_the_user(cx: &mut TestAppContext) {
 
     for id in [
         "trust.folders",
+        "trust.scripts",
         "automation.scriptEditor",
         "automation.disabledAutoload",
         "ai.agents.custom",
@@ -563,6 +579,14 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         "linked.txt",
     ] {
         write_as(&plugin, path, cx).expect(path);
+    }
+    for (path, holds) in [
+        ("user/automation/new.lua", true),
+        ("episode/ep01.ass", false),
+    ] {
+        let asked = dir.join(path);
+        let answer = cx.update(|cx| holds_code_or_settings(&asked.to_string_lossy(), cx));
+        assert_eq!(answer, holds, "{path}");
     }
     assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
     let _ = fs::remove_dir_all(&dir);
@@ -835,6 +859,7 @@ fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
         match answer {
             PluginAnswer::Now(result) => result,
             PluginAnswer::Later(work) => work(),
+            PluginAnswer::Slow(..) => unreachable!("nothing slow is asked for"),
         }
     };
     let steps = |cx: &mut TestAppContext| {
@@ -851,6 +876,8 @@ fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
     assert_eq!(refused.code, errors::NOT_GRANTED);
     let refused = call("programs.start", json!({ "program": "tool" }), cx).unwrap_err();
     assert_eq!(refused.code, errors::NOT_GRANTED);
+    let refused = call("karaoke.align", json!({ "program": "mfa" }), cx).unwrap_err();
+    assert_eq!(refused.code, errors::REFUSED);
 
     call("document.group_begin", json!({ "name": "Tidy" }), cx).unwrap();
     for text in ["One", "Two"] {
@@ -884,4 +911,116 @@ fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
     assert_eq!(marked(cx), []);
     let refused = call("files.read", json!({ "file": handle }), cx).unwrap_err();
     assert_eq!(refused.code, errors::NOT_GRANTED);
+}
+
+#[gpui::test]
+fn only_the_package_the_user_approved_is_installed(cx: &mut TestAppContext) {
+    let root = env::temp_dir().join(format!("hikari-agent-package-{}", process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let package = root.join("hello.hikariplugin");
+    fs::write(&package, include_bytes!("fixtures/hello.hikariplugin")).unwrap();
+    let runtime = PluginRuntimeGlobal::new(Some(root.join("user")));
+    let host = cx.update(|cx| {
+        cx.set_global(runtime.clone());
+        install_api_host(None, cx)
+    });
+    let path = package.to_string_lossy().into_owned();
+    let file = cx.update(|cx| with_api_host(cx, |api, _| api.grant_file("ai", &path, false)));
+    let ask = |operation: &str, approved: Option<&str>, cx: &mut TestAppContext| {
+        let mut caller = ApiCaller::new("ai", "AI", true);
+        caller.approved_package = approved.map(str::to_owned);
+        let (answer, heard) = mpsc::channel();
+        let done = Box::new(move |result| answer.send(result).unwrap());
+        host.submit(&caller, operation, json!({ "file": file }), done);
+        cx.run_until_parked();
+        heard.try_recv().unwrap()
+    };
+    let installed = || runtime.with_state(|state| state.plugins.contains_key("org.example.hello"));
+
+    let review = ask("plugins.review", None, cx).unwrap();
+    assert_eq!(review["change"], "install");
+    assert!(!installed());
+
+    let other = ask("plugins.install", Some("another digest"), cx).unwrap_err();
+    assert_eq!(other.data, Some(json!({ "reason": "not_installed" })));
+    assert!(!installed());
+
+    ask("plugins.install", review["digest"].as_str(), cx).unwrap();
+    assert!(installed());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[gpui::test]
+fn only_who_sees_a_macros_document_hears_that_it_ran(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let (behind, active) = workspace.update(cx, |ws, cx| (ws.create_new(cx), ws.create_new(cx)));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let runtime = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace));
+        let _host = install_api_host(None, cx);
+        for (name, all_documents) in [("all", true), ("active tab only", false)] {
+            let caller = Caller {
+                id: name.to_owned(),
+                all_documents,
+                ..Caller::default()
+            };
+            let hearing = Arc::clone(&heard);
+            with_api_host(cx, |api, _| {
+                api.subscribe(
+                    &caller,
+                    ["macro.ran".to_owned()],
+                    Box::new(move |event| {
+                        let mut heard = hearing.lock().unwrap();
+                        heard.push((name, event.data().clone()));
+                    }),
+                )
+            });
+        }
+        let config = AutomationRuntimeConfig {
+            helper_path: "/nowhere/helper".into(),
+            shipped_dir: "/nowhere".into(),
+            user_dir: None,
+            behind_drive: None,
+        };
+        let runtime = cx.new(|cx| AutomationRuntime::new(config, None, cx));
+        cx.set_global(AutomationRuntimeHandle(runtime.clone()));
+        runtime
+    });
+    cx.run_until_parked();
+    for (document, outcome) in [
+        (behind, MacroOutcome::Applied),
+        (active, MacroOutcome::Cancelled),
+    ] {
+        runtime.update(cx, |_, cx| {
+            cx.emit(AutomationRuntimeEvent::RunFinished(Rc::new(FinishedRun {
+                run: 1,
+                outcome,
+                message: String::new(),
+                log: String::new(),
+                script: "/scripts/blur.lua".to_owned(),
+                macro_name: "Add blur".to_owned(),
+                document: Some(document),
+                dialogs: Vec::new(),
+            })));
+        });
+        cx.run_until_parked();
+    }
+    let ran = |document: DocumentId, outcome: &str| {
+        json!({
+            "document": document.0,
+            "file": "blur.lua",
+            "macro": "Add blur",
+            "outcome": outcome,
+            "ok": outcome == "applied",
+            "dialogs": [],
+        })
+    };
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            ("all", ran(behind, "applied")),
+            ("all", ran(active, "cancelled")),
+            ("active tab only", ran(active, "cancelled")),
+        ]
+    );
 }

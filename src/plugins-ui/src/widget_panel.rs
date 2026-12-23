@@ -9,24 +9,18 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, DockPlacement, Panel, PanelEvent, PanelState,
 };
 use hikari_plugin_protocol::{DEFAULT_PANEL_ICON, PanelArea};
-use hikari_shell::controls::{
-    BODY_TEXT, Button, ControlColours, LinkButton, ScrollBar, icon_element, rgba,
-};
+use hikari_shell::controls::{BODY_TEXT, ControlColours, ScrollBar, rgba};
 use hikari_shell::{
-    I18nEntity, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme,
-    file_drop_area, panel_padding_px, program_direction,
+    I18nEntity, PanelDescriptor, PanelRegistration, active_theme, file_drop_area, panel_padding_px,
 };
 use hikari_theme::IconBridge;
 
 use crate::panels::{PanelStatus, ShownMark, drop_files, panel_status, send_panel_event};
-use crate::processes::{PanelDrawn, PluginsChanged, plugins_watch, start_plugin};
+use crate::processes::{PanelDrawn, PluginsChanged, plugins_watch};
 use crate::runtime::{DeclarativePanelState, PluginRuntimeGlobal};
+use crate::stand_in::stand_in;
 use crate::surface::PluginSurface;
 use crate::surface::values::flag;
-use crate::wiring::{open_plugins_panel, report_error, set_plugin_enabled, tr};
-
-const PLACEHOLDER_WIDTH: f32 = 360.0;
-const PLACEHOLDER_ICON: f32 = 32.0;
 
 fn panel_placement(area: PanelArea) -> DockPlacement {
     match area {
@@ -118,113 +112,6 @@ impl PluginWidgetPanelView {
         });
         cx.notify();
     }
-
-    fn placeholder(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = ControlColours::active(cx);
-        let plugin = self.spec.plugin_id.clone();
-        let named = |id: &str| {
-            let name = if self.plugin_name.is_empty() {
-                tr(cx, "plugins-its-plugin", &[])
-            } else {
-                self.plugin_name.clone()
-            };
-            tr(cx, id, &[("arg1", name)])
-        };
-        let (says, detail, action, action_icon, troubled) = match &self.status {
-            PanelStatus::Missing => (
-                named("plugins-isn-t-installed"),
-                tr(
-                    cx,
-                    "plugins-the-layout-keeps-this-place",
-                    &[("arg1", self.spec.title.clone())],
-                ),
-                "plugins-open-plugins",
-                "plugins",
-                false,
-            ),
-            PanelStatus::Off => (
-                named("plugins-is-turned-off"),
-                String::new(),
-                "plugins-turn-on",
-                "plugin-turn-on",
-                false,
-            ),
-            PanelStatus::Failed(reason) => (
-                named("plugins-didn-t-start-6ba6a093"),
-                reason.clone(),
-                "plugins-start-again",
-                "restart",
-                true,
-            ),
-            PanelStatus::Stopped(reason) => (
-                named("plugins-stopped-a051c57e"),
-                reason.clone(),
-                "plugins-start-again",
-                "restart",
-                true,
-            ),
-            PanelStatus::Running => Default::default(),
-        };
-        let (icon, tint) = if troubled {
-            ("notice-warning", c.warning)
-        } else {
-            ("plugins", c.muted)
-        };
-        let status = self.status.clone();
-        let (act_on, details_of) = (plugin.clone(), plugin);
-        let action = Button::new("pluginPanelAction", tr(cx, action, &[]))
-            .icon(action_icon)
-            .on_click(move |_, _, cx| match &status {
-                PanelStatus::Missing => open_plugins_panel(Some(&act_on), cx),
-                PanelStatus::Off => {
-                    if let Err(reason) = set_plugin_enabled(&act_on, true, cx) {
-                        report_error("plugins-the-plugin-didn-t-start", &reason, cx);
-                    }
-                }
-                _ => start_plugin(&act_on, cx),
-            });
-        let details = troubled.then(|| {
-            let link = LinkButton::new("pluginPanelDetails", tr(cx, "plugins-details", &[]));
-            link.on_click(move |_, _, cx| open_plugins_panel(Some(&details_of), cx))
-        });
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(12.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(PLACEHOLDER_WIDTH))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_center()
-                    .children(icon_element(
-                        icon,
-                        PLACEHOLDER_ICON,
-                        tint,
-                        false,
-                        window,
-                        cx,
-                    ))
-                    .child(div().w_full().child(says))
-                    .when(!detail.is_empty(), |column| {
-                        column.child(div().w_full().text_color(rgba(c.muted)).child(detail))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row_for(program_direction(cx))
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(action)
-                            .children(details),
-                    ),
-            )
-    }
 }
 
 impl Focusable for PluginWidgetPanelView {
@@ -277,7 +164,14 @@ impl Render for PluginWidgetPanelView {
             .text_size(px(BODY_TEXT))
             .track_focus(&self.focus_handle);
         if self.status != PanelStatus::Running {
-            return root.child(self.placeholder(window, cx));
+            return root.child(stand_in(
+                &self.status,
+                &self.spec.plugin_id,
+                &self.plugin_name,
+                &self.spec.title,
+                window,
+                cx,
+            ));
         }
         root.child(
             div()

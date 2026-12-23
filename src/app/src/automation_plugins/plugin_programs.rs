@@ -51,6 +51,7 @@ use hikari_shell::{
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
+use hikari_webview_panel::follow_page_plugins;
 use serde_json::{Map, Value, json};
 
 use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project_plugins};
@@ -145,6 +146,23 @@ pub struct PluginProgramsGlobal {
 }
 
 impl Global for PluginProgramsGlobal {}
+
+/// A plugin's settings for its web pages, which get a secret only when the plugin's code sends it.
+pub(super) fn page_settings(plugin: &str, cx: &App) -> Value {
+    let settings = cx.try_global::<PluginProgramsGlobal>().and_then(|global| {
+        let plugins = lock(&global.shared.plugins);
+        let entry = plugins.get(plugin)?;
+        Some(without_secrets(&entry.manifest, entry.settings.clone()))
+    });
+    Value::Object(settings.unwrap_or_default())
+}
+
+fn without_secrets(manifest: &Manifest, mut settings: Map<String, Value>) -> Map<String, Value> {
+    for secret in manifest.settings.iter().filter(|setting| setting.secret()) {
+        settings.remove(&secret.id);
+    }
+    settings
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct ProjectCacheKey {
@@ -470,6 +488,7 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
             Some(plugin.as_str()),
             cx,
         );
+        follow_page_plugins(cx);
     }
     for plugin in &tracked.started {
         if plugin_process_state(plugin, cx) == Some(ProcessState::Stopped) {
@@ -787,7 +806,7 @@ fn paint_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
             by_source
                 .entry(held.source.clone())
                 .or_default()
-                .push(marker(p));
+                .push(marker(p, global.shared.problems.name(&held.source)));
         }
         session.revision()
     };
@@ -808,7 +827,7 @@ fn paint_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
     });
 }
 
-fn marker(p: &LanguageProblem) -> ProblemMarker {
+fn marker(p: &LanguageProblem, source_name: String) -> ProblemMarker {
     let text = String::from_utf8_lossy(&p.against);
     ProblemMarker {
         line: p.line,
@@ -821,6 +840,7 @@ fn marker(p: &LanguageProblem) -> ProblemMarker {
         code: Cow::Owned(p.code.clone()),
         message_ftl: Cow::Borrowed(""),
         fallback_text: p.message.clone(),
+        source_name: Some(source_name),
         fixes: p
             .fixes
             .iter()
@@ -928,4 +948,34 @@ fn list_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_plugin_protocol::manifest::{Setting, SettingType};
+
+    use super::*;
+
+    #[test]
+    fn a_web_page_gets_the_settings_without_the_secrets() {
+        let setting = |id: &str, setting_type| Setting {
+            id: id.to_owned(),
+            title: String::new(),
+            definition: Value::Null,
+            setting_type,
+        };
+        let manifest = Manifest {
+            settings: vec![
+                setting("server", SettingType::String),
+                setting("token", SettingType::Secret),
+            ],
+            ..Manifest::default()
+        };
+        let filled = Map::from_iter([
+            ("server".to_owned(), Value::from("local")),
+            ("token".to_owned(), Value::from("from the keychain")),
+        ]);
+        let seen = without_secrets(&manifest, filled);
+        assert_eq!(Value::Object(seen), json!({ "server": "local" }));
+    }
 }

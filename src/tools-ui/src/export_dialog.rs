@@ -29,14 +29,16 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, FieldError, Segment, SegmentedButtons, TextField,
 };
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nHandle, LocaleChanged, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
-    WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
+    CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    SaveFileRequest, SettingsEntity, TypeRole, UiFont, WorkspaceEntity, active_theme,
+    all_files_filter, colour_to_rgba, commit_pending_edits, program_direction, show_line_in_grid,
     shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
 use crate::qt_controls::{role_px, text_width, text_width_at};
+use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
@@ -55,6 +57,7 @@ use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
 const DIALOG_ID: &str = "export";
+const MUX_COMMAND: &str = "GLOBAL_MUX_TO_MKV";
 
 #[derive(Default)]
 struct ExportFiltersToSave(HashMap<DocumentId, String>);
@@ -100,7 +103,13 @@ pub struct ExportFormatMeta {
     pub display_name: &'static str,
 }
 
-pub const EXPORT_FORMATS: [ExportFormatMeta; 10] = [
+pub const EXPORT_FORMATS: [ExportFormatMeta; 11] = [
+    ExportFormatMeta {
+        id: "ass",
+        format: ExportFormat::Ass,
+        extension: "ass",
+        display_name: "ASS",
+    },
     ExportFormatMeta {
         id: "srt",
         format: ExportFormat::Srt,
@@ -242,6 +251,13 @@ pub const EXPORT_ENCODINGS: [TextEncodingEntry; 17] = [
 
 pub fn format_meta_by_id(id: &str) -> Option<&'static ExportFormatMeta> {
     EXPORT_FORMATS.iter().find(|f| f.id == id)
+}
+
+fn formats_for(document: SubtitleFormat) -> Vec<&'static ExportFormatMeta> {
+    EXPORT_FORMATS
+        .iter()
+        .filter(|meta| meta.format != ExportFormat::Ass || document == SubtitleFormat::Ass)
+        .collect()
 }
 
 pub fn format_meta(format: ExportFormat) -> &'static ExportFormatMeta {
@@ -948,7 +964,7 @@ pub enum ExportDialogEvent {
     Closed,
 }
 
-/// Interactive L3 Export As dialog covering all 10 subtitle formats, text encodings,
+/// Interactive L3 Export As dialog covering all 11 subtitle formats, text encodings,
 /// SRV3 style options, Before Export step recipes, and loss reporting.
 pub struct ExportDialogView {
     focus_handle: FocusHandle,
@@ -961,6 +977,7 @@ pub struct ExportDialogView {
     visible: bool,
     document_id: Option<DocumentId>,
     document_key: String,
+    formats: Vec<&'static ExportFormatMeta>,
     format: ExportFormat,
     plugin_format: Option<PluginExportFormat>,
     destination: String,
@@ -976,6 +993,7 @@ pub struct ExportDialogView {
     srv3_show_all: bool,
     srv3_popover: Srv3ColourPopoverState,
     before_export: BeforeExportState,
+    mux: bool,
 
     question: Option<ExportQuestion>,
     problem: String,
@@ -1023,6 +1041,7 @@ impl ExportDialogView {
             visible: false,
             document_id: None,
             document_key: String::new(),
+            formats: Vec::new(),
             format: ExportFormat::Srt,
             plugin_format: None,
             destination: String::new(),
@@ -1037,6 +1056,7 @@ impl ExportDialogView {
             srv3_show_all: false,
             srv3_popover: Srv3ColourPopoverState::default(),
             before_export: BeforeExportState::default(),
+            mux: false,
             question: None,
             problem: String::new(),
             write_failed: false,
@@ -1306,12 +1326,16 @@ impl ExportDialogView {
         self.srv3_show_all = false;
         self.srv3_popover = Srv3ColourPopoverState::default();
         self.before_export = BeforeExportState::new(&self.scripts);
+        self.mux = false;
+        self.formats = formats_for(session_entity.read(cx).document().parts().format);
 
         let remembered = self.load_remembered_choice(&doc_key, cx);
         self.format = ExportFormat::Srt;
         self.plugin_format = None;
         if let Some(obj) = remembered.as_object() {
-            if let Some(id) = obj.get("format").and_then(Value::as_str) {
+            if let Some(id) = obj.get("format").and_then(Value::as_str)
+                && self.offers(id)
+            {
                 self.choose_format(id, cx);
             }
             if let Some(v) = obj.get("mergeOverlaps").and_then(Value::as_bool) {
@@ -1341,6 +1365,9 @@ impl ExportDialogView {
             if let Some(v) = obj.get("ttmlFrames").and_then(Value::as_bool) {
                 self.options.ttml_frames = v;
             }
+            if let Some(v) = obj.get("mux").and_then(Value::as_bool) {
+                self.mux = v;
+            }
             if let Some(netflix) = remembered_netflix(obj) {
                 self.options.ttml_profile = if netflix {
                     TtmlProfile::Netflix
@@ -1367,11 +1394,7 @@ impl ExportDialogView {
                 self.encoding_index = idx;
             }
         }
-        let ext = self.extension().to_owned();
-        self.destination = match doc_path {
-            Some(path) => path.with_extension(&ext).to_string_lossy().into_owned(),
-            None => format!("subtitles.{ext}"),
-        };
+        self.destination = self.suggested_destination(self.extension());
 
         self.take_shown_lines_while_active(cx);
         self.srv3_rows = {
@@ -1389,6 +1412,37 @@ impl ExportDialogView {
             .collect();
         cx.notify();
         true
+    }
+
+    /// Whether the document can be exported as `id`; a plugin's format always can.
+    fn offers(&self, id: &str) -> bool {
+        format_meta_by_id(id).is_none() || self.formats.iter().any(|meta| meta.id == id)
+    }
+
+    fn suggested_destination(&self, extension: &str) -> String {
+        if self.document_key.is_empty() {
+            return format!("subtitles.{extension}");
+        }
+        let document = Path::new(&self.document_key);
+        let is_own_extension = document
+            .extension()
+            .is_some_and(|own| own.eq_ignore_ascii_case(extension));
+        let suggested = if extension == format_meta(ExportFormat::Ass).extension && is_own_extension
+        {
+            document.with_extension(format!("export.{extension}"))
+        } else {
+            document.with_extension(extension)
+        };
+        suggested.to_string_lossy().into_owned()
+    }
+
+    fn switch_format(&mut self, id: &str, extension: &str, cx: &mut Context<Self>) {
+        let destination = if self.destination == self.suggested_destination(self.extension()) {
+            self.suggested_destination(extension)
+        } else {
+            with_extension(&self.destination, extension)
+        };
+        self.choose(id, destination, cx);
     }
 
     fn load_remembered_choice(&self, key: &str, cx: &App) -> Value {
@@ -1436,6 +1490,7 @@ impl ExportDialogView {
             "language": self.language_text,
             "fps": self.parsed_fps().unwrap_or(self.options.fps),
             "encoding": self.encoding_name(),
+            "mux": self.mux,
         });
         let encoded = choice.to_string();
         let rows = self.settings.read(cx).list("export.choices", WindowId(0));
@@ -1545,6 +1600,15 @@ impl ExportDialogView {
 
     pub fn set_line_scope(&mut self, scope: ExportLineScope, cx: &mut Context<Self>) {
         self.line_scope = scope;
+        cx.notify();
+    }
+
+    pub fn mux_visible(&self) -> bool {
+        self.format == ExportFormat::Ass
+    }
+
+    pub fn set_mux(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.mux = on;
         cx.notify();
     }
 
@@ -1729,6 +1793,9 @@ impl ExportDialogView {
                 cx,
             );
         });
+        if let Some(document) = self.document_id {
+            show_line_in_grid(document, line_id, cx);
+        }
         self.editor_focus.update(cx, |focus, cx| {
             focus.request(
                 Some(line_id),
@@ -1810,6 +1877,12 @@ impl ExportDialogView {
         let Some(session_entity) = self.target_session(cx) else {
             return Err(text("export-there-is-nothing-to-export", cx));
         };
+        if self.format == ExportFormat::Ass
+            && let Some(document) = self.document_id
+            && is_own_file(self.workspace.read(cx), document, &destination)
+        {
+            return Err(own_file_text(&destination, cx));
+        }
         let with_steps = self.before_export.steps.iter().any(|step| step.on);
         if with_steps {
             commit_pending_edits(cx);
@@ -1847,6 +1920,7 @@ impl ExportDialogView {
             filters: self.filter_runner.clone(),
             srv3_changed,
             consent,
+            mux: self.mux && self.mux_visible(),
         })
     }
 
@@ -1974,6 +2048,20 @@ impl ExportDialogView {
             BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
         };
         cx.emit(ExportDialogEvent::Exported(job.destination.clone()));
+        if job.mux {
+            self.open_mux_window(&job.destination, cx);
+        }
+    }
+
+    fn open_mux_window(&mut self, subtitles: &Path, cx: &mut Context<Self>) {
+        let args = json!({ "subtitles": subtitles });
+        if CommandRegistry::dispatch_global(MUX_COMMAND, &args, None, cx).is_err() {
+            self.problem = crate::with_app_i18n(cx, |i| {
+                i.get("export-couldn-t-open-mux-to-mkv").into_owned()
+            });
+        } else {
+            self.close(cx);
+        }
     }
 
     fn record_export_filters(&self, recipe: &ExportRecipe, cx: &mut Context<Self>) {
@@ -2002,6 +2090,26 @@ impl ExportDialogView {
             .collect();
         (srv3_style_options(document) != custom).then_some(custom)
     }
+}
+
+pub(crate) fn is_own_file(
+    workspace: &WorkspaceEntity,
+    document: DocumentId,
+    destination: &Path,
+) -> bool {
+    let Some(own) = workspace.destination(document) else {
+        return false;
+    };
+    own == destination
+        || fs::canonicalize(own)
+            .is_ok_and(|own| fs::canonicalize(destination).is_ok_and(|other| own == other))
+}
+
+pub(crate) fn own_file_text(destination: &Path, cx: &App) -> String {
+    let name = destination.file_name().unwrap_or(destination.as_os_str());
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(name.to_string_lossy()));
+    crate::with_app_i18n(cx, |i| i.format("export-is-the-open-file", &args))
 }
 
 fn unencodable_text(encoding: &str, characters: &[char], cx: &App) -> String {
@@ -2343,6 +2451,7 @@ impl ExportWidgets {
 
 fn format_choice_label(meta: &ExportFormatMeta, cx: &App) -> String {
     match meta.id {
+        "ass" => "Advanced SubStation Alpha (ASS)".to_owned(),
         "srt" => "SubRip (SRT)".to_owned(),
         "vtt" => "WebVTT".to_owned(),
         "sbv" => "YouTube SBV".to_owned(),
@@ -2429,7 +2538,7 @@ impl ExportDialogView {
         let mut chosen = 0;
         let mut shown = 0;
         for line in session.document().lines() {
-            if line.comment || line.unparsed {
+            if (line.comment || line.unparsed) && self.format != ExportFormat::Ass {
                 continue;
             }
             all += 1;
@@ -2503,6 +2612,7 @@ impl ExportDialogView {
     }
 
     fn options_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let dir = program_direction(cx);
         let t = |key: &str, cx: &App| {
             SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
@@ -2622,9 +2732,9 @@ impl ExportDialogView {
             let language_label = t("export-language", cx);
             col = col.child(
                 div()
-                    .pl(px(20.0))
+                    .ps_for(dir, px(20.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(export_hint(language_label.clone(), cx).w_auto())
@@ -2646,9 +2756,9 @@ impl ExportDialogView {
             let fps_label = t("export-frame-rate", cx);
             col = col.child(
                 div()
-                    .pl(px(20.0))
+                    .ps_for(dir, px(20.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(export_hint(fps_label.clone(), cx).w_auto())
@@ -2681,6 +2791,20 @@ impl ExportDialogView {
                 ));
             }
         }
+        if self.mux_visible() {
+            col = col
+                .child(
+                    CheckBox::new("exportMux", t("export-mux-into-the-video", cx))
+                        .checked(self.mux)
+                        .on_toggle({
+                            let weak = weak.clone();
+                            move |on, _, cx| {
+                                let _ = weak.update(cx, |this, cx| this.set_mux(on, cx));
+                            }
+                        }),
+                )
+                .child(export_hint(t("export-opens-mux-to-mkv-with", cx), cx));
+        }
         if matches!(self.format, ExportFormat::Sbv | ExportFormat::PlainText) {
             col = col.child(export_hint(
                 t("export-formatting-colours-and-positions-are", cx),
@@ -2691,6 +2815,7 @@ impl ExportDialogView {
     }
 
     fn before_export_column(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let dir = program_direction(cx);
         let t = |key: &str, cx: &App| {
             SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
@@ -2705,7 +2830,7 @@ impl ExportDialogView {
         };
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -2818,7 +2943,12 @@ fn label_cell(text: SharedString, width: Pixels, top: bool, cx: &App) -> gpui::D
         .w(width)
         .flex_none()
         .whitespace_nowrap()
-        .when(top, |d| d.h(px(24.0)).flex().items_center())
+        .when(top, |d| {
+            d.h(px(24.0))
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .items_center()
+        })
 }
 
 impl ExportDialogView {
@@ -2829,6 +2959,7 @@ impl ExportDialogView {
     }
 
     fn running_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let t = |key: &str, cx: &App| crate::with_app_i18n(cx, |i| i.get(key).into_owned());
         let step = self
@@ -2856,7 +2987,7 @@ impl ExportDialogView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -2898,6 +3029,7 @@ impl ExportDialogView {
 
 impl Render for ExportDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         if !self.visible {
             window.defer(cx, |window, _| window.remove_window());
         }
@@ -2937,7 +3069,8 @@ impl Render for ExportDialogView {
                 + px(36.0)
         };
         let plugins = plugin_formats(cx);
-        let format_items: Vec<SharedString> = EXPORT_FORMATS
+        let format_items: Vec<SharedString> = self
+            .formats
             .iter()
             .map(|m| SharedString::from(format_choice_label(m, cx)))
             .chain(plugins.iter().map(|plugin| plugin.name.clone().into()))
@@ -2949,7 +3082,8 @@ impl Render for ExportDialogView {
             .collect();
         let encoding_w = widest(&encoding_items, window, cx);
         let weak = cx.entity().downgrade();
-        let choices: Vec<(String, String)> = EXPORT_FORMATS
+        let choices: Vec<(String, String)> = self
+            .formats
             .iter()
             .map(|m| (m.id.to_owned(), m.extension.to_owned()))
             .chain(plugins.into_iter().map(|p| (p.id, p.extension)))
@@ -2963,8 +3097,7 @@ impl Render for ExportDialogView {
                 move |i, window, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         if let Some((id, extension)) = choices.get(i) {
-                            let dest = with_extension(&this.destination, extension);
-                            this.choose(id, dest, cx);
+                            this.switch_format(id, extension, cx);
                             this.sync_text_widgets(window, cx);
                         }
                     });
@@ -3007,7 +3140,7 @@ impl Render for ExportDialogView {
         let save_to = div()
             .flex_1()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -3025,7 +3158,7 @@ impl Render for ExportDialogView {
         let row = |label: SharedString, top: bool, content: gpui::AnyElement, cx: &App| {
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .when(!top, |d| d.items_center())
                 .gap(px(12.0))
                 .child(label_cell(label, label_w, top, cx))
@@ -3095,7 +3228,7 @@ impl Render for ExportDialogView {
             layout = layout.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(crate::qt_controls::icon(
@@ -3140,7 +3273,7 @@ impl Render for ExportDialogView {
             layout = layout.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .p(px(8.0))
@@ -3169,6 +3302,7 @@ impl Render for ExportDialogView {
                         .h(px(NOTHING_LOST_BANNER_HEIGHT_PX))
                         .px(px(12.0))
                         .flex()
+                        .flex_row_for(dir)
                         .items_center()
                         .rounded(px(6.0))
                         .bg(colour_to_rgba(active_theme(cx).success_fill()))
@@ -3183,6 +3317,7 @@ impl Render for ExportDialogView {
                             .h(px(24.0))
                             .px(px(8.0))
                             .flex()
+                            .flex_row_for(dir)
                             .items_center()
                             .rounded(px(4.0))
                             .cursor_pointer()

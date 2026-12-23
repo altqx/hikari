@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Window, WindowControlArea, accesskit, div,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, ClickEvent, Div, Entity, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, RenderOnce, SharedString, Size, Window, WindowControlArea, accesskit,
+    div, prelude::*, px, size,
 };
 
 use super::button::{ClickHandler, icon_element};
@@ -249,8 +249,8 @@ impl DialogCard {
         }
     }
 
-    /// Makes a resizable window taller when its body no longer fits, as qt-final's `minimumHeight`
-    /// follows `naturalHeight`.
+    /// Makes a resizable window larger when its body no longer fits, as qt-final's `minimumWidth`
+    /// and `minimumHeight` follow the content.
     pub fn grows(mut self, grows: bool) -> Self {
         self.grows = grows;
         self
@@ -344,21 +344,87 @@ impl DialogCard {
     }
 }
 
-fn grow_to_fit(children: &[Bounds<Pixels>], window: &mut Window, cx: &App) {
-    let [room, .., last] = children else {
-        return;
-    };
-    let missing = last.bottom() - room.bottom();
-    if missing < px(1.0) || window.is_maximized() || window.is_fullscreen() {
+#[derive(Default)]
+struct Growth {
+    viewport: Size<Pixels>,
+    missing: Size<Pixels>,
+}
+
+impl Growth {
+    /// Drops an axis whose last growth left as much missing: its content follows the window.
+    fn worth_asking(&mut self, missing: Size<Pixels>, viewport: Size<Pixels>) -> Size<Pixels> {
+        let helps = |missing: Pixels, now: Pixels, asked: &mut Pixels, from: &mut Pixels| {
+            let futile = *asked > px(0.0) && now > *from && missing >= *asked;
+            if missing > px(0.0) && futile {
+                return px(0.0);
+            }
+            (*asked, *from) = (missing, now);
+            missing
+        };
+        let Self {
+            viewport: from,
+            missing: asked,
+        } = self;
+        size(
+            helps(
+                missing.width,
+                viewport.width,
+                &mut asked.width,
+                &mut from.width,
+            ),
+            helps(
+                missing.height,
+                viewport.height,
+                &mut asked.height,
+                &mut from.height,
+            ),
+        )
+    }
+}
+
+/// How much larger the body must be. A child that keeps the `side` margin at neither edge is placed
+/// on purpose, such as an edge-to-edge line, and needs no width.
+fn missing_room(children: &[Bounds<Pixels>], side: Pixels) -> Option<Size<Pixels>> {
+    let (room, body) = children.split_first()?;
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.0);
+    let widest = body
+        .iter()
+        .filter(|child| {
+            near(child.left(), room.left() + side) || near(child.right(), room.right() - side)
+        })
+        .map(|child| child.size.width)
+        .fold(px(0.0), Pixels::max);
+    let missing = size(
+        widest + side * 2.0 - room.size.width,
+        body.last()?.bottom() - room.bottom(),
+    );
+    Some(missing.map(|missing| if missing < px(1.0) { px(0.0) } else { missing }))
+}
+
+fn grow_to_fit(
+    children: &[Bounds<Pixels>],
+    side: Pixels,
+    growth: &Entity<Growth>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if window.is_maximized() || window.is_fullscreen() {
         return;
     }
+    let Some(missing) = missing_room(children, side) else {
+        return;
+    };
     let now = window.viewport_size();
-    let tallest = window
+    let missing = growth.update(cx, |growth, _| growth.worth_asking(missing, now));
+    let largest = window
         .display(cx)
-        .map_or(now.height, |display| display.visible_bounds().size.height);
-    let height = (now.height + missing).min(tallest);
-    if height > now.height {
-        window.resize(size(now.width, height));
+        .map_or(now, |display| display.visible_bounds().size);
+    let next = size(
+        (now.width + missing.width).min(largest.width.max(now.width)),
+        (now.height + missing.height).min(largest.height.max(now.height)),
+    );
+    if next != now {
+        window.resize(next);
     }
 }
 
@@ -482,6 +548,11 @@ impl RenderOnce for DialogCard {
         let has_footer = !self.buttons.is_empty() || !self.leading.is_empty();
         let fills_screen = window.is_maximized() || window.is_fullscreen();
         let boundary = !self.windowed || (self.custom_frame && !cfg!(windows) && !fills_screen);
+        let growth = window.use_keyed_state(
+            gpui::ElementId::from((self.id.clone(), "growth")),
+            cx,
+            |_, _| Growth::default(),
+        );
         let mut card = div()
             .id(self.id)
             .flex()
@@ -503,9 +574,10 @@ impl RenderOnce for DialogCard {
                             .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
                     })
                     .when(self.grows, |body| {
+                        let side = px(if self.flush { 0.0 } else { 24.0 });
                         body.child(div().absolute().inset_0())
-                            .on_children_prepainted(|children, window, cx| {
-                                grow_to_fit(&children, window, cx)
+                            .on_children_prepainted(move |children, window, cx| {
+                                grow_to_fit(&children, side, &growth, window, cx)
                             })
                     })
                     .children(self.body),
@@ -561,5 +633,44 @@ mod tests {
             footer_order_in(FooterLayout::Kde, &roles),
             vec![1, 2, 3, 0, 4]
         );
+    }
+
+    struct GrowingCard(fn() -> Div);
+
+    impl gpui::Render for GrowingCard {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            DialogCard::new("card", "Title")
+                .windowed(FrameMode::Custom)
+                .grows(true)
+                .body((self.0)())
+        }
+    }
+
+    #[gpui::test]
+    fn a_dialog_grows_for_wide_content_but_not_for_edge_to_edge_content(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let start = size(px(400.0), px(300.0));
+        let borders = if cfg!(windows) { 0.0 } else { 2.0 };
+        let cases: [(fn() -> Div, f32); 4] = [
+            (|| div().h(px(20.0)), 400.0),
+            (|| div().h(px(1.0)).mx(px(-24.0)), 400.0),
+            (
+                || div().h(px(20.0)).w(px(500.0)).flex_none(),
+                548.0 + borders,
+            ),
+            (|| div().h(px(20.0)).mr(px(-24.0)), 424.0),
+        ];
+        for (body, expected) in cases {
+            let (_, cx) = cx.add_window_view(|_, _| GrowingCard(body));
+            cx.simulate_resize(start);
+            for _ in 0..4 {
+                cx.run_until_parked();
+                let asked = cx.update(|window, _| window.bounds().size);
+                cx.simulate_resize(asked);
+            }
+            let width = cx.update(|window, _| window.viewport_size().width);
+            assert_eq!(width, px(expected));
+        }
     }
 }

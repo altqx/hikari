@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global};
+use gpui::App;
 use hikari_audio_core::AudioBox;
 use hikari_document::DocumentId;
-use hikari_panel_video::{VideoFrameSource as _, active_video_panel};
-use hikari_shell::{ActiveDocumentChanged, MediaSessionHandle, WorkspaceEntity, WorkspaceHandle};
+use hikari_panel_video::VideoFrameSource as _;
+use hikari_settings::WindowId;
+use hikari_shell::{
+    WindowDocumentChanged, WorkspaceHandle, window_value, window_value_mut, windows_with_value,
+};
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
 use crate::audio_wiring::{
@@ -19,7 +22,11 @@ use crate::video_follow::line_to_open_video_at;
 use crate::video_open::{
     OpenedFor, VideoAudio, cancel_video_open, close_shown_video, start_video_open,
 };
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::{LiveVideoHandle, live_video};
+use crate::window_media::{
+    default_window_state, for_window, media_window, window_session, window_state,
+    window_video_panel,
+};
 
 #[derive(Default)]
 struct MediaTabs {
@@ -29,23 +36,38 @@ struct MediaTabs {
     asked_by_user: bool,
 }
 
-impl Global for MediaTabs {}
-
 /// Shows each tab's own video, audio, keyframes and timecodes while that tab is the current one.
 pub(crate) fn install_media_tabs(cx: &mut App) {
-    cx.set_global(MediaTabs::default());
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    cx.subscribe(&workspace, |_, _: &ActiveDocumentChanged, cx| {
-        follow_current_tab(cx);
+    cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {
+        for_window(event.window, cx, follow_current_tab);
     })
     .detach();
 }
 
 /// The document whose media is loaded.
 pub(crate) fn media_document(cx: &App) -> Option<DocumentId> {
-    cx.try_global::<MediaTabs>()?.shown
+    window_state::<MediaTabs>(cx)?.shown
+}
+
+/// The window whose loaded media is this document's.
+pub(crate) fn window_showing(document: DocumentId, cx: &App) -> Option<WindowId> {
+    windows_with_value::<MediaTabs>(cx)
+        .into_iter()
+        .find(|&window| {
+            window_value::<MediaTabs>(window, cx).is_some_and(|tabs| tabs.shown == Some(document))
+        })
+}
+
+/// Keeps the loaded media for the document that took the shown one's place.
+pub(crate) fn shown_document_replaced(old: DocumentId, new: DocumentId, cx: &mut App) {
+    if let Some(window) = window_showing(old, cx)
+        && let Some(tabs) = window_value_mut::<MediaTabs>(window, cx)
+    {
+        tabs.shown = Some(new);
+    }
 }
 
 pub(crate) fn shown_media(cx: &App) -> Option<&TabMedia> {
@@ -87,14 +109,15 @@ fn workspace_document(cx: &App) -> Option<DocumentId> {
     cx.try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
-        .active_document()
+        .active_in(media_window(cx))
 }
 
 /// The document that takes media opened now. At Home that is a new one.
 pub(crate) fn document_for_media(cx: &mut App) -> Option<DocumentId> {
     let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
-    if workspace.read(cx).active_document().is_none() {
-        workspace.update(cx, WorkspaceEntity::create_new);
+    if workspace_document(cx).is_none() {
+        let window = media_window(cx);
+        workspace.update(cx, |workspace, cx| workspace.create_new_in(window, cx));
     }
     follow_current_tab(cx);
     media_document(cx)
@@ -120,7 +143,7 @@ pub(crate) fn follow_current_tab(cx: &mut App) {
     }
     cancel_video_open(cx);
     close_shown_video(cx);
-    let tabs = cx.default_global::<MediaTabs>();
+    let tabs = default_window_state::<MediaTabs>(cx);
     tabs.shown = current;
     tabs.keyframes_wait = false;
     tabs.asked_by_user = false;
@@ -161,7 +184,7 @@ fn show_tab_video(cx: &mut App) {
     let Some(media) = shown_media(cx).cloned() else {
         return;
     };
-    cx.default_global::<MediaTabs>().keyframes_wait = !media.keyframes.is_empty();
+    default_window_state::<MediaTabs>(cx).keyframes_wait = !media.keyframes.is_empty();
     if media.video.is_empty() {
         return;
     }
@@ -185,9 +208,12 @@ fn show_tab_video(cx: &mut App) {
 
 /// Loads a file that was just put in `document`'s record, if that document is shown.
 pub(crate) fn reopen_tab_media(document: DocumentId, file: MediaFile, cx: &mut App) {
-    if media_document(cx) != Some(document) {
-        return;
+    if let Some(window) = window_showing(document, cx) {
+        for_window(window, cx, |cx| reopen_shown_media(document, file, cx));
     }
+}
+
+fn reopen_shown_media(document: DocumentId, file: MediaFile, cx: &mut App) {
     match file {
         MediaFile::Video => {
             cancel_video_open(cx);
@@ -216,12 +242,11 @@ pub(crate) fn reopen_tab_media(document: DocumentId, file: MediaFile, cx: &mut A
 }
 
 pub(crate) fn video_is_shown(cx: &App) -> bool {
-    cx.try_global::<LiveVideoHandle>()
-        .is_some_and(|live| live.0.metadata().is_some())
+    window_state::<LiveVideoHandle>(cx).is_some_and(|live| live.0.metadata().is_some())
 }
 
 pub(crate) fn keep_keyframes_for_next_video(cx: &mut App) {
-    cx.default_global::<MediaTabs>().keyframes_wait = true;
+    default_window_state::<MediaTabs>(cx).keyframes_wait = true;
 }
 
 /// Records the video the user is opening, before it is known to open.
@@ -230,7 +255,7 @@ pub(crate) fn video_asked(path: &Path, cx: &mut App) {
         return;
     };
     let shown_at = shown_video_position(document, cx);
-    let tabs = cx.default_global::<MediaTabs>();
+    let tabs = default_window_state::<MediaTabs>(cx);
     tabs.asked_by_user = true;
     let keyframes_wait = tabs.keyframes_wait;
     let video = path.to_string_lossy().into_owned();
@@ -253,10 +278,10 @@ pub(crate) fn asked_video_not_shown(cx: &mut App) {
 pub(crate) fn video_shown(frame_count: i64, cx: &mut App) {
     show_tab_frame_times(cx);
     warn_short_timecodes(cx);
-    if std::mem::take(&mut cx.default_global::<MediaTabs>().keyframes_wait) {
+    if std::mem::take(&mut default_window_state::<MediaTabs>(cx).keyframes_wait) {
         show_tab_keyframes(cx);
     }
-    if std::mem::take(&mut cx.default_global::<MediaTabs>().asked_by_user)
+    if std::mem::take(&mut default_window_state::<MediaTabs>(cx).asked_by_user)
         && let Some(ms) = line_to_open_video_at(cx)
         && let Some((frame, _)) = live_frames(ms, cx)
     {
@@ -274,12 +299,11 @@ pub(crate) fn video_shown(frame_count: i64, cx: &mut App) {
 }
 
 fn live_frames(ms: i64, cx: &App) -> Option<(i64, i64)> {
-    cx.try_global::<LiveVideoHandle>()?.0.line_frames(ms, ms)
+    window_state::<LiveVideoHandle>(cx)?.0.line_frames(ms, ms)
 }
 
 fn seek_shown_video_to_ms(ms: i64, cx: &mut App) {
-    let frame = cx
-        .try_global::<LiveVideoHandle>()
+    let frame = window_state::<LiveVideoHandle>(cx)
         .and_then(|live| live.0.timing_snapshot())
         .map(|(timebase, _, _)| timebase.frame_shown_at(i32::try_from(ms).unwrap_or(i32::MAX)));
     if let Some(frame) = frame {
@@ -289,21 +313,21 @@ fn seek_shown_video_to_ms(ms: i64, cx: &mut App) {
 
 /// Shows `frame` at once, without waiting for the seek to settle.
 pub(crate) fn seek_shown_video(frame: i64, cx: &mut App) {
-    let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| h.0.clone()) else {
+    let Some(live) = live_video(cx) else {
         return;
     };
-    match active_video_panel(cx) {
+    match window_video_panel(cx) {
         Some(panel) => panel.update(cx, |panel, cx| panel.seek_to_frame(frame, cx)),
         None => live.on_seek_requested(frame),
     }
     live.on_seek_settled();
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+    if let Some(media) = window_session(cx) {
         media.update(cx, |media, cx| media.set_current_frame(Some(frame), cx));
     }
 }
 
 fn loaded_audio(cx: &App) -> String {
-    cx.try_global::<AppAudioHandle>()
+    window_state::<AppAudioHandle>(cx)
         .and_then(|handle| handle.path.as_ref())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default()

@@ -752,7 +752,7 @@ fn name_file(
         return;
     }
     file.shown = font.name.clone();
-    file.name = font.name.clone();
+    file.name = file_basename(&font.name);
     let mut candidates = Vec::new();
     for sel in &from.selections {
         if sel.sha256 != font.sha256 || sel.postscript_name.is_empty() {

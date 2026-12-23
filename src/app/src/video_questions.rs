@@ -4,12 +4,13 @@ use std::sync::Arc;
 use gpui::{App, SharedString};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::{VideoSnapshotMode, active_video_panel, video_open_policy_from_settings};
+use hikari_panel_video::{VideoSnapshotMode, video_open_policy_from_settings, video_panel_in};
 use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
-    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, ask_question,
+    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, active_shell_window,
+    ask_question,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::perspective;
@@ -27,6 +28,9 @@ use hikari_video::sources::is_dummy_video;
 use crate::lifecycle::{Answer, Sizes, ask_resolution};
 use crate::media_commands::{post_notice, translate, translate_args};
 use crate::video_wiring::LiveVideoHandle;
+use crate::window_media::{
+    default_window_state, for_window, media_window, window_state, window_video_panel,
+};
 use crate::windows::handle_of;
 
 struct Question {
@@ -36,9 +40,25 @@ struct Question {
     left: SettingValue,
 }
 
-/// Compares the video that just opened with the edited subtitles, as qt-final's `checkShownVideo`:
-/// fixes what the settings say to fix and asks about the rest.
+#[derive(Default)]
+struct UncheckedVideo(bool);
+
+/// Checks the video that just opened, or puts that off until its window is the active one.
 pub(crate) fn check_opened_video(cx: &mut App) {
+    default_window_state::<UncheckedVideo>(cx).0 = true;
+    check_waiting_video(cx);
+}
+
+pub(crate) fn check_waiting_video(cx: &mut App) {
+    if media_window(cx) == active_shell_window(cx)
+        && std::mem::take(&mut default_window_state::<UncheckedVideo>(cx).0)
+    {
+        compare_with_subtitles(cx);
+    }
+}
+
+/// qt-final's `checkShownVideo`: fixes what the settings say to fix and asks about the rest.
+fn compare_with_subtitles(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -51,7 +71,11 @@ pub(crate) fn check_opened_video(cx: &mut App) {
         .unwrap_or_default();
     let (document, window, mut plan, subtitles) = {
         let ws = ws.read(cx);
-        let Some((document, session)) = ws.active_document().zip(ws.active_session(cx)) else {
+        let window = media_window(cx);
+        let Some((document, session)) = ws
+            .active_in(window)
+            .and_then(|document| Some((document, ws.session(document, cx)?)))
+        else {
             return;
         };
         let checks = VideoOpenPolicy {
@@ -69,7 +93,7 @@ pub(crate) fn check_opened_video(cx: &mut App) {
         let subtitles = asks_size
             .then(|| script_resolution(session.document()))
             .filter(|&made| made != tools_size(size));
-        (document, ws.active_window(), plan, subtitles)
+        (document, window, plan, subtitles)
     };
     apply(document, &plan.auto_actions, cx);
     let shown = Shown {
@@ -89,7 +113,7 @@ pub(crate) fn check_opened_video(cx: &mut App) {
         video: tools_size(size),
         missing_layout: plan.prompts.len() < asked,
     };
-    let picture = active_video_panel(cx).and_then(|panel| {
+    let picture = window_video_panel(cx).and_then(|panel| {
         let panel = panel.read(cx);
         panel.capture_snapshot(VideoSnapshotMode::RawVideo, cx).ok()
     });
@@ -114,13 +138,15 @@ struct Shown {
 }
 
 impl Shown {
-    fn is_current(&self, cx: &App) -> bool {
-        shown_video(cx).is_some_and(|(path, _, _)| path == self.video)
+    fn is_current(&self, cx: &mut App) -> bool {
+        for_window(self.window, cx, |cx| shown_video(cx))
+            .flatten()
+            .is_some_and(|(path, _, _)| path == self.video)
     }
 }
 
 fn ask_all(questions: Vec<Question>, shown: &Shown, cx: &mut App) {
-    let over = active_video_panel(cx)
+    let over = video_panel_in(shown.window, cx)
         .and_then(|panel| panel.read(cx).fullscreen_window())
         .or_else(|| handle_of(shown.window, cx));
     for question in questions {
@@ -242,7 +268,7 @@ fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut Ap
 }
 
 fn shown_video(cx: &App) -> Option<(PathBuf, Resolution, VideoColour)> {
-    let live = &cx.try_global::<LiveVideoHandle>()?.0;
+    let live = &window_state::<LiveVideoHandle>(cx)?.0;
     let (path, meta, _, _) = live.timeline_snapshot()?;
     let path = path?;
     let size = Resolution {

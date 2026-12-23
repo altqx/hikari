@@ -1,22 +1,33 @@
-use crate::providers::{KeyError, KeyStore};
+//! Starts the agents (Claude Code, Codex and ACP agents) for the AI sidecar and relays their stdio.
+
+mod antigravity;
+mod guards;
+mod roots;
+mod specs;
+
+pub use antigravity::*;
+pub use guards::*;
+pub use roots::{lend_roots, system_roots};
+pub use specs::*;
+
+use crate::mcp_bridge::MCP_TOKEN_VARIABLE;
+use crate::mcp_server::{McpServer, PipeAdmits, new_mcp_token};
 use crate::sandbox::{
-    ProcessHandle, ProcessStart, SandboxLauncher, SandboxProfile, StartedProcess,
-    low_rights_helper_beside, spawn_with_retry, start_unconfined, warn_incomplete,
+    AgentPipe, ProcessHandle, ProcessStart, Sandbox, SandboxLauncher, SandboxProfile,
+    StartedProcess, start_unconfined, warn_incomplete,
 };
-use crate::sidecar_host::{current_environment, sidecar_environment};
-use crate::signin::{PrivacyCheck, SecretWrite, write_private_file};
+use crate::sidecar_host::{
+    AiSidecarHost, WeakSidecarHost, current_environment, rpc, sidecar_environment,
+};
 use serde_json::{Value, json};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::Duration;
-use url::Url;
 
 pub const AGENT_START: &str = "_hikari/agent.start";
 pub const AGENT_WRITE: &str = "_hikari/agent.write";
@@ -25,1716 +36,737 @@ pub const AGENT_KILL: &str = "_hikari/agent.kill";
 pub const AGENT_OUTPUT: &str = "_hikari/agent.output";
 pub const AGENT_EXIT: &str = "_hikari/agent.exit";
 
-pub const ANTIGRAVITY_SECRET: &str = "antigravity-google";
-pub const ANTIGRAVITY_TOKEN_FILE: &str = "gemini/app-data/antigravity-oauth-token";
-pub const ANTIGRAVITY_MINIMUM_VERSION: &str = "1.5.0";
 pub const MAX_RUNNING_AGENTS: usize = 8;
 
-const REFUSED_CLAUDE_FLAGS: &[&str] = &[
-    "--dangerously-skip-permissions",
-    "--allow-dangerously-skip-permissions",
-    "--add-dir",
-    "--plugin-dir",
-    "--plugin-dir-no-mcp",
-    "--settings",
-    "--managed-settings",
-];
+const MAX_LINE_BYTES: usize = 64 << 20;
+const EXIT_CHECK: Duration = Duration::from_millis(500);
+const CLOSING_EXIT_CHECK: Duration = Duration::from_millis(10);
+const LEFT_OVER_OUTPUT_WAIT: Duration = Duration::from_secs(2);
 
-const CODEX_CLIENT_METHODS: &[&str] = &[
-    "initialize",
-    "initialized",
-    "thread/start",
-    "thread/resume",
-    "thread/fork",
-    "thread/read",
-    "thread/list",
-    "thread/loaded/list",
-    "thread/turns/list",
-    "thread/items/list",
-    "thread/unsubscribe",
-    "thread/archive",
-    "thread/unarchive",
-    "thread/name/set",
-    "thread/compact/start",
-    "turn/start",
-    "turn/steer",
-    "turn/interrupt",
-    "model/list",
-    "account/read",
-    "account/rateLimits/read",
-    "getAuthStatus",
-    "mcpServerStatus/list",
-];
-
-const CODEX_THREAD_METHODS: &[&str] = &["thread/start", "thread/resume", "thread/fork"];
-const ACP_CLIENT_METHODS: &[&str] = &[
-    "initialize",
-    "session/new",
-    "session/load",
-    "session/prompt",
-    "session/cancel",
-    "session/set_config_option",
-];
-const ACP_TOOL_PREFIXES: &[&str] = &["mcp__hikari__", "hikari_", "hikari.", "hikari/", "hikari:"];
-const ACP_SERVER_NAME: &str = "hikari";
-const CODEX_DECLINED_MESSAGE: &str = "Hikari's AI can't run commands or change files.";
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GuardLines {
-    pub to_agent: Vec<String>,
-    pub to_sidecar: Vec<String>,
+/// Where an agent session's private MCP channel listens: a URL on 127.0.0.1, or on Windows, where
+/// a confined agent can't reach loopback, a pipe that only the agent's own processes may use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelAddress {
+    Url(String),
+    Pipe(String),
 }
 
-/// Host-enforced line filter between the AI sidecar and an external agent process.
-pub trait AgentGuard: Send {
-    fn on_sidecar_line(&mut self, line: &str) -> GuardLines;
-    fn on_agent_line(&mut self, line: &str) -> GuardLines;
-}
-
-pub fn validate_claude_arguments(args: &[String]) -> Result<(), String> {
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        let flag = arg.split('=').next().unwrap_or(arg);
-        if REFUSED_CLAUDE_FLAGS.contains(&flag) {
-            return Err(format!("Claude flag {flag} is not allowed"));
-        }
-        if flag == "--mcp-config" {
-            let value = if let Some((_, v)) = arg.split_once('=') {
-                Some(v)
-            } else {
-                i += 1;
-                args.get(i).map(String::as_str)
-            };
-            let Some(cfg) = value else {
-                return Err("--mcp-config needs a JSON config".to_owned());
-            };
-            if !only_sdk_servers(cfg) {
-                return Err("Claude --mcp-config may only define sdk servers".to_owned());
-            }
-        }
-        i += 1;
+impl Default for ChannelAddress {
+    fn default() -> Self {
+        Self::Url(String::new())
     }
-    Ok(())
 }
 
-fn only_sdk_servers(config: &str) -> bool {
-    let Ok(parsed) = serde_json::from_str::<Value>(config) else {
-        return false;
-    };
-    let Some(servers) = parsed.get("mcpServers").and_then(Value::as_object) else {
-        return false;
-    };
-    servers
-        .values()
-        .all(|s| s.get("type").and_then(Value::as_str) == Some("sdk"))
-}
+impl ChannelAddress {
+    pub(crate) const IS_PIPE: bool = cfg!(windows);
 
-pub fn is_hikari_acp_tool(name: &str, server: Option<&str>) -> bool {
-    if server == Some(ACP_SERVER_NAME) {
-        return true;
+    /// The address, and the pipe there, which `server` doesn't serve yet.
+    fn open(
+        server: &McpServer,
+        sandbox: Option<&Sandbox>,
+    ) -> Result<(Self, Option<Arc<dyn AgentPipe>>), String> {
+        if Self::IS_PIPE {
+            let sandbox = sandbox.ok_or("the agent has no sandbox")?;
+            let pipe = sandbox.launcher.open_pipe(&sandbox.profile);
+            let pipe = pipe.map_err(|e| e.to_string())?;
+            return Ok((Self::Pipe(pipe.name().to_owned()), Some(pipe)));
+        }
+        let port = server.listen_http(0)?;
+        Ok((Self::Url(format!("http://127.0.0.1:{port}/mcp")), None))
     }
-    ACP_TOOL_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 pub type ArgValidator = Arc<dyn Fn(&[String]) -> Result<(), String> + Send + Sync>;
 pub type BeforeHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 pub type AfterHook = Arc<dyn Fn() + Send + Sync>;
-pub type GuardFactory = Arc<dyn Fn(&str) -> Box<dyn AgentGuard> + Send + Sync>;
-pub type ChannelFactory = Arc<dyn Fn(&str) -> Result<ChannelHandle, String> + Send + Sync>;
+pub type GuardFactory = Arc<dyn Fn() -> Box<dyn AgentGuard> + Send + Sync>;
+pub type ChannelArguments = Arc<dyn Fn(&ChannelAddress) -> Vec<String> + Send + Sync>;
+pub type ChannelGuard = Arc<dyn Fn(&ChannelAddress, &str) -> Box<dyn AgentGuard> + Send + Sync>;
 
-pub struct ChannelHandle {
-    pub url: String,
-    pub token: String,
-    pub on_close: Option<Box<dyn FnOnce() + Send>>,
-}
-
-#[derive(Clone)]
+/// An agent CLI the app starts for the sidecar.
+#[derive(Clone, Default)]
 pub struct AgentSpec {
+    /// From the app's settings or PATH, never from the sidecar.
     pub program: PathBuf,
+    /// Go before the sidecar's arguments.
     pub arguments: Vec<String>,
-    pub allow_sidecar_arguments: bool,
     pub working_directory: Option<PathBuf>,
+    /// Added to the clean environment the sidecar gets.
     pub environment: BTreeMap<String, String>,
+    /// The variables the sidecar may set.
     pub allowed_env: BTreeSet<String>,
     /// The agent runs with the user's full rights without one.
     pub sandbox: Option<SandboxProfile>,
     /// Starts only where the whole of `sandbox` applies, with `environment` as its whole environment.
     pub confined: bool,
+    /// Why the sidecar's arguments are refused.
     pub validate_arguments: Option<ArgValidator>,
     pub guard: Option<GuardFactory>,
+    /// Gives each process a private MCP channel for the session the sidecar names: the arguments
+    /// that point the agent at it. The token goes in `HIKARI_MCP_TOKEN`.
+    pub channel_arguments: Option<ChannelArguments>,
+    /// Gives each process a private MCP channel for the session the sidecar names, through a guard
+    /// that names the channel and its token in the agent's own protocol.
+    pub channel_guard: Option<ChannelGuard>,
+    /// Runs before the process starts, which it doesn't on an error.
     pub before: Option<BeforeHook>,
+    /// Runs after the process ended.
     pub after: Option<AfterHook>,
-    pub channel: Option<ChannelFactory>,
 }
 
-impl Default for AgentSpec {
-    fn default() -> Self {
-        Self {
-            program: PathBuf::new(),
-            arguments: Vec::new(),
-            allow_sidecar_arguments: true,
-            working_directory: None,
-            environment: BTreeMap::new(),
-            allowed_env: BTreeSet::new(),
-            sandbox: None,
-            confined: false,
-            validate_arguments: None,
-            guard: None,
-            before: None,
-            after: None,
-            channel: None,
-        }
-    }
+pub type AgentNotify = Arc<dyn Fn(&str, Value) + Send + Sync>;
+/// A JSON-RPC error code and message.
+pub type Refusal = (i32, String);
+pub type AgentAnswer = Box<dyn FnOnce(Result<Value, Refusal>) + Send>;
+
+fn invalid(why: impl Into<String>) -> Refusal {
+    (rpc::INVALID_PARAMS, why.into())
 }
 
-pub fn claude_agent(program: impl Into<PathBuf>, state_dir: impl Into<PathBuf>) -> AgentSpec {
-    let program = program.into();
-    let state_dir = state_dir.into();
-    let mut read = vec![program.clone()];
-    if let Some(parent) = program.parent()
-        && !parent.to_string_lossy().contains("node_modules")
-    {
-        read.push(parent.to_path_buf());
-    }
-    AgentSpec {
-        program,
-        arguments: Vec::new(),
-        allow_sidecar_arguments: true,
-        working_directory: Some(state_dir.clone()),
-        environment: BTreeMap::new(),
-        allowed_env: BTreeSet::from([
-            "CLAUDE_CODE_ENTRYPOINT".to_owned(),
-            "CLAUDE_AGENT_SDK_VERSION".to_owned(),
-        ]),
-        sandbox: Some(SandboxProfile {
-            name: "HikariSub.AI.Claude".to_owned(),
-            read_execute: read,
-            read_write: vec![state_dir],
-            network: true,
-            ..SandboxProfile::default()
-        }),
-        validate_arguments: Some(Arc::new(validate_claude_arguments)),
-        ..AgentSpec::default()
-    }
+fn busy(why: impl Into<String>) -> Refusal {
+    (rpc::BUSY, why.into())
 }
 
-pub fn codex_agent(
-    launcher: impl Into<PathBuf>,
-    native_binary: Option<PathBuf>,
-    codex_home: impl Into<PathBuf>,
-    bridge: impl Into<PathBuf>,
-) -> AgentSpec {
-    let program = native_binary.unwrap_or_else(|| launcher.into());
-    let codex_home = codex_home.into();
-    let mut env = BTreeMap::new();
-    env.insert(
-        "CODEX_HOME".to_owned(),
-        codex_home.to_string_lossy().into_owned(),
-    );
-    AgentSpec {
-        program: program.clone(),
-        arguments: vec!["app-server".to_owned()],
-        allow_sidecar_arguments: false,
-        working_directory: Some(codex_home.clone()),
-        environment: env,
-        allowed_env: BTreeSet::new(),
-        sandbox: Some(SandboxProfile {
-            name: "HikariSub.AI.Codex".to_owned(),
-            read_execute: vec![folder_of(&program)],
-            read_write: vec![codex_home],
-            network: true,
-            low_rights_helper: low_rights_helper_beside(&bridge.into()),
-            ..SandboxProfile::default()
-        }),
-        guard: Some(Arc::new(|_| Box::new(CodexGuard::default()))),
-        ..AgentSpec::default()
-    }
+#[derive(Clone, Copy)]
+enum Stream {
+    Stdout,
+    Stderr,
 }
 
-fn folder_of(program: &Path) -> PathBuf {
-    program.parent().unwrap_or(program).to_path_buf()
+#[derive(Clone, Copy)]
+enum Side {
+    Sidecar,
+    Agent,
 }
 
-/// The profile of an agent that starts the app's own `bridge` for its tools.
-fn bridged_profile(
-    name: &str,
-    program: &Path,
-    bridge: &str,
-    read_write: Vec<PathBuf>,
-) -> SandboxProfile {
-    let bridge = Path::new(bridge);
-    let bridge_folder = folder_of(bridge);
-    SandboxProfile {
-        name: name.to_owned(),
-        read_execute: vec![
-            folder_of(program),
-            folder_of(&bridge_folder).join("lib"),
-            bridge_folder,
-        ],
-        read_write,
-        network: true,
-        low_rights_helper: low_rights_helper_beside(bridge),
-        ..SandboxProfile::default()
-    }
+struct Guarded {
+    guard: Box<dyn AgentGuard>,
+    sidecar_line: Vec<u8>,
+    agent_line: Vec<u8>,
 }
 
-pub fn acp_agent(
-    program: impl Into<PathBuf>,
-    state_dir: impl Into<PathBuf>,
-    work_dir: impl Into<PathBuf>,
-    bridge: impl Into<String>,
-    use_pipe: bool,
-) -> AgentSpec {
-    let program = program.into();
-    let state_dir = state_dir.into();
-    let work_dir = work_dir.into();
-    let bridge = bridge.into();
-    let work_for_guard = work_dir.clone();
-    AgentSpec {
-        program: program.clone(),
-        arguments: vec!["acp".to_owned()],
-        allow_sidecar_arguments: false,
-        working_directory: Some(work_dir.clone()),
-        environment: BTreeMap::new(),
-        allowed_env: BTreeSet::new(),
-        sandbox: Some(bridged_profile(
-            "HikariSub.AI.Acp",
-            &program,
-            &bridge,
-            vec![state_dir, work_dir],
-        )),
-        guard: Some(Arc::new(move |_| {
-            Box::new(AcpGuard::new(
-                work_for_guard.clone(),
-                bridge.clone(),
-                "http://127.0.0.1:0/mcp".to_owned(),
-                "tok".to_owned(),
-                use_pipe,
-            ))
-        })),
-        ..AgentSpec::default()
+/// The lines `data` completes after `partial`, or nothing when a line grows past the limit.
+fn take_lines(partial: &mut Vec<u8>, data: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if partial.len() + data.len() > MAX_LINE_BYTES {
+        return None;
     }
+    let mut lines = Vec::new();
+    let mut rest = data;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        partial.extend_from_slice(&rest[..end]);
+        lines.push(std::mem::take(partial));
+        rest = &rest[end + 1..];
+    }
+    partial.extend_from_slice(rest);
+    Some(lines)
 }
 
-pub fn antigravity_arguments(profile: &Path) -> Vec<String> {
-    let p = |sub: &str| profile.join(sub).to_string_lossy().into_owned();
-    vec![
-        "acp".to_owned(),
-        "--gemini-dir".to_owned(),
-        p("gemini"),
-        "--app-data-dir".to_owned(),
-        p("gemini/app-data"),
-        "--work-dir".to_owned(),
-        p("work"),
-    ]
+fn joined(lines: &[Vec<u8>]) -> Vec<u8> {
+    lines
+        .iter()
+        .flat_map(|line| line.iter().copied().chain(*b"\n"))
+        .collect()
 }
 
-pub fn antigravity_agent(
-    program: impl Into<PathBuf>,
-    profile: impl Into<PathBuf>,
-    bridge: impl Into<String>,
-) -> AgentSpec {
-    let profile = profile.into();
-    let program = program.into();
-    let mut env = BTreeMap::new();
-    let home = profile.to_string_lossy().into_owned();
-    env.insert("HOME".to_owned(), home.clone());
-    env.insert("USERPROFILE".to_owned(), home);
-    let args = antigravity_arguments(&profile);
-    let work = profile.join("work");
-    let bridge = bridge.into();
-    let work_guard = work.clone();
-    AgentSpec {
-        program: program.clone(),
-        arguments: args,
-        allow_sidecar_arguments: false,
-        working_directory: Some(work),
-        environment: env,
-        allowed_env: BTreeSet::new(),
-        sandbox: Some(bridged_profile(
-            "HikariSub.AI.Antigravity",
-            &program,
-            &bridge,
-            vec![profile],
-        )),
-        guard: Some(Arc::new(move |_| {
-            Box::new(AcpGuard::new(
-                work_guard.clone(),
-                bridge.clone(),
-                String::new(),
-                String::new(),
-                true,
-            ))
-        })),
-        ..AgentSpec::default()
-    }
-}
-
-/// Enforces read-only Codex threads and declines built-in command/file/permission approvals.
-#[derive(Default)]
-pub struct CodexGuard {
-    forwarded: BTreeSet<String>,
-}
-
-impl AgentGuard for CodexGuard {
-    fn on_sidecar_line(&mut self, line: &str) -> GuardLines {
-        let Ok(mut msg) = serde_json::from_str::<Value>(line) else {
-            return GuardLines::default();
-        };
-        let Some(obj) = msg.as_object() else {
-            return GuardLines::default();
-        };
-        let id = obj.get("id").cloned();
-        let method = obj.get("method").and_then(Value::as_str).map(str::to_owned);
-        let Some(name) = method else {
-            let Some(id_val) = id else {
-                return GuardLines::default();
-            };
-            let key = serde_json::to_string(&id_val).unwrap_or_default();
-            if !self.forwarded.remove(&key) {
-                return GuardLines::default();
-            }
-            return GuardLines {
-                to_agent: vec![serde_json::to_string(&msg).unwrap_or_default()],
-                to_sidecar: Vec::new(),
-            };
-        };
-        if !CODEX_CLIENT_METHODS.contains(&name.as_str()) {
-            let Some(id_val) = id else {
-                return GuardLines::default();
-            };
-            let err = json!({
-                "id": id_val,
-                "error": { "code": -32601, "message": format!("Hikari doesn't let the AI use {name}") }
-            });
-            return GuardLines {
-                to_agent: Vec::new(),
-                to_sidecar: vec![serde_json::to_string(&err).unwrap_or_default()],
-            };
-        }
-        let is_thread = CODEX_THREAD_METHODS.contains(&name.as_str());
-        if (is_thread || name == "turn/start")
-            && let Some(params) = msg.get_mut("params").and_then(Value::as_object_mut)
-        {
-            params.remove("config");
-            params.remove("approvalsReviewer");
-            params.insert("approvalPolicy".to_owned(), json!("untrusted"));
-            if is_thread {
-                params.insert("sandbox".to_owned(), json!("read-only"));
-            } else {
-                params.insert("sandboxPolicy".to_owned(), json!({ "type": "readOnly" }));
-            }
-        }
-        GuardLines {
-            to_agent: vec![serde_json::to_string(&msg).unwrap_or_default()],
-            to_sidecar: Vec::new(),
-        }
-    }
-
-    fn on_agent_line(&mut self, line: &str) -> GuardLines {
-        let Ok(msg) = serde_json::from_str::<Value>(line) else {
-            return GuardLines {
-                to_agent: Vec::new(),
-                to_sidecar: vec![line.to_owned()],
-            };
-        };
-        let id = msg.get("id");
-        let method = msg.get("method").and_then(Value::as_str);
-        if let (Some(id), Some(method)) = (id, method) {
-            let reply = match method {
-                "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                    Some(json!({
-                        "id": id,
-                        "result": { "decision": "decline", "reason": CODEX_DECLINED_MESSAGE }
-                    }))
-                }
-                "permissions/requestApproval" => Some(json!({
-                    "id": id,
-                    "result": { "permissions": {}, "scope": "turn" }
-                })),
-                _ => None,
-            };
-            if let Some(ans) = reply {
-                return GuardLines {
-                    to_agent: vec![serde_json::to_string(&ans).unwrap_or_default()],
-                    to_sidecar: Vec::new(),
-                };
-            }
-            self.forwarded
-                .insert(serde_json::to_string(id).unwrap_or_default());
-        }
-        GuardLines {
-            to_agent: Vec::new(),
-            to_sidecar: vec![line.to_owned()],
-        }
-    }
-}
-
-/// Enforces ACP protocol isolation: strips fs/terminal capabilities, pins session cwd & Hikari
-/// MCP channel, constrains `session/set_config_option` to listed model values, and allows
-/// permission requests for Hikari tools only.
-pub struct AcpGuard {
-    work_dir: PathBuf,
-    bridge_command: String,
-    http_url: String,
-    token: String,
-    use_pipe: bool,
-    agent_takes_http: bool,
-    model_option_id: Option<String>,
-    model_values: BTreeSet<String>,
-}
-
-impl AcpGuard {
-    pub fn new(
-        work_dir: PathBuf,
-        bridge_command: String,
-        http_url: String,
-        token: String,
-        use_pipe: bool,
-    ) -> Self {
-        Self {
-            work_dir,
-            bridge_command,
-            http_url,
-            token,
-            use_pipe,
-            agent_takes_http: false,
-            model_option_id: None,
-            model_values: BTreeSet::new(),
-        }
-    }
-
-    fn hikari_mcp_entry(&self) -> Value {
-        if !self.use_pipe && self.agent_takes_http && !self.http_url.is_empty() {
-            json!({
-                "name": ACP_SERVER_NAME,
-                "type": "http",
-                "url": self.http_url,
-                "headers": [{ "name": "Authorization", "value": format!("Bearer {}", self.token) }]
-            })
-        } else {
-            json!({
-                "name": ACP_SERVER_NAME,
-                "command": self.bridge_command,
-                "args": ["--mcp-bridge"],
-                "env": []
-            })
-        }
-    }
-}
-
-impl AgentGuard for AcpGuard {
-    fn on_sidecar_line(&mut self, line: &str) -> GuardLines {
-        let Ok(mut msg) = serde_json::from_str::<Value>(line) else {
-            return GuardLines::default();
-        };
-        let id = msg.get("id").cloned();
-        let Some(method) = msg.get("method").and_then(Value::as_str).map(str::to_owned) else {
-            return GuardLines {
-                to_agent: vec![serde_json::to_string(&msg).unwrap_or_default()],
-                to_sidecar: Vec::new(),
-            };
-        };
-        if !ACP_CLIENT_METHODS.contains(&method.as_str()) {
-            let Some(id_val) = id else {
-                return GuardLines::default();
-            };
-            let err = json!({
-                "jsonrpc": "2.0",
-                "id": id_val,
-                "error": { "code": -32601, "message": format!("ACP method {method} not allowed") }
-            });
-            return GuardLines {
-                to_agent: Vec::new(),
-                to_sidecar: vec![serde_json::to_string(&err).unwrap_or_default()],
-            };
-        }
-
-        if method == "initialize"
-            && let Some(params) = msg.get_mut("params").and_then(Value::as_object_mut)
-        {
-            params.insert(
-                "clientCapabilities".to_owned(),
-                json!({ "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false }),
-            );
-        } else if (method == "session/new" || method == "session/load")
-            && let Some(params) = msg.get_mut("params").and_then(Value::as_object_mut)
-        {
-            params.insert(
-                "cwd".to_owned(),
-                json!(self.work_dir.to_string_lossy().replace('\\', "/")),
-            );
-            params.insert("mcpServers".to_owned(), json!([self.hikari_mcp_entry()]));
-        } else if method == "session/set_config_option" {
-            let cfg_id = msg
-                .get("params")
-                .and_then(|p| p.get("configId"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let value = msg
-                .get("params")
-                .and_then(|p| p.get("value"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let allowed = self.model_option_id.as_deref() == Some(cfg_id)
-                && self.model_values.contains(value);
-            if !allowed {
-                let Some(id_val) = id else {
-                    return GuardLines::default();
-                };
-                let err = json!({
-                    "jsonrpc": "2.0",
-                    "id": id_val,
-                    "error": { "code": -32602, "message": "config option or value not allowed" }
-                });
-                return GuardLines {
-                    to_agent: Vec::new(),
-                    to_sidecar: vec![serde_json::to_string(&err).unwrap_or_default()],
-                };
-            }
-        }
-
-        GuardLines {
-            to_agent: vec![serde_json::to_string(&msg).unwrap_or_default()],
-            to_sidecar: Vec::new(),
-        }
-    }
-
-    fn on_agent_line(&mut self, line: &str) -> GuardLines {
-        let Ok(msg) = serde_json::from_str::<Value>(line) else {
-            return GuardLines {
-                to_agent: Vec::new(),
-                to_sidecar: vec![line.to_owned()],
-            };
-        };
-        if let Some(res) = msg.get("result") {
-            if let Some(http_cap) = res
-                .get("agentCapabilities")
-                .and_then(|c| c.get("mcpCapabilities"))
-                .and_then(|m| m.get("http"))
-                .and_then(Value::as_bool)
-            {
-                self.agent_takes_http = http_cap;
-            }
-            if let Some(opts) = res.get("configOptions").and_then(Value::as_array) {
-                for opt in opts {
-                    if opt.get("category").and_then(Value::as_str) == Some("model")
-                        && let Some(id) = opt.get("id").and_then(Value::as_str)
-                    {
-                        self.model_option_id = Some(id.to_owned());
-                        self.model_values.clear();
-                        if let Some(vals) = opt.get("options").and_then(Value::as_array) {
-                            for v in vals {
-                                if let Some(val_str) = v.get("value").and_then(Value::as_str) {
-                                    self.model_values.insert(val_str.to_owned());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if msg.get("method").and_then(Value::as_str) == Some("session/request_permission")
-            && let Some(id) = msg.get("id")
-        {
-            let params = msg.get("params").cloned().unwrap_or(Value::Null);
-            let tool_name = params
-                .get("toolCall")
-                .and_then(|t| t.get("title").or_else(|| t.get("name")))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let server = params
-                .get("toolCall")
-                .and_then(|t| t.get("mcpServer"))
-                .and_then(Value::as_str);
-            let allow = is_hikari_acp_tool(tool_name, server);
-            let chosen_kind = if allow { "allow_once" } else { "reject_once" };
-            let option_id = params
-                .get("options")
-                .and_then(Value::as_array)
-                .and_then(|arr| {
-                    arr.iter()
-                        .find(|o| o.get("kind").and_then(Value::as_str) == Some(chosen_kind))
-                })
-                .and_then(|o| o.get("optionId"))
-                .and_then(Value::as_str);
-            let outcome = match option_id {
-                Some(oid) if allow => json!({ "outcome": "selected", "optionId": oid }),
-                Some(oid) => json!({ "outcome": "selected", "optionId": oid }),
-                None => json!({ "outcome": "cancelled" }),
-            };
-            let reply = json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": { "outcome": outcome }
-            });
-            return GuardLines {
-                to_agent: vec![serde_json::to_string(&reply).unwrap_or_default()],
-                to_sidecar: Vec::new(),
-            };
-        }
-        GuardLines {
-            to_agent: Vec::new(),
-            to_sidecar: vec![line.to_owned()],
-        }
-    }
-}
-
-pub fn agent_sign_in_not_saved(result: SecretWrite, detail: &str) -> String {
-    match result {
-        SecretWrite::NotPrivate => {
-            "The agent's sign-in wasn't saved because its folder can't be made private to you, for example on a FAT32 or exFAT drive.".to_owned()
-        }
-        SecretWrite::Failed => {
-            if detail.is_empty() {
-                "The sign-in couldn't be written for the agent".to_owned()
-            } else {
-                detail.to_owned()
-            }
-        }
-        SecretWrite::Saved => String::new(),
-    }
-}
-
-/// Reference-counted lease lending a base64 keychain secret to a private token file.
-pub struct TokenFileLease<K: KeyStore + Send + 'static> {
-    keys: Arc<Mutex<K>>,
-    secret: String,
-    file: PathBuf,
-    sign_in_first: String,
-    users: Mutex<usize>,
-    can_privatize: PrivacyCheck,
-}
-
-impl<K: KeyStore + Send + 'static> TokenFileLease<K> {
-    pub fn new(
-        keys: Arc<Mutex<K>>,
-        secret: impl Into<String>,
-        file: impl Into<PathBuf>,
-        sign_in_first: impl Into<String>,
-    ) -> Self {
-        let file = file.into();
-        let _ = fs::remove_file(&file);
-        Self {
-            keys,
-            secret: secret.into(),
-            file,
-            sign_in_first: sign_in_first.into(),
-            users: Mutex::new(0),
-            can_privatize: Arc::new(|_| true),
-        }
-    }
-
-    pub fn with_privacy_check(mut self, check: PrivacyCheck) -> Self {
-        self.can_privatize = check;
-        self
-    }
-
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
-    pub fn acquire(&self) -> Result<(), String> {
-        let mut users = self.users.lock().expect("token lease mutex");
-        if *users > 0 {
-            *users += 1;
-            return Ok(());
-        }
-        let stored = self
-            .keys
-            .lock()
-            .expect("keys mutex")
-            .read(&self.secret)
-            .ok()
-            .filter(|s| !s.is_empty())
-            .and_then(|s| hikari_base64::decode(s.as_bytes()));
-        let Some(bytes) = stored else {
-            let _ = fs::remove_file(&self.file);
-            return Err(self.sign_in_first.clone());
-        };
-        if fs::read(&self.file).ok().as_deref() != Some(bytes.as_slice()) {
-            let (res, detail) = write_private_file(&self.file, &bytes, self.can_privatize.as_ref());
-            if res != SecretWrite::Saved {
-                return Err(agent_sign_in_not_saved(res, &detail));
-            }
-        }
-        *users += 1;
-        Ok(())
-    }
-
-    pub fn release(&self) {
-        let mut users = self.users.lock().expect("token lease mutex");
-        if *users == 0 {
-            return;
-        }
-        *users -= 1;
-        if *users > 0 {
-            return;
-        }
-        let refreshed = fs::read(&self.file).ok();
-        let _ = fs::remove_file(&self.file);
-        let mut key_guard = self.keys.lock().expect("keys mutex");
-        let still_present = key_guard
-            .read(&self.secret)
-            .ok()
-            .filter(|s| !s.is_empty())
-            .is_some();
-        if still_present && let Some(bytes) = refreshed {
-            let _ = key_guard.write(&self.secret, &hikari_base64::encode(&bytes));
-        }
-    }
-
-    pub fn keep(&self) -> Result<(), String> {
-        let bytes = fs::read(&self.file).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&self.file);
-        let encoded = hikari_base64::encode(&bytes);
-        match self
-            .keys
-            .lock()
-            .expect("keys mutex")
-            .write(&self.secret, &encoded)
-        {
-            Ok(()) => Ok(()),
-            Err(KeyError::Denied) => Err("keychain denied".to_owned()),
-            Err(KeyError::Unavailable) => Err("keychain unavailable".to_owned()),
-            Err(_) => Err("failed to save sign-in".to_owned()),
-        }
-    }
-}
-
-/// Runs an interactive CLI login (`agy acp --login`), surfaces the Google URL, forwards the code,
-/// and moves the written token file into [`TokenFileLease`].
-pub fn run_antigravity_sign_in<K: KeyStore + Send + 'static>(
-    program: &Path,
-    args: &[String],
-    lease: &TokenFileLease<K>,
-    on_url: impl FnOnce(Url) -> String,
-) -> Result<(), String> {
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = spawn_with_retry(&mut cmd).map_err(|e| e.to_string())?;
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
-    const MAX_SIGNIN_LINE_BYTES: usize = 64 << 10;
-    let mut reader = BufReader::new(stdout);
-    let mut buf = Vec::new();
-    let mut found_url = None;
-    loop {
-        match read_bounded_line(&mut reader, &mut buf, MAX_SIGNIN_LINE_BYTES) {
-            BoundedLine::Eof => break,
-            BoundedLine::Overflow => continue,
-            BoundedLine::Line => {
-                if let Ok(line) = std::str::from_utf8(&buf) {
-                    for word in line.split_whitespace() {
-                        if let Ok(u) = Url::parse(word)
-                            && u.scheme() == "https"
-                        {
-                            found_url = Some(u);
-                            break;
-                        }
-                    }
-                }
-                if found_url.is_some() {
-                    break;
-                }
-            }
-        }
-    }
-    let url = found_url.ok_or_else(|| "no sign-in URL printed".to_owned())?;
-    let code = on_url(url);
-    let _ = writeln!(stdin, "{code}");
-    let _ = stdin.flush();
-    drop(stdin);
-    let _ = child.wait();
-    lease.keep()
-}
-
-/// Relays line-delimited JSON-RPC messages over localhost HTTP to a session's MCP channel.
-pub struct McpHttpBridge {
-    host: String,
-    port: u16,
-    path: String,
-    token: String,
-    closed: AtomicBool,
-}
-
-impl McpHttpBridge {
-    pub fn new(url: &str, token: impl Into<String>) -> Result<Self, String> {
-        let parsed = Url::parse(url).map_err(|e| e.to_string())?;
-        if parsed.scheme() != "http" || parsed.host_str() != Some("127.0.0.1") {
-            return Err("HikariSub's tools channel is on 127.0.0.1 only.".to_owned());
-        }
-        let port = parsed.port().ok_or("missing port")?;
-        Ok(Self {
-            host: "127.0.0.1".to_owned(),
-            port,
-            path: parsed.path().to_owned(),
-            token: token.into(),
-            closed: AtomicBool::new(false),
-        })
-    }
-
-    pub fn relay_line(&self, json_line: &str) -> Result<Option<String>, String> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err("closed".to_owned());
-        }
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port))
-            .map_err(|_| "HikariSub closed this session's tools channel.".to_owned())?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let req = format!(
-            "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
-            self.path,
-            self.port,
-            self.token,
-            json_line.len(),
-            json_line
-        );
-        stream
-            .write_all(req.as_bytes())
-            .and_then(|_| stream.flush())
-            .map_err(|_| "HikariSub closed this session's tools channel.".to_owned())?;
-        let mut resp = String::new();
-        let _ = stream.read_to_string(&mut resp);
-        let status = resp
-            .lines()
-            .next()
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(0);
-        if matches!(status, 0 | 401 | 403 | 404) {
-            self.closed.store(true, Ordering::SeqCst);
-            return Err("HikariSub closed this session's tools channel.".to_owned());
-        }
-        let body = resp.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-        if body.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(body.to_owned()))
-        }
-    }
-
-    pub fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-    }
-}
-
-pub type BrokerNotify = Arc<dyn Fn(&str, Value) + Send + Sync>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FinalizeState {
-    Pending,
-    Running(thread::ThreadId),
-    Done,
-}
-
-struct FinalizeGuard<'a>(&'a (Mutex<FinalizeState>, Condvar));
-
-impl Drop for FinalizeGuard<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.0.lock().expect("finalize mutex");
-        *state = FinalizeState::Done;
-        self.0.1.notify_all();
-    }
-}
-
-struct FinalizingEntryGuard {
-    table: Arc<Mutex<BrokerTable>>,
-    id: u64,
-}
-
-impl Drop for FinalizingEntryGuard {
-    fn drop(&mut self) {
-        self.table
-            .lock()
-            .expect("broker table")
-            .finalizing
-            .remove(&self.id);
-    }
-}
-
-#[derive(Default)]
-struct BrokerTable {
-    running: HashMap<u64, Arc<RunningAgent>>,
-    finalizing: HashMap<u64, Arc<RunningAgent>>,
+enum Stage {
+    Starting,
+    Running {
+        process: Box<dyn ProcessHandle>,
+        after: Option<AfterHook>,
+    },
+    Ended,
 }
 
 struct RunningAgent {
-    agent_name: String,
-    child: Arc<Mutex<Option<Box<dyn ProcessHandle>>>>,
-    stdin: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
-    guard: Option<Arc<Mutex<Box<dyn AgentGuard>>>>,
-    after: Option<AfterHook>,
-    channel_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    finalize_state: (Mutex<FinalizeState>, Condvar),
+    id: u64,
+    name: String,
+    guarded: Option<Mutex<Guarded>>,
+    input: Mutex<Option<Sender<Vec<u8>>>>,
+    channel: Mutex<Option<McpServer>>,
+    stage: Mutex<Stage>,
+    ending: Once,
 }
 
 impl RunningAgent {
-    fn wait_finalized(&self) {
-        let (lock, cv) = &self.finalize_state;
-        let current = thread::current().id();
-        let mut state = lock.lock().expect("finalize mutex");
-        loop {
-            match *state {
-                FinalizeState::Done => return,
-                FinalizeState::Running(owner) if owner == current => return,
-                FinalizeState::Pending | FinalizeState::Running(_) => {
-                    state = cv.wait(state).expect("finalize mutex");
-                }
-            }
+    fn send(&self, data: Vec<u8>) {
+        if !data.is_empty()
+            && let Some(input) = &*self.input.lock().expect("agent input")
+        {
+            let _ = input.send(data);
         }
     }
 
-    fn finalize(&self, id: u64, code: i32, notify: &Option<BrokerNotify>) {
-        let (lock, cv) = &self.finalize_state;
-        let current = thread::current().id();
-        {
-            let mut state = lock.lock().expect("finalize mutex");
-            loop {
-                match *state {
-                    FinalizeState::Pending => {
-                        *state = FinalizeState::Running(current);
-                        break;
-                    }
-                    FinalizeState::Running(owner) if owner == current => return,
-                    FinalizeState::Running(_) => {
-                        state = cv.wait(state).expect("finalize mutex");
-                    }
-                    FinalizeState::Done => return,
-                }
-            }
+    /// Lets only this agent's own processes use its pipe. A client that comes while the agent
+    /// starts waits until it has started.
+    fn admits(self: &Arc<Self>) -> PipeAdmits {
+        let agent = Arc::downgrade(self);
+        Box::new(move |pid| {
+            agent
+                .upgrade()
+                .is_some_and(|agent| match &*agent.stage.lock().expect("agent stage") {
+                    Stage::Running { process, .. } => process.runs(pid),
+                    Stage::Starting | Stage::Ended => false,
+                })
+        })
+    }
+
+    /// What the guard leaves for the sidecar of what `from` said, or nothing when a line is over
+    /// the limit.
+    fn route(&self, guarded: &Mutex<Guarded>, data: &[u8], from: Side) -> Option<Vec<u8>> {
+        let mut guarded = guarded.lock().expect("agent guard");
+        let Guarded {
+            guard,
+            sidecar_line,
+            agent_line,
+        } = &mut *guarded;
+        let partial = match from {
+            Side::Sidecar => sidecar_line,
+            Side::Agent => agent_line,
+        };
+        let mut to_sidecar = Vec::new();
+        for line in take_lines(partial, data)? {
+            let lines = match from {
+                Side::Sidecar => guard.on_sidecar_line(&line),
+                Side::Agent => guard.on_agent_line(&line),
+            };
+            self.send(joined(&lines.to_agent));
+            to_sidecar.extend(joined(&lines.to_sidecar));
         }
-        let _done = FinalizeGuard(&self.finalize_state);
-        self.stdin.lock().expect("stdin mutex").take();
-        if let Some(close) = self.channel_close.lock().expect("ch mutex").take() {
-            close();
-        }
-        if let Some(after) = &self.after {
-            after();
-        }
-        if let Some(cb) = notify {
-            cb(AGENT_EXIT, json!({ "id": id, "code": code }));
-        }
+        Some(to_sidecar)
     }
 }
 
-/// Manages host-side external agent subprocesses (`claude`, `codex`, `antigravity`, custom ACP),
-/// enforcing argument validation, env allowlists, sandbox helpers, before/after hooks, and guards.
-pub struct AgentBroker {
+/// What one start needs once it has been allowed.
+struct Launch {
+    process: ProcessStart,
+    sandbox: Option<Sandbox>,
+    before: Option<BeforeHook>,
+    after: Option<AfterHook>,
+    input: Receiver<Vec<u8>>,
+}
+
+#[derive(Default)]
+struct Table {
+    closed: bool,
+    agents: HashMap<u64, Arc<RunningAgent>>,
+}
+
+struct Shared {
     specs: Mutex<BTreeMap<String, AgentSpec>>,
-    table: Arc<Mutex<BrokerTable>>,
-    notify: Arc<Mutex<Option<BrokerNotify>>>,
-    next_id: AtomicU64,
+    table: Mutex<Table>,
+    notify: Mutex<Option<AgentNotify>>,
+    host: Arc<Mutex<Option<WeakSidecarHost>>>,
     launcher: Option<Arc<dyn SandboxLauncher>>,
 }
 
-impl Default for AgentBroker {
-    fn default() -> Self {
-        Self::new()
-    }
+/// Answers the sidecar's `_hikari/agent.*` requests: starts the agents the app knows, each in its
+/// own sandbox and under the process number the sidecar picked, and relays their stdio as
+/// `_hikari/agent.output` and `_hikari/agent.exit` notifications. Every agent ends with the sidecar
+/// that started it.
+pub struct AgentBroker {
+    shared: Arc<Shared>,
 }
 
 impl AgentBroker {
-    pub fn new() -> Self {
+    pub fn new(launcher: Option<Arc<dyn SandboxLauncher>>) -> Self {
         Self {
-            specs: Mutex::new(BTreeMap::new()),
-            table: Arc::new(Mutex::new(BrokerTable::default())),
-            notify: Arc::new(Mutex::new(None)),
-            next_id: AtomicU64::new(1),
-            launcher: None,
+            shared: Arc::new(Shared {
+                specs: Mutex::default(),
+                table: Mutex::default(),
+                notify: Mutex::default(),
+                host: Arc::default(),
+                launcher,
+            }),
         }
     }
 
-    pub fn with_launcher(launcher: Option<Arc<dyn SandboxLauncher>>) -> Self {
-        let mut broker = Self::new();
-        broker.launcher = launcher;
-        broker
-    }
-
-    pub fn register(&self, name: impl Into<String>, spec: AgentSpec) {
-        self.specs
+    pub fn register(&self, agent: impl Into<String>, spec: AgentSpec) {
+        self.shared
+            .specs
             .lock()
-            .expect("broker specs")
-            .insert(name.into(), spec);
+            .expect("agent specs")
+            .insert(agent.into(), spec);
     }
 
-    pub fn unregister(&self, name: &str) {
-        self.specs.lock().expect("broker specs").remove(name);
+    /// Starts no more of `agent`; those running go on.
+    pub fn unregister(&self, agent: &str) {
+        self.shared.specs.lock().expect("agent specs").remove(agent);
     }
 
-    pub fn has_spec(&self, name: &str) -> bool {
-        self.specs.lock().expect("broker specs").contains_key(name)
-    }
-
-    pub fn spec_names(&self) -> Vec<String> {
-        self.specs
+    pub fn has_spec(&self, agent: &str) -> bool {
+        self.shared
+            .specs
             .lock()
-            .expect("broker specs")
-            .keys()
-            .cloned()
-            .collect()
+            .expect("agent specs")
+            .contains_key(agent)
     }
 
-    pub fn attach(self: &Arc<Self>, host: &crate::sidecar_host::AiSidecarHost) {
-        let weak_host = host.weak();
+    pub fn attach(&self, host: &AiSidecarHost) {
+        *self.shared.host.lock().expect("agent host") = Some(host.weak());
+        let notified = host.weak();
         self.set_notify(Arc::new(move |method, params| {
-            weak_host.notify(method, params);
+            notified.notify(method, params)
         }));
-        let b_start = Arc::clone(self);
-        host.handle(
-            AGENT_START,
-            Arc::new(move |params, req| {
-                let agent = params.get("agent").and_then(Value::as_str).unwrap_or("");
-                let args: Vec<String> = params
-                    .get("args")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let mut env = BTreeMap::new();
-                if let Some(obj) = params.get("env").and_then(Value::as_object) {
-                    for (k, v) in obj {
-                        if let Some(s) = v.as_str() {
-                            env.insert(k.clone(), s.to_owned());
-                        }
+        for method in [AGENT_START, AGENT_WRITE, AGENT_CLOSE_INPUT, AGENT_KILL] {
+            let shared = Arc::downgrade(&self.shared);
+            host.handle(
+                method,
+                Arc::new(move |params, request| {
+                    let answer = move |result: Result<Value, Refusal>| match result {
+                        Ok(value) => request.respond(value),
+                        Err((code, why)) => request.fail(code, why, Value::Null),
+                    };
+                    match shared.upgrade() {
+                        Some(shared) => shared.call(method, &params, Box::new(answer)),
+                        None => answer(Err(busy("agents aren't available"))),
                     }
-                }
-                let session_id = params
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                match b_start.start(agent, &args, &env, session_id) {
-                    Ok(id) => req.respond(json!({ "id": id })),
-                    Err(msg) => {
-                        req.fail(crate::sidecar_host::rpc::HIKARI_API_ERROR, msg, Value::Null)
-                    }
-                }
-            }),
-        );
-        let b_write = Arc::clone(self);
-        host.handle(
-            AGENT_WRITE,
-            Arc::new(move |params, req| {
-                let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);
-                let data = params.get("data").and_then(Value::as_str).unwrap_or("");
-                match b_write.write(id, data) {
-                    Ok(()) => req.respond(Value::Null),
-                    Err(msg) => {
-                        req.fail(crate::sidecar_host::rpc::HIKARI_API_ERROR, msg, Value::Null)
-                    }
-                }
-            }),
-        );
-        let b_kill = Arc::clone(self);
-        host.handle(
-            AGENT_KILL,
-            Arc::new(move |params, req| {
-                let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);
-                b_kill.kill(id);
-                req.respond(Value::Null);
-            }),
-        );
+                }),
+            );
+        }
+        let shared = Arc::downgrade(&self.shared);
+        host.on_process_ended(Arc::new(move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.kill_all();
+            }
+        }));
     }
 
-    pub fn set_notify(&self, notify: BrokerNotify) {
-        *self.notify.lock().expect("broker notify") = Some(notify);
+    pub fn set_notify(&self, notify: AgentNotify) {
+        *self.shared.notify.lock().expect("agent notify") = Some(notify);
+    }
+
+    /// Answers one `_hikari/agent.*` request.
+    pub fn call(&self, method: &str, params: &Value, answer: AgentAnswer) {
+        self.shared.call(method, params, answer);
     }
 
     pub fn running_count(&self) -> usize {
-        self.table.lock().expect("broker table").running.len()
+        self.shared.agents(|_| true).len()
     }
 
     pub fn running_for(&self, agent: &str) -> usize {
-        self.table
-            .lock()
-            .expect("broker table")
-            .running
-            .values()
-            .filter(|r| r.agent_name == agent)
-            .count()
+        self.shared.agents(|running| running.name == agent).len()
     }
 
-    pub fn start(
-        &self,
-        agent: &str,
-        sidecar_args: &[String],
-        sidecar_env: &BTreeMap<String, String>,
-        session_id: &str,
-    ) -> Result<u64, String> {
-        let spec = self
-            .specs
-            .lock()
-            .expect("broker specs")
-            .get(agent)
-            .cloned()
-            .ok_or_else(|| format!("unknown agent {agent}"))?;
-
-        if self.running_count() >= MAX_RUNNING_AGENTS {
-            return Err("too many agents running".to_owned());
-        }
-        if !spec.allow_sidecar_arguments && !sidecar_args.is_empty() {
-            return Err(format!("{agent} does not accept sidecar arguments"));
-        }
-        if let Some(validator) = &spec.validate_arguments {
-            validator(sidecar_args)?;
-        }
-        let sandbox = match &spec.sandbox {
-            Some(profile) => {
-                let launcher = self
-                    .launcher
-                    .as_ref()
-                    .ok_or_else(|| format!("{agent} needs a sandbox and this app has none"))?;
-                let coverage = launcher.coverage(profile);
-                if spec.confined && !coverage.complete() {
-                    return Err(format!(
-                        "the sandbox can't apply here: {}",
-                        coverage.missing
-                    ));
-                }
-                if profile.low_rights_helper.is_some() && !coverage.missing.is_empty() {
-                    return Err(format!(
-                        "the agent can't start at low rights: {}",
-                        coverage.missing
-                    ));
-                }
-                warn_incomplete(agent, &coverage);
-                Some((profile, launcher))
-            }
-            None if spec.confined => {
-                return Err(format!(
-                    "{agent} may only run in a sandbox and has no profile"
-                ));
-            }
-            None => None,
-        };
-
-        if let Some(before) = &spec.before {
-            before()?;
-        }
-
-        let channel_handle = if let Some(ch_fn) = &spec.channel {
-            match ch_fn(session_id) {
-                Ok(h) => Some(h),
-                Err(e) => {
-                    if let Some(after) = &spec.after {
-                        after();
-                    }
-                    return Err(e);
-                }
-            }
-        } else {
-            None
-        };
-
-        let mut env = if spec.confined {
-            BTreeMap::new()
-        } else {
-            sidecar_environment(&current_environment())
-        };
-        env.extend(spec.environment.clone());
-        for (k, v) in sidecar_env {
-            if spec.allowed_env.contains(k) {
-                env.insert(k.clone(), v.clone());
-            }
-        }
-        if let Some(ch) = &channel_handle {
-            env.insert("HIKARI_MCP_URL".to_owned(), ch.url.clone());
-            env.insert("HIKARI_MCP_TOKEN".to_owned(), ch.token.clone());
-        }
-        if let Some(work_dir) = &spec.working_directory {
-            let _ = fs::create_dir_all(work_dir);
-            if spec.sandbox.is_some() {
-                let tmp = work_dir.join("tmp");
-                let _ = fs::create_dir_all(&tmp);
-                let tmp_s = tmp.to_string_lossy().into_owned();
-                for k in ["TMPDIR", "TEMP", "TMP"] {
-                    env.insert(k.to_owned(), tmp_s.clone());
-                }
-            }
-        }
-
-        let mut args = spec.arguments.clone();
-        if spec.allow_sidecar_arguments {
-            args.extend_from_slice(sidecar_args);
-        }
-
-        let start = ProcessStart {
-            program: spec.program.clone(),
-            arguments: args,
-            environment: env,
-            working_directory: spec.working_directory.clone(),
-        };
-        let started = match sandbox {
-            Some((profile, launcher)) => launcher.start(profile, &start),
-            None => start_unconfined(&start),
-        };
-        let StartedProcess {
-            handle,
-            stdin,
-            stdout,
-            mut stderr,
-        } = match started {
-            Ok(started) => started,
-            Err(e) => {
-                if let Some(mut ch) = channel_handle
-                    && let Some(close) = ch.on_close.take()
-                {
-                    close();
-                }
-                if let Some(after) = &spec.after {
-                    after();
-                }
-                return Err(format!("failed to start {agent}: {e}"));
-            }
-        };
-
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
-        let guard = spec
-            .guard
-            .as_ref()
-            .map(|f| Arc::new(Mutex::new(f(session_id))));
-        let running = Arc::new(RunningAgent {
-            agent_name: agent.to_owned(),
-            child: Arc::new(Mutex::new(Some(handle))),
-            stdin: Arc::new(Mutex::new(Some(stdin))),
-            guard,
-            after: spec.after.clone(),
-            channel_close: Mutex::new(channel_handle.and_then(|mut c| c.on_close.take())),
-            finalize_state: (Mutex::new(FinalizeState::Pending), Condvar::new()),
-        });
-
-        self.table
-            .lock()
-            .expect("broker table")
-            .running
-            .insert(id, Arc::clone(&running));
-
-        {
-            let running_out = Arc::downgrade(&running);
-            let table_arc = Arc::clone(&self.table);
-            let notify_arc = Arc::clone(&self.notify);
-            thread::spawn(move || {
-                const MAX_AGENT_LINE_BYTES: usize = 16 << 20;
-                let mut reader = BufReader::new(stdout);
-                let mut buf = Vec::new();
-                loop {
-                    match read_bounded_line(&mut reader, &mut buf, MAX_AGENT_LINE_BYTES) {
-                        BoundedLine::Eof => break,
-                        BoundedLine::Overflow => continue,
-                        BoundedLine::Line => {
-                            let Some(running_out) = running_out.upgrade() else {
-                                break;
-                            };
-                            let text = String::from_utf8_lossy(&buf);
-                            let trimmed = text.trim_end_matches(['\r', '\n']);
-                            let routed = if let Some(g) = &running_out.guard {
-                                g.lock().expect("guard mutex").on_agent_line(trimmed)
-                            } else {
-                                GuardLines {
-                                    to_agent: Vec::new(),
-                                    to_sidecar: vec![trimmed.to_owned()],
-                                }
-                            };
-                            if !routed.to_agent.is_empty()
-                                && let Some(stdin) =
-                                    running_out.stdin.lock().expect("stdin mutex").as_mut()
-                            {
-                                for back in routed.to_agent {
-                                    let _ = writeln!(stdin, "{back}");
-                                }
-                                let _ = stdin.flush();
-                            }
-                            if let Some(cb) = notify_arc.lock().expect("notify").clone() {
-                                for out_line in routed.to_sidecar {
-                                    cb(
-                                        AGENT_OUTPUT,
-                                        json!({ "id": id, "data": format!("{out_line}\n"), "stderr": false }),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(running_out) = running_out.upgrade() {
-                    let code = running_out
-                        .child
-                        .lock()
-                        .expect("child mutex")
-                        .as_mut()
-                        .and_then(|c| c.wait().ok())
-                        .unwrap_or(-1);
-                    let _fin_guard = {
-                        let mut table = table_arc.lock().expect("broker table");
-                        table.running.remove(&id).map(|_| {
-                            table.finalizing.insert(id, Arc::clone(&running_out));
-                            FinalizingEntryGuard {
-                                table: Arc::clone(&table_arc),
-                                id,
-                            }
-                        })
-                    };
-                    let cb = notify_arc.lock().expect("notify").clone();
-                    running_out.finalize(id, code, &cb);
-                }
-            });
-        }
-
-        Ok(id)
-    }
-
-    pub fn write(&self, id: u64, data: &str) -> Result<(), String> {
-        let entry = self
-            .table
-            .lock()
-            .expect("broker table")
-            .running
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| "unknown agent id".to_owned())?;
-        for raw_line in data.lines() {
-            let routed = if let Some(g) = &entry.guard {
-                g.lock().expect("guard mutex").on_sidecar_line(raw_line)
-            } else {
-                GuardLines {
-                    to_agent: vec![raw_line.to_owned()],
-                    to_sidecar: Vec::new(),
-                }
-            };
-            if !routed.to_agent.is_empty()
-                && let Some(stdin) = entry.stdin.lock().expect("stdin mutex").as_mut()
-            {
-                for l in routed.to_agent {
-                    let _ = writeln!(stdin, "{l}");
-                }
-                let _ = stdin.flush();
-            }
-            if !routed.to_sidecar.is_empty()
-                && let Some(cb) = self.notify.lock().expect("notify").clone()
-            {
-                for l in routed.to_sidecar {
-                    cb(
-                        AGENT_OUTPUT,
-                        json!({ "id": id, "data": format!("{l}\n"), "stderr": false }),
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub fn kill(&self, id: u64) {
-        let (removed, finalizing) = {
-            let mut table = self.table.lock().expect("broker table");
-            if let Some(entry) = table.running.remove(&id) {
-                table.finalizing.insert(id, Arc::clone(&entry));
-                (
-                    Some((
-                        entry,
-                        FinalizingEntryGuard {
-                            table: Arc::clone(&self.table),
-                            id,
-                        },
-                    )),
-                    None,
-                )
-            } else {
-                (None, table.finalizing.get(&id).cloned())
-            }
-        };
-        if let Some((entry, _fin_guard)) = removed {
-            entry.stdin.lock().expect("stdin mutex").take();
-            if let Some(mut child) = entry.child.lock().expect("child mutex").take() {
-                child.kill_tree();
-            }
-            let cb = self.notify.lock().expect("notify").clone();
-            entry.finalize(id, -1, &cb);
-        } else if let Some(entry) = finalizing {
-            entry.wait_finalized();
-        }
-    }
-
+    /// Kills every process of `agent` and reports each exit, as `agent.kill` does for one.
     pub fn kill_agent(&self, agent: &str) {
-        let ids: Vec<u64> = {
-            let table = self.table.lock().expect("broker table");
-            table
-                .running
-                .iter()
-                .chain(table.finalizing.iter())
-                .filter(|(_, r)| r.agent_name == agent)
-                .map(|(&id, _)| id)
-                .collect()
-        };
-        for id in ids {
-            self.kill(id);
+        for running in self.shared.agents(|running| running.name == agent) {
+            self.shared.end(&running, Some(-1));
         }
     }
 
     pub fn kill_all(&self) {
-        let ids: Vec<u64> = {
-            let table = self.table.lock().expect("broker table");
-            table
-                .running
-                .keys()
-                .chain(table.finalizing.keys())
-                .copied()
-                .collect()
-        };
-        for id in ids {
-            self.kill(id);
-        }
+        self.shared.kill_all();
     }
 }
 
 impl Drop for AgentBroker {
     fn drop(&mut self) {
-        self.kill_all();
+        self.shared.table.lock().expect("agents").closed = true;
+        self.shared.kill_all();
     }
 }
 
-enum BoundedLine {
-    Line,
-    Overflow,
-    Eof,
-}
+impl Shared {
+    fn agents(&self, wanted: impl Fn(&RunningAgent) -> bool) -> Vec<Arc<RunningAgent>> {
+        let table = self.table.lock().expect("agents");
+        table
+            .agents
+            .values()
+            .filter(|a| wanted(a))
+            .cloned()
+            .collect()
+    }
 
-fn read_bounded_line<R: BufRead>(
-    reader: &mut R,
-    out: &mut Vec<u8>,
-    max_bytes: usize,
-) -> BoundedLine {
-    out.clear();
-    let mut overflow = false;
-    let mut saw_any = false;
-    loop {
-        let chunk = match reader.fill_buf() {
-            Ok([]) => {
-                if !saw_any {
-                    return BoundedLine::Eof;
-                }
-                return if overflow {
-                    BoundedLine::Overflow
-                } else {
-                    BoundedLine::Line
-                };
-            }
-            Ok(bytes) => bytes,
-            Err(_) => return BoundedLine::Eof,
+    fn call(self: &Arc<Self>, method: &str, params: &Value, answer: AgentAnswer) {
+        if method == AGENT_START {
+            return self.start(params, answer);
+        }
+        let agent = params["process"].as_u64().and_then(|id| {
+            let table = self.table.lock().expect("agents");
+            table.agents.get(&id).cloned()
+        });
+        let Some(agent) = agent else {
+            return answer(Err(invalid("no such agent process")));
         };
-        saw_any = true;
-        if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
-            if !overflow {
-                if out.len() + pos <= max_bytes {
-                    out.extend_from_slice(&chunk[..pos]);
-                } else {
-                    overflow = true;
-                    out.clear();
+        match method {
+            AGENT_WRITE => {
+                let data = params["data"]
+                    .as_str()
+                    .and_then(|data| hikari_base64::decode(data.as_bytes()));
+                let Some(data) = data else {
+                    return answer(Err(invalid("data must be base64")));
+                };
+                self.write(&agent, data);
+            }
+            AGENT_CLOSE_INPUT => drop(agent.input.lock().expect("agent input").take()),
+            AGENT_KILL => self.end(&agent, Some(-1)),
+            _ => {
+                let why = format!("unknown method {method}");
+                return answer(Err((rpc::METHOD_NOT_FOUND, why)));
+            }
+        }
+        answer(Ok(json!({})));
+    }
+
+    fn start(self: &Arc<Self>, params: &Value, answer: AgentAnswer) {
+        match self.admit(params) {
+            Ok((agent, launch)) => {
+                let shared = Arc::clone(self);
+                thread::spawn(move || shared.launch(&agent, launch, answer));
+            }
+            Err(refusal) => answer(Err(refusal)),
+        }
+    }
+
+    /// Checks a start against the agent's spec and opens its tools channel.
+    fn admit(&self, params: &Value) -> Result<(Arc<RunningAgent>, Launch), Refusal> {
+        let name = params["agent"].as_str().unwrap_or_default();
+        let spec = self.specs.lock().expect("agent specs").get(name).cloned();
+        let spec = spec.ok_or_else(|| invalid("Hikari doesn't know that agent"))?;
+        let id = params["process"]
+            .as_u64()
+            .filter(|&id| id > 0)
+            .ok_or_else(|| invalid("process must be a positive number"))?;
+        let mut arguments = sidecar_arguments(&params["args"])?;
+        if let Some(validate) = &spec.validate_arguments {
+            validate(&arguments).map_err(invalid)?;
+        }
+        let sandbox = self.sandbox_for(name, &spec)?;
+
+        let mut environment = if spec.confined {
+            BTreeMap::new()
+        } else {
+            sidecar_environment(&current_environment())
+        };
+        environment.extend(spec.environment);
+        for (variable, value) in params["env"].as_object().into_iter().flatten() {
+            if let Some(value) = value.as_str()
+                && spec.allowed_env.contains(variable)
+            {
+                environment.insert(variable.clone(), value.to_owned());
+            }
+        }
+
+        let mut guard = spec.guard.as_ref().map(|make| make());
+        let mut channel = None;
+        let mut pipe = None;
+        if spec.channel_arguments.is_some() || spec.channel_guard.is_some() {
+            let session = params["session"].as_str().filter(|s| !s.is_empty());
+            let session =
+                session.ok_or_else(|| invalid("this agent needs the session it serves"))?;
+            let host = Arc::clone(&self.host);
+            let token = new_mcp_token();
+            let server = McpServer::new(
+                Arc::new(move || host.lock().expect("agent host").clone()),
+                token.clone(),
+            );
+            server.set_channel(session);
+            let (address, opened) = ChannelAddress::open(&server, sandbox.as_ref())
+                .map_err(|why| busy(format!("Hikari's tools channel didn't open: {why}")))?;
+            if let Some(point_at) = &spec.channel_arguments {
+                arguments = [point_at(&address), arguments].concat();
+                environment.insert(MCP_TOKEN_VARIABLE.to_owned(), token.clone());
+            }
+            if let Some(make) = &spec.channel_guard {
+                guard = Some(make(&address, &token));
+            }
+            channel = Some(server);
+            pipe = opened;
+        }
+
+        let arguments = [spec.arguments, arguments].concat();
+        let (input, receiver) = mpsc::channel();
+        let agent = Arc::new(RunningAgent {
+            id,
+            name: name.to_owned(),
+            guarded: guard.map(|guard| {
+                Mutex::new(Guarded {
+                    guard,
+                    sidecar_line: Vec::new(),
+                    agent_line: Vec::new(),
+                })
+            }),
+            input: Mutex::new(Some(input)),
+            channel: Mutex::new(channel),
+            stage: Mutex::new(Stage::Starting),
+            ending: Once::new(),
+        });
+        self.keep(Arc::clone(&agent))?;
+        if let (Some(pipe), Some(server)) = (pipe, &*agent.channel.lock().expect("agent channel")) {
+            server.listen_pipe(pipe, agent.admits());
+        }
+        Ok((
+            agent,
+            Launch {
+                process: ProcessStart {
+                    program: spec.program,
+                    arguments,
+                    environment,
+                    working_directory: spec.working_directory,
+                },
+                sandbox,
+                before: spec.before,
+                after: spec.after,
+                input: receiver,
+            },
+        ))
+    }
+
+    fn sandbox_for(&self, name: &str, spec: &AgentSpec) -> Result<Option<Sandbox>, Refusal> {
+        let Some(profile) = &spec.sandbox else {
+            return if spec.confined {
+                Err(busy(format!(
+                    "{name} may only run in a sandbox and has no profile"
+                )))
+            } else {
+                Ok(None)
+            };
+        };
+        let launcher = self
+            .launcher
+            .as_ref()
+            .ok_or_else(|| busy(format!("{name} needs a sandbox and this app has none")))?;
+        let coverage = launcher.coverage(profile);
+        if spec.confined && !coverage.complete() {
+            return Err(busy(format!(
+                "the sandbox can't apply here: {}",
+                coverage.missing
+            )));
+        }
+        if profile.low_rights_helper.is_some() && !coverage.missing.is_empty() {
+            return Err(busy(format!(
+                "the agent can't start at low rights: {}",
+                coverage.missing
+            )));
+        }
+        warn_incomplete(name, &coverage);
+        Ok(Some(Sandbox {
+            profile: profile.clone(),
+            launcher: Arc::clone(launcher),
+        }))
+    }
+
+    fn keep(&self, agent: Arc<RunningAgent>) -> Result<(), Refusal> {
+        let mut table = self.table.lock().expect("agents");
+        if table.closed {
+            return Err(busy("agents aren't available"));
+        }
+        let full = table.agents.len() >= MAX_RUNNING_AGENTS;
+        match table.agents.entry(agent.id) {
+            Entry::Occupied(_) => Err(invalid("that process is already running")),
+            Entry::Vacant(_) if full => Err(busy("too many agents are running")),
+            Entry::Vacant(place) => {
+                place.insert(agent);
+                Ok(())
+            }
+        }
+    }
+
+    fn launch(self: &Arc<Self>, agent: &Arc<RunningAgent>, launch: Launch, answer: AgentAnswer) {
+        let allowed = launch.before.as_ref().map_or(Ok(()), |before| before());
+        let after = launch.after;
+        let finish = |after: Option<AfterHook>| {
+            if let Some(after) = after {
+                after();
+            }
+        };
+        let mut stage = agent.stage.lock().expect("agent stage");
+        if matches!(*stage, Stage::Ended) {
+            drop(stage);
+            if allowed.is_ok() {
+                finish(after);
+            }
+            let why = "stopped before it started".to_owned();
+            return answer(Err((rpc::REQUEST_CANCELLED, why)));
+        }
+        if let Err(why) = allowed {
+            drop(stage);
+            self.end(agent, None);
+            return answer(Err(invalid(why)));
+        }
+        let started = match &launch.sandbox {
+            Some(sandbox) => sandbox.launcher.start(&sandbox.profile, &launch.process),
+            None => start_unconfined(&launch.process),
+        };
+        let StartedProcess {
+            handle,
+            stdin,
+            stdout,
+            stderr,
+        } = match started {
+            Ok(started) => started,
+            Err(e) => {
+                drop(stage);
+                eprintln!("warning: {} didn't start: {e}", agent.name);
+                finish(after);
+                answer(Ok(json!({})));
+                return self.end(agent, Some(-1));
+            }
+        };
+        *stage = Stage::Running {
+            process: handle,
+            after,
+        };
+        drop(stage);
+        answer(Ok(json!({})));
+
+        thread::spawn(move || feed(stdin, &launch.input));
+        let (open, outputs) = mpsc::channel();
+        self.read_from(agent, stdout, Stream::Stdout, open.clone());
+        self.read_from(agent, stderr, Stream::Stderr, open);
+        self.watch(agent, &outputs);
+    }
+
+    fn read_from(
+        self: &Arc<Self>,
+        agent: &Arc<RunningAgent>,
+        mut from: Box<dyn Read + Send>,
+        stream: Stream,
+        open: Sender<()>,
+    ) {
+        let (shared, agent) = (Arc::clone(self), Arc::clone(agent));
+        thread::spawn(move || {
+            let mut buffer = vec![0; 64 << 10];
+            loop {
+                match from.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => shared.output(&agent, &buffer[..read], stream),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
                 }
             }
-            reader.consume(pos + 1);
-            return if overflow {
-                BoundedLine::Overflow
+            drop(open);
+        });
+    }
+
+    /// Waits for the process to end, then for the rest of what it printed.
+    fn watch(&self, agent: &RunningAgent, outputs: &Receiver<()>) {
+        let mut printing = true;
+        loop {
+            if printing {
+                printing = outputs.recv_timeout(EXIT_CHECK) != Err(RecvTimeoutError::Disconnected);
             } else {
-                BoundedLine::Line
-            };
-        }
-        let len = chunk.len();
-        if !overflow {
-            if out.len() + len <= max_bytes {
-                out.extend_from_slice(chunk);
-            } else {
-                overflow = true;
-                out.clear();
+                thread::sleep(CLOSING_EXIT_CHECK);
             }
+            let mut stage = agent.stage.lock().expect("agent stage");
+            let Stage::Running { process, .. } = &mut *stage else {
+                return;
+            };
+            let code = match process.wait_timeout(Duration::ZERO) {
+                Ok(None) => continue,
+                Ok(Some(code)) => code,
+                Err(_) => -1,
+            };
+            if printing {
+                process.kill_tree();
+                drop(stage);
+                let _ = outputs.recv_timeout(LEFT_OVER_OUTPUT_WAIT);
+            } else {
+                drop(stage);
+            }
+            return self.end(agent, Some(code));
         }
-        reader.consume(len);
+    }
+
+    fn write(&self, agent: &RunningAgent, data: Vec<u8>) {
+        match &agent.guarded {
+            None => agent.send(data),
+            Some(guarded) => self.pass(agent, agent.route(guarded, &data, Side::Sidecar)),
+        }
+    }
+
+    fn output(&self, agent: &RunningAgent, data: &[u8], stream: Stream) {
+        match (&agent.guarded, stream) {
+            (Some(guarded), Stream::Stdout) => {
+                self.pass(agent, agent.route(guarded, data, Side::Agent));
+            }
+            _ => self.tell_output(agent, data, stream),
+        }
+    }
+
+    fn pass(&self, agent: &RunningAgent, routed: Option<Vec<u8>>) {
+        match routed {
+            Some(lines) => self.tell_output(agent, &lines, Stream::Stdout),
+            None => self.end(agent, Some(-1)),
+        }
+    }
+
+    fn tell_output(&self, agent: &RunningAgent, data: &[u8], stream: Stream) {
+        if data.is_empty() || !self.table.lock().expect("agents").holds(agent) {
+            return;
+        }
+        let stream = match stream {
+            Stream::Stdout => "stdout",
+            Stream::Stderr => "stderr",
+        };
+        self.tell(
+            AGENT_OUTPUT,
+            json!({ "process": agent.id, "stream": stream, "data": hikari_base64::encode(data) }),
+        );
+    }
+
+    fn tell(&self, method: &str, params: Value) {
+        let notify = self.notify.lock().expect("agent notify").clone();
+        if let Some(notify) = notify {
+            notify(method, params);
+        }
+    }
+
+    /// Ends `agent` once, whoever asks first; the others wait until it has ended. Tells the sidecar
+    /// when there is an exit code to report.
+    fn end(&self, agent: &RunningAgent, code: Option<i32>) {
+        agent.ending.call_once(|| {
+            let stage =
+                std::mem::replace(&mut *agent.stage.lock().expect("agent stage"), Stage::Ended);
+            drop(agent.input.lock().expect("agent input").take());
+            let after = match stage {
+                Stage::Running { mut process, after } => {
+                    process.kill_tree();
+                    after
+                }
+                Stage::Starting | Stage::Ended => None,
+            };
+            drop(agent.channel.lock().expect("agent channel").take());
+            if let Some(after) = after {
+                after();
+            }
+            self.table.lock().expect("agents").agents.remove(&agent.id);
+            if let Some(code) = code {
+                self.tell(AGENT_EXIT, json!({ "process": agent.id, "code": code }));
+            }
+        });
+    }
+
+    fn kill_all(&self) {
+        for agent in self.agents(|_| true) {
+            self.end(&agent, None);
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl Table {
+    fn holds(&self, agent: &RunningAgent) -> bool {
+        self.agents
+            .get(&agent.id)
+            .is_some_and(|held| std::ptr::eq(Arc::as_ptr(held), agent))
+    }
+}
 
-    #[test]
-    fn claude_arguments_refuses_bypass_folders_plugins_settings_and_outside_servers() {
-        for bad in [
-            vec!["--dangerously-skip-permissions"],
-            vec!["--allow-dangerously-skip-permissions"],
-            vec!["--add-dir", "/tmp"],
-            vec!["--plugin-dir=/tmp"],
-            vec!["--plugin-dir-no-mcp", "/tmp"],
-            vec!["--settings", "/tmp/s.json"],
-            vec!["--managed-settings", "/tmp/m.json"],
-            vec![
-                "--mcp-config",
-                r#"{"mcpServers":{"x":{"type":"stdio","command":"sh"}}}"#,
-            ],
-        ] {
-            let owned: Vec<String> = bad.into_iter().map(str::to_owned).collect();
-            assert!(validate_claude_arguments(&owned).is_err(), "{owned:?}");
+fn sidecar_arguments(arguments: &Value) -> Result<Vec<String>, Refusal> {
+    if arguments.is_null() {
+        return Ok(Vec::new());
+    }
+    arguments
+        .as_array()
+        .and_then(|list| list.iter().map(|a| a.as_str().map(str::to_owned)).collect())
+        .ok_or_else(|| invalid("args must be strings"))
+}
+
+fn feed(mut stdin: Box<dyn Write + Send>, input: &Receiver<Vec<u8>>) {
+    for data in input {
+        if stdin.write_all(&data).and_then(|()| stdin.flush()).is_err() {
+            break;
         }
-        let ok = vec![
-            "--mcp-config".to_owned(),
-            r#"{"mcpServers":{"hikari":{"type":"sdk"}}}"#.to_owned(),
-            "--model".to_owned(),
-            "claude-sonnet".to_owned(),
-        ];
-        assert!(validate_claude_arguments(&ok).is_ok());
-    }
-
-    #[test]
-    fn agent_specs_claude_writes_only_own_state_and_sidecar_sets_only_markers() {
-        let spec = claude_agent("/usr/bin/claude", "/home/u/.hikari/claude");
-        let sb = spec.sandbox.unwrap();
-        assert_eq!(sb.read_write, vec![PathBuf::from("/home/u/.hikari/claude")]);
-        assert!(spec.allowed_env.contains("CLAUDE_CODE_ENTRYPOINT"));
-        assert!(!spec.allowed_env.contains("OPENAI_API_KEY"));
-    }
-
-    #[test]
-    fn agent_specs_claude_from_npm_opens_only_own_program() {
-        let prog = PathBuf::from("/home/u/.npm/node_modules/@anthropic-ai/claude-code/cli.js");
-        let spec = claude_agent(&prog, "/home/u/.hikari/claude");
-        let sb = spec.sandbox.unwrap();
-        assert_eq!(sb.read_execute, vec![prog]);
-    }
-
-    #[test]
-    fn agent_specs_codex_runs_native_binary_with_hikari_home() {
-        let native = PathBuf::from("/opt/codex-native/codex");
-        let home = PathBuf::from("/home/u/.hikari/codex-home");
-        let spec = codex_agent(
-            "/usr/bin/codex.js",
-            Some(native.clone()),
-            &home,
-            "/bin/hikari",
-        );
-        assert_eq!(spec.program, native);
-        assert_eq!(
-            spec.environment.get("CODEX_HOME").map(String::as_str),
-            Some("/home/u/.hikari/codex-home")
-        );
-        assert!(!spec.allow_sidecar_arguments);
-    }
-
-    #[test]
-    fn agent_specs_acp_writes_only_own_state_and_takes_no_sidecar_args() {
-        let spec = acp_agent(
-            "/usr/bin/my-acp",
-            "/state/acp",
-            "/work/acp",
-            "/bin/hikari",
-            false,
-        );
-        assert!(!spec.allow_sidecar_arguments);
-        assert_eq!(
-            spec.sandbox.unwrap().read_write,
-            vec![PathBuf::from("/state/acp"), PathBuf::from("/work/acp")]
-        );
-    }
-
-    #[test]
-    fn acp_guard_only_session_methods_pass_and_no_fs_or_terminal() {
-        let mut guard = AcpGuard::new(
-            PathBuf::from("/w"),
-            "/bin/h".to_owned(),
-            String::new(),
-            String::new(),
-            false,
-        );
-        let init = guard.on_sidecar_line(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":{"fs":{"readTextFile":true},"terminal":true}}}"#,
-        );
-        let sent: Value = serde_json::from_str(&init.to_agent[0]).unwrap();
-        assert_eq!(
-            sent["params"]["clientCapabilities"]["terminal"],
-            json!(false)
-        );
-        assert_eq!(
-            sent["params"]["clientCapabilities"]["fs"]["readTextFile"],
-            json!(false)
-        );
-
-        let blocked =
-            guard.on_sidecar_line(r#"{"jsonrpc":"2.0","id":2,"method":"fs/read_text_file"}"#);
-        assert!(blocked.to_agent.is_empty());
-        assert_eq!(blocked.to_sidecar.len(), 1);
-    }
-
-    #[test]
-    fn acp_guard_only_listed_model_option_can_be_set() {
-        let mut guard = AcpGuard::new(
-            PathBuf::from("/w"),
-            "/bin/h".to_owned(),
-            String::new(),
-            String::new(),
-            false,
-        );
-        guard.on_agent_line(
-            r#"{"jsonrpc":"2.0","id":1,"result":{"configOptions":[{"id":"model","category":"model","options":[{"value":"m1"},{"value":"m2"}]}]}}"#,
-        );
-        let ok = guard.on_sidecar_line(
-            r#"{"jsonrpc":"2.0","id":2,"method":"session/set_config_option","params":{"configId":"model","value":"m2"}}"#,
-        );
-        assert_eq!(ok.to_agent.len(), 1);
-        let bad_val = guard.on_sidecar_line(
-            r#"{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"configId":"model","value":"m99"}}"#,
-        );
-        assert!(bad_val.to_agent.is_empty());
-        assert_eq!(bad_val.to_sidecar.len(), 1);
-        let bad_cfg = guard.on_sidecar_line(
-            r#"{"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"configId":"sandbox","value":"off"}}"#,
-        );
-        assert!(bad_cfg.to_agent.is_empty());
-    }
-
-    #[test]
-    fn acp_guard_allows_only_hikari_tools_and_rejects_other_permissions() {
-        let mut guard = AcpGuard::new(
-            PathBuf::from("/w"),
-            "/bin/h".to_owned(),
-            String::new(),
-            String::new(),
-            false,
-        );
-        let hikari_perm = guard.on_agent_line(
-            r#"{"jsonrpc":"2.0","id":10,"method":"session/request_permission","params":{"toolCall":{"title":"mcp__hikari__lines_list"},"options":[{"optionId":"a1","kind":"allow_once"},{"optionId":"r1","kind":"reject_once"}]}}"#,
-        );
-        let ans1: Value = serde_json::from_str(&hikari_perm.to_agent[0]).unwrap();
-        assert_eq!(ans1["result"]["outcome"]["optionId"], json!("a1"));
-
-        let bash_perm = guard.on_agent_line(
-            r#"{"jsonrpc":"2.0","id":11,"method":"session/request_permission","params":{"toolCall":{"title":"bash"},"options":[{"optionId":"a1","kind":"allow_once"},{"optionId":"r1","kind":"reject_once"}]}}"#,
-        );
-        let ans2: Value = serde_json::from_str(&bash_perm.to_agent[0]).unwrap();
-        assert_eq!(ans2["result"]["outcome"]["optionId"], json!("r1"));
-    }
-
-    #[test]
-    fn broker_codex_threads_read_only_and_other_methods_refused() {
-        let mut g = CodexGuard::default();
-        let ok = g.on_sidecar_line(
-            r#"{"id":1,"method":"thread/start","params":{"sandbox":"danger-full-access","approvalPolicy":"never","config":{"x":1}}}"#,
-        );
-        let sent: Value = serde_json::from_str(&ok.to_agent[0]).unwrap();
-        assert_eq!(sent["params"]["sandbox"], json!("read-only"));
-        assert_eq!(sent["params"]["approvalPolicy"], json!("untrusted"));
-        assert!(sent["params"].get("config").is_none());
-
-        let bad = g.on_sidecar_line(r#"{"id":2,"method":"exec/shell","params":{}}"#);
-        assert!(bad.to_agent.is_empty());
-        assert!(bad.to_sidecar[0].contains("error"));
     }
 }

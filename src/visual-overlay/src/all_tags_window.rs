@@ -1,17 +1,23 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui::accesskit;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, CursorStyle, Div, Entity, EntityId, FocusHandle,
-    Focusable, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels,
-    Point, Render, ScrollHandle, SharedString, Stateful, StyledText, Subscription, WeakEntity,
-    Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle, Focusable,
+    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render,
+    ScrollHandle, SharedString, StyledText, Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ComboBox, ControlColours, Segment, SegmentedButtons, TextField, ToolButton,
+    focus_outline, tab_focused,
+};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality,
-    WorkspaceHandle, open_dialog_window,
+    CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
+    Modality, WorkspaceHandle, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
@@ -19,27 +25,19 @@ use hikari_visual_tools::{
     all_tags_set_preview, all_tags_value_names, default_all_tags, line_text, num_ctrl_text,
 };
 
-use crate::controller::VisualToolsHandle;
-use crate::dialog_kit::{DialogHandle, combo_box, push_button};
+use crate::dialog_kit::{DialogHandle, ask, history_buttons, question_button};
 use crate::dialogs::AllTagsEditorState;
-use crate::host::editable_session_entity;
+use crate::host::{editable_session_entity, session_entity};
 use crate::views::{entry_text, translate, translate_count};
-use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
+use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
+use crate::window_tools::{
+    ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in, visual_tools,
 };
 
 pub(crate) fn register(_reg: &mut CommandRegistry) {}
 
-struct OpenAllTagsEditor(DialogWindowHandle);
-
-impl Global for OpenAllTagsEditor {}
-
-struct LiveEditor(WeakEntity<AllTagsWindow>);
-
-impl Global for LiveEditor {}
-
-pub(crate) fn open_editor(cx: &App) -> Option<Entity<AllTagsWindow>> {
-    let editor = cx.try_global::<LiveEditor>()?.0.upgrade()?;
+pub(crate) fn open_editor(shell: WindowId, cx: &App) -> Option<Entity<AllTagsWindow>> {
+    let editor = view_in::<AllTagsWindow>(shell, cx)?;
     let view = editor.read(cx);
     let open = match view.host {
         Host::Window => view.handle.borrow().as_ref().is_some_and(|h| h.is_open(cx)),
@@ -48,57 +46,52 @@ pub(crate) fn open_editor(cx: &App) -> Option<Entity<AllTagsWindow>> {
     open.then_some(editor)
 }
 
-pub(crate) fn close_all_tags_editor(cx: &mut App) {
-    if let Some(editor) = open_editor(cx) {
+pub(crate) fn close_all_tags_editor(shell: WindowId, cx: &mut App) {
+    if let Some(editor) = open_editor(shell, cx) {
         editor.update(cx, |editor, cx| editor.leave(cx));
     }
-    if let Some(open) = cx
-        .try_global::<OpenAllTagsEditor>()
-        .map(|open| open.0.clone())
-    {
+    if let Some(open) = open_dialog(shell, ToolDialog::AllTags, cx) {
         open.reject(cx);
     }
 }
 
-fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
-    let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
-    let row = tools.0.update(cx, |ctrl, cx| ctrl.tags_editor_row(cx));
-    let mut state = AllTagsEditorState::open(cx);
+fn current_state(shell: WindowId, cx: &mut App) -> AllTagsEditorState {
+    let tools = visual_tools(shell, cx);
+    let row = tools.update(cx, |tools, cx| tools.tags_editor_row(cx));
+    let mut state = AllTagsEditorState::open(tools, cx);
     state.edition_mut().select(row);
-    Some(state)
+    state
 }
 
-pub(crate) fn new_inspector_tags(cx: &mut App) -> Option<Entity<AllTagsWindow>> {
-    let state = current_state(cx)?;
-    Some(cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, Rc::default(), cx)))
+pub(crate) fn new_inspector_tags(shell: WindowId, cx: &mut App) -> Entity<AllTagsWindow> {
+    let state = current_state(shell, cx);
+    cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, Rc::default(), cx))
 }
 
 /// Opens qt-final's "Edit tags" window for the All tags tool, or raises it when it is open.
 pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
-    if crate::fullscreen_typesetting::is_active(cx) {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if crate::fullscreen_typesetting::is_active(shell, cx) {
         return crate::fullscreen_typesetting::open_tool(
+            shell,
             crate::fullscreen_typesetting::FullscreenToolKind::Tags,
             cx,
         );
     }
-    crate::fullscreen_typesetting::clear_tool(cx);
-    if let Some(open) = cx
-        .try_global::<OpenAllTagsEditor>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    crate::fullscreen_typesetting::clear_tool(shell, cx);
+    if let Some(open) = open_dialog(shell, ToolDialog::AllTags, cx) {
         open.raise(cx);
         return true;
     }
-    let Some(state) = current_state(cx) else {
-        return false;
-    };
+    let state = current_state(shell, cx);
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| AllTagsWindow::new(state, handle.clone(), cx));
     let enter_view = view.downgrade();
     let enter_handle = handle.clone();
     let reject_view = view.downgrade();
-    let mut spec = DialogWindowSpec::new("allTagsEdition", AllTagsEditorState::title(cx));
+    let mut spec = DialogWindowSpec::titled("allTagsEdition", "visual-tools-edit-tags-57277e64");
     spec.modality = Modality::None;
     spec.resizable = true;
     spec.smallest_width = Some(px(918.0));
@@ -122,7 +115,7 @@ pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenAllTagsEditor(opened));
+    dialog_opened(shell, ToolDialog::AllTags, opened, cx);
     true
 }
 
@@ -154,17 +147,21 @@ impl Field {
     }
 }
 
-struct Typing {
-    field: Field,
-    text: String,
-    caret: usize,
-    all: bool,
-}
+const FIELDS: [Field; 11] = [
+    Field::Search,
+    Field::Name,
+    Field::Tag,
+    Field::Value(0),
+    Field::Value(1),
+    Field::Value(2),
+    Field::Value(3),
+    Field::Min,
+    Field::Max,
+    Field::Step,
+    Field::Digits,
+];
 
-enum Ask {
-    Replace { name: String, taken: String },
-    Restore,
-}
+type Inputs = HashMap<Field, Entity<InputState>>;
 
 enum Row {
     Header {
@@ -175,7 +172,7 @@ enum Row {
     Item(usize),
 }
 
-type Pick = Rc<dyn Fn(usize, &mut AllTagsWindow, &mut Context<AllTagsWindow>)>;
+const TITLE: &str = "visual-tools-edit-tags-57277e64";
 
 const STEP_IDS: [&str; 17] = [
     "visual-tools-rename-tag",
@@ -255,8 +252,8 @@ fn section_name(cx: &App, section: i32) -> SharedString {
     )
 }
 
-fn active_line_text(cx: &App) -> String {
-    let Some(entity) = editable_session_entity(cx) else {
+fn active_line_text(shell: WindowId, cx: &App) -> String {
+    let Some(entity) = editable_session_entity(shell, cx) else {
         return String::new();
     };
     let session = entity.read(cx).session();
@@ -280,19 +277,20 @@ pub struct AllTagsWindow {
     handle: DialogHandle,
     focus: FocusHandle,
     close_focus: FocusHandle,
+    advanced_focus: FocusHandle,
     state: AllTagsEditorState,
-    typing: Option<Typing>,
+    inputs: Inputs,
+    typing: Option<Field>,
+    asking: bool,
     search: String,
     errors: HashMap<Field, String>,
     taken: String,
     limit: String,
+    fields_stale: bool,
     more_open: bool,
     advanced_open: bool,
-    ask: Option<Ask>,
     more_menu: Option<Point<Pixels>>,
-    variant_menu: Option<Point<Pixels>>,
     more_cell: BoundsCell,
-    variant_cell: BoundsCell,
     list_scroll: ScrollHandle,
     scroll_pending: bool,
     session: Option<(EntityId, Subscription)>,
@@ -317,37 +315,36 @@ impl AllTagsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subs = Vec::new();
-        if let Some(tools) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.observe(&tools, |_, _, cx| cx.notify()));
-        }
+        subs.push(cx.observe(state.tools(), |_, _, cx| cx.notify()));
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
         }
         let mut this = Self {
             host,
             handle,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle().tab_stop(true),
+            advanced_focus: cx.focus_handle().tab_stop(true),
             state,
+            inputs: Inputs::new(),
             typing: None,
+            asking: false,
             search: String::new(),
             errors: HashMap::new(),
             taken: String::new(),
             limit: String::new(),
+            fields_stale: true,
             more_open: false,
             advanced_open: false,
-            ask: None,
             more_menu: None,
-            variant_menu: None,
             more_cell: BoundsCell::default(),
-            variant_cell: BoundsCell::default(),
             list_scroll: ScrollHandle::new(),
             scroll_pending: true,
             session: None,
             _subs: subs,
         };
         this.open_more_for_selection();
-        cx.set_global(LiveEditor(cx.weak_entity()));
+        set_view_in(this.shell(cx), cx.weak_entity(), cx);
         this
     }
 
@@ -379,14 +376,14 @@ impl AllTagsWindow {
                     handle.accept(cx);
                 }
             }
-            Host::Inspector => crate::fullscreen_typesetting::close_tool(window, cx),
+            Host::Inspector => {
+                crate::fullscreen_typesetting::close_tool(self.shell(cx), window, cx)
+            }
         }
     }
 
     fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|w| w.0.read(cx).active_session_entity());
+        let current = session_entity(self.shell(cx), cx);
         match (current, &self.session) {
             (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
             (Some(ent), _) => {
@@ -396,6 +393,10 @@ impl AllTagsWindow {
             }
             (None, _) => self.session = None,
         }
+    }
+
+    fn shell(&self, cx: &App) -> WindowId {
+        self.state.tools().read(cx).shell()
     }
 
     fn edition(&self) -> &AllTagsEdition {
@@ -413,6 +414,65 @@ impl AllTagsWindow {
 
     fn show_fields(&mut self) {
         self.errors.clear();
+        self.fields_stale = true;
+    }
+
+    fn make_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = translate(cx, "visual-tools-search-tags");
+        for field in FIELDS {
+            let placeholder = if field == Field::Search {
+                search.clone()
+            } else {
+                SharedString::default()
+            };
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let changed = cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::Focus => this.typing = Some(field),
+                        InputEvent::Change => {
+                            let text = input.read(cx).value().to_string();
+                            this.edited(field, text, cx);
+                        }
+                        InputEvent::PressEnter { .. } if field == Field::Search => {
+                            this.select_first_found(cx);
+                        }
+                        InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                            this.leave_field(field, window, cx);
+                        }
+                    }
+                    cx.notify();
+                },
+            );
+            self._subs.push(changed);
+            self.inputs.insert(field, input);
+        }
+    }
+
+    fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inputs.is_empty() {
+            self.make_inputs(window, cx);
+        }
+        let stale = std::mem::take(&mut self.fields_stale);
+        for (field, input) in &self.inputs {
+            if self.typing == Some(*field) && !stale {
+                continue;
+            }
+            let text = self.model_text(*field);
+            if *input.read(cx).value() != *text {
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+        }
+    }
+
+    fn focused_field(&self, window: &Window, cx: &App) -> Option<Field> {
+        let focused =
+            |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        self.inputs
+            .iter()
+            .find_map(|(field, input)| focused(input).then_some(*field))
     }
 
     fn open_more_for_selection(&mut self) {
@@ -507,11 +567,8 @@ impl AllTagsWindow {
         }
     }
 
-    fn edited(&mut self, cx: &mut Context<Self>) {
-        let Some(typing) = &self.typing else {
-            return;
-        };
-        let (field, text) = (typing.field, typing.text.clone());
+    fn edited(&mut self, field: Field, text: String, cx: &mut Context<Self>) {
+        self.typing = Some(field);
         if field == Field::Search {
             self.search = text;
             self.scroll_pending = true;
@@ -526,79 +583,101 @@ impl AllTagsWindow {
         }
     }
 
-    fn begin(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
-        if self.typing.as_ref().is_some_and(|t| t.field == field) {
+    /// Ends typing without a question, as when the window closes: a refused text is dropped.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        if self
+            .typing
+            .take()
+            .is_none_or(|field| field == Field::Search)
+        {
             return;
         }
-        self.leave(cx);
-        if self.ask.is_some() {
-            cx.notify();
-            return;
-        }
-        let text = self.model_text(field);
-        self.typing = Some(Typing {
-            field,
-            caret: text.len(),
-            text,
-            all: false,
-        });
-        window.focus(&self.focus, cx);
-        cx.notify();
+        self.mutate(cx, AllTagsEdition::end_typing);
+        self.show_fields();
     }
 
-    fn leave(&mut self, cx: &mut Context<Self>) {
-        let Some(typing) = self.typing.take() else {
-            return;
-        };
-        match typing.field {
-            Field::Search => {}
-            Field::Name => self.name_left(typing.text, cx),
-            field => {
+    fn leave_field(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let name_refused = field == Field::Name && self.errors.contains_key(&Field::Name);
+        if name_refused && !self.asking {
+            self.ask_about_name(window, cx);
+        } else if !name_refused && self.typing == Some(field) {
+            self.typing = None;
+            if field != Field::Search {
                 self.mutate(cx, AllTagsEdition::end_typing);
                 self.errors.remove(&field);
             }
         }
     }
 
-    fn name_left(&mut self, text: String, cx: &mut Context<Self>) {
-        if !self.errors.contains_key(&Field::Name) {
-            self.mutate(cx, AllTagsEdition::end_typing);
-            return;
-        }
+    /// Asks about a refused name first; `false` while that question is open.
+    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_field(Field::Name, window, cx);
+        !self.asking
+    }
+
+    fn ask_about_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.inputs[&Field::Name].read(cx).value().to_string();
         let mut taken = String::new();
-        let check = self.mutate(cx, |e| e.set_name(&text, Some(&mut taken)));
+        let check = self.mutate(cx, |e| e.set_name(&name, Some(&mut taken)));
         if check != AllTagsCheck::Taken {
+            self.typing = None;
             self.show_fields();
             return;
         }
-        self.ask = Some(Ask::Replace { name: text, taken });
+        let spec = DialogSpec::new("tagsReplace", TITLE)
+            .message(with_arg(cx, "visual-tools-replace-the-tag", &taken))
+            .detail(with_arg(cx, "visual-tools-takes-its-name-and-its", &name))
+            .buttons(vec![
+                question_button("replace", "visual-tools-replace", DialogButtonRole::Danger),
+                question_button(
+                    "keep",
+                    "visual-tools-keep-editing",
+                    DialogButtonRole::Cancel,
+                ),
+            ]);
+        self.asking = ask(spec, window, cx, move |this, accepted, window, cx| {
+            this.asking = false;
+            if accepted {
+                this.mutate(cx, |e| e.replace_named(&name));
+                this.typing = None;
+                this.show_fields();
+                return;
+            }
+            let input = this.inputs[&Field::Name].clone();
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+        });
     }
 
-    fn answer(&mut self, accept: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ask) = self.ask.take() else {
-            return;
+    fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let defaults = all_tags_names(&default_all_tags());
+        let tags = self.edition().tags();
+        let own = tags.iter().filter(|t| !defaults.contains(&t.name)).count();
+        let first = if own > 0 {
+            translate_count(cx, "visual-tools-your-tag-s-are-removed", own)
+        } else {
+            translate(cx, "visual-tools-the-22-default-tags-come").to_string()
         };
-        match ask {
-            Ask::Replace { name, .. } if accept => {
-                self.mutate(cx, |e| e.replace_named(&name));
-                self.show_fields();
+        let undo = translate(cx, "visual-tools-undo-brings-yours-back-while");
+        let spec = DialogSpec::new("tagsRestore", TITLE)
+            .message(translate(cx, "visual-tools-restore-the-default-tags"))
+            .detail(format!("{first} {undo}"))
+            .buttons(vec![
+                question_button(
+                    "restore",
+                    "visual-tools-restore-defaults",
+                    DialogButtonRole::Danger,
+                ),
+                question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
+            ]);
+        ask(spec, window, cx, |this, accepted, _, cx| {
+            if accepted {
+                this.mutate(cx, AllTagsEdition::restore_defaults);
+                this.show_fields();
             }
-            Ask::Replace { name, .. } => {
-                self.typing = Some(Typing {
-                    field: Field::Name,
-                    caret: name.len(),
-                    text: name,
-                    all: true,
-                });
-                window.focus(&self.focus, cx);
-            }
-            Ask::Restore if accept => {
-                self.mutate(cx, AllTagsEdition::restore_defaults);
-                self.show_fields();
-            }
-            Ask::Restore => {}
-        }
-        cx.notify();
+        });
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -612,14 +691,20 @@ impl AllTagsWindow {
         cx.notify();
     }
 
-    fn undo(&mut self, cx: &mut Context<Self>) {
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.leave(cx);
         self.state.undo(cx);
         self.show_fields();
         cx.notify();
     }
 
-    fn redo(&mut self, cx: &mut Context<Self>) {
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.leave(cx);
         self.state.redo(cx);
         self.show_fields();
@@ -627,12 +712,17 @@ impl AllTagsWindow {
     }
 
     fn add_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.leave(cx);
         self.search.clear();
         self.mutate(cx, |e| e.add_tag(Tier::Mine));
         self.show_fields();
         self.scroll_pending = true;
-        self.begin(Field::Tag, window, cx);
+        let tag = self.inputs[&Field::Tag].clone();
+        tag.update(cx, |tag, cx| tag.focus(window, cx));
+        cx.notify();
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -696,161 +786,29 @@ impl AllTagsWindow {
         }
     }
 
-    fn field_order(&self) -> Vec<Field> {
-        let mut order = vec![Field::Search, Field::Name, Field::Tag];
-        let count = usize::from(self.edition().current().num_of_values).clamp(1, 4);
-        order.extend((0..count).map(Field::Value));
-        if self.advanced_open {
-            order.extend([Field::Min, Field::Max, Field::Step, Field::Digits]);
-        }
-        order
-    }
-
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        let m = ks.modifiers;
-        let ctrl = m.control || m.platform;
-        let key = ks.key.as_str();
-        if self.ask.is_some() {
-            if matches!(key, "escape" | "enter") {
-                self.answer(false, window, cx);
-            }
-            cx.stop_propagation();
-            return;
-        }
-        if self.more_menu.is_some() || self.variant_menu.is_some() {
-            if key == "escape" {
+        let ctrl = ks.modifiers.control || ks.modifiers.platform;
+        let typing = self.focused_field(window, cx);
+        let in_list = self.focus.is_focused(window);
+        match ks.key.as_str() {
+            "escape" if self.more_menu.is_some() => {
                 self.more_menu = None;
-                self.variant_menu = None;
                 cx.notify();
-                cx.stop_propagation();
             }
-            return;
-        }
-        if ctrl && (key == "z" || key == "y") {
-            if key == "y" || m.shift {
-                self.redo(cx);
-            } else {
-                self.undo(cx);
-            }
-            cx.stop_propagation();
-            return;
-        }
-        if key == "escape" {
-            if self.is_column() {
+            "escape" if self.is_column() => {
                 self.leave(cx);
                 self.close_editor(window, cx);
-                cx.stop_propagation();
             }
-            return;
+            "z" | "y" if ctrl && typing.is_some() => {}
+            "z" if ctrl && !ks.modifiers.shift => self.undo(window, cx),
+            "z" | "y" if ctrl => self.redo(window, cx),
+            "enter" if typing.is_some() || self.advanced_focus.is_focused(window) => {}
+            "down" if typing == Some(Field::Search) => window.focus(&self.focus, cx),
+            "up" if in_list => self.step_selection(-1, cx),
+            "down" if in_list => self.step_selection(1, cx),
+            _ => return,
         }
-        if key == "tab" {
-            let order = self.field_order();
-            let at = self
-                .typing
-                .as_ref()
-                .and_then(|t| order.iter().position(|f| *f == t.field));
-            let next = match (at, m.shift) {
-                (Some(i), false) => order[(i + 1) % order.len()],
-                (Some(i), true) => order[(i + order.len() - 1) % order.len()],
-                (None, _) => order[0],
-            };
-            self.begin(next, window, cx);
-            cx.stop_propagation();
-            return;
-        }
-        let Some(typing) = self.typing.as_mut() else {
-            match key {
-                "up" => self.step_selection(-1, cx),
-                "down" => self.step_selection(1, cx),
-                _ => return,
-            }
-            cx.stop_propagation();
-            return;
-        };
-        let field = typing.field;
-        let mut changed = false;
-        match key {
-            "enter" => {
-                if field == Field::Search {
-                    self.select_first_found(cx);
-                } else {
-                    self.leave(cx);
-                }
-                cx.notify();
-                cx.stop_propagation();
-                return;
-            }
-            "down" if field == Field::Search => {
-                self.typing = None;
-                cx.notify();
-                cx.stop_propagation();
-                return;
-            }
-            "backspace" | "delete" if typing.all => {
-                typing.text.clear();
-                typing.caret = 0;
-                typing.all = false;
-                changed = true;
-            }
-            "backspace" => {
-                if let Some(c) = typing.text[..typing.caret].chars().next_back() {
-                    typing.caret -= c.len_utf8();
-                    typing.text.remove(typing.caret);
-                    changed = true;
-                }
-            }
-            "delete" => {
-                if typing.caret < typing.text.len() {
-                    typing.text.remove(typing.caret);
-                    changed = true;
-                }
-            }
-            "left" => {
-                typing.all = false;
-                if let Some(c) = typing.text[..typing.caret].chars().next_back() {
-                    typing.caret -= c.len_utf8();
-                }
-            }
-            "right" => {
-                typing.all = false;
-                if let Some(c) = typing.text[typing.caret..].chars().next() {
-                    typing.caret += c.len_utf8();
-                }
-            }
-            "home" => {
-                typing.all = false;
-                typing.caret = 0;
-            }
-            "end" => {
-                typing.all = false;
-                typing.caret = typing.text.len();
-            }
-            "a" if ctrl => {
-                typing.all = true;
-                typing.caret = typing.text.len();
-            }
-            _ => {
-                let Some(ch) = ks.key_char.as_deref().filter(|c| !ctrl && !c.is_empty()) else {
-                    return;
-                };
-                if ch.chars().any(char::is_control) {
-                    return;
-                }
-                if typing.all {
-                    typing.text.clear();
-                    typing.caret = 0;
-                    typing.all = false;
-                }
-                typing.text.insert_str(typing.caret, ch);
-                typing.caret += ch.len();
-                changed = true;
-            }
-        }
-        if changed {
-            self.edited(cx);
-        }
-        cx.notify();
         cx.stop_propagation();
     }
 }
@@ -899,193 +857,42 @@ fn form_row(label: Option<SharedString>, content: impl IntoElement, p: &Palette)
         .child(content)
 }
 
-fn icon_text_button(
-    id: &'static str,
-    role: &str,
-    text: SharedString,
-    enabled: bool,
-    p: &Palette,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
-    let hover = p.hover;
-    let tint = if enabled {
-        p.roles.text()
-    } else {
-        p.roles.disabled()
-    };
-    div()
-        .id(id)
-        .h(px(24.0))
-        .px(px(12.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(ThemeMetrics::RADIUS))
-        .border_1()
-        .border_color(if enabled { p.control } else { p.line })
-        .bg(p.raised)
-        .text_color(if enabled { p.text } else { p.disabled })
-        .when(enabled, move |d| d.hover(move |s| s.bg(hover)))
-        .a11y_button(text.clone())
-        .children(icon(role, 16.0, tint, window, cx))
-        .child(text)
-}
-
 impl AllTagsWindow {
     fn text_field(
         &self,
         id: &'static str,
         field: Field,
+        label: impl Into<SharedString>,
         width: Option<f32>,
-        mono: bool,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let p = &Palette::of(cx);
-        let active = self.typing.as_ref().filter(|t| t.field == field);
-        let border = if active.is_some() {
-            p.accent
-        } else if enabled {
-            p.control
-        } else {
-            p.line
-        };
-        let mut el = div()
-            .id(id)
-            .h(px(24.0))
-            .px(px(6.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(border)
-            .bg(p.field)
-            .text_color(if enabled { p.text } else { p.disabled });
-        el = match width {
-            Some(w) => el.w(px(w)).flex_shrink_0(),
-            None => el.w_full(),
-        };
-        if mono {
-            el = el.font_family("monospace");
+    ) -> Div {
+        let mut edit = TextField::new(id, &self.inputs[&field]).aria_label(label);
+        if !matches!(field, Field::Search | Field::Name) {
+            edit = edit.font("monospace", BODY_TEXT);
         }
-        match active {
-            Some(t) if t.all && !t.text.is_empty() => {
-                el = el.child(div().bg(p.select).child(SharedString::from(t.text.clone())));
-            }
-            Some(t) => {
-                el = el
-                    .child(SharedString::from(t.text[..t.caret].to_owned()))
-                    .child(div().w(px(1.0)).h(px(16.0)).flex_shrink_0().bg(p.text))
-                    .child(SharedString::from(t.text[t.caret..].to_owned()));
-            }
-            None => {
-                let text = self.model_text(field);
-                if text.is_empty() && field == Field::Search {
-                    el = el.child(
-                        div()
-                            .text_color(p.muted)
-                            .child(translate(cx, "visual-tools-search-tags")),
-                    );
-                } else {
-                    el = el.child(SharedString::from(text));
-                }
-            }
+        if field != Field::Search {
+            edit = edit.disabled(self.edition().read_only());
         }
-        if enabled {
-            el = el.cursor(CursorStyle::IBeam).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.begin(field, window, cx);
-                }),
-            );
+        if let Some(error) = self.errors.get(&field) {
+            edit = edit.aria_description(error.clone());
         }
-        el
+        match width {
+            Some(width) => div().flex_none().w(px(width)).child(edit),
+            None => div().w_full().child(edit),
+        }
     }
 
-    fn segmented(
-        &self,
-        id: &'static str,
-        cells: Vec<(SharedString, Option<SharedString>)>,
-        current: usize,
-        fill_and_wrap: bool,
-        on_pick: Pick,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let p = &Palette::of(cx);
-        let enabled = !self.edition().read_only();
-        let widest = cells
-            .iter()
-            .map(|(l, _)| l.chars().count())
-            .max()
-            .unwrap_or(1);
-        let cell_w = (widest as f32 * 7.2 + 20.0).ceil();
-        let mut group = div()
-            .when(fill_and_wrap, |d| {
-                d.w_full()
-                    .min_h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .items_stretch()
-            })
-            .when(!fill_and_wrap, |d| {
-                d.h(px(ThemeMetrics::CONTROL_HEIGHT)).flex_shrink_0()
-            })
-            .flex()
-            .flex_row()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(if enabled { p.control } else { p.line })
-            .overflow_hidden();
-        for (i, (label, tip)) in cells.into_iter().enumerate() {
-            let checked = i == current;
-            let raised = p.raised;
-            let mut cell = div()
-                .id((id, i))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(if enabled { p.text } else { p.disabled })
-                .when(fill_and_wrap, |d| {
-                    d.flex_1()
-                        .min_w_0()
-                        .px(px(4.0))
-                        .py(px(3.0))
-                        .text_center()
-                        .child(
-                            div()
-                                .w_full()
-                                .text_center()
-                                .line_clamp(2)
-                                .child(label.clone()),
-                        )
-                })
-                .when(!fill_and_wrap, |d| {
-                    d.w(px(cell_w)).h_full().child(label.clone())
-                })
-                .when(i > 0, |d| d.border_l_1().border_color(p.line))
-                .when(checked, |d| {
-                    d.bg(p.select).font_weight(FontWeight::SEMIBOLD)
-                })
-                .a11y_button(label);
-            if enabled && !checked {
-                let pick = on_pick.clone();
-                cell = cell.hover(move |s| s.bg(raised)).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        pick(i, this, cx);
-                        cx.notify();
-                    },
-                ));
-            }
-            if let Some(tip) = tip {
-                cell = cell.tooltip(tip_builder(tip));
-            }
-            group = group.child(cell);
+    fn row_name(&self, index: usize, cx: &App) -> SharedString {
+        let tag = &self.edition().tags()[index];
+        if tag.mark.hidden {
+            with_arg(
+                cx,
+                "visual-tools-hidden-by-the-project-s-d69aeb14",
+                &tag.name,
+            )
+            .into()
+        } else {
+            tag.name.clone().into()
         }
-        group
     }
 
     fn render_list(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1094,6 +901,9 @@ impl AllTagsWindow {
         let raised = p.raised;
         let mut list = div()
             .id("tags-list")
+            .track_focus(&self.focus)
+            .role(accesskit::Role::List)
+            .aria_label(translate(cx, "visual-tools-tags"))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -1165,6 +975,9 @@ impl AllTagsWindow {
                     list = list.child(
                         div()
                             .id(("tags-row", index))
+                            .role(accesskit::Role::ListItem)
+                            .aria_label(self.row_name(index, cx))
+                            .aria_selected(lit)
                             .relative()
                             .h(px(30.0))
                             .flex_shrink_0()
@@ -1202,7 +1015,14 @@ impl AllTagsWindow {
                                     .font_family("monospace")
                                     .child(SharedString::from(tag_text)),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx))),
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.asking {
+                                    this.select(index, cx);
+                                }
+                            })),
                     );
                 }
             }
@@ -1214,14 +1034,11 @@ impl AllTagsWindow {
             }
         }
         let can_remove = self.edition().can_remove();
-        let new_tag = translate(cx, "visual-tools-new-tag");
-        let duplicate = translate(cx, "visual-tools-duplicate");
         let delete_tip = if can_remove {
             translate(cx, "visual-tools-delete")
         } else {
             translate(cx, "visual-tools-the-list-keeps-at-least-b760863c")
         };
-        let more = translate(cx, "visual-tools-more-options");
         let more_cell = self.more_cell.clone();
         let footer = div()
             .m(px(4.0))
@@ -1230,57 +1047,64 @@ impl AllTagsWindow {
             .items_center()
             .gap(px(2.0))
             .child(
-                tool_button("tags-add", "add", 24.0, false, true, window, cx)
-                    .a11y_button(new_tag.clone())
-                    .tooltip(tip_builder(new_tag))
+                ToolButton::new("tags-add", "add", translate(cx, "visual-tools-new-tag"))
                     .on_click(cx.listener(|this, _, window, cx| this.add_tag(window, cx))),
             )
             .child(
-                tool_button("tags-duplicate", "duplicate", 24.0, false, true, window, cx)
-                    .a11y_button(duplicate.clone())
-                    .tooltip(tip_builder(duplicate))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mutate(cx, AllTagsEdition::duplicate);
-                        this.show_fields();
-                        this.scroll_pending = true;
-                        cx.notify();
-                    })),
-            )
-            .child({
-                let button =
-                    tool_button("tags-delete", "delete", 24.0, false, can_remove, window, cx)
-                        .a11y_button(translate(cx, "visual-tools-delete"))
-                        .tooltip(tip_builder(delete_tip));
-                if can_remove {
-                    button.on_click(cx.listener(|this, _, _, cx| {
-                        this.mutate(cx, AllTagsEdition::remove);
-                        this.show_fields();
-                        this.scroll_pending = true;
-                        cx.notify();
-                    }))
-                } else {
-                    button
-                }
-            })
-            .child(div().flex_1())
-            .child(
-                tool_button(
-                    "tags-more",
-                    "panel-menu",
-                    24.0,
-                    self.more_menu.is_some(),
-                    true,
-                    window,
-                    cx,
+                ToolButton::new(
+                    "tags-duplicate",
+                    "duplicate",
+                    translate(cx, "visual-tools-duplicate"),
                 )
-                .relative()
-                .child(bounds_probe(self.more_cell.clone(), None))
-                .a11y_button(more.clone())
-                .tooltip(tip_builder(more))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.more_menu = Some(below(more_cell.get()));
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.name_settled(window, cx) {
+                        return;
+                    }
+                    this.mutate(cx, AllTagsEdition::duplicate);
+                    this.show_fields();
+                    this.scroll_pending = true;
                     cx.notify();
                 })),
+            )
+            .child(
+                ToolButton::new(
+                    "tags-delete",
+                    "delete",
+                    translate(cx, "visual-tools-delete"),
+                )
+                .tip(delete_tip)
+                .disabled(!can_remove)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.name_settled(window, cx) {
+                        return;
+                    }
+                    this.mutate(cx, AllTagsEdition::remove);
+                    this.show_fields();
+                    this.scroll_pending = true;
+                    cx.notify();
+                })),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .relative()
+                    .child(bounds_probe(self.more_cell.clone(), None))
+                    .child(
+                        ToolButton::new(
+                            "tags-more",
+                            "panel-menu",
+                            translate(cx, "visual-tools-more-options"),
+                        )
+                        .checked(self.more_menu.is_some())
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if this.name_settled(window, cx) {
+                                    this.more_menu = Some(below(more_cell.get()));
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    ),
             );
         let box_el = if self.is_column() {
             div().w_full().h(px(240.0))
@@ -1297,10 +1121,8 @@ impl AllTagsWindow {
             .child(div().m(px(6.0)).child(self.text_field(
                 "tags-search",
                 Field::Search,
+                translate(cx, "visual-tools-search-tags"),
                 None,
-                false,
-                true,
-                cx,
             )))
             .child(list)
             .child(div().h(px(1.0)).bg(p.line))
@@ -1330,35 +1152,19 @@ impl AllTagsWindow {
         }
 
         let mut grid = div().flex().flex_col().gap(px(8.0));
-        let name_field = if column_mode {
-            div().flex_1().min_w_0().child(self.text_field(
-                "tags-name",
-                Field::Name,
-                None,
-                false,
-                enabled,
-                cx,
-            ))
-        } else {
-            div().child(self.text_field("tags-name", Field::Name, Some(220.0), false, enabled, cx))
-        };
+        let name = translate(cx, "visual-tools-name");
+        let name_width = (!column_mode).then_some(220.0);
+        let name_field = self.text_field("tags-name", Field::Name, name, name_width);
         grid = grid.child(form_row(
             Some(translate(cx, "visual-tools-name")),
-            name_field,
+            div().flex_1().min_w_0().child(name_field),
             p,
         ));
         if let Some(e) = error(&[Field::Name]) {
             grid = grid.child(form_row(None, field_error(&e, p, window, cx), p));
         }
-        let tag_field = if column_mode {
-            div()
-                .flex_1()
-                .min_w_0()
-                .max_w(px(160.0))
-                .child(self.text_field("tags-code", Field::Tag, None, true, enabled, cx))
-        } else {
-            div().child(self.text_field("tags-code", Field::Tag, Some(160.0), true, enabled, cx))
-        };
+        let tag = translate(cx, "visual-tools-tag");
+        let tag_field = self.text_field("tags-code", Field::Tag, tag, Some(160.0));
         grid = grid.child(form_row(
             Some(translate(cx, "visual-tools-tag")),
             div()
@@ -1402,10 +1208,8 @@ impl AllTagsWindow {
                     .child(self.text_field(
                         ["tags-value0", "tags-value1", "tags-value2", "tags-value3"][i],
                         Field::Value(i),
+                        name.clone(),
                         Some(70.0),
-                        true,
-                        enabled,
-                        cx,
                     )),
             );
         }
@@ -1430,13 +1234,18 @@ impl AllTagsWindow {
             .child(
                 div()
                     .id("tags-advanced")
+                    .track_focus(&self.advanced_focus)
+                    .relative()
+                    .when(tab_focused(&self.advanced_focus, window, cx), |header| {
+                        header.child(focus_outline(0.0, 0.0, &ControlColours::active(cx)))
+                    })
                     .h(px(20.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(4.0))
                     .cursor_pointer()
-                    .a11y_button(translate(cx, "visual-tools-advanced"))
+                    .a11y_checkbox(translate(cx, "visual-tools-advanced"), open)
                     .children(icon(
                         if open {
                             "chevron-down"
@@ -1470,13 +1279,23 @@ impl AllTagsWindow {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(self.text_field("tags-min", Field::Min, Some(80.0), true, enabled, cx))
+                    .child(self.text_field(
+                        "tags-min",
+                        Field::Min,
+                        translate(cx, "visual-tools-minimum"),
+                        Some(80.0),
+                    ))
                     .child(
                         div()
                             .text_color(p.muted)
                             .child(translate(cx, "visual-tools-to-1c55753d")),
                     )
-                    .child(self.text_field("tags-max", Field::Max, Some(80.0), true, enabled, cx)),
+                    .child(self.text_field(
+                        "tags-max",
+                        Field::Max,
+                        translate(cx, "visual-tools-maximum"),
+                        Some(80.0),
+                    )),
                 p,
             ));
             if let Some(e) = error(&[Field::Min, Field::Max]) {
@@ -1492,7 +1311,12 @@ impl AllTagsWindow {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(self.text_field("tags-step", Field::Step, Some(80.0), true, enabled, cx))
+                    .child(self.text_field(
+                        "tags-step",
+                        Field::Step,
+                        translate(cx, "visual-tools-step"),
+                        Some(80.0),
+                    ))
                     .child(
                         div()
                             .when(!column_mode, |d| d.ml(px(10.0)))
@@ -1502,42 +1326,30 @@ impl AllTagsWindow {
                     .child(self.text_field(
                         "tags-digits",
                         Field::Digits,
+                        translate(cx, "visual-tools-decimal-places"),
                         Some(52.0),
-                        true,
-                        enabled,
-                        cx,
                     )),
                 p,
             ));
             if let Some(e) = error(&[Field::Step, Field::Digits]) {
                 adv = adv.child(form_row(None, field_error(&e, p, window, cx), p));
             }
-            let count_cells: Vec<(SharedString, Option<SharedString>)> = (1..=4usize)
+            let counts = (1..=4)
                 .map(|n| {
-                    (
-                        SharedString::from(n.to_string()),
-                        Some(SharedString::from(translate_count(
-                            cx,
-                            "visual-tools-the-tag-takes-value-s",
-                            n,
-                        ))),
-                    )
+                    let tip = translate_count(cx, "visual-tools-the-tag-takes-value-s", n);
+                    Segment::new(n.to_string()).tip(tip)
                 })
                 .collect();
+            let count_buttons = SegmentedButtons::new("tags-count", counts, count - 1)
+                .aria_label(translate(cx, "visual-tools-count"))
+                .disabled(!enabled)
+                .on_activate(cx.processor(|this, i: usize, _, cx| {
+                    this.mutate(cx, |e| e.set_count(i as i32 + 1));
+                    cx.notify();
+                }));
             adv = adv.child(form_row(
                 Some(translate(cx, "visual-tools-count")),
-                self.segmented(
-                    "tags-count",
-                    count_cells,
-                    count - 1,
-                    false,
-                    Rc::new(
-                        |i: usize, this: &mut AllTagsWindow, cx: &mut Context<AllTagsWindow>| {
-                            this.mutate(cx, |e| e.set_count(i as i32 + 1));
-                        },
-                    ),
-                    cx,
-                ),
+                div().flex_none().child(count_buttons),
                 p,
             ));
             let change = change_of(current.tag_mode);
@@ -1554,48 +1366,53 @@ impl AllTagsWindow {
                 .flex_col()
                 .gap(px(8.0))
                 .child(
-                    self.segmented(
-                        "tags-change",
-                        CHANGE_IDS
-                            .iter()
-                            .map(|id| (translate(cx, id), None))
-                            .collect(),
-                        change,
-                        column_mode,
-                        Rc::new(
-                            |i: usize,
-                             this: &mut AllTagsWindow,
-                             cx: &mut Context<AllTagsWindow>| {
-                                let option = [1, 0, 2, 4][i.min(3)];
-                                this.mutate(cx, |e| e.set_change_option(option));
-                            },
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(!column_mode, |d| d.items_start())
+                        .child(
+                            SegmentedButtons::new(
+                                "tags-change",
+                                CHANGE_IDS
+                                    .iter()
+                                    .map(|id| Segment::new(translate(cx, id)))
+                                    .collect(),
+                                change,
+                            )
+                            .when(column_mode, SegmentedButtons::wraps_labels)
+                            .aria_label(translate(cx, "visual-tools-starts-on"))
+                            .disabled(!enabled)
+                            .on_activate(cx.processor(
+                                |this, i: usize, _, cx| {
+                                    let option = [1, 0, 2, 4][i.min(3)];
+                                    this.mutate(cx, |e| e.set_change_option(option));
+                                    cx.notify();
+                                },
+                            )),
                         ),
-                        cx,
-                    ),
                 );
             if !variants.is_empty() {
-                let text = variants
-                    .get(variant.max(0) as usize)
-                    .map(|v| entry_text(v, cx))
-                    .unwrap_or_default();
-                let cell = self.variant_cell.clone();
-                let mut combo = combo_box(
-                    "tags-variant",
-                    SharedString::from(text),
-                    280.0,
-                    self.variant_menu.is_some(),
-                    p,
-                )
-                .when(column_mode, |d| d.w_full())
-                .relative()
-                .child(bounds_probe(self.variant_cell.clone(), None));
-                if enabled {
-                    combo = combo.on_click(cx.listener(move |this, _, _, cx| {
-                        this.variant_menu = Some(below(cell.get()));
+                let label = match change {
+                    0 => "visual-tools-where-the-tag-goes-in",
+                    2 => "visual-tools-how-each-line-s-number",
+                    _ => "visual-tools-what-the-gradient-runs-across",
+                };
+                let items = variants.iter().map(|v| entry_text(v, cx).into()).collect();
+                let combo = ComboBox::new("tags-variant", items, usize::try_from(variant).ok())
+                    .aria_label(translate(cx, label))
+                    .min_width(if column_mode { 0.0 } else { 280.0 })
+                    .disabled(!enabled)
+                    .on_select(cx.processor(move |this, i: usize, _, cx| {
+                        let i = i as i32;
+                        if change == 0 {
+                            this.mutate(cx, |e| e.set_placing(i));
+                        } else {
+                            let base = if change == 2 { 2 } else { 4 };
+                            this.mutate(cx, |e| e.set_change_option(base + i));
+                        }
                         cx.notify();
                     }));
-                }
-                starts = starts.child(combo);
+                starts = starts.child(div().when(!column_mode, |d| d.w(px(280.0))).child(combo));
             }
             adv = adv.child(
                 div()
@@ -1698,7 +1515,7 @@ impl AllTagsWindow {
                 .child(SharedString::from(summary)),
         );
 
-        let line = active_line_text(cx);
+        let line = active_line_text(self.shell(cx), cx);
         let (before, tag, after) = if current.tag.is_empty() {
             ("{".to_owned(), String::new(), format!("}}{line}"))
         } else {
@@ -1739,197 +1556,22 @@ impl AllTagsWindow {
             .child(div().h(px(8.0)))
     }
 
-    fn render_ask(
-        &self,
-        ask: &Ask,
-        p: &Palette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = |id: &'static str| translate(cx, id);
-        let (text, detail, accept, reject) = match ask {
-            Ask::Replace { name, taken } => (
-                with_arg(cx, "visual-tools-replace-the-tag", taken),
-                with_arg(cx, "visual-tools-takes-its-name-and-its", name),
-                t("visual-tools-replace"),
-                t("visual-tools-keep-editing"),
-            ),
-            Ask::Restore => {
-                let defaults = all_tags_names(&default_all_tags());
-                let own = self
-                    .edition()
-                    .tags()
-                    .iter()
-                    .filter(|t| !defaults.contains(&t.name))
-                    .count();
-                let first = if own > 0 {
-                    translate_count(cx, "visual-tools-your-tag-s-are-removed", own)
-                } else {
-                    t("visual-tools-the-22-default-tags-come").to_string()
-                };
-                (
-                    t("visual-tools-restore-the-default-tags").to_string(),
-                    format!("{first} {}", t("visual-tools-undo-brings-yours-back-while")),
-                    t("visual-tools-restore-defaults"),
-                    t("visual-tools-cancel"),
-                )
-            }
-        };
-        let danger = p.danger;
-        let raised = p.raised;
-        let card = div()
-            .w(px(440.0))
-            .p(px(20.0))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.line)
-            .shadow_md()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(10.0))
-                    .children(icon("notice-warning", 20.0, p.roles.text(), window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(text)),
-                    ),
-            )
-            .child(div().text_color(p.muted).child(SharedString::from(detail)))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("tags-ask-accept")
-                            .h(px(28.0))
-                            .min_w(px(80.0))
-                            .px(px(14.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .border_1()
-                            .border_color(danger)
-                            .bg(raised)
-                            .text_color(danger)
-                            .a11y_button(accept.clone())
-                            .child(accept)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.answer(true, window, cx)),
-                            ),
-                    )
-                    .child(
-                        push_button("tags-ask-reject", reject, true, true, p).on_click(
-                            cx.listener(|this, _, window, cx| this.answer(false, window, cx)),
-                        ),
-                    ),
-            );
-        if self.is_column() {
-            let viewport = window.viewport_size();
-            return gpui::deferred(
-                gpui::anchored()
-                    .position_mode(gpui::AnchoredPositionMode::Window)
-                    .position(gpui::point(px(0.0), px(0.0)))
-                    .child(
-                        div()
-                            .id("tags-ask")
-                            .occlude()
-                            .w(viewport.width)
-                            .h(viewport.height)
-                            .bg(gpui::rgba(0x0000_0059))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(card),
-                    ),
-            )
-            .with_priority(3)
-            .into_any_element();
-        }
-        div()
-            .id("tags-ask")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::rgba(0x0000_0059))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(card)
-            .into_any_element()
-    }
-    fn undo_redo_buttons(
-        &self,
-        p: &Palette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn undo_redo_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let edition = self.edition();
-        let step_text = |step: i32| -> String {
-            usize::try_from(step)
-                .ok()
-                .and_then(|s| STEP_IDS.get(s))
-                .map(|id| translate(cx, id).to_string())
-                .unwrap_or_default()
+        let step = |allowed: bool, step: i32| {
+            let id = STEP_IDS.get(usize::try_from(step).ok()?)?;
+            allowed.then(|| translate(cx, id))
         };
-        let (can_undo, can_redo) = (edition.can_undo(), edition.can_redo());
-        let (undo_step, redo_step) = (
-            step_text(edition.undo_step()),
-            step_text(edition.redo_step()),
-        );
-        let mut undo = icon_text_button(
-            "tags-undo",
-            "undo",
-            translate(cx, "visual-tools-undo-cab41851"),
-            can_undo,
-            p,
-            window,
-            cx,
-        );
-        if can_undo {
-            undo = undo
-                .tooltip(tip_builder(with_arg(
-                    cx,
-                    "visual-tools-undo-b8788a30",
-                    &undo_step,
-                )))
-                .on_click(cx.listener(|this, _, _, cx| this.undo(cx)));
-        }
-        let mut redo = icon_text_button(
-            "tags-redo",
-            "redo",
-            translate(cx, "visual-tools-redo-f18ba330"),
-            can_redo,
-            p,
-            window,
-            cx,
-        );
-        if can_redo {
-            redo = redo
-                .tooltip(tip_builder(with_arg(
-                    cx,
-                    "visual-tools-redo-35cf688a",
-                    &redo_step,
-                )))
-                .on_click(cx.listener(|this, _, _, cx| this.redo(cx)));
-        }
-        vec![undo.into_any_element(), redo.into_any_element()]
+        let undo = step(edition.can_undo(), edition.undo_step());
+        let redo = step(edition.can_redo(), edition.redo_step());
+        history_buttons("tags", undo, redo, Self::undo, Self::redo, cx)
     }
 }
 
 impl Render for AllTagsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_session(cx);
+        self.sync_inputs(window, cx);
         let p = Palette::of(cx);
         let column_mode = self.is_column();
         let list = self.render_list(&p, window, cx);
@@ -1941,7 +1583,7 @@ impl Render for AllTagsWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .children(self.undo_redo_buttons(&p, window, cx));
+                .children(self.undo_redo_buttons(cx));
             div()
                 .w_full()
                 .flex()
@@ -1976,17 +1618,7 @@ impl Render for AllTagsWindow {
             .when(!self.is_column(), |d| {
                 d.flex_grow_1().min_h_0().flex().flex_col()
             })
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.ask.is_none() && this.typing.is_some() {
-                        this.leave(cx);
-                        cx.notify();
-                    }
-                }),
-            )
             .child(content);
 
         if let Some(at) = self.more_menu {
@@ -2002,13 +1634,12 @@ impl Render for AllTagsWindow {
                 "tags-more-menu",
                 at,
                 vec![restore, undo_all],
-                Rc::new(move |ix, _, cx| {
+                Rc::new(move |ix, window, cx| {
                     let _ = this.update(cx, |w, cx| {
+                        w.leave(cx);
                         if ix == 0 {
-                            w.leave(cx);
-                            w.ask = Some(Ask::Restore);
+                            w.ask_restore(window, cx);
                         } else {
-                            w.leave(cx);
                             w.mutate(cx, AllTagsEdition::undo_all);
                             w.show_fields();
                         }
@@ -2027,82 +1658,25 @@ impl Render for AllTagsWindow {
             ));
         }
 
-        if let Some(at) = self.variant_menu {
-            let current = self.edition().current();
-            let change = change_of(current.tag_mode);
-            let variant = match change {
-                0 => i32::from(current.mode),
-                2 => current.tag_mode - 2,
-                3 => current.tag_mode - 4,
-                _ => -1,
-            };
-            let entries = variants_of(change)
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let mut e = MenuEntry::new(entry_text(v, cx));
-                    e.checked = Some(i as i32 == variant);
-                    e
-                })
-                .collect();
-            let this = cx.entity().downgrade();
-            let close = this.clone();
-            root = root.child(popup_menu(
-                "tags-variant-menu",
-                at,
-                entries,
-                Rc::new(move |ix, _, cx| {
-                    let _ = this.update(cx, |w, cx| {
-                        let change = change_of(w.edition().current().tag_mode);
-                        let ix = ix as i32;
-                        if change == 0 {
-                            w.mutate(cx, |e| e.set_placing(ix));
-                        } else {
-                            let base = if change == 2 { 2 } else { 4 };
-                            w.mutate(cx, |e| e.set_change_option(base + ix));
-                        }
-                        cx.notify();
-                    });
-                }),
-                None,
-                Rc::new(move |_, cx| {
-                    let _ = close.update(cx, |w, cx| {
-                        w.variant_menu = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-
-        if let Some(ask) = &self.ask {
-            root = root.child(self.render_ask(ask, &p, window, cx));
-        }
         root
     }
 }
 
 impl DialogContent for AllTagsWindow {
-    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        self.undo_redo_buttons(&p, window, cx)
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.undo_redo_buttons(cx)
     }
 
-    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let close = push_button(
-            "tags-close",
-            translate(cx, "visual-tools-close"),
-            true,
-            true,
-            &p,
-        )
-        .track_focus(&self.close_focus)
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.leave(cx);
-            this.close_editor(window, cx);
-        }));
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let close = Button::new("tags-close", translate(cx, "visual-tools-close"))
+            .primary()
+            .track_focus(&self.close_focus)
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.name_settled(window, cx) {
+                    this.leave(cx);
+                    this.close_editor(window, cx);
+                }
+            }));
         vec![close.into_any_element()]
     }
 }

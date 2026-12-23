@@ -8,7 +8,7 @@ use hikari_subtitle::{
 
 use crate::legacy::atoi;
 use crate::reader::Loaded;
-use crate::text::{find, find_byte, trim, trim_right, valid_utf8, wx_sub_string};
+use crate::text::{find, find_byte, split_all, trim, trim_right, valid_utf8, wx_sub_string};
 
 struct PhysicalLine<'a> {
     span: SourceSpan,
@@ -134,6 +134,27 @@ fn replace_hard_breaks(text: &[u8], nl: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(rest);
     out
+}
+
+fn with_unreadable_lines(source: &[u8], text: &[u8], nl: &[u8]) -> Vec<u8> {
+    let shown = replace_hard_breaks(text, b"\n");
+    let mut lines: Vec<&[u8]> = split_all(&shown, b'\n');
+    let cue_text = split_all(source, b'\n')
+        .into_iter()
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .skip_while(|line| !valid_utf8(line) || find(line, b" --> ").is_none())
+        .skip(1)
+        .filter(|line| !trim(line).is_empty());
+    for (at, line) in cue_text.enumerate() {
+        if valid_utf8(line) {
+            continue;
+        }
+        match lines.get_mut(at) {
+            Some(gap) if gap.is_empty() => *gap = line,
+            _ => lines.push(line),
+        }
+    }
+    lines.join(nl)
 }
 
 /// Positional fields around the first `:`, matching HikariSub legacy SRT time parsing.
@@ -418,7 +439,12 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
             out.extend_from_slice(b" --> ");
             out.extend_from_slice(&srt_time_text(line.end.value.microseconds() / 1_000));
             out.extend_from_slice(nl);
-            out.extend_from_slice(&replace_hard_breaks(&line.text, nl));
+            let source = &src[span.offset..span.end()];
+            if valid_utf8(source) {
+                out.extend_from_slice(&replace_hard_breaks(&line.text, nl));
+            } else {
+                out.extend_from_slice(&with_unreadable_lines(source, &line.text, nl));
+            }
             out.extend_from_slice(&src[span.end()..span.full_end()]);
         }
     }

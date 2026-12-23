@@ -16,6 +16,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wait_timeout::ChildExt;
 
 pub const VERSION_TIMEOUT_MS: u64 = 10_000;
+/// `claude update` prints nothing while it downloads about 300 MB, and killing it then leaves a
+/// broken program.
+pub const UPDATE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 pub const LATEST_TIMEOUT_MS: u64 = 15_000;
 pub const SHIM_RESOLVE_TIMEOUT_MS: u32 = 3_000;
 pub const LATEST_MAX_AGE_SECS: i64 = 24 * 60 * 60;
@@ -753,13 +756,21 @@ pub fn agent_version(path: &str, timeout_ms: u64) -> String {
     version_in(&String::from_utf8_lossy(&bytes))
 }
 
-pub fn probe_agent_cli(agent: &str, dirs: &[&str]) -> (Option<AgentCli>, String) {
+/// Finds `agent` and asks it for its version, unless `refused` says its program may not run.
+pub fn probe_agent_cli(
+    agent: &str,
+    dirs: &[&str],
+    refused: impl FnOnce(&str) -> bool,
+) -> (Option<AgentCli>, String) {
     let results = scan_agents(dirs, &[agent], SHIM_RESOLVE_TIMEOUT_MS);
     let Some(entry) = results.into_iter().next() else {
         return (None, String::new());
     };
     if entry.path.is_empty() {
         return (None, entry.unresolved_shim);
+    }
+    if refused(&entry.path) {
+        return (None, String::new());
     }
     let real = if entry.real_path.is_empty() {
         canonical_path(&entry.path)
@@ -1052,8 +1063,8 @@ pub fn start_agent_update(
     cli_path: String,
     before: String,
     timeout_ms: u64,
+    cancel: Arc<AtomicBool>,
 ) -> AgentUpdateHandle {
-    let cancel = Arc::new(AtomicBool::new(false));
     let running = Arc::new(AtomicBool::new(true));
     let cancel_worker = Arc::clone(&cancel);
     let running_worker = Arc::clone(&running);

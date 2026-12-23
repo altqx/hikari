@@ -122,18 +122,13 @@ impl RpcResponse {
     }
 }
 
-/// Shared L0 bridge injected by `hikari-app` (L4) for both WASM plugins and web view panels.
+/// What the app hears from web view panels about their pages.
 pub trait PluginApiBridge: Send + Sync {
-    fn dispatch_rpc(
-        &self,
-        plugin_id: &str,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, PluginRpcError>;
-
     fn notify_panel_ready(&self, _plugin_id: &str, _panel_id: &str) {}
 
     fn notify_panel_closed(&self, _plugin_id: &str, _panel_id: &str) {}
+
+    fn log_panel_failure(&self, _plugin_id: &str, _panel_title: &str, _reason: &str) {}
 
     fn log_panel_warning(&self, _plugin_id: &str, _panel_title: &str, _message: &str) {}
 }

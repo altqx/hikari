@@ -1144,7 +1144,7 @@ pub trait VisualTool {
     fn key(&mut self, _event: &Key, _host: &mut dyn VisualHost) -> bool {
         false
     }
-    fn takes_wheel(&self, _event: &Pointer, _host: &dyn VisualHost) -> bool {
+    fn takes_wheel(&self, _shift: bool, _control: bool) -> bool {
         false
     }
     fn keeps_state_after_commit(&self) -> bool {

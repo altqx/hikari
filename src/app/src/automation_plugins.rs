@@ -3,6 +3,7 @@ pub(crate) mod formats;
 mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
+mod web_pages;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,10 @@ use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_audio_core::kanji_timer::has_karaoke_tags;
-use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
+use hikari_automation_ui::{
+    AutomationRuntimeConfig, COMMAND_SHORTCUTS_IN_SETTINGS, register_automation_runtime,
+};
+use hikari_hotkeys::HotkeyFilterMode;
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::ConditionFacts;
 use hikari_plugin_protocol::manifest::WebViewPanelSpec;
@@ -22,14 +26,18 @@ use hikari_plugins_ui::{
     install_marketplace, on_plugins_changed, register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
+use hikari_settings_ui::open_shortcut_settings;
 use hikari_shell::{
-    MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle, ask_question,
-    request_panel,
+    CommandRegistry, MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
+    ask_question, request_panel,
 };
 use hikari_webview_panel::register_webview_panel;
+use serde_json::Value;
+
+pub(crate) use web_pages::panel_log;
 
 use crate::audio_wiring::has_audio;
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
 
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);
@@ -49,12 +57,21 @@ pub(crate) fn install(
     user_folder: Option<&Path>,
     cx: &mut App,
 ) {
-    let config = AutomationRuntimeConfig::from_include_dir(
-        helper_path,
-        include_dir,
-        user_folder.map(Path::to_path_buf),
-    );
+    let config = AutomationRuntimeConfig {
+        behind_drive: Some(crate::projects::path_behind_drive),
+        ..AutomationRuntimeConfig::from_include_dir(
+            helper_path,
+            include_dir,
+            user_folder.map(Path::to_path_buf),
+        )
+    };
     register_automation_runtime(config, Arc::new(show_panel), cx);
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(COMMAND_SHORTCUTS_IN_SETTINGS, |_, _, cx| {
+            open_shortcut_settings(HotkeyFilterMode::Automation, cx);
+            Ok(Value::Null)
+        });
+    });
     let unsandboxed = !OsSandbox.system_coverage(false).complete();
     cx.set_global(PluginsUnsandboxed(unsandboxed));
     cx.set_global(PluginContentChecks(Rc::new(
@@ -75,6 +92,7 @@ pub(crate) fn install(
     plugin_programs::install(user_folder.map(Path::to_path_buf), transport, cx);
     content::install(cx);
     formats::install(cx);
+    web_pages::install(cx);
 }
 
 fn window_facts(cx: &App) -> ConditionFacts {
@@ -85,9 +103,7 @@ fn window_facts(cx: &App) -> ConditionFacts {
     ConditionFacts {
         document: session.is_some(),
         selected_lines: session.map_or(0, |s| s.selection().selected.len()),
-        video: cx
-            .try_global::<LiveVideoHandle>()
-            .is_some_and(|video| video.0.has_video()),
+        video: live_video(cx).is_some_and(|video| video.has_video()),
         audio: has_audio(cx),
         karaoke: line.is_some_and(|line| {
             let text = String::from_utf8_lossy(&line.text);

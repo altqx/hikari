@@ -199,9 +199,7 @@ impl MacroMediaPort for CorpusVideo {
             video_frame_shown: 104,
             audio_file: String::new(),
             video_file: String::new(),
-            keyframes_file: String::new(),
-            timecodes_file: String::new(),
-            video_zoom: 1.0,
+            ..ProjectProperties::default()
         })
     }
 

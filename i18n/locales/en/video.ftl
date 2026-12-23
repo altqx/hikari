@@ -284,10 +284,6 @@ video-the-keyframes-file-could-not = The keyframes file could not be written.
 
 video-invalid-fps-value = Invalid FPS value.
 
-video-the-file-is-not-a =
-    The file is not a valid video file or is corrupted,
-    or codecs or a splitter may be missing
-
 video-no-video-open = No video open
 
 video-opening-dummy-video = Opening dummy video…

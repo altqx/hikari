@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType, TrustTier, parse_manifest};
-use hikari_plugin_protocol::rpc::PluginApiBridge;
 use hikari_plugin_runtime::registry_bridge::PluginRegistryBridge;
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_seams::{
@@ -259,23 +258,10 @@ fn registry_bridge_implements_completion_and_rpc_seams() {
     assert_eq!(comps.len(), 1);
     assert_eq!(comps[0].insert_text, "\\fad(100,100)");
 
-    let answer = |bridge: &PluginRegistryBridge| {
-        bridge.dispatch_rpc("com.example.bridge", "lines.list", json!({}))
+    let check = |operation: &str| {
+        let checked = bridge.check_grant("com.example.bridge", operation, &json!({}));
+        checked.map_err(|error| error.kind)
     };
-    assert_eq!(answer(&bridge).unwrap_err().kind, "unavailable");
-    bridge.set_rpc_handler(Arc::new(|plugin, method, _| Ok(json!([plugin, method]))));
-    assert_eq!(
-        answer(&bridge),
-        Ok(json!(["com.example.bridge", "lines.list"]))
-    );
-    assert_eq!(
-        bridge
-            .dispatch_rpc("com.example.bridge", "vcs.refs", json!({}))
-            .unwrap_err()
-            .kind,
-        "not_granted"
-    );
-    bridge.notify_panel_ready("com.example.bridge", "main");
-    bridge.notify_panel_closed("com.example.bridge", "main");
-    assert_eq!(bridge.take_panel_events().len(), 2);
+    assert_eq!(check("lines.list"), Ok(()));
+    assert_eq!(check("vcs.refs"), Err("not_granted".to_owned()));
 }

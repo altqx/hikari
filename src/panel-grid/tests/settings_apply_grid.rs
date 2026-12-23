@@ -1,26 +1,33 @@
 #![forbid(unsafe_code)]
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Focusable as _, TestAppContext};
 use hikari_ass::load_ass;
-use hikari_document::{Document, DocumentSession, DraftChange, Selection, SubtitleDocument};
-use hikari_grid_core::{
-    GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
+use hikari_document::{
+    Document, DocumentSession, DraftChange, ReloadTarget, Selection, StagedOpen, SubtitleDocument,
 };
+use hikari_grid_core::{
+    GridColumn, GridTagsMode, PasteConversion, ReadingLimits, RowKind, SplitUnit, column,
+};
+use hikari_hss::{IncludeError, IncludeResolver};
+use hikari_hss_session::{IncludeSource, open_hss};
+use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    DEFAULT_ROW_HEIGHT, GridPanelView, GridView, SplitEveryPreference, format_column_widths,
-    format_split_every, grid_font_size_px, grid_row_height_for_font_size, grid_scroll_position,
+    GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
+    format_column_widths, format_split_every, grid_row_height, grid_scroll_position,
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals,
+    CommandRegistry, I18nEntity, LiteralMenuItem, MediaSessionEntity, MediaSessionHandle, MenuItem,
+    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    panel_menu_rows, show_line_in_grid,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
-use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
 
 fn load_doc(ass: &str) -> SubtitleDocument {
     Document::new(load_ass(ass.as_bytes()).document)
@@ -181,13 +188,7 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert!(g.auto_select_lines_from_last_tab());
         assert!(g.load_sorted_subs());
         assert!(g.dont_center_active_line());
-        assert_eq!(g.font_family(), "Inter");
-        assert_eq!(g.font_size_px(), grid_font_size_px(16));
-        assert_eq!(
-            g.layout.geometry.row_height,
-            grid_row_height_for_font_size(grid_font_size_px(16))
-        );
-        assert!(g.layout.geometry.row_height > DEFAULT_ROW_HEIGHT);
+        assert_eq!(g.row_height(), grid_row_height(cx));
 
         assert_eq!(
             g.layout.saved_widths().get(&GridColumn::Number),
@@ -301,7 +302,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
     cx.update(|cx| {
         settings.update(cx, |s, cx| {
             s.set(ids::GRID_SPLIT_EVERY, "not-valid-json", cx).unwrap();
-            s.set(ids::GRID_FONT_SIZE, 999i64, cx).unwrap();
         });
     });
     cx.run_until_parked();
@@ -309,7 +309,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
     cx.read(|cx| {
         let g = grid.read(cx);
         assert_eq!(g.split_every_preference(), SplitEveryPreference::default());
-        assert_eq!(g.font_size_px(), grid_font_size_px(72));
         assert_eq!(
             format_split_every(SplitEveryPreference {
                 count: 0,
@@ -329,7 +328,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
             g.set_size(800.0, 200.0);
         });
         settings.update(cx, |s, cx| {
-            s.set(ids::GRID_FONT_SIZE, 10i64, cx).unwrap();
             s.set(ids::GRID_DONT_CENTER_ACTIVE_LINE, false, cx).unwrap();
         });
     });
@@ -382,9 +380,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert!(!g.auto_select_lines_from_last_tab());
         assert!(!g.load_sorted_subs());
         assert!(!g.dont_center_active_line());
-        assert_eq!(g.font_family(), "Tahoma");
-        assert_eq!(g.font_size_px(), grid_font_size_px(10));
-        assert_eq!(g.layout.geometry.row_height, DEFAULT_ROW_HEIGHT);
         assert!(g.layout.saved_widths().is_empty());
         assert_eq!(g.preferences().effective_copy_columns(), 0);
         assert_eq!(g.preferences().effective_paste_columns(), 0);
@@ -453,7 +448,7 @@ fn grid_keyboard_navigation_extends_and_collapses_selection(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_theme_switch_shapes_every_cell_in_the_new_colours(cx: &mut TestAppContext) {
+fn cells_follow_a_theme_switch_and_rows_the_program_font(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         hikari_shell::install_shell_globals(cx);
@@ -480,6 +475,14 @@ fn a_theme_switch_shapes_every_cell_in_the_new_colours(cx: &mut TestAppContext) 
     assert_eq!(kept, first, "an unchanged theme keeps the cells");
     assert!(second > kept);
     assert_eq!(third - second, second - kept, "every cell, both ways");
+
+    let height = |cx: &gpui::VisualTestContext| cx.read(|cx| grid.read(cx).layout.geometry);
+    let before = height(cx);
+    cx.update(|_, cx| UiFont::install("Inter".into(), 20.0, cx));
+    cx.run_until_parked();
+    let after = height(cx);
+    assert!(after.row_height > before.row_height);
+    assert_eq!(after.header_height, after.row_height);
 }
 
 #[gpui::test]
@@ -522,7 +525,7 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
         });
         cx.set_global(WorkspaceHandle(ws.clone()));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         (ws, doc_a, doc_b, panel)
     });
     cx.run_until_parked();
@@ -580,6 +583,45 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
     cx.read(|cx| {
         assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 3);
     });
+}
+
+#[gpui::test]
+fn a_jump_scrolls_to_a_line_out_of_view_and_a_new_active_line_does_not(cx: &mut TestAppContext) {
+    let (session, document, panel) = cx.update(|cx| {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let document = ws.update(cx, |w, cx| w.create_unsaved(many_lines_doc(60), cx));
+        cx.set_global(WorkspaceHandle(ws.clone()));
+        let session = ws.read(cx).active_session_entity().expect("active");
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        (session, document, panel)
+    });
+    cx.run_until_parked();
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    let top = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.read(|cx| panel.read(cx).grid().read(cx).top_visible_row())
+    };
+    let go_to = |row: usize, jump: bool, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            session.update(cx, |s, cx| s.set_selection(Selection::single(ids[row]), cx));
+            if jump {
+                show_line_in_grid(document, ids[row], cx);
+            }
+        });
+        top(cx)
+    };
+    assert_eq!(go_to(40, false, cx), 0);
+    let rows = cx.read(|cx| {
+        let layout = &panel.read(cx).grid().read(cx).layout;
+        (layout.viewport_height() / layout.geometry.row_height) as usize
+    });
+    let near_the_middle = 41 - rows / 2;
+    assert_eq!(go_to(40, true, cx), near_the_middle);
+    assert_eq!(go_to(39, true, cx), near_the_middle);
+    assert_eq!(go_to(0, false, cx), near_the_middle);
+    assert_eq!(go_to(0, true, cx), 0);
 }
 
 #[gpui::test]
@@ -662,7 +704,7 @@ fn frame_marks_follow_the_shown_frame_and_unsaved_times(cx: &mut TestAppContext)
         });
         cx.set_global(MediaSessionHandle(media.clone()));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         (session, media, panel, ids)
     });
     cx.run_until_parked();
@@ -726,7 +768,7 @@ fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppConte
     });
     let (panel, cx) = cx.add_window_view(|_, cx| {
         let i18n = cx.new(|_| I18nEntity::bundled());
-        GridPanelView::new(&i18n, cx)
+        GridPanelView::new(&i18n, WindowId(0), cx)
     });
     let texts = |cx: &gpui::VisualTestContext| -> Vec<String> {
         cx.read(|cx| {
@@ -761,6 +803,493 @@ fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext) {
+    let (session, grid, _panel) = cx.update(|cx| {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Dialogue: 0,0:00:00.00,0:00:01.00,Default,[hidden],0,0,0,,hidden\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n\
+                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,group\n\
+                     Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_closed],0,0,0,,member\n\
+                     Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,fx,gen one\n\
+                     Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,fx,gen two\n\
+                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,last\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        let grid = panel.read(cx).grid().clone();
+        grid.update(cx, |grid, cx| {
+            grid.set_size(900.0, 400.0);
+            grid.set_fold_generated(true, cx);
+        });
+        (session, grid, panel)
+    });
+    cx.run_until_parked();
+
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    let shown = |cx: &mut TestAppContext| -> Vec<usize> {
+        cx.read(|cx| {
+            let grid = grid.read(cx);
+            (0..grid.row_count())
+                .map(|row| grid.model.row_of(grid.line_at_row(row).unwrap()).unwrap())
+                .collect()
+        })
+    };
+    let selection = |cx: &mut TestAppContext| -> (Option<usize>, Vec<usize>) {
+        cx.read(|cx| {
+            let selection = session.read(cx).selection();
+            let row = |id: &LineId| ids.iter().position(|other| other == id).unwrap();
+            (
+                selection.active.as_ref().map(row),
+                selection.selected.iter().map(row).collect(),
+            )
+        })
+    };
+    let press = |x: f32, y: f32, shift: bool, cx: &mut TestAppContext| {
+        grid.update(cx, |grid, cx| {
+            let modifiers = gpui::Modifiers {
+                shift,
+                ..Default::default()
+            };
+            grid.handle_press_at(x, y, modifiers, false, cx);
+        });
+        cx.run_until_parked();
+    };
+    let row_height = cx.read(grid_row_height);
+    let row_y = |row: usize| row_height * (row as f32 + 1.5);
+    let mark_x = 5.0;
+    let start_x = 90.0;
+
+    assert_eq!(shown(cx), [1, 2, 4, 6]);
+    press(mark_x, row_height + 2.0, false, cx);
+    assert_eq!(shown(cx), [0, 1, 2, 4, 6]);
+    press(mark_x, row_height + 2.0, false, cx);
+    assert_eq!(shown(cx), [1, 2, 4, 6]);
+
+    press(start_x, row_y(1), false, cx);
+    assert_eq!(shown(cx), [1, 2, 3, 4, 6]);
+
+    press(start_x, row_y(0), false, cx);
+    press(start_x, row_y(4), true, cx);
+    assert_eq!(selection(cx), (Some(6), vec![1, 2, 3, 4, 5, 6]));
+
+    let arrow_x = cx.read(|cx| {
+        let layout = &grid.read(cx).layout;
+        layout.column_x(layout.text_column_index().unwrap()) + 8.0
+    });
+    press(arrow_x, row_y(3), false, cx);
+    assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
+    press(start_x, row_y(4), false, cx);
+    assert_eq!(selection(cx), (Some(5), vec![5]));
+    press(arrow_x, row_y(3), false, cx);
+    assert_eq!(shown(cx), [1, 2, 3, 4, 6]);
+    assert_eq!(selection(cx), (Some(4), vec![4, 5]));
+
+    session.update(cx, |s, cx| s.set_selection(Selection::single(ids[5]), cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
+}
+
+struct Opening;
+
+impl IncludeResolver for Opening {
+    fn load(&self, _rel_path: &str) -> Result<Vec<u8>, IncludeError> {
+        Ok(b"HikariSub Source 1\n\n@b2b3c4d5 0 1\nstyle: Default\n> La la\n".to_vec())
+    }
+}
+
+fn load_hss(text: &str) -> SubtitleDocument {
+    let includes = IncludeSource {
+        root_path: "ep.hss",
+        resolver: &Opening,
+        unsaved: true,
+        folder: None,
+    };
+    Document::new(open_hss(text.as_bytes(), Some(includes)).document)
+}
+
+#[gpui::test]
+fn an_hss_shows_what_its_lines_are_and_an_ass_stays_as_it_was(cx: &mut TestAppContext) {
+    const EPISODE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+include: op.hss
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+actor: Phil
+speaker: Ellie
+status: draft
+> Hello
+
+@x2b6t7mq 3 4
+style: Default
+actor: Phil
+> Hi
+
+[karaoke r6m2q4za] 5 8
+style: Default
+~ 0 ki|き
+~ 100 mi
+/
+~ 200 no
+kanji-style: Default
+kanji:
+  3 君の
+translation: Your
+
+[note n7c4k2pd]
+line: x2b6t7mq
+kind: review
+> Too short?
+";
+    let grid = cx.update(|cx| cx.new(GridView::new));
+    let show = |doc: SubtitleDocument, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            grid.update(cx, |grid, cx| {
+                grid.set_document(doc, None, cx);
+                grid.set_size(1200.0, 400.0);
+                grid.a11y_source(cx);
+            });
+        });
+    };
+    let cells = |column: GridColumn, cx: &mut TestAppContext| -> Option<Vec<String>> {
+        cx.read(|cx| {
+            let grid = grid.read(cx);
+            let column = grid.layout.index_of(column)?;
+            let rows = 0..grid.row_count();
+            Some(rows.map(|row| grid.cell_text(row, column)).collect())
+        })
+    };
+
+    show(load_hss(EPISODE), cx);
+    let kinds: Vec<RowKind> =
+        cx.read(|cx| (0..6).map(|r| grid.read(cx).model.row_kind(r)).collect());
+    use RowKind::{Dialogue, IncludedLine, KaraokeBlock};
+    assert_eq!(
+        kinds,
+        [
+            IncludedLine,
+            Dialogue,
+            Dialogue,
+            KaraokeBlock,
+            KaraokeBlock,
+            KaraokeBlock
+        ]
+    );
+    assert_eq!(
+        cells(GridColumn::Text, cx).unwrap(),
+        ["La la", "Hello", "Hi", "kimi no"]
+    );
+    assert_eq!(
+        cells(GridColumn::Speaker, cx).unwrap(),
+        ["", "Ellie", "Phil", ""]
+    );
+    assert_eq!(
+        cells(GridColumn::Status, cx).unwrap(),
+        ["", "Draft", "", ""]
+    );
+    assert_eq!(cells(GridColumn::Cps, cx).unwrap()[3], "");
+    let notes: Vec<usize> = cx.read(|cx| {
+        let model = &grid.read(cx).model;
+        let count = |row| {
+            model
+                .source_row(row)
+                .map_or(0, |source| source.open_notes.len())
+        };
+        (0..4).map(count).collect()
+    });
+    assert_eq!(notes, [0, 0, 1, 0]);
+
+    cx.update(|cx| {
+        grid.update(cx, |grid, cx| {
+            let block = grid.model.line_at(3).unwrap();
+            grid.toggle_fold(block, cx);
+        });
+    });
+    assert_eq!(
+        cells(GridColumn::Text, cx).unwrap()[3..],
+        ["kimi no", "君の", "Your"]
+    );
+    assert_eq!(
+        cells(GridColumn::Style, cx).unwrap()[4..],
+        ["Kanji · Default", "Translation · Default"]
+    );
+
+    show(load_hss(&EPISODE.replace("status: draft\n", "")), cx);
+    assert_eq!(cells(GridColumn::Status, cx), None);
+    assert_eq!(cells(GridColumn::Text, cx).unwrap().len(), 6);
+    cx.update(|cx| grid.update(cx, |grid, _| grid.start_document()));
+    show(load_hss(EPISODE), cx);
+    assert_eq!(cells(GridColumn::Text, cx).unwrap().len(), 4);
+    show(sample_doc(), cx);
+    assert_eq!(cells(GridColumn::Speaker, cx), None);
+    assert!(!cx.read(|cx| grid.read(cx).model.has_source_rows()));
+}
+
+#[gpui::test]
+fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
+    let (session, media, _panel) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Dialogue: 0,0:00:00.90,0:00:01.90,Default,,0,0,0,,first\n\
+                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,second\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
+        let media = cx.new(|_| MediaSessionEntity::new());
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    let timecodes = Timecodes::Cfr {
+                        fps_num: 24,
+                        fps_den: 1,
+                        frame_count: 240,
+                    };
+                    let video = VideoMetadata {
+                        duration_ms: 10_000,
+                        ..VideoMetadata::default()
+                    };
+                    timeline.set_video(None, video, timecodes, vec![0, 24, 48]);
+                    timeline.set_current_frame(Some(125));
+                },
+                cx,
+            );
+        });
+        cx.set_global(MediaSessionHandle(media.clone()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        (session, media, panel)
+    });
+    cx.run_until_parked();
+    let run = |id: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| CommandRegistry::dispatch_global(id, &serde_json::Value::Null, None, cx))
+            .expect("registered command");
+        cx.run_until_parked();
+    };
+    let times = |cx: &mut TestAppContext| -> Vec<i64> {
+        cx.read(|cx| {
+            let document = session.read(cx).document();
+            let line = document.lines().next().expect("first line");
+            [&line.start, &line.end]
+                .map(|time| time.value.microseconds() / 1_000)
+                .to_vec()
+        })
+    };
+    let first = cx.read(|cx| session.read(cx).document().lines().next().unwrap().id);
+    session.update(cx, |s, cx| s.set_selection(Selection::single(first), cx));
+
+    run("GLOBAL_SNAP_WITH_START", cx);
+    assert_eq!(times(cx), [900, 1900], "snapping needs audio");
+    media.update(cx, |media, cx| {
+        media.update_timeline(
+            |timeline| timeline.set_audio(None, AudioMetadata::default()),
+            cx,
+        );
+    });
+    run("GLOBAL_SNAP_WITH_START", cx);
+    run("GLOBAL_SNAP_WITH_END", cx);
+    let snapped = times(cx);
+    assert!((959..=1000).contains(&snapped[0]), "{snapped:?}");
+    assert!((1959..=2000).contains(&snapped[1]), "{snapped:?}");
+
+    let saved_text = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let line = session.read(cx).document().lines().next().unwrap().clone();
+            String::from_utf8_lossy(&line.text).into_owned()
+        })
+    };
+    session.update(cx, |s, cx| while s.undo(cx) {});
+    session.update(cx, |s, cx| {
+        assert!(s.edit_draft_text(first, b"still typing".to_vec(), cx));
+    });
+    run("GLOBAL_SNAP_WITH_START", cx);
+    assert_eq!(times(cx), [snapped[0], 1900]);
+    assert_eq!(saved_text(cx), "still typing");
+    assert!(session.update(cx, |s, cx| s.undo(cx)));
+    assert_eq!(times(cx), [900, 1900], "one undo step");
+    assert_eq!(saved_text(cx), "first", "one undo step");
+
+    run("GLOBAL_SELECT_FROM_VIDEO", cx);
+    let selected = cx.read(|cx| session.read(cx).selection().active);
+    assert_ne!(selected, Some(first));
+}
+
+#[test]
+fn the_filter_field_shares_the_header_and_leaves_when_it_does_not_fit() {
+    let label = 150.0;
+    for (room, beside, width) in [
+        (f32::INFINITY, 0.0, Some(240.0)),
+        (180.7, 0.0, Some(180.0)),
+        (300.0, label, Some(150.0)),
+        (200.0, label, None),
+        (0.0, 0.0, None),
+    ] {
+        assert_eq!(filter_field_width(room, beside), width, "{room} {beside}");
+    }
+}
+
+#[gpui::test]
+fn each_window_has_its_own_grid_and_commands_act_in_the_active_one(cx: &mut TestAppContext) {
+    let (first, second) = (WindowId(0), WindowId(1));
+    let (workspace, first_grid, second_grid) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| {
+            w.create_unsaved(sample_doc(), cx);
+            w.activate_window(second, cx);
+            w.create_unsaved(sample_doc(), cx);
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let [first_grid, second_grid] =
+            [first, second].map(|window| cx.new(|cx| GridPanelView::new(&i18n, window, cx)));
+        (workspace, first_grid, second_grid)
+    });
+    cx.run_until_parked();
+    let rows = |panel: &gpui::Entity<GridPanelView>, cx: &mut TestAppContext| {
+        cx.read(|cx| panel.read(cx).grid().read(cx).model.row_count())
+    };
+    let remove_first_line = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let session = workspace
+                .read(cx)
+                .active_session_entity()
+                .expect("document");
+            let line = session.read(cx).document().lines().next().unwrap().id;
+            session.update(cx, |s, cx| s.set_selection(Selection::single(line), cx));
+            let args = serde_json::Value::Null;
+            CommandRegistry::dispatch_global("GLOBAL_REMOVE_LINES", &args, None, cx)
+                .expect("remove");
+            CommandRegistry::dispatch_global("GRID_HIDE_LAYER", &args, None, cx)
+                .expect("the active window's grid");
+        });
+        cx.run_until_parked();
+    };
+    let all = rows(&first_grid, cx);
+    assert_eq!(all, 2);
+    assert_eq!(rows(&second_grid, cx), all);
+
+    remove_first_line(cx);
+    assert_eq!(
+        [rows(&first_grid, cx), rows(&second_grid, cx)],
+        [all, all - 1]
+    );
+
+    workspace.update(cx, |w, cx| {
+        w.discard_window(second, first, cx);
+    });
+    drop(second_grid);
+    cx.run_until_parked();
+    remove_first_line(cx);
+    assert_eq!(rows(&first_grid, cx), all - 1);
+}
+
+#[gpui::test]
+fn filter_after_loading_hides_lines_of_opened_files_but_not_of_reloads(cx: &mut TestAppContext) {
+    let staged = |replaces| {
+        StagedOpen {
+        path: "signs.ass".into(),
+        loaded: load_ass(
+            b"[Script Info]\nScriptType: v4.00+\n\n\
+              [V4+ Styles]\nFormat: Name, Fontname, Fontsize\n\
+              Style: Default,Arial,20\nStyle: Sign,Arial,20\n\n\
+              [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
+              Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,b\n",
+        ),
+        file_bytes: Vec::new(),
+        replaces,
+    }
+    };
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.set_global(SettingsHandle(settings.clone()));
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        workspace.update(cx, |w, _| {
+            w.set_opened_file_hook(Rc::new(filter_opened_file))
+        });
+        let open = |replaces, cx: &mut gpui::App| {
+            workspace.update(cx, |w, cx| {
+                let id = w.activate_staged(staged(replaces), cx).expect("opens");
+                let session = w.session(id, cx).expect("session");
+                let hidden: Vec<bool> = session
+                    .document()
+                    .lines()
+                    .map(|line| line.visibility == LineVisibility::Hidden)
+                    .collect();
+                let reload = ReloadTarget {
+                    document: id,
+                    expected_generation: w.generation(id),
+                    expected_revision: session.revision(),
+                };
+                (hidden, reload)
+            })
+        };
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_FILTER_BY, 1i64, cx).unwrap();
+            s.set(ids::GRID_FILTER_STYLES, vec!["Sign".to_owned()], cx)
+                .unwrap();
+        });
+        assert_eq!(open(None, cx).0, [false, false]);
+
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_FILTER_AFTER_LOAD, true, cx).unwrap();
+        });
+        let (hidden, reload) = open(None, cx);
+        assert_eq!(hidden, [false, true]);
+        assert_eq!(open(Some(reload), cx).0, [false, false]);
+    });
+}
+
+#[gpui::test]
+fn hiding_the_selected_line_moves_on_to_the_next_one(cx: &mut TestAppContext) {
+    let (session, _panel) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| w.create_unsaved(many_lines_doc(5), cx));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        let session = workspace.read(cx).active_session_entity().expect("active");
+        (session, panel)
+    });
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.set_selection(Selection::single(ids[1]), cx);
+        });
+        CommandRegistry::dispatch_global("GRID_HIDE_SELECTED", &Default::default(), None, cx)
+            .expect("hide the selected line");
+    });
+    cx.run_until_parked();
+    let active = cx.read(|cx| session.read(cx).selection().active);
+    assert_eq!(active, Some(ids[2]));
+}
+
+#[gpui::test]
 fn the_move_hotkey_shows_the_new_order_and_keeps_the_moved_line_active(cx: &mut TestAppContext) {
     let session = cx.update(|cx| {
         gpui_component::init(cx);
@@ -772,7 +1301,7 @@ fn the_move_hotkey_shows_the_new_order_and_keeps_the_moved_line_active(cx: &mut 
     });
     let (panel, cx) = cx.add_window_view(|_, cx| {
         let i18n = cx.new(|_| I18nEntity::bundled());
-        GridPanelView::new(&i18n, cx)
+        GridPanelView::new(&i18n, WindowId(0), cx)
     });
     let ids: Vec<LineId> =
         cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
@@ -794,4 +1323,57 @@ fn the_move_hotkey_shows_the_new_order_and_keeps_the_moved_line_active(cx: &mut 
     assert_eq!(shown(cx), (moved_down, Some(ids[1])));
     cx.simulate_keystrokes("alt-up");
     assert_eq!(shown(cx), (ids.clone(), Some(ids[1])));
+
+    let can_move = |cx: &gpui::VisualTestContext| {
+        cx.read(|cx| {
+            ["GRID_MOVE_UP", "GRID_MOVE_DOWN"].map(|id| {
+                cx.global::<CommandRegistry>()
+                    .availability(id, cx)
+                    .is_enabled()
+            })
+        })
+    };
+    assert_eq!(can_move(cx), [true, true]);
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(can_move(cx), [false, true]);
+    cx.update(|_, cx| {
+        session.update(cx, |s, cx| s.set_selection(Selection::single(ids[3]), cx));
+    });
+    assert_eq!(can_move(cx), [true, false]);
+    let grid = cx.read(|cx| panel.read(cx).grid().clone());
+    cx.update(|_, cx| grid.update(cx, |g, cx| g.set_filter_text("Line 3", cx)));
+    assert_eq!(can_move(cx), [false, false]);
+}
+
+#[gpui::test]
+fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext) {
+    fn style_row(items: &[MenuItem], name: &str) -> Option<LiteralMenuItem> {
+        items.iter().find_map(|item| match item {
+            MenuItem::Literal(row) if row.label == name => Some((**row).clone()),
+            MenuItem::Submenu { items, .. } => style_row(items, name),
+            _ => None,
+        })
+    }
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| {
+            let styled = "[Script Info]\nScriptType: v4.00+\n\n\
+                 [V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Sign,Arial,20\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,a\n";
+            w.create_unsaved(load_doc(styled), cx);
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let _panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        for held in [true, false] {
+            let row = style_row(&panel_menu_rows(PANEL_GRID, cx), "Sign").expect("style row");
+            assert_eq!(row.checked, Some(!held));
+            CommandRegistry::dispatch_global(&row.command_id, &row.args, None, cx)
+                .expect("the row's command");
+            let row = style_row(&panel_menu_rows(PANEL_GRID, cx), "Sign").expect("style row");
+            assert_eq!(row.checked, Some(held));
+        }
+    });
 }

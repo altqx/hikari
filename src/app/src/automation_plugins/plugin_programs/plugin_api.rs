@@ -17,14 +17,17 @@ use hikari_plugin_protocol::wire::{PLUGIN_EVENTS, ServiceCall, ServiceReply};
 use hikari_plugin_runtime::api_hosts::plugin_caller;
 use hikari_plugin_runtime::net::PluginHttpRelay;
 use hikari_plugin_runtime::programs::PluginPrograms;
-use hikari_plugins_ui::{PluginApi, PluginCall, PluginMarks, answer_plugin};
+use hikari_plugins_ui::{
+    PluginAnswer as AnswerTo, PluginApi, PluginCall, PluginMarks, answer_plugin,
+};
 use hikari_shell::WorkspaceHandle;
+use hikari_webview_panel::post_to_page;
 use serde_json::Value;
 
 use super::{PluginEntry, PluginNews, Shared, lock, plugins_may_connect};
 use crate::api_host::{
-    PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
-    marks_of_caller, subscribe_caller,
+    PluginAnswer, call_about_package, call_api, call_for_plugin, clear_marks_of_caller,
+    end_open_group, forget_caller, is_about_package, marks_of_caller, subscribe_caller,
 };
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
@@ -75,8 +78,14 @@ impl PluginApi for AppPluginApi {
                 operation,
                 params_json,
             } => {
+                let Ok(params) = serde_json::from_str::<Value>(&params_json) else {
+                    return Some(refusal("invalid_params", "params aren't JSON"));
+                };
                 let (api, call) = (self.clone(), call.clone());
-                cx.defer(move |cx| api.call(call, &operation, &params_json, cx));
+                cx.defer(move |cx| {
+                    let plugin = call.plugin().to_owned();
+                    api.call(&plugin, &operation, params, answer_to(call), cx);
+                });
                 None
             }
             ServiceCall::NetCall {
@@ -97,6 +106,21 @@ impl PluginApi for AppPluginApi {
                 "host service",
             ))),
         }
+    }
+
+    fn call_as(
+        &self,
+        plugin: &str,
+        operation: &str,
+        params: Value,
+        answer: AnswerTo,
+        cx: &mut App,
+    ) {
+        self.call(plugin, operation, params, answer, cx);
+    }
+
+    fn post_to_page(&self, dock: &str, data: &Value, cx: &mut App) -> bool {
+        post_to_page(dock, data, cx)
     }
 
     fn subscribe(&self, plugin: &str, event: &str, cx: &mut App) -> Result<(), PluginRpcError> {
@@ -176,25 +200,37 @@ impl AppPluginApi {
             Ok(response) => answer(&response),
             Err(error) => ServiceReply::refused(error.into_rpc_error()),
         };
-        answer_later(call.clone(), send, cx);
+        answer_later(answer_to(call.clone()), send, cx);
         None
     }
 
-    fn call(&self, call: PluginCall, operation: &str, params_json: &str, cx: &mut App) {
-        let entry = lock(&self.shared.plugins).get(call.plugin()).cloned();
-        let reply = match (entry, serde_json::from_str::<Value>(params_json)) {
-            (None, _) => refusal("unavailable", "Plugin is not running."),
-            (_, Err(_)) => refusal("invalid_params", "params aren't JSON"),
-            (Some(entry), Ok(params)) => {
-                match self.call_api(call.plugin(), &entry, operation, params, cx) {
-                    PluginAnswer::Now(result) => answer_of(result),
-                    PluginAnswer::Later(work) => {
-                        return answer_later(call, move || answer_of(work()), cx);
-                    }
-                }
-            }
+    fn call(&self, plugin: &str, operation: &str, params: Value, answer: AnswerTo, cx: &mut App) {
+        let entry = lock(&self.shared.plugins).get(plugin).cloned();
+        let Some(entry) = entry else {
+            return answer(&refusal("unavailable", "Plugin is not running."), cx);
         };
-        answer_plugin(&call, &reply, cx);
+        if is_about_package(operation) {
+            let caller = plugin_caller(&entry.manifest);
+            let operation = operation.to_owned();
+            cx.spawn(async move |cx| {
+                let result = call_about_package(caller, operation, params, cx).await;
+                cx.update(|cx| answer(&answer_of(result), cx));
+            })
+            .detach();
+            return;
+        }
+        match self.call_api(plugin, &entry, operation, params, cx) {
+            PluginAnswer::Now(result) => answer(&answer_of(result), cx),
+            PluginAnswer::Later(work) => answer_later(answer, move || answer_of(work()), cx),
+            PluginAnswer::Slow(caller, params) => {
+                let operation = operation.to_owned();
+                cx.spawn(async move |cx| {
+                    let result = call_api(&caller, &operation, &params, cx).await;
+                    cx.update(|cx| answer(&answer_of(result), cx));
+                })
+                .detach();
+            }
+        }
     }
 
     // MUST KILL: a plugin's problems bypass the shared problems until the Problems panel shows those (#2379).
@@ -239,9 +275,13 @@ fn active_document(cx: &App) -> Option<u64> {
     workspace.0.read(cx).active_document().map(|id| id.0)
 }
 
-/// Answers `call` with what `work` returns, which may block and so runs on its own thread.
+fn answer_to(call: PluginCall) -> AnswerTo {
+    Box::new(move |reply, cx| answer_plugin(&call, reply, cx))
+}
+
+/// Answers with what `work` returns, which may block and so runs on its own thread.
 fn answer_later(
-    call: PluginCall,
+    answer: AnswerTo,
     work: impl FnOnce() -> ServiceReply + Send + 'static,
     cx: &mut App,
 ) {
@@ -251,7 +291,7 @@ fn answer_later(
     });
     cx.spawn(async move |cx| {
         if let Ok(reply) = ended.await {
-            cx.update(|cx| answer_plugin(&call, &reply, cx));
+            cx.update(|cx| answer(&reply, cx));
         }
     })
     .detach();

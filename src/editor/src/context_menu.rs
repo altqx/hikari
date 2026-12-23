@@ -4,8 +4,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::{Tier, ids};
 use hikari_shell::{
-    ContextMenuSpec, EDITOR_AI_SUBMENU, LiteralMenuItem, LogNoticeRequest, LogSeverity,
-    MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word, dictionary_tier,
+    ContextMenuSpec, EDITOR_AI_SUBMENU, HotkeyWindow, LiteralMenuItem, LogNoticeRequest,
+    LogSeverity, MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word, dictionary_tier,
     ignore_grammar_group, post_notice, remember_dictionary_tier, show_context_menu,
     text_menu_action, text_menu_items,
 };
@@ -46,14 +46,20 @@ fn add_word_rows(word: &str, tier: Option<Tier>, i18n: &I18n) -> Vec<MenuItem> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct LineMenuState {
+    pub shows_as_it_was: bool,
+    pub can_revert: bool,
+    pub has_ai_actions: bool,
+}
+
 /// The `qt-final` Line editor / Original text menu (`tests/ui/context_menus.txt`, "Line editor text").
 pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
     grammar_header: Option<MenuItem>,
     word: Option<&str>,
     dictionary: Option<Tier>,
-    show_as_it_was: bool,
-    ai_menu: bool,
+    line: LineMenuState,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
@@ -124,13 +130,20 @@ pub fn line_editor_text_menu(
                 M::command("EDITBOX_SPLIT_AT_CURSOR_VIDEO", "editor-at-the-video-frame"),
             ],
         ),
-        M::command("EDITBOX_REVERT_LINE", "editor-revert-the-line"),
+        LiteralMenuItem::new(
+            "EDITBOX_REVERT_LINE",
+            i18n.get("editor-revert-the-line").into_owned(),
+        )
+        .enabled(line.can_revert)
+        .gesture(HotkeyWindow::Editor, false)
+        .into(),
         M::command("EDITBOX_INSERT_AS_IT_WAS", "editor-insert-the-line-as-it"),
         LiteralMenuItem::new(
             "EDITBOX_SHOW_AS_IT_WAS",
             i18n.get("editor-show-the-line-as-it").into_owned(),
         )
-        .checked(show_as_it_was)
+        .checked(line.shows_as_it_was)
+        .gesture(HotkeyWindow::Editor, false)
         .into(),
         M::submenu(
             "text-change-case",
@@ -168,7 +181,7 @@ pub fn line_editor_text_menu(
         ),
         M::Separator,
     ]);
-    if ai_menu {
+    if line.has_ai_actions {
         items.push(M::submenu(
             EDITOR_AI_SUBMENU,
             "inline-ai-ai-actions",
@@ -240,8 +253,11 @@ impl EditorPanel {
             header,
             word.as_deref(),
             dictionary_tier(self.settings_window, cx),
-            self.state().show_as_it_was(),
-            role == EditorTextRole::Original && self.state().has_line(),
+            LineMenuState {
+                shows_as_it_was: self.state().show_as_it_was(),
+                can_revert: self.state().editable() && self.state().changed_since_active(),
+                has_ai_actions: role == EditorTextRole::Original && self.state().has_line(),
+            },
             self.i18n_entity().read(cx).runtime(),
         );
         items.extend(MenuContributions::rows("lineEditor.context", cx));

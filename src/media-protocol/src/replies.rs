@@ -14,7 +14,7 @@ pub enum Stage {
     Host = 5,
 }
 
-/// The failure of Open, Probe, OpenDisplayAudio and DisplayRead (other than a failed read).
+/// The failure of Open, Probe, Index, OpenDisplayAudio and DisplayRead (other than a failed read).
 pub fn staged(stage: Stage, text: &[u8]) -> Vec<u8> {
     let mut out = Writer::new();
     out.u8(stage as u8).str(text);

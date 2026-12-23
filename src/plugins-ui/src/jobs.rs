@@ -19,7 +19,7 @@ use crate::processes::{
 };
 use crate::wiring::{plugin_name, tr};
 
-const CARDS: &str = "plugin-jobs";
+const PLACE_IN_NOTICES: u32 = 10;
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 const INDENT: f32 = 26.0;
 
@@ -53,6 +53,12 @@ struct JobCards {
     working: Vec<AtWork>,
 }
 
+impl JobCards {
+    fn is_shown(&self) -> bool {
+        !self.jobs.is_empty() || self.working.iter().any(|at| at.still_working)
+    }
+}
+
 struct JobCardsHandle(Entity<JobCards>);
 
 impl Global for JobCardsHandle {}
@@ -63,21 +69,19 @@ fn cards(cx: &mut App) -> Entity<JobCards> {
     }
     let cards = cx.new(|_| JobCards::default());
     cx.set_global(JobCardsHandle(cards.clone()));
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+        toasts.update(cx, |toasts, cx| {
+            toasts.pin(PLACE_IN_NOTICES, cards.clone(), JobCards::is_shown, cx);
+        });
+    }
     cards
 }
 
 fn change(cx: &mut App, edit: impl FnOnce(&mut JobCards, &mut Context<JobCards>)) {
-    let cards = cards(cx);
-    let shown = cards.update(cx, |cards, cx| {
+    cards(cx).update(cx, |cards, cx| {
         edit(cards, cx);
         cx.notify();
-        !cards.jobs.is_empty() || cards.working.iter().any(|w| w.still_working)
     });
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
-        toasts.update(cx, |toasts, cx| {
-            toasts.set_pinned(CARDS, shown.then(|| cards.into()), cx);
-        });
-    }
 }
 
 fn title_of(plugin: &str, work: &Work, cx: &App) -> String {

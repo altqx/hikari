@@ -460,7 +460,7 @@ pub fn paste_columns(
     let count = pasted.len().min(selected.len());
     if count > 0 {
         let touches: BTreeSet<LineId> = selected[..count].iter().copied().collect();
-        session.run(Command::new(
+        session.run_on_unlocked(Command::new(
             b"Pasting columns",
             session.revision(),
             touches,

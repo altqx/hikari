@@ -141,7 +141,7 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
                 }),
         )
         .child(
-            CheckBox::new("plugins-detail-toggle", t(cx, state, &[]))
+            CheckBox::switch("plugins-detail-toggle", t(cx, state, &[]))
                 .aria_label(plugin.name.clone())
                 .checked(plugin.enabled)
                 .disabled(revoked)
