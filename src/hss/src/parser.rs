@@ -12,7 +12,7 @@ use crate::model::{
     TemplateLoop, TemplaterKind, TextDirection, UnknownBlock, VideoCheck,
 };
 use crate::time::{canonical_ass_colour, parse_hss_number, parse_hss_time};
-use hikari_subtitle::{DocumentTime, SourceSpan, TextEncoding};
+use hikari_subtitle::{DocumentTime, LineStatus, SourceSpan, TextEncoding};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
