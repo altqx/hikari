@@ -3197,6 +3197,7 @@ impl<'a> Parser<'a> {
             generator: None,
             track: Vec::new(),
             clip_track: Vec::new(),
+            include_offset: DocumentTime::default(),
             meta: BlockMeta::default(),
         };
         let items = self.collect_block_items(raw_items, &mut meta);
