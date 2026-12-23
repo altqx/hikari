@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -116,7 +116,7 @@ impl GitEngine {
         self.require_trust()?;
         let mut all = StagedAll::default();
         for entry in self.status(repo)?.entries {
-            if !has_unstaged_change(&entry) {
+            if !has_unstaged_change(&entry) || is_replaced_by_repository(repo, &entry) {
                 continue;
             }
             if is_video_or_audio(&entry.path) {
@@ -183,7 +183,8 @@ impl GitEngine {
 
     /// Puts tracked `paths` back as the index has them, and hands new files to `trash`.
     ///
-    /// The files go to the trash first, so a trash that fails leaves everything as it was.
+    /// The files go to the trash first, so a trash that fails leaves everything as it was. So does
+    /// what stands in the place of a tracked file, but a whole repository there stays.
     pub fn discard(
         &self,
         repo: &Path,
@@ -193,21 +194,52 @@ impl GitEngine {
         self.require_trust()?;
         let entries = self.status(repo)?.entries;
         let chosen = |entry: &&FileStatus| paths.contains(&entry.path.as_str());
-        let (new, tracked): (Vec<&FileStatus>, Vec<&FileStatus>) = entries
-            .iter()
-            .filter(chosen)
-            .filter(|entry| has_unstaged_change(entry))
-            .partition(|entry| entry.kind == FileStatusKind::Untracked);
-        for entry in new {
-            trash(&repo.join(&entry.path)).map_err(|e| {
+        let mut for_trash = BTreeSet::new();
+        let mut tracked = Vec::new();
+        let mut kept = None;
+        for entry in entries.iter().filter(chosen) {
+            if !has_unstaged_change(entry) || entry.is_submodule {
+                continue;
+            }
+            if entry.kind == FileStatusKind::Untracked {
+                for_trash.insert(repo.join(&entry.path));
+                continue;
+            }
+            match in_the_place_of(repo, entry) {
+                Some(found) if is_repository(&found) => kept = Some(found),
+                found => {
+                    for_trash.extend(found);
+                    tracked.push(entry.path.as_str());
+                }
+            }
+        }
+        let goes_with_its_folder =
+            |path: &&PathBuf| path.ancestors().skip(1).any(|up| for_trash.contains(up));
+        for path in for_trash.iter().filter(|path| !goes_with_its_folder(path)) {
+            trash(path).map_err(|e| {
+                let path = path.display();
                 VcsFailure::new(
                     VcsProblem::Failed,
-                    format!("{} couldn't go to the trash: {e}", entry.path),
+                    format!("{path} couldn't go to the trash: {e}"),
                 )
             })?;
         }
-        let tracked: Vec<&str> = tracked.iter().map(|entry| entry.path.as_str()).collect();
-        self.discard_files(repo, &tracked)
+        self.discard_files(repo, &tracked)?;
+        kept.map_or(Ok(()), |kept| Err(stands_in_the_way(&kept)))
+    }
+
+    /// Refuses when a hard reset would delete something Git doesn't have, because it stands in
+    /// the place of a tracked file.
+    pub(crate) fn check_hard_reset(&self, repo: &Path) -> Result<(), VcsFailure> {
+        for entry in self.status(repo)?.entries {
+            let is_tracked = entry.kind != FileStatusKind::Untracked && !entry.is_submodule;
+            if let Some(found) = in_the_place_of(repo, &entry).filter(|_| is_tracked)
+                && (has_unstaged_change(&entry) || is_repository(&found))
+            {
+                return Err(stands_in_the_way(&found));
+            }
+        }
+        Ok(())
     }
 
     /// Adds each path to the repository's `.gitignore` as itself, never as a pattern.
@@ -348,6 +380,36 @@ pub(crate) fn locked() -> VcsFailure {
     VcsFailure::new(
         VcsProblem::Locked,
         "Another Git process is working in this repository, or one stopped halfway.",
+    )
+}
+
+/// What a forced checkout of `entry` would delete to make room for it.
+fn in_the_place_of(repo: &Path, entry: &FileStatus) -> Option<PathBuf> {
+    let full = in_repo(repo, &entry.path);
+    let is_folder = |path: &Path| fs::symlink_metadata(path).ok().map(|meta| meta.is_dir());
+    let blocks_folder = |path: &&Path| is_folder(path) == Some(false);
+    full.ancestors()
+        .skip(1)
+        .take_while(|path| *path != repo)
+        .find(blocks_folder)
+        .or_else(|| (is_folder(&full) == Some(true)).then_some(&*full))
+        .map(Path::to_path_buf)
+}
+
+fn is_repository(folder: &Path) -> bool {
+    fs::symlink_metadata(folder.join(".git")).is_ok()
+}
+
+fn is_replaced_by_repository(repo: &Path, entry: &FileStatus) -> bool {
+    let is_tracked = entry.kind != FileStatusKind::Untracked && !entry.is_submodule;
+    is_tracked && in_the_place_of(repo, entry).is_some_and(|found| is_repository(&found))
+}
+
+fn stands_in_the_way(path: &Path) -> VcsFailure {
+    let path = path.display();
+    VcsFailure::new(
+        VcsProblem::Failed,
+        format!("{path} stands in the place of a file that Git tracks. Move it away first."),
     )
 }
 

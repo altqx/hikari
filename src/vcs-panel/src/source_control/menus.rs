@@ -122,11 +122,13 @@ pub(super) fn show_row_menu(
                     menu.change("source-control-stage", "stage", move |it, window, cx| {
                         it.stage(one.clone(), window, cx);
                     });
-                    menu.change(
-                        "source-control-discard-ellipsis",
-                        "discard",
-                        move |it, window, cx| it.discard(discarded.clone(), window, cx),
-                    );
+                    if !file.is_submodule {
+                        menu.change(
+                            "source-control-discard-ellipsis",
+                            "discard",
+                            move |it, window, cx| it.discard(discarded.clone(), window, cx),
+                        );
+                    }
                     if file.change == FileState::New {
                         menu.change(
                             "source-control-add-to-gitignore",

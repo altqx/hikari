@@ -679,16 +679,35 @@ impl GitEngine {
         let before = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
         if before.exit_code == 0 {
             self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
-        } else {
+        } else if self.is_on_branch(repo)? && self.is_first_commit(repo)? {
             self.write(repo, &svec(&["update-ref", "-d", "HEAD"]))
+        } else {
+            Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "The commit before this one isn't here, so this one can't be undone.",
+            ))
         }
+    }
+
+    fn is_on_branch(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&["symbolic-ref", "-q", "HEAD"]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        Ok(out.started && out.exit_code == 0)
+    }
+
+    /// Reads the commit itself, which names its parent also where a shallow clone ends.
+    fn is_first_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&["cat-file", "commit", "HEAD"]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        check_output(&out, repo)?;
+        let lines = out.stdout.split(|&b| b == b'\n');
+        let mut headers = lines.take_while(|line| !line.is_empty());
+        Ok(!headers.any(|line| line.starts_with(b"parent ")))
     }
 
     /// How many commits only a detached HEAD holds, so that leaving it loses sight of them.
     pub fn commits_on_no_branch(&self, repo: &Path) -> Result<usize, VcsFailure> {
-        let on_branch = svec(&["symbolic-ref", "-q", "HEAD"]);
-        let on_branch = self.run_untrusted(repo, &on_branch, self.limits.list_bytes, b"")?;
-        if on_branch.exit_code == 0 {
+        if self.is_on_branch(repo)? {
             return Ok(0);
         }
         let args = svec(&[
@@ -778,6 +797,8 @@ impl GitEngine {
         let mut args = svec(&["stash", "push"]);
         if staged_only {
             args.push("--staged".to_owned());
+        } else {
+            self.check_hard_reset(repo)?;
         }
         if let Some(msg) = message {
             args.push("-m".to_owned());
@@ -879,7 +900,11 @@ impl GitEngine {
 
     /// Ends the open merge or rebase and restores the files from before it.
     pub fn abort_operation(&self, repo: &Path) -> Result<(), VcsFailure> {
-        match self.open_operation(repo)? {
+        let open = self.open_operation(repo)?;
+        if open.is_some() {
+            self.check_hard_reset(repo)?;
+        }
+        match open {
             Some(RepoOperation::Merge) => self.write(repo, &svec(&["merge", "--abort"])),
             Some(RepoOperation::Rebase) => self.write(repo, &svec(&["rebase", "--abort"])),
             None => Err(VcsFailure::new(

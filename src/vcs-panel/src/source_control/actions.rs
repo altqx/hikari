@@ -201,6 +201,7 @@ impl<'a> Actions<'a> {
             return;
         };
         let changes = repo.groups.changes.iter();
+        let changes = changes.filter(|file| !file.is_submodule);
         self.discard(changes.map(|file| file.path.clone()).collect(), window, cx);
     }
 
