@@ -125,11 +125,11 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
     let trash = source_control.read_with(cx, |it, _| it.app().trash());
     let wants_list = matches!(work, GitWork::Status {});
     let only_reads = work.only_reads();
-    let doing = match work {
-        GitWork::Fetch {} => FETCH.doing,
-        GitWork::Pull { .. } => PULL.doing,
-        GitWork::Push {} => PUSH.doing,
-        _ => CHANGING,
+    let (doing, reaches_server) = match work {
+        GitWork::Fetch {} => (FETCH.doing, true),
+        GitWork::Pull { .. } => (PULL.doing, true),
+        GitWork::Push {} => (PUSH.doing, true),
+        _ => (CHANGING, false),
     };
     let job = move |git: &GitEngine, root: &Path| {
         let around = WorkAround {
@@ -145,7 +145,9 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
         cx.background_spawn(async move { job(&git, &root) }).await?
     } else {
         let (nobody, _) = mpsc::unbounded();
-        let running = source_control.update(cx, |it, cx| it.run(&root, doing, nobody, job, cx));
+        let running = source_control.update(cx, |it, cx| {
+            it.run(&root, doing, reaches_server, nobody, job, cx)
+        });
         running.await?
     };
     if wants_list {

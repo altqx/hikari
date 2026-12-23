@@ -136,6 +136,8 @@ pub fn trusted_env(extra: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         ("GIT_TERMINAL_PROMPT", "0"),
         ("GIT_EDITOR", ":"),
         ("LC_ALL", "C"),
+        // Without it Git LFS says nothing while it sends a large file.
+        ("GIT_LFS_FORCE_PROGRESS", "1"),
     ];
     for (k, v) in defaults.into_iter().chain(extra.iter().copied()) {
         env.retain(|(ek, _)| !ek.to_string_lossy().eq_ignore_ascii_case(k));

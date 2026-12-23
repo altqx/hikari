@@ -9,6 +9,8 @@ use crate::runner::GitCommandOutput;
 use crate::types::PushTarget;
 
 const FIRST_REMOTE: &str = "origin";
+/// What Git names as the remote of a branch that follows a local one.
+const THIS_REPOSITORY: &str = ".";
 
 impl GitEngine {
     /// Fetches from the current branch's remote, or the default one.
@@ -65,7 +67,12 @@ impl GitEngine {
         let line = String::from_utf8_lossy(&out.stdout);
         let mut fields = line.trim_end().split('\0');
         let mut next = || fields.next().unwrap_or("").to_owned();
-        let (configured, tracking, upstream_remote) = (next(), next(), next());
+        let (mut configured, tracking, mut upstream_remote) = (next(), next(), next());
+        for remote in [&mut configured, &mut upstream_remote] {
+            if remote == THIS_REPOSITORY {
+                remote.clear();
+            }
+        }
         let remote = if configured.is_empty() {
             self.only_or_first_remote(repo)?
         } else {
@@ -162,16 +169,26 @@ impl GitEngine {
     /// Clones `address` into the new folder `dest`, which goes away again when that fails.
     /// A user name or password in `address` is left out, so Git asks for them.
     pub fn clone_repo(&self, address: &str, dest: &Path) -> Result<(), VcsFailure> {
+        self.begin_clone(dest)?.clone_into(address, dest)
+    }
+
+    /// Makes the folder for [`Self::clone_into`]. The engine for it reads no settings of a
+    /// repository around `dest`, which nobody may have trusted.
+    pub fn begin_clone(&self, dest: &Path) -> Result<Self, VcsFailure> {
         fs::create_dir(dest).map_err(|e| {
             VcsFailure::new(
                 VcsProblem::Failed,
                 format!("{} can't be created: {e}", dest.display()),
             )
         })?;
+        Ok(self.outside_repositories_around(dest))
+    }
+
+    /// Clones into the empty folder that [`Self::begin_clone`] made.
+    pub fn clone_into(&self, address: &str, dest: &Path) -> Result<(), VcsFailure> {
         let address = without_credentials(address);
         let args = svec(&["clone", "--progress", "--", &address, "."]);
         let result = self
-            .outside_repositories_around(dest)
             .run_trusted(dest, &args, b"", TimeLimit::Network)
             .and_then(|out| check_output(&out, dest));
         if result.is_err() {

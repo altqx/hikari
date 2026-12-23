@@ -425,6 +425,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         grant,
         SignInMethod::DeviceCode,
         Keep::Stored,
+        &AtomicBool::new(false),
     )
     .unwrap();
     assert_eq!(account.username, "ana");
@@ -776,6 +777,7 @@ fn rejects_non_https_origins_and_api_urls() {
             TokenGrant::pasted("secret-tok"),
             SignInMethod::Token,
             Keep::Stored,
+            &AtomicBool::new(false),
         )
         .is_err()
     );

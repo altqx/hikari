@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -219,8 +220,15 @@ pub fn sign_in(
     grant: TokenGrant,
     method: SignInMethod,
     keep: Keep,
+    cancel: &AtomicBool,
 ) -> Result<HostAccount, VcsFailure> {
     let username = fetch_authenticated_username(transport, instance, method, &grant.access_token)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(VcsFailure::new(
+            VcsProblem::Cancelled,
+            "The sign-in was cancelled.",
+        ));
+    }
     let scopes = grant.scopes.clone();
     let sign_in = HostSignIn::new(username.clone(), method, grant);
     sign_ins.save(&instance.host, &sign_in, keep)?;

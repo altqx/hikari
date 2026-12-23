@@ -29,6 +29,7 @@ const MOST_COMMITS: usize = 100;
 const CREATE: Action = Action {
     doing: "source-control-pr-creating",
     failed: "source-control-pr-not-created",
+    reaches_server: false,
 };
 
 /// What the user fills in.

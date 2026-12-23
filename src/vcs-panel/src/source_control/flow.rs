@@ -29,6 +29,8 @@ impl From<VcsFailure> for Stop {
 pub(crate) struct Action {
     pub doing: &'static str,
     pub failed: &'static str,
+    /// Its Git may sign in with the user's accounts.
+    pub reaches_server: bool,
 }
 
 /// Which repository an action works in.
@@ -180,11 +182,15 @@ impl Flow {
         cx: &mut AsyncWindowContext,
         job: impl FnOnce(&GitEngine, &Path) -> Result<T, VcsFailure> + Send + 'static,
     ) -> Result<T, Stop> {
-        let doing = self.action.get().doing;
+        let Action {
+            doing,
+            reaches_server,
+            ..
+        } = self.action.get();
         let (asked, prompts) = mpsc::unbounded();
-        let running = self
-            .source_control
-            .update(cx, |it, cx| it.run(&self.root, doing, asked, job, cx));
+        let running = self.source_control.update(cx, |it, cx| {
+            it.run(&self.root, doing, reaches_server, asked, job, cx)
+        });
         answer_prompts(running, prompts, &self.given, cx).await
     }
 

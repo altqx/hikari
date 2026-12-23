@@ -31,9 +31,11 @@ impl SignInPrompt {
     }
 }
 
+/// Git LFS quotes with `"`.
 fn quoted(text: &str) -> Option<&str> {
-    let (_, rest) = text.split_once('\'')?;
-    Some(rest.rsplit_once('\'')?.0)
+    let start = text.find(['\'', '"'])?;
+    let quote = text[start..].chars().next()?;
+    Some(text[start + 1..].rsplit_once(quote)?.0)
 }
 
 fn user_name(text: &str) -> Option<SignInPrompt> {
@@ -124,6 +126,12 @@ mod tests {
                 "Username for 'https://git.example.org:8443': ",
                 SignInPrompt::UserName {
                     address: own("https://git.example.org:8443"),
+                },
+            ),
+            (
+                "Username for \"https://git.example.org\": ",
+                SignInPrompt::UserName {
+                    address: own("https://git.example.org"),
                 },
             ),
             (

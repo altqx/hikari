@@ -33,6 +33,7 @@ const GITHUB_REACH: usize = 3;
 const FETCH: Action = Action {
     doing: "source-control-pr-fetching",
     failed: "source-control-pr-not-fetched",
+    reaches_server: true,
 };
 
 #[derive(Default)]

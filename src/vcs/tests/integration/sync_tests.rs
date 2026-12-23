@@ -122,6 +122,10 @@ fn a_rejected_push_is_forced_only_over_commits_the_branch_held_and_never_on_the_
     assert_eq!(kept.problem, VcsProblem::PushRejected);
     assert_eq!(on_hub("signs"), "Theirs");
 
+    git(&mine, &["switch", "-q", "-c", "local", "--track", "main"]);
+    let local = engine.push_target(&mine, "local").unwrap().unwrap();
+    assert_eq!((&*local.remote, local.sets_upstream), ("origin", true));
+
     git(&mine, &["switch", "-q", "main"]);
     engine.commit(&mine, "Base, again", true).unwrap();
     let main = engine.push_target(&mine, "main").unwrap().unwrap();

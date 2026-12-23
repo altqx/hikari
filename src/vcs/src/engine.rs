@@ -12,7 +12,7 @@ use crate::env::{
     guarded_untrusted_args, parse_git_version, trusted_env,
 };
 use crate::error::{VcsFailure, VcsProblem};
-use crate::guards::{RunningWrite, locked};
+use crate::guards::{RunningWrite, StopsAtQuit, locked};
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::{GitProgress, without_progress};
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
@@ -216,9 +216,14 @@ impl GitEngine {
     }
 
     /// The askpass helper still runs, so that nothing else asks, but it has nobody to ask.
+    /// Without a helper, the empty name keeps Git from the desktop's own password window.
     pub(crate) fn without_prompts(&self) -> Self {
-        self.with_environment(ASKPASS_ADDRESS, String::new())
-            .without_helper_windows()
+        let mut engine = self.without_helper_windows();
+        engine = engine.with_environment(ASKPASS_ADDRESS, String::new());
+        if !self.has_askpass() {
+            engine = engine.with_environment("GIT_ASKPASS", String::new());
+        }
+        engine
     }
 
     /// Git Credential Manager doesn't open its own sign-in.
@@ -340,6 +345,9 @@ impl GitEngine {
     ) -> Result<GitCommandOutput, VcsFailure> {
         self.require_trust()?;
         let _running = (time != TimeLimit::Read).then(|| RunningWrite::begin(cwd));
+        let is_download = matches!(args.first().map(String::as_str), Some("clone" | "fetch"));
+        let stops = self.cancel.clone().filter(|_| is_download);
+        let _stops_at_quit = stops.map(StopsAtQuit::begin);
         let program = self.resolve_program()?;
         let mut extra: Vec<(&str, &str)> = self
             .environment
@@ -1015,6 +1023,10 @@ impl GitEngine {
     }
 
     pub(crate) fn pull_strategy_is_set(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&["symbolic-ref", "-q", "--short", "HEAD"]);
+        let branch = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
+        let branch = String::from_utf8_lossy(&branch.stdout);
+        let own = format!("branch.{}.rebase", branch.trim_end_matches(['\r', '\n']));
         let args = svec(&[
             "config",
             "--name-only",
@@ -1026,7 +1038,10 @@ impl GitEngine {
             return Ok(false);
         }
         check_output(&out, repo)?;
-        Ok(true)
+        let names = String::from_utf8_lossy(&out.stdout);
+        Ok(names
+            .lines()
+            .any(|name| name.starts_with("pull.") || name == own))
     }
 
     /// Finds the repositories under `root`, nested ones and submodules too, up to `max_depth`

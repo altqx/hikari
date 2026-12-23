@@ -141,8 +141,13 @@ impl Accounts {
         })
     }
 
-    /// Adds the site to the user's settings, in place of one with the same name.
-    fn save(&self, instance: &HostInstance, cx: &mut App) {
+    /// Adds the site to the user's settings, in place of one with the same name, whose sign-in
+    /// isn't for this address.
+    fn save(&mut self, instance: &HostInstance, cx: &mut Context<Self>) {
+        let replaced = self.site(&instance.host);
+        if replaced.is_some_and(|site| site.instance.api_url != instance.api_url) {
+            self.sign_out(&instance.host, cx).detach();
+        }
         let mut saved = self.saved_except(&instance.host);
         saved.push(instance.saved());
         write_saved(saved, cx);

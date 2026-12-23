@@ -209,8 +209,8 @@ impl SignInBody {
                 } else {
                     Keep::Stored
                 };
-                let transport = hosts.transport();
-                sign_in(transport, hosts.sign_ins(), &instance, grant, method, keep)?;
+                let (transport, sign_ins) = (hosts.transport(), hosts.sign_ins());
+                sign_in(transport, sign_ins, &instance, grant, method, keep, &cancel)?;
                 Ok(())
             });
             let _ = report.unbounded_send(Progress::Done(signed_in));

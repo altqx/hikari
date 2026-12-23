@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 use std::{fs, str};
 
@@ -65,9 +66,34 @@ pub struct IndexLock {
 static WRITES: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 static WRITE_ENDED: Condvar = Condvar::new();
 
-/// Waits until no work of ours that changes a repository runs, or for `most`. For quitting, so
-/// that changes put away for a switch come back.
+/// The downloads that quitting ends, by what cancels them.
+static DOWNLOADS: Mutex<Vec<Arc<AtomicBool>>> = Mutex::new(Vec::new());
+
+pub(crate) struct StopsAtQuit(Arc<AtomicBool>);
+
+impl StopsAtQuit {
+    pub(crate) fn begin(cancel: Arc<AtomicBool>) -> Self {
+        downloads().push(Arc::clone(&cancel));
+        Self(cancel)
+    }
+}
+
+impl Drop for StopsAtQuit {
+    fn drop(&mut self) {
+        downloads().retain(|cancel| !Arc::ptr_eq(cancel, &self.0));
+    }
+}
+
+fn downloads() -> std::sync::MutexGuard<'static, Vec<Arc<AtomicBool>>> {
+    DOWNLOADS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends clones and fetches, and waits until no other work of ours that changes a repository runs,
+/// or for `most`. For quitting, so that changes put away for a switch come back.
 pub fn wait_for_running_writes(most: Duration) {
+    for cancel in downloads().iter() {
+        cancel.store(true, Ordering::SeqCst);
+    }
     let _ = WRITE_ENDED.wait_timeout_while(writes(), most, |writes| !writes.is_empty());
 }
 

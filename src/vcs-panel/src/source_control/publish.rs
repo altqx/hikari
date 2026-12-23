@@ -26,6 +26,7 @@ const REMOTE: &str = "origin";
 const PUBLISH: Action = Action {
     doing: "source-control-publishing",
     failed: "source-control-publish-failed",
+    reaches_server: false,
 };
 
 /// The repository the user wants.

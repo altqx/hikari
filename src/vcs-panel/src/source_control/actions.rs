@@ -27,70 +27,91 @@ const GITIGNORE: &str = ".gitignore";
 const STAGE: Action = Action {
     doing: "source-control-staging",
     failed: "source-control-stage-failed",
+    reaches_server: false,
 };
 const UNSTAGE: Action = Action {
     doing: "source-control-unstaging",
     failed: "source-control-unstage-failed",
+    reaches_server: false,
 };
 const IGNORE: Action = Action {
     doing: "source-control-staging",
     failed: "source-control-ignore-failed",
+    reaches_server: false,
 };
 const DISCARD: Action = Action {
     doing: "source-control-discarding",
     failed: "source-control-discard-failed",
+    reaches_server: false,
 };
 const COMMIT: Action = Action {
     doing: "source-control-committing",
     failed: "source-control-commit-failed",
+    reaches_server: false,
 };
 const UNDO_COMMIT: Action = Action {
     doing: "source-control-undoing-commit",
     failed: "source-control-undo-commit-failed",
+    reaches_server: false,
 };
 const REBASE: Action = Action {
     doing: "source-control-rebasing",
     failed: "source-control-rebase-failed",
+    reaches_server: false,
 };
 const SWITCH: Action = Action {
     doing: "source-control-switching",
     failed: "source-control-switch-failed",
+    reaches_server: false,
+};
+const CHECK_OUT: Action = Action {
+    reaches_server: true,
+    ..SWITCH
 };
 const CREATE_BRANCH: Action = Action {
     doing: "source-control-switching",
     failed: "source-control-create-branch-failed",
+    reaches_server: false,
 };
 const RENAME_BRANCH: Action = Action {
     doing: "source-control-renaming",
     failed: "source-control-rename-branch-failed",
+    reaches_server: false,
 };
 const DELETE_BRANCH: Action = Action {
     doing: "source-control-deleting",
     failed: "source-control-delete-branch-failed",
+    reaches_server: false,
 };
 const MERGE: Action = Action {
     doing: "source-control-merging",
     failed: "source-control-merge-failed",
+    reaches_server: false,
 };
 const FINISH_MERGE: Action = Action {
     doing: "source-control-merging",
     failed: "source-control-merge-finish-failed",
+    reaches_server: false,
 };
 const ABORT: Action = Action {
     doing: "source-control-aborting",
     failed: "source-control-abort-failed",
+    reaches_server: false,
 };
 const STASH: Action = Action {
     doing: "source-control-stashing",
     failed: "source-control-stash-failed",
+    reaches_server: false,
 };
 const APPLY_STASH: Action = Action {
     doing: "source-control-applying-stash",
     failed: "source-control-apply-stash-failed",
+    reaches_server: false,
 };
 const DROP_STASH: Action = Action {
     doing: "source-control-deleting",
     failed: "source-control-drop-stash-failed",
+    reaches_server: false,
 };
 
 /// A branch or tag picked in the side bar.
@@ -366,7 +387,7 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.within(), SWITCH, window, cx, work);
+        Flow::start(self.within(), CHECK_OUT, window, cx, work);
     }
 
     /// Opens the tab of the current branch's pull request.

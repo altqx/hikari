@@ -96,7 +96,8 @@ impl HostInstance {
             _ => return None,
         };
         let api_url = api_url.trim().trim_end_matches('/');
-        let (_, host) = normalize_https_origin(api_url).ok()?;
+        let rest = validate_https_url(api_url).ok()?.strip_prefix("https://")?;
+        let (_, host) = normalize_https_origin(rest.split('/').next()?).ok()?;
         Some(Self {
             host,
             kind,

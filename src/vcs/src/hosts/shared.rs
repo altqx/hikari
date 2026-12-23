@@ -203,6 +203,12 @@ mod tests {
 
         let sign_ins = HostSignIns::new(Arc::new(NoopCredentialStore), root.join("locks"));
         let grant = TokenGrant::pasted("secret-token");
+        let saved = "gitlab https://git.example.org:8443/api/v4";
+        let site = HostInstance::read_saved(saved).unwrap();
+        assert_eq!(
+            (&*site.host, site.saved()),
+            ("git.example.org", saved.to_owned())
+        );
         let ana = HostSignIn::new("ana".to_owned(), SignInMethod::Token, grant);
         sign_ins
             .save("github.com", &ana, Keep::UntilClosed)
@@ -242,6 +248,14 @@ mod tests {
             .run_trusted(root, &approve, kept, TimeLimit::Write)
             .unwrap();
         assert!(root.join("get.txt").exists() && !root.join("store.txt").exists());
+
+        fs::remove_file(root.join("get.txt")).unwrap();
+        let clone = root.join("clone");
+        let mut for_clone = git.begin_clone(&clone).unwrap();
+        let answered = hosts.answer_for(&mut for_clone, &clone, &remotes);
+        let asked = answered.answer(&user_name("https://github.com"));
+        assert_eq!(asked.as_deref(), Some("ana"));
+        assert!(!root.join("get.txt").exists() && !clone.join("get.txt").exists());
 
         let helper = "!f() { echo username=ben; echo password=own; }; f";
         git.config_set_local(root, "credential.helper", helper)

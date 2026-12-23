@@ -784,6 +784,7 @@ impl SourceControl {
         &mut self,
         root: &Path,
         doing: &'static str,
+        reaches_server: bool,
         prompts: PromptSender,
         job: J,
         cx: &mut Context<Self>,
@@ -794,7 +795,7 @@ impl SourceControl {
     {
         let (answer, answered) = oneshot::channel();
         let helper = self.app.askpass_helper();
-        let hosts = self.hosts.clone().filter(|_| is_sync(doing));
+        let hosts = self.hosts.clone().filter(|_| reaches_server);
         let tabs = self
             .tabs_in(root)
             .map(|(tab, _)| (tab.document, tab.path.clone()));
@@ -875,9 +876,9 @@ impl SourceControl {
             user: Some(prompts),
         };
         cx.background_spawn(async move {
-            let parent = dest.parent().unwrap_or(&dest).to_path_buf();
-            with_prompts(&engine, &parent, answers, |git| {
-                git.clone_repo(&address, &dest)?;
+            let engine = engine.begin_clone(&dest)?;
+            with_prompts(&engine, &dest, answers, |git| {
+                git.clone_into(&address, &dest)?;
                 Ok(real_path(&dest))
             })
         })

@@ -15,14 +15,17 @@ use crate::accounts::sign_in_to;
 pub(super) const FETCH: Action = Action {
     doing: "source-control-fetching",
     failed: "source-control-fetch-failed",
+    reaches_server: true,
 };
 pub(super) const PULL: Action = Action {
     doing: "source-control-pulling",
     failed: "source-control-pull-failed",
+    reaches_server: true,
 };
 pub(super) const PUSH: Action = Action {
     doing: "source-control-pushing",
     failed: "source-control-push-failed",
+    reaches_server: true,
 };
 
 /// Whether `doing` is what a fetch, pull or push says it does.

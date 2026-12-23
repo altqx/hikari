@@ -16,6 +16,7 @@ use super::text::{name_list, tr, tr_args, tr_name};
 const SET_UP: Action = Action {
     doing: "source-control-setting-up-drivers",
     failed: "source-control-drivers-failed",
+    reaches_server: false,
 };
 
 impl Actions<'_> {

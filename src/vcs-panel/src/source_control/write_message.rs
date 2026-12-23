@@ -13,6 +13,7 @@ use super::text::{name_list, tr, tr_args};
 const WRITE_MESSAGE: Action = Action {
     doing: "source-control-writing-message",
     failed: "source-control-write-message-failed",
+    reaches_server: false,
 };
 const RECENT_COMMITS: usize = 5;
 const RULES: &str = "You write the commit message for a Git repository of subtitle files. \
