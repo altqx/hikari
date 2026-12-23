@@ -467,9 +467,7 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
         let mut waited = Duration::ZERO;
         let mut is_told = false;
         loop {
-            let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
-            let view = made.as_ref().map(|made| made.view.clone());
-            drop(made);
+            let view = view_so_far(&so_far);
             let goes_on = cx.update(|cx| {
                 if !is_running(id, number, cx) {
                     return false;
@@ -491,6 +489,11 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
             waited += BETWEEN_PICTURES;
         }
     })
+}
+
+fn view_so_far(so_far: &SoFar) -> Option<GeneratedView> {
+    let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    made.as_ref().map(|made| made.view.clone())
 }
 
 fn lines_to_come(view: &GeneratedView) -> usize {
