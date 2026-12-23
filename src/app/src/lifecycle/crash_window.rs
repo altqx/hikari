@@ -30,6 +30,7 @@ use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
     open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
 };
+use super::local_time::{local, short_date, short_time};
 use super::report_issue::check_box;
 use super::telemetry::{self, EntitySettings};
 use crate::crash_test;
@@ -408,69 +409,29 @@ pub(crate) fn usage_package() -> &'static str {
     }
 }
 
-fn utc_offset_secs() -> i64 {
-    std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|text| {
-            let text = text.trim();
-            let sign = if text.starts_with('-') { -1 } else { 1 };
-            let digits = text.trim_start_matches(['+', '-']);
-            let hours: i64 = digits.get(0..2)?.parse().ok()?;
-            let minutes: i64 = digits.get(2..4)?.parse().ok()?;
-            Some(sign * (hours * 3600 + minutes * 60))
-        })
-        .unwrap_or(0)
-}
-
 fn when_text(when_secs: Option<i64>, cx: &App) -> String {
     let Some(when) = when_secs else {
         return String::new();
     };
-    let offset = utc_offset_secs();
+    const DAY_SECS: i64 = 24 * 60 * 60;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let local = when + offset;
-    let days = (now + offset).div_euclid(86_400) - local.div_euclid(86_400);
-    let seconds_of_day = local.rem_euclid(86_400);
-    let (hour, minute) = (seconds_of_day / 3600, (seconds_of_day / 60) % 60);
-    let (h12, suffix) = match hour {
-        0 => (12, "AM"),
-        1..=11 => (hour, "AM"),
-        12 => (12, "PM"),
-        _ => (hour - 12, "PM"),
+        .map_or(0, |since| since.as_secs() as i64);
+    let day = |secs: i64| {
+        let time = local(secs * 1_000);
+        (time.year, time.month, time.day)
     };
-    let time = format!("{h12}:{minute:02}\u{202f}{suffix}");
-    match days {
-        0 => tr_args(cx, "reports-today-at", &[("arg1", time)]).to_string(),
-        1 => tr_args(cx, "reports-yesterday-at", &[("arg1", time)]).to_string(),
-        _ => {
-            let (y, m, d) = civil_from_days(local.div_euclid(86_400));
-            tr_args(
-                cx,
-                "reports-on-at",
-                &[("arg1", format!("{m}/{d}/{:02}", y % 100)), ("arg2", time)],
-            )
-            .to_string()
-        }
-    }
-}
-
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let at = local(when * 1_000);
+    let time = short_time(&at);
+    let text = if day(when) == day(now) {
+        tr_args(cx, "reports-today-at", &[("arg1", time)])
+    } else if day(when) == day(now - DAY_SECS) {
+        tr_args(cx, "reports-yesterday-at", &[("arg1", time)])
+    } else {
+        let args = [("arg1", short_date(&at)), ("arg2", time)];
+        tr_args(cx, "reports-on-at", &args)
+    };
+    text.to_string()
 }
 
 pub(crate) struct CrashReportWindow {
