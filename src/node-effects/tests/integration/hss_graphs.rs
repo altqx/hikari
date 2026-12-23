@@ -2,7 +2,11 @@ use std::collections::BTreeSet;
 
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_hss_session::{HssBinding, convert_to_hss, karaoke_to_blocks, open_hss};
+use hikari_hss::EffectKind;
+use hikari_hss_session::{
+    EffectRefusal, HssBinding, check_effect, convert_to_hss, karaoke_to_blocks, open_hss,
+    set_effect,
+};
 use hikari_node_effects::{
     GraphLines, GraphTarget, NodeEffectOptions, NodeGraph, add_graph, chosen_sources, delete_graph,
     document_graphs, edit_graph, graph_line, line_ref_in, parse_graph, rename_graph,
@@ -84,6 +88,29 @@ fn a_chosen_line_stays_chosen_when_its_text_changes_and_its_twin_is_not() {
         ..(*second).clone()
     }));
     assert_eq!(chosen_sources(&document, "Glow", "Sign", &graph), chosen);
+}
+
+#[test]
+fn a_line_has_a_graph_or_an_effect() {
+    let mut document = SubtitleDocument::new(open_hss(FILE.as_bytes(), None).document);
+    let lines: Vec<_> = document.lines().cloned().collect();
+    let (first, second) = (lines[0].id, lines[1].id);
+    set_effect(&mut document, &[first], &EffectKind::Frames, &[]).expect("it has no maker yet");
+    let mut graph = graph();
+    graph.target = GraphTarget::Lines;
+    graph.sources = lines
+        .iter()
+        .map(|line| line_ref_in(&document, line))
+        .collect();
+    let chosen = Some(BTreeSet::from([second]));
+    assert_eq!(chosen_sources(&document, "Glow", "Sign", &graph), chosen);
+
+    let mut session = DocumentSession::new(document, false);
+    add_graph(&mut session, "Glow", "Sign", &graph, None).expect("it adds");
+    assert_eq!(
+        check_effect(session.document(), &[second], &EffectKind::Layers),
+        Err(EffectRefusal::OtherGenerator(second))
+    );
 }
 
 #[test]
