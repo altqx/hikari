@@ -12,8 +12,7 @@ use hikari_plugin_runtime::installer::Installer;
 use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, I18nHandle, MessageBoxSpec, ToastHandle,
-    ToastLevel,
+    CommandAvailability, CommandRegistry, I18nHandle, MessageBoxSpec, ToastHandle, ToastLevel,
 };
 use serde_json::{Value, json};
 

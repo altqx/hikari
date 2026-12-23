@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Global, WindowHandle};
+use gpui::{App, BorrowAppContext as _, Global};
 use hikari_audio_core::kanji_timer::has_karaoke_tags;
 use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
 use hikari_os_hooks::OsSandbox;
@@ -28,7 +28,6 @@ use hikari_shell::{
 };
 use hikari_webview_panel::register_webview_panel;
 
-use crate::ShellWindow;
 use crate::audio_wiring::has_audio;
 use crate::shell_messages;
 use crate::video_wiring::LiveVideoHandle;
