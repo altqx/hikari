@@ -36,7 +36,7 @@ A new panel, **Source control** (panel id 20, glyph `source-control`). It starts
 
 From top to bottom:
 
-1. **Header.** The panel's header row, with the Repository picker when there is more than one: a `combo` with the Repository's folder name and its branch in `muted`. Then **Pull**, **Push** and ⋯. Push reads **Publish branch** while the branch has no upstream. It always pushes to the branch of the same name, or to the one that the user's `push.default` picks. ⋯ holds Fetch, Pull (rebase), Commit and push, Amend the last commit, Undo the last commit, Stash ▸ (Stash changes, Stash staged changes, Apply the latest, Pop the latest), Discard all changes…, Refresh, Open in the file manager, Open on the Host, and Settings…
+1. **Header.** The panel's header row, with the Repository picker when there is more than one: a `combo` with the Repository's folder name and its branch in `muted`. Then **Pull**, **Push** and ⋯. Push reads **Publish branch** while the branch has no upstream. It always pushes to the branch of the same name, or to the one that the user's `push.default` picks. ⋯ holds Fetch, Pull (rebase), Commit and push, Amend the last commit, Undo the last commit, Stash ▸ (Stash changes, Stash staged changes, Apply the latest, Pop the latest), Discard all changes…, Refresh, Open in the file manager, Open in the browser (its page on the Host), and Settings…
 2. **Bars.** At most one, in this order: Git missing or too old, an untrusted folder ([Trust](#trust)), a merge or rebase in progress ("Merging feature/signs into main: 2 files have conflicts" with **Abort merge…**, or **Abort rebase…**), and the driver setup ([Merge and diff drivers](#merge-and-diff-drivers)).
 3. **The commit box.** A `field` 3 lines high that grows to 8, with the placeholder "Message (Ctrl+Enter to commit on main)". At its trailing top corner sits **Write message** (`ai-assistant` glyph; see [AI](#ai)). Under it is the **Commit** split button, full width: Commit, then a ▾ with Commit and push, and Amend the last commit. It is disabled with nothing staged, and its tooltip says why. With nothing staged and changes present, it reads **Commit all** and stages the files Stage all would ([Large files and media](#large-files-and-media)). Once the conflicts of a merge are resolved, Commit finishes it, with Git's own message when the box is empty. For a rebase the button reads **Continue the rebase**.
    - **Amend the last commit** adds what is staged to it. An empty box keeps its message. When the upstream already has the commit, amending and undoing it first say that this then needs a force push.
@@ -45,9 +45,9 @@ From top to bottom:
    - **Staged changes**, with **Unstage all**.
    - **Changes**, with **Stage all** and **Discard all…**. New files are here too, marked U.
 5. **Branches** (folded at first): local branches, the current one in semibold, each with its ahead and behind. Then **Remote branches** ▸ and **Tags** ▸. Right-click: Switch to, New branch from here…, Merge into the current branch…, Rename…, Delete….
-6. **Stashes** (folded, hidden when there are none): each with its message and age. Right-click: Apply, Pop, Show changes, Drop….
+6. **Stashes** (folded, hidden when there are none): each with its message and age. Right-click: Apply, Pop, Show changes (which asks for the file when there is more than one), Drop….
 
-**A file row** is 24 high: the file's glyph, its name, its folder in `muted`, and its status letter at the trailing end, coloured. M is `accent`, A and U are `success`, D is `danger`, R is `accent`, and C (conflict) is `warning`. Hovering shows three tool buttons: **Open changes**, **Open file**, and **Stage** or **Unstage**. Changes rows add **Discard…**. A click opens the [Changes tab](#the-changes-tab), except on a conflict; a double-click opens the file. Right-click adds Open changes, Stage, Unstage, Discard…, Add to .gitignore, Copy path, and Reveal in the Explorer.
+**A file row** is 24 high: the file's glyph, its name, its folder in `muted`, and its status letter at the trailing end, coloured. M is `accent`, A and U are `success`, D is `danger`, R is `accent`, and C (conflict) is `warning`. Hovering shows three tool buttons: **Open changes**, **Open file**, and **Stage** or **Unstage**. Changes rows add **Discard…**. A click opens the [Changes tab](#the-changes-tab), except on a conflict; a double-click opens the file. Right-click adds Open changes, Stage, Unstage, Discard…, Add to .gitignore, Copy path, and Reveal in the explorer, for a file inside the Project. When the Explorer hides the file, it shows the folder.
 
 **The keyboard.** Up, Down, Home and End move through the rows, Left and Right fold a heading. Enter opens a file or switches to a branch, Space stages or unstages, Delete asks to discard, and the Menu key or Shift+F10 opens the row's menu.
 
@@ -203,7 +203,7 @@ HikariSub doesn't ask Forgejo for the last one, because `write:user` also lets i
 A remote whose host name isn't github.com, gitlab.com, codeberg.org or a saved instance shows **Connect this host…** in the Pull requests side bar (Q853). The first push of a branch to such a host points to it. The app never guesses from the host name.
 
 1. The dialog names the host and asks **Look it up**. The app tries `/api/v4/version` (GitLab, where a "401 needs sign-in" answer also counts), then `/api/v1/version` (Forgejo or Gitea), then `/api/v3/meta` (GitHub Enterprise Server), over HTTPS.
-2. It shows what it found, such as "GitLab 17.6 at git.example.org". The user confirms with **Connect**. If nothing answers, they pick the kind and enter the API URL by hand.
+2. It shows what it found, such as "GitLab 17.6 · git.example.org". If nothing answers, the user picks the kind and enters the API address by hand. An optional **Client ID** says how to register an app at that kind of site; without one, the user signs in with a token. **Connect** goes on.
 3. The instance is saved in `hosts.instances` (user setting), then sign-in starts.
 
 ### Git sign-in for HTTPS and SSH
@@ -333,7 +333,7 @@ None of these can be set by a Project.
 A new node after AI (glyph `account`). It lists one row per Host instance with an Account: the Host's glyph, the instance ("github.com", "git.example.org"), the user name, how it signed in (Device code, Browser or Token), the token's scopes, and **Sign out**. Under the list:
 
 - **Add account ▸** lists GitHub, GitLab, Codeberg and Another host…, which opens [Connect this host](#connect-this-host);
-- **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**.
+- **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**. Edit changes the kind, the API address and the client ID. It signs the Account out when the old sign-in can't be used any more: another kind, another address, or another app than the one it was made with.
 
 It lists Git Host instances only. AI sign-ins stay in Settings › AI › Providers (Q878). The Accounts node can't be set by a Project.
 

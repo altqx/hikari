@@ -154,8 +154,24 @@ impl PullRequestView {
                     .children((!body.trim().is_empty()).then(|| said(body)))
                     .into_any_element()
             }
-            EventKind::Commit { commit, summary } => {
+            EventKind::Commit {
+                commit,
+                summary,
+                is_verified,
+            } => {
                 let short: String = commit.chars().take(7).collect();
+                let badge = is_verified.then(|| {
+                    let good = active_theme(cx).roles.success();
+                    div()
+                        .flex()
+                        .flex_row_for(direction(cx))
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(GAP / 2.0))
+                        .text_color(rgba(good))
+                        .children(icon_element("verified", ICON, good, false, window, cx))
+                        .child(tr(cx, "source-control-pr-verified"))
+                });
                 line("commit", c.muted, summary.clone().into())
                     .child(
                         div()
@@ -164,6 +180,7 @@ impl PullRequestView {
                             .text_color(rgba(c.muted))
                             .child(short),
                     )
+                    .children(badge)
                     .into_any_element()
             }
             EventKind::Note(text) => {

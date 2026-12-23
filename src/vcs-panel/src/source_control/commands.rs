@@ -1,12 +1,12 @@
 use gpui::{App, BorrowAppContext as _, Entity, Window};
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, MenuItem, PanelAction,
     active_shell_window, command_window, register_panel_menu, request_panel,
 };
 use hikari_vcs::hosts::HostKind;
 use hikari_vcs::{CommitBlocked, SideBar, TrustMode};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::actions::Actions;
 use super::panel::PANEL_SOURCE_CONTROL;
@@ -61,6 +61,8 @@ pub(super) const OPEN_PULL_REQUEST: &str = "source_control.open_pull_request";
 const CREATE_PULL_REQUEST: &str = "source_control.create_pull_request";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
+const OPEN_ON_SITE: &str = "source_control.open_on_site";
+const SETTINGS: &str = "source_control.settings";
 const WRITE_MESSAGE: &str = "source_control.write_message";
 const REFRESH: &str = "source_control.refresh";
 const SET_UP_DRIVERS: &str = "source_control.set_up_drivers";
@@ -248,7 +250,30 @@ const COMMANDS: &[Command] = &[
         needs: Needs::Repository,
         run: |it, _, cx| it.show_in_folder(cx),
     },
+    Command {
+        id: OPEN_ON_SITE,
+        name_ftl: "source-control-pr-open-at-site",
+        icon: "open-link",
+        needs: Needs::Allowed(|it, cx| it.site_page(cx).is_some()),
+        run: |it, _, cx| {
+            if let Some(page) = it.site_page(cx) {
+                cx.open_url(&page);
+            }
+        },
+    },
+    Command {
+        id: SETTINGS,
+        name_ftl: "source-control-settings",
+        icon: "settings",
+        needs: Needs::Nothing,
+        run: |_, window, cx| open_settings(window, cx),
+    },
 ];
+
+fn open_settings(window: &mut Window, cx: &mut App) {
+    let link = json!({ "link": format!("hikarisub://settings/{}", ids::SCM_GIT_PATH) });
+    let _ = CommandRegistry::dispatch_global("GLOBAL_SETTINGS", &link, Some(window), cx);
+}
 
 fn commit_or_ask_for_message(actions: &Actions<'_>, window: &mut Window, cx: &mut App) {
     let blocked = actions.current(cx).and_then(|repo| {
@@ -415,6 +440,8 @@ fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
     );
     items.extend(rows(&[DISCARD_ALL, SET_UP_DRIVERS]));
     items.push(MenuItem::Separator);
-    items.extend(rows(&[REFRESH, CLONE, SHOW_IN_FOLDER]));
+    items.extend(rows(&[REFRESH, CLONE, SHOW_IN_FOLDER, OPEN_ON_SITE]));
+    items.push(MenuItem::Separator);
+    items.extend(rows(&[SETTINGS]));
     items
 }
