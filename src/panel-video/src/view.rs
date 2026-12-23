@@ -3858,7 +3858,7 @@ mod tests {
             let plays = view.read_with(vcx, |v, _| v.is_playing());
             (plays, media.read_with(vcx, |media, _| media.video_loops()))
         };
-        let mut line = LineLoop::default();
+        let mut line = LineLoop::new(WindowId(0));
 
         vcx.update(|_, cx| line.start((1_000, 2_000), cx));
         assert_eq!(state(vcx), (true, true));
