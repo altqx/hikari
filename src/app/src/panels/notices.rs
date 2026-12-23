@@ -13,7 +13,7 @@ use super::{Panels, has_backup, in_main_window, is_locked, set_locked};
 pub(super) fn register_layout_bar(cx: &mut App) {
     register_inline_bar_source(
         inline_bar_order::LAYOUT_NOTICE,
-        |cx| layout_bar(cx).into_iter().collect(),
+        |_, cx| layout_bar(cx).into_iter().collect(),
         cx,
     );
 }

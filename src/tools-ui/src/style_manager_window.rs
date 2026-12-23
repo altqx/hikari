@@ -2013,10 +2013,13 @@ impl StyleManagerView {
                     .child(form)
                     .child(grid.watch(&self.ui.editor_scroll)),
             )
-            .child(hikari_shell::controls::ScrollBar::vertical(
-                "styleEditorScrollBar",
-                &self.ui.editor_scroll,
-            ))
+            .child(
+                hikari_shell::controls::ScrollBar::vertical(
+                    "styleEditorScrollBar",
+                    &self.ui.editor_scroll,
+                )
+                .always_on(),
+            )
             .into_any_element()
     }
 

@@ -1,10 +1,10 @@
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
+    App, Bounds, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
-    ScrollDelta, ScrollEvent, SharedString, Stateful, Window, accesskit, canvas, div, point,
+    ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit, canvas, div, point,
     prelude::*, px, size,
 };
 
@@ -525,7 +525,8 @@ pub fn scroll_thumb(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScrollBarStyle {
     /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track, at least as long as
-    /// the bar is wide (`minimumSize: width / height`).
+    /// the bar is wide (`minimumSize: width / height`), shown while hovered, dragged or scrolled
+    /// with the wheel unless [`ScrollBar::always_on`].
     #[default]
     Fusion,
     /// qt-final's `GridScrollBars`: a 6 px field-coloured track with a line border and a muted
@@ -540,13 +541,52 @@ pub struct ScrollBar {
     handle: gpui::ScrollHandle,
     style: ScrollBarStyle,
     thickness: f32,
+    always_on: bool,
 }
+
+const SCROLL_BAR_OPACITY: f32 = 0.75;
+const SCROLL_BAR_STAY: Duration = Duration::from_millis(450);
+const SCROLL_BAR_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct ScrollDrag {
     grab: Option<f32>,
     track: Option<Bounds<Pixels>>,
     hovered: bool,
+    fade_start: Option<Instant>,
+    fade: Option<Task<()>>,
+}
+
+impl ScrollDrag {
+    fn in_use(&self) -> bool {
+        self.grab.is_some() || self.hovered
+    }
+
+    fn fade_later(&mut self, cx: &mut Context<Self>) {
+        self.fade_start = Some(cx.background_executor().now() + SCROLL_BAR_STAY);
+        self.fade = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SCROLL_BAR_STAY).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+        cx.notify();
+    }
+
+    fn visibility(&self, now: Instant) -> f32 {
+        if self.in_use() {
+            return 1.0;
+        }
+        self.fade_start.map_or(0.0, |start| {
+            let faded = now.saturating_duration_since(start).as_secs_f32();
+            (1.0 - faded / SCROLL_BAR_FADE.as_secs_f32()).max(0.0)
+        })
+    }
+
+    fn is_fading(&self, now: Instant) -> bool {
+        !self.in_use()
+            && self
+                .fade_start
+                .is_some_and(|start| now >= start && now < start + SCROLL_BAR_FADE)
+    }
 }
 
 struct ThumbGeometry {
@@ -591,7 +631,14 @@ impl ScrollBar {
             handle: handle.clone(),
             style: ScrollBarStyle::Fusion,
             thickness: Self::THICKNESS,
+            always_on: false,
         }
+    }
+
+    /// QML's `policy: ScrollBar.AlwaysOn`.
+    pub fn always_on(mut self) -> Self {
+        self.always_on = true;
+        self
     }
 
     /// The thumb's width; a bar whose QML sets `width: 6` keeps Fusion's padding and draws 2 px.
@@ -619,20 +666,30 @@ impl RenderOnce for ScrollBar {
             ScrollBarStyle::Fusion => thickness + 2.0 * pad,
             ScrollBarStyle::Grid => 24.0,
         };
-        let dragging = drag.read(cx).grab.is_some();
-        let (thumb_colour, rest, lit) = match self.style {
-            ScrollBarStyle::Fusion => (c.line, 0.75, 0.75),
-            ScrollBarStyle::Grid => (if dragging { c.text } else { c.muted }, 0.6, 0.9),
-        };
-        let thumb_opacity = if dragging || drag.read(cx).hovered {
-            lit
-        } else {
-            rest
+        let state = drag.read(cx);
+        let (thumb_colour, thumb_opacity) = match self.style {
+            ScrollBarStyle::Fusion if self.always_on => (c.line, SCROLL_BAR_OPACITY),
+            ScrollBarStyle::Fusion => {
+                let now = cx.background_executor().now();
+                if state.is_fading(now) {
+                    window.request_animation_frame();
+                }
+                (c.line, SCROLL_BAR_OPACITY * state.visibility(now))
+            }
+            ScrollBarStyle::Grid => (
+                if state.grab.is_some() {
+                    c.text
+                } else {
+                    c.muted
+                },
+                if state.in_use() { 0.9 } else { 0.6 },
+            ),
         };
         let thumb_ink = rgba(with_opacity(thumb_colour, thumb_opacity));
 
         let recorder = drag.clone();
         let painter = self.handle.clone();
+        let wheel = drag.clone();
         let lane = div().relative().size_full().child(
             canvas(
                 move |bounds, _, cx| recorder.update(cx, |d, _| d.track = Some(bounds)),
@@ -647,6 +704,18 @@ impl RenderOnce for ScrollBar {
                                 .corner_radii(gpui::Corners::all(px(thickness / 2.0))),
                         );
                     }
+                    window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let before = painter.offset().y;
+                        let (painter, wheel) = (painter.clone(), wheel.clone());
+                        cx.defer(move |cx| {
+                            if painter.offset().y != before {
+                                wheel.update(cx, |d, cx| d.fade_later(cx));
+                            }
+                        });
+                    });
                 },
             )
             .absolute()
@@ -663,7 +732,7 @@ impl RenderOnce for ScrollBar {
                 let hovered = *hovered;
                 hover.update(cx, |d, cx| {
                     d.hovered = hovered;
-                    cx.notify();
+                    d.fade_later(cx);
                 });
             });
         if self.style == ScrollBarStyle::Grid {
@@ -710,9 +779,12 @@ impl RenderOnce for ScrollBar {
                 }
             },
             move |window, cx| {
-                if drag.update(cx, |d, _| d.grab.take()).is_some() {
-                    window.refresh();
-                }
+                drag.update(cx, |d, cx| {
+                    if d.grab.take().is_some() {
+                        d.fade_later(cx);
+                        window.refresh();
+                    }
+                });
             },
         ));
         bar.child(lane)
@@ -743,7 +815,7 @@ fn scroll_to(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Context, Modifiers, PlatformInput, TestAppContext};
+    use gpui::{Modifiers, PlatformInput, TestAppContext};
 
     use super::*;
     use crate::theme_bridge::ensure_theme_initialized;
@@ -835,6 +907,38 @@ mod tests {
             assert_eq!(view.read_with(cx, |view, _| view.0), expected, "y {y}");
             cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         }
+    }
+
+    #[gpui::test]
+    fn a_scroll_bar_stays_a_moment_after_use_and_then_fades(cx: &mut TestAppContext) {
+        let bar = cx.new(|_| ScrollDrag::default());
+        let visibility = |cx: &mut TestAppContext| {
+            let now = cx.background_executor.now();
+            bar.read_with(cx, |bar, _| bar.visibility(now))
+        };
+        let wait = |cx: &mut TestAppContext, ms| {
+            cx.background_executor
+                .advance_clock(Duration::from_millis(ms));
+        };
+        assert_eq!(visibility(cx), 0.0);
+
+        bar.update(cx, |bar, _| bar.grab = Some(0.0));
+        wait(cx, 5000);
+        assert_eq!(visibility(cx), 1.0);
+
+        bar.update(cx, |bar, cx| {
+            bar.grab = None;
+            bar.fade_later(cx);
+        });
+        wait(cx, 440);
+        assert_eq!(visibility(cx), 1.0);
+        bar.update(cx, |bar, cx| bar.fade_later(cx));
+        wait(cx, 440);
+        assert_eq!(visibility(cx), 1.0);
+        wait(cx, 110);
+        assert!((visibility(cx) - 0.5).abs() < 0.01);
+        wait(cx, 100);
+        assert_eq!(visibility(cx), 0.0);
     }
 
     #[test]

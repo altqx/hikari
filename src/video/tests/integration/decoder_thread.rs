@@ -61,7 +61,9 @@ impl VideoDecoder for GatedDecoder {
         frame: i64,
         out: &mut Vec<u8>,
     ) -> Result<(u32, u32, usize), VideoDecodeError> {
-        self.inner.decode_bgra(frame, out)
+        let size = self.inner.decode_bgra(frame, out)?;
+        out[0] = frame as u8;
+        Ok(size)
     }
 }
 
@@ -186,6 +188,20 @@ fn playback_that_loops_reads_ahead_from_the_start_of_the_loop() {
 
     play_until_shown(&mut video, 9, t0 + frame_time(9));
     play_until_shown(&mut video, 2, t0 + frame_time(12));
+}
+
+#[test]
+fn a_picture_of_any_frame_leaves_playback_and_the_screen_alone() {
+    let t0 = Instant::now();
+    let (mut video, gate) = opened(None, t0);
+    let _starts = gate.open();
+    assert!(video.play(t0));
+    play_until_shown(&mut video, 2, t0 + frame_time(2));
+    let taken = video.picture(20, false).expect("picture").0;
+    assert_eq!((taken.width, taken.height, taken.bgra[0]), (64, 48, 20));
+    assert!(video.is_playing() && !video.is_seeking());
+    assert_eq!((video.current_frame(), on_screen(&video)), (2, Some(2)));
+    play_until_shown(&mut video, 5, t0 + frame_time(5));
 }
 
 #[test]
