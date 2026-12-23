@@ -301,6 +301,24 @@ impl SettingsPanelView {
         }
     }
 
+    pub(crate) fn row_input_with_placeholder(
+        &mut self,
+        key: &str,
+        stored: &str,
+        placeholder: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<InputState>> {
+        let field = self.row_input(key, stored, window, cx)?;
+        if field.read(cx).presentation().placeholder() != placeholder {
+            let placeholder = placeholder.clone();
+            field.update(cx, |field, cx| {
+                field.set_placeholder(placeholder, window, cx);
+            });
+        }
+        Some(field)
+    }
+
     pub(crate) fn save_typed_fields(&mut self, cx: &mut Context<Self>) {
         let unsaved: Vec<_> = self.inputs.values().filter_map(|i| i.unsaved(cx)).collect();
         for (save, typed) in unsaved {

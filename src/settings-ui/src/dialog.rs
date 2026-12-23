@@ -11,7 +11,8 @@ use hikari_settings::SettingLink;
 use hikari_shell::controls::{Button, ControlColours, rgba};
 use hikari_shell::{
     AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality,
-    SettingsHandle, SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
+    SettingsHandle, SettingsTab, dialog_body, dialog_window_handle, shell_window_of,
+    show_dialog_window,
 };
 
 use crate::panel::SettingsPanelView;
@@ -32,6 +33,9 @@ impl SettingsDialogView {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let placeholder = i18n.read(cx).get("options-search-settings").into_owned();
         let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n.clone(), cx));
+        if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
+            panel.update(cx, |panel, cx| panel.set_shell_window(shell, cx));
+        }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let panel_for_search = panel.clone();
         let search_sub = cx.subscribe_in(

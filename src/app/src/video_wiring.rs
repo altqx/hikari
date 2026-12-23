@@ -42,7 +42,7 @@ use serde_json::json;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::video_open::VideoAudio;
-use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
+use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
 use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
@@ -346,6 +346,7 @@ pub fn install_video_wiring(
 struct SubtitleProviders {
     missing_reported: String,
     _follow_setting: Option<Subscription>,
+    _follow_drawing: Option<Subscription>,
 }
 
 impl Global for SubtitleProviders {}
@@ -356,10 +357,14 @@ pub fn install_subtitle_providers(cx: &mut App) {
     if cx.has_global::<SubtitleProviders>() {
         return;
     }
+    cx.set_global(InstalledSubtitleProviders::default());
+    let _follow_drawing = follow_subtitle_drawing_settings(cx);
     cx.set_global(SubtitleProviders {
         missing_reported: String::new(),
         _follow_setting: None,
+        _follow_drawing,
     });
+    apply_subtitle_drawing_settings(cx);
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
@@ -395,6 +400,29 @@ fn follow_subtitle_provider_setting(cx: &mut App) {
         }
     });
     cx.global_mut::<SubtitleProviders>()._follow_setting = Some(subscription);
+}
+
+fn follow_subtitle_drawing_settings(cx: &mut App) -> Option<Subscription> {
+    let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())?;
+    Some(cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+        let drawn_by = [ids::VIDEO_PREVIEW_SUBTITLES_AT, ids::VIDEO_RENDER_COST];
+        if event.full_reload || drawn_by.iter().any(|id| event.changed_ids.contains(id)) {
+            apply_subtitle_drawing_settings(cx);
+        }
+    }))
+}
+
+fn apply_subtitle_drawing_settings(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
+        return;
+    };
+    let drawing = SubtitleDrawing {
+        at_screen_size: settings.integer(ids::VIDEO_PREVIEW_SUBTITLES_AT, WindowId(0)) == 1,
+        count_cost: settings.boolean(ids::VIDEO_RENDER_COST, WindowId(0)),
+    };
+    if let Some(live) = cx.try_global::<LiveVideoHandle>() {
+        live.0.set_subtitle_drawing(drawing);
+    }
 }
 
 fn requested_subtitle_provider(cx: &App) -> String {

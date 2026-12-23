@@ -247,7 +247,9 @@ pub struct LiteralMenuItem {
     pub checked: Option<bool>,
     pub radio: bool,
     pub strong: bool,
+    pub danger: bool,
     pub help: Option<SharedString>,
+    pub description: Option<SharedString>,
     /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
     pub gesture: Option<(HotkeyWindow, bool)>,
     pub closes_menu: bool,
@@ -266,7 +268,9 @@ impl LiteralMenuItem {
             checked: None,
             radio: false,
             strong: false,
+            danger: false,
             help: None,
+            description: None,
             gesture: None,
             closes_menu: false,
         }
@@ -316,6 +320,17 @@ impl LiteralMenuItem {
 
     pub fn strong(mut self) -> Self {
         self.strong = true;
+        self
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Small text that wraps under the label.
+    pub fn description(mut self, text: impl Into<SharedString>) -> Self {
+        self.description = Some(text.into());
         self
     }
 

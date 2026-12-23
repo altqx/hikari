@@ -399,6 +399,7 @@ fn discard_window(shell: WindowId, cx: &mut App) {
 
 fn discard_documents_of(shell: WindowId, cx: &mut App) {
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        crate::projects::forget_window(shell, cx);
         let heir = next_shell_window(shell, cx);
         ws.update(cx, |ws, cx| ws.discard_window(shell, heir, cx));
     }
