@@ -26,6 +26,8 @@ pub struct SaveJob<R, W> {
     pub targets: Vec<SaveTarget>,
     /// Whether the document moves to `destination`.
     pub save_as: bool,
+    /// Whether this makes another file of a saved document. Later saves of the document don't wait for it.
+    pub is_copy: bool,
     pub work: Box<dyn FnOnce() -> R + Send>,
     /// Handed back once the save is over, such as what to do next.
     pub waiter: W,
@@ -48,6 +50,7 @@ struct Entry<R, W> {
     destination: PathBuf,
     targets: Vec<SaveTarget>,
     save_as: bool,
+    is_copy: bool,
     /// `None` once it runs.
     work: Option<Box<dyn FnOnce() -> R + Send>>,
     ended: bool,
@@ -61,7 +64,8 @@ impl<R, W> Entry<R, W> {
     }
 
     fn holds_back(&self, later: &Self) -> bool {
-        self.writes_any(&later.targets) || (self.document == later.document && !self.left_behind)
+        self.writes_any(&later.targets)
+            || (self.document == later.document && !self.left_behind && !self.is_copy)
     }
 }
 
@@ -120,13 +124,14 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
         let last = self
             .entries
             .iter_mut()
-            .rfind(|e| e.document == job.document || e.writes_any(&job.targets));
+            .rfind(|e| !e.is_copy && (e.document == job.document || e.writes_any(&job.targets)));
         if let Some(last) = last
             && last.work.is_some()
             && last.document == job.document
             && last.targets == job.targets
             && !last.save_as
             && !job.save_as
+            && !job.is_copy
         {
             last.ticket = ticket;
             last.work = Some(job.work);
@@ -139,6 +144,7 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
             destination: job.destination,
             targets: job.targets,
             save_as: job.save_as,
+            is_copy: job.is_copy,
             work: Some(job.work),
             ended: false,
             left_behind: false,
@@ -288,6 +294,12 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
 
     pub fn is_saving(&self, document: DocumentId) -> bool {
         self.entries.iter().any(|e| e.document == document)
+    }
+
+    /// Whether `document` is saved, and only copies of it aren't written yet.
+    pub fn only_makes_copies(&self, document: DocumentId) -> bool {
+        let mut own = self.entries.iter().filter(|e| e.document == document);
+        own.clone().next().is_some() && own.all(|e| e.is_copy)
     }
 
     pub fn is_idle(&self) -> bool {

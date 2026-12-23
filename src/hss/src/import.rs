@@ -1,4 +1,4 @@
-use crate::compile::{SOURCE_STAMP_KEY, ass_uu_decode, hex_lower};
+use crate::compile::{SOURCE_STAMP_KEY, ass_uu_decode, hex_lower, is_generated_link};
 use crate::diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity};
 use crate::id::{HssId, IdError};
 use crate::model::{
@@ -774,6 +774,7 @@ fn line_from_ass(
                     }
                 }
             }
+            _ if is_generated_link(k) => {}
             _ => {
                 ass_data.push(AssExtraDataEntry::encode(
                     id.clone(),
