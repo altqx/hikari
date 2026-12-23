@@ -82,8 +82,8 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::background_save::drain;
     use crate::background_save::tests::Desk;
+    use crate::background_save::{drain, target_of};
     use crate::file_bars::changed_on_disk;
     use crate::lifecycle::save_active;
 
@@ -116,10 +116,21 @@ mod tests {
             assert_eq!(desk.text("a.ass"), "theirs");
             assert!(desk.is_dirty(id, cx) && changed_on_disk(id, cx));
 
+            let other_name = desk.folder.join("folder/../a.ass");
+            fs::create_dir(desk.folder.join("folder")).unwrap();
+            let (wake_other, asleep) = channel::<()>();
+            let sleep = move |_: &Path| asleep.recv().is_ok();
+            assert_eq!(ask_drive_for(Duration::ZERO, &other_name, sleep, cx), None);
+            assert_ne!(target_of(&other_name, cx), target_of(&file, cx));
+
             wake.send(()).unwrap();
-            while ask_drive(&file, Path::exists, cx).is_none() {
-                thread::yield_now();
+            wake_other.send(()).unwrap();
+            for name in [&file, &other_name] {
+                while ask_drive(name, Path::exists, cx).is_none() {
+                    thread::yield_now();
+                }
             }
+            assert_eq!(target_of(&other_name, cx), target_of(&file, cx));
         });
     }
 }
