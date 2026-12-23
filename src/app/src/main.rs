@@ -1456,8 +1456,7 @@ fn main() -> ExitCode {
         }
     }
 
-    let seed_from =
-        (interactive && settings_folder.is_some()).then(hikari_settings_import::program_folder);
+    let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
         .map(|program| located_folder.seed_automation(program))
