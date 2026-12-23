@@ -1168,9 +1168,9 @@ Section "-Program files" SecCore
 SectionEnd
 
 !if "${HS_CODEBASE}" == "qt"
-  !define HS_ASSOC_SECTION "Associate subtitle files (.hss, .ass, .ssa, .srt, .sub) and folders"
+  !define HS_ASSOC_SECTION "Open subtitle files and folders"
 !else
-  !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub)"
+  !define HS_ASSOC_SECTION "Open subtitle files"
 !endif
 Section "${HS_ASSOC_SECTION}" SecAssoc
 SectionEnd
