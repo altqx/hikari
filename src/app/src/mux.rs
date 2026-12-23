@@ -325,6 +325,7 @@ fn plan_for_file(
 ) -> Result<Planned, MuxError> {
     let (mut plan, preset_left_out) = plan_with(allowed, video, script)?;
     let Some(picks) = picks else {
+        let plan = tidied(plan);
         return Ok(Planned {
             without_own: plan.clone(),
             plan,
@@ -334,14 +335,32 @@ fn plan_for_file(
     };
     let place = picks.place(video, script);
     let series = apply_picks(&picks.series, place, &mut plan)?;
-    let without_own = plan.clone();
+    let without_own = tidied(plan.clone());
     let picks_left_out = apply_picks(&picks.own, place, &mut plan)?.and(series);
     Ok(Planned {
-        plan,
+        plan: tidied(plan),
         without_own,
         preset_left_out,
         picks_left_out,
     })
+}
+
+/// `plan` as the window's fields give it back.
+fn tidied(mut plan: MuxPlan) -> MuxPlan {
+    let trim = |text: String| text.trim().to_owned();
+    let filled = |text: &String| !text.is_empty();
+    for track in &mut plan.tracks {
+        track.name = track.name.take().map(trim);
+        track.language = track.language.take().map(trim).filter(filled);
+    }
+    plan.title = plan.title.take().map(trim).filter(filled);
+    if let Some(output) = plan.output_path.to_str() {
+        plan.output_path = PathBuf::from(output.trim());
+    }
+    if !plan.output_path.as_os_str().is_empty() && plan.output_path.extension().is_none() {
+        plan.output_path.set_extension("mkv");
+    }
+    plan
 }
 
 fn plan_with(
@@ -506,7 +525,8 @@ mod tests {
         let source = br#"{"container": {"type": "Matroska", "properties": {}}, "tracks": [
             {"id": 0, "type": "video", "codec": "AVC", "properties": {}},
             {"id": 1, "type": "audio", "codec": "AAC", "properties": {"language_ietf": "ja"}},
-            {"id": 2, "type": "audio", "codec": "AAC", "properties": {"language_ietf": "en"}}]}"#;
+            {"id": 2, "type": "audio", "codec": "AAC",
+             "properties": {"language_ietf": "en", "track_name": "Commentary "}}]}"#;
         let video = Video {
             file: folder.join("raws/ep04.mkv"),
             source: parse_mkvmerge_identify_json(source).unwrap(),
@@ -525,6 +545,11 @@ mod tests {
             @aaaaaaaa 1 2\nstyle: Default\n> Own\n\n\
             [mux-track source audio ja]\nname: Japanese\n";
         let ass = b"[Script Info]\n[Events]\n";
+        let project_file = folder.join(".hikari/project.toml");
+        let kept_text = "version = 1\n# Ours\n[mux.files.\"./ep04.ass\"]\nlater-key = \"4\"\n\
+            output = \"mux/{video}\"\n\
+            track = [{ key = \"source audio ja\", name = \"Japanese\", later-field = 7 }]\n";
+        fs::write(&project_file, kept_text).unwrap();
         for (name, bytes) in [("ep04.hss", &hss[..]), ("ep04.ass", &ass[..])] {
             let file = folder.join(name);
             let document = if name == "ep04.hss" {
@@ -548,19 +573,28 @@ mod tests {
             let mut picks = cx.update(|cx| read(cx));
             let chosen_before = picks.own.clone();
             let first = planned(&picks);
+            let choices = |plan, is_new_video| Choices {
+                plan,
+                without_own: &first.without_own,
+                as_kept: &first.plan,
+                video: &video,
+                is_new_video,
+                script: &script,
+            };
+            let mut same = first.plan.clone();
+            for track in &mut same.tracks {
+                track.name = Some(track.name.as_deref().unwrap_or_default().trim().to_owned());
+            }
+            let same = tidied(same);
+            let kept = cx.update(|cx| picks.remember(choices(&same, false), "Mux choices", cx));
+            assert!(kept.is_ok() && picks.own == chosen_before, "{name}");
+            assert_eq!(fs::read_to_string(&project_file).unwrap(), kept_text);
+
             let mut plan = first.plan.clone();
             plan.title = Some("Four".into());
             let english = |track: &&mut MuxTrackPlan| track.source_track_id == 2;
             plan.tracks.iter_mut().find(english).unwrap().keep = false;
-            let choices = Choices {
-                plan: &plan,
-                without_own: &first.without_own,
-                as_kept: &first.plan,
-                video: &video,
-                is_new_video: true,
-                script: &script,
-            };
-            let kept = cx.update(|cx| picks.remember(choices, "Mux choices", cx));
+            let kept = cx.update(|cx| picks.remember(choices(&plan, true), "Mux choices", cx));
             assert!(kept.is_ok(), "{name}");
             let again = cx.update(|cx| read(cx));
             assert_eq!(again.own.source.as_deref(), Some("raws/ep04.mkv"));
@@ -570,6 +604,20 @@ mod tests {
                 assert_eq!(cx.update(|cx| read(cx)).own, chosen_before);
             }
         }
+        let text = fs::read_to_string(&project_file).unwrap();
+        assert!(
+            text.contains("# Ours\n[mux.files.\"./ep04.ass\"]\n"),
+            "{text}"
+        );
+        let table: toml::Table = text.parse().unwrap();
+        let kept = &table["mux"]["files"]["./ep04.ass"];
+        assert_eq!(kept["later-key"].as_str(), Some("4"));
+        let tracks = kept["track"].as_array().unwrap();
+        let later: Vec<_> = tracks
+            .iter()
+            .filter_map(|track| track.get("later-field"))
+            .collect();
+        assert_eq!(later, [&toml::Value::Integer(7)]);
         fs::remove_dir_all(folder).unwrap();
     }
 

@@ -574,7 +574,7 @@ One track of the mux, by its key, with what differs from the preset's rules. It 
   | `name:` | Text | the track's own |
   | `language:` | A BCP 47 tag | the track's own; `this` takes the header's `language:` |
   | `default:`, `forced:`, `enabled:`, `hearing-impaired:`, `visual-impaired:`, `text-descriptions:`, `original:`, `commentary:` | `yes` or `no` | the rules', else the track's own |
-  | `delay:` | A time, which may be negative | `0` |
+  | `delay:` | A time, which may be negative. A `0` in the file is kept, because it overrides a series file's delay | `0` |
   | `stretch:` | A ratio, as mkvmerge's `--sync` takes it | none |
   | `default-duration:` | mkvmerge's `--default-duration` value | none |
   | `timestamps:` | A relative path | none |

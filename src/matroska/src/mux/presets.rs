@@ -124,14 +124,32 @@ pub fn is_preset_file_name(name: &str) -> bool {
 /// Each part is looked at in turn, so a path that leads away is refused before anything outside
 /// `folder` is touched.
 pub fn stays_inside(file: &Path, folder: &Path) -> bool {
+    let climbs = if cfg!(windows) {
+        Climbs::BeforeLinks
+    } else {
+        Climbs::FromLinkTargets
+    };
+    leads_inside(file, folder, climbs)
+}
+
+/// Where `..` behind a link leads.
+#[derive(Clone, Copy, PartialEq)]
+enum Climbs {
+    /// Windows takes `..` out of a path before it follows any link.
+    BeforeLinks,
+    FromLinkTargets,
+}
+
+fn leads_inside(file: &Path, folder: &Path, climbs: Climbs) -> bool {
     const MOST_LINKS: usize = 40;
     let Ok(real_folder) = folder.canonicalize() else {
         return false;
     };
     let below = |path: &Path| {
         let rest = path.strip_prefix(folder);
-        let rest = rest.or_else(|_| path.strip_prefix(&real_folder)).ok()?;
-        Some(rest.to_path_buf())
+        let rest = rest.or_else(|_| path.strip_prefix(&real_folder));
+        let rest = rest.or_else(|_| path.strip_prefix(without_verbatim_prefix(&real_folder)));
+        Some(rest.ok()?.to_path_buf())
     };
     let Some(mut rest) = below(file) else {
         return false;
@@ -146,7 +164,9 @@ pub fn stays_inside(file: &Path, folder: &Path) -> bool {
         let after = parts.as_path().to_path_buf();
         match part {
             Component::CurDir => rest = after,
-            Component::ParentDir if real != real_folder => {
+            Component::ParentDir
+                if real != real_folder && (climbs == Climbs::FromLinkTargets || links == 0) =>
+            {
                 real.pop();
                 rest = after;
             }
@@ -176,7 +196,13 @@ pub fn stays_inside(file: &Path, folder: &Path) -> bool {
     }
 }
 
-type Expand = fn(&str, &OutputTokens) -> Result<String, MuxError>;
+/// Windows gives the real path of a folder as `\\?\C:\…`, but the target of a link as `C:\…`.
+fn without_verbatim_prefix(path: &Path) -> &Path {
+    let plain = path.to_str().and_then(|path| path.strip_prefix(r"\\?\"));
+    plain.map_or(path, Path::new)
+}
+
+pub(super) type Expand = fn(&str, &OutputTokens) -> Result<String, MuxError>;
 
 /// Turns the choices made for one video into rules for other videos ("Save as template…").
 /// `used` is the preset the plan started from, and `output` the output as the user sees it.
@@ -315,6 +341,14 @@ mod tests {
             symlink("round", project.join("round")).unwrap();
             assert!(!inside("subs/up.mkv"));
             assert!(inside("in/ep04.mkv"));
+            let climbing = |file: &str, climbs| leads_inside(&project.join(file), &project, climbs);
+            assert!(climbing("in/../ep04.mkv", Climbs::FromLinkTargets));
+            assert!(!climbing("in/../../ep04.mkv", Climbs::BeforeLinks));
+            fs::create_dir_all(project.join("a/b")).unwrap();
+            symlink(project.join("a/b"), project.join("deep")).unwrap();
+            assert!(climbing("deep/../../ep04.mkv", Climbs::FromLinkTargets));
+            assert!(!climbing("deep/../../ep04.mkv", Climbs::BeforeLinks));
+            assert!(climbing("a/../deep/ep04.mkv", Climbs::BeforeLinks));
             assert!(!inside("round/ep04.mkv"));
         }
         fs::remove_dir_all(base).unwrap();

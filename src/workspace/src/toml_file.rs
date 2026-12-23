@@ -317,23 +317,10 @@ fn read_key(text: &str, mut i: usize, out: &mut Vec<String>) -> Option<usize> {
             return None;
         }
         if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let quote = bytes[i];
-            let mut close = i + 1;
-            while close < bytes.len() {
-                let b = bytes[close];
-                if b == b'\n' || (quote == b'"' && b == b'\\') {
-                    return None;
-                }
-                if b == quote {
-                    break;
-                }
-                close += 1;
-            }
-            if close >= bytes.len() || bytes[close] != quote {
-                return None;
-            }
-            out.push(text[i + 1..close].to_owned());
-            i = close + 1;
+            let end = string_end(bytes, i)?;
+            let quoted: toml::Table = format!("key = {}", &text[i..end]).parse().ok()?;
+            out.push(quoted["key"].as_str()?.to_owned());
+            i = end;
         } else {
             let start = i;
             while i < bytes.len() && is_bare_key_char(bytes[i]) {

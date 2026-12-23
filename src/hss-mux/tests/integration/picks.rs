@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use hikari_hss::{
     IncludeError, IncludeLimits, IncludeResolver, encode_hss, parse_hss, resolve_includes,
@@ -83,12 +83,17 @@ fn no_block_or_comment_goes_away_when_choices_are_written() {
 
 # The raws are on the big disk.
 [mux]
+# Kana asked for this title.
 title: Four
 x-note: keep
 
 # Ask before dropping this one.
 [mux-track source audio de]
+# Measured twice.
 delay: -0:00.0405
+later-notes:
+  first line
+  second line
 
 [mux-attachment cover.jpg]
 description: Cover
@@ -110,7 +115,10 @@ later-field: 7
         track: vec![
             track("source audio ja", None),
             track("this", Some("English")),
-            track("source audio de", None),
+            TrackPicks {
+                properties: BTreeMap::from([("later-notes".into(), String::new())]),
+                ..track("source audio de", None)
+            },
         ],
         ..MuxPicks::default()
     };
@@ -120,6 +128,7 @@ later-field: 7
         "# The raws",
         "[mux]",
         "x-note: keep",
+        "# Kana asked for this title.",
         "[mux-track source audio ja]",
         "[mux-track this]",
         "[mux-attachment cover.jpg]",
@@ -128,6 +137,8 @@ later-field: 7
         "later-field: 7",
         "# Ask before",
         "[mux-track source audio de]",
+        "later-notes:\n  first line\n  second line\n",
+        "# Measured twice.",
     ]
     .map(|part| {
         written

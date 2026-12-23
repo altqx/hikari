@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, HashSet};
+use std::mem;
 
 use hikari_hss::{
     BlockMeta, ExtraItem, HssBlock, HssDocument, HssHeader, MuxBlock, MuxChaptersSource,
-    MuxTrackBlock, ResolvedDocument, encode_hss, parse_hss,
+    MuxTrackBlock, ResolvedDocument, encode_block, encode_hss, parse_hss,
 };
 use hikari_matroska::mux::ChapterSourceChoice;
 use hikari_matroska::mux::picks::{MuxPicks, TrackPicks};
@@ -225,23 +226,50 @@ fn set_mux(mux: &mut MuxBlock, picks: &MuxPicks) {
     mux.split.clone_from(&picks.split);
     mux.options.clone_from(&picks.options);
     mux.meta.edited = true;
+    let written = encode_block(&HssBlock::Mux(mux.clone()));
+    keep_comments_of_removed_fields(&mut mux.meta, &written);
+}
+
+/// Moves the comments above fields that `written`, the block as text, doesn't have to its end.
+fn keep_comments_of_removed_fields(meta: &mut BlockMeta, written: &[u8]) {
+    let written = String::from_utf8_lossy(written);
+    let is_written = |key: &str| {
+        written.lines().any(|line| {
+            let rest = line.strip_prefix(key);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+        })
+    };
+    let (kept, removed): (Vec<_>, Vec<_>) = mem::take(&mut meta.field_comments)
+        .into_iter()
+        .partition(|(key, _)| is_written(key));
+    meta.field_comments = kept;
+    let removed = removed.into_iter().flat_map(|(_, comments)| comments);
+    meta.trailing_comments.splice(..0, removed);
 }
 
 fn track_block(own: Option<&MuxTrackBlock>, picks: &TrackPicks) -> MuxTrackBlock {
     if let Some(own) = own.filter(|own| track_picks(own) == *picks) {
         return own.clone();
     }
-    let (mut extra_properties, meta) = own
+    let (extra_properties, mut meta) = own
         .map(|own| (own.extra_properties.clone(), own.meta.clone()))
         .unwrap_or_default();
     let names: HashSet<&String> = picks.properties.keys().collect();
-    extra_properties.retain(|item| match item {
-        ExtraItem::Field { key, .. } => names.contains(key),
-        ExtraItem::Flag { .. } => true,
-    });
+    let (mut extra_properties, removed): (Vec<_>, Vec<_>) =
+        extra_properties.into_iter().partition(|item| match item {
+            ExtraItem::Field { key, .. } => names.contains(key),
+            ExtraItem::Flag { .. } => true,
+        });
+    for item in removed {
+        if let ExtraItem::Field { comments, .. } = item {
+            meta.trailing_comments.extend(comments);
+        }
+    }
     for (name, picked) in &picks.properties {
         let same = |item: &&mut ExtraItem| item.key() == name;
         match extra_properties.iter_mut().find(same) {
+            Some(ExtraItem::Field { value, .. })
+                if value.as_deref().unwrap_or_default() == picked => {}
             Some(ExtraItem::Field { value, .. }) => *value = Some(picked.clone()),
             _ => extra_properties.push(ExtraItem::Field {
                 key: name.clone(),
@@ -257,7 +285,7 @@ fn track_block(own: Option<&MuxTrackBlock>, picks: &TrackPicks) -> MuxTrackBlock
             .delay_ms
             .map(|ms| DocumentTime::from_microseconds(ms.saturating_mul(1000))),
     };
-    MuxTrackBlock {
+    let mut track = MuxTrackBlock {
         key: picks.key.clone(),
         drop: picks.drop,
         name: picks.name.clone(),
@@ -284,7 +312,10 @@ fn track_block(own: Option<&MuxTrackBlock>, picks: &TrackPicks) -> MuxTrackBlock
             edited: true,
             ..meta
         },
-    }
+    };
+    let written = encode_block(&HssBlock::MuxTrack(track.clone()));
+    keep_comments_of_removed_fields(&mut track.meta, &written);
+    track
 }
 
 /// Whether the file reads back with these choices, in whatever order the unnamed tracks are.

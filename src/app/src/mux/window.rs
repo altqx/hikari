@@ -39,7 +39,7 @@ use super::presets::PresetList;
 use super::template::{TemplateForm, preset_name};
 use super::{
     LeftOut, Planned, Script, Video, chosen_folder, find_tools, on_own_thread, plan_for_file,
-    read_video, text,
+    read_video, text, tidied,
 };
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
@@ -529,12 +529,12 @@ impl MuxWindow {
         let mut plan = self.plan.clone();
         for (track, fields) in plan.tracks.iter_mut().zip(&self.fields) {
             track.name = Some(text(&fields.name));
-            track.language = Some(text(&fields.language)).filter(|tag| !tag.is_empty());
+            track.language = Some(text(&fields.language));
         }
         if let Some(fonts) = self.fonts.check() {
             fonts.apply(&self.font_ticks, &mut plan);
         }
-        plan.title = Some(text(&self.title)).filter(|title| !title.is_empty());
+        plan.title = Some(text(&self.title));
         let output = text(&self.output);
         plan.output_path = match &self.video {
             Some(video) if !output.is_empty() => {
@@ -542,10 +542,7 @@ impl MuxWindow {
             }
             _ => PathBuf::from(output),
         };
-        if !plan.output_path.as_os_str().is_empty() && plan.output_path.extension().is_none() {
-            plan.output_path.set_extension("mkv");
-        }
-        plan
+        tidied(plan)
     }
 
     fn problem_of(&self, step: Step, plan: &MuxPlan, cx: &App) -> Option<SharedString> {
@@ -1478,9 +1475,11 @@ impl MuxWindow {
                 "matroska-mux-picks-split-left-out",
             ),
             (
-                self.picks
-                    .as_ref()
-                    .is_some_and(FilePicks::sets_more_than_shown),
+                !(self.picks_left_out.options || self.picks_left_out.files)
+                    && self
+                        .picks
+                        .as_ref()
+                        .is_some_and(FilePicks::sets_more_than_shown),
                 "matroska-mux-picks-set-more",
             ),
         ];
@@ -1496,6 +1495,10 @@ impl MuxWindow {
         if !self.picks_left_out.fields.is_empty() {
             let args = [("fields", self.picks_left_out.fields.join(", "))];
             notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
+        }
+        if !self.picks_left_out.name_parts.is_empty() {
+            let args = [("parts", self.picks_left_out.name_parts.join(", "))];
+            notes.push(tr_args(cx, "matroska-mux-picks-unknown-name-parts", &args));
         }
         if let Some(hss) = &self.script.hss {
             if hss.effects_left_out > 0 {

@@ -91,6 +91,7 @@ impl FilePicks {
             let Some(name) = relative_file_path(&project.root, file) else {
                 return Ok(None);
             };
+            let name = name_in_project(&project.root, name);
             let table = table_of(&project.root, &name);
             let own = table.clone().try_into();
             let own = own.map_err(|error: toml::de::Error| error.to_string())?;
@@ -153,11 +154,14 @@ impl FilePicks {
             own: &self.own,
         };
         let place = self.place(choices.video, choices.script);
-        let from_folder = |file: &Path| relative_file_path(&self.folder, file);
+        let from_folder = |file: &Path| {
+            let name = relative_file_path(&self.folder, file)?;
+            Some(name).filter(|name| !name.contains('\\'))
+        };
         let now = changed_picks(choices.plan, before, place, from_folder);
         let mut now = now.map_err(NotRemembered::Choices)?;
         if choices.is_new_video {
-            now.source = relative_file_path(&self.folder, &choices.video.file);
+            now.source = from_folder(&choices.video.file);
         }
         if now == self.own {
             return Ok(());
@@ -198,6 +202,26 @@ impl FilePicks {
         };
         is_same.then_some(()).ok_or(NotRemembered::ChangedMeanwhile)
     }
+}
+
+/// The key that the Project has for `file` already, however it spells the path.
+fn name_in_project(root: &Path, file: String) -> String {
+    let plain = |name: &str| {
+        let name = name.replace('\\', "/");
+        let name = name.trim_start_matches("./");
+        if cfg!(windows) {
+            name.to_lowercase()
+        } else {
+            name.to_owned()
+        }
+    };
+    let mux = ProjectFile::open(root).mux();
+    let files = mux.get("files").and_then(toml::Value::as_table);
+    let Some(files) = files.filter(|files| !files.contains_key(&file)) else {
+        return file;
+    };
+    let same = files.keys().find(|name| plain(name) == plain(&file));
+    same.cloned().unwrap_or(file)
 }
 
 fn table_of(root: &Path, file: &str) -> toml::Table {

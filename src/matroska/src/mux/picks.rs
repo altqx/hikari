@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::mux::error::refuse_redirected_messages;
-use crate::mux::presets::{pattern_for, stays_inside};
+use crate::mux::presets::{Expand, pattern_for, stays_inside};
 use crate::mux::recipes::{TRACK_PROPERTIES, bad_recipe, join_shell_options, split_shell_options};
 use crate::mux::{
     ChapterSourceChoice, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens, TrackFlags,
@@ -110,12 +110,15 @@ pub struct PicksLeftOut {
     pub split: bool,
     /// Track fields that this version doesn't know.
     pub fields: Vec<String>,
+    /// Name parts of the output and the title that this version doesn't know.
+    pub name_parts: Vec<String>,
 }
 
 impl PicksLeftOut {
     pub fn and(mut self, other: Self) -> Self {
         self.unmatched.extend(other.unmatched);
         self.fields.extend(other.fields);
+        self.name_parts.extend(other.name_parts);
         self.options |= other.options;
         self.output |= other.output;
         self.files |= other.files;
@@ -125,8 +128,8 @@ impl PicksLeftOut {
 }
 
 impl MuxPicks {
-    /// Whether it sets more than a file's source, output, title and chapters, and its tracks'
-    /// names, languages and places.
+    /// Whether it sets more than a file's source, output, title, chapters and splitting, and its
+    /// tracks' names, languages and places.
     pub fn sets_more_than_the_basics(&self) -> bool {
         let basics = |track: &TrackPicks| TrackPicks {
             key: track.key.clone(),
@@ -141,6 +144,7 @@ impl MuxPicks {
                 output: self.output.clone(),
                 title: self.title.clone(),
                 chapters: self.chapters,
+                split: self.split.clone(),
                 track: self.track.iter().map(basics).collect(),
                 ..Self::default()
             }
@@ -210,8 +214,20 @@ pub fn apply_picks(
         allowed.then_some(file)
     };
 
-    if let Some(pattern) = &picks.output {
-        let output = place.file(&expand_output_pattern(pattern, place.tokens)?);
+    let mut expanded = |pattern: &Option<String>, expand: Expand| {
+        let pattern = pattern.as_deref();
+        match pattern.map(|pattern| expand(pattern, place.tokens)) {
+            Some(Err(MuxError::UnknownNamePart { part })) => {
+                left_out.name_parts.push(format!("{{{part}}}"));
+                Ok(None)
+            }
+            expanded => expanded.transpose(),
+        }
+    };
+    let output = expanded(&picks.output, expand_output_pattern)?;
+    let title = expanded(&picks.title, expand_title)?;
+    if let Some(output) = output {
+        let output = place.file(&output);
         let allowed = place
             .confined_to
             .is_none_or(|folder| stays_inside(&output, folder));
@@ -220,8 +236,8 @@ pub fn apply_picks(
             plan.output_path = output;
         }
     }
-    if let Some(title) = &picks.title {
-        plan.title = Some(expand_title(title, place.tokens)?).filter(|title| !title.is_empty());
+    if let Some(title) = title {
+        plan.title = Some(title).filter(|title| !title.is_empty());
     }
     plan.chapters_choice = ChapterSourceChoice::first_available(
         picks.chapters.or(Some(plan.chapters_choice)),
@@ -433,7 +449,7 @@ pub struct PicksBefore<'a> {
 
 /// `before.own` with the choices that `plan` has changed since. What the window doesn't show stays,
 /// and so do the picks of tracks that aren't there. `relative` gives an output's path from the
-/// file's folder; one that has none isn't kept.
+/// file's folder; one that has none, or that would be read as a pattern, isn't kept.
 pub fn changed_picks(
     plan: &MuxPlan,
     before: PicksBefore<'_>,
@@ -454,21 +470,13 @@ pub fn changed_picks(
             write(now).map(Some)
         }
     }
-    let as_pattern = |text: &str| {
-        if text.is_empty() {
-            return Ok(String::new());
-        }
-        pattern_for(text, place.tokens).ok_or_else(|| MuxError::UnknownNamePart {
-            part: text.to_owned(),
-        })
-    };
     let mut picks = own.clone();
-    let output = [&plan.output_path, &with.output_path, &without.output_path];
-    picks.output = match relative(&plan.output_path) {
-        None if plan.output_path != with.output_path => None,
-        relative => pick(output, &own.output, |_| {
-            as_pattern(relative.as_deref().unwrap_or_default())
-        })?,
+    picks.output = if plan.output_path == with.output_path {
+        own.output.clone()
+    } else if plan.output_path == without.output_path {
+        None
+    } else {
+        relative(&plan.output_path).and_then(|output| pattern_for(&output, place.tokens))
     };
     let options = [
         &plan.additional_options,
@@ -487,7 +495,10 @@ pub fn changed_picks(
             title if title.contains(['{', '}']) => Err(MuxError::UnknownNamePart {
                 part: title.to_owned(),
             }),
-            title => as_pattern(title),
+            "" => Ok(String::new()),
+            title => pattern_for(title, place.tokens).ok_or_else(|| MuxError::UnknownNamePart {
+                part: title.to_owned(),
+            }),
         },
     )?;
     picks.chapters = pick(
@@ -592,19 +603,26 @@ fn shows_same_tracks(plan: &MuxPlan, with: &MuxPlan) -> bool {
     shown(plan) == shown(with)
 }
 
-/// Puts each of `own` that `tracks` lacks behind the one it follows there.
-fn with_the_ones_left(mut tracks: Vec<TrackPicks>, own: &[TrackPicks]) -> Vec<TrackPicks> {
+/// Puts each of `own` that `tracks` lacks behind the one it follows there. Two of `own` may have
+/// the same key.
+fn with_the_ones_left(tracks: Vec<TrackPicks>, own: &[TrackPicks]) -> Vec<TrackPicks> {
+    let mut tracks: Vec<(TrackPicks, bool)> =
+        tracks.into_iter().map(|track| (track, false)).collect();
     let mut after = 0;
     for own in own {
-        match tracks.iter().position(|track| track.key == own.key) {
-            Some(at) => after = at + 1,
-            None => {
-                tracks.insert(after, own.clone());
-                after += 1;
+        let is_it = |(track, is_found): &(TrackPicks, bool)| !is_found && track.key == own.key;
+        after = match tracks.iter().position(is_it) {
+            Some(at) => {
+                tracks[at].1 = true;
+                at + 1
             }
-        }
+            None => {
+                tracks.insert(after, (own.clone(), true));
+                after + 1
+            }
+        };
     }
-    tracks
+    tracks.into_iter().map(|(track, _)| track).collect()
 }
 
 fn name_of(track: &MuxTrackPlan) -> &str {
@@ -701,9 +719,11 @@ mod tests {
         };
         let mut own = MuxPicks {
             split: Some("size:4G".into()),
+            title: Some("{show} 4".into()),
             track: vec![
                 track("extra/more.mka#1", Some("More")),
                 track("source audio ja", Some("Japanese")),
+                track("source audio ja", Some("Commentary")),
                 track("source audio de", None),
             ],
             ..MuxPicks::default()
@@ -715,8 +735,11 @@ mod tests {
         let place = place(&source, &tokens);
         let mut with = without.clone();
         let left_out = apply_picks(&own, place, &mut with).unwrap();
-        assert_eq!(left_out.unmatched, ["extra/more.mka#1", "source audio de"]);
+        let not_found = ["extra/more.mka#1", "source audio ja", "source audio de"];
+        assert_eq!(left_out.unmatched, not_found);
         assert_eq!(left_out.fields, ["later-field"]);
+        assert_eq!(left_out.name_parts, ["{show}"]);
+        assert_eq!(with.title, without.title);
         assert!(left_out.split && with.split_args.is_empty());
         assert_eq!(with.tracks[0].properties[0].0, "colour-range");
         let before = PicksBefore {
@@ -731,12 +754,15 @@ mod tests {
         plan.tracks[1].flags.default = Some(true);
         plan.output_path = "/elsewhere/out.mkv".into();
         let picks = changed_picks(&plan, before, place, in_show).unwrap();
-        assert_eq!(picks.output, None);
+        assert_eq!((&picks.output, &picks.title), (&None, &own.title));
         assert_eq!(picks.track[0], own.track[0]);
         assert_eq!(picks.track[1].name.as_deref(), Some("日本語"));
         assert_eq!(picks.track[1].properties, own.track[1].properties);
-        assert_eq!(picks.track[2], own.track[2]);
-        assert_eq!(picks.track[3].default, Some(true));
+        assert_eq!(picks.track[2..4], own.track[2..4]);
+        assert_eq!(picks.track[4].default, Some(true));
+        plan.output_path = "/show/{group}/ep04.mkv".into();
+        let picks = changed_picks(&plan, before, place, in_show).unwrap();
+        assert_eq!((picks.output, picks.track.len()), (None, 10));
     }
 
     #[test]

@@ -470,6 +470,40 @@ track = [
 }
 
 #[test]
+fn a_name_with_quotes_or_backslashes_costs_no_comment() {
+    let dir = TempProject::new("quoted-names");
+    let text = r#"version = 1
+# Ours
+[mux.preset."The \"BD\" cut"] # the discs
+title = "{title}"
+
+[mux.files.'C:\subs\ep03.ass'] # old
+title = "Three"
+
+[editor]
+spellchecker = true # keep on
+"#;
+    let shared = dir.write(".hikari/project.toml", text);
+    let mut project = ProjectFile::open(dir.path());
+    let mut picks = toml::Table::new();
+    picks.insert("title".into(), "Four".into());
+    picks.insert("output".into(), "ep04.mkv".into());
+    let file = r#"subs/ep04 "final" \ é.ass"#;
+    assert_eq!(project.set_mux_file(file, &picks), Ok(()));
+    let with_file = read_all(&shared);
+    assert!(with_file.starts_with(text));
+    assert_eq!(project.mux()["files"][file].as_table(), Some(&picks));
+
+    let off = SettingValue::Bool(false);
+    let changed = patch_toml_setting(&with_file, "editor.spellchecker", Some(&off));
+    let wanted = with_file.replace("spellchecker = true", "spellchecker = false");
+    assert_eq!(changed, Some(wanted));
+    let path = ["mux", "preset", "The \"BD\" cut", "title"].map(str::to_owned);
+    let changed = patch_toml_path(&with_file, &path, Some(&"4".into()));
+    assert_eq!(changed, Some(with_file.replace("{title}", "4")));
+}
+
+#[test]
 fn the_local_file_wins_over_the_shared_one() {
     let root = TempProject::new("local_wins");
     root.write(".hikari/project.toml", HAND_WRITTEN);
