@@ -8,7 +8,9 @@ use gpui::{
     App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEntity, Window,
     WindowId as GpuiWindowId,
 };
-use hikari_audio_core::{AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks};
+use hikari_audio_core::{
+    AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks, SourceError,
+};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioLoading, AudioMinBodySink, AudioPanelShared, AudioPanelVideo,
     AudioPanelVideoHandle, AudioPanelView, ShownVideo, register_audio_panel,
@@ -31,6 +33,7 @@ use crate::audio_open::{
     AudioOpen, AudioSources, AudioStep, TrackToOpen, cache_settings, dismiss_track_question,
     open_and_wait, open_in_background, share_in_background,
 };
+use crate::lifecycle::telemetry;
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::panels::{PRESET_TIMING, current_preset, show_panel_without_focus};
 use crate::window_media::{
@@ -46,6 +49,7 @@ pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub path: Option<PathBuf>,
     track: Option<i32>,
+    from_video: bool,
     modified: Option<SystemTime>,
     read_with: Option<ReadOptions>,
     opening: Option<AudioOpen>,
@@ -114,6 +118,7 @@ pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
             shared,
             path: None,
             track: None,
+            from_video: false,
             modified: None,
             read_with: None,
             opening: None,
@@ -354,6 +359,7 @@ pub fn close_audio(cx: &mut App) {
     };
     let had_audio = handle.path.take().is_some();
     handle.track = None;
+    handle.from_video = false;
     handle.unload();
     crate::audio_player::silence(media_window(cx), cx);
     publish_peaks(None, cx);
@@ -424,14 +430,26 @@ pub fn open_audio_file(
     cx: &mut App,
 ) -> Result<AudioMetadata, String> {
     close_audio(cx);
-    let audio = match audio_of_another_window(path, cx) {
-        Some((audio, _)) => audio,
+    let started = Instant::now();
+    let read = match audio_of_another_window(path, cx) {
+        Some((audio, _)) => Ok(audio),
         None => {
             let (helper, settings) = open_settings(cx);
-            open_and_wait(path, &helper, &settings)?
+            open_and_wait(path, &helper, &settings)
         }
     };
-    install_loaded_audio(path, audio, window, cx)
+    telemetry::audio_opened(usage_kind(path, false), started.elapsed(), read.is_ok(), cx);
+    install_loaded_audio(path, read?, window, cx)
+}
+
+fn usage_kind(path: &Path, from_video: bool) -> &'static str {
+    if AudioBox::is_dummy_name(&path.to_string_lossy()) {
+        "dummy"
+    } else if from_video {
+        "from_video"
+    } else {
+        "file"
+    }
 }
 
 fn open_settings(cx: &App) -> (PathBuf, AudioCacheSettings) {
@@ -480,7 +498,7 @@ pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     let track = index_of_shown_video(&path, cx).and_then(|index| index.audio_track());
     let shared = audio_of_another_window(&path, cx)
         .filter(|(_, shared)| track.is_none_or(|track| track == *shared));
-    show_when_read(path, chosen(track), shared, |_| {}, cx);
+    show_when_read(path, chosen(track), shared, true, |_| {}, cx);
 }
 
 fn chosen(track: Option<i32>) -> TrackToOpen {
@@ -489,21 +507,25 @@ fn chosen(track: Option<i32>) -> TrackToOpen {
 
 /// Reads the open audio's track of `path` again, also when another window has it open.
 pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
-    let track = window_state::<AppAudioHandle>(cx)
+    let open = window_state::<AppAudioHandle>(cx);
+    let from_video = open.is_some_and(|audio| audio.from_video);
+    let track = open
         .and_then(|audio| audio.track)
         .filter(|&track| track >= 0);
-    show_when_read(path, chosen(track), None, |_| {}, cx);
+    show_when_read(path, chosen(track), None, from_video, |_| {}, cx);
 }
 
 pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
     let shared = audio_of_another_window(&path, cx);
-    show_when_read(path, TrackToOpen::AskIfSeveral, shared, on_failure, cx);
+    let track = TrackToOpen::AskIfSeveral;
+    show_when_read(path, track, shared, false, on_failure, cx);
 }
 
 fn show_when_read(
     path: PathBuf,
     track: TrackToOpen,
     shared: Option<(Arc<DisplayAudio>, i32)>,
+    from_video: bool,
     on_failure: fn(&mut App),
     cx: &mut App,
 ) {
@@ -513,6 +535,9 @@ fn show_when_read(
     close_audio(cx);
     let window = media_window(cx);
     let source = path.clone();
+    let kind = usage_kind(&path, from_video);
+    let may_have_no_audio = from_video && track == TrackToOpen::AskIfSeveral;
+    let started = Instant::now();
     let mut installed = false;
     let mut follow = move |step: AudioStep, cx: &mut App| match step {
         AudioStep::Indexing { percent } => {
@@ -526,6 +551,7 @@ fn show_when_read(
             show_audio_loading(Some(AudioLoading::Reading(progress)), cx);
         }
         AudioStep::Ready { audio, track } => {
+            telemetry::audio_opened(kind, started.elapsed(), true, cx);
             forget_audio_open(cx);
             show_audio_loading(None, cx);
             if installed {
@@ -537,7 +563,15 @@ fn show_when_read(
                 handle.track = Some(track);
             }
         }
-        AudioStep::Failed { declined } => {
+        AudioStep::Failed { declined, error } => {
+            let no_failure = match error {
+                None | Some(SourceError::Cancelled) => true,
+                Some(SourceError::Unsupported) => may_have_no_audio,
+                Some(_) => false,
+            };
+            if !no_failure {
+                telemetry::audio_opened(kind, started.elapsed(), false, cx);
+            }
             close_audio(cx);
             if !declined {
                 on_failure(cx);
@@ -558,6 +592,7 @@ fn show_when_read(
     };
     if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
         handle.opening = Some(opening);
+        handle.from_video = from_video;
     }
 }
 
