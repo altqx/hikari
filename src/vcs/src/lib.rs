@@ -29,6 +29,7 @@ pub mod side_bar;
 pub mod snapshot;
 pub mod stash;
 pub mod suggested;
+pub mod summary;
 pub mod sync;
 pub mod text_diff;
 pub mod types;
@@ -84,6 +85,7 @@ pub use side_bar::{
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use stash::StashedWork;
 pub use suggested::suggested_lines;
+pub use summary::{ChangeSummary, SummaryLimits};
 pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines, with_lines};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushTarget,

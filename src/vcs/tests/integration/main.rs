@@ -9,4 +9,5 @@ mod line_ends_tests;
 mod line_history_tests;
 mod session_tests;
 mod snapshot_tests;
+mod summary_tests;
 mod sync_tests;
