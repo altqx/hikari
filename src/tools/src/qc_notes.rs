@@ -525,17 +525,18 @@ pub fn qc_note_lines<'a>(
             end_ms: line.end.value.microseconds() / 1000,
         };
         let first_from = |ms: i64| times.partition_point(|&time| time < ms);
-        for note in first_from(at.start_ms)..first_from(at.end_ms) {
-            if shown[note].is_none_or(|best| at.start_ms > best.start_ms) {
-                shown[note] = Some(at);
+        let from = first_from(at.start_ms);
+        for best in shown[from..first_from(at.end_ms).max(from)].iter_mut() {
+            if best.is_none_or(|best| at.start_ms > best.start_ms) {
+                *best = Some(at);
             }
         }
         let near = first_from(at.start_ms - NEAREST_START_LIMIT_MS + 1)
             ..first_from(at.start_ms + NEAREST_START_LIMIT_MS);
-        for note in near {
-            let distance = (at.start_ms - times[note]).abs();
-            if nearest[note].is_none_or(|best| distance < (best.start_ms - times[note]).abs()) {
-                nearest[note] = Some(at);
+        for (best, time) in nearest[near.clone()].iter_mut().zip(&times[near]) {
+            let distance = (at.start_ms - time).abs();
+            if best.is_none_or(|best| distance < (best.start_ms - time).abs()) {
+                *best = Some(at);
             }
         }
     }
