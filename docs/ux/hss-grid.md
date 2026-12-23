@@ -37,7 +37,7 @@ A switch for each tab, **Show generated lines**, on at first. It is for everythi
 
 - **On:** the picture shows the generated lines, and the Grid has their labels. A source line whose generated lines aren't there (not allowed, or never made yet) shows as itself.
 - **Off:** the picture shows the source lines without a generator: karaoke as its plain `\k` Lines, a Line without its gradient or motion. The Grid leaves the generated lines out. The picture says "Source lines" in its corner, so nobody takes an effect for lost. Screenshots and exports don't have that text.
-- **The source lines can be edited in both**, and the picture follows the typing.
+- **The source lines can be edited in both**, and the picture follows the typing. With the switch on, the generated Lines of the source are made from what is typed so far, one run after the other, without waiting for a pause. Bake waits until the edit is committed.
 - **Switching is immediate.** The made lines are kept, and nothing is made again. The selection, the active Line, the Grid's scroll place and the video frame stay.
 - **Hold to compare:** while its button beside the switch, or the Video panel's **Compare with the source** key (`\`), is held, the picture shows the other view. The Grid stays as it is.
 - **It only changes what is shown**, never the file, undo, the unsaved mark, Export, `hikarisub compile`, muxing or the `.ass` beside the file.

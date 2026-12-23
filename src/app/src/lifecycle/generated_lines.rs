@@ -9,8 +9,8 @@ use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
 use hikari_hss::{CURRENT_ENGINE, HssBlock};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{
-    Baked, GeneratedEditError, GeneratedView, HssBinding, bake, bake_all, remove_effects, reroll,
-    reroll_all, update_rules,
+    Baked, GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all,
+    remove_effects, reroll, reroll_all, update_rules,
 };
 use hikari_panel_grid::context_menu::{
     BAKE_GENERATED as BAKE, EDIT_EFFECT as EDIT, GeneratorKind, REMOVE_EFFECT as REMOVE,
@@ -28,6 +28,7 @@ use hikari_subtitle::LineId;
 use serde_json::{Value, json};
 
 use crate::assistant_wiring::line_editor;
+use crate::generated_lines::typed_source;
 
 use super::change_generated::CHANGE_LINE;
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -207,7 +208,12 @@ pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) 
 }
 
 pub(super) fn view_of(open: &Open, cx: &App) -> GeneratedView {
-    generated_lines(open.id, cx).unwrap_or_default()
+    let mut view = generated_lines(open.id, cx).unwrap_or_default();
+    if let Some(typed) = typed_source(open.id, cx) {
+        let making = SourceState::Making { expected: None };
+        Arc::make_mut(&mut view.sources).insert(typed, making);
+    }
+    view
 }
 
 fn bake_lines(open: &Open, sources: &[LineId], cx: &mut App) -> Option<Baked> {
@@ -617,7 +623,6 @@ mod tests {
 
     use gpui::TestAppContext;
     use hikari_hss::GeneratedAssLine;
-    use hikari_hss_session::SourceState;
     use hikari_shell::{GeneratedLinesStore, inline_bars};
 
     use super::*;

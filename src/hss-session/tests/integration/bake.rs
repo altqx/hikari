@@ -231,7 +231,7 @@ fn compiled(doc: &SubtitleDocument) -> (Vec<String>, GeneratedView) {
     let CompiledAssReadBack::Valid { generated, .. } = read else {
         panic!("{read:?}");
     };
-    (shown, GeneratedView::read_back(doc, generated.lines))
+    (shown, GeneratedView::read_back(generated.lines))
 }
 
 fn saved(doc: &SubtitleDocument) -> String {

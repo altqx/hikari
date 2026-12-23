@@ -97,6 +97,12 @@ impl GeneratedLinesStore {
         cx.emit(GeneratedLinesReady { document, revision });
     }
 
+    /// Until the next [`finish`](Self::finish) the document's Lines may be those of text that is
+    /// still being typed, so none is ready.
+    pub fn set_from_draft(&mut self, document: DocumentId) {
+        self.made_from.remove(&document);
+    }
+
     /// Switches the document's tab between its generated Lines and the Lines they are made from.
     pub fn set_shown(&mut self, document: DocumentId, shown: bool, cx: &mut Context<Self>) {
         let changed = match shown {

@@ -800,7 +800,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 - **Never stored** in the `.hss` (Q869). The app previews them live, folded under their source in the Grid. Export and the CLI produce them.
 - **Bake** turns a source's generated Lines into ordinary Lines, in the source's place, cut loose from it:
   - a karaoke block gets the `comment` flag, so it stays as data and isn't compiled again. Its kanji and translation Lines that no template or graph took the place of are baked too;
-  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. The source of `layers` stays as it is, right after them. An effect with several `source:` Lines is baked with all of them; a `[motion]` block keeps the Lines that weren't baked;
+  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. An effect with several `source:` Lines is baked with all of them; a `[motion]` block keeps the Lines that weren't baked;
   - a graph's block stays, for its other sources;
   - the Lines are baked with their changes, and those `[change]` blocks are removed. A change that has no Line stays, and stays in Problems.
 - **Baking changes nothing that shows.** The file compiles to the same Lines before and after. If one source's Lines aren't made yet or failed, Bake changes nothing; **Bake all** leaves such a source, and one in an included file, as it is.

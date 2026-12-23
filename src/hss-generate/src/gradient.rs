@@ -7,9 +7,10 @@ use hikari_visual_tools::gradient_geometry::{MaskFrame, Point};
 use hikari_visual_tools::tag_lerp::{self, Blend, Kind, Value};
 use hikari_visual_tools::transform::Context;
 use hikari_visual_tools::{
-    GradientChange, GradientMaskShape as Shape, GradientMode as Mode, GradientSource, GradientSpec,
-    GradientTagStops, gradient_change, gradient_changes, gradient_is_between_lines,
-    gradient_problem_id, gradient_shares_a_block, gradient_tags, start_ms,
+    GradientChange, GradientMaskShape as Shape, GradientMode as Mode, GradientProblem,
+    GradientSource, GradientSpec, GradientTagStops, gradient_change, gradient_changes,
+    gradient_is_between_lines, gradient_problem_id, gradient_shares_a_block, gradient_tags,
+    start_ms,
 };
 use std::ops::RangeInclusive;
 
@@ -314,6 +315,16 @@ pub fn settled_gradient(spec: &GradientSpec, lines: usize) -> GradientSpec {
     read_items(&items, sources).unwrap_or_else(|_| spec.clone())
 }
 
+fn failure(problem: GradientProblem, spec: &GradientSpec) -> GeneratorFailure {
+    match problem {
+        GradientProblem::NoLength if reads(spec, "from") => {
+            GeneratorFailure::Tool("hss-failure-gradient-points")
+        }
+        GradientProblem::NoLength if reads(spec, "mask") => bad("mask"),
+        problem => GeneratorFailure::Tool(gradient_problem_id(problem)),
+    }
+}
+
 pub(crate) fn lines(
     effect: &EffectBlock,
     source: &HssBlock,
@@ -353,7 +364,7 @@ pub(crate) fn lines(
     } else {
         gradient_change(&spec, last, (index, count), measure).map(Some)
     };
-    let change = change.map_err(|problem| GeneratorFailure::Tool(gradient_problem_id(problem)))?;
+    let change = change.map_err(|problem| failure(problem, &spec))?;
     let place = MadePlace::new(effect.id.clone());
     let millionths = |part: f64| (part * 1_000_000.0).round() as i64;
     let made = change.map(|change| {
@@ -688,7 +699,7 @@ mod tests {
         }
         assert_eq!(
             failure("mode: rect\ntag: 1c &H000000FF &H00FF0000"),
-            GeneratorFailure::Tool("visual-tools-drag-from-where-the-gradient")
+            GeneratorFailure::Tool("hss-failure-gradient-points")
         );
     }
 }
