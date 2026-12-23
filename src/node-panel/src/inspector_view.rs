@@ -27,13 +27,16 @@ use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::{Map, Value, json};
 
-use crate::controller::{FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow};
+use crate::controller::{
+    FieldControl, FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow,
+};
 use crate::field_inputs::{
     CancelTyping, FieldInputs, FieldText, Scrub, StepDown, StepDownFine, StepUp, StepUpFine,
     VALUE_FIELD_CONTEXT, bind_value_field_keys, value_font,
 };
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, field_title, tr, tr_args, tr_count};
+use crate::texture_swatch::TextureSwatch;
 use crate::widgets::{
     CONTROL_HEIGHT, Pal, RADIUS, alpha, button, code_spans, icon, icon_text_button, port_marker,
     tool_button,
@@ -141,6 +144,7 @@ pub struct NodeInspectorView {
     selection: Vec<String>,
     drawn: Vec<FormFieldRow>,
     card: Option<CardInput>,
+    texture: TextureSwatch,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -282,7 +286,9 @@ fn scrubbed(kind: &str) -> bool {
 }
 
 fn slid(f: &FormFieldRow) -> bool {
-    f.kind == "Alpha" || (f.minimum == Some(0.0) && f.maximum == Some(1.0))
+    f.kind == "Alpha"
+        || f.control == FieldControl::Slider
+        || (f.minimum == Some(0.0) && f.maximum == Some(1.0))
 }
 
 fn wired(f: &FormFieldRow) -> bool {
@@ -326,6 +332,7 @@ impl NodeInspectorView {
             selection: Vec::new(),
             drawn: Vec::new(),
             card: None,
+            texture: TextureSwatch::default(),
             _subscriptions: std::iter::once(graph).chain(picks).collect(),
         };
         (this.place, this.selection) = this.selected(cx);
@@ -1683,8 +1690,11 @@ impl NodeInspectorView {
         let port = f.kind == "Port";
         let random = insp.is_some_and(|i| i.random);
         let shows_new_seed = random && name == "seed" && !is_wired;
-        let segmented =
-            f.kind == "Choice" && f.choices.len() <= SEGMENTED_CHOICES && !is_wired && !port;
+        let segmented = f.kind == "Choice"
+            && f.control != FieldControl::ComboBox
+            && f.choices.len() <= SEGMENTED_CHOICES
+            && !is_wired
+            && !port;
         let top_aligned = f.code || f.kind == "List" || f.kind == "Fade7";
 
         let editor: AnyElement = if is_wired || port {
@@ -2485,7 +2495,13 @@ impl NodeInspectorView {
                 .text_color(colour)
                 .child(SharedString::from(text))
         };
-        let mut col = div().w_full().flex().flex_col().gap(px(4.0)).child(row);
+        let mut col = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .when(f.idle, |d| d.opacity(0.5))
+            .child(row);
         if let Some(note) = f.note.clone().filter(|n| !n.is_empty()) {
             col = col.child(under(note, pal.muted));
         }
@@ -3498,13 +3514,20 @@ impl Render for NodeInspectorView {
                     FieldColumns {
                         label_width,
                         trail_width,
-                        list_type: &list_type,
+                        list_type: if f.name == "colours" {
+                            "colour"
+                        } else {
+                            &list_type
+                        },
                     },
                     &pal,
                     window,
                     cx,
                 ));
             }
+        }
+        if let Some(i) = insp.as_ref().filter(|_| one) {
+            body = body.children(self.texture.show(i, &pal, window, cx));
         }
         if !wired_rows.is_empty() {
             body = body.child(self.section(tr(cx, "node-effects-wired"), String::new(), &pal, cx));
@@ -3535,6 +3558,8 @@ impl Render for NodeInspectorView {
                     port_type: w.port_type.clone(),
                     tag_rows: Vec::new(),
                     styles: Vec::new(),
+                    control: FieldControl::ByKind,
+                    idle: false,
                 };
                 body = body.child(self.field_editor(
                     &row,

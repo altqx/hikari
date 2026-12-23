@@ -80,6 +80,18 @@ pub struct NodeEmitSummary {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NodeValueTrace {
     pub values: BTreeMap<String, BTreeMap<String, NodeValue>>,
+    pub textures: BTreeMap<String, TextureLook>,
+}
+
+/// How a texture node looks over the first Line's region.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextureLook {
+    pub width: usize,
+    pub height: usize,
+    /// Row by row from the top left.
+    pub rgb: Vec<[u8; 3]>,
+    /// The size of the longest drawing Texture levels made, which one generated Line holds.
+    pub drawing_bytes: Option<usize>,
 }
 
 /// Live progress and cooperative cancellation handle for [`run_node_effect`].
@@ -1109,6 +1121,23 @@ fn line_alignment(line: &LaidLine, style: &StyleInfo) -> i32 {
         _ => 6,
     };
     col + row
+}
+
+fn region_of(unit: &Unit, pad: f64) -> Rect {
+    Rect {
+        left: (unit.left - pad).floor(),
+        top: (unit.top - pad).floor(),
+        right: (unit.right + pad).ceil(),
+        bottom: (unit.bottom + pad).ceil(),
+    }
+}
+
+fn grey(v: f64) -> [u8; 3] {
+    [(v * 255.0).round() as u8; 3]
+}
+
+fn rgb_of(colour: NodeColour) -> [u8; 3] {
+    [colour.r, colour.g, colour.b].map(|channel| channel.clamp(0, 255) as u8)
 }
 
 pub(crate) fn gradient_at(stops: &[NodeValue], progress: f64) -> NodeColour {
@@ -2208,6 +2237,15 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         if src == UNWIRED {
             return None;
         }
+        let texture = self.texture_of(src, e, memo)?;
+        if self.wants_look(src) {
+            let region = self.line_region(0.0);
+            self.keep_look(src, textures::look(&texture, region, grey));
+        }
+        Some(texture)
+    }
+
+    fn texture_of(&mut self, src: usize, e: &Element, memo: &mut Memo) -> Option<Texture> {
         let fields = match self.c.nodes[src].texture.clone()? {
             TextureRecipe::Mix(op) => {
                 return Some(Texture::Mix {
@@ -2265,17 +2303,55 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 bottom: self.play_res_y,
             };
         }
-        let u = if self.c.nodes[node].mode == "unit" {
-            self.unit_of(e)
+        if self.c.nodes[node].mode == "unit" {
+            region_of(self.unit_of(e), pad)
         } else {
-            &self.line.line
-        };
-        Rect {
-            left: (u.left - pad).floor(),
-            top: (u.top - pad).floor(),
-            right: (u.right + pad).ceil(),
-            bottom: (u.bottom + pad).ceil(),
+            self.line_region(pad)
         }
+    }
+
+    fn line_region(&self, pad: f64) -> Rect {
+        region_of(&self.line.line, pad)
+    }
+
+    fn wants_look(&self, node: usize) -> bool {
+        let id = &self.c.nodes[node].graph.id;
+        self.trace
+            .as_ref()
+            .is_some_and(|trace| !trace.textures.contains_key(id))
+    }
+
+    fn keep_look(&mut self, node: usize, look: TextureLook) {
+        let id = self.c.nodes[node].graph.id.clone();
+        if let Some(trace) = self.trace.as_deref_mut() {
+            trace.textures.insert(id, look);
+        }
+    }
+
+    /// The node that made the longest traced drawing of a Line of `size` bytes, if such drawings are most of it.
+    fn drawing_maker(&self, e: &Element, memo: &Memo, size: usize) -> Option<usize> {
+        let levels = e.loops.iter().filter_map(|l| {
+            let is_levels = self.c.nodes[l.node].kind == Kind::TextureLevels;
+            is_levels.then(|| (l.drawing.as_ref().map_or(0, |d| d.len()), l.node))
+        });
+        let traces = self.c.nodes.iter().enumerate().filter_map(|(at, n)| {
+            let slots = if n.level == Level::Element {
+                memo
+            } else {
+                &self.line_memo
+            };
+            match &slots[n.first_slot] {
+                Some(NodeValue::Drawing(d)) if n.kind == Kind::Trace => {
+                    Some((d.commands.len(), at))
+                }
+                _ => None,
+            }
+        });
+        let drawings: Vec<(usize, usize)> = levels.chain(traces).collect();
+        let traced: usize = drawings.iter().map(|&(bytes, _)| bytes).sum();
+        let as_shape_and_clip = 2 * traced;
+        let (_, node) = drawings.into_iter().max_by_key(|&(bytes, _)| bytes)?;
+        (2 * as_shape_and_clip > size).then_some(node)
     }
 
     fn texture_levels(
@@ -2321,6 +2397,17 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 }
             }
         };
+        if self.wants_look(node) {
+            let shown = levels.len();
+            let colours = &self.c.nodes[node].list;
+            let steps: Vec<[u8; 3]> = (0..shown)
+                .map(|k| rgb_of(gradient_at(colours, k as f64 / (shown - 1).max(1) as f64)))
+                .collect();
+            let shade = |v| steps[textures::level_of(v, shown) - 1];
+            let mut look = textures::look(&texture, region, shade);
+            look.drawing_bytes = levels.iter().flatten().map(|d| d.len()).max();
+            self.keep_look(node, look);
+        }
         let filled = levels.iter().filter(|d| d.is_some()).count();
         if !self.check_expansion_budget(node, out.len(), filled) {
             return false;
@@ -2354,6 +2441,10 @@ impl<'a, 'b> Evaluator<'a, 'b> {
         };
         let thr = self.number(node, "threshold", e, memo);
         let region = self.texture_region(node, e, self.c.nodes[node].number);
+        if self.wants_look(node) {
+            let shade = |v| if v >= thr { [255; 3] } else { [48; 3] };
+            self.keep_look(node, textures::look(&texture, region, shade));
+        }
         let key = format!("{node}|{region:?}|{thr:?}|{texture:?}");
         let drawing = if let Some(hit) = self.traced.get(&key) {
             hit.first().cloned().flatten()
@@ -3810,12 +3901,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 format!("{{{tags}}}{text}")
             };
             if d.text.len() > MAX_GENERATED_LINE_BYTES {
-                let maker = e
-                    .loops
-                    .iter()
-                    .rev()
-                    .find(|l| self.c.nodes[l.node].kind == Kind::TextureLevels)
-                    .map_or(node, |l| l.node);
+                let maker = self.drawing_maker(e, memo, d.text.len()).unwrap_or(node);
                 let id = self.c.nodes[maker].graph.id.clone();
                 self.problems.add(
                     id,

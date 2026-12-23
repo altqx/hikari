@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
@@ -5,8 +6,8 @@ use std::path::PathBuf;
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::{
-    NodeEffectOptions, NodeEffectRun, document_graphs, graph_text, parse_graph, run_document_graph,
-    validate_graph,
+    NodeEffectOptions, NodeEffectProblem, NodeEffectRun, NodeValueTrace, document_graphs,
+    graph_text, parse_graph, run_document_graph, validate_graph,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::LineFields;
@@ -323,6 +324,53 @@ fn a_generated_line_over_256_kb_is_a_problem_at_the_texture_node_and_nothing_is_
         ran.problems
     );
     assert!(ran.lines.iter().all(|l| l.text.len() <= 256 * 1024));
+
+    let traced = trace_graph(
+        r#""type": "textures.noise", "fields": {"size": 6, "octaves": 4}"#,
+        "",
+        r#"{"region": "frame", "cell": 1, "tolerance": 0}"#,
+    );
+    let too_large = |p: &NodeEffectProblem| p.message.contains("256 KB").then(|| p.node.clone());
+    let blamed: BTreeSet<String> = run(&traced, 1)
+        .problems
+        .iter()
+        .filter_map(too_large)
+        .collect();
+    assert_eq!(blamed, BTreeSet::from(["tr".to_owned()]));
+}
+
+#[test]
+fn a_run_shows_how_each_texture_node_looks_and_how_large_its_drawings_are() {
+    let graph = texture_graph(
+        r#""type": "textures.pattern", "fields": {"shape": "linear", "from": [0, 0], "to": [1280, 0]}"#,
+        r##"{"levels": 2, "colours": ["#FF0000", "#0000FF"], "region": "frame"}"##,
+    );
+    let doc = document_with(&graph);
+    let line = document_graphs(&doc).remove(0).line;
+    let mut trace = NodeValueTrace::default();
+    let options = NodeEffectOptions {
+        measure: Some(&MEASURE),
+        trace: Some(&mut trace),
+        ..NodeEffectOptions::default()
+    };
+    let ran = run_document_graph(&doc, line, options).unwrap();
+    assert!(ran.problems.is_empty(), "{:?}", ran.problems);
+
+    let levels = &trace.textures["lv"];
+    assert_eq!((levels.width, levels.height), (114, 64));
+    let row = &levels.rgb[..levels.width];
+    assert_eq!((row[56], row[57]), ([255, 0, 0], [0, 0, 255]));
+    let longest = lines_of(&ran)
+        .iter()
+        .filter_map(|text| Some(text.split_once("\\p1}")?.1.len()))
+        .max();
+    assert_eq!(levels.drawing_bytes, longest);
+
+    let source = &trace.textures["tex"];
+    assert_eq!(source.rgb.len(), source.width * source.height);
+    let row = &source.rgb[..source.width];
+    assert!(row.is_sorted() && row[0] < row[source.width - 1]);
+    assert_eq!(source.drawing_bytes, None);
 }
 
 #[test]

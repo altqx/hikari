@@ -4574,7 +4574,9 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "image",
  "serde_json",
+ "smallvec",
 ]
 
 [[package]]

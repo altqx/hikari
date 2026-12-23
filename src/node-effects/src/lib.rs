@@ -35,7 +35,7 @@ pub use editing::{
 pub use eval::{
     AudioPeaksInput, GraphChoice, NodeEffectCache, NodeEffectOptions, NodeEffectProblem,
     NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace, ProblemSeverity,
-    apply_node_effect, apply_node_effect_session, chosen_sources, graph_candidates,
+    TextureLook, apply_node_effect, apply_node_effect_session, chosen_sources, graph_candidates,
     is_typesetting_source, run_document_graph, run_node_effect, stored_choice,
 };
 pub use export::{

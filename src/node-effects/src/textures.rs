@@ -1,11 +1,14 @@
 use std::f64::consts::PI;
 
+use crate::eval::TextureLook;
 use crate::random;
 
 pub(crate) const MAX_GENERATED_LINE_BYTES: usize = 256 * 1024;
 const MAX_SAMPLES: usize = 4_000_000;
 const MAX_PIECES: usize = 200_000;
 const POLYGON_SIDES: usize = 64;
+const LOOK_HEIGHT: usize = 64;
+const MAX_LOOK_WIDTH: usize = 640;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Pt {
@@ -520,8 +523,32 @@ fn threshold(level: usize, levels: usize) -> f64 {
     (level - 1) as f64 / levels as f64
 }
 
-fn level_of(v: f64, levels: usize) -> usize {
+pub(crate) fn level_of(v: f64, levels: usize) -> usize {
     ((v * levels as f64).floor() as usize + 1).min(levels)
+}
+
+/// Samples a texture over `region`, or over the left of a very wide one.
+pub(crate) fn look(texture: &Texture, region: Rect, shade: impl Fn(f64) -> [u8; 3]) -> TextureLook {
+    if region.is_empty() {
+        return TextureLook::default();
+    }
+    let step = (region.bottom - region.top) / LOOK_HEIGHT as f64;
+    let width = ((region.right - region.left) / step).ceil() as usize;
+    let width = width.clamp(1, MAX_LOOK_WIDTH);
+    let sampler = Sampler::new(texture);
+    let middle = |start: f64, at: usize| start + (at as f64 + 0.5) * step;
+    let rgb = (0..LOOK_HEIGHT * width)
+        .map(|at| {
+            let (row, column) = (at / width, at % width);
+            shade(sampler.at(middle(region.left, column), middle(region.top, row)))
+        })
+        .collect();
+    TextureLook {
+        width,
+        height: LOOK_HEIGHT,
+        rgb,
+        drawing_bytes: None,
+    }
 }
 
 /// Traces a texture over `region` into one drawing per level; `None` for a level with no area.
