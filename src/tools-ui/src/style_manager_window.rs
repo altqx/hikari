@@ -1330,6 +1330,7 @@ impl StyleManagerView {
     ) -> AnyElement {
         let id = if store { "storeStyles" } else { "assStyles" };
         let roles = active_theme(cx).roles;
+        let empty = empty.filter(|_| rows.is_empty());
         div()
             .relative()
             .flex_1()
@@ -1361,7 +1362,7 @@ impl StyleManagerView {
                     .justify_center()
                     .text_center()
                     .text_color(colour_to_rgba(roles.muted()))
-                    .child(text)
+                    .child(div().w_full().child(text))
             }))
             .into_any_element()
     }
