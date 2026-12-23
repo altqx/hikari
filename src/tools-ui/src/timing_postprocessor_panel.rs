@@ -18,7 +18,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     I18nEntity, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, ProjectsHandle, UiFont, WorkspaceHandle, active_settings_window,
+    PanelRegistration, UiFont, WorkspaceHandle, active_settings_window, shell_window_of,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings, shift_rule};
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
@@ -176,13 +176,7 @@ pub fn open_timing_assistant(window: &mut Window, cx: &mut App) -> bool {
 }
 
 pub(crate) fn settings_window(window: &Window, cx: &App) -> WindowId {
-    cx.try_global::<ProjectsHandle>()
-        .map_or(WindowId(0), |projects| {
-            projects
-                .0
-                .read(cx)
-                .settings_window(window.window_handle().window_id())
-        })
+    shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0))
 }
 
 impl TimingPostprocessorPanel {

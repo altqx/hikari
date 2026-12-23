@@ -62,6 +62,7 @@ hikari-matroska = { path = "../matroska" }
 hikari-mecab = { path = "../mecab" }
 hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-net-sys = { path = "../net-sys" }
+hikari-node-effects = { path = "../node-effects" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
