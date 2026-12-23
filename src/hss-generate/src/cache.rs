@@ -226,8 +226,8 @@ pub struct CacheSetup<'a> {
 
 /// Runs a file's generators, unless their Lines for the same input are known already.
 ///
-/// The Lines of an effect or motion block may depend on its source Lines, the header, the styles
-/// and [`Inputs`]. Templates may also read each other and all karaoke, and a graph all templates,
+/// The Lines of an effect or motion block may depend on its source Lines, the header, the styles,
+/// `[ass]` data and [`Inputs`]. Templates may also read each other and all karaoke, and a graph all templates,
 /// graphs, karaoke, the Lines it can select and the number of the other ones.
 pub struct CachedGenerators<'a> {
     setup: CacheSetup<'a>,
@@ -313,10 +313,13 @@ impl<'a> CachedGenerators<'a> {
             read_only: Vec::new(),
         };
         let styles = file.styles.iter().cloned().map(HssBlock::Style);
+        let ass = file.blocks.iter();
+        let ass = ass.filter(|block| matches!(block, HssBlock::Ass(_)));
         let common = Hasher::default()
             .part(outside)
             .part(encode_hss(&header))
             .parts(styles.map(|style| encode_block(&style)))
+            .parts(ass.map(encode_block))
             .finish();
         let is_read_by_templates =
             |block: &&HssBlock| matches!(block, HssBlock::Template(_) | HssBlock::Karaoke(_));
@@ -517,11 +520,9 @@ fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
         {
             Some(Vec::new())
         }
-        HssBlock::Line(_)
-        | HssBlock::Karaoke(_)
-        | HssBlock::Template(_)
-        | HssBlock::Graph(_)
-        | HssBlock::Ass(_) => Some(encode_block(block)),
+        HssBlock::Line(_) | HssBlock::Karaoke(_) | HssBlock::Template(_) | HssBlock::Graph(_) => {
+            Some(encode_block(block))
+        }
         _ => None,
     });
     Hasher::default().parts(read).finish()

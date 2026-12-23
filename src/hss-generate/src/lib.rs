@@ -6,6 +6,7 @@ mod gradient;
 mod graph;
 mod layers;
 mod motion;
+mod motion_edit;
 mod scratch;
 mod services;
 mod templates;
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use cache::{
     CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
 };
+pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, Services};
 
