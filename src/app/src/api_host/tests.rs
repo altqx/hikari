@@ -14,8 +14,8 @@ use hikari_settings::{
     Defaults, MemoryStorage, SettingType, UserFolderEnv, WindowId, find_setting, ids,
 };
 use hikari_shell::{
-    CommandRegistry, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
-    WorkspaceEntity, WorkspaceHandle,
+    CommandRegistry, LinesToReviewHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
+    SettingsHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
@@ -165,9 +165,20 @@ fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
         .expect("the edit applies at once");
         cx.run_until_parked();
     };
+    let marked = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let lines = cx.global::<LinesToReviewHandle>().0.read(cx);
+            let lines = lines.of(document).into_iter().flatten();
+            lines
+                .map(|(_, line)| line.before.clone().expect("an edited Line").text)
+                .collect::<Vec<_>>()
+        })
+    };
     let (_, _, before, _) = state(cx);
 
     edit("Kept", cx);
+    assert_eq!(marked(cx), [b"Hello"], "the Grid marks the Line");
     let callers = cx.read(|cx| {
         let controller = review.read(cx).controller();
         controller.with_review(|review| {
@@ -183,6 +194,7 @@ fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
     );
 
     review.update(cx, |review, cx| review.keep(None, None, cx));
+    assert!(marked(cx).is_empty());
     let (_, text, kept, waiting) = state(cx);
     assert_eq!((text.as_slice(), kept, waiting), (&b"Kept"[..], applied, 0));
 
