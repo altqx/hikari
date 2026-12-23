@@ -605,7 +605,6 @@ impl WindowChrome {
         }
     }
 
-    /// The place a tab dropped at `at` in this window takes among its tabs, if it is over them.
     pub(crate) fn tab_drop_index(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
         self.tabs.read(cx).drop_index(at, cx)
     }

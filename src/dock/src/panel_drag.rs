@@ -1255,7 +1255,9 @@ mod tests {
         let own_group = ws.read_with(vcx, |ws, cx| {
             let editor = ws.catalog().get("Editor").unwrap().panel_id(cx);
             let area = ws.floating_host().read(cx).area_in(float.window_id());
-            group_of(area.unwrap().read(cx), editor).expect("floating")
+            group_of(area.unwrap().read(cx), editor)
+                .expect("floating")
+                .1
         });
         for (window, node) in [(main, editors_old_group), (float, own_group)] {
             grab(&mut float_cx, 40.0);

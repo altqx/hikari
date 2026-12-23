@@ -87,7 +87,6 @@ fn dragged_place(widths: &[f32], from: usize, x: f32) -> usize {
     place
 }
 
-/// Where a tab from another window goes when it is dropped `x` from the row's start.
 fn dropped_place(widths: &[f32], x: f32) -> usize {
     let mut start = 0.0;
     let passed = widths.iter().take_while(|&&width| {

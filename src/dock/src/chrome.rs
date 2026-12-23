@@ -360,7 +360,6 @@ pub(crate) fn focus_frame(palette: &DockPalette) -> Div {
         .border_color(palette.focus)
 }
 
-/// qt-final's `DockDropHighlight`, over the area a drop would take.
 pub(crate) fn drop_highlight(palette: &DockPalette) -> Div {
     div()
         .absolute()

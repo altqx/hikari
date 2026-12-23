@@ -8,7 +8,6 @@ use hikari_shell::{TabId, WorkspaceHandle, is_shell_window_open, shell_window_of
 use crate::ShellWindow;
 use crate::windows::{close_emptied, handle_of, handles, is_wayland, open_sized};
 
-/// Moves `tab` to place `index` of `window`'s tabs, or last. The window it leaves closes with its last tab.
 pub(crate) fn move_tab(tab: TabId, window: WindowId, index: usize, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.clone()) else {
         return;
@@ -25,7 +24,6 @@ pub(crate) fn move_tab(tab: TabId, window: WindowId, index: usize, cx: &mut App)
     }
 }
 
-/// Moves `tab` to a new window of the size of its own, under the pointer if its place on the screen is given.
 pub(crate) fn move_to_new_window(
     tab: TabId,
     pointer: Option<Point<Pixels>>,
@@ -54,7 +52,6 @@ fn size_of_window_with(tab: TabId, cx: &mut App) -> Option<Size<Pixels>> {
     handle.update(cx, |_, window, _| window.bounds().size).ok()
 }
 
-/// Takes `tab` to the tab strip under `position` of `source`, or to a new window outside the app's windows.
 pub(crate) fn drop_tab(tab: TabId, source: AnyWindowHandle, position: Point<Pixels>, cx: &mut App) {
     if is_wayland(cx) {
         drop_where_the_pointer_enters(tab, source, position, cx);
