@@ -9,6 +9,7 @@ pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
 pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
+pub const TEMPLATE_GALLERY: &str = "GRID_TEMPLATE_GALLERY";
 pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
@@ -89,7 +90,6 @@ impl GeneratedMenu {
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
             (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
-            Some(MenuItem::Separator),
         ];
         rows.into_iter().flatten().collect()
     }
@@ -106,6 +106,8 @@ pub struct GridMenuToggles {
     pub has_review_thread: bool,
     pub has_ai_change: bool,
     pub generated: Option<GeneratedMenu>,
+    /// The active Line is karaoke of the open `.hss` itself.
+    pub is_hss_karaoke: bool,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -157,8 +159,16 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
-    let generated = toggles.generated.into_iter();
-    items.extend(generated.flat_map(|generated| generated.rows(i18n)));
+    let mut makers = toggles
+        .generated
+        .map_or_else(Vec::new, |generated| generated.rows(i18n));
+    if toggles.is_hss_karaoke {
+        makers.push(M::command(TEMPLATE_GALLERY, "hss-gallery-open"));
+    }
+    if !makers.is_empty() {
+        items.extend(makers);
+        items.push(M::Separator);
+    }
     items.extend([
         M::submenu(
             "grid-insert",

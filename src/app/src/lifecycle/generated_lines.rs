@@ -485,7 +485,7 @@ fn active_open(cx: &App) -> Option<Open> {
 }
 
 /// The open `.hss`, unless it can't be edited.
-fn editable(cx: &App) -> Result<Open, CommandAvailability> {
+pub(super) fn editable(cx: &App) -> Result<Open, CommandAvailability> {
     let Some(open) = active_open(cx) else {
         return Err(CommandAvailability::Disabled(None));
     };
@@ -498,7 +498,7 @@ fn editable(cx: &App) -> Result<Open, CommandAvailability> {
     }
 }
 
-fn enabled_if(is_enabled: bool, otherwise: &'static str) -> CommandAvailability {
+pub(super) fn enabled_if(is_enabled: bool, otherwise: &'static str) -> CommandAvailability {
     if is_enabled {
         CommandAvailability::Enabled
     } else {

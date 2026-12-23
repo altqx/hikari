@@ -284,6 +284,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GRID_SPLIT_EVERY_N", "split-every-n"),
     ("GRID_SUBS_FROM_MKV", "extract-subtitles"),
     ("GRID_SWAP_LINES", "swap-lines"),
+    ("GRID_TEMPLATE_GALLERY", "template-editor"),
     ("GRID_TRANSLATION_DIALOG", "translation-shift"),
     ("GRID_TREE_MAKE", "make-tree"),
     ("NODE_GRAPH_ABOUT", "help"),

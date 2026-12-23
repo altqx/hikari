@@ -8,7 +8,7 @@ mod tries;
 
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
-pub use tries::{Reroll, TriedLines};
+pub use tries::{Reroll, TriedLines, lines_alone, lines_of_source};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;

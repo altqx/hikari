@@ -34,7 +34,9 @@ pub use gradient::{gradient_spec, settled_gradient, write_gradient};
 pub use gradient_edit::{kept_gradients, set_gradient};
 pub use installed_fonts::InstalledFonts;
 pub use layers::{layer_items, layer_options};
-pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
+pub use lua_code::{
+    LuaCodeId, LuaPermission, graph_code, lua_codes, permission_to_try, templates_code,
+};
 pub use motion_edit::{
     MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
     remove_motion, selected_motion, set_motion,

@@ -5,9 +5,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
-use hikari_export::ExportOptions;
 use hikari_hss::HssId;
-use hikari_hss_compile::{CompileJob, LiveLines, Target};
+use hikari_hss_compile::{CompileJob, LiveLines};
 use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
@@ -369,23 +368,8 @@ impl Work {
 
     fn with_job<R>(&self, run: impl FnOnce(&SubtitleDocument, &CompileJob<'_>) -> R) -> R {
         let project = nearest_project_root(&self.file);
-        self.generators.run(&self.file, |generators| {
-            let job = CompileJob {
-                file: &self.file,
-                project: project.as_deref(),
-                output: &self.file,
-                target: Target::Ass {
-                    include_sources: false,
-                    embed_fonts: false,
-                },
-                forced_only: false,
-                no_sdh: false,
-                app_version: "",
-                export: ExportOptions::default(),
-                generators,
-            };
-            run(&self.document, &job)
-        })
+        let run = |job: &CompileJob<'_>| run(&self.document, job);
+        self.generators.run_job(&self.file, project.as_deref(), run)
     }
 }
 

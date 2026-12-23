@@ -171,9 +171,18 @@ pub fn hss_lua_saved(document: DocumentId, cx: &mut App) {
 
 fn remember(document: DocumentId, codes: &BTreeSet<LuaCodeId>, cx: &mut App) {
     let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
-    let Some(file) = workspace.destination(document).map(Path::to_path_buf) else {
-        return;
-    };
+    if let Some(file) = workspace.destination(document).map(Path::to_path_buf) {
+        remember_hss_lua(&file, codes, cx);
+    }
+}
+
+/// Whether the user said yes to `code` in `file`, which doesn't have to be open.
+pub fn is_hss_lua_remembered(file: &Path, code: &LuaCodeId, cx: &App) -> bool {
+    remembered(file, cx).any(|known| known == *code)
+}
+
+/// The user said yes to `codes` in `file`, which doesn't have to be open.
+pub fn remember_hss_lua(file: &Path, codes: &BTreeSet<LuaCodeId>, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
         return;
     };
@@ -181,7 +190,7 @@ fn remember(document: DocumentId, codes: &BTreeSet<LuaCodeId>, cx: &mut App) {
         let mut entries = settings.list(ids::TRUST_HSS_LUA, MAIN);
         let new: Vec<String> = codes
             .iter()
-            .map(|code| entry(code, &file))
+            .map(|code| entry(code, file))
             .filter(|entry| !entries.contains(entry))
             .collect();
         if new.is_empty() {
