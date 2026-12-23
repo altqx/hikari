@@ -591,6 +591,7 @@ impl NodeSourcesView {
         };
         let mut head = div()
             .w_full()
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
@@ -684,11 +685,14 @@ impl NodeSourcesView {
                 cx.processor(|this, range: Range<usize>, _, cx| this.preview_rows(range, cx)),
             )
             .track_scroll(&self.preview_scroll);
-            let height = (preview_count as f32 * 20.0).min(120.0) + 2.0;
-            preview = preview.child(
+            let row = f32::from(UiFont::label_height(cx));
+            let height = |rows: usize| (rows as f32 * row).min(120.0) + 2.0;
+            let least = px(height(preview_count.min(2)));
+            preview = preview.min_h(least + px(row + 26.0)).child(
                 div()
                     .w_full()
-                    .h(px(height))
+                    .h(px(height(preview_count)))
+                    .min_h(least)
                     .p(px(1.0))
                     .bg(pal.field)
                     .border_1()
