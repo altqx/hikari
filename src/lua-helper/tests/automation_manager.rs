@@ -1,9 +1,11 @@
 use hikari_automation::{
     AliasProblem, AutomationExportFilterRunner, AutomationManager, AutomationServiceRouter,
     LoadPermission, RunOutcome, ScriptHostState, content_sha256, export_scripts_info,
+    measure_service_handler,
 };
 use hikari_i18n::I18n;
 use hikari_lua_protocol::{MacroSnapshot, ScriptGuard, ScriptState, ScriptStatus};
+use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, KARAOKE_TEMPLATE_STEP, available_steps, new_step_list,
     run_export_steps,
@@ -50,6 +52,28 @@ fn edgeblur_script() -> String {
         .join("Automation/automation/Autoload/macro-1-edgeblur.lua")
         .to_string_lossy()
         .into_owned()
+}
+
+#[derive(Default)]
+struct FixedMeasure {
+    calls: Arc<AtomicUsize>,
+}
+
+impl TextMeasurePort for FixedMeasure {
+    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let scale = if style.font_size > 0.0 {
+            style.font_size / 20.0
+        } else {
+            1.0
+        };
+        Some(TextExtents {
+            width: (text.chars().count() as f64) * 10.0 * scale,
+            height: 20.0 * scale,
+            descent: 4.0 * scale,
+            ext_lead: 0.0,
+        })
+    }
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -115,14 +139,20 @@ fn the_builtin_templater_loads_without_a_file() {
 #[test]
 fn an_export_applies_the_karaoke_templates_on_its_copy() {
     let mut manager = AutomationManager::new(helper_path(), include_dir());
+    let measure = Arc::new(FixedMeasure::default());
+    manager.set_service_handler(Some(measure_service_handler(Some(measure), None)));
     let builtin = hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
     manager.load(builtin);
     assert!(wait_settled(&manager, builtin));
 
     let song = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
-        Format: Name, Fontname, Fontsize\nStyle: Default,Arial,40\n\n[Events]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
+        BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, \
+        BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,\
+        1,2,2,2,10,10,10,1\n\n[Events]\n\
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\fad(100,100)}\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl noblank,{\\fad(100,100)}\n\
         Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,karaoke,{\\k50}ki{\\k50}ra\n";
     let loaded = hikari_ass::load_ass(song.as_bytes());
     let document = hikari_document::DocumentSession::from_loaded(loaded)
@@ -482,29 +512,7 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
     use hikari_ass::load_ass;
     use hikari_automation::{AutomationMacroExecutor, MacroSelector};
     use hikari_document::{DocumentSession, SubtitleDocument};
-    use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct FixedMeasure {
-        calls: Arc<AtomicUsize>,
-    }
-
-    impl TextMeasurePort for FixedMeasure {
-        fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            let scale = if style.font_size > 0.0 {
-                style.font_size / 20.0
-            } else {
-                1.0
-            };
-            Some(TextExtents {
-                width: (text.chars().count() as f64) * 10.0 * scale,
-                height: 20.0 * scale,
-                descent: 4.0 * scale,
-                ext_lead: 0.0,
-            })
-        }
-    }
 
     let measure_calls = Arc::new(AtomicUsize::new(0));
     let executor = AutomationMacroExecutor::new(helper_path(), include_dir()).with_text_measure(
