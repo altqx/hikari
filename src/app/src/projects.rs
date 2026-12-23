@@ -325,6 +325,7 @@ fn reload(window: WindowId, cx: &mut App) {
     };
     if let Some(file) = load_project_tier(window, cx) {
         refresh_bars(window, &root, &file, cx);
+        crate::automation_plugins::follow_window_projects(cx);
     }
 }
 

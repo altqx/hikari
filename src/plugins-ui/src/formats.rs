@@ -40,7 +40,7 @@ pub fn plugin_formats(cx: &App) -> Vec<PluginFormat> {
         let mut plugins: Vec<_> = state
             .plugins
             .values()
-            .filter(|p| p.shows_content())
+            .filter(|p| state.offers_content(p))
             .collect();
         plugins.sort_by_key(|plugin| plugin.installed);
         let formats = plugins.into_iter().flat_map(|plugin| {

@@ -83,19 +83,35 @@ pub struct ProjectFile {
 impl ProjectFile {
     pub const VERSION: i64 = 1;
 
+    /// Reads the Project's files, and renames one that can't be read so that a new one can take its place.
     pub fn open(root: impl Into<PathBuf>) -> Self {
-        let mut this = Self {
-            root: root.into(),
+        let mut this = Self::empty(root.into());
+        this.load(ProjectFileKind::Shared);
+        this.load(ProjectFileKind::Local);
+        this
+    }
+
+    /// The Project's `[plugins]` table, from the files that can be read. Changes nothing on disk.
+    pub fn read_plugins(root: impl Into<PathBuf>) -> PluginTable {
+        let mut this = Self::empty(root.into());
+        for file in [ProjectFileKind::Shared, ProjectFileKind::Local] {
+            let text = read_owned_file(&this.path(file));
+            let table = text.and_then(|text| parse_toml_file(&text, Self::VERSION).ok());
+            this.tables[file.index()] = table.unwrap_or_default();
+        }
+        this.plugins()
+    }
+
+    fn empty(root: PathBuf) -> Self {
+        Self {
+            root,
             tables: [toml::Table::new(), toml::Table::new()],
             writable: true,
             write_failed: false,
             problems: Vec::new(),
             refused: Vec::new(),
             credentials: Vec::new(),
-        };
-        this.load(ProjectFileKind::Shared);
-        this.load(ProjectFileKind::Local);
-        this
+        }
     }
 
     pub fn path(&self, file: ProjectFileKind) -> PathBuf {
