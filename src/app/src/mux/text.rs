@@ -357,7 +357,7 @@ pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
     let own = |lines: &[String]| -> Vec<SharedString> {
         lines.iter().cloned().map(SharedString::from).collect()
     };
-    match outcome.state() {
+    let mut notes = match outcome.state() {
         MuxJobState::DoneWithWarnings => own(&outcome.warnings),
         MuxJobState::Failed => {
             let mut lines = own(&outcome.errors);
@@ -371,7 +371,15 @@ pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
             lines
         }
         _ => Vec::new(),
-    }
+    };
+    notes.extend(whole_fonts(&outcome.whole_fonts, cx));
+    notes
+}
+
+/// Names the fonts that go in whole although subsets were asked for.
+pub(super) fn whole_fonts(fonts: &[String], cx: &App) -> Option<SharedString> {
+    let args = [("fonts", fonts.join(", "))];
+    (!fonts.is_empty()).then(|| tr_args(cx, "matroska-mux-fonts-whole", &args))
 }
 
 pub(super) fn mismatch(mismatch: &MuxMismatch, cx: &App) -> SharedString {

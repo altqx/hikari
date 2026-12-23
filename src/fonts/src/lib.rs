@@ -12,6 +12,7 @@ pub mod place;
 pub mod service;
 pub mod session;
 pub mod sfnt;
+pub mod subset;
 
 pub use catalogs::{
     Catalog, CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, compare_no_case,

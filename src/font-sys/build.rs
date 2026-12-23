@@ -9,9 +9,9 @@ fn main() {
         .unwrap_or_else(|e| panic!("hikari-font-sys vcpkg discovery failed:\n{e}"));
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let packages: &[&str] = if target_os == "windows" {
-        &["libass"]
+        &["libass", "harfbuzz-subset"]
     } else {
-        &["libass", "fontconfig"]
+        &["libass", "fontconfig", "harfbuzz-subset"]
     };
     let probe = prefix
         .probe_pkg_config(packages)

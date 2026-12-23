@@ -4176,6 +4176,7 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "hikari-vcpkg-build",
+ "skrifa 0.44.0",
  "windows 0.62.2",
 ]
 
