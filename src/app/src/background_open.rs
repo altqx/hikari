@@ -595,8 +595,10 @@ fn open_found_file(path: PathBuf, window: WindowId, then: OpenedFound, cx: &mut 
             place: OpenPlace::UntitledTab,
             ..OpenTarget::default()
         };
-        service.open_files(vec![path], OpenEntryPoint::FileOpen, target, cx);
-        if let Some(request) = service.requests.last_mut() {
+        let jobs = service.open_files(vec![path], OpenEntryPoint::FileOpen, target, cx);
+        if !jobs.is_empty()
+            && let Some(request) = service.requests.last_mut()
+        {
             request.opened = Some(sender);
         }
     });
