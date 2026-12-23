@@ -117,6 +117,8 @@ pub struct ManagedPluginSnapshot {
     pub data_dir: PathBuf,
     pub remembered_folders: Vec<RememberedFolder>,
     pub last_error: Option<String>,
+    /// Why one of its programs wasn't started. The plugin itself may run.
+    pub program_error: Option<String>,
     pub settings: Map<String, Value>,
     /// Its place in the order plugins were installed.
     pub installed: i64,
@@ -514,6 +516,7 @@ impl PluginRuntimeState {
             data_dir,
             remembered_folders,
             last_error: None,
+            program_error: None,
             settings: installed.settings.clone(),
         }
     }

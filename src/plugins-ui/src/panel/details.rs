@@ -6,7 +6,6 @@ use gpui::{
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_protocol::registry::InstalledPlugin;
-use hikari_plugin_runtime::process::ProcessState;
 use hikari_seams::MarkColour;
 use hikari_settings::ids;
 use hikari_shell::controls::{Button, CheckBox, LinkButton, ScrollBar};
@@ -15,7 +14,7 @@ use hikari_shell::{
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 
-use super::installed_list::trust_text;
+use super::installed_list::{Failure, failure, trust_text};
 use super::{PluginsPanelView, open_setting, set_enabled, with_i18n};
 use crate::controller::ChosenPlugin;
 use crate::files::forget_plugin_folder;
@@ -150,37 +149,9 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
         .into_any_element()
 }
 
-/// Why the plugin doesn't run, with a way to start it again.
-fn failure(plugin: &ManagedPluginSnapshot, cx: &App) -> Option<AnyElement> {
+fn error_box(heading: SharedString, reason: String, cx: &App) -> Div {
     let c = Colours::active(cx);
-    let process = plugin_process_state(&plugin.id, cx);
-    let failed = matches!(
-        process,
-        Some(ProcessState::LoadFailed | ProcessState::Stopped)
-    );
-    if !failed && plugin.last_error.is_none() {
-        return None;
-    }
-    let what = if process == Some(ProcessState::Stopped) {
-        "plugins-it-stopped"
-    } else {
-        "plugins-it-didn-t-start"
-    };
-    let reason = plugin.last_error.clone().unwrap_or_default();
-    let id = plugin.id.clone();
-    let again = Button::new("pluginStartAgain", t(cx, "plugins-start-again", &[]))
-        .icon("restart")
-        .min_width(0.0)
-        .disabled(process.is_none())
-        .on_click(move |_, _, cx| start_plugin(&id, cx));
-    let copied = reason.clone();
-    let copy = Button::new("pluginCopyError", t(cx, "plugins-copy-0be4419c", &[]))
-        .icon("edit-copy")
-        .min_width(0.0)
-        .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-        });
-    let shown = div()
+    div()
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -192,13 +163,49 @@ fn failure(plugin: &ManagedPluginSnapshot, cx: &App) -> Option<AnyElement> {
             div()
                 .text_color(c.danger)
                 .font_weight(FontWeight::BOLD)
-                .child(t(cx, what, &[])),
+                .child(heading),
         )
         .when(!reason.is_empty(), |shown| {
             shown.child(div().font_family("monospace").child(reason))
         })
-        .child(row(cx).flex_wrap().child(again).child(copy));
-    Some(shown.into_any_element())
+}
+
+fn copy_button(id: &'static str, text: String, cx: &App) -> Button {
+    Button::new(id, t(cx, "plugins-copy-0be4419c", &[]))
+        .icon("edit-copy")
+        .min_width(0.0)
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        })
+}
+
+fn failures(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyElement> {
+    let mut shown = Vec::new();
+    let process = plugin_process_state(&plugin.id, cx);
+    if let Some(failure) = failure(plugin, process) {
+        let heading = match failure {
+            Failure::DidNotStart => "plugins-it-didn-t-start",
+            Failure::Stopped => "plugins-it-stopped",
+        };
+        let reason = plugin.last_error.clone().unwrap_or_default();
+        let id = plugin.id.clone();
+        let again = Button::new("pluginStartAgain", t(cx, "plugins-start-again", &[]))
+            .icon("restart")
+            .min_width(0.0)
+            .disabled(process.is_none())
+            .on_click(move |_, _, cx| start_plugin(&id, cx));
+        let copy = copy_button("pluginCopyError", reason.clone(), cx);
+        let failed = error_box(t(cx, heading, &[]), reason, cx)
+            .child(row(cx).flex_wrap().child(again).child(copy));
+        shown.push(failed.into_any_element());
+    }
+    if let Some(reason) = plugin.program_error.clone().filter(|_| plugin.enabled) {
+        let heading = t(cx, "plugins-a-program-didn-t-start", &[&plugin.name]);
+        let copy = copy_button("pluginCopyProgramError", reason.clone(), cx);
+        let failed = error_box(heading, reason, cx).child(row(cx).child(copy));
+        shown.push(failed.into_any_element());
+    }
+    shown
 }
 
 fn permissions(
@@ -513,7 +520,7 @@ impl PluginsPanelView {
                 });
             shown.push(automatic.into_any_element());
         }
-        shown.extend(failure(plugin, cx));
+        shown.extend(failures(plugin, cx));
         shown.extend(permissions(plugin, self, cx));
         shown.extend(remembered_folders(plugin, cx));
         let marks = plugin_marks(&plugin.id, cx);

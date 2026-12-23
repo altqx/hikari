@@ -59,6 +59,30 @@ pub(super) fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String 
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Failure {
+    DidNotStart,
+    Stopped,
+}
+
+/// Why a plugin that should run doesn't. One made for an older HikariSub never runs, on or off.
+pub(super) fn failure(
+    plugin: &ManagedPluginSnapshot,
+    process: Option<ProcessState>,
+) -> Option<Failure> {
+    let has_error = plugin.last_error.is_some();
+    if plugin.manifest.has_only_old_code() {
+        return has_error.then_some(Failure::DidNotStart);
+    }
+    match process {
+        _ if !plugin.enabled => None,
+        Some(ProcessState::Stopped) => Some(Failure::Stopped),
+        Some(ProcessState::LoadFailed) => Some(Failure::DidNotStart),
+        Some(ProcessState::Starting | ProcessState::Ready) => None,
+        Some(ProcessState::Idle) | None => has_error.then_some(Failure::DidNotStart),
+    }
+}
+
 fn state_text(
     plugin: &ManagedPluginSnapshot,
     process: Option<ProcessState>,
@@ -71,10 +95,11 @@ fn state_text(
         return Some((waits, Tone::Accent));
     } else if !plugin.enabled {
         ("plugins-turned-off-206b6f8c", Tone::Muted)
-    } else if process == Some(ProcessState::LoadFailed) || plugin.last_error.is_some() {
-        ("plugins-didn-t-start-1830168e", Tone::Danger)
-    } else if process == Some(ProcessState::Stopped) {
-        ("plugins-stopped-52e7f157", Tone::Danger)
+    } else if let Some(failure) = failure(plugin, process) {
+        match failure {
+            Failure::DidNotStart => ("plugins-didn-t-start-1830168e", Tone::Danger),
+            Failure::Stopped => ("plugins-stopped-52e7f157", Tone::Danger),
+        }
     } else if plugin.tier == TrustTier::Unrestricted {
         ("plugins-full-trust", Tone::Warning)
     } else {
