@@ -18,6 +18,7 @@ mod audio_wiring;
 mod automation_plugins;
 mod background_open;
 mod banners;
+mod bundled_files;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
@@ -1496,6 +1497,12 @@ fn run() -> ExitCode {
         }
     }
 
+    let seed_from = interactive.then(hikari_settings_import::program_folder);
+    let seeded_automation = seed_from
+        .as_deref()
+        .map(|program| located_folder.seed_automation(program))
+        .unwrap_or_default();
+    let (dictionaries_seeded, seeded_dictionaries) = oneshot::channel();
     let handover = single_instance.as_ref().map(|(h, _)| h.clone());
     let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
@@ -1519,6 +1526,7 @@ fn run() -> ExitCode {
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             crash_monitor_log::log_failure(monitor_failure, cx);
+            bundled_files::log_seeded(seeded_automation, seeded_dictionaries, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
             lifecycle::install(
@@ -1574,6 +1582,10 @@ fn run() -> ExitCode {
                         move || {
                             if let Some(folder) = &old_dictionaries_in {
                                 merge_old_dictionary_folder(folder);
+                            }
+                            if let Some(program) = &seed_from {
+                                let seeded = located_folder.seed_dictionaries(program);
+                                let _ = dictionaries_seeded.send(seeded);
                             }
                         },
                         cx,
