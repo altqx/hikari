@@ -866,7 +866,7 @@ pub(crate) fn is_held_back(ticket: SaveTicket, cx: &App) -> bool {
         .is_some_and(|saves| saves.queue.is_held_back_by_its_document(ticket))
 }
 
-fn version_of(id: DocumentId, cx: &App) -> Option<u64> {
+pub(crate) fn version_of(id: DocumentId, cx: &App) -> Option<u64> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     Some(workspace.session(id, cx)?.version())
 }
@@ -881,6 +881,15 @@ pub(crate) fn is_left_to_its_autosave(id: DocumentId, cx: &App) -> bool {
     let saves = cx.try_global::<Saves>();
     let version = saves.and_then(|saves| saves.given_up.get(&id).copied());
     version.is_some() && version == version_of(id, cx)
+}
+
+/// Runs a `change` that leaves the text of `id` as it is, so an autosave that holds the text still does.
+pub(crate) fn change_format(id: DocumentId, change: impl FnOnce(&mut App), cx: &mut App) {
+    let is_kept = is_left_to_its_autosave(id, cx);
+    change(cx);
+    if let Some(version) = version_of(id, cx).filter(|_| is_kept) {
+        cx.global_mut::<Saves>().given_up.insert(id, version);
+    }
 }
 
 pub(crate) fn are_over(awaited: &Awaited, cx: &App) -> bool {
@@ -1039,7 +1048,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn close_tab(cx: &mut App) -> Value {
+    pub(crate) fn close_tab(cx: &mut App) -> Value {
         CommandRegistry::dispatch_global("GLOBAL_CLOSE_PAGE", &Value::Null, None, cx).unwrap()
     }
 
@@ -1144,7 +1153,7 @@ pub(crate) mod tests {
     }
 
     /// Gives `documents` up and waits for the answers of their autosaves.
-    fn give_up_and_wait(documents: &[DocumentId], cx: &mut TestAppContext) {
+    pub(crate) fn give_up_and_wait(documents: &[DocumentId], cx: &mut TestAppContext) {
         cx.update(|cx| give_up(documents, cx));
         cx.run_until_parked();
         cx.update(crate::lifecycle::wait_for_autosaves);
@@ -1152,22 +1161,27 @@ pub(crate) mod tests {
         cx.run_until_parked();
     }
 
+    /// The next save hangs until `desk.start` says so. Others run at once.
+    pub(crate) fn hang_next_save(desk: &mut Desk, cx: &mut App) {
+        let (start, started) = channel();
+        desk.start = start;
+        let hangs = Mutex::new(Some(started));
+        cx.set_global(SaveThreads(Arc::new(move |save| {
+            let started = hangs.lock().unwrap().take();
+            thread::spawn(move || {
+                if let Some(started) = started {
+                    let _ = started.recv();
+                }
+                save();
+            });
+        })));
+    }
+
     /// A document of `desk` whose first save, to `dead.ass`, hangs until `desk.start` says so. Others run at once.
     fn hanging(name: &str, cx: &mut TestAppContext) -> (Desk, DocumentId) {
         let (desk, id) = cx.update(|cx| {
             let mut desk = Desk::new(name, cx);
-            let (start, started) = channel();
-            desk.start = start;
-            let hangs = Mutex::new(Some(started));
-            cx.set_global(SaveThreads(Arc::new(move |save| {
-                let started = hangs.lock().unwrap().take();
-                thread::spawn(move || {
-                    if let Some(started) = started {
-                        let _ = started.recv();
-                    }
-                    save();
-                });
-            })));
+            hang_next_save(&mut desk, cx);
             crate::lifecycle::install_autosave(&desk.folder.join("user"), cx);
             let id = desk.open(cx);
             desk.type_text(id, "sent to a dead drive", cx);
