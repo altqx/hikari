@@ -151,8 +151,15 @@ pub(crate) fn tool_button(
         }
     }
     if enabled {
-        let hover = p.hover;
-        let pressed = p.pressed;
+        let tinted = |tint: Colour| {
+            colour_to_rgba(if checked {
+                tint.composite(p.roles.select())
+            } else {
+                tint
+            })
+        };
+        let hover = tinted(p.roles.hover());
+        let pressed = tinted(p.roles.pressed());
         button = button
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed));

@@ -13,6 +13,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::controls::{ControlColours, busy_ring};
 use hikari_shell::{
     DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle, media_session_in,
     open_dialog_window,
@@ -496,8 +497,11 @@ impl Render for AlignToVideoWindow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(p.muted)
-                    .child("…"),
+                    .child(busy_ring(
+                        "align-to-video-reading",
+                        32.0,
+                        &ControlColours::active(cx),
+                    )),
             );
         }
 
@@ -609,7 +613,19 @@ impl Render for AlignToVideoWindow {
                     .child(controls),
             );
         if let Some(search) = self.search.as_ref() {
-            body = body.child(SharedString::from(searching_text(search.checked(), cx)));
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(busy_ring(
+                        "align-to-video-searching",
+                        20.0,
+                        &ControlColours::active(cx),
+                    ))
+                    .child(searching_text(search.checked(), cx)),
+            );
         }
         if let Some(problem) = self.problem {
             body = body.child(

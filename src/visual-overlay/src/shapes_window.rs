@@ -1169,6 +1169,7 @@ impl ShapesWindow {
         };
         let colours = ControlColours::active(cx);
         let drawing = padded_text_area(Textarea::new(&inputs.text))
+            .py(px(1.0))
             .appearance(false)
             .bordered(false)
             .disabled(read_only)
@@ -1184,7 +1185,6 @@ impl ShapesWindow {
         let text_frame = div()
             .absolute()
             .inset_0()
-            .px(px(8.0))
             .bg(p.field)
             .border(text_width)
             .border_color(text_border)
