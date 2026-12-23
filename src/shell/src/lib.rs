@@ -297,7 +297,9 @@ pub use projects::{
     document_settings_window, load_project_tier, project_overrides, project_values,
     put_project_setting, set_project_trusted, tell_unreadable_settings, window_project,
 };
-pub use questions::{ask_hidable, ask_question, question_layer, withdraw_question};
+pub use questions::{
+    ask_hidable, ask_question, ask_until_withdrawn, question_layer, withdraw_question,
+};
 pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,

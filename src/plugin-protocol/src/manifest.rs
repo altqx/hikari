@@ -75,6 +75,8 @@ pub struct Permissions {
     pub network_reason: String,
     pub files: Vec<FileGrantRequest>,
     pub vcs_read: Option<String>,
+    pub vcs_write: Option<String>,
+    pub hosts: Option<String>,
     pub background: Option<String>,
     pub programs: Option<String>,
     pub presence: Option<String>,
@@ -615,6 +617,8 @@ pub struct PermissionIncrease {
     pub unrestricted: bool,
     pub all_documents: bool,
     pub vcs_read: bool,
+    pub vcs_write: bool,
+    pub hosts: bool,
     pub background: bool,
     pub programs: bool,
     pub presence: bool,
@@ -629,6 +633,8 @@ impl PermissionIncrease {
         self.unrestricted
             || self.all_documents
             || self.vcs_read
+            || self.vcs_write
+            || self.hosts
             || self.background
             || self.programs
             || self.presence
@@ -1081,6 +1087,12 @@ pub fn read_permissions(permissions: &Value) -> Permissions {
     }
     if let Some(s) = obj.get("vcs.read").and_then(Value::as_str) {
         out.vcs_read = Some(s.to_owned());
+    }
+    if let Some(s) = obj.get("vcs.write").and_then(Value::as_str) {
+        out.vcs_write = Some(s.to_owned());
+    }
+    if let Some(s) = obj.get("hosts").and_then(Value::as_str) {
+        out.hosts = Some(s.to_owned());
     }
     if let Some(s) = obj.get("background").and_then(Value::as_str) {
         out.background = Some(s.to_owned());
@@ -1741,6 +1753,8 @@ pub fn permission_increase(current: &Manifest, next: &Manifest) -> PermissionInc
         all_documents: next.permissions.all_documents.is_some()
             && current.permissions.all_documents.is_none(),
         vcs_read: next.permissions.vcs_read.is_some() && current.permissions.vcs_read.is_none(),
+        vcs_write: next.permissions.vcs_write.is_some() && current.permissions.vcs_write.is_none(),
+        hosts: next.permissions.hosts.is_some() && current.permissions.hosts.is_none(),
         background: next.permissions.background.is_some()
             && current.permissions.background.is_none(),
         programs: next.permissions.programs.is_some() && current.permissions.programs.is_none(),

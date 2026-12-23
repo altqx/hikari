@@ -25,7 +25,7 @@ use hikari_document::DocumentId;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -265,8 +265,29 @@ struct Inner {
     on_summarised: Option<SummarisedCb>,
 }
 
+type GitGate = Box<dyn FnOnce() + Send>;
+
+/// Whoever asked for a call may take it back before its gate runs.
+enum Withdrawal {
+    NotYet,
+    Withdrawn,
+    Then(WithdrawBox),
+}
+
+fn work_on_git_gates() -> mpsc::Sender<GitGate> {
+    let (gates, waiting) = mpsc::channel::<GitGate>();
+    thread::spawn(move || {
+        for gate in waiting {
+            gate();
+        }
+    });
+    gates
+}
+
 struct AgentThreadsState {
     wiring: AgentWiring,
+    /// Git is asked in its own thread, because it can take long.
+    git_gates: mpsc::Sender<GitGate>,
     store: Option<Mutex<ThreadRepository>>,
     inner: Mutex<Inner>,
 }
@@ -275,6 +296,11 @@ struct AgentThreadsState {
 #[derive(Clone)]
 pub struct AgentThreads {
     state: Arc<AgentThreadsState>,
+}
+
+fn turn_stopped() -> ApiError {
+    let message = "This turn has stopped; make no more changes.";
+    ApiError::new(api_errors::REFUSED, message)
 }
 
 fn clipped(text: &str, limit: usize) -> String {
@@ -598,6 +624,7 @@ impl AgentThreads {
         Self {
             state: Arc::new(AgentThreadsState {
                 wiring,
+                git_gates: work_on_git_gates(),
                 store: store.map(Mutex::new),
                 inner: Mutex::new(Inner {
                     threads,
@@ -2696,6 +2723,65 @@ impl AgentThreads {
         admit: SessionAdmit,
         on_withdraw: SessionWithdraw,
     ) {
+        if !is_git_change(operation) {
+            self.gate_now(session, operation, params, admit, on_withdraw);
+            return;
+        }
+        let withdrawal = Arc::new(Mutex::new(Withdrawal::NotYet));
+        let on_its_withdrawal = Arc::clone(&withdrawal);
+        on_withdraw(Box::new(move || {
+            let mut withdrawal = on_its_withdrawal.lock().expect("withdrawal");
+            let before = std::mem::replace(&mut *withdrawal, Withdrawal::Withdrawn);
+            drop(withdrawal);
+            if let Withdrawal::Then(then) = before {
+                then();
+            }
+        }));
+        let state = Arc::downgrade(&self.state);
+        let (session, operation) = (session.to_owned(), operation.to_owned());
+        let params = params.clone();
+        let gate = Box::new(move || {
+            let Some(state) = state.upgrade() else {
+                let message = "The agent is gone.";
+                admit(Err(ApiError::new(api_errors::UNAVAILABLE, message)));
+                return;
+            };
+            if matches!(
+                *withdrawal.lock().expect("withdrawal"),
+                Withdrawal::Withdrawn
+            ) {
+                return;
+            }
+            let on_withdraw: SessionWithdraw = Box::new(move |then| {
+                let mut now = withdrawal.lock().expect("withdrawal");
+                if matches!(*now, Withdrawal::Withdrawn) {
+                    drop(now);
+                    then();
+                } else {
+                    *now = Withdrawal::Then(then);
+                }
+            });
+            AgentThreads { state }.gate_now(&session, &operation, &params, admit, on_withdraw);
+        });
+        if let Err(unsent) = self.state.git_gates.send(gate) {
+            unsent.0();
+        }
+    }
+
+    fn has_stopped(&self, session: &str) -> bool {
+        let inner = self.state.inner.lock().expect("threads");
+        let run = inner.runs.get(session);
+        run.is_none_or(|run| !run.stopped_for.is_empty())
+    }
+
+    fn gate_now(
+        &self,
+        session: &str,
+        operation: &str,
+        params: &Value,
+        admit: SessionAdmit,
+        on_withdraw: SessionWithdraw,
+    ) {
         let (thread, caller, run_stopped) = {
             let inner = self.state.inner.lock().expect("threads");
             let Some(t) = inner.threads.get(session) else {
@@ -2760,10 +2846,7 @@ impl AgentThreads {
             return;
         }
         if run_stopped {
-            admit(Err(ApiError::new(
-                api_errors::REFUSED,
-                "This turn has stopped; make no more changes.",
-            )));
+            admit(Err(turn_stopped()));
             return;
         }
         if !asks_permission(operation) {
@@ -2820,6 +2903,10 @@ impl AgentThreads {
                 return;
             }
         };
+        if staging.is_some() && self.has_stopped(session) {
+            admit(Err(turn_stopped()));
+            return;
+        }
         let params = staging.as_ref().map_or(params, |staging| &staging.params);
         let must_ask = staging.as_ref().filter(|staging| staging.must_ask);
         let resolves = |staging: &SettledCall| {
@@ -2880,10 +2967,7 @@ impl AgentThreads {
                 .contains(&allowance_key(MCP_CALL_OPERATION, params)),
         );
         if !read_only && run_stopped {
-            admit(Err(ApiError::new(
-                api_errors::REFUSED,
-                "This turn has stopped; make no more changes.",
-            )));
+            admit(Err(turn_stopped()));
             return;
         }
         match decision {
@@ -2930,10 +3014,7 @@ impl AgentThreads {
             return;
         }
         if run_stopped {
-            admit(Err(ApiError::new(
-                api_errors::REFUSED,
-                "This turn has stopped; make no more changes.",
-            )));
+            admit(Err(turn_stopped()));
             return;
         }
         let allowed = thread
@@ -3076,10 +3157,7 @@ impl AgentThreads {
                             return;
                         };
                         if run_stopped {
-                            admit(Err(ApiError::new(
-                                api_errors::REFUSED,
-                                "This turn has stopped; make no more changes.",
-                            )));
+                            admit(Err(turn_stopped()));
                             return;
                         }
                         let verdict = judge_verdict(&fin.text);
@@ -3130,10 +3208,7 @@ impl AgentThreads {
                             return;
                         };
                         if run_stopped {
-                            admit(Err(ApiError::new(
-                                api_errors::REFUSED,
-                                "This turn has stopped; make no more changes.",
-                            )));
+                            admit(Err(turn_stopped()));
                             return;
                         }
                         let ws = Arc::clone(&withdraw_slot);
@@ -3211,6 +3286,10 @@ impl AgentThreads {
                 return;
             }
         };
+        if settled.is_some() && self.has_stopped(&thread.id) {
+            admit(Err(turn_stopped()));
+            return;
+        }
         let params = settled.as_ref().map_or(params, |settled| &settled.params);
         let tool_label = if operation == MCP_CALL_OPERATION {
             format!(

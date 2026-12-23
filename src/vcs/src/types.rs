@@ -190,7 +190,7 @@ pub enum RepoOperation {
 }
 
 /// Three-way index stages for a conflicted file (`:1:` base, `:2:` ours, `:3:` theirs).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct IndexStages {
     pub base: Option<Vec<u8>>,
     pub ours: Option<Vec<u8>>,

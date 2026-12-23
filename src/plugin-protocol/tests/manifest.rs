@@ -574,6 +574,8 @@ fn an_update_asks_for_more_only_when_it_adds_a_permission() {
     next_v["permissions"] = json!({
         "documents.all": "r",
         "vcs.read": "r",
+        "vcs.write": "r",
+        "hosts": "r",
         "background": "r",
         "presence": "r",
         "network": {"hosts": ["cdn.example.com"], "reason": "r"},
@@ -587,6 +589,8 @@ fn an_update_asks_for_more_only_when_it_adds_a_permission() {
             && inc.unrestricted
             && inc.all_documents
             && inc.vcs_read
+            && inc.vcs_write
+            && inc.hosts
             && inc.background
             && inc.presence
     );

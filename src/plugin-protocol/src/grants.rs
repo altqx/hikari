@@ -340,16 +340,34 @@ pub enum GrantScope {
     Files,
     Network,
     VcsRead,
+    VcsWrite,
+    Hosts,
     Background,
     Programs,
     Presence,
     WebView,
 }
 
+const VCS_READS: [&str; 9] = [
+    "vcs.refs",
+    "vcs.show",
+    "vcs.status",
+    "vcs.diff",
+    "vcs.log",
+    "vcs.line_history",
+    "vcs.repositories",
+    "vcs.stashes",
+    "vcs.remotes",
+];
+
 impl GrantScope {
     pub fn for_operation(operation: &str) -> Self {
-        if operation.starts_with("vcs.") {
+        if VCS_READS.contains(&operation) {
             Self::VcsRead
+        } else if operation.starts_with("vcs.") {
+            Self::VcsWrite
+        } else if operation.starts_with("hosts.") {
+            Self::Hosts
         } else if operation.starts_with("presence.") {
             Self::Presence
         } else if operation.starts_with("files.") {

@@ -908,6 +908,8 @@ fn every_operation_answers_empty_params() {
     let mut h = Harness::new();
     let mut plugin = plugin_caller();
     plugin.vcs_read = true;
+    plugin.vcs_write = true;
+    plugin.hosts = true;
     let names: Vec<String> = Api::registry()
         .operations()
         .iter()

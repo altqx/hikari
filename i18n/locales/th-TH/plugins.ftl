@@ -46,8 +46,6 @@ plugins-read-and-edit-every-open = อ่านและแก้ไขไฟล
 
 plugins-connect-to = เชื่อมต่อกับ { $arg1 }: { $arg2 }
 
-plugins-read-the-branches-tags-and = อ่านสาขา แท็ก และประวัติของที่เก็บ git ที่มีไฟล์คำบรรยายของคุณ: { $arg1 }
-
 plugins-ask-you-for-a-folder-e5a4d263 = ขอโฟลเดอร์จากคุณเพื่ออ่านและเขียน { $arg1 }: { $arg2 }
 
 plugins-ask-you-for-a-folder-4e2cf5f0 = ขอโฟลเดอร์จากคุณเพื่ออ่าน { $arg1 }: { $arg2 }

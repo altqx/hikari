@@ -30,7 +30,7 @@ A `.hikariplugin` file is a zip. It holds `hikari-plugin.json` at its top level 
 | `icon` | no | A package file: a 256 × 256 px PNG or a square SVG. |
 | `screenshots` | no | One to six `{path, caption}` objects. `path` is a package `.png` or `.jpg`; `caption`, at most 120 characters, shows under the image and is its alt text. |
 | `publicKey` | no | The author's minisign public key, the base64 line of its `.pub`. |
-| `permissions` | no | `documents.all` (the reason), `network` (`hosts` and a `reason`), `files` (folder requests, each `id`, `title`, `writable`, `reason`; the ids `data` and `cache` are the plugin's own), `vcs.read` (the reason). See [Files](#files), [Network](#network) and [Git](#git). |
+| `permissions` | no | `documents.all` (the reason), `network` (`hosts` and a `reason`), `files` (folder requests, each `id`, `title`, `writable`, `reason`; the ids `data` and `cache` are the plugin's own), `vcs.read`, `vcs.write` and `hosts` (the reason each). See [Files](#files), [Network](#network) and [Git](#git). |
 | `contributes` | no | `commands` (`id`, `title`), `panels` (`id`, `title`, `area`: `left`, `right` or `bottom`, where the panel docks when first shown, `right` by default; and for a Full trust plugin `entry`, a package `.html` file that makes it a [web view panel](#web-view-panels)), `settings` (`boolean`, `integer`, `number`, `string` or `choice`, each with a `default`), and `nodes`, [node-effects nodes](#nodes). |
 
 Beyond the schema, an id repeated within `files`, `commands`, `panels`, `settings` or `nodes` is refused, and so is a port name repeated across a node's inputs and outputs, or an input `default` that isn't of its type; a setting default outside its `options` or its `minimum`/`maximum` is refused too. A panel with an `entry` in a manifest that isn't `unrestricted` is refused, and a package with web view panels must hold each panel's file.
@@ -444,7 +444,25 @@ Redirects are followed up to 5 times, each checked the same way. HikariSub sends
 
 ## Git
 
-HikariSub runs git for a plugin, read-only, so the plugin needs no [program](#programs) of its own for it. The manifest asks with `"vcs.read": "<reason>"`, and the install question, the plugin manager and the marketplace show it as "Read the branches, tags and history of the git repository holding your subtitle files: <reason>". Every plugin that asks gets it on the same terms. AI threads and MCP agents have Git operations of their own ([API](api.md#operations)), which plugins don't get.
+HikariSub runs git for a plugin, so the plugin needs no [program](#programs) of its own for it. Each permission is asked for in the manifest with a reason, which the install question, the plugin manager and the marketplace show:
+
+| Permission | What it opens |
+| --- | --- |
+| `"vcs.read": "<reason>"` | The reads: `vcs.refs`, `vcs.show`, `vcs.repositories`, `vcs.status`, `vcs.diff`, `vcs.log`, `vcs.line_history`, `vcs.stashes`, `vcs.remotes`, and the event `vcs.changed`. |
+| `"vcs.write": "<reason>"` | `vcs.stage`, `vcs.unstage`, `vcs.discard`, `vcs.commit`, `vcs.branch_create`, `vcs.branch_delete`, `vcs.switch`, `vcs.stash_push`, `vcs.stash_apply`, `vcs.stash_drop`, `vcs.fetch`, `vcs.pull`, `vcs.push`, `vcs.init`, `vcs.clone`, `vcs.merge_resolve`. |
+| `"hosts": "<reason>"` | Everything under `hosts.`, with the user's account at the site, and the event `hosts.pull_requests_changed`. The plugin never sees the token. |
+
+Every plugin that asks gets them on the same terms. The [reference](api-reference.md) has each operation's parameters.
+
+- **What asks the user.** What sends or loses something shows a question each time, with what would happen as it stands then: `vcs.push`, `vcs.discard`, `vcs.stash_drop`, `vcs.clone`, `vcs.merge_resolve`, a commit with `amend`, a `vcs.branch_delete` with `force`, staging a file in conflict, staging or unstaging that loses a staged version, and every write of `hosts.`. A "no" answers `refused` with reason `denied`. A plugin has one question open at a time; another call that needs one answers `busy`. So does one within 5 seconds after a "no", and longer after each further "no" that follows soon, up to 5 minutes. The question goes away when the plugin stops, and a call that still waits then isn't done.
+- **What was agreed is what happens.** When the branch, the commit, the remote's address, the file in conflict or the pull request changed while the question was open, the call answers `refused` with reason `changed_meanwhile`.
+- **Only in trusted folders.** Elsewhere every write answers `refused` with reason `untrusted`. No operation replaces commits on a remote.
+- **Never across the user's own change.** While the user commits, switches or does something else in the repository, the writes of `vcs.` answer `busy` with reason `locked`.
+- **Resolving a conflict keeps the user's work.** `vcs.merge_resolve` starts from the versions of both branches. A file that was edited by hand meanwhile goes to the trash first.
+- **Kept files.** Files the user keeps from AI with `ai.exclude` stay hidden from plugins too.
+- **Events.** `vcs.changed` and `hosts.pull_requests_changed` bring `{repository}`. While the plugin is busy only the newest of a name waits, so with several repositories open, read them all again.
+
+### Refs and earlier versions
 
 ```rust
 let refs = call("vcs.refs", json!({ "limit": 20 }))?;
@@ -458,7 +476,7 @@ for tag in refs["tags"].as_array().into_iter().flatten() {
 - **`vcs.refs`** `{document, limit}` gives the repository holding the active Document, or `document`: `{root, path, head, branches, tags, commits}`. `path` is the Document's path in the repository; `head` is `{ref, commit}`, with `ref` null when detached, and null before the first commit. Branches and tags (at most 500 each) come newest first, each with its `commit`; `commits` are the newest `limit` (50 by default, at most 200) from HEAD, each `{commit, summary, author, time}`. A Document that was never saved gives the Project's repository, with `path` null.
 - **`vcs.show`** `{ref, document}` gives the Document's own file as `ref` has it: `{ref, commit, path, text}`, with `text` in UTF-8. `ref` is a branch, tag, commit or revision such as `HEAD~2`; it can't start with `-` or hold `:` or spaces.
 
-HikariSub runs the git on PATH (Git for Windows on Windows) without the system config, with no pager, hooks, fsmonitor, signature checks, filters, textconv or external diff, and with every transport off, so nothing is fetched. The user's own git config still counts, for `safe.directory`. Each git run has 10 seconds, and a file at most 16 MiB.
+For these two, HikariSub runs the git on PATH (Git for Windows on Windows) without the system config, with no pager, hooks, fsmonitor, signature checks, filters, textconv or external diff, and with every transport off, so nothing is fetched. The user's own git config still counts, for `safe.directory`. Each git run has 10 seconds, and a file at most 16 MiB.
 
 The errors carry a `reason`: `unavailable` with `no_git` (git isn't installed or on PATH), `timed_out` or `failed`; `not_found` with `no_repository`, `no_ref`, `no_file` (the file isn't in that ref, as after a rename) or `no_path` (the Document was never saved); and `refused` with `unsafe_repository` (git distrusts a repository another user owns; add it to `safe.directory`), `too_large` or `not_text`.
 

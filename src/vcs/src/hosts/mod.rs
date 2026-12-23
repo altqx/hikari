@@ -1,5 +1,4 @@
 pub mod accounts;
-pub mod api;
 mod checks;
 pub mod client;
 pub mod discussion;

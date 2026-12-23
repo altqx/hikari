@@ -4,6 +4,7 @@ use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, MenuItem, PanelAction,
     active_shell_window, command_window, register_panel_menu, request_panel,
 };
+use hikari_vcs::hosts::HostKind;
 use hikari_vcs::{CommitBlocked, SideBar, TrustMode};
 use serde_json::Value;
 
@@ -12,6 +13,7 @@ use super::panel::PANEL_SOURCE_CONTROL;
 use super::rows::can_change;
 use super::service::{Repository, SourceControl, SourceControlHandle};
 use super::text::tr;
+use crate::pull_requests::{by_kind, pull_requests};
 
 type Run = fn(&Actions<'_>, &mut Window, &mut App);
 
@@ -295,9 +297,20 @@ impl Command {
         }
     }
 
+    fn name(self, shell: WindowId, cx: &App) -> &'static str {
+        let on_gitlab = match self.id {
+            CREATE_PULL_REQUEST => "source-control-mr-create",
+            OPEN_PULL_REQUEST => "source-control-mr-open",
+            _ => return self.name_ftl,
+        };
+        let pull_requests = pull_requests(cx);
+        let kind = pull_requests.and_then(|it| it.read(cx).site_kind(shell, cx));
+        by_kind(kind.unwrap_or(HostKind::GitHub), self.name_ftl, on_gitlab)
+    }
+
     fn row(self, source_control: &Entity<SourceControl>, shell: WindowId, cx: &App) -> MenuItem {
         let availability = self.availability(source_control, shell, cx);
-        MenuItem::literal(self.id, tr(cx, self.name_ftl))
+        MenuItem::literal(self.id, tr(cx, self.name(shell, cx)))
             .icon(self.icon)
             .enabled(availability == CommandAvailability::Enabled)
             .into()
