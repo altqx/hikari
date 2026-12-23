@@ -175,11 +175,13 @@ fn question(
     let shown = shown
         .into_iter()
         .map(|(name, lines)| (name, lines.join("\n")));
+    let action = i18n
+        .get(git_question(operation).unwrap_or("agent-allow-this-action"))
+        .into_owned();
     MessageBoxSpec {
-        title: i18n
-            .get(git_question(operation).unwrap_or("agent-allow-this-action"))
-            .into_owned(),
-        text: i18n.format("plugins-git-question", &args),
+        title: action.clone(),
+        text: action,
+        detail: Some(i18n.format("plugins-git-question", &args)),
         details,
         rows: shown.collect(),
         severity: NoticeSeverity::Warning,
@@ -398,6 +400,7 @@ mod tests {
             ],
         };
         let spec = question(&Caller::default(), "vcs.push", &settled, &I18n::bundled());
+        assert_eq!(spec.text, I18n::bundled().get("agent-git-push"));
         let texts: Vec<_> = spec.rows.iter().map(|(_, text)| text.as_str()).collect();
         assert_eq!(texts, ["github.com/a/b", &format!("{}…", "a".repeat(120))]);
         assert!(spec.details.unwrap().contains(&"a".repeat(500)));
