@@ -15,7 +15,7 @@ use super::{
 };
 
 /// The panels the API names, in its order.
-const API_PANELS: [&str; 22] = [
+const API_PANELS: [&str; 23] = [
     "Video",
     "Audio",
     "Original",
@@ -38,6 +38,7 @@ const API_PANELS: [&str; 22] = [
     "NodeInspector",
     "NodeSources",
     "Explorer",
+    "SourceControl",
 ];
 
 fn api_place(rust_name: &str) -> Option<usize> {

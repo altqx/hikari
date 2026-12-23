@@ -5,18 +5,25 @@ pub mod askpass;
 pub mod ass_diff;
 pub mod ass_merge;
 mod ass_rows;
+pub mod attributes;
 pub mod drivers;
 pub mod engine;
 pub mod env;
 pub mod error;
 pub mod file_change;
+pub mod guards;
 pub mod history;
 pub mod hosts;
 pub mod porcelain;
 pub mod progress;
 pub mod runner;
+pub mod session;
+pub mod side_bar;
+pub mod snapshot;
+pub mod stash;
 pub mod text_diff;
 pub mod types;
+pub mod watch;
 
 pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
@@ -33,25 +40,38 @@ pub use ass_merge::{
     AssMergeResult, ConflictResolution, HeaderConflict, HeaderResolution, LineConflict,
     merge_ass_three_way,
 };
+pub use attributes::{LeftBecause, LeftFile, LineEndsKept};
 pub use drivers::{
-    DriverSetupStatus, check_driver_setup, format_ass_diff_for_terminal,
-    install_gitattributes_and_drivers, install_local_drivers, run_git_diff_driver,
-    run_git_merge_driver,
+    AttributesCommit, DriverSetupStatus, DriversInstalled, check_driver_setup,
+    format_ass_diff_for_terminal, install_gitattributes_and_drivers, install_local_drivers,
+    run_git_diff_driver, run_git_merge_driver,
 };
-pub use engine::GitEngine;
+pub use engine::{GitEngine, in_repo};
 pub use env::{
     MIN_GIT_VERSION, clean_untrusted_env, filters_off_env, find_git_executable,
     guarded_untrusted_args, parse_git_version,
 };
 pub use error::{VcsFailure, VcsProblem};
 pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
+pub use guards::{
+    IndexLock, LARGE_FILE_BYTES, LargeFile, StagedAll, is_video_or_audio, starter_gitignore,
+    wait_for_running_writes,
+};
 pub use history::{FileCommit, HistoryEnd, LineChange, LineHistory, LineHistoryEntry};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
+pub use session::{JobId, RepoEvent, RepoSession};
+pub use side_bar::{
+    BranchNameProblem, ChangeGroups, ChangedFile, CommitAction, CommitBlocked, CommitButton,
+    FileState, SideBar, SideBarNotice, branch_name_problem,
+};
+pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
+pub use stash::{StagedAgain, StashedWork};
 pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
-    RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
-    VcsPort, VcsRef, VcsRefs,
+    RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,
+    VcsFile, VcsPort, VcsRef, VcsRefs,
 };
+pub use watch::{RepoWatcher, watch_for_repository};

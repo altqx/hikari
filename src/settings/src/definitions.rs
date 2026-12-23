@@ -458,5 +458,6 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("documents.newFormat", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(1), Anyone),
     setting("documents.alsoWriteAss", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("workspace.toldHssPlayers", "", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
+    setting("scm.gitPath", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
     setting("mux.mkvToolNixFolder", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
 ];
