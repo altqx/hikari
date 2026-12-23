@@ -249,12 +249,12 @@ impl ReportIssueWindow {
         open_dialog(spec, cx, move |window, cx| {
             let title = cx.new(|cx| InputState::new(window, cx));
             let fields = [(); 3].map(|_| text_area_state(SharedString::default(), window, cx));
-            let mut subscriptions = vec![cx.subscribe_in(
+            let mut subscriptions = vec![cx.subscribe(
                 &title,
-                window,
-                |this: &mut ReportIssueWindow, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
+                |_: &mut ReportIssueWindow, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
                 },
             )];
             for input in &fields {
