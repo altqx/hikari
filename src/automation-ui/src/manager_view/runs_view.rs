@@ -17,8 +17,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity, LastDirMemory,
-    LocaleChanged, SaveFileRequest, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
-    all_files_filter,
+    LocaleChanged, LocaleDirectionExt as _, SaveFileRequest, SettingsChanged, SettingsHandle,
+    ToastHandle, ToastLevel, all_files_filter, program_direction,
 };
 
 use crate::run_log::run_log_line;
@@ -228,6 +228,7 @@ impl RunsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let running = run.state == "running";
         let (role, tint) = match run.state.as_str() {
             "applied" => ("run-applied", c.text),
@@ -245,6 +246,7 @@ impl RunsView {
         let spoken = format!("{} ({}), {summary}", run.macro_name, run.script);
         let title = div()
             .flex()
+            .flex_row_for(dir)
             .gap(px(6.0))
             .whitespace_nowrap()
             .child(
@@ -260,6 +262,7 @@ impl RunsView {
                     .min_w_0()
                     .truncate()
                     .text_color(rgba(c.muted))
+                    .text_align_by(&run.script)
                     .child(run.script.clone()),
             )
             .child(
@@ -278,6 +281,7 @@ impl RunsView {
             .aria_label(spoken)
             .aria_selected(chosen)
             .flex()
+            .flex_row_for(dir)
             .gap(px(10.0))
             .px(px(10.0))
             .py(px(6.0))
@@ -311,6 +315,7 @@ impl RunsView {
                             .truncate()
                             .text_size(small_px(window, 1.0))
                             .text_color(rgba(c.muted))
+                            .text_align_by(&summary)
                             .child(summary),
                     )
                     .when(running, |item| {
@@ -376,6 +381,7 @@ impl RunsView {
 
     fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let runs = self.runtime.read(cx).progress().runs();
         let counts = (0..LEVELS.len() as i32)
             .map(|level| {
@@ -415,6 +421,7 @@ impl RunsView {
         div()
             .flex_shrink_0()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .child(
