@@ -15,8 +15,7 @@ use hikari_document::{DocumentId, DocumentSession, SaveOptions};
 use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
     LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, SplitTimeMode, TagButton,
-    TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, display_offset, project,
-    utf16_range_to_utf8,
+    TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -2383,11 +2382,12 @@ impl EditorPanel {
             document,
             line: self.last_active_line?,
             field,
-            raw_text: self.state.raw_text(role).to_owned(),
+            raw_text: self.state.stored_text(role).to_owned(),
             carried_lead_utf16: self.active_session.as_ref().map_or(0, |session| {
                 self.state
                     .carried_lead_utf16(session.read(cx).session(), role)
             }),
+            syllables: self.state.syllable_text(role).cloned(),
             tags_hidden: !self.show_tags(),
             offset_utf16: input.cursor_utf16(),
             window: self.host_window,
@@ -3945,16 +3945,16 @@ impl EditorPanel {
                         view.select_utf16(shown.start, shown.end, Some(window), cx);
                     }
                     TextOffsetSpace::RawUtf8 => {
-                        let raw = self.state.raw_text(role);
-                        if in_box || self.state.show_tags() {
+                        if in_box {
                             view.select_utf8(range.clone(), Some(window), cx);
                         } else {
-                            let s16 = raw[..range.start.min(raw.len())].encode_utf16().count();
-                            let e16 = raw[..range.end.min(raw.len())].encode_utf16().count();
-                            let proj = project(raw);
-                            let ds = display_offset(&proj, s16);
-                            let de = display_offset(&proj, e16);
-                            view.select_utf16(ds, de, Some(window), cx);
+                            let stored = self.state.stored_text(role);
+                            let shown = |end: usize| {
+                                let before = stored.get(..end).unwrap_or(stored);
+                                self.state.shown_place(role, before)
+                            };
+                            let (start, end) = (shown(range.start), shown(range.end));
+                            view.select_utf16(start, end, Some(window), cx);
                         }
                     }
                 }
@@ -4121,7 +4121,18 @@ impl EditorPanel {
             .active_session
             .as_ref()
             .map_or(SubtitleFormat::Ass, |s| s.read(cx).parts().format);
-        let _ = checker.check_text_into(text, format, true, false, &mut self.spell_marks[idx]);
+        let marks = &mut self.spell_marks[idx];
+        if self.state.syllable_text(role).is_none() {
+            let _ = checker.check_text_into(text, format, true, false, marks);
+            return;
+        }
+        let stored = self.state.stored_text(role);
+        let _ = checker.check_text_into(stored, format, true, false, marks);
+        for mark in marks {
+            let shown = |end: usize| self.state.shown_place(role, &stored[..end]);
+            let shown = shown(mark.range.start)..shown(mark.range.end);
+            mark.range = utf16_range_to_utf8(text, shown);
+        }
     }
 
     pub fn problem_marks(&self, role: EditorTextRole, cx: &App) -> Vec<ProblemMark> {

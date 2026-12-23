@@ -3576,6 +3576,7 @@ mod tests {
             field: EditorField::Translation,
             raw_text: "{\\i1}teh cat".to_owned(),
             carried_lead_utf16: 6,
+            syllables: None,
             tags_hidden: true,
             offset_utf16: 3,
             window: cx.add_window(|_, _| Empty).into(),

@@ -29,6 +29,8 @@ pub enum SplitTimes {
     Estimate,
     Keep,
     Video,
+    /// At the time given for the video, whatever frame it is in, between two syllables of a `.hss` karaoke block.
+    AtSyllable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1405,7 +1407,12 @@ pub fn split_at_cursor(
     if times == SplitTimes::Video && timebase.empty() {
         return Err(CommandRefusal::Invalid);
     }
-    let split = split_text_at(&to_u16(&line.text), cursor).ok_or(CommandRefusal::Invalid)?;
+    let mut split = split_text_at(&to_u16(&line.text), cursor).ok_or(CommandRefusal::Invalid)?;
+    if times == SplitTimes::AtSyllable {
+        split.second = String::from_utf8_lossy(&split.second)
+            .replace("{}", "")
+            .into_bytes();
+    }
     let start_ms = ms_of(line.start.value);
     let end_ms = ms_of(line.end.value);
     let cut_ms: Option<i64> = match times {
@@ -1423,6 +1430,7 @@ pub fn split_at_cursor(
                 .clamp(first_frame, last_frame);
             Some(zero_it(i64::from(timebase.end_time_for(frame))))
         }
+        SplitTimes::AtSyllable => Some(video_ms),
         SplitTimes::Keep => None,
     };
     let mut second = (*line).clone();
