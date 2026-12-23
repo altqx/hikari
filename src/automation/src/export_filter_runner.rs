@@ -119,6 +119,58 @@ impl AutomationExportFilterRunner {
     fn busy(&self) -> bool {
         (self.scripts.iter()).any(|(_, host)| host.state() == ScriptHostState::Running)
     }
+
+    /// Asks a filter for the dialog that holds its settings. Waits for the script, so call it off the
+    /// UI thread.
+    pub fn filter_dialog(
+        &self,
+        script_file: &str,
+        filter_name: &str,
+        document: &SubtitleDocument,
+    ) -> Result<DialogRequest, ExportFilterError> {
+        let mut session = DocumentSession::new(document.clone(), false);
+        let snapshot =
+            snapshot_for_macro(&mut session).map_err(|_| ExportFilterError::NotApplied)?;
+        let Some((filter_index, host)) = self.find(script_file, filter_name) else {
+            return Err(ExportFilterError::NotApplied);
+        };
+        if self.busy() || !host.filter_config(filter_index, &snapshot) {
+            return Err(ExportFilterError::Busy);
+        }
+        let (outcome, message) = wait_for(host, &AtomicBool::new(false));
+        match (outcome, host.last_dialog()) {
+            (RunOutcome::Ok, Some(dialog)) => Ok(dialog),
+            _ => Err(ExportFilterError::ScriptError(error_text(host, message))),
+        }
+    }
+}
+
+fn wait_for(host: &LuaScriptHost, cancel: &AtomicBool) -> (RunOutcome, String) {
+    let mut cancel_sent = false;
+    loop {
+        if let Some(finished) = host.wait_finished(CANCEL_POLL_INTERVAL) {
+            return finished;
+        }
+        if cancel.load(Ordering::Acquire) {
+            if !cancel_sent {
+                host.cancel();
+                cancel_sent = true;
+            } else if host.force_stop_available() {
+                host.force_stop();
+            }
+        }
+        if host.state() == ScriptHostState::Unavailable {
+            return (RunOutcome::HelperLost, host.last_error());
+        }
+    }
+}
+
+fn error_text(host: &LuaScriptHost, message: String) -> String {
+    if message.is_empty() {
+        host.last_error()
+    } else {
+        message
+    }
 }
 
 impl ExportFilterRunner for AutomationExportFilterRunner {
@@ -150,23 +202,7 @@ impl ExportFilterRunner for AutomationExportFilterRunner {
             return Err(ExportFilterError::Busy);
         }
 
-        let mut cancel_sent = false;
-        let (outcome, message) = loop {
-            if let Some(finished) = host.wait_finished(CANCEL_POLL_INTERVAL) {
-                break finished;
-            }
-            if cancel.load(Ordering::Acquire) {
-                if !cancel_sent {
-                    host.cancel();
-                    cancel_sent = true;
-                } else if host.force_stop_available() {
-                    host.force_stop();
-                }
-            }
-            if host.state() == ScriptHostState::Unavailable {
-                break (RunOutcome::HelperLost, host.last_error());
-            }
-        };
+        let (outcome, message) = wait_for(host, cancel);
 
         match outcome {
             RunOutcome::Cancelled | RunOutcome::ForceStopped => Err(ExportFilterError::Cancelled),
@@ -191,12 +227,7 @@ impl ExportFilterRunner for AutomationExportFilterRunner {
                 if cancel.load(Ordering::Acquire) {
                     return Err(ExportFilterError::Cancelled);
                 }
-                let detail = if message.is_empty() {
-                    host.last_error()
-                } else {
-                    message
-                };
-                Err(ExportFilterError::ScriptError(detail))
+                Err(ExportFilterError::ScriptError(error_text(host, message)))
             }
         }
     }
