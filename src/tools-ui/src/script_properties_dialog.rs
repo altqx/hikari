@@ -897,6 +897,7 @@ impl Render for ScriptPropertiesDialogView {
                 window.remove_window();
             }));
         DialogLayout::new(WIDTH)
+            .fit_width()
             .child(credits)
             .child(more)
             .child(resolution)
