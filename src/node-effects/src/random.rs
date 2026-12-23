@@ -46,6 +46,8 @@ pub struct RandomPlace<'a> {
     pub ch: i32,
     pub furi: i32,
     pub loops: &'a [(i32, i32)],
+    /// Mixed into every scope below the graph's, so each source Line of a `.hss` draws its own numbers.
+    pub line_seed: Option<u64>,
 }
 
 fn hash_text(s: &str) -> u64 {
@@ -81,6 +83,9 @@ pub fn seed(
     h = mix(h, hash_text(graph_id));
     if scope == RandomScope::Graph {
         return h;
+    }
+    if let Some(line_seed) = place.line_seed {
+        h = mix(h, line_seed);
     }
     h = mix(h, place.line_start_ms as u64);
     h = mix(h, hash_text(place.line_text));

@@ -243,6 +243,31 @@ impl MotionSettings {
         settings.set(ids::TRACKING_MOTION_OPTIONS, self.to_json())
     }
 
+    /// These settings with everything `options` holds.
+    pub fn with_motion_options(self, options: &MotionOptions) -> Self {
+        let follow = &options.main;
+        Self {
+            x: follow.x,
+            y: follow.y,
+            absolute: options.absolute,
+            scale: follow.scale,
+            rotation: follow.rotation,
+            origin: options.origin,
+            border: options.border,
+            shadow: options.shadow,
+            blur: options.blur,
+            blur_percent: (options.blur_scale * 100.0).round() as i32,
+            rect_clips: follow.rect_clips,
+            vector_clips: follow.vector_clips,
+            rect_to_vector: follow.rect_to_vector,
+            clips_only: options.clips_only,
+            clip_data: options.clip_track.is_some(),
+            bake: options.bake_transforms,
+            linear: options.linear,
+            extrapolate: self.extrapolate,
+        }
+    }
+
     pub fn to_motion_options(self, relative_frame: i32) -> MotionOptions {
         let follow = MotionFollow {
             relative_frame: relative_frame.max(1),
