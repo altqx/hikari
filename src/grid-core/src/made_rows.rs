@@ -1,18 +1,16 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
-use hikari_hss::GeneratedAssLine;
 use hikari_subtitle::LineId;
 
 use crate::model::{FoldState, LineTableModel};
 
 /// Lines that the blocks of a `.hss` made for one source. They are never Lines of the Document.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MadeRun {
     pub source: LineId,
     /// The source itself, or the last part of its karaoke block.
     pub last: LineId,
-    pub lines: Arc<[GeneratedAssLine]>,
+    pub count: usize,
 }
 
 /// A row below a source: its fold when `index` is `None`, or one of the Lines in it.
@@ -90,13 +88,9 @@ impl MadeRows {
         }
     }
 
-    pub fn run(&self, source: LineId) -> Option<&MadeRun> {
-        self.runs.get(&source)
-    }
-
     pub fn fold_state(&self, source: LineId) -> FoldState {
-        match self.run(source) {
-            Some(run) if !run.lines.is_empty() => {
+        match self.runs.get(&source) {
+            Some(run) if run.count > 0 => {
                 if self.open.contains(&source) {
                     FoldState::Unfolded
                 } else {
@@ -127,7 +121,7 @@ impl MadeRows {
                 source: run.source,
                 lines_above: shown_lines.partition_point(|&shown| shown <= last),
                 first: 0,
-                height: 1 + if opened { run.lines.len() } else { 0 },
+                height: 1 + if opened { run.count } else { 0 },
             });
         }
         self.placed.sort_unstable_by_key(|run| run.lines_above);

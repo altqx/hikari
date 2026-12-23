@@ -243,6 +243,8 @@ hss-failure-lua = its Lua isn’t allowed to run yet
 
 hss-failure-stopped = it was stopped
 
+hss-failure-not-supported = this version of HikariSub can’t make them
+
 hss-failure-frame-times = it needs the frame times of a video
 
 hss-failure-field = “{ $key }” is missing or can’t be used

@@ -2454,14 +2454,6 @@ impl LineFilterModel {
         }
     }
 
-    pub fn made_run(&self, source: LineId) -> Option<&MadeRun> {
-        self.made.run(source)
-    }
-
-    pub fn made_line(&self, row: MadeRow) -> Option<&GeneratedAssLine> {
-        self.made_run(row.source)?.lines.get(row.index?)
-    }
-
     /// `NotRunFirst` for a source without made Lines.
     pub fn made_fold_state(&self, source: LineId) -> FoldState {
         self.made.fold_state(source)

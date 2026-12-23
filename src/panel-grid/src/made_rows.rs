@@ -5,8 +5,8 @@ use gpui::{App, Bounds, Context, Entity, Font, Pixels, SharedString, Window, Win
 use hikari_grid_core::{
     FoldState, GridColumn, LineFilterModel, LineTableModel, MadeRow, MadeRun, ShownRow, SourceTool,
 };
-use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
-use hikari_hss_session::{Generator, HssBinding};
+use hikari_hss::{EffectKind, GeneratedAssLine, HssId};
+use hikari_hss_session::{GeneratedView, Generator, HssBinding, SourceState};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::{CommandRegistry, generator_failure_text};
 use hikari_subtitle::{DocumentTime, LineId};
@@ -28,26 +28,9 @@ const MADE_BY_GAP: f32 = 10.0;
 /// More than any column shows, so a drawing of many kilobytes costs no more than a long sentence.
 const SHAPED_CHARS: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum MadeState {
-    Ready,
-    /// A new run is on its way; the Lines are the last run's.
-    Making,
-    Failed(GeneratorFailure),
-}
-
-/// What the blocks of a `.hss` made for one source.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MadeFor {
-    pub lines: Arc<[GeneratedAssLine]>,
-    pub state: MadeState,
-}
-
-pub type MadeSources = HashMap<HssId, MadeFor>;
-
 struct MadeInfo {
+    id: HssId,
     generator: Generator,
-    state: MadeState,
     start: DocumentTime,
     end: DocumentTime,
 }
@@ -60,7 +43,7 @@ struct MadeWords {
 /// The made Lines of the shown Document, which one is current, and their words.
 #[derive(Default)]
 pub(crate) struct MadeRuns {
-    sources: Arc<MadeSources>,
+    view: GeneratedView,
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
     generation: u64,
@@ -74,6 +57,15 @@ impl MadeRuns {
 
     pub(crate) fn cursor(&self) -> Option<MadeRow> {
         self.cursor
+    }
+
+    fn state(&self, source: LineId) -> Option<&SourceState> {
+        self.view.sources.get(&self.info.get(&source)?.id)
+    }
+
+    fn line(&self, row: MadeRow) -> Option<&GeneratedAssLine> {
+        let lines = self.view.lines.get(&self.info.get(&row.source)?.id)?;
+        lines.get(row.index?)
     }
 
     /// Leaves the generated Lines unless their source is `active`.
@@ -93,22 +85,29 @@ pub(crate) struct RowLook<'a> {
     pub theme_gen: u64,
 }
 
-fn made_words(i18n: &I18n, info: &MadeInfo, count: usize) -> MadeWords {
+fn made_words(i18n: &I18n, generator: &Generator, state: &SourceState, count: usize) -> MadeWords {
     let counted = |id: &str, count: usize| {
         let mut args = FluentArgs::new();
         args.set("count", FluentValue::from(count as i64));
         i18n.format(id, &args)
     };
-    let text = match &info.state {
-        MadeState::Ready => counted("grid-generated-lines", count),
-        MadeState::Making => counted("grid-making-lines", count),
-        MadeState::Failed(failure) => {
+    let text = match state {
+        SourceState::Ready => counted("grid-generated-lines", count),
+        SourceState::Making { expected } => {
+            counted("grid-making-lines", expected.unwrap_or(count))
+        }
+        SourceState::Stopped => i18n.get("grid-stopped-making-lines").into_owned(),
+        SourceState::Failed(failures) => {
+            let reason = failures.first();
             let mut args = FluentArgs::new();
-            args.set("reason", generator_failure_text(i18n, failure));
+            args.set(
+                "reason",
+                reason.map_or_else(String::new, |it| generator_failure_text(i18n, &it.failure)),
+            );
             i18n.format("grid-couldnt-make-lines", &args)
         }
     };
-    let made_by = match &info.generator {
+    let made_by = match generator {
         Generator::Template { class, style } => {
             let mut args = FluentArgs::new();
             args.set("class", class.as_str());
@@ -132,7 +131,7 @@ fn made_words(i18n: &I18n, info: &MadeInfo, count: usize) -> MadeWords {
     MadeWords {
         text: text.into(),
         made_by: made_by
-            .filter(|_| !matches!(info.state, MadeState::Failed(_)))
+            .filter(|_| !matches!(state, SourceState::Failed(_)))
             .map(SharedString::from),
     }
 }
@@ -145,8 +144,8 @@ fn made_text(
     column: GridColumn,
 ) -> String {
     if row.index.is_some() {
-        return filter
-            .made_line(row)
+        return made
+            .line(row)
             .map(|line| model.made_line_text(line, column))
             .unwrap_or_default();
     }
@@ -168,13 +167,12 @@ fn made_text(
 
 impl GridView {
     /// Shows what the blocks of the Document's `.hss` made, below each source.
-    pub fn set_made_sources(&mut self, sources: Arc<MadeSources>, cx: &mut Context<Self>) {
-        if Arc::ptr_eq(&self.made.sources, &sources)
-            || (sources.is_empty() && self.made.sources.is_empty())
-        {
+    pub fn set_generated(&mut self, view: Option<GeneratedView>, cx: &mut Context<Self>) {
+        let view = view.unwrap_or_default();
+        if self.made.view.sources.is_empty() && view.sources.is_empty() {
             return;
         }
-        self.made.sources = sources;
+        self.made.view = view;
         let top = self.top_visible_row();
         let shown = self.filter.shown_row(top);
         self.place_made_runs();
@@ -195,7 +193,8 @@ impl GridView {
 
     /// Finds the sources of the made Lines again, after the Document or the Lines changed.
     pub(crate) fn place_made_runs(&mut self) {
-        let sources = Arc::clone(&self.made.sources);
+        let sources = Arc::clone(&self.made.view.sources);
+        let generated = Arc::clone(&self.made.view.lines);
         let document = self.last_doc.as_ref();
         let places = document
             .filter(|_| !sources.is_empty())
@@ -209,12 +208,12 @@ impl GridView {
         self.made.info.clear();
         let mut runs = Vec::with_capacity(places.len());
         for place in places {
-            let made = &sources[place.id];
-            let start = made.lines.iter().map(|line| line.start).min();
-            let end = made.lines.iter().map(|line| line.end).max();
+            let lines = generated.get(place.id).map_or(&[][..], Vec::as_slice);
+            let start = lines.iter().map(|line| line.start).min();
+            let end = lines.iter().map(|line| line.end).max();
             let info = MadeInfo {
+                id: place.id.clone(),
                 generator: place.generator,
-                state: made.state.clone(),
                 start: start.unwrap_or_default(),
                 end: end.unwrap_or_default(),
             };
@@ -222,7 +221,7 @@ impl GridView {
             runs.push(MadeRun {
                 source: place.source,
                 last: place.last,
-                lines: Arc::clone(&made.lines),
+                count: lines.len(),
             });
         }
         self.filter.set_made_runs(&self.model, runs);
@@ -330,10 +329,7 @@ impl GridView {
     }
 
     fn failed_to_make(&self, source: LineId) -> bool {
-        self.made
-            .info
-            .get(&source)
-            .is_some_and(|info| matches!(info.state, MadeState::Failed(_)))
+        matches!(self.made.state(source), Some(SourceState::Failed(_)))
     }
 
     fn show_problems(&self, cx: &mut Context<Self>) {
@@ -393,8 +389,9 @@ impl GridView {
         let words: Vec<(LineId, MadeWords)> = self.with_menu_i18n(cx, |i18n| {
             let named = unnamed.iter().filter_map(|source| {
                 let info = self.made.info.get(source)?;
-                let count = self.filter.made_run(*source)?.lines.len();
-                Some((*source, made_words(i18n, info, count)))
+                let count = self.made.view.lines.get(&info.id).map_or(0, Vec::len);
+                let state = self.made.state(*source)?;
+                Some((*source, made_words(i18n, &info.generator, state, count)))
             });
             named.collect()
         });

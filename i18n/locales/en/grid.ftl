@@ -429,6 +429,9 @@ grid-making-lines =
        *[other] Making { $count } lines…
     }
 
+# The folded rows under a line in a .hss after the user stopped its template, graph or effect
+grid-stopped-making-lines = Stopped making lines
+
 grid-couldnt-make-lines = Couldn’t make lines · { $reason }
 
 # After “52 generated lines”: what made them. $class is a template keyword such as “syl”

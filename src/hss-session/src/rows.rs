@@ -9,7 +9,7 @@ use hikari_hss::{
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
 use std::collections::{BTreeMap, HashMap};
 
-/// Generated Lines by the id of the block that made them, as a compile or a read-back gives them.
+/// Generated Lines by the id of their source, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
 
 /// The kind of a Grid row, as `docs/ux/hss-grid.md` lists them.

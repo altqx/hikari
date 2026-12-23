@@ -35,7 +35,7 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, CommandVia,
     ContextMenuSpec, CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity,
-    EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle,
+    EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, GeneratedLinesChanged, GeneratedLinesStore, generated_lines, HotkeyWindow, I18nEntity, InlineAiHandle,
     KeymapHandle, LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged,
     MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, MenuContributions,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, SearchHitsGlobal,
@@ -4088,6 +4088,16 @@ impl GridPanelView {
             }
         }));
 
+        let generated = GeneratedLinesStore::global(cx);
+        subs.push(cx.subscribe(
+            &generated,
+            |this, _, event: &GeneratedLinesChanged, cx| {
+                if this.shown_document == Some(event.document) {
+                    this.sync_generated(cx);
+                }
+            },
+        ));
+
         subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
             this.publish_selection(cx);
         }));
@@ -4284,6 +4294,7 @@ impl GridPanelView {
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
                 });
+                self.sync_generated(cx);
                 self.restore_scroll(&shown, cx);
             }
             None => {
@@ -4303,6 +4314,13 @@ impl GridPanelView {
         self.sync_current_misspell(cx);
         self.publish_selection_counts(cx);
         cx.notify();
+    }
+
+    fn sync_generated(&mut self, cx: &mut Context<Self>) {
+        let view = self
+            .shown_document
+            .and_then(|document| generated_lines(document, cx));
+        self.grid.update(cx, |grid, cx| grid.set_generated(view, cx));
     }
 
     fn restore_scroll(&mut self, doc: &SubtitleDocument, cx: &mut Context<Self>) {

@@ -10,8 +10,7 @@ use hikari_grid_core::{
     MadeRow, MadeRun, ShownRow, filter_by, filter_lines, hidden_block_after, hide_selected_lines,
     is_filtered, toggle_hidden_block,
 };
-use hikari_hss::GeneratedAssLine;
-use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
+use hikari_subtitle::{LineId, LineVisibility, SharedLine};
 
 fn load(text: &str) -> SubtitleDocument {
     common::load(text)
@@ -306,7 +305,7 @@ fn made_rows_sit_below_their_shown_source_and_never_join_the_selection() {
     let made = |source: u64, last: u64, count: usize| MadeRun {
         source: LineId(source),
         last: LineId(last),
-        lines: vec![made_line(); count].into(),
+        count,
     };
     let runs = vec![made(5, 5, 2), made(1, 2, 3), made(3, 3, 4), made(6, 6, 0)];
     filter.set_made_runs(&model, runs);
@@ -362,21 +361,4 @@ fn made_rows_sit_below_their_shown_source_and_never_join_the_selection() {
     let s = rules.shift_key(&at(&rules, 1), 2);
     assert_eq!(s.active, Some(LineId(5)));
     assert_eq!(s.selected, ids(&[1, 2, 3, 4, 5]));
-}
-
-fn made_line() -> GeneratedAssLine {
-    GeneratedAssLine {
-        comment: false,
-        layer: 0,
-        start: DocumentTime::default(),
-        end: DocumentTime::default(),
-        style: String::new(),
-        actor: String::new(),
-        margin_left: 0,
-        margin_right: 0,
-        margin_vertical: 0,
-        effect: String::new(),
-        text: String::new(),
-        extradata: Vec::new(),
-    }
 }

@@ -6,6 +6,7 @@ pub fn generator_failure_text(i18n: &I18n, failure: &GeneratorFailure) -> String
     match failure {
         GeneratorFailure::LuaNotAllowed => i18n.get("hss-failure-lua").into_owned(),
         GeneratorFailure::Stopped => i18n.get("hss-failure-stopped").into_owned(),
+        GeneratorFailure::NotSupported => i18n.get("hss-failure-not-supported").into_owned(),
         GeneratorFailure::NoFrameTimes => i18n.get("hss-failure-frame-times").into_owned(),
         GeneratorFailure::Field(key) => {
             let mut args = FluentArgs::new();
