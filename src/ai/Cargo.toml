@@ -14,6 +14,7 @@ layer = "L0"
 flate2.workspace = true
 getrandom.workspace = true
 hikari-agent-catalog.workspace = true
+hikari-api = { path = "../api" }
 hikari-base64.workspace = true
 hikari-document.workspace = true
 hikari-hotkeys.workspace = true

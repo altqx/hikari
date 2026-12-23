@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 pub const MCP_CALL_OPERATION: &str = "mcp.call";
-pub const PLUGIN_TOOL_OPERATION: &str = "plugin.call";
+pub const PLUGIN_TOOL_OPERATION: &str = "plugin.tool";
 pub const PLUGIN_COMMAND_PREFIX: &str = "plugin.";
 
 const JUDGE_ACTION_CHARS: usize = 8000;
