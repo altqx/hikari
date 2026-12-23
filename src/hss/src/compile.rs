@@ -118,6 +118,16 @@ pub struct GeneratedAssLine {
     pub place: Option<MadePlace>,
 }
 
+impl GeneratedAssLine {
+    #[must_use]
+    pub fn at(self, place: MadePlace) -> Self {
+        Self {
+            place: Some(place),
+            ..self
+        }
+    }
+}
+
 impl From<&Line> for GeneratedAssLine {
     fn from(line: &Line) -> Self {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();

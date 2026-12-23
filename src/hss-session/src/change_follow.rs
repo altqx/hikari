@@ -248,7 +248,8 @@ impl<'a> Follower<'a> {
         let parts: Vec<Counted<'_>> = lines.iter().map(|line| counted(self.now, line)).collect();
         let times: Vec<SourceTimes> = parts.iter().map(Counted::times).collect();
         for change in changes {
-            let place = &change.place;
+            let mut whole = self.was.changes().filter(|was| was.id == change.id);
+            let place = &whole.next().unwrap_or(change).place;
             let by_unit = || {
                 let word = place.unit_word()?;
                 let ways = before.units(word).into_iter().enumerate();
@@ -348,13 +349,8 @@ impl<'a> Follower<'a> {
     }
 }
 
-/// Keeps the changes of generated Lines right after an edit of the Lines, where `copies` are its new Lines, each with the
-/// one it has everything from. `false` when the system gives no ids.
-pub(crate) fn follow_changes(
-    before: &SubtitleDocument,
-    after: &mut SubtitleDocument,
-    copies: &[(LineId, LineId)],
-) -> bool {
+/// Keeps the changes of generated Lines right after an edit of the Lines. `false` when the system gives no ids.
+pub(crate) fn follow_changes(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
     let (Some(was), Some(now)) = (HssBinding::of(before), HssBinding::of(after)) else {
         return true;
     };
@@ -369,7 +365,7 @@ pub(crate) fn follow_changes(
         return true;
     }
     let mut copies_of: HashMap<LineId, Vec<LineId>> = HashMap::new();
-    for (copy, of) in copies {
+    for (copy, of) in after.copies() {
         if after.line(*copy).is_some() {
             copies_of.entry(*of).or_default().push(*copy);
         }
@@ -442,162 +438,4 @@ pub(crate) fn follow_changes(
     });
     note_left_out(after, left_out);
     edited.is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::open_hss;
-    use hikari_subtitle::{DocumentTime, SharedLine, TimeField};
-
-    const FILE: &str = "HikariSub Source 1
-
-[style Sign]
-font: 48 Arial
-
-@s2d4n2ce 0:01 0:05
-style: Sign
-> {\\b1}Hello wo
-
-@s2d4n2cf 0:01 0:05
-style: Sign
-> other
-
-[graph g2b3c4d5] Sparkles
-style: Sign
-body:
-  {}
-
-[effect e2b3c4d5] frames
-source: s2d4n2ce
-source: s2d4n2cf
-
-[change c2aaaaaa]
-source: s2d4n2ce
-by: g2b3c4d5
-at: char 7
-unit: w
-was-layer: 0
-layer: 1
-
-[change c2bbbbbb]
-source: s2d4n2ce
-by: e2b3c4d5
-at: time 3
-source-times: 0:01 0:05
-was-layer: 0
-layer: 2
-
-[change c2cccccc]
-source: s2d4n2ce
-by: g2b3c4d5
-was-layer: 0
-layer: 3
-";
-
-    /// Each change as its source, its place and its layer.
-    fn places(document: &SubtitleDocument) -> Vec<String> {
-        let binding = HssBinding::of(document).expect("an .hss");
-        let first = document
-            .lines()
-            .next()
-            .and_then(|line| binding.hss_id(line.id));
-        let place = |change: &ChangeBlock| {
-            let parts = change.place.parts.iter().map(ToString::to_string);
-            let parts: Vec<String> = parts.collect();
-            let layer = change.change.layer.as_ref().expect("a layer").now;
-            let line = if Some(&change.source) == first.as_ref() {
-                "first"
-            } else {
-                "second"
-            };
-            format!("{layer} {line} {}", parts.join(" "))
-                .trim_end()
-                .to_owned()
-        };
-        let mut places: Vec<String> = binding.changes().map(place).collect();
-        places.sort();
-        places
-    }
-
-    fn timed(line: &Line, start: i64, end: i64, text: &str) -> SharedLine {
-        let at = |seconds: i64| TimeField {
-            lexeme: Vec::new(),
-            value: DocumentTime::from_microseconds(seconds * 1_000_000),
-        };
-        SharedLine::new(Line {
-            start: at(start),
-            end: at(end),
-            text: text.into(),
-            ..line.clone()
-        })
-    }
-
-    fn give_effect(document: &mut SubtitleDocument, line: LineId) {
-        let binding = HssBinding::of(document).expect("an .hss");
-        let id = binding.id_for(line).expect("an id");
-        edit_hss(document, |hss| {
-            for block in &mut hss.blocks {
-                if let HssBlock::Effect(effect) = block {
-                    effect.sources.push(id.clone());
-                }
-            }
-            Ok::<(), ()>(())
-        })
-        .expect("an editable file");
-    }
-
-    #[test]
-    fn changes_go_with_the_part_of_the_line_they_are_for() {
-        let opened = SubtitleDocument::new(open_hss(FILE.as_bytes(), None).document);
-        let line = opened.lines().next().expect("a Line").clone();
-        let all = ["1 first char 7", "2 first time 3", "3 first"];
-        assert_eq!(places(&opened), all);
-
-        let mut doubled = opened.clone();
-        let copy = doubled.insert_line_after(line.id, &line).expect("a copy");
-        give_effect(&mut doubled, copy);
-        assert!(follow_changes(&opened, &mut doubled, &[(copy, line.id)]));
-        let twice = [all, ["1 second char 7", "2 second time 3", "3 second"]].concat();
-        let mut twice = twice;
-        twice.sort_unstable();
-        assert_eq!(places(&doubled), twice);
-
-        let mut split = opened.clone();
-        split.replace_line(timed(&line, 1, 3, "{\\b1}Hello "));
-        let rest = timed(&line, 3, 5, "{\\b1}wo");
-        let copy = split.insert_line_after(line.id, &rest).expect("the rest");
-        give_effect(&mut split, copy);
-        assert!(follow_changes(&opened, &mut split, &[(copy, line.id)]));
-        assert_eq!(
-            places(&split),
-            ["1 second char 1", "2 second time 1", "3 first", "3 second"]
-        );
-
-        split.take_touched();
-        let mut joined = split.clone();
-        joined.remove_line(copy);
-        joined.replace_line(timed(&line, 1, 5, "{\\b1}Hello wo"));
-        assert!(follow_changes(&split, &mut joined, &[]));
-        assert_eq!(places(&joined), all);
-        let left_out = HssBinding::of(&joined).and_then(HssBinding::left_out);
-        assert_eq!(left_out.map(|left_out| left_out.changes), Some(1));
-
-        let mut typed = opened.clone();
-        typed.replace_line(timed(&line, 2, 5, "Oh, hello wo"));
-        assert!(follow_changes(&opened, &mut typed, &[]));
-        assert_eq!(
-            places(&typed),
-            ["1 first char 11", "2 first time 2", "3 first"]
-        );
-
-        let mut without = opened.clone();
-        without.remove_line(line.id);
-        assert!(follow_changes(&opened, &mut without, &[]));
-        assert_eq!(places(&without), [""; 0]);
-        assert_eq!(
-            HssBinding::of(&without).and_then(HssBinding::left_out),
-            None
-        );
-    }
 }

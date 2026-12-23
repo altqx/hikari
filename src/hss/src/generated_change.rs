@@ -173,10 +173,14 @@ impl ChangePlace {
     }
 
     /// Its first unit in the one of `parts` that has it, where `parts` are the units of `before`, taken apart in order.
+    /// Tags don't count, nor does empty text that the cut left.
     pub fn unit_in(&self, before: &[String], parts: &[Vec<String>]) -> Option<(usize, Self)> {
         let (text, number) = (self.unit.as_ref()?, self.unit_number()?);
-        if !before.iter().eq(parts.iter().flatten()) || before.get(number - 1) != Some(text) {
+        if before.get(number - 1) != Some(text) {
             return None;
+        }
+        if !before.iter().eq(parts.iter().flatten()) {
+            return self.unit_with_its_first_character(before, number, parts);
         }
         let mut left = number;
         let part = parts.iter().position(|part| {
@@ -185,6 +189,31 @@ impl ChangePlace {
             is_in
         })?;
         Some((part, self.with_unit_number(left)))
+    }
+
+    fn unit_with_its_first_character(
+        &self,
+        before: &[String],
+        number: usize,
+        parts: &[Vec<String>],
+    ) -> Option<(usize, Self)> {
+        let all: String = before.iter().map(|unit| seen(unit)).collect();
+        let still: String = parts.iter().flatten().map(|unit| seen(unit)).collect();
+        if all != still || seen(&before[number - 1]).is_empty() {
+            return None;
+        }
+        let at: usize = before[..number - 1].iter().map(|u| seen(u).len()).sum();
+        let units = parts.iter().enumerate();
+        let units = units.flat_map(|(part, units)| (1..).zip(units).map(move |unit| (part, unit)));
+        let mut end = 0;
+        let mut units = units.filter(|(_, (_, unit))| {
+            end += seen(unit).len();
+            at < end
+        });
+        let (part, (number, unit)) = units.next()?;
+        let mut place = self.with_unit_number(number);
+        place.unit = Some(unit.clone());
+        Some((part, place))
     }
 
     /// Its first unit where `joined` ends with the units it was counted in.
@@ -240,6 +269,16 @@ impl ChangePlace {
         }
         true
     }
+}
+
+/// The text without its tags and spaces.
+fn seen(text: &str) -> String {
+    let mut parts = text.split('{');
+    let first = parts.next().unwrap_or_default().to_owned();
+    let shown = parts.fold(first, |shown, part| {
+        shown + part.split_once('}').map_or(part, |(_, text)| text)
+    });
+    shown.split_whitespace().collect()
 }
 
 /// Where the unit `at` of `before` is in `after`.

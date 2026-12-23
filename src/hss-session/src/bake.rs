@@ -1,4 +1,5 @@
 use crate::binding::HssBinding;
+use crate::change_follow::note_left_out;
 use crate::changes::{changes_in_lines, take_changes};
 use crate::edit::{HssEditError, edit_hss};
 use crate::effects::release_sources;
@@ -9,8 +10,8 @@ use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CURRENT_ENGINE, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock, HssBlock,
-    HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
+    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock,
+    HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
@@ -465,7 +466,8 @@ pub fn bake_all(
 }
 
 /// Removes the effects of `sources`, which stay as ordinary Lines, and takes them out of their motion blocks, whose
-/// other Lines keep moving. Gives how many blocks changed.
+/// other Lines keep moving. The changes of their generated Lines go too, see [`HssBinding::left_out`]. Gives how many
+/// blocks changed.
 pub fn remove_effects(
     document: &mut SubtitleDocument,
     sources: &[LineId],
@@ -483,11 +485,22 @@ pub fn remove_effects(
     let is_motion = |block: &HssBlock| matches!(block, HssBlock::Motion(_));
     let moves = |id: &HssId| is_motion(&binding.hss.blocks[generators[id]]);
     let still: Vec<HssId> = ids.iter().map(|(_, id)| id.clone()).filter(moves).collect();
+    let id_at = |at: usize| binding.hss.blocks[at].id();
+    let removed: HashSet<&HssId> = blocks.iter().filter_map(|at| id_at(*at)).collect();
+    let is_of_removed = |change: &&ChangeBlock| {
+        let maker = generators.get(&change.source).and_then(|at| id_at(*at));
+        removed.contains(&change.by)
+            || (still.contains(&change.source) && maker == Some(&change.by))
+    };
+    let changes = binding.changes().filter(is_of_removed);
+    let changes: HashSet<HssId> = changes.map(|change| change.id.clone()).collect();
     edit_hss(document, |hss| {
         remove_blocks(hss, &blocks);
         release_sources(hss, &still, is_motion);
+        take_changes(hss, &changes);
         Ok(())
     })?;
+    note_left_out(document, changes.len());
     Ok(count)
 }
 

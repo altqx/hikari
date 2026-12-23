@@ -4,10 +4,11 @@ use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{FrameAnimations, LegacyTimebase, split_into_frames};
 use hikari_hss::{
     BlockMeta, CompileOptions, CompileRun, EffectBlock, EffectKind, ExtraItem, GeneratedAssLine,
-    GeneratorContext, GeneratorProvider, HssBlock, HssId, NoopGeneratorProvider, compile_to_ass,
-    encode_block, parse_hss,
+    GeneratorContext, GeneratorProvider, HssBlock, HssId, NoopGeneratorProvider, SourceTimes,
+    change_place, compile_to_ass, encode_block, parse_hss,
 };
 use hikari_motion_data::FrameTimes;
+use hikari_subtitle::DocumentTime;
 use hikari_visual_tools::{Colour, GlowLayer, LayerOptions, UnderBorder, build_layer_stacks};
 
 const HEAD: &str = "HikariSub Source 1\nseed: q4m7d2xa\nplayres: 1280 720\n\n\
@@ -69,6 +70,25 @@ fn made_by_tool(tool: impl FnOnce(&mut DocumentSession)) -> Vec<GeneratedAssLine
     made.map(|line| generated_line(line)).collect()
 }
 
+/// The place of each Line, and the Lines as a tool makes them.
+fn without_places(made: Vec<GeneratedAssLine>) -> (Vec<String>, Vec<GeneratedAssLine>) {
+    let times = SourceTimes {
+        start: DocumentTime::from_microseconds(1_030_000),
+        end: DocumentTime::from_microseconds(1_400_000),
+    };
+    let place = |at| {
+        let (_, place) = change_place(&made, at, times).expect("a place");
+        let parts = place.parts.iter().map(ToString::to_string);
+        parts.collect::<Vec<_>>().join(" ")
+    };
+    let places = (0..made.len()).map(place).collect();
+    let lines = made.into_iter().map(|line| GeneratedAssLine {
+        place: None,
+        ..line
+    });
+    (places, lines.collect())
+}
+
 #[test]
 fn a_layers_block_makes_what_the_tool_makes_on_an_ass() {
     let red = Some(Colour {
@@ -108,17 +128,22 @@ fn a_layers_block_makes_what_the_tool_makes_on_an_ass() {
         shadow: true,
         ..LayerOptions::default()
     };
-    for (options, count) in [
-        (LayerOptions::default(), 3),
-        (everything, 8),
-        (shadow_only, 5),
+    let shadows = ["shadow 4", "shadow 3", "shadow 2", "shadow 1", "text"];
+    let every_part = [
+        &["glow 1", "glow 2", "shadow 3", "shadow 2", "shadow 1"][..],
+        &["second-border", "border", "text"],
+    ];
+    for (options, expected) in [
+        (LayerOptions::default(), vec!["glow 1", "border", "text"]),
+        (everything, every_part.concat()),
+        (shadow_only, shadows.to_vec()),
     ] {
         let items = layer_items(&options);
         assert_eq!(layer_options(&items), Ok(options.clone()));
-        let by_block = made_by_block(EffectKind::Layers, items, &[]);
+        let (places, by_block) = without_places(made_by_block(EffectKind::Layers, items, &[]));
         let by_tool = made_by_tool(|session| build_layer_stacks(session, &options, None).unwrap());
         assert_eq!(by_block, by_tool);
-        assert_eq!(by_block.len(), count, "{options:?}");
+        assert_eq!(places, expected, "{options:?}");
     }
 }
 
@@ -128,12 +153,14 @@ fn a_frames_block_makes_what_the_tool_makes_on_an_ass() {
     let times = starts.iter().map(|ms| *ms as i32).collect();
     let timebase = LegacyTimebase::new(times, 24000.0 / 1001.0);
     for animations in [FrameAnimations::Keep, FrameAnimations::Bake] {
-        let by_block = made_by_block(EffectKind::Frames, frames_items(animations), &starts);
+        let made = made_by_block(EffectKind::Frames, frames_items(animations), &starts);
+        let (places, by_block) = without_places(made);
         let by_tool = made_by_tool(|session| {
             split_into_frames(session, &timebase, animations, None).unwrap();
         });
         assert_eq!(by_block, by_tool);
         assert_eq!(by_block.len(), 9);
+        assert_eq!(places[..3], ["time 0.01", "time 0.06", "time 0.1"]);
         assert!(by_block.iter().all(|line| !line.extradata.is_empty()));
     }
 }

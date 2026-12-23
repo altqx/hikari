@@ -6,8 +6,8 @@ use crate::generated::{GeneratedView, MadeLines, SourceState};
 use crate::project::{OriginKind, shown_style_name};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    BlockMeta, ChangeBlock, GeneratedAssLine, HssBlock, HssDocument, HssId,
-    LineChange, SourceTimes, change_place,
+    BlockMeta, ChangeBlock, GeneratedAssLine, HssBlock, HssDocument, HssId, LineChange,
+    SourceTimes, change_place,
 };
 use hikari_subtitle::LineId;
 use std::collections::HashSet;
