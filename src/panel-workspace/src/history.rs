@@ -1,23 +1,22 @@
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, accesskit,
+    div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
 use hikari_i18n::FluentArgs;
-use hikari_shell::qt_controls::primary_button;
+use hikari_shell::controls::Button;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
     LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use std::borrow::Cow;
 
 pub const PANEL_HISTORY: &str = "History";
 
-const MARGIN: f32 = 12.0;
 const SPACING: f32 = 8.0;
 const ROW_HEIGHT: f32 = 26.0;
 const INDEX_WIDTH: f32 = 22.0;
@@ -218,6 +217,29 @@ impl HistoryPanelView {
         }
     }
 
+    fn spoken_step(
+        &self,
+        name: &str,
+        touched: Option<&str>,
+        current: bool,
+        cx: &App,
+    ) -> SharedString {
+        let label = match touched {
+            Some(touched) => format!("{name}, {touched}"),
+            None => name.to_owned(),
+        };
+        if !current {
+            return label.into();
+        }
+        let mut args = FluentArgs::new();
+        args.set("arg1", label);
+        self.i18n
+            .read(cx)
+            .runtime()
+            .format("main-window-current-d91717a9", &args)
+            .into()
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "up" => self.select_previous(cx),
@@ -259,6 +281,10 @@ impl HistoryPanelView {
 
         let mut row = div()
             .id(("history-step", index))
+            .role(accesskit::Role::ListItem)
+            .aria_label(self.spoken_step(&name, touched.as_deref(), current, cx))
+            .aria_selected(highlighted)
+            .when(highlighted, |row| row.aria_active_descendant())
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -275,7 +301,7 @@ impl HistoryPanelView {
                     .w(px(INDEX_WIDTH))
                     .flex_none()
                     .flex()
-                    .justify_end()
+                    .justify_end_for(dir)
                     .text_color(ink(roles.muted()))
                     .child(SharedString::from((index + 1).to_string())),
             )
@@ -340,6 +366,7 @@ impl Panel for HistoryPanelView {
 impl Render for HistoryPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
         let list_focused = self.focus_handle.is_focused(window);
         let rows: Vec<_> = self
             .steps
@@ -350,17 +377,15 @@ impl Render for HistoryPanelView {
         let document_name = self.document_name(cx).map(SharedString::from);
         let count = SharedString::from(self.count_label(cx));
         let can_go = !self.steps.is_empty() && !self.on_current_step();
-        let go = primary_button(
+        let go = Button::new(
             "hikari-history-go",
             SharedString::from(self.go_to_step_label(cx)),
-            can_go,
-            cx,
         )
-        .when(can_go, |button| {
-            button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.go_to_selected_step(cx);
-            }))
-        });
+        .primary()
+        .disabled(!can_go)
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.go_to_selected_step(cx);
+        }));
 
         div()
             .id("hikari-history-panel")
@@ -368,11 +393,12 @@ impl Render for HistoryPanelView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
-            .p(px(MARGIN))
+            .p(panel_padding_px())
             .type_role(TypeRole::BODY, cx)
             .flex()
             .flex_col()
             .gap(px(SPACING))
+            .text_align_for(dir)
             .text_color(colour_to_rgba(roles.text()))
             .children(document_name.map(|name| {
                 div()
@@ -400,6 +426,13 @@ impl Render for HistoryPanelView {
                     .child(
                         div()
                             .id("hikari-history-list")
+                            .role(accesskit::Role::List)
+                            .aria_label(
+                                self.i18n
+                                    .read(cx)
+                                    .get("main-window-history-ad218f7e")
+                                    .into_owned(),
+                            )
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
@@ -408,7 +441,7 @@ impl Render for HistoryPanelView {
                             .children(rows),
                     ),
             )
-            .child(div().flex().child(go))
+            .child(div().flex().flex_row_for(dir).child(go))
     }
 }
 

@@ -1,21 +1,26 @@
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
-    ScrollDelta, ScrollEvent, SharedString, Stateful, Window, accesskit, canvas, div, point,
-    prelude::*, px, size,
+    App, Bounds, ContentMask, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
+use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused};
-use super::style::{ControlColours, focus_outline, rgba, with_opacity};
+use super::style::{
+    CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
+};
+use crate::i18n_layout::program_direction;
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
 const HANDLE: f32 = 12.0;
 const HANDLE_PRESSED: f32 = 14.0;
 const GROOVE: f32 = 3.0;
+const FUSION_TOP_SHADOW: Colour = Colour::from_rgba(0, 0, 0, 18);
 
 #[derive(Default)]
 struct Drag {
@@ -365,17 +370,24 @@ impl RenderOnce for Slider {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ProgressLook {
+    Flat,
+    Fusion,
+}
+
 /// qt-final's run progress bar: a raised track with a 1 px line border and an accent fill;
-/// `None` slides a 30 % block across it every 1.2 s.
+/// `None` slides a 30 % block across it every 1.2 s. [`ProgressBar::fusion`] gives Qt's own look.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
     aria_label: Option<SharedString>,
     fraction: Option<f32>,
     height: f32,
+    look: ProgressLook,
 }
 
-const BUSY_TURN: Duration = Duration::from_millis(1200);
+const BUSY_TURN: f32 = 1.2;
 const BUSY_ARC_STEPS: usize = 16;
 
 impl ProgressBar {
@@ -385,7 +397,16 @@ impl ProgressBar {
             aria_label: None,
             fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
             height: 6.0,
+            look: ProgressLook::Flat,
         }
+    }
+
+    /// The Fusion style's `ProgressBar`, for the places where qt-final left it as it is: 24 px
+    /// high with an accent gradient; `None` moves slanted bands across a full bar.
+    pub fn fusion(mut self) -> Self {
+        self.height = CONTROL_HEIGHT;
+        self.look = ProgressLook::Fusion;
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -401,48 +422,24 @@ impl ProgressBar {
 
 impl RenderOnce for ProgressBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = ControlColours::active(cx);
-        let mut track = div()
+        if self.fraction.is_none() {
+            window.request_animation_frame();
+        }
+        let track = div()
             .id(self.id)
             .role(accesskit::Role::ProgressIndicator)
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(1.0)
+            .when_some(self.fraction, |track, fraction| {
+                track.aria_numeric_value(f64::from(fraction))
+            })
+            .when_some(self.aria_label, |track, label| track.aria_label(label))
             .relative()
-            .h(px(self.height))
-            .min_w(px(60.0))
-            .rounded(px(1.0))
-            .bg(rgba(c.raised))
-            .border_1()
-            .border_color(rgba(c.line))
-            .overflow_hidden();
-        if let Some(label) = self.aria_label {
-            track = track.aria_label(label);
+            .h(px(self.height));
+        match self.look {
+            ProgressLook::Flat => flat_progress(track, self.fraction, cx),
+            ProgressLook::Fusion => fusion_progress(track, self.fraction, cx),
         }
-        match self.fraction {
-            Some(fraction) => {
-                track = track.aria_numeric_value(f64::from(fraction)).child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(fraction))
-                        .bg(rgba(c.accent)),
-                );
-            }
-            None => {
-                let period = Duration::from_millis(1200).as_secs_f32();
-                let t = (animation_clock() % period) / period;
-                window.request_animation_frame();
-                track = track.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(gpui::relative(0.3))
-                        .left(gpui::relative(-0.3 + 1.3 * t))
-                        .bg(rgba(c.accent)),
-                );
-            }
-        }
-        track
     }
 }
 
@@ -462,20 +459,19 @@ impl RenderOnce for BusyIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let colours = [(rgba(c.text), 0.75), (rgba(c.accent), 0.25)];
-        let turned = animation_clock() % BUSY_TURN.as_secs_f32() / BUSY_TURN.as_secs_f32();
+        let turned = animation_phase(BUSY_TURN);
         window.request_animation_frame();
-        gpui::canvas(
+        canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
                 let unit = bounds.size.width / 16.0;
                 let at = |turn: f32| {
                     let angle = turn * std::f32::consts::TAU;
-                    bounds.center()
-                        + gpui::point(unit * 6.5 * angle.cos(), unit * 6.5 * angle.sin())
+                    bounds.center() + point(unit * 6.5 * angle.cos(), unit * 6.5 * angle.sin())
                 };
                 let mut from = turned;
                 for (colour, share) in colours {
-                    let mut arc = gpui::PathBuilder::stroke(unit);
+                    let mut arc = PathBuilder::stroke(unit);
                     arc.move_to(at(from));
                     for step in 1..=BUSY_ARC_STEPS {
                         arc.line_to(at(from + share * step as f32 / BUSY_ARC_STEPS as f32));
@@ -490,6 +486,100 @@ impl RenderOnce for BusyIcon {
         .size(px(self.size))
         .flex_shrink_0()
     }
+}
+
+fn flat_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let fill = div().bg(rgba(c.accent));
+    track
+        .min_w(px(60.0))
+        .rounded(px(1.0))
+        .bg(rgba(c.raised))
+        .border_1()
+        .border_color(rgba(c.line))
+        .overflow_hidden()
+        .child(match fraction {
+            Some(fraction) => fill.h_full().w(relative(fraction)),
+            None => fill
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.3))
+                .left(relative(-0.3 + 1.3 * animation_phase(1.2))),
+        })
+}
+
+/// Qt turns the bar by 180 degrees in right-to-left languages, so its gradient turns over too.
+fn fusion_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let rtl = program_direction(cx).is_rtl();
+    let light = lighter(c.accent, 1.2);
+    let part = || div().absolute().top_0().rounded(px(2.0)).border_1();
+    let filled = fraction.unwrap_or(1.0);
+    track
+        .w_full()
+        .child(
+            part()
+                .size_full()
+                .bg(rgba(c.field))
+                .border_color(rgba(darker(c.panel, 1.4)))
+                .child(div().w_full().h(px(1.0)).bg(rgba(FUSION_TOP_SHADOW))),
+        )
+        .when(filled > 0.0, |bar| {
+            bar.child(
+                part()
+                    .map(|fill| if rtl { fill.right_0() } else { fill.left_0() })
+                    .h_full()
+                    .w(relative(filled))
+                    .border_color(rgba(darker(c.accent, 1.4)))
+                    .bg(linear_gradient(
+                        if rtl { 0.0 } else { 180.0 },
+                        linear_color_stop(rgba(light), 0.0),
+                        linear_color_stop(rgba(c.accent), 1.0),
+                    ))
+                    .when(fraction.is_none(), |fill| {
+                        fill.child(fusion_bands(with_opacity(light, 160.0 / 255.0), rtl))
+                    }),
+            )
+        })
+}
+
+/// The slanted bands of Fusion's 31 px wide `progressmask.png`, moving by one picture every 750 ms.
+fn fusion_bands(colour: Colour, rtl: bool) -> impl IntoElement {
+    const PERIOD: f32 = 31.0;
+    const TOP: [f32; 2] = [7.0, 29.0];
+    const SLANT: f32 = 18.0;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), bounds.size.height);
+            let at = |x: f32, y: Pixels| {
+                let x = if rtl { width - x } else { x };
+                point(bounds.origin.x + px(x), bounds.origin.y + y)
+            };
+            let start = (animation_phase(0.75) - 1.0) * PERIOD;
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for band in 0..=(width / PERIOD) as usize + 2 {
+                    let [left, right] = TOP.map(|x| start + band as f32 * PERIOD + x);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(at(left, px(0.0)));
+                    path.line_to(at(right, px(0.0)));
+                    path.line_to(at(right - SLANT, height));
+                    path.line_to(at(left - SLANT, height));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgba(colour));
+                    }
+                }
+            });
+        },
+    )
+    .size_full()
+}
+
+/// How far an endless animation of `seconds` is, from 0 to 1.
+fn animation_phase(seconds: f32) -> f32 {
+    (animation_clock() % seconds) / seconds
 }
 
 fn animation_clock() -> f32 {
@@ -522,7 +612,8 @@ pub fn scroll_thumb(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScrollBarStyle {
     /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track, at least as long as
-    /// the bar is wide (`minimumSize: width / height`).
+    /// the bar is wide (`minimumSize: width / height`), shown while hovered, dragged or scrolled
+    /// with the wheel unless [`ScrollBar::always_on`].
     #[default]
     Fusion,
     /// qt-final's `GridScrollBars`: a 6 px field-coloured track with a line border and a muted
@@ -530,57 +621,108 @@ pub enum ScrollBarStyle {
     Grid,
 }
 
+/// What a [`ScrollBar`] scrolls.
 #[derive(Clone)]
-enum Scrolled {
-    Area(gpui::ScrollHandle),
-    List(ListState),
+pub enum Scrolled {
+    Content(gpui::ScrollHandle),
+    List(gpui::ListState),
+}
+
+impl From<&gpui::ScrollHandle> for Scrolled {
+    fn from(handle: &gpui::ScrollHandle) -> Self {
+        Self::Content(handle.clone())
+    }
+}
+
+impl From<&gpui::ListState> for Scrolled {
+    fn from(list: &gpui::ListState) -> Self {
+        Self::List(list.clone())
+    }
 }
 
 impl Scrolled {
-    fn viewport(&self) -> f32 {
+    fn viewport_height(&self) -> f32 {
         f32::from(match self {
-            Self::Area(handle) => handle.bounds().size.height,
+            Self::Content(handle) => handle.bounds().size.height,
             Self::List(list) => list.viewport_bounds().size.height,
         })
     }
 
-    fn max_offset(&self) -> f32 {
+    fn hidden_height(&self) -> f32 {
         f32::from(match self {
-            Self::Area(handle) => handle.max_offset().y,
+            Self::Content(handle) => handle.max_offset().y,
             Self::List(list) => list.max_offset_for_scrollbar().y,
         })
     }
 
     fn offset(&self) -> Point<Pixels> {
         match self {
-            Self::Area(handle) => handle.offset(),
+            Self::Content(handle) => handle.offset(),
             Self::List(list) => list.scroll_px_offset_for_scrollbar(),
         }
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
         match self {
-            Self::Area(handle) => handle.set_offset(offset),
+            Self::Content(handle) => handle.set_offset(offset),
             Self::List(list) => list.set_offset_from_scrollbar(offset),
         }
     }
 }
 
-/// A vertical scroll bar for a `gpui::ScrollHandle` or a `gpui::list`, painted and dragged the way
-/// Qt did.
+/// A vertical scroll bar, painted and dragged the way Qt did.
 #[derive(IntoElement)]
 pub struct ScrollBar {
     id: ElementId,
     handle: Scrolled,
     style: ScrollBarStyle,
     thickness: f32,
+    always_on: bool,
 }
+
+const SCROLL_BAR_OPACITY: f32 = 0.75;
+const SCROLL_BAR_STAY: Duration = Duration::from_millis(450);
+const SCROLL_BAR_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct ScrollDrag {
     grab: Option<f32>,
     track: Option<Bounds<Pixels>>,
     hovered: bool,
+    fade_start: Option<Instant>,
+    fade: Option<Task<()>>,
+}
+
+impl ScrollDrag {
+    fn in_use(&self) -> bool {
+        self.grab.is_some() || self.hovered
+    }
+
+    fn fade_later(&mut self, cx: &mut Context<Self>) {
+        self.fade_start = Some(cx.background_executor().now() + SCROLL_BAR_STAY);
+        self.fade = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SCROLL_BAR_STAY).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+        cx.notify();
+    }
+
+    fn visibility(&self, now: Instant) -> f32 {
+        if self.in_use() {
+            return 1.0;
+        }
+        self.fade_start.map_or(0.0, |start| {
+            let faded = now.saturating_duration_since(start).as_secs_f32();
+            (1.0 - faded / SCROLL_BAR_FADE.as_secs_f32()).max(0.0)
+        })
+    }
+
+    fn is_fading(&self, now: Instant) -> bool {
+        !self.in_use()
+            && self
+                .fade_start
+                .is_some_and(|start| now >= start && now < start + SCROLL_BAR_FADE)
+    }
 }
 
 struct ThumbGeometry {
@@ -591,8 +733,8 @@ struct ThumbGeometry {
 }
 
 fn thumb_geometry(handle: &Scrolled, track: Bounds<Pixels>, minimum: f32) -> Option<ThumbGeometry> {
-    let viewport = handle.viewport();
-    let content = viewport + handle.max_offset();
+    let viewport = handle.viewport_height();
+    let content = viewport + handle.hidden_height();
     if content <= viewport + 0.5 {
         return None;
     }
@@ -615,22 +757,20 @@ fn thumb_geometry(handle: &Scrolled, track: Bounds<Pixels>, minimum: f32) -> Opt
 impl ScrollBar {
     pub const THICKNESS: f32 = 6.0;
 
-    pub fn vertical(id: impl Into<ElementId>, handle: &gpui::ScrollHandle) -> Self {
+    pub fn vertical(id: impl Into<ElementId>, scrolled: impl Into<Scrolled>) -> Self {
         Self {
             id: id.into(),
-            handle: Scrolled::Area(handle.clone()),
+            handle: scrolled.into(),
             style: ScrollBarStyle::Fusion,
             thickness: Self::THICKNESS,
+            always_on: false,
         }
     }
 
-    pub fn for_list(id: impl Into<ElementId>, list: &ListState) -> Self {
-        Self {
-            id: id.into(),
-            handle: Scrolled::List(list.clone()),
-            style: ScrollBarStyle::Fusion,
-            thickness: Self::THICKNESS,
-        }
+    /// QML's `policy: ScrollBar.AlwaysOn`.
+    pub fn always_on(mut self) -> Self {
+        self.always_on = true;
+        self
     }
 
     /// The thumb's width; a bar whose QML sets `width: 6` keeps Fusion's padding and draws 2 px.
@@ -658,20 +798,30 @@ impl RenderOnce for ScrollBar {
             ScrollBarStyle::Fusion => thickness + 2.0 * pad,
             ScrollBarStyle::Grid => 24.0,
         };
-        let dragging = drag.read(cx).grab.is_some();
-        let (thumb_colour, rest, lit) = match self.style {
-            ScrollBarStyle::Fusion => (c.line, 0.75, 0.75),
-            ScrollBarStyle::Grid => (if dragging { c.text } else { c.muted }, 0.6, 0.9),
-        };
-        let thumb_opacity = if dragging || drag.read(cx).hovered {
-            lit
-        } else {
-            rest
+        let state = drag.read(cx);
+        let (thumb_colour, thumb_opacity) = match self.style {
+            ScrollBarStyle::Fusion if self.always_on => (c.line, SCROLL_BAR_OPACITY),
+            ScrollBarStyle::Fusion => {
+                let now = cx.background_executor().now();
+                if state.is_fading(now) {
+                    window.request_animation_frame();
+                }
+                (c.line, SCROLL_BAR_OPACITY * state.visibility(now))
+            }
+            ScrollBarStyle::Grid => (
+                if state.grab.is_some() {
+                    c.text
+                } else {
+                    c.muted
+                },
+                if state.in_use() { 0.9 } else { 0.6 },
+            ),
         };
         let thumb_ink = rgba(with_opacity(thumb_colour, thumb_opacity));
 
         let recorder = drag.clone();
         let painter = self.handle.clone();
+        let wheel = drag.clone();
         let lane = div().relative().size_full().child(
             canvas(
                 move |bounds, _, cx| recorder.update(cx, |d, _| d.track = Some(bounds)),
@@ -686,6 +836,18 @@ impl RenderOnce for ScrollBar {
                                 .corner_radii(gpui::Corners::all(px(thickness / 2.0))),
                         );
                     }
+                    window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let before = painter.offset().y;
+                        let (painter, wheel) = (painter.clone(), wheel.clone());
+                        cx.defer(move |cx| {
+                            if painter.offset().y != before {
+                                wheel.update(cx, |d, cx| d.fade_later(cx));
+                            }
+                        });
+                    });
                 },
             )
             .absolute()
@@ -702,7 +864,7 @@ impl RenderOnce for ScrollBar {
                 let hovered = *hovered;
                 hover.update(cx, |d, cx| {
                     d.hovered = hovered;
-                    cx.notify();
+                    d.fade_later(cx);
                 });
             });
         if self.style == ScrollBarStyle::Grid {
@@ -749,9 +911,12 @@ impl RenderOnce for ScrollBar {
                 }
             },
             move |window, cx| {
-                if drag.update(cx, |d, _| d.grab.take()).is_some() {
-                    window.refresh();
-                }
+                drag.update(cx, |d, cx| {
+                    if d.grab.take().is_some() {
+                        d.fade_later(cx);
+                        window.refresh();
+                    }
+                });
             },
         ));
         bar.child(lane)
@@ -782,7 +947,7 @@ fn scroll_to(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Context, Modifiers, PlatformInput, TestAppContext};
+    use gpui::{Modifiers, PlatformInput, TestAppContext};
 
     use super::*;
     use crate::theme_bridge::ensure_theme_initialized;
@@ -841,6 +1006,38 @@ mod tests {
         cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.0), 80.0);
+    }
+
+    #[gpui::test]
+    fn a_scroll_bar_stays_a_moment_after_use_and_then_fades(cx: &mut TestAppContext) {
+        let bar = cx.new(|_| ScrollDrag::default());
+        let visibility = |cx: &mut TestAppContext| {
+            let now = cx.background_executor.now();
+            bar.read_with(cx, |bar, _| bar.visibility(now))
+        };
+        let wait = |cx: &mut TestAppContext, ms| {
+            cx.background_executor
+                .advance_clock(Duration::from_millis(ms));
+        };
+        assert_eq!(visibility(cx), 0.0);
+
+        bar.update(cx, |bar, _| bar.grab = Some(0.0));
+        wait(cx, 5000);
+        assert_eq!(visibility(cx), 1.0);
+
+        bar.update(cx, |bar, cx| {
+            bar.grab = None;
+            bar.fade_later(cx);
+        });
+        wait(cx, 440);
+        assert_eq!(visibility(cx), 1.0);
+        bar.update(cx, |bar, cx| bar.fade_later(cx));
+        wait(cx, 440);
+        assert_eq!(visibility(cx), 1.0);
+        wait(cx, 110);
+        assert!((visibility(cx) - 0.5).abs() < 0.01);
+        wait(cx, 100);
+        assert_eq!(visibility(cx), 0.0);
     }
 
     #[test]

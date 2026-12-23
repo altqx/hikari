@@ -114,6 +114,12 @@ pub fn cycle_panels_in(window: &Window, reverse: bool, cx: &mut App) -> bool {
     true
 }
 
+/// The panel with keyboard focus in the workspace owning `window`, its header included.
+pub fn focused_panel_in(window: &Window, cx: &App) -> Option<String> {
+    let workspace = workspace_for_window(window.window_handle().window_id(), cx)?;
+    workspace.read(cx).focused_panel_or_header(window, cx)
+}
+
 type MarkTabFocus = dyn Fn(&mut Window, &mut App);
 
 struct TabFocusMarker(std::rc::Rc<MarkTabFocus>);

@@ -49,7 +49,7 @@ pub use service::{
     FontRequest, FontServiceEnvironment, FontServicePort, NameMatch, ReimportCheck, RequestReport,
     ResolvedFace, SelectionStage, SystemFace,
 };
-pub use session::{SessionFonts, sha256_bytes, sha256_hex};
+pub use session::{SessionFonts, memory_fonts, sha256_bytes, sha256_hex};
 pub use sfnt::{
     external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap, measure_face_extents,
     outline_face_text, read_face_names,

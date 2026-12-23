@@ -63,7 +63,7 @@ fn tab_arg(args: &Value) -> Result<TabId, CommandError> {
         .ok_or_else(|| CommandError::InvalidArgs("missing numeric `document` or `view`".into()))
 }
 
-fn window_arg(args: &Value) -> Result<WindowId, CommandError> {
+pub(crate) fn window_arg(args: &Value) -> Result<WindowId, CommandError> {
     args.get("window")
         .and_then(Value::as_u64)
         .and_then(|window| u32::try_from(window).ok())
@@ -160,33 +160,41 @@ fn tab_title(ws: &WorkspaceEntity, tab: TabId, cx: &App) -> Option<String> {
     }
 }
 
-/// qt-final `MoveTabMenu`: a row per other window, named after its current tab.
+/// A row per window other than the tab's own, named after its current tab. Choosing one moves the tab there.
+pub(crate) fn other_window_rows(tab: TabId, cx: &App) -> Vec<MenuItem> {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
+        return Vec::new();
+    };
+    let ws = workspace.0.read(cx);
+    let own = ws.tab_window(tab).unwrap_or_else(|| ws.active_window());
+    other_shell_windows(own, cx)
+        .into_iter()
+        .map(|window| {
+            let title = ws
+                .current_tab(window)
+                .and_then(|current| tab_title(ws, current, cx))
+                .unwrap_or_else(|| tr("home-home", cx));
+            let mut args = tab_json(tab);
+            args["window"] = json!(window.0);
+            LiteralMenuItem::new(MOVE_TO_WINDOW_CMD, title)
+                .args(args)
+                .icon("window-restore")
+                .into()
+        })
+        .collect()
+}
+
 fn move_to_window_submenu(tab: TabId, cx: &App) -> MenuItem {
-    let rows = cx.try_global::<WorkspaceHandle>().map(|handle| {
-        let ws = handle.0.read(cx);
-        let own = ws.tab_window(tab).unwrap_or_else(|| ws.active_window());
-        other_shell_windows(own, cx)
-            .into_iter()
-            .map(|window| {
-                let title = ws
-                    .current_tab(window)
-                    .and_then(|current| tab_title(ws, current, cx))
-                    .unwrap_or_else(|| tr("home-home", cx));
-                let mut args = tab_json(tab);
-                args["window"] = json!(window.0);
-                LiteralMenuItem::new(MOVE_TO_WINDOW_CMD, title)
-                    .args(args)
-                    .icon("window-restore")
-                    .into()
-            })
-            .collect()
-    });
-    MenuItem::submenu(
+    let submenu = MenuItem::submenu(
         "moveTabToWindowMenu",
         "tabs-move-tab-to-window",
-        rows.unwrap_or_default(),
+        other_window_rows(tab, cx),
     )
-    .submenu_icon("tab-to-window")
+    .submenu_icon("tab-to-window");
+    match shortcut_for("GLOBAL_MOVE_TAB_TO_WINDOW", cx) {
+        Some(keys) => submenu.submenu_detail(keys),
+        None => submenu,
+    }
 }
 
 /// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip.
@@ -418,10 +426,7 @@ mod tests {
     }
 
     fn window_rows(tab: impl Into<TabId>, cx: &App) -> Vec<LiteralMenuItem> {
-        let MenuItem::Submenu { items, .. } = move_to_window_submenu(tab.into(), cx) else {
-            unreachable!("a submenu row")
-        };
-        items
+        other_window_rows(tab.into(), cx)
             .into_iter()
             .filter_map(|item| match item {
                 MenuItem::Literal(row) => Some(*row),

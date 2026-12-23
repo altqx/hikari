@@ -280,7 +280,7 @@ impl ProgressCard {
             .child(lines)
             .when(overflows, |frame| {
                 frame.child(if long {
-                    ScrollBar::for_list("automation-card-log-bar", &self.long_log)
+                    ScrollBar::vertical("automation-card-log-bar", &self.long_log)
                 } else {
                     ScrollBar::vertical("automation-card-log-bar", &self.short_log)
                 })

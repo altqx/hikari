@@ -2,7 +2,7 @@
 pub(crate) struct NumberSpec {
     pub min: i64,
     pub max: i64,
-    pub unit_ftl: Option<&'static str>,
+    pub unit: Option<ChoiceLabel>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +17,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 20,
             max: 150,
-            unit_ftl: Some("options-characters"),
+            unit: Some(ChoiceLabel::Ftl("options-characters")),
         },
     ),
     (
@@ -25,7 +25,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 2,
             max: 1000000,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -33,7 +33,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 5,
             max: 3600,
-            unit_ftl: Some("options-seconds"),
+            unit: Some(ChoiceLabel::Ftl("options-seconds")),
         },
     ),
     (
@@ -41,7 +41,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 100,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -49,7 +49,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 100,
-            unit_ftl: Some("options-cps"),
+            unit: Some(ChoiceLabel::Ftl("options-cps")),
         },
     ),
     (
@@ -57,7 +57,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 100,
-            unit_ftl: Some("options-cps"),
+            unit: Some(ChoiceLabel::Ftl("options-cps")),
         },
     ),
     (
@@ -65,7 +65,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 1000,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -73,7 +73,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 20,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -81,7 +81,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: -100000,
             max: 100000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -89,7 +89,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: -100000,
             max: 100000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -97,7 +97,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 50,
             max: 400,
-            unit_ftl: None,
+            unit: Some(ChoiceLabel::Literal("%")),
         },
     ),
     (
@@ -105,7 +105,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 100,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -113,7 +113,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 100,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -121,7 +121,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: -50000000,
             max: 50000000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -129,7 +129,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 400,
             max: 5000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -137,7 +137,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 10000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -145,7 +145,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 10000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -153,7 +153,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 100,
             max: 60000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -161,7 +161,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 5,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -169,7 +169,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 10,
             max: 10000,
-            unit_ftl: Some("options-cs"),
+            unit: Some(ChoiceLabel::Ftl("options-cs")),
         },
     ),
     (
@@ -177,7 +177,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 10000,
-            unit_ftl: Some("options-files-3835c767"),
+            unit: Some(ChoiceLabel::Ftl("options-files-3835c767")),
         },
     ),
     (
@@ -185,7 +185,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 30,
             max: 1000,
-            unit_ftl: Some("options-ms"),
+            unit: Some(ChoiceLabel::Ftl("options-ms")),
         },
     ),
     (
@@ -193,7 +193,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 3000,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -201,7 +201,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 1,
             max: 3000,
-            unit_ftl: None,
+            unit: None,
         },
     ),
     (
@@ -209,7 +209,7 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         NumberSpec {
             min: 0,
             max: 5,
-            unit_ftl: None,
+            unit: None,
         },
     ),
 ];
@@ -298,6 +298,90 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
             ChoiceLabel::Ftl("options-linear"),
             ChoiceLabel::Ftl("options-speech"),
             ChoiceLabel::Ftl("options-logarithmic"),
+        ],
+    ),
+    (
+        "video.scrollAction",
+        &[
+            ChoiceLabel::Ftl("options-zooms-the-video"),
+            ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
+            ChoiceLabel::Ftl("options-pans-the-video"),
+            ChoiceLabel::Ftl("options-pans-the-video-x-and"),
+            ChoiceLabel::Ftl("options-does-nothing"),
+        ],
+    ),
+    (
+        "video.ctrlScrollAction",
+        &[
+            ChoiceLabel::Ftl("options-zooms-the-video"),
+            ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
+            ChoiceLabel::Ftl("options-pans-the-video"),
+            ChoiceLabel::Ftl("options-pans-the-video-x-and"),
+            ChoiceLabel::Ftl("options-does-nothing"),
+        ],
+    ),
+    (
+        "video.shiftScrollAction",
+        &[
+            ChoiceLabel::Ftl("options-zooms-the-video"),
+            ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
+            ChoiceLabel::Ftl("options-pans-the-video"),
+            ChoiceLabel::Ftl("options-pans-the-video-x-and"),
+            ChoiceLabel::Ftl("options-does-nothing"),
+        ],
+    ),
+    (
+        "video.moveToActiveLine",
+        &[
+            ChoiceLabel::Ftl("video-double-clicking-a-line-always"),
+            ChoiceLabel::Ftl("video-every-line-change"),
+            ChoiceLabel::Ftl("video-clicking-a-line-or-editing-ff0577c0"),
+            ChoiceLabel::Ftl("video-clicking-a-line-or-editing-e7496163"),
+            ChoiceLabel::Ftl("video-editing-line-when-paused"),
+            ChoiceLabel::Ftl("video-editing"),
+        ],
+    ),
+    (
+        "video.playAfterSelection",
+        &[
+            ChoiceLabel::Ftl("video-nothing"),
+            ChoiceLabel::Ftl("video-audio-to-the-line-end"),
+            ChoiceLabel::Ftl("video-video-and-audio-to-the-a2e07c81"),
+            ChoiceLabel::Ftl("video-video-and-audio-to-the-b85d6599"),
+        ],
+    ),
+    (
+        "video.missingMatrix",
+        &[
+            ChoiceLabel::Ftl("options-leave-it-unset"),
+            ChoiceLabel::Ftl("options-ask"),
+            ChoiceLabel::Ftl("options-set-it-to-the-video"),
+        ],
+    ),
+    (
+        "video.matrixMismatch",
+        &[
+            ChoiceLabel::Ftl("options-keep-the-subtitles"),
+            ChoiceLabel::Ftl("options-ask"),
+            ChoiceLabel::Ftl("options-set-it-to-the-video"),
+            ChoiceLabel::Ftl("options-convert-the-colours-and-set"),
+        ],
+    ),
+    (
+        "video.missingLayoutRes",
+        &[
+            ChoiceLabel::Ftl("options-leave-it-unset"),
+            ChoiceLabel::Ftl("options-ask"),
+            ChoiceLabel::Ftl("options-set-it-to-the-video"),
+            ChoiceLabel::Ftl("options-set-it-to-the-script"),
+        ],
+    ),
+    (
+        "video.layoutResMismatch",
+        &[
+            ChoiceLabel::Ftl("options-never-ask"),
+            ChoiceLabel::Ftl("options-ask-when-the-aspect-ratio"),
+            ChoiceLabel::Ftl("options-always-ask"),
         ],
     ),
 ];

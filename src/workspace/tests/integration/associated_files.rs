@@ -84,6 +84,18 @@ fn finds_the_video_beside_the_subtitles() {
 }
 
 #[test]
+fn a_video_opens_the_hss_rather_than_the_ass_exported_from_it() {
+    let dir = TempDir::new("source");
+    let video = dir.touch("ep01.mkv");
+    dir.touch("ep01.ass");
+    dir.touch("ep01.signs.ass");
+    dir.touch("ep01.srt");
+    let source = dir.touch("ep01.hss");
+    assert_eq!(find_same_named_file(&video, false), Some(source.clone()));
+    assert_eq!(find_same_named_file(&source, true), Some(video));
+}
+
+#[test]
 fn extensions_and_names_are_case_sensitive() {
     #[cfg(not(windows))]
     {

@@ -14,6 +14,7 @@ mod run_marks;
 pub mod settings;
 mod tab_scroll;
 pub mod view;
+mod wheel;
 
 pub use a11y::{GridTableSource, format_grid_panel_description};
 pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
@@ -43,7 +44,7 @@ pub use settings::{
     grid_font_size_px, grid_row_height_for_font_size, grid_tags_mode_from_i64,
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
-pub use tab_scroll::{grid_scroll_position, record_grid_scroll_position};
+pub use tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 pub use view::{
     GridActiveLineEvent, GridClickEvent, GridMinBodySizeChanged, GridPanelRegistration,
     GridPanelView, GridView, PANEL_GRID, column_header_ftl, column_tooltip_ftl,

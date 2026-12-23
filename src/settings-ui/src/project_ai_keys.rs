@@ -13,16 +13,18 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ControlColours, TextField, ToolButton, icon_element, label_height, rgba,
 };
-use hikari_shell::{CommandRegistry, OpenProject, active_theme, load_project_tier, window_project};
+use hikari_shell::{
+    CommandRegistry, LocaleDirectionExt as _, OpenProject, active_theme, load_project_tier,
+    program_direction, window_project,
+};
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
 use hikari_workspace::project_keys::{KeyName, KeySource, resolve_project_key};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{RowInput, SaveTyped};
 
-const WINDOW: WindowId = WindowId(0);
 const TYPING_PAUSE: Duration = Duration::from_millis(500);
 const PROVIDER_WIDTH: f32 = 140.0;
 const ENV_WIDTH: f32 = 160.0;
@@ -164,8 +166,8 @@ impl Field {
 }
 
 /// Returns whether `project.toml` changed.
-fn apply_key_name(id: &str, env: &str, entry: &str, cx: &App) -> bool {
-    let Some(project) = window_project(WINDOW, cx) else {
+fn apply_key_name(window: WindowId, id: &str, env: &str, entry: &str, cx: &App) -> bool {
+    let Some(project) = window_project(window, cx) else {
         return false;
     };
     let mut file = ProjectFile::open(&project.root);
@@ -177,9 +179,10 @@ fn apply_key_name(id: &str, env: &str, entry: &str, cx: &App) -> bool {
     current.unwrap_or_default() != name && file.set_ai_key_name(id, &name)
 }
 
-fn reload_project(cx: &mut App) {
-    if CommandRegistry::dispatch_global(RELOAD_COMMAND, &Value::Null, None, cx).is_err() {
-        load_project_tier(WINDOW, cx);
+fn reload_project(window: WindowId, cx: &mut App) {
+    let args = json!({ "window": window.0 });
+    if CommandRegistry::dispatch_global(RELOAD_COMMAND, &args, None, cx).is_err() {
+        load_project_tier(window, cx);
     }
 }
 
@@ -231,9 +234,10 @@ fn inline_bar(
     div()
         .w_full()
         .py(px(5.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
+        .ps_for(program_direction(cx), px(10.0))
+        .pe_for(program_direction(cx), px(6.0))
         .flex()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(8.0))
         .bg(rgba(c.raised))
@@ -270,7 +274,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(OpenProject, Arc<KeysState>)> {
-        let project = window_project(WINDOW, cx)?;
+        let project = window_project(self.shell_window, cx)?;
         let providers = cx
             .try_global::<ProjectKeyProviders>()
             .map(|p| (p.0)())
@@ -295,7 +299,7 @@ impl SettingsPanelView {
     }
 
     fn reload_keys(&mut self, cx: &mut Context<Self>) {
-        reload_project(cx);
+        reload_project(self.shell_window, cx);
         self.project_keys = None;
         cx.notify();
     }
@@ -309,10 +313,12 @@ impl SettingsPanelView {
     ) -> Entity<InputState> {
         let key = field.key(&row.id);
         let stored = field.stored(row);
-        if let Some(existing) = self.row_input(&key, stored, window, cx) {
+        let placeholder = self.keys_tr("project-none", cx);
+        if let Some(existing) =
+            self.row_input_with_placeholder(&key, stored, &placeholder, window, cx)
+        {
             return existing;
         }
-        let placeholder = self.keys_tr("project-none", cx);
         let state = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(stored.to_owned())
@@ -363,7 +369,7 @@ impl SettingsPanelView {
     }
 
     fn apply_names(&mut self, id: &str, env: &str, entry: &str, cx: &mut Context<Self>) {
-        if apply_key_name(id, env, entry, cx) {
+        if apply_key_name(self.shell_window, id, env, entry, cx) {
             self.reload_keys(cx);
         }
     }
@@ -467,7 +473,15 @@ impl SettingsPanelView {
                 .text_color(rgba(c.muted))
                 .child(self.keys_tr(id, cx))
         };
-        let columns = || div().w_full().flex().items_center().gap(px(8.0));
+        let dir = program_direction(cx);
+        let columns = || {
+            div()
+                .w_full()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(8.0))
+        };
         let mut table = div().w_full().flex().flex_col().gap(px(6.0)).child(
             columns()
                 .child(
@@ -547,6 +561,7 @@ impl SettingsPanelView {
                             .flex_1()
                             .min_w_0()
                             .flex()
+                            .flex_row_for(dir)
                             .items_center()
                             .gap(px(4.0))
                             .child(
@@ -578,6 +593,7 @@ impl SettingsPanelView {
             .w_full()
             .mt(px(6.0))
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .child(

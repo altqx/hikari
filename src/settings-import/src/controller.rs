@@ -8,7 +8,9 @@ use crate::plan::{
     Disposition, Plan, PlanOptions, Receipt, RowKind, apply_plan, build_plan, disposition_name,
     proposed_rows,
 };
-use crate::store::{Root, SettingsBackend, SettingsImportStore, Snapshot, StoreResult};
+use crate::store::{
+    Root, SettingsBackend, SettingsImportStore, Snapshot, SnapshotError, StoreResult,
+};
 
 /// Display view of one discovered legacy or Aegisub root folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +35,23 @@ pub struct RowView {
     pub reason: String,
     pub selectable: bool,
     pub paths: Vec<String>,
+}
+
+/// What the last step of [`SettingsImportController`] has to say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ImportStatus {
+    #[default]
+    Clear,
+    NothingFound,
+    NoSettingsIn(String),
+    Unreadable(SnapshotError),
+    Imported,
+    AlreadyInEffect,
+    SourcesChanged,
+    SettingsChanged,
+    StagingFailed,
+    NothingToRollBack,
+    RolledBack,
 }
 
 /// Change counters emitted by [`SettingsImportController`] when observable state updates.
@@ -166,7 +185,7 @@ pub struct SettingsImportController<B: SettingsBackend> {
     revision: String,
     chosen: BTreeSet<String>,
     interpretation: i32,
-    status: String,
+    status: ImportStatus,
     signals: ControllerSignals,
 }
 
@@ -183,7 +202,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             revision: String::new(),
             chosen: BTreeSet::new(),
             interpretation: 0,
-            status: String::new(),
+            status: ImportStatus::Clear,
             signals: ControllerSignals::default(),
         }
     }
@@ -298,7 +317,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         self.propose();
     }
 
-    pub fn status(&self) -> &str {
+    pub fn status(&self) -> &ImportStatus {
         &self.status
     }
 
@@ -331,29 +350,25 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         };
         self.roots = SettingsImportStore::<B>::discover_roots(list);
         self.signals.roots_changed += 1;
-        let msg = if self.roots.is_empty() {
-            "Nothing to import was found. Choose a folder.".to_owned()
+        self.set_status(if self.roots.is_empty() {
+            ImportStatus::NothingFound
         } else {
-            String::new()
-        };
-        self.set_status(msg);
+            ImportStatus::Clear
+        });
     }
 
     /// Adds a filesystem path or `file://` URL to the discovered root list.
     pub fn add_root(&mut self, folder: &str) -> bool {
         let path = parse_folder_input(folder);
         let Some(root) = SettingsImportStore::<B>::inspect_root(&path) else {
-            self.set_status(format!(
-                "{} holds no legacy settings (no “Config” or “Dictionary” folder).",
-                to_native_path_string(&path)
-            ));
+            self.set_status(ImportStatus::NoSettingsIn(to_native_path_string(&path)));
             return false;
         };
         if !self.roots.iter().any(|r| r.path == root.path) {
             self.roots.push(root);
             self.signals.roots_changed += 1;
         }
-        self.set_status(String::new());
+        self.set_status(ImportStatus::Clear);
         true
     }
 
@@ -371,11 +386,11 @@ impl<B: SettingsBackend> SettingsImportController<B> {
                 self.snapshot = Some(snap);
                 self.interpretation = 0;
                 self.propose();
-                self.set_status(String::new());
+                self.set_status(ImportStatus::Clear);
                 true
             }
             Err(err) => {
-                self.set_status(err);
+                self.set_status(ImportStatus::Unreadable(err));
                 false
             }
         }
@@ -433,38 +448,26 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         let result = store.activate(plan, &self.chosen, snapshot, &self.revision);
         match result {
             StoreResult::Activated => {
-                self.set_status(
-                    "Imported. The settings take effect when HikariSub starts again; a setting you change before then keeps your change. The legacy files were not changed.".to_owned(),
-                );
+                self.set_status(ImportStatus::Imported);
                 self.signals.state_changed += 1;
                 self.propose();
                 true
             }
             StoreResult::NoChange => {
-                self.set_status(
-                    "Nothing to import: the chosen settings are already in effect.".to_owned(),
-                );
+                self.set_status(ImportStatus::AlreadyInEffect);
                 true
             }
             StoreResult::StaleSources => {
-                self.set_status(
-                    "The legacy files changed since they were read. Read them again to review the changes.".to_owned(),
-                );
+                self.set_status(ImportStatus::SourcesChanged);
                 false
             }
             StoreResult::StaleDestination => {
-                self.set_status(
-                    "The current settings changed since this review. Review the import again."
-                        .to_owned(),
-                );
+                self.set_status(ImportStatus::SettingsChanged);
                 self.propose();
                 false
             }
             StoreResult::StagingFailed => {
-                self.set_status(
-                    "The import could not be prepared; the current settings stay in effect."
-                        .to_owned(),
-                );
+                self.set_status(ImportStatus::StagingFailed);
                 false
             }
             StoreResult::NothingToRollBack => false,
@@ -535,14 +538,10 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             return false;
         };
         if store.rollback() != StoreResult::Activated {
-            self.set_status(
-                "There is no earlier generation of the settings to go back to.".to_owned(),
-            );
+            self.set_status(ImportStatus::NothingToRollBack);
             return false;
         }
-        self.set_status(
-            "The settings before the import take effect when HikariSub starts again.".to_owned(),
-        );
+        self.set_status(ImportStatus::RolledBack);
         self.signals.state_changed += 1;
         if self.snapshot.is_some() {
             self.propose();
@@ -550,7 +549,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         true
     }
 
-    fn set_status(&mut self, status: String) {
+    fn set_status(&mut self, status: ImportStatus) {
         if self.status == status {
             return;
         }

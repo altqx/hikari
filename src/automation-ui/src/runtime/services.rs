@@ -605,6 +605,7 @@ mod tests {
                 helper_path: "/nowhere/helper".into(),
                 shipped_dir: "/app".into(),
                 user_dir: Some(user.clone()),
+                behind_drive: None,
             };
             cx.new(|cx| AutomationRuntime::new(config, None, cx))
         });
