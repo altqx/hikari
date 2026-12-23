@@ -10,7 +10,9 @@ use hikari_shell::DialogContent;
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use serde_json::{Value, json};
 
-use super::kit::{self, DialogBody, Palette, body_column, button, label, segmented, spin_box, tr};
+use super::kit::{
+    self, DialogBody, Palette, body_column, button, label, mirrored_row, segmented, spin_box, tr,
+};
 use super::{active_session, set_setting_text, setting_text, video_timebase};
 
 const DIALOG_ID: &str = "splitEvery";
@@ -149,9 +151,7 @@ impl Render for SplitEveryDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let usable = self.usable(cx);
         let p = Palette::of(cx);
-        let row = div()
-            .flex()
-            .flex_row()
+        let row = mirrored_row(cx)
             .items_center()
             .gap(px(8.0))
             .child(label(tr(cx, "grid-every")))
@@ -168,7 +168,7 @@ impl Render for SplitEveryDialog {
                 )
                 .aria_label(tr(cx, "grid-unit")),
             );
-        let body = body_column().child(div().flex().flex_col().gap(px(10.0)).child(row).when(
+        let body = body_column(cx).child(div().flex().flex_col().gap(px(10.0)).child(row).when(
             !usable,
             |d| {
                 d.child(

@@ -23,6 +23,7 @@ const WIDE: f32 = 640.0;
 const MARGIN: f32 = 8.0;
 const GAP: f32 = 4.0;
 const FOLD_WIDTH: f32 = 22.0;
+const FOLD_HEIGHT: f32 = 28.0;
 const COUNT_WIDTH: f32 = 64.0;
 const TOOL_WIDTH: f32 = 24.0;
 const TOOL_GAP: f32 = 2.0;
@@ -441,6 +442,7 @@ impl FindReplacePanelView {
         let find = self
             .text_field("findText", &fields.find, self.tr("search-find", cx), cx)
             .error(!self.pattern_error.is_empty())
+            .strong_border()
             .height(f32::from(UiFont::label_height(cx)) + 6.0)
             .trailing(toggles, 56.0);
         let shown = self.opts.replace_shown;
@@ -462,6 +464,9 @@ impl FindReplacePanelView {
             cx,
         ))
         .side(FOLD_WIDTH)
+        .height(FOLD_HEIGHT)
+        .icon_size(FOLD_WIDTH - 12.0)
+        .checked(shown)
         .on_click(cx.listener(|this, _, _, cx| {
             this.opts.replace_shown = !this.opts.replace_shown;
             cx.notify();
