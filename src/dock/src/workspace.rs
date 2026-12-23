@@ -750,6 +750,11 @@ impl DockWorkspace {
         });
     }
 
+    /// Whether a closed panel goes back to where it was docked when it is shown again.
+    pub fn remembers_place(&self, panel_name: &str) -> bool {
+        self.places.contains_key(panel_name)
+    }
+
     fn remember_place(&mut self, panel_name: &str, cx: &App) {
         let docked = self.dock_area.read(cx).dump(cx);
         if let Some(place) = PanelPlace::of(&docked, panel_name) {
@@ -1278,9 +1283,13 @@ impl DockWorkspace {
         }
         let both_fit = self.both_side_bars_fit(window, cx);
         if self.sidebars.show_panel(panel_name, both_fit).is_some() {
-            let handle = entry.focus_handle(cx);
-            window.focus(&handle, cx);
-            cx.notify();
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_panel(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
             return Ok(());
         }
         let panel_id = entry.panel_id(cx);
@@ -1293,9 +1302,7 @@ impl DockWorkspace {
                 area.add_panel_view(entry.panel_view(), placement, None, window, cx);
             });
         }
-        let handle = entry.focus_handle(cx);
-        window.focus(&handle, cx);
-        cx.notify();
+        self.focus_panel(panel_name, window, cx);
         Ok(())
     }
 
@@ -2788,6 +2795,22 @@ mod tests {
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_names()),
             ["Log"]
         );
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.show_panel("Log", window, cx).expect("show Log");
+            });
+        });
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, cx| {
+            assert_eq!(ws.floating_host().read(cx).floating_names(), ["Log"]);
+            let log = ws.catalog().get("Log").expect("built Log").panel_id(cx);
+            assert_eq!(
+                find_panel_placement(ws.dock_area().read(cx), log),
+                None,
+                "a floating panel must not also be docked"
+            );
+        });
 
         vcx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
