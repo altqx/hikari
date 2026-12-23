@@ -941,6 +941,8 @@ mod tests {
                 std::env::temp_dir().join(format!("hikari-listed-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).unwrap();
+            let folder = text(&folder.canonicalize().unwrap());
+            let folder = PathBuf::from(folder.trim_start_matches(r"\\?\"));
             let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
             cx.set_global(SettingsHandle(settings));
             let projects = cx.new(|_| ProjectsEntity::new());
@@ -968,7 +970,7 @@ mod tests {
         }
 
         fn write(&self, name: &str, content: &str) -> String {
-            let path = self.folder.join(name);
+            let path: PathBuf = self.folder.join(name).components().collect();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, content).unwrap();
             text(&path)
