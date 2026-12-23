@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Keystroke, Point, Size, px};
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, Keystroke, Point, Render, Size, Window, px,
+};
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId};
 use hikari_shell::{
@@ -583,6 +585,35 @@ fn toast_host_keeps_three_evicting_info_first_then_folding(cx: &mut gpui::TestAp
         assert!(h.toast(ids[0]).is_none(), "then the oldest warning, folded");
         assert_eq!(h.folded(), 1);
         assert!(h.toast(ids[4]).is_some());
+    });
+}
+
+struct Notices(Entity<ToastHost>);
+
+impl Render for Notices {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.0.clone()
+    }
+}
+
+#[gpui::test]
+fn a_notice_posted_before_the_first_draw_fades_only_after_it(cx: &mut gpui::TestAppContext) {
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    let host = cx.new(|_| ToastHost::new(i18n));
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    host.update(cx, |h, cx| {
+        h.push(ToastLevel::Info, "notice", None, cx);
+        assert_eq!(h.prune_expired(later, cx), 0);
+    });
+    let shown = host.clone();
+    cx.add_window(|_, _| Notices(shown));
+    cx.run_until_parked();
+    host.update(cx, |h, cx| {
+        assert_eq!(h.prune_expired(later, cx), 0, "its time starts again");
+        assert_eq!(
+            h.prune_expired(later + std::time::Duration::from_secs(6), cx),
+            1
+        );
     });
 }
 
