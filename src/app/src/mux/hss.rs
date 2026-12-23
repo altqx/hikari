@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::SubtitleDocument;
 use hikari_export::ExportOptions;
-use hikari_hss::{HssDiagnosticKind, HssSeverity, NoopGeneratorProvider, parse_hss};
+use hikari_hss::{HssDiagnosticKind, HssSeverity, parse_hss};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
 };
+use hikari_hss_generate::{Generators, Inputs};
 use hikari_hss_mux::chapters_of;
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
@@ -20,7 +21,6 @@ pub(super) struct FromHss {
     pub title: String,
     pub episode: String,
     pub seed: Option<String>,
-    pub effects_left_out: usize,
     pub included_chapters_left_out: bool,
     /// The files that its header includes, which no output may replace.
     #[serde(default)]
@@ -49,10 +49,12 @@ pub(super) fn is_hss(document: &SubtitleDocument) -> bool {
     HssBinding::of(document).is_some()
 }
 
-/// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be.
+/// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be, and
+/// `inputs` what its blocks need to make their Lines.
 pub(super) fn compile(
     document: &SubtitleDocument,
     file: &Path,
+    inputs: Inputs,
 ) -> Result<(Vec<u8>, FromHss), NotCompiled> {
     if let Some(why) = read_only(document, file) {
         return Err(why);
@@ -71,7 +73,7 @@ pub(super) fn compile(
             no_sdh: false,
             app_version: &crate::app_version(),
             export: ExportOptions::default(),
-            generators: &NoopGeneratorProvider,
+            generators: &Generators { inputs },
         },
     )
     .map_err(not_compiled)?;
@@ -98,7 +100,6 @@ pub(super) fn compile(
         title: hss.header.title.unwrap_or_default(),
         episode: hss.header.episode.unwrap_or_default(),
         seed: hss.header.seed.map(|seed| seed.to_string()),
-        effects_left_out: compiled.not_run.len(),
         included_chapters_left_out: compiled
             .warnings
             .iter()

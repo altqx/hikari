@@ -161,7 +161,12 @@ pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
 };
-pub use generated_lines::{GeneratedLinesChanged, GeneratedLinesStore, generated_lines};
+pub use generated_lines::{
+    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SHOW_GENERATED_LINES,
+    TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines, picture_shows_generated_lines,
+    ready_generated_lines, remembered_unseen_sources, shows_generated_lines,
+    unseen_generated_sources,
+};
 pub use generator_failure::generator_failure_text;
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,

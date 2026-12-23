@@ -156,17 +156,15 @@ impl<'a> Makers<'a> {
             Some(HssBlock::Line(l)) => (&l.style, false),
             _ => return Generator::Unknown,
         };
-        let template = self.templates.iter().find(|t| {
-            is_karaoke && (t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style))
-        });
+        let mut templates = self.templates.iter().filter(|_| is_karaoke);
+        let template = templates.find(|template| template.selects(style));
         if let Some(template) = template {
             return Generator::Template {
                 class: template.class,
                 style: style.clone(),
             };
         }
-        let of_style = |g: &&&GraphBlock| g.style.as_ref().is_none_or(|s| s == style);
-        match self.graphs.iter().find(of_style) {
+        match self.graphs.iter().find(|graph| graph.selects(style)) {
             Some(graph) => Generator::Graph {
                 name: graph.name.clone(),
             },

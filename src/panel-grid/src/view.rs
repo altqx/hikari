@@ -39,12 +39,12 @@ use hikari_shell::{
     HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump, LineJumpGlobal,
     LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
     MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
-    ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines, WindowDocumentChanged,
-    WindowSpelling, WorkspaceHandle, active_theme,
+    ProblemsHandle, SHOW_GENERATED_LINES, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
+    SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
+    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    status_bar_in, window_spell_checker,
+    shows_generated_lines, status_bar_in, unseen_generated_sources, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -4040,7 +4040,7 @@ pub struct GridPanelView {
     /// What the row marks compare with, when that isn't the last commit.
     marks_since: Option<SharedString>,
     makes_lines: bool,
-    without_generated: HashSet<DocumentId>,
+    shows_generated: bool,
     ai_progress: Option<AnyView>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -4110,7 +4110,7 @@ impl GridPanelView {
             comparison: None,
             marks_since: None,
             makes_lines: false,
-            without_generated: HashSet::new(),
+            shows_generated: true,
             ai_progress: None,
             _subs: Vec::new(),
             _session_sub: None,
@@ -4362,45 +4362,34 @@ impl GridPanelView {
             .shown_document
             .and_then(|document| generated_lines(document, cx));
         let makes_lines = view.is_some();
-        if self.makes_lines != makes_lines {
-            self.makes_lines = makes_lines;
+        let document = self.shown_document;
+        let shown = document.is_none_or(|document| shows_generated_lines(document, cx));
+        let unseen = document.map(|document| unseen_generated_sources(document, cx));
+        if (self.makes_lines, self.shows_generated) != (makes_lines, shown) {
+            (self.makes_lines, self.shows_generated) = (makes_lines, shown);
             cx.notify();
         }
-        let shown = self.shows_generated();
-        self.grid
-            .update(cx, |grid, cx| grid.set_generated(view, shown, cx));
+        self.grid.update(cx, |grid, cx| {
+            grid.set_unseen_sources(unseen.unwrap_or_default(), cx);
+            grid.set_generated(view, shown, cx);
+        });
     }
 
-    pub fn shows_generated(&self) -> bool {
-        self.shown_document
-            .is_none_or(|document| !self.without_generated.contains(&document))
-    }
-
-    pub fn show_generated(&mut self, show: bool, cx: &mut Context<Self>) {
-        let Some(document) = self.shown_document else {
-            return;
-        };
-        let changed = if show {
-            self.without_generated.remove(&document)
-        } else {
-            self.without_generated.insert(document)
-        };
-        if changed {
-            self.sync_generated(cx);
-            cx.notify();
-        }
-    }
-
-    fn generated_switch(&self, cx: &mut Context<Self>) -> Option<ToolButton> {
+    fn generated_switch(&self, cx: &App) -> Option<ToolButton> {
         let label = self.i18n.read(cx).get("grid-show-generated-lines");
         self.makes_lines.then(|| {
             ToolButton::new("grid-generated-lines", "show", label.into_owned())
                 .side(HEADER_SWITCH_SIDE)
                 .no_focus()
-                .toggle(self.shows_generated())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_generated(!this.shows_generated(), cx);
-                }))
+                .toggle(self.shows_generated)
+                .on_click(|_, window, cx| {
+                    let _ = CommandRegistry::dispatch_global(
+                        SHOW_GENERATED_LINES,
+                        &Value::Null,
+                        Some(window),
+                        cx,
+                    );
+                })
         })
     }
 

@@ -4,8 +4,8 @@ use crate::diagnostics::{
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
-    AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
-    KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
+    AssBlock, BlockMeta, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader,
+    KaraokeBlock, KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplaterKind, TextDirection,
 };
 use crate::script_paths::{script_path_fits_ass, script_paths_value};
@@ -114,6 +114,36 @@ pub struct GeneratedAssLine {
     pub extradata: Vec<(String, Vec<u8>)>,
 }
 
+impl From<&Line> for GeneratedAssLine {
+    fn from(line: &Line) -> Self {
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let extra = line.extra.iter();
+        Self {
+            comment: line.comment,
+            layer: line.layer.value,
+            start: line.start.value,
+            end: line.end.value,
+            style: text(&line.style),
+            actor: text(&line.actor),
+            margin_left: line.margin_left.value,
+            margin_right: line.margin_right.value,
+            margin_vertical: line.margin_vertical.value,
+            effect: text(&line.effect),
+            text: text(&line.text),
+            extradata: extra
+                .map(|entry| (text(&entry.key), entry.value.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// Generated Lines by their source, and the styles they need that the file doesn't have.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GeneratedOutput {
+    pub lines: BTreeMap<HssId, Vec<GeneratedAssLine>>,
+    pub styles: Vec<StyleRecord>,
+}
+
 /// What the generators of one compile share.
 #[derive(Default)]
 pub struct CompileRun {
@@ -144,10 +174,10 @@ impl CompileRun {
         }
     }
 
-    fn into_added_styles(self) -> Vec<StyleRecord> {
-        self.added_styles
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// The styles added so far, in the order they came.
+    pub fn added_styles(&self) -> Vec<StyleRecord> {
+        let added = self.added_styles.lock();
+        added.unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
@@ -170,10 +200,24 @@ pub struct GeneratorContext<'a> {
     pub include_sources_for_aegisub: bool,
 }
 
+/// A file as its generators see it, includes and all.
+#[derive(Debug, Clone, Copy)]
+pub struct GeneratorFile<'a> {
+    pub doc: &'a HssDocument,
+    pub styles: &'a [StyleBlock],
+    pub blocks: &'a [HssBlock],
+}
+
 /// Pure L0 hook for external generators (Lua templates, node graphs, `[effect]`, `[motion]`).
 ///
 /// Returning `Ok(None)` lets `hikari-hss` fall back to built-in compilation for that block.
 pub trait GeneratorProvider: Send + Sync {
+    /// What the generated Lines of `file` depend on besides the file, for the input hash. Called
+    /// before the blocks run.
+    fn outside_inputs(&self, _file: &GeneratorFile<'_>) -> Vec<u8> {
+        Vec::new()
+    }
+
     fn run_templates(
         &self,
         _templates: &[&TemplateBlock],
@@ -287,13 +331,58 @@ pub enum CompiledAssReadBack {
     OutputEdited {
         expected_output_hash: String,
         actual_output_hash: String,
-        lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>>,
+        generated: GeneratedOutput,
     },
     Valid {
         input_hash: String,
         output_hash: String,
-        lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>>,
+        generated: GeneratedOutput,
     },
+}
+
+struct InEffect {
+    styles: Vec<StyleBlock>,
+    blocks: Vec<HssBlock>,
+    diagnostics: Vec<HssDiagnostic>,
+}
+
+/// The file's blocks with those of its includes, and the styles that result.
+fn in_effect(
+    doc: &HssDocument,
+    includes: Option<&dyn IncludeResolver>,
+    options: &CompileOptions<'_>,
+) -> Result<InEffect, CompileError> {
+    if !doc.header.includes.is_empty() {
+        let resolver = includes.ok_or(CompileError::IncludeResolverRequired)?;
+        let limits = options.include_limits;
+        let resolved = resolve_includes(doc, options.root_path, resolver, limits)?;
+        return Ok(InEffect {
+            styles: resolved.styles,
+            blocks: resolved.blocks,
+            diagnostics: resolved.diagnostics,
+        });
+    }
+    let mut styles: Vec<StyleBlock> = Vec::new();
+    let mut style_pos: HashMap<&str, usize> = HashMap::new();
+    let mut blocks = Vec::new();
+    for block in &doc.blocks {
+        match block {
+            HssBlock::Style(style) => match style_pos.get(style.name.as_str()) {
+                Some(&at) => styles[at] = style.clone(),
+                None => {
+                    style_pos.insert(&style.name, styles.len());
+                    styles.push(style.clone());
+                }
+            },
+            HssBlock::Comment(_) => {}
+            other => blocks.push(other.clone()),
+        }
+    }
+    Ok(InEffect {
+        styles,
+        blocks,
+        diagnostics: Vec::new(),
+    })
 }
 
 /// Compiles `doc` (and any transitive includes) into byte-stable ASS output.
@@ -307,120 +396,25 @@ pub fn compile_to_ass(
         return Err(CompileError::CannotCompile(doc.read_only.clone()));
     }
 
-    let (styles, blocks, include_diags) = if doc.header.includes.is_empty() {
-        let mut styles = Vec::new();
-        let mut style_pos: HashMap<String, usize> = HashMap::new();
-        let mut blocks = Vec::new();
-        for b in &doc.blocks {
-            match b {
-                HssBlock::Style(s) => {
-                    if let Some(&idx) = style_pos.get(&s.name) {
-                        styles[idx] = s.clone();
-                    } else {
-                        style_pos.insert(s.name.clone(), styles.len());
-                        styles.push(s.clone());
-                    }
-                }
-                HssBlock::Comment(_) => {}
-                other => blocks.push(other.clone()),
-            }
-        }
-        (styles, blocks, Vec::new())
-    } else {
-        let resolver = includes.ok_or(CompileError::IncludeResolverRequired)?;
-        let resolved = resolve_includes(doc, options.root_path, resolver, options.include_limits)?;
-        (resolved.styles, resolved.blocks, resolved.diagnostics)
-    };
+    let InEffect {
+        styles,
+        blocks,
+        diagnostics: include_diags,
+    } = in_effect(doc, includes, options)?;
 
-    let input_hash = compute_input_hash(doc, &styles, &blocks, options);
-    let style_dirs: HashMap<&str, TextDirection> = styles
-        .iter()
-        .map(|s| (s.name.as_str(), s.direction))
-        .collect();
-
-    let templates: Vec<&TemplateBlock> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            HssBlock::Template(t) => Some(t),
-            _ => None,
-        })
-        .collect();
-    let graphs: Vec<PlacedGraph<'_>> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            HssBlock::Graph(g) => Some(PlacedGraph::new(g)),
-            _ => None,
-        })
-        .collect();
-
-    let mut effect_by_source: HashMap<HssId, &EffectBlock> = HashMap::new();
-    let mut motion_by_source: HashMap<HssId, &MotionBlock> = HashMap::new();
-    let mut ass_blocks: Vec<&AssBlock> = Vec::new();
-
-    for b in &blocks {
-        match b {
-            HssBlock::Effect(e) => {
-                for src in &e.sources {
-                    effect_by_source.entry(src.clone()).or_insert(e);
-                }
-            }
-            HssBlock::Motion(m) => {
-                for src in &m.sources {
-                    motion_by_source.entry(src.clone()).or_insert(m);
-                }
-            }
-            HssBlock::Ass(a) => ass_blocks.push(a),
-            _ => {}
-        }
-    }
-
-    let mut ass_data_by_line: HashMap<&HssId, Vec<&crate::model::AssExtraDataEntry>> =
-        HashMap::new();
-    for entry in ass_blocks.iter().flat_map(|ass| &ass.data) {
-        ass_data_by_line
-            .entry(&entry.line_id)
-            .or_default()
-            .push(entry);
-    }
+    let input_hash = compute_input_hash(doc, &styles, &blocks, generators, options);
     let ass_block = doc.blocks.iter().find_map(|b| match b {
         HssBlock::Ass(a) => Some(a),
         _ => None,
     });
-
-    let doc_seed = doc
-        .header
-        .seed
-        .clone()
-        .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"));
-
     let run = CompileRun::default();
+    let plan = Plan::new(doc, &styles, &blocks, &run, options);
+    let templates = &plan.templates;
     let mut events: Vec<PlannedEvent> = Vec::new();
     let mut not_run: HashSet<HssId> = HashSet::new();
-    let context = |derived_seed| GeneratorContext {
-        doc,
-        blocks: &blocks,
-        styles: &styles,
-        run: &run,
-        derived_seed,
-        lua_seed_53: lua_seed_53(derived_seed),
-        include_sources_for_aegisub: options.include_sources_for_aegisub,
-    };
-    let run_graphs = |source: &HssBlock, first_event, events: &mut _, not_run: &mut _| {
-        let seed_of = |graph: &GraphBlock| graph.seed.clone().unwrap_or_else(|| doc_seed.clone());
-        append_matching_graphs(
-            source,
-            &graphs,
-            first_event,
-            generators,
-            &style_dirs,
-            events,
-            not_run,
-            |graph, source| context(derive_line_seed(&seed_of(graph), &graph.id, Some(source))),
-        )
-    };
 
     if options.include_sources_for_aegisub {
-        for t in &templates {
+        for t in templates {
             events.push(PlannedEvent {
                 line: template_as_comment_line(t),
                 source: t.id.clone(),
@@ -428,7 +422,7 @@ pub fn compile_to_ass(
                 is_for_aegisub: true,
             });
         }
-        for PlacedGraph { graph, .. } in &graphs {
+        for PlacedGraph { graph, .. } in &plan.graphs {
             events.push(PlannedEvent {
                 line: graph_as_comment_line(graph),
                 source: graph.id.clone(),
@@ -439,176 +433,15 @@ pub fn compile_to_ass(
     }
 
     for block in &blocks {
-        match block {
-            HssBlock::Line(line) => {
-                if !passes_export_filters(line, options) {
-                    continue;
-                }
-                let first_event = events.len();
-                if let Some(effect) = effect_by_source.get(&line.id) {
-                    let seed_ref = effect.seed.as_ref().unwrap_or(&doc_seed);
-                    let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
-                    let ctx = context(derived);
-                    if let Some(gen_lines) = generators.run_effect(effect, block, &ctx)? {
-                        let mapped =
-                            map_generated_lines(gen_lines, EFFECT_FROM_KEY, &line.id, &style_dirs);
-                        match effect.kind {
-                            EffectKind::Layers => {
-                                events.extend(mapped);
-                                events.push(PlannedEvent {
-                                    line: build_ass_line(
-                                        line,
-                                        &style_dirs,
-                                        ass_data_by_line
-                                            .get(&line.id)
-                                            .map(Vec::as_slice)
-                                            .unwrap_or(&[]),
-                                        options.include_sources_for_aegisub,
-                                    ),
-                                    source: line.id.clone(),
-                                    generated: false,
-                                    is_for_aegisub: false,
-                                });
-                            }
-                            EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
-                                events.extend(mapped);
-                            }
-                        }
-                        run_graphs(block, first_event, &mut events, &mut not_run)?;
-                        continue;
-                    }
-                    not_run.insert(effect.id.clone());
-                }
-
-                if let Some(motion) = motion_by_source.get(&line.id) {
-                    let derived = derive_line_seed(&doc_seed, &motion.id, Some(&line.id));
-                    let ctx = context(derived);
-                    if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {
-                        events.extend(map_generated_lines(
-                            gen_lines,
-                            EFFECT_FROM_KEY,
-                            &line.id,
-                            &style_dirs,
-                        ));
-                        continue;
-                    }
-                    not_run.insert(motion.id.clone());
-                }
-
-                events.push(PlannedEvent {
-                    line: build_ass_line(
-                        line,
-                        &style_dirs,
-                        ass_data_by_line
-                            .get(&line.id)
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]),
-                        options.include_sources_for_aegisub,
-                    ),
-                    source: line.id.clone(),
-                    generated: false,
-                    is_for_aegisub: false,
-                });
-
-                run_graphs(block, first_event, &mut events, &mut not_run)?;
-            }
-            HssBlock::Karaoke(kara) => {
-                if options.forced_only {
-                    continue;
-                }
-                if options.include_sources_for_aegisub {
-                    events.push(PlannedEvent {
-                        line: karaoke_as_source_comment(kara),
-                        source: kara.id.clone(),
-                        generated: false,
-                        is_for_aegisub: true,
-                    });
-                }
-                if kara.comment {
-                    continue;
-                }
-                let first_event = events.len();
-
-                let matching_templates: Vec<&TemplateBlock> = templates
-                    .iter()
-                    .copied()
-                    .filter(|t| template_matches_style(t, &kara.style))
-                    .collect();
-
-                let mut generated_from_templates = false;
-                if !matching_templates.is_empty() {
-                    let first = matching_templates[0];
-                    let seed_ref = first.seed.as_ref().unwrap_or(&doc_seed);
-                    let derived = derive_line_seed(seed_ref, &first.id, Some(&kara.id));
-                    let ctx = context(derived);
-                    if let Some(gen_lines) =
-                        generators.run_templates(&matching_templates, kara, &ctx)?
-                    {
-                        events.extend(map_generated_lines(
-                            gen_lines,
-                            KARA_FROM_KEY,
-                            &kara.id,
-                            &style_dirs,
-                        ));
-                        generated_from_templates = true;
-                    } else {
-                        not_run.extend(matching_templates.iter().map(|t| t.id.clone()));
-                    }
-                }
-
-                if !generated_from_templates {
-                    for line in compile_karaoke_builtin(kara, &style_dirs) {
-                        events.push(PlannedEvent {
-                            line,
-                            source: kara.id.clone(),
-                            generated: false,
-                            is_for_aegisub: false,
-                        });
-                    }
-                }
-
-                run_graphs(block, first_event, &mut events, &mut not_run)?;
-            }
-            _ => {}
-        }
+        plan.events_of(block, generators, &mut events, &mut not_run)?;
     }
 
-    let mut next_line_id = 1u64;
-    let mut extradata_table: Vec<ExtradataEntry> = Vec::new();
-    let mut extradata_lookup: HashMap<(Vec<u8>, Vec<u8>), u32> = HashMap::new();
-    let mut next_extra_id = 1u32;
+    let extradata_table = number_lines(&mut events);
 
-    for ev in &mut events {
-        ev.line.id = LineId(next_line_id);
-        next_line_id += 1;
-
-        if !ev.line.extra.is_empty() {
-            let mut ids = Vec::with_capacity(ev.line.extra.len());
-            let mut seen_on_line: HashSet<u32> = HashSet::new();
-            for extra in &ev.line.extra {
-                let key = (extra.key.clone(), extra.value.clone());
-                let id = if let Some(&existing) = extradata_lookup.get(&key) {
-                    existing
-                } else {
-                    let assigned = next_extra_id;
-                    next_extra_id += 1;
-                    extradata_lookup.insert(key, assigned);
-                    extradata_table.push(ExtradataEntry {
-                        id: assigned,
-                        data: extra.clone(),
-                    });
-                    assigned
-                };
-                if seen_on_line.insert(id) {
-                    ids.push(id);
-                }
-            }
-            ids.sort_unstable();
-            ev.line.extradata_ids = ids;
-        }
-    }
-
-    let output_hash = compute_generated_output_hash(&events);
+    let own_styles: HashSet<&str> = styles.iter().map(|style| style.name.as_str()).collect();
+    let mut added_styles = run.added_styles();
+    added_styles.retain(|style| !own_styles.contains(&*String::from_utf8_lossy(&style.name)));
+    let output_hash = compute_generated_output_hash(&events, &added_styles);
 
     let mut sections: Vec<Section<Line>> = Vec::new();
 
@@ -616,7 +449,7 @@ pub fn compile_to_ass(
         &doc.header,
         &styles,
         ass_block,
-        &templates,
+        templates,
         options,
         &input_hash,
         &output_hash,
@@ -648,11 +481,7 @@ pub fn compile_to_ass(
         });
     }
 
-    let mut style_records = Vec::with_capacity(styles.len() + 1);
-    style_records.push(Record::Opaque(OpaqueRecord {
-        span: SourceSpan::default(),
-        inserted: Some(V4P_STYLE_FORMAT.to_vec().into_boxed_slice()),
-    }));
+    let mut style_records = Vec::with_capacity(styles.len());
     for s in &styles {
         let mut rec = s.to_ass_style_record();
         rec.name = sanitize_ass_field(&rec.name);
@@ -670,16 +499,9 @@ pub fn compile_to_ass(
         }
         style_records.push(Record::Style(Box::new(rec)));
     }
-    let own_styles: HashSet<&str> = styles.iter().map(|style| style.name.as_str()).collect();
-    let added = run.into_added_styles().into_iter();
-    let added = added.filter(|style| !own_styles.contains(&*String::from_utf8_lossy(&style.name)));
-    style_records.extend(added.map(|style| Record::Style(Box::new(style))));
-    sections.push(Section {
-        kind: SectionKind::Styles,
-        header: b"[V4+ Styles]".to_vec(),
-        header_span: None,
-        records: Chunked::from(style_records),
-    });
+    let added_styles = added_styles.into_iter();
+    style_records.extend(added_styles.map(|style| Record::Style(Box::new(style))));
+    sections.push(styles_section(style_records));
 
     let sources = events.iter().map(|ev| LineSource {
         block: ev.source.clone(),
@@ -687,37 +509,9 @@ pub fn compile_to_ass(
         is_generated: ev.generated,
     });
     let sources = sources.collect();
-    let mut event_records = Vec::with_capacity(events.len() + 1);
-    event_records.push(Record::Opaque(OpaqueRecord {
-        span: SourceSpan::default(),
-        inserted: Some(EVENTS_FORMAT.to_vec().into_boxed_slice()),
-    }));
-    for ev in events {
-        event_records.push(Record::Line(ev.line));
-    }
-    sections.push(Section {
-        kind: SectionKind::Events,
-        header: b"[Events]".to_vec(),
-        header_span: None,
-        records: Chunked::from(event_records),
-    });
-
+    sections.push(events_section(events));
     if !extradata_table.is_empty() {
-        let records: Vec<Record<Line>> = extradata_table
-            .iter()
-            .map(|entry| {
-                Record::Opaque(OpaqueRecord {
-                    span: SourceSpan::default(),
-                    inserted: Some(extradata_line(entry).into_boxed_slice()),
-                })
-            })
-            .collect();
-        sections.push(Section {
-            kind: SectionKind::AegisubExtradata,
-            header: b"[Aegisub Extradata]".to_vec(),
-            header_span: None,
-            records: Chunked::from(records),
-        });
+        sections.push(extradata_section(&extradata_table));
     }
 
     if let Some(ass) = ass_block {
@@ -767,17 +561,7 @@ pub fn compile_to_ass(
         }
     }
 
-    let document = DocumentParts {
-        source: Arc::from([]),
-        encoding: TextEncoding::Utf8,
-        format: SubtitleFormat::Ass,
-        sections: sections.into(),
-        extradata: extradata_table,
-        next_line_id,
-        frame_rate: None,
-        native: None,
-    };
-
+    let document = ass_document(sections, extradata_table);
     let ass_bytes = encode_ass(&document, SaveOptions::default());
 
     Ok(CompiledAss {
@@ -797,44 +581,662 @@ pub fn compile_to_ass(
     })
 }
 
+/// What makes the Lines of each block of a file, for a compile and for the picture.
+struct Plan<'a> {
+    doc: &'a HssDocument,
+    blocks: &'a [HssBlock],
+    styles: &'a [StyleBlock],
+    style_dirs: HashMap<&'a str, TextDirection>,
+    templates: Vec<&'a TemplateBlock>,
+    graphs: Vec<PlacedGraph<'a>>,
+    effect_by_source: HashMap<&'a HssId, &'a EffectBlock>,
+    motion_by_source: HashMap<&'a HssId, &'a MotionBlock>,
+    data_by_line: HashMap<&'a HssId, Vec<&'a crate::model::AssExtraDataEntry>>,
+    doc_seed: HssId,
+    run: &'a CompileRun,
+    options: &'a CompileOptions<'a>,
+}
+
+impl<'a> Plan<'a> {
+    fn new(
+        doc: &'a HssDocument,
+        styles: &'a [StyleBlock],
+        blocks: &'a [HssBlock],
+        run: &'a CompileRun,
+        options: &'a CompileOptions<'a>,
+    ) -> Self {
+        let mut plan = Self {
+            doc,
+            blocks,
+            styles,
+            style_dirs: styles
+                .iter()
+                .map(|s| (s.name.as_str(), s.direction))
+                .collect(),
+            templates: Vec::new(),
+            graphs: Vec::new(),
+            effect_by_source: HashMap::new(),
+            motion_by_source: HashMap::new(),
+            data_by_line: HashMap::new(),
+            doc_seed: doc
+                .header
+                .seed
+                .clone()
+                .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed")),
+            run,
+            options,
+        };
+        for block in blocks {
+            match block {
+                HssBlock::Template(template) => plan.templates.push(template),
+                HssBlock::Graph(graph) => plan.graphs.push(PlacedGraph::new(graph)),
+                HssBlock::Effect(effect) => {
+                    for source in &effect.sources {
+                        plan.effect_by_source.entry(source).or_insert(effect);
+                    }
+                }
+                HssBlock::Motion(motion) => {
+                    for source in &motion.sources {
+                        plan.motion_by_source.entry(source).or_insert(motion);
+                    }
+                }
+                HssBlock::Ass(ass) => {
+                    for entry in &ass.data {
+                        plan.data_by_line
+                            .entry(&entry.line_id)
+                            .or_default()
+                            .push(entry);
+                    }
+                }
+                _ => {}
+            }
+        }
+        plan
+    }
+
+    fn context(&self, derived_seed: u64) -> GeneratorContext<'_> {
+        GeneratorContext {
+            doc: self.doc,
+            blocks: self.blocks,
+            styles: self.styles,
+            run: self.run,
+            derived_seed,
+            lua_seed_53: lua_seed_53(derived_seed),
+            include_sources_for_aegisub: self.options.include_sources_for_aegisub,
+        }
+    }
+
+    fn run_graphs(
+        &self,
+        source: &HssBlock,
+        first_event: usize,
+        generators: &dyn GeneratorProvider,
+        events: &mut Vec<PlannedEvent>,
+        not_run: &mut HashSet<HssId>,
+    ) -> Result<(), CompileError> {
+        append_matching_graphs(
+            source,
+            &self.graphs,
+            first_event,
+            generators,
+            &self.style_dirs,
+            events,
+            not_run,
+            |graph, source| {
+                let seed = graph.seed.as_ref().unwrap_or(&self.doc_seed);
+                self.context(derive_line_seed(seed, &graph.id, Some(source)))
+            },
+        )
+    }
+
+    /// Whether a template, graph, effect or motion block makes Lines of `block`.
+    fn takes(&self, block: &HssBlock) -> bool {
+        let has_graph = || {
+            let styles = shown_styles(block);
+            let mut graphs = self.graphs.iter();
+            graphs.any(|graph| styles.iter().any(|style| graph.takes(style)))
+        };
+        match block {
+            HssBlock::Line(line) => {
+                !line.comment
+                    && (self.effect_by_source.contains_key(&line.id)
+                        || self.motion_by_source.contains_key(&line.id)
+                        || has_graph())
+            }
+            HssBlock::Karaoke(karaoke) => {
+                let mut templates = self.templates.iter();
+                !karaoke.comment && (templates.any(|t| t.selects(&karaoke.style)) || has_graph())
+            }
+            _ => false,
+        }
+    }
+
+    fn events_of(
+        &self,
+        block: &HssBlock,
+        generators: &dyn GeneratorProvider,
+        events: &mut Vec<PlannedEvent>,
+        not_run: &mut HashSet<HssId>,
+    ) -> Result<(), CompileError> {
+        match block {
+            HssBlock::Line(line) => {
+                if !passes_export_filters(line, self.options) {
+                    return Ok(());
+                }
+                let first_event = events.len();
+                if let Some(effect) = self.effect_by_source.get(&line.id) {
+                    let seed_ref = effect.seed.as_ref().unwrap_or(&self.doc_seed);
+                    let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
+                    let ctx = self.context(derived);
+                    if let Some(gen_lines) = generators.run_effect(effect, block, &ctx)? {
+                        let mapped = map_generated_lines(
+                            gen_lines,
+                            EFFECT_FROM_KEY,
+                            &line.id,
+                            &self.style_dirs,
+                        );
+                        match effect.kind {
+                            EffectKind::Layers => {
+                                events.extend(mapped);
+                                events.push(PlannedEvent {
+                                    line: build_ass_line(
+                                        line,
+                                        &self.style_dirs,
+                                        self.data_by_line
+                                            .get(&line.id)
+                                            .map(Vec::as_slice)
+                                            .unwrap_or(&[]),
+                                        self.options.include_sources_for_aegisub,
+                                    ),
+                                    source: line.id.clone(),
+                                    generated: false,
+                                    is_for_aegisub: false,
+                                });
+                            }
+                            EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
+                                events.extend(mapped);
+                            }
+                        }
+                        self.run_graphs(block, first_event, generators, events, not_run)?;
+                        return Ok(());
+                    }
+                    not_run.insert(effect.id.clone());
+                }
+
+                if let Some(motion) = self.motion_by_source.get(&line.id) {
+                    let derived = derive_line_seed(&self.doc_seed, &motion.id, Some(&line.id));
+                    let ctx = self.context(derived);
+                    if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {
+                        events.extend(map_generated_lines(
+                            gen_lines,
+                            EFFECT_FROM_KEY,
+                            &line.id,
+                            &self.style_dirs,
+                        ));
+                        return Ok(());
+                    }
+                    not_run.insert(motion.id.clone());
+                }
+
+                events.push(PlannedEvent {
+                    line: build_ass_line(
+                        line,
+                        &self.style_dirs,
+                        self.data_by_line
+                            .get(&line.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]),
+                        self.options.include_sources_for_aegisub,
+                    ),
+                    source: line.id.clone(),
+                    generated: false,
+                    is_for_aegisub: false,
+                });
+
+                self.run_graphs(block, first_event, generators, events, not_run)?;
+            }
+            HssBlock::Karaoke(kara) => {
+                if self.options.forced_only {
+                    return Ok(());
+                }
+                if self.options.include_sources_for_aegisub {
+                    events.push(PlannedEvent {
+                        line: karaoke_as_source_comment(kara),
+                        source: kara.id.clone(),
+                        generated: false,
+                        is_for_aegisub: true,
+                    });
+                }
+                if kara.comment {
+                    return Ok(());
+                }
+                let first_event = events.len();
+
+                let matching_templates: Vec<&TemplateBlock> = self
+                    .templates
+                    .iter()
+                    .copied()
+                    .filter(|t| t.selects(&kara.style))
+                    .collect();
+
+                let mut generated_from_templates = false;
+                if !matching_templates.is_empty() {
+                    let first = matching_templates[0];
+                    let seed_ref = first.seed.as_ref().unwrap_or(&self.doc_seed);
+                    let derived = derive_line_seed(seed_ref, &first.id, Some(&kara.id));
+                    let ctx = self.context(derived);
+                    if let Some(gen_lines) =
+                        generators.run_templates(&matching_templates, kara, &ctx)?
+                    {
+                        events.extend(map_generated_lines(
+                            gen_lines,
+                            KARA_FROM_KEY,
+                            &kara.id,
+                            &self.style_dirs,
+                        ));
+                        generated_from_templates = true;
+                    } else {
+                        not_run.extend(matching_templates.iter().map(|t| t.id.clone()));
+                    }
+                }
+
+                if !generated_from_templates {
+                    for line in compile_karaoke_builtin(kara, &self.style_dirs) {
+                        events.push(PlannedEvent {
+                            line,
+                            source: kara.id.clone(),
+                            generated: false,
+                            is_for_aegisub: false,
+                        });
+                    }
+                }
+
+                self.run_graphs(block, first_event, generators, events, not_run)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// What one source of an open file shows in place of itself or beside itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceLines {
+    pub lines: Vec<GeneratedAssLine>,
+    /// How many of `lines` come before the source's own Line, when that still shows.
+    pub before_own: Option<usize>,
+}
+
+/// The part of a file that the Lines of one source are made from, besides the styles, the header,
+/// the templates and the graphs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MadeFrom {
+    /// The source with its effect and motion blocks.
+    Source,
+    /// Every karaoke block: templates run once for all of them and share their variables.
+    Karaoke,
+    File,
+}
+
+/// What the blocks of an open file make Lines from. It makes the Lines of one source at a time,
+/// without an ASS.
+#[derive(Debug)]
+pub struct LiveBlocks {
+    doc: HssDocument,
+    styles: Vec<StyleBlock>,
+    blocks: Vec<HssBlock>,
+    /// The same blocks without their comments and places in the file, to compare.
+    bare_styles: Vec<StyleBlock>,
+    bare: Vec<HssBlock>,
+}
+
+impl LiveBlocks {
+    pub fn new(
+        doc: HssDocument,
+        includes: Option<&dyn IncludeResolver>,
+        options: &CompileOptions<'_>,
+    ) -> Result<Self, CompileError> {
+        if !doc.can_compile() {
+            return Err(CompileError::CannotCompile(doc.read_only.clone()));
+        }
+        let InEffect { styles, blocks, .. } = in_effect(&doc, includes, options)?;
+        let mut bare = blocks.clone();
+        for meta in bare.iter_mut().filter_map(HssBlock::meta_mut) {
+            *meta = BlockMeta::default();
+        }
+        let mut bare_styles = styles.clone();
+        for style in &mut bare_styles {
+            style.meta = BlockMeta::default();
+        }
+        Ok(Self {
+            doc,
+            styles,
+            blocks,
+            bare_styles,
+            bare,
+        })
+    }
+
+    pub fn file(&self) -> GeneratorFile<'_> {
+        GeneratorFile {
+            doc: &self.doc,
+            styles: &self.styles,
+            blocks: &self.blocks,
+        }
+    }
+
+    /// Whether everything but the sources and their effect and motion blocks is the same.
+    pub fn has_same_setup(&self, other: &Self) -> bool {
+        self.doc.header == other.doc.header
+            && self.bare_styles == other.bare_styles
+            && shared_blocks(&self.bare).eq(shared_blocks(&other.bare))
+    }
+
+    pub fn has_same_karaoke(&self, other: &Self) -> bool {
+        karaoke_blocks(&self.bare).eq(karaoke_blocks(&other.bare))
+    }
+
+    pub fn has_same_blocks(&self, other: &Self) -> bool {
+        self.bare == other.bare
+    }
+
+    pub fn maker<'a>(
+        &'a self,
+        run: &'a CompileRun,
+        options: &'a CompileOptions<'a>,
+    ) -> LineMaker<'a> {
+        LineMaker {
+            plan: Plan::new(&self.doc, &self.styles, &self.blocks, run, options),
+            bare: Plan::new(&self.doc, &self.bare_styles, &self.bare, run, options),
+        }
+    }
+}
+
+fn shared_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
+    blocks.iter().filter(|block| {
+        matches!(
+            block,
+            HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Ass(_)
+        )
+    })
+}
+
+fn karaoke_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
+    let blocks = blocks.iter();
+    blocks.filter(|block| matches!(block, HssBlock::Karaoke(_)))
+}
+
+/// Makes the Lines of the sources of [`LiveBlocks`].
+pub struct LineMaker<'a> {
+    plan: Plan<'a>,
+    bare: Plan<'a>,
+}
+
+/// A block that others make Lines of.
+#[derive(Clone, Copy)]
+pub struct LiveSource<'a> {
+    pub id: &'a HssId,
+    block: &'a HssBlock,
+    /// The block, its effect and its motion without their comments and places, to compare.
+    pub bare: (
+        &'a HssBlock,
+        Option<&'a EffectBlock>,
+        Option<&'a MotionBlock>,
+    ),
+}
+
+impl<'a> LineMaker<'a> {
+    /// The blocks that others make Lines of, in file order.
+    pub fn sources(&self) -> impl Iterator<Item = LiveSource<'a>> {
+        let blocks = self.plan.blocks.iter().zip(self.bare.blocks);
+        blocks
+            .filter(|(block, _)| self.plan.takes(block))
+            .filter_map(|(block, bare)| {
+                let id = block.id()?;
+                let effect = self.bare.effect_by_source.get(id).copied();
+                let motion = self.bare.motion_by_source.get(id).copied();
+                Some(LiveSource {
+                    id,
+                    block,
+                    bare: (bare, effect, motion),
+                })
+            })
+    }
+
+    pub fn made_from(&self, source: &LiveSource<'_>) -> MadeFrom {
+        let styles = shown_styles(source.block);
+        let mut graphs = self.plan.graphs.iter();
+        if graphs.any(|graph| styles.iter().any(|style| graph.takes(style))) {
+            MadeFrom::File
+        } else if matches!(source.block, HssBlock::Karaoke(_)) {
+            MadeFrom::Karaoke
+        } else {
+            MadeFrom::Source
+        }
+    }
+
+    pub fn make(
+        &self,
+        source: &LiveSource<'_>,
+        generators: &dyn GeneratorProvider,
+    ) -> Result<SourceLines, CompileError> {
+        let mut events = Vec::new();
+        let mut not_run = HashSet::new();
+        self.plan
+            .events_of(source.block, generators, &mut events, &mut not_run)?;
+        let mut made = SourceLines::default();
+        for event in events {
+            if event.generated {
+                made.lines.push(GeneratedAssLine::from(&event.line));
+            } else if !event.is_for_aegisub && !event.line.comment {
+                made.before_own.get_or_insert(made.lines.len());
+            }
+        }
+        Ok(made)
+    }
+}
+
+/// Gives the events their ids, and returns the table of their extradata.
+fn number_lines(events: &mut [PlannedEvent]) -> Vec<ExtradataEntry> {
+    let mut extradata_table: Vec<ExtradataEntry> = Vec::new();
+    let mut extradata_lookup: HashMap<(Vec<u8>, Vec<u8>), u32> = HashMap::new();
+    let mut next_extra_id = 1u32;
+
+    for (line_id, ev) in (1u64..).zip(events) {
+        ev.line.id = LineId(line_id);
+
+        if !ev.line.extra.is_empty() {
+            let mut ids = Vec::with_capacity(ev.line.extra.len());
+            let mut seen_on_line: HashSet<u32> = HashSet::new();
+            for extra in &ev.line.extra {
+                let key = (extra.key.clone(), extra.value.clone());
+                let id = if let Some(&existing) = extradata_lookup.get(&key) {
+                    existing
+                } else {
+                    let assigned = next_extra_id;
+                    next_extra_id += 1;
+                    extradata_lookup.insert(key, assigned);
+                    extradata_table.push(ExtradataEntry {
+                        id: assigned,
+                        data: extra.clone(),
+                    });
+                    assigned
+                };
+                if seen_on_line.insert(id) {
+                    ids.push(id);
+                }
+            }
+            ids.sort_unstable();
+            ev.line.extradata_ids = ids;
+        }
+    }
+    extradata_table
+}
+
+fn styles_section(styles: impl IntoIterator<Item = Record<Line>>) -> Section<Line> {
+    let format = Record::Opaque(OpaqueRecord {
+        span: SourceSpan::default(),
+        inserted: Some(V4P_STYLE_FORMAT.to_vec().into_boxed_slice()),
+    });
+    let records: Vec<_> = std::iter::once(format).chain(styles).collect();
+    Section {
+        kind: SectionKind::Styles,
+        header: b"[V4+ Styles]".to_vec(),
+        header_span: None,
+        records: Chunked::from(records),
+    }
+}
+
+fn events_section(events: Vec<PlannedEvent>) -> Section<Line> {
+    let format = Record::Opaque(OpaqueRecord {
+        span: SourceSpan::default(),
+        inserted: Some(EVENTS_FORMAT.to_vec().into_boxed_slice()),
+    });
+    let lines = events.into_iter().map(|event| Record::Line(event.line));
+    Section {
+        kind: SectionKind::Events,
+        header: b"[Events]".to_vec(),
+        header_span: None,
+        records: Chunked::from(std::iter::once(format).chain(lines).collect::<Vec<_>>()),
+    }
+}
+
+fn extradata_section(table: &[ExtradataEntry]) -> Section<Line> {
+    let records = table.iter().map(|entry| {
+        Record::Opaque(OpaqueRecord {
+            span: SourceSpan::default(),
+            inserted: Some(extradata_line(entry).into_boxed_slice()),
+        })
+    });
+    Section {
+        kind: SectionKind::AegisubExtradata,
+        header: b"[Aegisub Extradata]".to_vec(),
+        header_span: None,
+        records: Chunked::from(records.collect::<Vec<_>>()),
+    }
+}
+
+fn ass_document(
+    sections: Vec<Section<Line>>,
+    extradata: Vec<ExtradataEntry>,
+) -> DocumentParts<Line> {
+    DocumentParts {
+        source: Arc::from([]),
+        encoding: TextEncoding::Utf8,
+        format: SubtitleFormat::Ass,
+        next_line_id: sections.iter().map(|s| s.records.len() as u64).sum::<u64>() + 1,
+        sections: sections.into(),
+        extradata,
+        frame_rate: None,
+        native: None,
+    }
+}
+
+/// An ASS of generated Lines, linked to their sources through `link_key`, and their styles.
+pub fn encode_generated(generated: &GeneratedOutput, link_key: &[u8]) -> Vec<u8> {
+    let lines = generated.lines.iter();
+    let mut events: Vec<PlannedEvent> = lines
+        .flat_map(|(source, lines)| {
+            map_generated_lines(lines.clone(), link_key, source, &HashMap::new())
+        })
+        .collect();
+    let table = number_lines(&mut events);
+    let styles = generated.styles.iter().cloned();
+    let sections = vec![
+        styles_section(styles.map(|style| Record::Style(Box::new(style)))),
+        events_section(events),
+        extradata_section(&table),
+    ];
+    encode_ass(&ass_document(sections, table), SaveOptions::default())
+}
+
+/// The linked Lines of an ASS by their source, and all of its styles.
+pub fn decode_generated(ass: &[u8]) -> GeneratedOutput {
+    let loaded = load_ass(ass);
+    let mut generated = GeneratedOutput {
+        styles: styles_of(&loaded.document),
+        ..GeneratedOutput::default()
+    };
+    for line in loaded.document.lines() {
+        if let Some(source) = generated_from(line) {
+            let made = as_generated(line, &HashMap::new());
+            generated.lines.entry(source).or_default().push(made);
+        }
+    }
+    generated
+}
+
+fn styles_of<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<StyleRecord> {
+    let records = document.sections.iter().flat_map(|s| s.records.iter());
+    records
+        .filter_map(|record| match record {
+            Record::Style(style) => {
+                let fields = style.fields.iter().skip(1).cloned();
+                Some(StyleRecord {
+                    name: style.name.clone(),
+                    fields: std::iter::once(style.name.clone()).chain(fields).collect(),
+                    inserted: true,
+                    edited: true,
+                    ..StyleRecord::default()
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn generated_from(line: &impl LineFields) -> Option<HssId> {
+    line.extra().find_map(|(key, value)| {
+        let is_link = key == KARA_FROM_KEY || key == EFFECT_FROM_KEY;
+        is_link
+            .then(|| parse_generated_link_source(value))
+            .flatten()
+    })
+}
+
+fn as_generated(
+    line: &impl LineFields,
+    directions: &HashMap<String, TextDirection>,
+) -> GeneratedAssLine {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let v = line.view();
+    let style = text(v.style);
+    let direction = directions.get(&style).copied().unwrap_or_default();
+    GeneratedAssLine {
+        comment: v.comment,
+        layer: v.layer,
+        start: v.start,
+        end: v.end,
+        style,
+        actor: text(v.actor),
+        margin_left: v.margin_left,
+        margin_right: v.margin_right,
+        margin_vertical: v.margin_vertical,
+        effect: text(v.effect),
+        text: without_direction_marks(&text(v.text), direction),
+        extradata: line
+            .extra()
+            .map(|(key, value)| (text(key), value.to_vec()))
+            .collect(),
+    }
+}
+
 /// Verifies a previously compiled ASS file against `doc` via its `HikariSub Source:` stamp
-/// and splits generated Lines by their `_hikari_kara_from` / `_hikari_from` extradata links.
+/// and splits generated Lines by their `_hikari_kara_from` / `_hikari_from` extradata links. They
+/// are as their generators made them, without compile's direction marks.
 pub fn verify_compiled_ass(
     doc: &HssDocument,
     includes: Option<&dyn IncludeResolver>,
     compiled_ass: &[u8],
+    generators: &dyn GeneratorProvider,
     options: &CompileOptions<'_>,
 ) -> Result<CompiledAssReadBack, CompileError> {
     if !doc.can_compile() {
         return Err(CompileError::CannotCompile(doc.read_only.clone()));
     }
 
-    let (styles, blocks) = if doc.header.includes.is_empty() {
-        let mut styles = Vec::new();
-        let mut style_pos: HashMap<String, usize> = HashMap::new();
-        let mut blocks = Vec::new();
-        for b in &doc.blocks {
-            match b {
-                HssBlock::Style(s) => {
-                    if let Some(&idx) = style_pos.get(&s.name) {
-                        styles[idx] = s.clone();
-                    } else {
-                        style_pos.insert(s.name.clone(), styles.len());
-                        styles.push(s.clone());
-                    }
-                }
-                HssBlock::Comment(_) => {}
-                other => blocks.push(other.clone()),
-            }
-        }
-        (styles, blocks)
-    } else {
-        let resolver = includes.ok_or(CompileError::IncludeResolverRequired)?;
-        let resolved = resolve_includes(doc, options.root_path, resolver, options.include_limits)?;
-        (resolved.styles, resolved.blocks)
-    };
-
-    let expected_input_hash = compute_input_hash(doc, &styles, &blocks, options);
+    let InEffect { styles, blocks, .. } = in_effect(doc, includes, options)?;
+    let expected_input_hash = compute_input_hash(doc, &styles, &blocks, generators, options);
     let loaded = load_ass(compiled_ass);
     let Some(stamp_raw) = loaded.document.script_info(SOURCE_STAMP_KEY.as_bytes()) else {
         return Ok(CompiledAssReadBack::MissingStamp);
@@ -855,16 +1257,13 @@ pub fn verify_compiled_ass(
 
     let mut hasher = Sha256::new();
     let mut lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>> = BTreeMap::new();
+    let directions = styles
+        .iter()
+        .map(|style| (style.name.replace(',', ";"), style.direction));
+    let directions: HashMap<String, TextDirection> = directions.collect();
 
     for line in loaded.document.lines() {
-        let source_id = line.extra().find_map(|(k, v)| {
-            if k == KARA_FROM_KEY || k == EFFECT_FROM_KEY {
-                parse_generated_link_source(v)
-            } else {
-                None
-            }
-        });
-        let Some(src_id) = source_id else {
+        let Some(src_id) = generated_from(line) else {
             continue;
         };
 
@@ -875,43 +1274,35 @@ pub fn verify_compiled_ass(
         rendered.push(b'\n');
         hasher.update(&rendered);
 
-        let extradata = line
-            .extra()
-            .map(|(k, val)| (String::from_utf8_lossy(k).into_owned(), val.to_vec()))
-            .collect();
-
-        lines_by_source
-            .entry(src_id)
-            .or_default()
-            .push(GeneratedAssLine {
-                comment: v.comment,
-                layer: v.layer,
-                start: v.start,
-                end: v.end,
-                style: String::from_utf8_lossy(v.style).into_owned(),
-                actor: String::from_utf8_lossy(v.actor).into_owned(),
-                margin_left: v.margin_left,
-                margin_right: v.margin_right,
-                margin_vertical: v.margin_vertical,
-                effect: String::from_utf8_lossy(v.effect).into_owned(),
-                text: String::from_utf8_lossy(v.text).into_owned(),
-                extradata,
-            });
+        let made = as_generated(line, &directions);
+        lines_by_source.entry(src_id).or_default().push(made);
     }
+
+    let own_styles: HashSet<Vec<u8>> = styles
+        .iter()
+        .map(|style| sanitize_ass_field(style.name.as_bytes()))
+        .collect();
+    let mut added_styles = styles_of(&loaded.document);
+    added_styles.retain(|style| !own_styles.contains(&style.name));
+    hash_added_styles(&mut hasher, &added_styles);
+    let generated = GeneratedOutput {
+        lines: lines_by_source,
+        styles: added_styles,
+    };
 
     let actual_output_hash = hex_lower(&hasher.finalize());
     if actual_output_hash != found_out {
         return Ok(CompiledAssReadBack::OutputEdited {
             expected_output_hash: found_out.to_owned(),
             actual_output_hash,
-            lines_by_source,
+            generated,
         });
     }
 
     Ok(CompiledAssReadBack::Valid {
         input_hash: found_in.to_owned(),
         output_hash: actual_output_hash,
-        lines_by_source,
+        generated,
     })
 }
 
@@ -1038,11 +1429,26 @@ fn sanitize_ass_str(s: &str) -> Vec<u8> {
     sanitize_ass_field(s.as_bytes())
 }
 
+fn direction_mark(direction: TextDirection) -> Option<&'static str> {
+    match direction {
+        TextDirection::Auto => None,
+        TextDirection::Ltr => Some(LRM),
+        TextDirection::Rtl => Some(RLM),
+    }
+}
+
+fn without_direction_marks(text: &str, direction: TextDirection) -> String {
+    let Some(mark) = direction_mark(direction) else {
+        return text.to_owned();
+    };
+    let rows = text.split("\\N");
+    let rows = rows.map(|row| row.strip_prefix(mark).unwrap_or(row));
+    rows.collect::<Vec<_>>().join("\\N")
+}
+
 fn apply_direction_marks(text: &str, dir: TextDirection) -> String {
-    let mark = match dir {
-        TextDirection::Auto => return text.to_owned(),
-        TextDirection::Ltr => LRM,
-        TextDirection::Rtl => RLM,
+    let Some(mark) = direction_mark(dir) else {
+        return text.to_owned();
     };
     let mut out = String::with_capacity(text.len() + 8);
     out.push_str(mark);
@@ -1158,12 +1564,11 @@ fn map_generated_lines(
                     value: v,
                 })
                 .collect();
-            if !extradata.iter().any(|e| e.key == link_key) {
-                extradata.push(Extradata {
-                    key: link_key.to_vec(),
-                    value: link_val.clone(),
-                });
-            }
+            extradata.retain(|entry| entry.key != KARA_FROM_KEY && entry.key != EFFECT_FROM_KEY);
+            extradata.push(Extradata {
+                key: link_key.to_vec(),
+                value: link_val.clone(),
+            });
             PlannedEvent {
                 line: Line {
                     id: LineId(0),
@@ -1283,10 +1688,6 @@ fn append_matching_graphs<'a>(
     events.extend(own);
     events.extend(made);
     Ok(())
-}
-
-fn template_matches_style(t: &TemplateBlock, style: &str) -> bool {
-    t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style)
 }
 
 impl KaraokeBlock {
@@ -1754,10 +2155,17 @@ fn compute_input_hash(
     doc: &HssDocument,
     styles: &[StyleBlock],
     blocks: &[HssBlock],
+    generators: &dyn GeneratorProvider,
     options: &CompileOptions<'_>,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"hss-compile-v1\0");
+    hasher.update(b"hss-compile-v2\0");
+    hasher.update(generators.outside_inputs(&GeneratorFile {
+        doc,
+        styles,
+        blocks,
+    }));
+    hasher.update([0u8]);
     hasher.update(options.app_version.as_bytes());
     hasher.update([0u8]);
     hasher.update(doc.header.engine.to_le_bytes());
@@ -1766,12 +2174,7 @@ fn compute_input_hash(
         hasher.update(req.as_bytes());
         hasher.update([0u8]);
     }
-    hasher.update([
-        u8::from(options.include_sources_for_aegisub),
-        u8::from(options.embed_fonts),
-        u8::from(options.forced_only),
-        u8::from(options.no_sdh),
-    ]);
+    hasher.update([u8::from(options.include_sources_for_aegisub)]);
     hasher.update([0u8]);
     hasher.update(encode_hss(doc));
     hasher.update([0u8]);
@@ -1786,7 +2189,15 @@ fn compute_input_hash(
     hex_lower(&hasher.finalize())
 }
 
-fn compute_generated_output_hash(events: &[PlannedEvent]) -> String {
+fn hash_added_styles(hasher: &mut Sha256, styles: &[StyleRecord]) {
+    for style in styles {
+        hasher.update(b"Style: ");
+        hasher.update(style.fields.join(&b","[..]));
+        hasher.update(b"\n");
+    }
+}
+
+fn compute_generated_output_hash(events: &[PlannedEvent], added_styles: &[StyleRecord]) -> String {
     let mut hasher = Sha256::new();
     for ev in events {
         if !ev.generated {
@@ -1799,6 +2210,7 @@ fn compute_generated_output_hash(events: &[PlannedEvent]) -> String {
         line_bytes.push(b'\n');
         hasher.update(&line_bytes);
     }
+    hash_added_styles(&mut hasher, added_styles);
     hex_lower(&hasher.finalize())
 }
 

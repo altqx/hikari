@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use gpui::{
@@ -11,7 +11,7 @@ use hikari_grid_core::{
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
 use hikari_hss_session::{GeneratedView, Generator, HssBinding, SourceState};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_shell::{CommandRegistry, generator_failure_text};
+use hikari_shell::{CommandRegistry, TOGGLE_GENERATED_IN_PICTURE, generator_failure_text};
 use hikari_subtitle::LineId;
 use hikari_theme::Colour;
 use serde_json::json;
@@ -28,8 +28,6 @@ use crate::view::{
 /// Asks to bake a generated Line, with `{"line": source, "index": Line}` and what to do afterwards:
 /// `"then"`, a command, or `"key"` and `"text"`, a key press.
 pub const ASK_BAKE: &str = "hss.generated.ask_bake";
-/// Shows or hides one source's generated Lines in the picture, with `{"line": source, "only": bool}`.
-pub const TOGGLE_IN_PICTURE: &str = "hss.generated.toggle_in_picture";
 const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const MADE_LINE_ALPHA: u8 = 153;
 const MADE_NUMBER: &str = "↳";
@@ -133,7 +131,7 @@ pub(crate) struct MadeRuns {
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
     label_widths: HashMap<LineId, f32>,
-    unseen: HashSet<HssId>,
+    unseen: BTreeSet<HssId>,
     generation: u64,
     cursor: Option<MadeRow>,
 }
@@ -273,7 +271,7 @@ impl GridView {
     }
 
     /// The sources whose generated Lines the picture leaves out.
-    pub fn set_unseen_sources(&mut self, unseen: HashSet<HssId>, cx: &mut Context<Self>) {
+    pub fn set_unseen_sources(&mut self, unseen: BTreeSet<HssId>, cx: &mut Context<Self>) {
         if self.made.unseen != unseen {
             self.made.unseen = unseen;
             self.made.generation += 1;
@@ -441,7 +439,8 @@ impl GridView {
         if on_eye {
             let args = json!({ "line": source.0, "only": only });
             cx.defer(move |cx| {
-                let _ = CommandRegistry::dispatch_global(TOGGLE_IN_PICTURE, &args, None, cx);
+                let _ =
+                    CommandRegistry::dispatch_global(TOGGLE_GENERATED_IN_PICTURE, &args, None, cx);
             });
         } else if let Some(SourceState::Failed(failures)) = self.made.state(source) {
             let failure = failures.first().map(|it| it.failure.clone());

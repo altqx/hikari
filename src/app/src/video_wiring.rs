@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use hikari_document::{
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
+use hikari_hss_session::{HssBinding, ShownScript};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
     AspectChoice, FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
@@ -26,10 +28,11 @@ use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{WindowId, ids};
 use hikari_settings_ui::{SubtitleRenderers, subtitle_renderers};
 use hikari_shell::{
-    CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, LogNoticeRequest,
-    LogSeverity, MediaSessionChanged, SettingsChanged, SettingsHandle, WindowDocumentChanged,
-    WorkspaceHandle, active_shell_window, document_on_video, log_line, post_notice,
-    shell_window_of, window_value,
+    CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
+    GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
+    SettingsChanged, SettingsHandle, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
+    document_on_video, generated_lines, log_line, picture_shows_generated_lines, post_notice,
+    shell_window_of, unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -175,11 +178,14 @@ pub(crate) fn renderer_script<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     cx: &App,
 ) -> Vec<u8> {
-    let options = SaveOptions {
+    encode_ass(document, renderer_options(cx))
+}
+
+fn renderer_options(cx: &App) -> SaveOptions {
+    SaveOptions {
         hide_original_on_video: setting(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
         renderer: true,
-    };
-    encode_ass(document, options)
+    }
 }
 
 fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
@@ -197,7 +203,28 @@ fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
     let mut document = document_on_video(id, typed_document(session, cx), cx);
     leave_out_what_a_save_writes(&mut document);
-    renderer_script(document.parts(), cx)
+    if HssBinding::of(&document).is_none() {
+        return renderer_script(document.parts(), cx);
+    }
+    let view = generated_lines(id, cx).filter(|_| picture_shows_generated_lines(id, cx));
+    let unseen = unseen_generated_sources(id, cx);
+    let options = renderer_options(cx);
+    let Some(scripts) = cx.try_global::<HssScripts>() else {
+        return ShownScript::default().write(&document, view.as_ref(), &unseen, options);
+    };
+    let mut scripts = scripts.0.borrow_mut();
+    let script = scripts.entry(id).or_default();
+    script.write(&document, view.as_ref(), &unseen, options)
+}
+
+/// The script last written for each open `.hss`.
+#[derive(Default)]
+struct HssScripts(RefCell<HashMap<DocumentId, ShownScript>>);
+
+impl Global for HssScripts {}
+
+pub(crate) fn forget_script(id: DocumentId, cx: &mut App) {
+    cx.default_global::<HssScripts>().0.get_mut().remove(&id);
 }
 
 fn leave_out_what_a_save_writes(document: &mut SubtitleDocument) {
@@ -291,6 +318,7 @@ fn follow_document(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App)
         return;
     };
     guard.shown_edits = edits;
+    crate::generated_lines::follow_media(cx);
     sync_document(false, cx);
     crate::video_follow::follow_line_change(cx);
 }
@@ -317,6 +345,20 @@ pub fn install_video_wiring(
         return;
     }
     let mut subscriptions = Vec::new();
+    cx.set_global(HssScripts::default());
+    let generated = GeneratedLinesStore::global(cx);
+    subscriptions.push(
+        cx.subscribe(&generated, |_, event: &GeneratedLinesChanged, cx| {
+            let document = event.document;
+            for_every_window(cx, |cx| {
+                let shown = cx.try_global::<WorkspaceHandle>();
+                let shown = shown.and_then(|ws| ws.0.read(cx).active_in(media_window(cx)));
+                if shown == Some(document) {
+                    sync_edits(cx);
+                }
+            });
+        }),
+    );
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         subscriptions.push(
             cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {

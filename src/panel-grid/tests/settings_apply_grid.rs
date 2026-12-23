@@ -1177,7 +1177,10 @@ body:
     assert!(cx.read(|cx| session.read(cx).document().lines().eq(before.lines())));
 
     let show = |shown: bool, cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_generated(shown, cx)));
+        cx.update(|_, cx| {
+            let store = GeneratedLinesStore::global(cx);
+            store.update(cx, |store, cx| store.set_shown(document, shown, cx));
+        });
         cx.run_until_parked();
     };
     show(false, cx);

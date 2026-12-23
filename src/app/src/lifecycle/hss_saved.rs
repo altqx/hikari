@@ -7,8 +7,11 @@ use gpui::{App, Global, SharedString};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument};
 use hikari_export::ExportOptions;
-use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
-use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
+use hikari_hss::SOURCE_STAMP_KEY;
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document,
+};
+use hikari_hss_generate::{Generators, Inputs};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
@@ -19,6 +22,7 @@ use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
+use super::hss_problem_text::file_text;
 use crate::background_save::{Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
 
@@ -52,7 +56,6 @@ fn turn_on(id: &str, cx: &mut App) {
 pub(crate) enum NoAss {
     AnotherFile,
     NotWritten,
-    GeneratedLines,
     NotCompiled(CompileFailure),
 }
 
@@ -77,6 +80,7 @@ pub(crate) struct AssCopy {
     file: PathBuf,
     written: WrittenAss,
     replaced: Option<RecoveryStore>,
+    inputs: Inputs,
 }
 
 impl AssCopy {
@@ -86,6 +90,7 @@ impl AssCopy {
             file: file.to_path_buf(),
             written: cx.default_global::<WrittenAss>().clone(),
             replaced: replaced_files(cx),
+            inputs: crate::generated_lines::inputs(id, cx),
         })
     }
 
@@ -103,10 +108,8 @@ impl AssCopy {
         if before.as_deref().is_some_and(|bytes| !is_compiled(bytes)) {
             return Err(NoAss::AnotherFile);
         }
-        let compiled = compile(document, &self.file, &ass).map_err(NoAss::NotCompiled)?;
-        if !compiled.not_run.is_empty() {
-            return Err(NoAss::GeneratedLines);
-        }
+        let compiled =
+            compile(document, &self.file, &ass, self.inputs.clone()).map_err(NoAss::NotCompiled)?;
         let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
         if before.as_ref() != Some(&compiled.bytes) {
             let kept = before.clone();
@@ -136,6 +139,7 @@ fn compile(
     document: &SubtitleDocument,
     file: &Path,
     ass: &Path,
+    inputs: Inputs,
 ) -> Result<Compiled, CompileFailure> {
     compile_document(
         document,
@@ -151,7 +155,7 @@ fn compile(
             no_sdh: false,
             app_version: &crate::app_version(),
             export: ExportOptions::default(),
-            generators: &NoopGeneratorProvider,
+            generators: &Generators { inputs },
         },
     )
 }
@@ -178,7 +182,6 @@ fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut Ap
             tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),
             String::new(),
         ),
-        NoAss::GeneratedLines => (tr(cx, "hss-ass-has-generated-lines"), String::new()),
         NoAss::NotWritten => (
             tr_args(cx, "hss-ass-not-written", &[("ass", ass.clone())]),
             String::new(),
@@ -207,6 +210,9 @@ fn compile_problem(failure: &CompileFailure, ass: &str, cx: &App) -> SharedStrin
     if let CompileFailure::Refused { problems, .. } = failure
         && let Some(problem) = problems.first()
     {
+        if let ProblemKind::File(error) = &problem.kind {
+            return file_text(error, cx);
+        }
         let place = [
             ("line", problem.line.to_string()),
             ("file", name_of(&problem.file)),
