@@ -74,7 +74,7 @@ pub(super) fn settle_new_repository(
 
 async fn start(asked: &AskedGit, gitignore: bool, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
     let folder = cx.update(|cx| project_to_start_in(asked, cx))?;
-    let started = cx.update(|cx| {
+    let started = cx.update(|cx| -> Result<_, VcsFailure> {
         let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
         let source_control = source_control.0.clone();
         let gitignore = gitignore.then(starter_gitignore);
@@ -88,7 +88,7 @@ async fn start(asked: &AskedGit, gitignore: bool, cx: &mut AsyncApp) -> Result<V
 async fn clone(address: String, folder: PathBuf, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
     require_new_folder(&folder)?;
     let (nobody, _) = mpsc::unbounded();
-    let cloned = cx.update(|cx| {
+    let cloned = cx.update(|cx| -> Result<_, VcsFailure> {
         let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
         let never = Arc::new(AtomicBool::new(false));
         let it = source_control.0.read(cx);
