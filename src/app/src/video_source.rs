@@ -1453,6 +1453,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
         s.session.metadata().map(|_| s.session.shown_frame())
     }
 
+    fn take_fallback_reason(&self) -> Option<String> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.take_fallback_reason()
+    }
+
     fn is_seeking(&self) -> bool {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.is_seeking()
