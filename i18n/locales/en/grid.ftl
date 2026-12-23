@@ -436,6 +436,9 @@ grid-made-lines = { $count } · { $by }
 # At the end of a line in a .hss when no lines could be made from it. $reason is a short sentence
 grid-couldnt-make-lines = ! { $reason }
 
+# Tooltip of a line's generated lines after their eye was closed
+grid-hidden-in-the-preview = Hidden in the preview; exports keep it
+
 # What made lines, after their number. $class is a template keyword such as “syl”
 grid-made-by-template = template { $class }
 

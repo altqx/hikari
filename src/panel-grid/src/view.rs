@@ -1638,7 +1638,7 @@ impl GridView {
         let line_id = self.line_at_row(proxy_row)?;
         if self.made_label_at(local_x, proxy_row).is_some() {
             if !double_click {
-                self.press_made_label(proxy_row, line_id, cx);
+                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, cx);
             }
             return None;
         }
@@ -4341,6 +4341,7 @@ impl GridPanelView {
                 self.shown_document = None;
                 self.scroll_restore_pending = false;
                 self.grid.update(cx, |g, cx| g.clear_document(cx));
+                self.sync_generated(cx);
             }
         }
         self.sync_review(cx);

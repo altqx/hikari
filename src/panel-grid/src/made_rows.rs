@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
@@ -20,6 +20,7 @@ use crate::cache::{ElidedKey, ShapeKey};
 use crate::colors::{GridPalette, colour_to_hsla};
 use crate::folds::paint_arrow;
 use crate::geometry::{FOLD_INDENT, GROUP_INDENT};
+use crate::karaoke_strip::paint_source_glyph;
 use crate::view::{
     CELL_PAD_X, GridActiveLineEvent, GridView, PreparedRow, elided, row_background, shape_one_line,
 };
@@ -27,12 +28,17 @@ use crate::view::{
 /// Asks to bake a generated Line, with `{"line": source, "index": Line}` and what to do afterwards:
 /// `"then"`, a command, or `"key"` and `"text"`, a key press.
 pub const ASK_BAKE: &str = "hss.generated.ask_bake";
+/// Shows or hides one source's generated Lines in the picture, with `{"line": source, "only": bool}`.
+pub const TOGGLE_IN_PICTURE: &str = "hss.generated.toggle_in_picture";
 const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const MADE_LINE_ALPHA: u8 = 153;
 const MADE_NUMBER: &str = "↳";
 const LABEL_PAD: f32 = 7.0;
 const LABEL_ARROW: f32 = 12.0;
 const LABEL_GAP: f32 = 8.0;
+const LABEL_EYE: f32 = 12.0;
+const LABEL_EYE_ROOM: f32 = LABEL_EYE + 5.0;
+const LABEL_UNSEEN_ALPHA: u8 = 140;
 const LABEL_MARGIN_Y: f32 = 3.0;
 const LABEL_SHARE: f32 = 0.6;
 const LABEL_MIN_ROOM: f32 = 24.0;
@@ -57,6 +63,9 @@ pub(crate) struct MadeLabel {
     /// Whether its Lines are folded; `None` when it has no Lines to show.
     folded: Option<bool>,
     failed: bool,
+    ink: Colour,
+    /// Whether the picture shows its Lines; `None` without Lines.
+    seen: Option<bool>,
 }
 
 impl MadeLabel {
@@ -77,11 +86,8 @@ impl MadeLabel {
         cx: &mut App,
     ) {
         let label = label_bounds(cell, self.width);
-        let (ink, edge) = if self.failed {
-            (palette.danger, palette.danger)
-        } else {
-            (palette.muted, palette.line)
-        };
+        let ink = self.ink;
+        let edge = if self.failed { ink } else { palette.line };
         window.paint_quad(gpui::quad(
             label,
             label.size.height / 2.0,
@@ -99,8 +105,15 @@ impl MadeLabel {
         let _ = self
             .text
             .paint(origin, cell.size.height, TextAlign::Left, None, window, cx);
+        if let Some(seen) = self.seen {
+            let icon = if seen { SEEN_ICON } else { UNSEEN_ICON };
+            paint_source_glyph(window, label, LABEL_PAD, icon, ink, cx);
+        }
     }
 }
+
+const SEEN_ICON: &str = "hikari/icons/show.svg";
+const UNSEEN_ICON: &str = "hikari/icons/hide.svg";
 
 fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     Bounds::new(
@@ -120,6 +133,7 @@ pub(crate) struct MadeRuns {
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
     label_widths: HashMap<LineId, f32>,
+    unseen: HashSet<HssId>,
     generation: u64,
     cursor: Option<MadeRow>,
 }
@@ -135,6 +149,11 @@ impl MadeRuns {
 
     fn state(&self, source: LineId) -> Option<&SourceState> {
         self.view.sources.get(&self.info.get(&source)?.id)
+    }
+
+    fn is_seen(&self, source: LineId) -> bool {
+        let info = self.info.get(&source);
+        info.is_none_or(|info| !self.unseen.contains(&info.id))
     }
 
     fn line(&self, row: MadeRow) -> Option<&GeneratedAssLine> {
@@ -250,6 +269,16 @@ impl GridView {
         if let Some(now) = now.filter(|&now| now != top) {
             let moved = (now as f32 - top as f32) * self.layout.geometry.row_height;
             self.set_content_y(self.layout.content_y + moved);
+        }
+    }
+
+    /// The sources whose generated Lines the picture leaves out.
+    pub fn set_unseen_sources(&mut self, unseen: HashSet<HssId>, cx: &mut Context<Self>) {
+        if self.made.unseen != unseen {
+            self.made.unseen = unseen;
+            self.made.generation += 1;
+            self.made.words.clear();
+            cx.notify();
         }
     }
 
@@ -400,9 +429,21 @@ impl GridView {
         &mut self,
         proxy_row: usize,
         source: LineId,
+        x: f32,
+        only: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(SourceState::Failed(failures)) = self.made.state(source) {
+        let label = self.made_label_box(source);
+        let has_eye = self.filter.made_fold_state(source) != FoldState::NotRunFirst;
+        let on_eye = has_eye
+            && label
+                .is_some_and(|label| x >= f32::from(label.right()) - LABEL_PAD - LABEL_EYE_ROOM);
+        if on_eye {
+            let args = json!({ "line": source.0, "only": only });
+            cx.defer(move |cx| {
+                let _ = CommandRegistry::dispatch_global(TOGGLE_IN_PICTURE, &args, None, cx);
+            });
+        } else if let Some(SourceState::Failed(failures)) = self.made.state(source) {
             let failure = failures.first().map(|it| it.failure.clone());
             self.apply_row_click(proxy_row, Modifiers::default(), cx);
             self.open_what_fixes(source, failure.as_ref(), cx);
@@ -466,7 +507,12 @@ impl GridView {
                 let info = self.made.info.get(source)?;
                 let count = self.made.view.lines.get(&info.id).map_or(0, Vec::len);
                 let state = self.made.state(*source)?;
-                Some((*source, made_words(i18n, &info.generator, state, count)))
+                let mut words = made_words(i18n, &info.generator, state, count);
+                if count > 0 && !self.made.is_seen(*source) {
+                    let unseen = i18n.get("grid-hidden-in-the-preview");
+                    words.spoken = format!("{}\n{unseen}", words.spoken).into();
+                }
+                Some((*source, words))
             });
             named.collect()
         });
@@ -484,23 +530,29 @@ impl GridView {
     ) -> Option<MadeLabel> {
         let words = self.made.words.get(&source)?;
         let failed = matches!(self.made.state(source), Some(SourceState::Failed(_)));
-        let folded = match self.filter.made_fold_state(source) {
+        let fold = self.filter.made_fold_state(source);
+        let seen = (fold != FoldState::NotRunFirst).then(|| self.made.is_seen(source));
+        let folded = match fold {
             FoldState::Folded if !failed => Some(true),
             FoldState::Unfolded if !failed => Some(false),
             _ => None,
         };
-        let around = 2.0 * LABEL_PAD + folded.map_or(0.0, |_| LABEL_ARROW);
+        let around = 2.0 * LABEL_PAD
+            + folded.map_or(0.0, |_| LABEL_ARROW)
+            + seen.map_or(0.0, |_| LABEL_EYE_ROOM);
         let cell = self.layout.widths()[self.layout.index_of(GridColumn::Text)?];
         let room = ((cell - 2.0 * CELL_PAD_X) * LABEL_SHARE - around).floor();
         if room < LABEL_MIN_ROOM {
             return None;
         }
         let palette = look.palette;
-        let ink = colour_to_hsla(if failed {
-            palette.danger
-        } else {
-            palette.muted
-        });
+        let unseen = seen == Some(false) && !palette.is_high_contrast;
+        let ink = match (failed, unseen) {
+            (true, _) => palette.danger,
+            (false, true) => palette.muted.with_alpha(LABEL_UNSEEN_ALPHA),
+            (false, false) => palette.muted,
+        };
+        let text_ink = colour_to_hsla(ink);
         let key = ShapeKey {
             line_id: source,
             column: GridColumn::Text,
@@ -509,10 +561,11 @@ impl GridView {
             content_gen: self.made.generation,
             theme_gen: look.theme_gen,
         };
-        let shape =
-            |text: &str| shape_one_line(look.text_system, text, look.font, ink, look.label_size);
+        let shape = |text: &str| {
+            shape_one_line(look.text_system, text, look.font, text_ink, look.label_size)
+        };
         let shaped = self.cache.get_or_shape(key, || shape(&words.label));
-        let text = self.fitted(key, shaped, room, look.label_size, ink, look);
+        let text = self.fitted(key, shaped, room, look.label_size, text_ink, look);
         let width = (f32::from(text.width) + around).ceil();
         self.made.label_widths.insert(source, width);
         Some(MadeLabel {
@@ -520,6 +573,8 @@ impl GridView {
             width,
             folded,
             failed,
+            ink,
+            seen,
         })
     }
 
