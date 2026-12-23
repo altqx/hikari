@@ -1009,7 +1009,7 @@ impl Render for NodeSourcesView {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{AppContext as _, TestAppContext, WindowHandle};
+    use gpui::{TestAppContext, WindowHandle};
     use hikari_ass::load_ass;
     use hikari_document::{DraftChange, SubtitleDocument};
     use hikari_shell::{
