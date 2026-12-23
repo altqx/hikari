@@ -356,7 +356,10 @@ impl EditorPanel {
         let sub_shared = cx.subscribe(&shared, |this, _, _diff, cx| {
             this.reload_from_active(cx);
         });
-        let sub_settings = cx.subscribe(&settings, |this, _, _event: &SettingsChanged, cx| {
+        let sub_settings = cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+            if event.is_only_about("audio.") {
+                return;
+            }
             this.load_settings(cx);
             this.reload_from_active(cx);
         });
