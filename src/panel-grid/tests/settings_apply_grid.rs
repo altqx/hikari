@@ -1117,13 +1117,13 @@ body:
         place: None,
     };
     let source = HssId::parse("r6m2q4za").unwrap();
-    let made = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];
+    let both = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];
     let view_of = |made: &[GeneratedAssLine]| GeneratedView {
         lines: Arc::new([(source.clone(), made.to_vec())].into()),
         sources: Arc::new([(source.clone(), SourceState::Ready)].into()),
         ..GeneratedView::default()
     };
-    let view = view_of(&made);
+    let view = view_of(&both);
     cx.update(|window, cx| {
         let log = Arc::clone(&asked);
         cx.update_global(|commands: &mut CommandRegistry, _| {
@@ -1211,7 +1211,7 @@ body:
     cx.simulate_keystrokes("down down");
     cx.update(|_, cx| {
         let store = GeneratedLinesStore::global(cx);
-        let fewer = view_of(&made[..1]);
+        let fewer = view_of(&both[..1]);
         store.update(cx, |store, cx| store.set(document, Some(fewer), cx));
     });
     cx.run_until_parked();
