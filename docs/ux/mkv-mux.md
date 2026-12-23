@@ -148,12 +148,13 @@ Q923, Q937, with the owner's change that there is no separate mux file:
 
   [[mux.rule]]
   type = "subtitles"
-  from = "source"             # the source's own subtitle tracks
+  from = "source"             # the source's own subtitle tracks; "this" is the Document's
   keep = true
   default = false
   ```
 
-  The first rule that matches a track sets it. Tracks no rule matches are kept with their own properties.
+  The first rule that matches a track sets it. Tracks no rule matches are kept with their own properties. `language` only selects tracks; `set-language` gives the track another language, such as `set-language = "pl"` for the Document's own subtitles.
+- **In a Project that isn't trusted**, its presets can't add mkvmerge options, and their output stays inside the Project folder. The window says what was left out.
 - **A `.hss` Document's `[mux]` blocks** hold the concrete picks: which tracks are kept and their properties ([hss.md](../formats/hss.md#mux-track-key)). A plain `.ass` Document's picks are in `project.toml`, under `[mux.files."<path from the Project root>"]`.
 - **Save as template…** (the Simple view's footer, and ⋯ in both views) turns the window's choices into a preset of rules (owner, 2026-12-01):
   - one rule for each track, matching source tracks by type and language (and `from = "source"` for the source's own), holding its tick, name and language, with the flags the window has;
