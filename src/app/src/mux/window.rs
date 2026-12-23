@@ -1726,7 +1726,7 @@ impl MuxWindow {
                         tr(cx, "matroska-cancel"),
                         true,
                         cx,
-                        act(|this, _, cx| this.stop(cx)),
+                        act(Self::escape),
                     )
                     .into_any_element(),
                 ];
