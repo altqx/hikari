@@ -16,6 +16,7 @@ use hikari_shell::{
 };
 
 use crate::menus::without_broken_filter;
+use crate::open_notices::warn_of_missing_conversion_style;
 use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
@@ -223,6 +224,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
     };
     open_settings_with(
         Some(Rc::new(move |panel, cx| {
+            panel.landing_note = None;
             panel.show_search("", cx);
             panel.set_tab(tab, cx);
             panel.select_page(&page_id, cx);
@@ -232,6 +234,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
 }
 
 fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
+    warn_of_missing_conversion_style(cx);
     let open = dialog_window_handle(SETTINGS_DIALOG_ID, cx).zip(
         cx.try_global::<OpenSettingsDialog>()
             .and_then(|open| open.0.upgrade()),

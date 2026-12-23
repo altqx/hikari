@@ -278,10 +278,6 @@ video-the-keyframes-file-could-not = 키 프레임 파일을 쓸 수 없습니�
 
 video-invalid-fps-value = 잘못된 FPS.
 
-video-the-file-is-not-a =
-    파일이 유효한 영상 파일이 아니거나 손상되었거나,
-    코덱 또는 스플리터가 없을 수 있습니다
-
 video-no-video-open = 열린 영상 없음
 
 video-opening-dummy-video = 더미 영상을 여는 중…
