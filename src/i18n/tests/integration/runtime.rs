@@ -66,6 +66,11 @@ fn bundled_catalogs_and_lazy_caching() {
     assert!(i18n.set_language("ko_KR"));
     assert_eq!(i18n.language(), "ko-KR");
     assert_eq!(i18n.cached_locale_count(), 2);
+
+    let other = I18n::bundled();
+    assert_eq!(other.language(), "");
+    assert_eq!(other.cached_locale_count(), 2, "parsed again");
+    assert_ne!(other.get("grid-cut"), i18n.get("grid-cut"));
 }
 
 #[test]

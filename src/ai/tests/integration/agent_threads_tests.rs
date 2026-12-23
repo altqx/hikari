@@ -4,7 +4,7 @@ use hikari_ai::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailureKind, AgentRequestsPort, AgentThreads,
     AgentWiring, MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION,
 };
-use hikari_ai::instructions::{agents_file_text, join_instructions};
+use hikari_ai::instructions::agent_instructions;
 use hikari_ai::policy::{AgentMode, Decision};
 use hikari_ai::providers::{
     Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Price, Providers, Role,
@@ -531,13 +531,7 @@ impl Harness {
                 }
             })),
             instructions: Some(Arc::new(move |folder| {
-                let user = agents_file_text(&dir_instr.join("user"));
-                let proj = if folder.is_empty() {
-                    String::new()
-                } else {
-                    agents_file_text(Path::new(folder))
-                };
-                join_instructions(&user, &proj)
+                agent_instructions(Some(&dir_instr.join("user")), folder)
             })),
             script_needs: Some(Arc::new(|s| {
                 if s.contains("io.open") {

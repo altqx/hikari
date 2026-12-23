@@ -1,13 +1,13 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxTrackPlan,
-    TrackFlags, TrackType,
+    ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxMismatch, MuxPlan,
+    MuxTrackPlan, TrackFlags, TrackType,
 };
 
 const FAKE_MKVMERGE: &str = r##"#!/bin/sh
@@ -89,7 +89,7 @@ impl Bench {
     }
 
     fn run(&self) -> Result<MuxRunOutcome, MuxError> {
-        run_mkvmerge(&self.tools, &self.plan, true, None, |_| {})
+        run_mkvmerge(&self.tools, &self.plan, true, None, |_| {}, nothing_more)
     }
 
     fn read(&self, name: &str) -> Option<String> {
@@ -101,6 +101,10 @@ impl Drop for Bench {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+fn nothing_more(_: &Path) -> Result<Vec<MuxMismatch>, MuxError> {
+    Ok(Vec::new())
 }
 
 fn video_track(source_file: PathBuf) -> MuxTrackPlan {
@@ -193,7 +197,24 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
         fs::write(bench.dir.join(file), right).unwrap();
     }
 
-    let refused = run_mkvmerge(&bench.tools, &bench.plan, false, None, |_| {});
+    let other_fonts = MuxMismatch::Fonts { number: 1 };
+    let outcome = run_mkvmerge(
+        &bench.tools,
+        &bench.plan,
+        true,
+        None,
+        |_| {},
+        |partial| {
+            assert_eq!(fs::read_to_string(partial).unwrap(), "NEW");
+            Ok(vec![other_fonts.clone()])
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome.state(), MuxJobState::Failed);
+    assert_eq!(outcome.mismatches, [other_fonts]);
+    assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
+
+    let refused = run_mkvmerge(&bench.tools, &bench.plan, false, None, |_| {}, nothing_more);
     assert!(matches!(refused, Err(MuxError::OutputExists { .. })));
 
     let outcome = bench.run().unwrap();
@@ -206,6 +227,37 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     let outcome = bench.run().unwrap();
     assert_eq!(outcome.crc32.as_deref(), Some("FD4406CF"));
     assert_eq!(bench.read("out [FD4406CF].mkv").unwrap(), "NEW");
+}
+
+#[test]
+fn an_output_that_is_a_link_stays_one_and_its_target_is_written() {
+    let mut bench = Bench::new();
+    fs::create_dir(bench.dir.join("real")).unwrap();
+    fs::write(bench.dir.join("real/episode.mkv"), "OLD").unwrap();
+    symlink("real/episode.mkv", bench.dir.join("link.mkv")).unwrap();
+    bench.plan.output_path = bench.dir.join("link.mkv");
+    let outcome = bench.run().unwrap();
+    assert_eq!(outcome.final_output, bench.dir.join("link.mkv"));
+    assert!(bench.dir.join("link.mkv").is_symlink());
+    assert_eq!(bench.read("real/episode.mkv").unwrap(), "NEW");
+}
+
+#[test]
+fn options_that_send_messages_to_a_file_are_refused_wherever_they_are() {
+    let bench = Bench::new();
+    let redirect = |option: &str| vec![option.to_owned(), "source.mkv".to_owned()];
+    let mut for_all = bench.plan.clone();
+    for_all.additional_options = redirect("--redirect-output");
+    let mut for_a_track = bench.plan.clone();
+    for_a_track.tracks[0].additional_options = redirect("-r");
+    let mut as_a_value = bench.plan.clone();
+    as_a_value.title = Some("-r".to_owned());
+    for plan in [for_all, for_a_track, as_a_value] {
+        let refused = run_mkvmerge(&bench.tools, &plan, true, None, |_| {}, nothing_more);
+        assert_eq!(refused.unwrap_err(), MuxError::MessagesRedirected);
+    }
+    assert_eq!(bench.read("source.mkv").unwrap(), "SOURCE");
+    assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
 }
 
 #[test]
@@ -239,11 +291,18 @@ while [ ! -f "$here/seen" ]; do
 done
 "#;
     fs::write(bench.dir.join("during.sh"), wait_for_the_callback).unwrap();
-    let outcome = run_mkvmerge(&bench.tools, &bench.plan, true, None, |message| {
-        if *message == GuiMessage::Progress(50) {
-            fs::write(bench.dir.join("seen"), "").unwrap();
-        }
-    })
+    let outcome = run_mkvmerge(
+        &bench.tools,
+        &bench.plan,
+        true,
+        None,
+        |message| {
+            if *message == GuiMessage::Progress(50) {
+                fs::write(bench.dir.join("seen"), "").unwrap();
+            }
+        },
+        nothing_more,
+    )
     .unwrap();
     assert_eq!(outcome.state(), MuxJobState::DoneWithWarnings);
 
@@ -251,11 +310,18 @@ done
     let start_a_helper = "sleep 600 & echo $! > \"$here/helper\"; echo '#GUI#progress 60%'; wait\n";
     fs::write(bench.dir.join("during.sh"), start_a_helper).unwrap();
     let cancel = AtomicBool::new(false);
-    let result = run_mkvmerge(&bench.tools, &bench.plan, true, Some(&cancel), |message| {
-        if *message == GuiMessage::Progress(60) {
-            cancel.store(true, Ordering::SeqCst);
-        }
-    });
+    let result = run_mkvmerge(
+        &bench.tools,
+        &bench.plan,
+        true,
+        Some(&cancel),
+        |message| {
+            if *message == GuiMessage::Progress(60) {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        },
+        nothing_more,
+    );
     assert_eq!(result.unwrap_err(), MuxError::Cancelled);
     assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
     assert_eq!(bench.read("out.partial.mkv"), None);

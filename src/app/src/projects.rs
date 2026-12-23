@@ -17,10 +17,10 @@ use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome,
     FileDialogRole, FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
     InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, LogNoticeRequest,
-    LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, document_settings_window,
-    inline_bar_order, load_project_tier, path_to_file_url, post_notice, register_inline_bar_source,
-    set_project_trusted, window_project,
+    LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    document_settings_window, inline_bar_order, load_project_tier, path_to_file_url, post_notice,
+    register_inline_bar_source, set_project_trusted, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -32,11 +32,10 @@ use hikari_workspace::{
 use serde_json::{Value, json};
 
 use crate::background_open::{OpenPlace, OpenTarget, open_subtitles};
+use crate::lifecycle::{Wording, after_review, review_tabs_then};
 
 pub(crate) const OPEN_FOLDER: &str = "GLOBAL_OPEN_FOLDER";
 pub(crate) const CLOSE_PROJECT: &str = "GLOBAL_CLOSE_PROJECT";
-const CLOSE_FINISH: &str = "project.close_finish";
-const REVIEW_CLOSE: &str = "documents.review_close";
 const LAST_TABS: &str = "project.last_tabs";
 const REOPEN_TABS: &str = "project.reopen_tabs";
 const TRUST: &str = "project.trust";
@@ -329,6 +328,24 @@ fn trust_project(window: WindowId, root: &Path, cx: &mut App) {
     update_bars(window, cx, |bars| bars.trust = None);
 }
 
+/// Applies a change of Settings › Trusted folders to the open projects.
+fn follow_trust(cx: &mut App) {
+    let Some(registry) = projects(cx) else {
+        return;
+    };
+    let changed: Vec<(WindowId, bool)> = registry
+        .read(cx)
+        .open_projects()
+        .map(|(window, project)| (window, project.trusted, trusted(&project.root, cx)))
+        .filter(|(_, before, now)| before != now)
+        .map(|(window, _, now)| (window, now))
+        .collect();
+    for (window, now) in changed {
+        set_project_trusted(window, now, cx);
+        reload(window, cx);
+    }
+}
+
 fn unbind(window: WindowId, cx: &mut App) {
     update_bars(window, cx, |bars| {
         bars.trust = None;
@@ -355,6 +372,9 @@ fn window_empty(window: WindowId, cx: &App) -> bool {
     let Some(ws) = workspace(cx) else {
         return true;
     };
+    if ws.read(cx).tabs_in(window).count() > docs.len() {
+        return false;
+    }
     match docs.as_slice() {
         [] => true,
         [only] => {
@@ -557,22 +577,21 @@ fn reopen_tabs(window: WindowId, cx: &mut App) -> Result<Value, CommandError> {
     Ok(json!({ "opened": opened }))
 }
 
-fn finish_close_project(window: WindowId, cx: &mut App) -> Value {
+fn finish_close_project(window: WindowId, cx: &mut App) {
     let Some(root) = projects(cx).and_then(|p| p.read(cx).root(window).map(Path::to_path_buf))
     else {
-        return json!({ "closed": false });
+        return;
     };
     keep_tabs(window, &root, cx);
-    let docs = window_documents(window, cx);
     if let Some(ws) = workspace(cx) {
         ws.update(cx, |ws, cx| {
-            for doc in &docs {
-                ws.close(*doc, cx);
+            let tabs: Vec<TabId> = ws.tabs_in(window).collect();
+            for tab in tabs {
+                ws.close_tab(tab, cx);
             }
         });
     }
     unbind(window, cx);
-    json!({ "closed": true, "tabs": docs.len() })
 }
 
 /// qt-final `reviewCloseProject`: the unsaved-changes review over the window's tabs, then `closeProject`.
@@ -581,26 +600,17 @@ fn close_project(window: WindowId, cx: &mut App) -> Result<Value, CommandError> 
         return Ok(json!({ "closed": false }));
     }
     activate(window, cx);
-    let docs = window_documents(window, cx);
-    if cx.global::<CommandRegistry>().has_handler(REVIEW_CLOSE) {
-        let ids: Vec<u64> = docs.iter().map(|d| d.0).collect();
-        return CommandRegistry::dispatch_global(
-            REVIEW_CLOSE,
-            &json!({ "kind": "project", "documents": ids, "then": CLOSE_FINISH }),
-            None,
-            cx,
-        );
-    }
-    let unsaved = workspace(cx).is_some_and(|ws| {
-        docs.iter()
-            .any(|&d| ws.read(cx).session(d, cx).is_some_and(|s| s.is_dirty()))
-    });
-    if unsaved {
-        return Err(CommandError::Execution(
-            "closing a project with unsaved tabs needs the close review".into(),
-        ));
-    }
-    Ok(finish_close_project(window, cx))
+    after_review(
+        move |cx| {
+            let tabs: Vec<TabId> = workspace(cx)
+                .map(|ws| ws.read(cx).tabs_in(window).collect())
+                .unwrap_or_default();
+            let finish = move |cx: &mut App| finish_close_project(window, cx);
+            review_tabs_then(&tabs, Wording::Open, finish, cx);
+        },
+        cx,
+    );
+    Ok(Value::Null)
 }
 
 fn window_request(args: &Value) -> WindowRequest {
@@ -646,10 +656,6 @@ fn register_commands(cx: &mut App) {
         reg.register_handler(CLOSE_PROJECT, |_, window, cx| {
             let target = command_window(window, cx);
             close_project(target, cx)
-        });
-        reg.register_handler(CLOSE_FINISH, |_, window, cx| {
-            let target = command_window(window, cx);
-            Ok(finish_close_project(target, cx))
         });
         reg.register_handler(LAST_TABS, |_, window, cx| {
             let target = command_window(window, cx);
@@ -890,7 +896,10 @@ pub(crate) fn window_title(window: WindowId, cx: &App) -> String {
         .unwrap_or_default();
     let editing = workspace(cx).and_then(|ws| {
         let ws = ws.read(cx);
-        let doc = ws.active_in(window)?;
+        let doc = match ws.current_tab(window)? {
+            TabId::Document(id) => id,
+            TabId::View(id) => return Some(ws.view_state(id)?.title.to_string()),
+        };
         Some(
             ws.name(doc)
                 .unwrap_or_else(|| tr(cx, "documents-untitled", &[])),
@@ -947,6 +956,10 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
     }
     if let Some(registry) = projects(cx) {
         cx.observe(&registry, |_, cx| refresh_titles(cx)).detach();
+    }
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&settings, |_, _: &SettingsChanged, cx| follow_trust(cx))
+            .detach();
     }
     if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
         cx.observe(&i18n, |_, cx| refresh_titles(cx)).detach();
