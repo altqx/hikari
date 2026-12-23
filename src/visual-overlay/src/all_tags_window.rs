@@ -3,15 +3,16 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, CursorStyle, Div, Entity, EntityId, FocusHandle,
-    Focusable, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels,
-    Point, Render, ScrollHandle, SharedString, Stateful, StyledText, Subscription, WeakEntity,
-    Window, div, prelude::*, px,
+    Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point,
+    Render, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Window, div,
+    prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality,
-    WorkspaceHandle, open_dialog_window,
+    CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality, WorkspaceHandle,
+    open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
@@ -19,27 +20,21 @@ use hikari_visual_tools::{
     all_tags_set_preview, all_tags_value_names, default_all_tags, line_text, num_ctrl_text,
 };
 
-use crate::controller::VisualToolsHandle;
 use crate::dialog_kit::{DialogHandle, combo_box, push_button};
 use crate::dialogs::AllTagsEditorState;
-use crate::host::editable_session_entity;
+use crate::host::{editable_session_entity, session_entity};
 use crate::views::{entry_text, translate, translate_count};
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
 };
+use crate::window_tools::{
+    ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in, visual_tools,
+};
 
 pub(crate) fn register(_reg: &mut CommandRegistry) {}
 
-struct OpenAllTagsEditor(DialogWindowHandle);
-
-impl Global for OpenAllTagsEditor {}
-
-struct LiveEditor(WeakEntity<AllTagsWindow>);
-
-impl Global for LiveEditor {}
-
-pub(crate) fn open_editor(cx: &App) -> Option<Entity<AllTagsWindow>> {
-    let editor = cx.try_global::<LiveEditor>()?.0.upgrade()?;
+pub(crate) fn open_editor(shell: WindowId, cx: &App) -> Option<Entity<AllTagsWindow>> {
+    let editor = view_in::<AllTagsWindow>(shell, cx)?;
     let view = editor.read(cx);
     let open = match view.host {
         Host::Window => view.handle.borrow().as_ref().is_some_and(|h| h.is_open(cx)),
@@ -48,51 +43,46 @@ pub(crate) fn open_editor(cx: &App) -> Option<Entity<AllTagsWindow>> {
     open.then_some(editor)
 }
 
-pub(crate) fn close_all_tags_editor(cx: &mut App) {
-    if let Some(editor) = open_editor(cx) {
+pub(crate) fn close_all_tags_editor(shell: WindowId, cx: &mut App) {
+    if let Some(editor) = open_editor(shell, cx) {
         editor.update(cx, |editor, cx| editor.leave(cx));
     }
-    if let Some(open) = cx
-        .try_global::<OpenAllTagsEditor>()
-        .map(|open| open.0.clone())
-    {
+    if let Some(open) = open_dialog(shell, ToolDialog::AllTags, cx) {
         open.reject(cx);
     }
 }
 
-fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
-    let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
-    let row = tools.0.update(cx, |ctrl, cx| ctrl.tags_editor_row(cx));
-    let mut state = AllTagsEditorState::open(cx);
+fn current_state(shell: WindowId, cx: &mut App) -> AllTagsEditorState {
+    let tools = visual_tools(shell, cx);
+    let row = tools.update(cx, |tools, cx| tools.tags_editor_row(cx));
+    let mut state = AllTagsEditorState::open(tools, cx);
     state.edition_mut().select(row);
-    Some(state)
+    state
 }
 
-pub(crate) fn new_inspector_tags(cx: &mut App) -> Option<Entity<AllTagsWindow>> {
-    let state = current_state(cx)?;
-    Some(cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, Rc::default(), cx)))
+pub(crate) fn new_inspector_tags(shell: WindowId, cx: &mut App) -> Entity<AllTagsWindow> {
+    let state = current_state(shell, cx);
+    cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, Rc::default(), cx))
 }
 
 /// Opens qt-final's "Edit tags" window for the All tags tool, or raises it when it is open.
 pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
-    if crate::fullscreen_typesetting::is_active(cx) {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if crate::fullscreen_typesetting::is_active(shell, cx) {
         return crate::fullscreen_typesetting::open_tool(
+            shell,
             crate::fullscreen_typesetting::FullscreenToolKind::Tags,
             cx,
         );
     }
-    crate::fullscreen_typesetting::clear_tool(cx);
-    if let Some(open) = cx
-        .try_global::<OpenAllTagsEditor>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    crate::fullscreen_typesetting::clear_tool(shell, cx);
+    if let Some(open) = open_dialog(shell, ToolDialog::AllTags, cx) {
         open.raise(cx);
         return true;
     }
-    let Some(state) = current_state(cx) else {
-        return false;
-    };
+    let state = current_state(shell, cx);
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| AllTagsWindow::new(state, handle.clone(), cx));
     let enter_view = view.downgrade();
@@ -122,7 +112,7 @@ pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenAllTagsEditor(opened));
+    dialog_opened(shell, ToolDialog::AllTags, opened, cx);
     true
 }
 
@@ -255,8 +245,8 @@ fn section_name(cx: &App, section: i32) -> SharedString {
     )
 }
 
-fn active_line_text(cx: &App) -> String {
-    let Some(entity) = editable_session_entity(cx) else {
+fn active_line_text(shell: WindowId, cx: &App) -> String {
+    let Some(entity) = editable_session_entity(shell, cx) else {
         return String::new();
     };
     let session = entity.read(cx).session();
@@ -317,9 +307,7 @@ impl AllTagsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subs = Vec::new();
-        if let Some(tools) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.observe(&tools, |_, _, cx| cx.notify()));
-        }
+        subs.push(cx.observe(state.tools(), |_, _, cx| cx.notify()));
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
         }
@@ -347,7 +335,7 @@ impl AllTagsWindow {
             _subs: subs,
         };
         this.open_more_for_selection();
-        cx.set_global(LiveEditor(cx.weak_entity()));
+        set_view_in(this.shell(cx), cx.weak_entity(), cx);
         this
     }
 
@@ -379,14 +367,14 @@ impl AllTagsWindow {
                     handle.accept(cx);
                 }
             }
-            Host::Inspector => crate::fullscreen_typesetting::close_tool(window, cx),
+            Host::Inspector => {
+                crate::fullscreen_typesetting::close_tool(self.shell(cx), window, cx)
+            }
         }
     }
 
     fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|w| w.0.read(cx).active_session_entity());
+        let current = session_entity(self.shell(cx), cx);
         match (current, &self.session) {
             (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
             (Some(ent), _) => {
@@ -396,6 +384,10 @@ impl AllTagsWindow {
             }
             (None, _) => self.session = None,
         }
+    }
+
+    fn shell(&self, cx: &App) -> WindowId {
+        self.state.tools().read(cx).shell()
     }
 
     fn edition(&self) -> &AllTagsEdition {
@@ -1698,7 +1690,7 @@ impl AllTagsWindow {
                 .child(SharedString::from(summary)),
         );
 
-        let line = active_line_text(cx);
+        let line = active_line_text(self.shell(cx), cx);
         let (before, tag, after) = if current.tag.is_empty() {
             ("{".to_owned(), String::new(), format!("}}{line}"))
         } else {

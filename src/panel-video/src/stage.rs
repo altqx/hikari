@@ -382,8 +382,8 @@ impl Element for VideoStageElement {
         let pointer = self.input.shared.borrow().last_pointer;
         let (cursor, hides_cursor) = if let Some(reg) = cx.try_global::<VideoOverlayRegistry>() {
             (
-                reg.cursor(pointer, &viewport),
-                reg.hides_cursor(pointer, &viewport),
+                reg.cursor(pointer, &viewport, window, cx),
+                reg.hides_cursor(pointer, &viewport, window, cx),
             )
         } else {
             (CursorStyle::Arrow, false)

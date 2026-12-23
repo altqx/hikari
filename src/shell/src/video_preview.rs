@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui::{App, Entity, Global};
+use gpui::{App, Entity};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_settings::WindowId;
 
@@ -13,29 +13,57 @@ use crate::shell_windows::media_session_in;
 /// the first one here, with the visual tool's change on top of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PreviewSource {
-    VisualTool,
-    VideoAnalysis,
-    Layers,
+    VisualTool(WindowId),
+    VideoAnalysis(WindowId),
+    Layers(WindowId),
     NodeEffects(WindowId),
     TemplateEditor(WindowId),
-    Interpolate,
+    Interpolate(WindowId),
+}
+
+impl PreviewSource {
+    const fn window(self) -> WindowId {
+        match self {
+            Self::VisualTool(window)
+            | Self::VideoAnalysis(window)
+            | Self::Layers(window)
+            | Self::NodeEffects(window)
+            | Self::TemplateEditor(window)
+            | Self::Interpolate(window) => window,
+        }
+    }
 }
 
 /// Makes the changed document from the one the video would show without the change.
 pub type VideoChange = Rc<dyn Fn(&SubtitleDocument, &App) -> SubtitleDocument>;
 
 #[derive(Default)]
-struct VideoPreviews(BTreeMap<PreviewSource, (DocumentId, VideoChange)>);
-
-impl Global for VideoPreviews {}
+pub(crate) struct VideoPreviews(BTreeMap<PreviewSource, (DocumentId, VideoChange)>);
 
 impl VideoPreviews {
-    fn shown(&self, document: DocumentId) -> impl Iterator<Item = &VideoChange> {
+    /// Whether the video can look different now.
+    pub(crate) fn set(
+        &mut self,
+        source: PreviewSource,
+        change: Option<(DocumentId, VideoChange)>,
+    ) -> bool {
+        match change {
+            Some(change) => {
+                self.0.insert(source, change);
+                true
+            }
+            None => self.0.remove(&source).is_some(),
+        }
+    }
+
+    fn shown(&self, document: DocumentId, window: WindowId) -> impl Iterator<Item = &VideoChange> {
         let of = |tool: bool| {
             self.0
                 .iter()
                 .find(move |(source, (owner, _))| {
-                    *owner == document && (**source == PreviewSource::VisualTool) == tool
+                    *owner == document
+                        && source.window() == window
+                        && matches!(source, PreviewSource::VisualTool(_)) == tool
                 })
                 .map(|(_, (_, change))| change)
         };
@@ -43,7 +71,8 @@ impl VideoPreviews {
     }
 }
 
-/// Shows `change` on the video while the video belongs to `session`'s document.
+/// Shows `change` on the video of the source's window while that video belongs to `session`'s
+/// document.
 pub fn show_on_video(
     source: PreviewSource,
     session: &Entity<DocumentSessionEntity>,
@@ -61,36 +90,24 @@ pub fn hide_from_video(source: PreviewSource, cx: &mut App) {
 }
 
 fn set_change(source: PreviewSource, change: Option<(DocumentId, VideoChange)>, cx: &mut App) {
-    let shown_for = change.as_ref().map(|(document, _)| *document);
-    let previews = &mut cx.default_global::<VideoPreviews>().0;
-    let before = match change {
-        Some(change) => previews.insert(source, change),
-        None => previews.remove(&source),
-    };
-    let replaced_for = before
-        .map(|(document, _)| document)
-        .filter(|&document| shown_for != Some(document));
-    for document in replaced_for.into_iter().chain(shown_for) {
-        cx.defer(move |cx| redraw_video_of(document, cx));
+    if let Some(media) = media_session_in(source.window(), cx) {
+        media.update(cx, |media, cx| media.set_video_change(source, change, cx));
     }
 }
 
-fn redraw_video_of(document: DocumentId, cx: &mut App) {
-    let media = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|workspace| workspace.0.read(cx).window_of(document))
-        .and_then(|window| media_session_in(window, cx));
-    if let Some(media) = media {
-        media.update(cx, |media, cx| media.note_changed_preview(cx));
-    }
-}
-
-/// `document` with the changes the video shows for it.
+/// `document` with the changes the video of its window shows for it.
 pub fn document_on_video(id: DocumentId, document: SubtitleDocument, cx: &App) -> SubtitleDocument {
-    let Some(previews) = cx.try_global::<VideoPreviews>() else {
+    let window = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).window_of(id));
+    let Some((window, media)) =
+        window.and_then(|window| Some((window, media_session_in(window, cx)?)))
+    else {
         return document;
     };
-    previews
-        .shown(id)
+    media
+        .read(cx)
+        .video_previews()
+        .shown(id, window)
         .fold(document, |document, change| change(&document, cx))
 }

@@ -1,27 +1,24 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, FocusHandle, Global, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
     SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
-use hikari_panel_video::{AspectChoice, VideoFrameSource as _};
+use hikari_panel_video::{AspectChoice, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
-    Modality, active_theme, open_dialog_window, program_direction,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
+    active_theme, command_window, media_session_in, open_dialog_window, program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
 use hikari_visual_overlay::{close_stage_popover, show_stage_popover};
 
 use super::kit::{DialogHandle, Palette, push_button, tr, tr_args};
-use crate::video_wiring::live_video;
-use crate::window_media::{
-    for_window, media_window, set_window_state, window_session, window_state, window_video_panel,
-};
 
 const SLIDER_TALLER: i32 = 1_000_000;
 const SLIDER_WIDER: i32 = 100_000;
@@ -30,8 +27,9 @@ const HANDLE: f32 = 12.0;
 const SLIDER_HEIGHT: f32 = 18.0;
 const GROOVE: f32 = 3.0;
 
-fn own_aspect(cx: &App) -> Option<f32> {
-    let meta = live_video(cx)?.metadata()?;
+fn own_aspect(shell: WindowId, cx: &App) -> Option<f32> {
+    let media = media_session_in(shell, cx)?;
+    let meta = media.read(cx).timeline().video()?;
     if meta.width <= 0 || meta.height <= 0 {
         return None;
     }
@@ -40,10 +38,10 @@ fn own_aspect(cx: &App) -> Option<f32> {
     Some((f64::from(meta.height) / shown_w) as f32)
 }
 
-fn current_aspect(choice: AspectChoice, cx: &App) -> Option<f32> {
+fn current_aspect(shell: WindowId, choice: AspectChoice, cx: &App) -> Option<f32> {
     match choice.override_ratio() {
         Some(w_over_h) if w_over_h > 0.0 => Some((1.0 / w_over_h) as f32),
-        _ => own_aspect(cx),
+        _ => own_aspect(shell, cx),
     }
 }
 
@@ -55,15 +53,19 @@ fn label(aspect: f32, cx: &App) -> String {
     )
 }
 
-fn apply(choice: AspectChoice, cx: &mut App) {
-    if let Some(panel) = window_video_panel(cx) {
+fn apply(shell: WindowId, choice: AspectChoice, cx: &mut App) {
+    if let Some(panel) = video_panel_in(shell, cx) {
         panel.update(cx, |view, cx| view.set_aspect_choice(choice, cx));
     }
 }
 
-struct OpenAspectRatio(DialogWindowHandle);
+#[derive(Default)]
+struct OpenAspectRatio(BTreeMap<WindowId, DialogWindowHandle>);
+
+impl Global for OpenAspectRatio {}
 
 pub(crate) struct AspectRatioWindow {
+    shell: WindowId,
     focus: FocusHandle,
     ok_focus: FocusHandle,
     handle: DialogHandle,
@@ -74,21 +76,17 @@ pub(crate) struct AspectRatioWindow {
     track: Rc<Cell<Bounds<Pixels>>>,
     dragging: bool,
     closed: bool,
-    window: WindowId,
     opening: u64,
     _media: Option<Subscription>,
 }
 
-fn video_opening(cx: &App) -> u64 {
-    window_session(cx).map_or(0, |media| media.read(cx).timeline().video_openings())
-}
-
-fn media(cx: &App) -> Option<Entity<MediaSessionEntity>> {
-    window_session(cx)
+fn video_opening(shell: WindowId, cx: &App) -> u64 {
+    media_session_in(shell, cx).map_or(0, |media| media.read(cx).timeline().video_openings())
 }
 
 impl AspectRatioWindow {
     fn new(
+        shell: WindowId,
         before: AspectChoice,
         aspect: f32,
         popover: bool,
@@ -96,6 +94,7 @@ impl AspectRatioWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            shell,
             focus: cx.focus_handle(),
             ok_focus: cx.focus_handle().tab_stop(true),
             handle,
@@ -106,30 +105,23 @@ impl AspectRatioWindow {
             track: Rc::new(Cell::new(Bounds::default())),
             dragging: false,
             closed: false,
-            window: media_window(cx),
-            opening: video_opening(cx),
+            opening: video_opening(shell, cx),
             _media: None,
         }
     }
 
-    fn video_reopened(
-        &self,
-        media: &Entity<MediaSessionEntity>,
-        ev: &MediaSessionChanged,
-        cx: &App,
-    ) -> bool {
-        let opening = media.read(cx).timeline().video_openings();
-        ev.timeline_changed && !self.closed && opening != self.opening
-    }
-
-    fn apply(&self, choice: AspectChoice, cx: &mut App) {
-        for_window(self.window, cx, |cx| apply(choice, cx));
+    fn video_reopened(&self, ev: &MediaSessionChanged, cx: &App) -> bool {
+        ev.timeline_changed && !self.closed && video_opening(self.shell, cx) != self.opening
     }
 
     fn moved(&mut self, value: i32, cx: &mut Context<Self>) {
         self.slider = value.clamp(SLIDER_WIDER, SLIDER_TALLER);
         let aspect = aspect_from_slider(self.slider);
-        self.apply(AspectChoice::Custom(f64::from(1.0 / aspect)), cx);
+        apply(
+            self.shell,
+            AspectChoice::Custom(f64::from(1.0 / aspect)),
+            cx,
+        );
         self.label = label(aspect, cx);
         cx.notify();
     }
@@ -143,9 +135,8 @@ impl AspectRatioWindow {
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
-        self.apply(AspectChoice::Auto, cx);
-        let own = for_window(self.window, cx, |cx| own_aspect(cx)).flatten();
-        let aspect = own.unwrap_or(aspect_from_slider(self.slider));
+        apply(self.shell, AspectChoice::Auto, cx);
+        let aspect = own_aspect(self.shell, cx).unwrap_or(aspect_from_slider(self.slider));
         self.slider = aspect_slider_value(aspect).clamp(SLIDER_WIDER, SLIDER_TALLER);
         self.label = label(aspect, cx);
         cx.notify();
@@ -163,7 +154,7 @@ impl AspectRatioWindow {
     fn reject(&mut self, cx: &mut Context<Self>) {
         self.closed = true;
         if self.popover {
-            self.apply(self.before, cx);
+            apply(self.shell, self.before, cx);
             close_stage_popover(cx);
         } else if let Some(handle) = self.handle.borrow().clone() {
             handle.reject(cx);
@@ -405,28 +396,33 @@ impl DialogContent for AspectRatioWindow {
     }
 }
 
-fn opening(cx: &App) -> Option<(AspectChoice, f32)> {
-    let before = window_video_panel(cx)?.read(cx).aspect_choice();
-    Some((before, current_aspect(before, cx)?))
+fn opening(shell: WindowId, cx: &App) -> Option<(AspectChoice, f32)> {
+    let before = video_panel_in(shell, cx)?.read(cx).aspect_choice();
+    Some((before, current_aspect(shell, before, cx)?))
 }
 
 pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = window_state::<OpenAspectRatio>(cx).map(|open| open.0.clone())
+    let Some(shell) = command_window(Some(window), cx) else {
+        return false;
+    };
+    if let Some(open) = cx
+        .try_global::<OpenAspectRatio>()
+        .and_then(|open| open.0.get(&shell).cloned())
         && open.is_open(cx)
     {
         open.raise(cx);
         return true;
     }
-    let Some((before, aspect)) = opening(cx) else {
+    let Some((before, aspect)) = opening(shell, cx) else {
         return false;
     };
     let handle: DialogHandle = Rc::default();
     let view_handle = handle.clone();
     let view = cx.new(|cx| {
-        let mut this = AspectRatioWindow::new(before, aspect, false, view_handle, cx);
-        this._media = media(cx).map(|m| {
-            cx.subscribe(&m, |this, media, ev: &MediaSessionChanged, cx| {
-                if this.video_reopened(&media, ev, cx) {
+        let mut this = AspectRatioWindow::new(shell, before, aspect, false, view_handle, cx);
+        this._media = media_session_in(shell, cx).map(|m| {
+            cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
+                if this.video_reopened(ev, cx) {
                     this.accept(cx);
                 }
             })
@@ -445,15 +441,16 @@ pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
             handle.accept(cx);
         }
     }));
-    let window_shown = media_window(cx);
     spec.on_reject = Some(Rc::new(move |_, cx| {
-        for_window(window_shown, cx, |cx| apply(before, cx));
+        apply(shell, before, cx);
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    set_window_state(OpenAspectRatio(opened), cx);
+    cx.default_global::<OpenAspectRatio>()
+        .0
+        .insert(shell, opened);
     true
 }
 
@@ -463,14 +460,17 @@ pub(crate) fn open_aspect_ratio_popover(
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> bool {
-    let Some((before, aspect)) = opening(cx) else {
+    let Some(shell) = command_window(window.as_deref(), cx) else {
+        return false;
+    };
+    let Some((before, aspect)) = opening(shell, cx) else {
         return false;
     };
     let view = cx.new(|cx| {
-        let mut this = AspectRatioWindow::new(before, aspect, true, Rc::default(), cx);
-        this._media = media(cx).map(|m| {
-            cx.subscribe(&m, |this, media, ev: &MediaSessionChanged, cx| {
-                if this.video_reopened(&media, ev, cx) {
+        let mut this = AspectRatioWindow::new(shell, before, aspect, true, Rc::default(), cx);
+        this._media = media_session_in(shell, cx).map(|m| {
+            cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
+                if this.video_reopened(ev, cx) {
                     this.closed = true;
                     close_stage_popover(cx);
                 }
@@ -482,6 +482,6 @@ pub(crate) fn open_aspect_ratio_popover(
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
     }
-    show_stage_popover(at, view.into(), cx);
+    show_stage_popover(shell, at, view.into(), cx);
     true
 }

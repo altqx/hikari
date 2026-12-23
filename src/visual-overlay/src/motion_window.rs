@@ -21,9 +21,9 @@ use hikari_motion_data::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
-    MediaSessionHandle, Modality, PreviewSource, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, colour_to_rgba, hide_from_video, open_dialog_window, show_on_video,
+    CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality, PreviewSource,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, colour_to_rgba, hide_from_video,
+    media_session_in, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_video::analysis::{
@@ -33,6 +33,7 @@ use hikari_video::analysis::{
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use serde_json::json;
 
+use crate::commands::shell_for;
 use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
@@ -43,6 +44,7 @@ use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, fit, fitted_picture, icon, popup_menu,
     tip_builder,
 };
+use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 /// Opens video files for Track colour, which reads frames apart from the playing decoder.
 #[derive(Clone)]
@@ -95,8 +97,9 @@ fn general(value: f64, precision: i32) -> String {
     trim_zeros(&format!("{value:.decimals$}"))
 }
 
-fn frame_starts(cx: &App) -> Option<Vec<i64>> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+fn frame_starts(shell: WindowId, cx: &App) -> Option<Vec<i64>> {
+    let media = media_session_in(shell, cx)?;
+    let media = media.read(cx);
     media.timeline().video()?;
     let tc = media.timeline().timecodes();
     let count = tc.frame_count().min(4_000_000);
@@ -106,8 +109,8 @@ fn frame_starts(cx: &App) -> Option<Vec<i64>> {
     (0..count).map(|f| tc.ms_at_frame(f)).collect()
 }
 
-fn motion_times(cx: &App) -> Option<FrameTimes> {
-    FrameTimes::from_frame_starts(frame_starts(cx)?)
+fn motion_times(shell: WindowId, cx: &App) -> Option<FrameTimes> {
+    FrameTimes::from_frame_starts(frame_starts(shell, cx)?)
 }
 
 pub(crate) fn lines_label(session: &DocumentSession, cx: &App) -> String {
@@ -409,6 +412,7 @@ fn data_field<T: DataFields>(
 }
 
 struct Opening {
+    shell: WindowId,
     session: EntityId,
     times: FrameTimes,
     frames: i32,
@@ -417,18 +421,18 @@ struct Opening {
     current_frame: Option<i64>,
 }
 
-fn opening(cx: &App) -> Option<Opening> {
-    let entity = editable_session_entity(cx)?;
-    let times = motion_times(cx)?;
+fn opening(shell: WindowId, cx: &App) -> Option<Opening> {
+    let entity = editable_session_entity(shell, cx)?;
+    let times = motion_times(shell, cx)?;
     let session = entity.read(cx).session();
     let check = check_motion(session, &times, 0, None);
     if check.problem == Some(MotionProblem::NoLines) || check.frames <= 0 {
         return None;
     }
-    let current_frame = cx
-        .try_global::<MediaSessionHandle>()
-        .and_then(|h| h.0.read(cx).current_frame());
+    let current_frame =
+        media_session_in(shell, cx).and_then(|media| media.read(cx).current_frame());
     Some(Opening {
+        shell,
         session: entity.entity_id(),
         frames: check.frames,
         first_frame: check.first_frame,
@@ -462,10 +466,6 @@ struct MotionStatus {
 }
 
 /// qt-final `MotionDataWindow`: applies After Effects keyframe data to the selected lines.
-struct OpenMotionData(DialogWindowHandle);
-
-impl Global for OpenMotionData {}
-
 pub struct MotionDataWindow {
     focus: FocusHandle,
     apply_focus: FocusHandle,
@@ -546,7 +546,7 @@ impl MotionDataWindow {
                 None,
             );
         }
-        let Some(entity) = editable_session_entity(cx) else {
+        let Some(entity) = editable_session_entity(self.at.shell, cx) else {
             return finish(Status::idle(), Kind::Idle, String::new(), None);
         };
         let Some(track) = hikari_motion_data::parse(self.main.text.as_bytes()) else {
@@ -749,7 +749,8 @@ impl MotionDataWindow {
         if !self.status(cx).main.can_apply {
             return;
         }
-        let Some(entity) = editable_session_entity(cx).filter(|e| e.entity_id() == self.at.session)
+        let Some(entity) =
+            editable_session_entity(self.at.shell, cx).filter(|e| e.entity_id() == self.at.session)
         else {
             return;
         };
@@ -1180,13 +1181,14 @@ impl DialogContent for MotionDataWindow {
 
 /// Opens "Apply motion data" when a video is open and lines are selected.
 pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = cx.try_global::<OpenMotionData>().map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if let Some(open) = open_dialog(shell, ToolDialog::MotionData, cx) {
         open.raise(cx);
         return true;
     }
-    let Some(at) = opening(cx) else {
+    let Some(at) = opening(shell, cx) else {
         return false;
     };
     let o = MotionSettings::from_json(&settings_text(ids::TRACKING_MOTION_OPTIONS, cx));
@@ -1207,7 +1209,9 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
             .map(|h| h.0.clone())
             .map(|ws| {
                 cx.observe(&ws, |this: &mut MotionDataWindow, _, cx| {
-                    if editable_session_entity(cx).map(|e| e.entity_id()) != Some(this.at.session) {
+                    if editable_session_entity(this.at.shell, cx).map(|e| e.entity_id())
+                        != Some(this.at.session)
+                    {
                         this.reject(cx);
                     }
                 })
@@ -1250,13 +1254,9 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenMotionData(opened));
+    dialog_opened(shell, ToolDialog::MotionData, opened, cx);
     true
 }
-
-struct OpenExtendTracking(DialogWindowHandle);
-
-impl Global for OpenExtendTracking {}
 
 /// qt-final `ExtendTrackingWindow`: extrapolates frame-by-frame tracked lines.
 pub struct ExtendTrackingWindow {
@@ -1289,7 +1289,7 @@ impl ExtendTrackingWindow {
     }
 
     fn status(&self, cx: &App) -> Status {
-        let Some(entity) = editable_session_entity(cx) else {
+        let Some(entity) = editable_session_entity(self.at.shell, cx) else {
             return Status::idle();
         };
         let session = entity.read(cx).session();
@@ -1352,7 +1352,8 @@ impl ExtendTrackingWindow {
         if !self.status(cx).can_apply {
             return;
         }
-        let Some(entity) = editable_session_entity(cx).filter(|e| e.entity_id() == self.at.session)
+        let Some(entity) =
+            editable_session_entity(self.at.shell, cx).filter(|e| e.entity_id() == self.at.session)
         else {
             return;
         };
@@ -1537,15 +1538,14 @@ impl DialogContent for ExtendTrackingWindow {
 
 /// Opens "Extend tracked lines" when a video is open and lines are selected.
 pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = cx
-        .try_global::<OpenExtendTracking>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if let Some(open) = open_dialog(shell, ToolDialog::ExtendTracking, cx) {
         open.raise(cx);
         return true;
     }
-    let Some(at) = opening(cx) else {
+    let Some(at) = opening(shell, cx) else {
         return false;
     };
     let o = ExtendTrackingOptions::from_json(&settings_text(ids::TRACKING_EXTEND_OPTIONS, cx));
@@ -1556,7 +1556,9 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
             .map(|h| h.0.clone())
             .map(|ws| {
                 cx.observe(&ws, |this: &mut ExtendTrackingWindow, _, cx| {
-                    if editable_session_entity(cx).map(|e| e.entity_id()) != Some(this.at.session) {
+                    if editable_session_entity(this.at.shell, cx).map(|e| e.entity_id())
+                        != Some(this.at.session)
+                    {
                         this.reject(cx);
                     }
                 })
@@ -1593,13 +1595,13 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenExtendTracking(opened));
+    dialog_opened(shell, ToolDialog::ExtendTracking, opened, cx);
     true
 }
 
-fn revert_motion_data(cx: &mut App) -> Result<(), String> {
+fn revert_motion_data(shell: WindowId, cx: &mut App) -> Result<(), String> {
     let refused = || translate(cx, "tracking-no-selected-line-has-motion").to_string();
-    let Some(entity) = editable_session_entity(cx) else {
+    let Some(entity) = editable_session_entity(shell, cx) else {
         return Err(refused());
     };
     let done = entity.update(cx, |e, ecx| {
@@ -1608,8 +1610,9 @@ fn revert_motion_data(cx: &mut App) -> Result<(), String> {
     done.map_err(|_| translate(cx, "tracking-no-selected-line-has-motion").to_string())
 }
 
-fn copy_motion_data(cx: &mut App) -> Result<String, String> {
-    let (Some(entity), Some(times)) = (editable_session_entity(cx), motion_times(cx)) else {
+fn copy_motion_data(shell: WindowId, cx: &mut App) -> Result<String, String> {
+    let (Some(entity), Some(times)) = (editable_session_entity(shell, cx), motion_times(shell, cx))
+    else {
         return Err(translate(cx, "tracking-open-a-video-first-motion").to_string());
     };
     let track = derive_motion(entity.read(cx).session(), &times, None).map_err(|f| {
@@ -1749,13 +1752,10 @@ fn key_rgba(c: KeyColour) -> Rgba {
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
-struct OpenTrackColour(DialogWindowHandle);
-
-impl Global for OpenTrackColour {}
-
 /// qt-final `TrackColourDialog`: reads a picked point on every frame of the selected lines
 /// and writes the colours as `\t` steps.
 pub struct TrackColourWindow {
+    shell: WindowId,
     focus: FocusHandle,
     apply_focus: FocusHandle,
     handle: DialogHandle,
@@ -1792,6 +1792,7 @@ impl Focusable for TrackColourWindow {
 
 impl TrackColourWindow {
     fn new(
+        shell: WindowId,
         session: EntityId,
         times: AegisubFrameTimes,
         lines: Vec<TrackLine>,
@@ -1799,6 +1800,7 @@ impl TrackColourWindow {
         cx: &App,
     ) -> Self {
         Self {
+            shell,
             focus: cx.focus_handle(),
             apply_focus: cx.focus_handle().tab_stop(true),
             handle: Rc::default(),
@@ -1987,7 +1989,7 @@ impl TrackColourWindow {
             && self.ready()
             && !self.lines.is_empty()
             && !self.colours.is_empty()
-            && let Some(entity) = editable_session_entity(cx)
+            && let Some(entity) = editable_session_entity(self.shell, cx)
         {
             let doc = entity.read(cx).document();
             for l in &self.lines {
@@ -2022,16 +2024,21 @@ impl TrackColourWindow {
     fn show_preview(&mut self, cx: &mut App) {
         if self.preview.is_empty() {
             if std::mem::take(&mut self.preview_shown) {
-                hide_from_video(PreviewSource::VideoAnalysis, cx);
+                hide_from_video(PreviewSource::VideoAnalysis(self.shell), cx);
             }
             return;
         }
-        let Some(session) = editable_session_entity(cx) else {
+        let Some(session) = editable_session_entity(self.shell, cx) else {
             return;
         };
         self.preview_shown = true;
         let change = line_texts(self.preview.clone());
-        show_on_video(PreviewSource::VideoAnalysis, &session, change, cx);
+        show_on_video(
+            PreviewSource::VideoAnalysis(self.shell),
+            &session,
+            change,
+            cx,
+        );
     }
 
     fn stop(&mut self, problem: Problem, cx: &mut Context<Self>) {
@@ -2089,7 +2096,8 @@ impl TrackColourWindow {
         if !self.ready() || self.reading || self.result.is_empty() {
             return;
         }
-        let Some(entity) = editable_session_entity(cx).filter(|e| e.entity_id() == self.session)
+        let Some(entity) =
+            editable_session_entity(self.shell, cx).filter(|e| e.entity_id() == self.session)
         else {
             self.stop(Problem::ReadOnly, cx);
             return;
@@ -2626,16 +2634,15 @@ impl DialogContent for TrackColourWindow {
 
 /// Opens "Track colour" for the selected lines, or returns the reason it can't.
 pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String> {
-    if let Some(open) = cx
-        .try_global::<OpenTrackColour>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    let Some(shell) = shell_of(window, cx) else {
+        return Err(String::new());
+    };
+    if let Some(open) = open_dialog(shell, ToolDialog::TrackColour, cx) {
         open.raise(cx);
         return Ok(());
     }
     let problem = |p: Problem, cx: &App| translate(cx, p.ftl()).to_string();
-    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+    let Some(media) = media_session_in(shell, cx) else {
         return Err(problem(Problem::NoVideo, cx));
     };
     let (path, current, starts, fps) = {
@@ -2673,7 +2680,7 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
     };
     let frame_count = starts.len() as i64;
     let times = AegisubFrameTimes::vfr(starts, 1000.0 / fps);
-    let Some(entity) = editable_session_entity(cx) else {
+    let Some(entity) = editable_session_entity(shell, cx) else {
         return Err(problem(Problem::NoLine, cx));
     };
     let session = entity.read(cx).session();
@@ -2725,7 +2732,7 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
             handle: handle.clone(),
             current,
             _loader: Some(loader),
-            ..TrackColourWindow::new(session_id, times, lines, frames, cx)
+            ..TrackColourWindow::new(shell, session_id, times, lines, frames, cx)
         }
     });
     let enter = view.downgrade();
@@ -2741,14 +2748,14 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
             view.update(cx, |this, cx| this.apply(cx));
         }
     }));
-    spec.on_reject = Some(Rc::new(|_, cx| {
-        hide_from_video(PreviewSource::VideoAnalysis, cx);
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        hide_from_video(PreviewSource::VideoAnalysis(shell), cx);
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return Err(String::new());
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenTrackColour(opened));
+    dialog_opened(shell, ToolDialog::TrackColour, opened, cx);
     Ok(())
 }
 
@@ -2761,15 +2768,17 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         let opened = window.is_some_and(|w| open_extend_tracking(w, cx));
         Ok(json!({ "opened": opened }))
     });
-    reg.register_handler("GLOBAL_REVERT_MOTION_DATA", |_args, _window, cx| {
-        let reverted = revert_motion_data(cx);
+    reg.register_handler("GLOBAL_REVERT_MOTION_DATA", |_args, window, cx| {
+        let shell = shell_for("GLOBAL_REVERT_MOTION_DATA", window.as_deref(), cx)?;
+        let reverted = revert_motion_data(shell, cx);
         if let Err(failure) = &reverted {
             crate::blur_glow_window::toast(false, failure.clone(), cx);
         }
         Ok(json!({ "reverted": reverted.is_ok() }))
     });
-    reg.register_handler("GLOBAL_COPY_MOTION_DATA", |_args, _window, cx| {
-        let copied = copy_motion_data(cx);
+    reg.register_handler("GLOBAL_COPY_MOTION_DATA", |_args, window, cx| {
+        let shell = shell_for("GLOBAL_COPY_MOTION_DATA", window.as_deref(), cx)?;
+        let copied = copy_motion_data(shell, cx);
         let ok = copied.is_ok();
         crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
         Ok(json!({ "copied": ok }))
@@ -2837,6 +2846,7 @@ mod tests {
                     }),
                     colours: BTreeMap::from([(0, Some(red))]),
                     ..TrackColourWindow::new(
+                        WindowId(0),
                         entity.entity_id(),
                         AegisubFrameTimes::cfr(10, 1),
                         vec![tracked],

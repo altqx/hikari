@@ -8,12 +8,13 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{MediaSessionHandle, WorkspaceHandle};
+use hikari_shell::{WorkspaceHandle, media_session_in};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
 
-use crate::controller::VisualToolsHandle;
+use crate::controller::VisualToolsController;
 use crate::guide::render_guide;
+use crate::host::session_entity;
 use crate::rail::{SharedHint, observe_visual_sources};
 use crate::views::{
     entry_text, family_hint, group_label_text, option_tooltip_text, translate, translate_count,
@@ -22,6 +23,7 @@ use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, beside, bounds_probe, chevron, combo_list, icon,
     popup_menu, separator, tip_builder, tool_button, widest_label,
 };
+use crate::window_tools::tools_of;
 
 mod column;
 
@@ -139,6 +141,7 @@ struct Scrub {
 /// qt-final `VisualToolBar` lays it out: grouped segments folding into "More options", the
 /// guide button, and the batch picker.
 pub struct VisualSubBar {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     session: Option<(EntityId, Subscription)>,
     focus: Option<FocusHandle>,
@@ -156,23 +159,18 @@ pub struct VisualSubBar {
     column: bool,
 }
 
-impl Default for VisualSubBar {
-    fn default() -> Self {
-        Self::with_hint(SharedHint::default())
-    }
-}
-
 fn cell() -> BoundsCell {
     Rc::new(Cell::new(Bounds::default()))
 }
 
 impl VisualSubBar {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(tools: Entity<VisualToolsController>) -> Self {
+        Self::with_hint(tools, SharedHint::default())
     }
 
-    pub(crate) fn with_hint(hint: SharedHint) -> Self {
+    pub(crate) fn with_hint(tools: Entity<VisualToolsController>, hint: SharedHint) -> Self {
         Self {
+            tools,
             subs: None,
             session: None,
             focus: None,
@@ -191,10 +189,10 @@ impl VisualSubBar {
         }
     }
 
-    pub(crate) fn inspector() -> Self {
+    pub(crate) fn inspector(tools: Entity<VisualToolsController>) -> Self {
         Self {
             column: true,
-            ..Self::default()
+            ..Self::new(tools)
         }
     }
 
@@ -236,14 +234,8 @@ impl VisualSubBar {
             .clone()
     }
 
-    fn controller(cx: &App) -> Option<Entity<crate::VisualToolsController>> {
-        cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone())
-    }
-
     fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|w| w.0.read(cx).active_session_entity());
+        let current = session_entity(self.tools.read(cx).shell(), cx);
         match (current, &self.session) {
             (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
             (Some(ent), _) => {
@@ -273,43 +265,28 @@ impl VisualSubBar {
     }
 
     fn set_option(name: &str, value: i32, window: &mut Window, cx: &mut App) {
-        if let Some(ctrl) = Self::controller(cx) {
+        if let Some(ctrl) = tools_of(window, cx) {
             ctrl.update(cx, |c, cx| {
                 c.set_option_in(name, value, Some(window), cx);
             });
         }
     }
 
-    fn preview_option(name: &str, index: i32, cx: &mut App) {
-        if let Some(ctrl) = Self::controller(cx) {
-            ctrl.update(cx, |c, cx| c.preview_option(name, index, cx));
-        }
+    fn set_value(&self, name: &str, text: &str, edit: ValueEdit, cx: &mut App) -> bool {
+        self.tools
+            .update(cx, |tools, cx| tools.set_value(name, text, edit, cx))
     }
 
-    fn set_value(name: &str, text: &str, edit: ValueEdit, cx: &mut App) -> bool {
-        Self::controller(cx)
-            .is_some_and(|ctrl| ctrl.update(cx, |c, cx| c.set_value(name, text, edit, cx)))
-    }
-
-    fn mark_value(name: &str, cx: &mut App) {
-        if let Some(ctrl) = Self::controller(cx) {
-            ctrl.update(cx, |c, cx| {
-                c.mark_value(name, cx);
-            });
-        }
-    }
-
-    fn escape(cx: &mut App) {
-        if let Some(ctrl) = Self::controller(cx) {
-            ctrl.update(cx, |c, cx| {
-                c.escape(cx);
-            });
-        }
+    fn mark_value(&self, name: &str, cx: &mut App) {
+        self.tools.update(cx, |tools, cx| {
+            tools.mark_value(name, cx);
+        });
     }
 
     fn close_popup(&mut self, cx: &mut Context<Self>) {
         if let Some(Popup::Choice { name, .. }) = self.popup.take() {
-            Self::preview_option(&name, -1, cx);
+            self.tools
+                .update(cx, |tools, cx| tools.preview_option(&name, -1, cx));
         }
         cx.notify();
     }
@@ -390,7 +367,9 @@ impl VisualSubBar {
                 self.edit = None;
                 window.blur(cx);
                 if !edited {
-                    Self::escape(cx);
+                    self.tools.update(cx, |tools, cx| {
+                        tools.escape(cx);
+                    });
                 }
             }
             "enter" => {
@@ -398,7 +377,7 @@ impl VisualSubBar {
                 let text = edit.draft.clone();
                 self.edit = None;
                 self.more = None;
-                Self::set_value(&name, &text, ValueEdit::Commit, cx);
+                self.set_value(&name, &text, ValueEdit::Commit, cx);
             }
             "backspace" => {
                 edit.edited = true;
@@ -489,7 +468,7 @@ impl VisualSubBar {
             return;
         }
         let name = scrub.name.clone();
-        if !Self::set_value(&name, &text, ValueEdit::Sample, cx) {
+        if !self.set_value(&name, &text, ValueEdit::Sample, cx) {
             return;
         }
         if let Some(scrub) = self.scrub.as_mut() {
@@ -504,7 +483,7 @@ impl VisualSubBar {
             return;
         };
         if scrub.active && !scrub.sent.is_empty() {
-            Self::set_value(&scrub.name, &scrub.sent, ValueEdit::Commit, cx);
+            self.set_value(&scrub.name, &scrub.sent, ValueEdit::Commit, cx);
         }
         cx.notify();
     }
@@ -856,7 +835,7 @@ impl VisualSubBar {
                 label_el = label_el.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        Self::mark_value(&name, cx);
+                        this.mark_value(&name, cx);
                         let focus = this.ensure_focus(window, cx);
                         window.focus(&focus, cx);
                         this.edit = None;
@@ -964,7 +943,7 @@ impl VisualSubBar {
                             cx.notify();
                             return;
                         }
-                        Self::mark_value(&name, cx);
+                        this.mark_value(&name, cx);
                         let focus = this.ensure_focus(window, cx);
                         window.focus(&focus, cx);
                         this.edit = Some(Edit {
@@ -1097,13 +1076,15 @@ impl VisualSubBar {
         let name = opt.name.clone();
         let hover_name = opt.name.clone();
         let this = cx.entity().downgrade();
+        let tools = self.tools.clone();
         popup_menu(
             "visual-option-menu",
             at,
             entries,
             Rc::new(move |ix, window, cx| Self::set_option(&name, ix as i32, window, cx)),
             Some(Rc::new(move |ix, _window, cx| {
-                Self::preview_option(&hover_name, ix.map_or(-1, |i| i as i32), cx);
+                let index = ix.map_or(-1, |i| i as i32);
+                tools.update(cx, |tools, cx| tools.preview_option(&hover_name, index, cx));
             })),
             Rc::new(move |_window, cx| {
                 let _ = this.update(cx, |bar, cx| bar.close_popup(cx));
@@ -1394,11 +1375,11 @@ impl Focusable for VisualSubBar {
 impl Render for VisualSubBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            let mut subs = observe_visual_sources(cx);
+            let mut subs = observe_visual_sources(&self.tools, cx);
             if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
                 subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
             }
-            if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            if let Some(media) = media_session_in(self.tools.read(cx).shell(), cx) {
                 subs.push(cx.observe(&media, |_, _, cx| cx.notify()));
             }
             self.subs = Some(subs);
@@ -1407,11 +1388,8 @@ impl Render for VisualSubBar {
         let focus = self.ensure_focus(window, cx);
         let p = Palette::of(cx);
 
-        let Some(ctrl) = Self::controller(cx) else {
-            return div().id("visual-sub-bar");
-        };
         let (family, options, values, enabled, batch_count, target_count) =
-            ctrl.update(cx, |c, cx| {
+            self.tools.update(cx, |c, cx| {
                 (
                     c.active_family(),
                     c.options(cx),
@@ -1616,13 +1594,11 @@ impl Render for VisualSubBar {
             )
             .tooltip(tip_builder(pick_tip));
             if enabled {
-                pick = pick.on_click(|_, _, cx| {
-                    if let Some(ctrl) = Self::controller(cx) {
-                        ctrl.update(cx, |c, cx| {
-                            c.pick_selected(cx);
-                        });
-                    }
-                });
+                pick = pick.on_click(cx.listener(|this, _, _, cx| {
+                    this.tools.update(cx, |tools, cx| {
+                        tools.pick_selected(cx);
+                    });
+                }));
             }
             picker = picker.child(pick);
             if hydra {
@@ -1650,11 +1626,10 @@ impl Render for VisualSubBar {
                     )
                     .a11y_button(clear_text.clone())
                     .tooltip(tip_builder(clear_text))
-                    .on_click(|_, _, cx| {
-                        if let Some(ctrl) = Self::controller(cx) {
-                            ctrl.update(cx, |c, cx| c.clear_picked_lines(cx));
-                        }
-                    }),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tools
+                            .update(cx, |tools, cx| tools.clear_picked_lines(cx));
+                    })),
                 );
             }
             row = row.child(picker);

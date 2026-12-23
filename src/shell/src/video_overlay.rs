@@ -6,6 +6,7 @@ use gpui::{
     MouseButton, SharedString, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
+use hikari_settings::WindowId;
 
 /// Visual-tool views the Video panel mounts: the tool rail beside the stage, the option bar
 /// above the transport, the pointer readout in the transport row, and the stage overlay.
@@ -55,10 +56,10 @@ pub enum VideoFullscreenRequest {
 
 pub type VideoFullscreenRequestFn =
     dyn Fn(VideoFullscreenRequest, Option<&mut Window>, &mut App) -> Option<VideoFullscreenState>;
-pub type VideoFullscreenStateFn = dyn Fn(&App) -> Option<VideoFullscreenState>;
+pub type VideoFullscreenStateFn = dyn Fn(WindowId, &App) -> Option<VideoFullscreenState>;
 
-/// Installed by the Video panel; reads and changes the active panel's full-screen state, giving
-/// `None` when there is no active panel.
+/// Installed by the Video panel; reads and changes the full-screen state of a shell window's panel,
+/// giving `None` when that window has no Video panel.
 #[derive(Clone)]
 pub struct VideoFullscreenControl {
     pub request: Rc<VideoFullscreenRequestFn>,
@@ -77,21 +78,23 @@ impl VideoFullscreenControl {
         control(request, window, cx)
     }
 
-    pub fn state(cx: &App) -> Option<VideoFullscreenState> {
-        (cx.try_global::<Self>()?.state)(cx)
+    pub fn state(shell: WindowId, cx: &App) -> Option<VideoFullscreenState> {
+        (cx.try_global::<Self>()?.state)(shell, cx)
     }
 }
 
-/// Builds a fresh [`VideoToolChrome`] for each Video panel instance.
+pub type VideoToolChromeFn = dyn Fn(WindowId, &mut App) -> VideoToolChrome;
+
+/// Builds a fresh [`VideoToolChrome`] for each Video panel, given the shell window it is in.
 #[derive(Clone)]
-pub struct VideoToolChromeFactory(pub Rc<dyn Fn(&mut App) -> VideoToolChrome>);
+pub struct VideoToolChromeFactory(pub Rc<VideoToolChromeFn>);
 
 impl Global for VideoToolChromeFactory {}
 
 impl VideoToolChromeFactory {
-    pub fn build(cx: &mut App) -> Option<VideoToolChrome> {
+    pub fn build(shell: WindowId, cx: &mut App) -> Option<VideoToolChrome> {
         let factory = cx.try_global::<Self>()?.0.clone();
-        Some(factory(cx))
+        Some(factory(shell, cx))
     }
 }
 
@@ -161,7 +164,14 @@ pub trait VideoOverlay: Send + 'static {
     }
 
     /// Returns `true` when this overlay consumes wheel events at `pos` instead of Video zoom/pan.
-    fn takes_wheel(&self, _viewport: &VideoViewport, _pos: Point2D, _mods: Modifiers) -> bool {
+    fn takes_wheel(
+        &self,
+        _viewport: &VideoViewport,
+        _pos: Point2D,
+        _mods: Modifiers,
+        _window: &Window,
+        _cx: &App,
+    ) -> bool {
         false
     }
 
@@ -182,12 +192,24 @@ pub trait VideoOverlay: Send + 'static {
 pub trait VisualTool: VideoOverlay {
     fn tool_id(&self) -> &str;
 
-    fn cursor(&self, _pos: Point2D, _viewport: &VideoViewport) -> CursorStyle {
+    fn cursor(
+        &self,
+        _pos: Point2D,
+        _viewport: &VideoViewport,
+        _window: &Window,
+        _cx: &App,
+    ) -> CursorStyle {
         CursorStyle::Arrow
     }
 
     /// Returns `true` when this tool draws its own reticle and wants the platform cursor hidden at `pos`.
-    fn hides_cursor(&self, _pos: Point2D, _viewport: &VideoViewport) -> bool {
+    fn hides_cursor(
+        &self,
+        _pos: Point2D,
+        _viewport: &VideoViewport,
+        _window: &Window,
+        _cx: &App,
+    ) -> bool {
         false
     }
 
@@ -445,7 +467,13 @@ impl VideoOverlayRegistry {
         true
     }
 
-    pub fn cursor(&self, pos: Point2D, viewport: &VideoViewport) -> CursorStyle {
+    pub fn cursor(
+        &self,
+        pos: Point2D,
+        viewport: &VideoViewport,
+        window: &Window,
+        cx: &App,
+    ) -> CursorStyle {
         if self.active_point_pick.is_some() {
             return CursorStyle::Crosshair;
         }
@@ -453,12 +481,18 @@ impl VideoOverlayRegistry {
             && let Some(tool) = self.tools.iter().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()
         {
-            return tool.cursor(pos, viewport);
+            return tool.cursor(pos, viewport, window, cx);
         }
         CursorStyle::Arrow
     }
 
-    pub fn hides_cursor(&self, pos: Point2D, viewport: &VideoViewport) -> bool {
+    pub fn hides_cursor(
+        &self,
+        pos: Point2D,
+        viewport: &VideoViewport,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
         if self.active_point_pick.is_some() {
             return false;
         }
@@ -466,7 +500,7 @@ impl VideoOverlayRegistry {
             && let Some(tool) = self.tools.iter().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()
         {
-            return tool.hides_cursor(pos, viewport);
+            return tool.hides_cursor(pos, viewport, window, cx);
         }
         false
     }
@@ -507,18 +541,24 @@ impl VideoOverlayRegistry {
         VideoOverlayOutcome::Ignored
     }
 
-    pub fn takes_wheel(&self, viewport: &VideoViewport, pos: Point2D, mods: Modifiers) -> bool {
+    pub fn takes_wheel(
+        &self,
+        viewport: &VideoViewport,
+        pos: Point2D,
+        mods: Modifiers,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
         if let Some(active_id) = self.active_tool.as_deref()
             && let Some(tool) = self.tools.iter().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()
-            && tool.takes_wheel(viewport, pos, mods)
+            && tool.takes_wheel(viewport, pos, mods, window, cx)
         {
             return true;
         }
-        self.overlays
-            .iter()
-            .rev()
-            .any(|slot| slot.overlay.is_enabled() && slot.overlay.takes_wheel(viewport, pos, mods))
+        self.overlays.iter().rev().any(|slot| {
+            slot.overlay.is_enabled() && slot.overlay.takes_wheel(viewport, pos, mods, window, cx)
+        })
     }
 
     pub fn dispatch_pointer(

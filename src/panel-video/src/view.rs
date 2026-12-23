@@ -31,10 +31,10 @@ use hikari_shell::{
     SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
     VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest, VideoToolChrome,
-    VideoToolChromeFactory, WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba,
+    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
     is_playback_taken, media_session_in, note_window_panel, open_shortcut_gesture,
-    program_direction, run_timing_key, shared_session, shell_window_of, shown_session,
-    take_playback, window_or_app_value,
+    program_direction, run_timing_key, shared_session, shown_session, take_playback,
+    window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -53,9 +53,7 @@ use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
 use hikari_visual_tools::ScrollAction;
 use serde_json::json;
 
-use crate::commands::{
-    active_video_panel, clear_active_video_panel, set_active_video_panel, video_panel_in,
-};
+use crate::commands::video_panel_in;
 use crate::context_menu::{
     FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
     VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, build_video_context_menu,
@@ -416,7 +414,7 @@ fn top_bar(id: &'static str, dir: LayoutDirection, pal: &TransportPalette) -> St
 }
 
 impl VideoPanelView {
-    /// A panel for the shell window `shell`, whichever window is active.
+    /// A Video panel for the shell window `shell`.
     pub fn new(shell: WindowId, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe_global::<PlayingWindow>(|this, cx| {
@@ -530,17 +528,7 @@ impl VideoPanelView {
             this.await_picture(cx);
         }));
 
-        let entity = cx.entity();
-        let entity_id = entity.entity_id();
-        if active_video_panel(cx).is_none() {
-            set_active_video_panel(&entity, cx);
-        }
-
-        cx.on_release(move |this, cx| {
-            this.teardown(cx);
-            clear_active_video_panel(entity_id, cx);
-        })
-        .detach();
+        cx.on_release(|this, cx| this.teardown(cx)).detach();
 
         Self {
             shell,
@@ -1656,7 +1644,7 @@ impl VideoPanelView {
 
     fn tool_chrome(&mut self, cx: &mut App) -> Option<VideoToolChrome> {
         if self.tool_chrome.is_none() {
-            self.tool_chrome = VideoToolChromeFactory::build(cx);
+            self.tool_chrome = VideoToolChromeFactory::build(self.shell, cx);
         }
         self.tool_chrome.clone()
     }
@@ -1963,9 +1951,7 @@ impl VideoPanelView {
     }
 
     fn is_its_windows_panel(&self, cx: &Context<Self>) -> bool {
-        video_panel_in(self.shell, cx)
-            .or_else(|| active_video_panel(cx))
-            .is_some_and(|panel| panel.entity_id() == cx.entity_id())
+        video_panel_in(self.shell, cx).is_none_or(|panel| panel.entity_id() == cx.entity_id())
     }
 
     fn report_shown_frame(&mut self, cx: &mut Context<Self>) {
@@ -2204,7 +2190,7 @@ impl VideoPanelView {
     ) -> bool {
         let viewport = self.viewport();
         if let Some(reg) = cx.try_global::<VideoOverlayRegistry>()
-            && reg.takes_wheel(&viewport, position, modifiers)
+            && reg.takes_wheel(&viewport, position, modifiers, window, cx)
         {
             return false;
         }
@@ -2276,7 +2262,6 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        set_active_video_panel(&cx.entity(), cx);
         let focus = if self.is_fullscreen_window(window) {
             &self.fullscreen_focus_handle
         } else {
@@ -2514,7 +2499,6 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        set_active_video_panel(&cx.entity(), cx);
         self.fullscreen_key_pressed("menu", cx);
         if self.is_jump_to_open() {
             return;
@@ -2528,7 +2512,6 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        set_active_video_panel(&cx.entity(), cx);
         if self.fullscreen && !ev.keystroke.is_modifier_key() {
             self.fullscreen_key_pressed(&ev.keystroke.key, cx);
         }
@@ -3469,8 +3452,7 @@ impl PanelRegistration for VideoPanelRegistration {
         meta.min_size = size(px(240.0), px(180.0));
         meta.preferred_placement = DockPlacement::Left;
         let i18n = i18n.clone();
-        let shell = shell_window_of(window.window_handle().window_id(), cx)
-            .unwrap_or_else(|| active_shell_window(cx));
+        let shell = command_window(Some(window), cx).unwrap_or(WindowId(0));
         let entity = cx.new(|cx| VideoPanelView::new(shell, i18n, cx));
         note_window_panel(&entity, window, cx);
         DockPanelEntry::new(meta, entity)
@@ -3486,14 +3468,10 @@ pub fn register_video_panel(cx: &mut App) {
     }
     cx.set_global(VideoFullscreenControl {
         request: Rc::new(|request, window, cx| {
-            let view = window
-                .as_deref()
-                .and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
-                .and_then(|window| video_panel_in(window, cx))
-                .or_else(|| active_video_panel(cx))?;
+            let view = video_panel_in(command_window(window.as_deref(), cx)?, cx)?;
             Some(view.update(cx, |v, cx| v.apply_fullscreen_request(request, window, cx)))
         }),
-        state: Rc::new(|cx| Some(active_video_panel(cx)?.read(cx).fullscreen_state(cx))),
+        state: Rc::new(|shell, cx| Some(video_panel_in(shell, cx)?.read(cx).fullscreen_state(cx))),
     });
 }
 
@@ -3765,7 +3743,7 @@ mod tests {
             install_video_resize_sink(Arc::new(NoResize), cx);
             let readout = cx.new(|_| Wide(0.0));
             let shown = readout.clone();
-            cx.set_global(VideoToolChromeFactory(Rc::new(move |cx| {
+            cx.set_global(VideoToolChromeFactory(Rc::new(move |_, cx| {
                 let empty: AnyView = cx.new(|_| EmptyView).into();
                 VideoToolChrome {
                     rail: empty.clone(),
