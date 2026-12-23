@@ -22,8 +22,8 @@ pub(crate) const PRESETS: [&str; 5] = [
 
 const VIDEO_ROW_HEIGHT: f32 = 520.0;
 const GRID_LEAST_HEIGHT: f32 = 306.0;
-const EDITOR_SHARE: f32 = 0.56;
-const AUDIO_ABOVE_EDITOR: f32 = 272.0;
+pub(super) const EDITOR_SHARE: f32 = 0.56;
+pub(super) const AUDIO_ABOVE_EDITOR: f32 = 272.0;
 const TIMING_AUDIO_SHARE: f32 = 0.36;
 const TIMING_EDITOR_MIN: f32 = 170.0;
 const TYPESETTING_EDITOR_SHARE: f32 = 0.44;
@@ -32,7 +32,7 @@ const NODE_SOURCES_SHARE: f32 = 0.54;
 const NODE_INSPECTOR_WIDTH: f32 = 340.0;
 const GRID_HEADER: f32 = 24.0;
 const GRID_ROW: f32 = 22.0;
-const PANEL_HEADER: f32 = 30.0;
+pub(super) const PANEL_HEADER: f32 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Area {
