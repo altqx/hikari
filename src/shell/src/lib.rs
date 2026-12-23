@@ -67,6 +67,7 @@ pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
 pub mod status_bar;
+pub mod style_preview;
 pub mod text_menu;
 pub mod theme_bridge;
 pub mod timing_keys;

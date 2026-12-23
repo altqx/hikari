@@ -4961,14 +4961,17 @@ dependencies = [
  "hikari-perf",
  "hikari-seams",
  "hikari-settings",
+ "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "image",
  "jiff 1.1.1",
  "notify",
  "serde",
  "serde_json",
+ "smallvec",
  "sys-locale",
  "unicode-bidi",
 ]
@@ -5137,10 +5140,8 @@ dependencies = [
  "hikari-theme",
  "hikari-tools",
  "hikari-workspace",
- "image",
  "regex",
  "serde_json",
- "smallvec",
  "unicode-segmentation",
 ]
 
