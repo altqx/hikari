@@ -9,8 +9,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_matroska::mux::track_fields::{FieldGroup, FieldKind, TrackField, field_groups};
 use hikari_matroska::mux::{
-    LEGACY_FONT_TYPES_MIN_VERSION, MuxPlan, MuxTrackPlan, STOP_AFTER_VIDEO_MIN_VERSION, TrackFlags,
-    TrackType,
+    LEGACY_FONT_TYPES_MIN_VERSION, MuxAttachmentPlan, MuxPlan, MuxTrackPlan,
+    STOP_AFTER_VIDEO_MIN_VERSION, TrackFlags, TrackType,
 };
 use hikari_shell::controls::{
     Button, ComboBox, ScrollBar, Segment, SegmentedButtons, Tab, TabBar, TextField,
@@ -73,6 +73,49 @@ struct OutputBox {
     _changed: Subscription,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttachmentField {
+    Name,
+    Mime,
+    Description,
+}
+
+const ATTACHMENT_FIELDS: [(AttachmentField, &str, f32); 3] = [
+    (AttachmentField::Name, "matroska-mux-field-name", 260.0),
+    (AttachmentField::Mime, "matroska-mux-field-mime", 220.0),
+    (
+        AttachmentField::Description,
+        "matroska-mux-field-description",
+        260.0,
+    ),
+];
+
+impl AttachmentField {
+    fn text(self, attachment: &MuxAttachmentPlan) -> String {
+        match self {
+            Self::Name => attachment.name.clone(),
+            Self::Mime => attachment.mime_type.clone(),
+            Self::Description => attachment.description.clone().unwrap_or_default(),
+        }
+    }
+
+    fn set(self, attachment: &mut MuxAttachmentPlan, text: &str) {
+        let text = text.trim().to_owned();
+        match self {
+            Self::Name => attachment.name = text,
+            Self::Mime => attachment.mime_type = text,
+            Self::Description => {
+                attachment.description = Some(text).filter(|text| !text.is_empty());
+            }
+        }
+    }
+}
+
+struct AttachmentBox {
+    path: PathBuf,
+    inputs: Vec<(Entity<InputState>, Subscription)>,
+}
+
 /// What only the Advanced view shows.
 pub(super) struct Advanced {
     pub view: View,
@@ -80,6 +123,7 @@ pub(super) struct Advanced {
     track: Option<usize>,
     fields: Vec<FieldBox>,
     outputs: Vec<OutputBox>,
+    attachments: Vec<AttachmentBox>,
     tree_focus: FocusHandle,
     tree_scroll: ScrollHandle,
 }
@@ -110,14 +154,18 @@ impl Advanced {
             track: None,
             fields: Vec::new(),
             outputs: Vec::new(),
+            attachments: Vec::new(),
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
         }
     }
 
     /// Whether the plan has everything that the fields say.
-    pub(super) fn is_read(&self) -> bool {
-        self.fields.iter().all(|field| field.is_read)
+    pub(super) fn is_read(&self, plan: &MuxPlan) -> bool {
+        let is_filled =
+            |added: &MuxAttachmentPlan| !added.name.is_empty() && !added.mime_type.is_empty();
+        plan.attachments.iter().all(is_filled)
+            && self.fields.iter().all(|field| field.is_read)
             && self.outputs.iter().all(|output| output.is_read)
     }
 }
@@ -290,6 +338,7 @@ impl MuxWindow {
             window,
             cx,
         );
+        self.show_attachments_in_fields(window, cx);
         let file = |file: &Option<PathBuf>| {
             let file = file.as_deref().unwrap_or(Path::new(""));
             file.to_string_lossy().into_owned()
@@ -315,6 +364,39 @@ impl MuxWindow {
                     input,
                     is_read: true,
                     _changed: changed,
+                }
+            })
+            .collect();
+    }
+
+    fn show_attachments_in_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let added = self.plan.attachments.iter().filter(|added| !added.is_font);
+        self.advanced.attachments = added
+            .map(|added| {
+                let inputs = ATTACHMENT_FIELDS.map(|(field, label, _)| {
+                    let text = field.text(added);
+                    let hint = tr(cx, label);
+                    let input = cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .default_value(text)
+                            .placeholder(hint)
+                    });
+                    let path = added.path.clone();
+                    let changed = cx.subscribe(&input, move |this, input, event, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            let text = input.read(cx).value().to_string();
+                            let mut added = this.plan.attachments.iter_mut();
+                            if let Some(added) = added.find(|added| added.path == path) {
+                                field.set(added, &text);
+                            }
+                            cx.notify();
+                        }
+                    });
+                    (input, changed)
+                });
+                AttachmentBox {
+                    path: added.path.clone(),
+                    inputs: inputs.into(),
                 }
             })
             .collect();
@@ -1046,6 +1128,29 @@ impl MuxWindow {
             .child(self.font_line(window, cx))
             .child(self.font_rows(cx))
             .child(self.legacy_types_box(cx));
+        for (at, added) in self.advanced.attachments.iter().enumerate() {
+            let mut line = row(cx).items_center().gap(px(8.0));
+            for ((input, _), (_, label, width)) in added.inputs.iter().zip(ATTACHMENT_FIELDS) {
+                let id = ElementId::Name(format!("mux-attached-{label}-{at}").into());
+                let field = TextField::new(id, input).aria_label(tr(cx, label));
+                let is_empty = input.read(cx).value().trim().is_empty();
+                let is_needed = label != "matroska-mux-field-description";
+                line = line.child(div().w(px(width)).child(field.error(is_empty && is_needed)));
+            }
+            let weak = cx.entity().downgrade();
+            let path = added.path.clone();
+            let remove = tr(cx, "matroska-mux-remove-file");
+            let remove = Button::new(("mux-remove-attachment", at), remove).on_click(
+                move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.plan.attachments.retain(|added| added.path != path);
+                        this.show_attachments_in_fields(window, cx);
+                        cx.notify();
+                    });
+                },
+            );
+            rows = rows.child(line.child(remove));
+        }
         for (index, attachment) in plan.source_attachments.iter().enumerate() {
             if shown_as_fonts.contains(&index) {
                 continue;
@@ -1071,7 +1176,24 @@ impl MuxWindow {
                     .child(div().text_color(muted).child(from)),
             );
         }
-        rows
+        let weak = cx.entity().downgrade();
+        let add = icon_text_button(
+            "mux-add-attachment",
+            "add",
+            tr(cx, "matroska-mux-add-attachment"),
+            self.is_read(),
+            window,
+            cx,
+            move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    let any = vec![FileFilter::new("matroska-mux-all-files", ["*"])];
+                    this.browse(true, any, window, cx, |this, files, window, cx| {
+                        this.attach_files(files, window, cx);
+                    });
+                });
+            },
+        );
+        rows.child(row(cx).child(add))
     }
 
     pub(super) fn advanced_view(

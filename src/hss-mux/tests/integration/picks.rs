@@ -5,7 +5,7 @@ use hikari_hss::{
 };
 use hikari_hss_mux::{PicksRefusal, picks_of, picks_with_includes, set_picks};
 use hikari_matroska::mux::ChapterSourceChoice;
-use hikari_matroska::mux::picks::{MuxPicks, TrackPicks};
+use hikari_matroska::mux::picks::{AttachmentPicks, MuxPicks, TrackPicks};
 
 const FILE: &str = "HikariSub Source 1
 seed: q4m7d2xa
@@ -120,6 +120,7 @@ later-field: 7
                 ..track("source audio de", None)
             },
         ],
+        attachment: picks_of(&file).attachment,
         ..MuxPicks::default()
     };
     set_picks(&mut file, &picks).unwrap();
@@ -157,6 +158,55 @@ later-field: 7
     assert_eq!(written, format!("{text}language: ja\n"));
 }
 
+#[test]
+fn an_attachment_is_added_changed_and_removed_with_its_own_block_alone() {
+    let hash = "ab".repeat(32);
+    let text = format!(
+        "HikariSub Source 1
+
+# Two covers.
+[mux-attachment cover.jpg]
+# Scanned by Kana.
+description: Cover
+file: art/cover.jpg {hash}
+x-note: keep
+
+[mux-attachment old.ttf]
+drop
+"
+    );
+    let mut file = parse_hss(text.as_bytes()).document;
+    let mut picks = picks_of(&file);
+    let cover = &mut picks.attachment[0];
+    assert_eq!(cover.file.as_deref(), Some("art/cover.jpg"));
+    cover.description = None;
+    cover.mime = Some("image/jpg".into());
+    picks.attachment[1] = AttachmentPicks {
+        name: "small_cover.jpg".into(),
+        file: Some("art/small.jpg".into()),
+        sha256: Some(hash.clone()),
+        ..AttachmentPicks::default()
+    };
+    set_picks(&mut file, &picks).unwrap();
+    let written = String::from_utf8(encode_hss(&file)).unwrap();
+    let wanted = format!(
+        "# Two covers.
+[mux-attachment cover.jpg]
+file: art/cover.jpg {hash}
+mime: image/jpg
+x-note: keep
+# Scanned by Kana.
+
+[mux-attachment small_cover.jpg]
+file: art/small.jpg {hash}
+"
+    );
+    assert!(written.ends_with(&wanted), "{written}");
+
+    picks.attachment[1].sha256 = None;
+    assert_eq!(set_picks(&mut file, &picks), Err(PicksRefusal::NotKept));
+}
+
 struct Files(HashMap<&'static str, &'static str>);
 
 impl IncludeResolver for Files {
@@ -171,10 +221,12 @@ impl IncludeResolver for Files {
 fn a_series_gives_choices_with_its_own_paths_and_the_episode_changes_some() {
     let series = "HikariSub Source 1\n\n[mux]\nglobal-tags: tags.xml\noutput: done/{video}.mkv\n\n\
         [mux-track source audio ja]\nname: Japanese\ntimestamps: ../ja.txt\n\n\
-        [mux-track extra/more.mka#1]\nname: More\n";
+        [mux-track extra/more.mka#1]\nname: More\n\n\
+        [mux-attachment cover.jpg]\ndrop\n\n[mux-attachment old.ttf]\ndrop\n";
     let episode = "HikariSub Source 1\ninclude: series/series.hss\n\n\
         [mux-track source audio ja]\nname: 日本語\n\n\
-        [mux-track series/extra/more.mka#1]\nlanguage: en\n";
+        [mux-track series/extra/more.mka#1]\nlanguage: en\n\n\
+        [mux-attachment cover.jpg]\ndescription: Ours\n";
     let files = Files(HashMap::from([("series/series.hss", series)]));
     let episode = parse_hss(episode.as_bytes()).document;
     let limits = IncludeLimits::default();
@@ -189,4 +241,9 @@ fn a_series_gives_choices_with_its_own_paths_and_the_episode_changes_some() {
     assert_eq!(ja.timestamps.as_deref(), Some("ja.txt"));
     assert_eq!(more.name.as_deref(), Some("More"));
     assert_eq!(more.language.as_deref(), Some("en"));
+    let dropped = picks
+        .attachment
+        .iter()
+        .map(|picks| (&*picks.name, picks.drop));
+    assert!(dropped.eq([("cover.jpg", false), ("old.ttf", true)]));
 }

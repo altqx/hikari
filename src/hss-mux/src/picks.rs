@@ -1,12 +1,13 @@
 use std::collections::{BTreeSet, HashSet};
-use std::mem;
+use std::{iter, mem};
 
 use hikari_hss::{
-    BlockMeta, ExtraItem, HssBlock, HssDocument, HssHeader, MuxBlock, MuxChaptersSource,
-    MuxTrackBlock, ResolvedDocument, encode_block, encode_hss, parse_hss,
+    BlockMeta, ExtraItem, HashedFile, HssBlock, HssDocument, HssHeader, MuxAttachmentBlock,
+    MuxBlock, MuxChaptersSource, MuxTrackBlock, ResolvedDocument, encode_block, encode_hss,
+    parse_hss,
 };
 use hikari_matroska::mux::ChapterSourceChoice;
-use hikari_matroska::mux::picks::{MuxPicks, TrackPicks};
+use hikari_matroska::mux::picks::{AttachmentPicks, MuxPicks, TrackPicks};
 use hikari_subtitle::DocumentTime;
 
 /// Why [`set_picks`] changed nothing.
@@ -17,18 +18,26 @@ pub enum PicksRefusal {
     NotKept,
 }
 
-/// The choices in the file's own `[mux]` and `[mux-track]` blocks.
+/// The choices in the file's own `[mux]`, `[mux-track]` and `[mux-attachment]` blocks.
 pub fn picks_of(document: &HssDocument) -> MuxPicks {
     let mux = document.blocks.iter().find_map(|block| match block {
         HssBlock::Mux(mux) => Some(mux),
         _ => None,
     });
-    picks_in(mux, tracks_of(document))
+    let attachments = document.blocks.iter().filter_map(|block| match block {
+        HssBlock::MuxAttachment(attachment) => Some(attachment),
+        _ => None,
+    });
+    picks_in(mux, tracks_of(document), attachments)
 }
 
 /// The choices of a file with the ones of the series files it includes.
 pub fn picks_with_includes(document: &ResolvedDocument) -> MuxPicks {
-    picks_in(document.mux.as_ref(), document.mux_tracks.iter())
+    picks_in(
+        document.mux.as_ref(),
+        document.mux_tracks.iter(),
+        document.mux_attachments.iter(),
+    )
 }
 
 fn tracks_of(document: &HssDocument) -> impl Iterator<Item = &MuxTrackBlock> {
@@ -41,6 +50,7 @@ fn tracks_of(document: &HssDocument) -> impl Iterator<Item = &MuxTrackBlock> {
 fn picks_in<'a>(
     mux: Option<&MuxBlock>,
     tracks: impl Iterator<Item = &'a MuxTrackBlock>,
+    attachments: impl Iterator<Item = &'a MuxAttachmentBlock>,
 ) -> MuxPicks {
     let of_file = mux.map(|mux| MuxPicks {
         source: mux.source.clone(),
@@ -58,10 +68,24 @@ fn picks_in<'a>(
         split: mux.split.clone(),
         options: mux.options.clone(),
         track: Vec::new(),
+        attachment: Vec::new(),
     });
     MuxPicks {
         track: tracks.map(track_picks).collect(),
+        attachment: attachments.map(attachment_picks).collect(),
         ..of_file.unwrap_or_default()
+    }
+}
+
+fn attachment_picks(attachment: &MuxAttachmentBlock) -> AttachmentPicks {
+    let file = attachment.file.as_ref();
+    AttachmentPicks {
+        name: attachment.name.clone(),
+        drop: attachment.drop,
+        file: file.map(|file| file.path.clone()),
+        sha256: file.map(|file| file.sha256.clone()),
+        mime: attachment.mime.clone(),
+        description: attachment.description.clone(),
     }
 }
 
@@ -98,8 +122,9 @@ fn track_picks(track: &MuxTrackBlock) -> TrackPicks {
     }
 }
 
-/// Makes `picks` the file's own choices. No block goes away: a track block that `picks` doesn't name
-/// stays as it is, and the ones that change keep their comments and unknown fields.
+/// Makes `picks` the file's own choices. A track block that `picks` doesn't name stays as it is, and
+/// the ones that change keep their comments and unknown fields. An attachment that `picks` doesn't
+/// name goes away with its block.
 ///
 /// On an error the document is unchanged.
 pub fn set_picks(document: &mut HssDocument, picks: &MuxPicks) -> Result<(), PicksRefusal> {
@@ -111,6 +136,7 @@ pub fn set_picks(document: &mut HssDocument, picks: &MuxPicks) -> Result<(), Pic
     }
     let mut blocks = document.blocks.clone();
     let not_named = put_tracks(&mut blocks, &picks.track);
+    put_attachments(&mut blocks, &picks.attachment)?;
     put_mux(&mut blocks, picks);
     let mut kept = picks.clone();
     kept.track.extend(not_named);
@@ -122,9 +148,14 @@ pub fn set_picks(document: &mut HssDocument, picks: &MuxPicks) -> Result<(), Pic
 }
 
 const MUX_ORDER: u8 = 11;
+const ATTACHMENT_ORDER: u8 = 13;
 
 fn is_mux(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Mux(_))
+}
+
+fn is_mux_attachment(block: &HssBlock) -> bool {
+    matches!(block, HssBlock::MuxAttachment(_))
 }
 
 fn is_mux_track(block: &HssBlock) -> bool {
@@ -155,7 +186,7 @@ fn put_tracks(blocks: &mut Vec<HssBlock>, picks: &[TrackPicks]) -> Vec<TrackPick
     let named: BTreeSet<usize> = named.collect();
     let before = blocks.clone();
     let first = named.first().or(places.first()).copied();
-    let mut next = first.unwrap_or_else(|| after_the_others(blocks));
+    let mut next = first.unwrap_or_else(|| after_the_others(blocks, MUX_ORDER));
     let mut named = named.into_iter();
     let mut added = 0;
     for (picks, at) in picks.iter().zip(of_picks) {
@@ -179,8 +210,68 @@ fn put_tracks(blocks: &mut Vec<HssBlock>, picks: &[TrackPicks]) -> Vec<TrackPick
     own.iter().flatten().map(track_picks).collect()
 }
 
-fn after_the_others(blocks: &[HssBlock]) -> usize {
-    let goes_before = |block: &HssBlock| block.canonical_order() <= MUX_ORDER;
+fn put_attachments(
+    blocks: &mut Vec<HssBlock>,
+    picks: &[AttachmentPicks],
+) -> Result<(), PicksRefusal> {
+    let mut picks: Vec<Option<&AttachmentPicks>> = picks.iter().map(Some).collect();
+    let mut at = 0;
+    while let Some(block) = blocks.get_mut(at) {
+        at += 1;
+        let HssBlock::MuxAttachment(own) = block else {
+            continue;
+        };
+        let mut left = picks.iter_mut();
+        let is_it = |picks: &&mut Option<&AttachmentPicks>| {
+            picks.is_some_and(|picks| picks.name == own.name)
+        };
+        let Some(picks) = left.find(is_it).and_then(Option::take) else {
+            at -= 1;
+            blocks.remove(at);
+            continue;
+        };
+        if attachment_picks(own) != *picks {
+            *own = attachment_block(Some(own), picks)?;
+        }
+    }
+    for picks in picks.into_iter().flatten() {
+        let at = after_the_others(blocks, ATTACHMENT_ORDER);
+        let new = attachment_block(None, picks)?;
+        blocks.insert(at, HssBlock::MuxAttachment(new));
+    }
+    Ok(())
+}
+
+fn attachment_block(
+    own: Option<&MuxAttachmentBlock>,
+    picks: &AttachmentPicks,
+) -> Result<MuxAttachmentBlock, PicksRefusal> {
+    let file = match (&picks.file, &picks.sha256) {
+        (Some(path), Some(sha256)) => Some(HashedFile {
+            path: path.clone(),
+            sha256: sha256.clone(),
+        }),
+        (None, None) => None,
+        _ => return Err(PicksRefusal::NotKept),
+    };
+    let mut block = MuxAttachmentBlock {
+        name: picks.name.clone(),
+        file,
+        mime: picks.mime.clone(),
+        description: picks.description.clone(),
+        drop: picks.drop,
+        meta: BlockMeta {
+            edited: true,
+            ..own.map(|own| own.meta.clone()).unwrap_or_default()
+        },
+    };
+    let written = encode_block(&HssBlock::MuxAttachment(block.clone()));
+    keep_comments_of_removed_fields(&mut block.meta, &written);
+    Ok(block)
+}
+
+fn after_the_others(blocks: &[HssBlock], order: u8) -> usize {
+    let goes_before = |block: &HssBlock| block.canonical_order() <= order;
     blocks.iter().rposition(goes_before).map_or(0, |at| at + 1)
 }
 
@@ -191,10 +282,11 @@ fn put_mux(blocks: &mut Vec<HssBlock>, picks: &MuxPicks) {
     });
     let wanted = MuxPicks {
         track: Vec::new(),
+        attachment: Vec::new(),
         ..picks.clone()
     };
     match own {
-        Some(own) if picks_in(Some(&*own), std::iter::empty()) == wanted => {}
+        Some(own) if picks_in(Some(&*own), iter::empty(), iter::empty()) == wanted => {}
         Some(own) => set_mux(own, picks),
         None if wanted == MuxPicks::default() => {}
         None => {
@@ -204,7 +296,7 @@ fn put_mux(blocks: &mut Vec<HssBlock>, picks: &MuxPicks) {
             };
             set_mux(&mut mux, picks);
             let first = blocks.iter().position(is_mux_track);
-            let at = first.unwrap_or_else(|| after_the_others(blocks));
+            let at = first.unwrap_or_else(|| after_the_others(blocks, MUX_ORDER));
             blocks.insert(at, HssBlock::Mux(mux));
         }
     }
@@ -322,7 +414,8 @@ fn track_block(own: Option<&MuxTrackBlock>, picks: &TrackPicks) -> MuxTrackBlock
 fn is_kept(document: &HssDocument, blocks: &[HssBlock], picks: &MuxPicks) -> bool {
     let mut header = HssHeader::with_defaults();
     header.meta.edited = true;
-    let of_mux = |block: &&HssBlock| is_mux(block) || is_mux_track(block);
+    let of_mux =
+        |block: &&HssBlock| is_mux(block) || is_mux_track(block) || is_mux_attachment(block);
     let written = encode_hss(&HssDocument {
         source: document.source.clone(),
         encoding: document.encoding,

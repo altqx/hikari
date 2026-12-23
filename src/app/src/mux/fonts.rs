@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -300,6 +300,27 @@ impl FontCheck {
 
     pub(super) fn may_be_proven(&self, ticks: &FontTicks) -> bool {
         self.looks_the_same && !self.waits_for_a_tick(ticks)
+    }
+
+    /// The ticks for the fonts that the kept choices name.
+    pub(super) fn ticks_of(&self, chosen: &BTreeMap<String, bool>) -> FontTicks {
+        let named = self.fonts.iter().filter_map(|font| {
+            let keep = chosen.get(&font.name)?;
+            Some((font.place.clone(), *keep))
+        });
+        named.collect()
+    }
+
+    /// The fonts by name, and whether `ticks` keep one or leave it out against the check.
+    pub(super) fn against_the_check(&self, ticks: &FontTicks) -> Vec<(String, Option<bool>)> {
+        let fonts = self.fonts.iter().map(|font| {
+            let tick = is_ticked(font, ticks);
+            (
+                font.name.clone(),
+                (tick != font.starts_ticked()).then_some(tick),
+            )
+        });
+        fonts.collect()
     }
 
     /// The ticks that made `plan`, whichever folder its fonts were written to.

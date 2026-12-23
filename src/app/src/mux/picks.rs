@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, WeakEntity};
@@ -13,7 +13,7 @@ use hikari_shell::{DocumentSessionEntity, OpenProject, WorkspaceHandle};
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{NotChanged, ProjectFile};
 
-use super::{Script, Video};
+use super::{OtherFiles, Script, Video};
 
 pub(super) enum KeptIn {
     Hss(WeakEntity<DocumentSessionEntity>),
@@ -56,6 +56,7 @@ pub(super) struct Choices<'a> {
     pub video: &'a Video,
     pub is_new_video: bool,
     pub script: &'a Script,
+    pub fonts: &'a [(String, Option<bool>)],
 }
 
 pub(super) enum NotRemembered {
@@ -172,16 +173,29 @@ impl FilePicks {
     }
 
     /// The files besides the video that the choices name, except the ones they may not use.
-    pub(super) fn other_files(&self) -> Vec<PathBuf> {
-        let named: BTreeSet<&str> = [&self.own, &self.series]
-            .into_iter()
-            .flat_map(MuxPicks::files)
-            .collect();
+    pub(super) fn other_files(&self) -> OtherFiles {
         let folder = self.confined_to.as_deref();
-        let files = named.into_iter().map(|file| named_file(&self.folder, file));
-        files
-            .filter(|file| folder.is_none_or(|folder| stays_inside(file, folder)))
-            .filter(|file| file.is_file())
+        let here = |named: BTreeSet<&str>| {
+            let files = named.into_iter().map(|file| named_file(&self.folder, file));
+            files
+                .filter(|file| folder.is_none_or(|folder| stays_inside(file, folder)))
+                .filter(|file| file.is_file())
+                .collect()
+        };
+        let all = [&self.own, &self.series];
+        let attached = all.into_iter().flat_map(|picks| &picks.attachment);
+        OtherFiles {
+            tracks: here(all.into_iter().flat_map(MuxPicks::files).collect()),
+            attached: here(attached.filter_map(|picks| picks.file.as_deref()).collect()),
+        }
+    }
+
+    /// The attachments that are kept or left out whatever the font check says.
+    pub(super) fn chosen_attachments(&self) -> BTreeMap<String, bool> {
+        let all = [&self.series, &self.own].into_iter();
+        all.flat_map(|picks| &picks.attachment)
+            .filter(|picks| picks.file.is_none())
+            .map(|picks| (picks.name.clone(), !picks.drop))
             .collect()
     }
 
@@ -196,6 +210,7 @@ impl FilePicks {
             folder: &self.folder,
             tokens: &video.tokens,
             added: &video.added,
+            attached: &video.attached,
             confined_to: self.confined_to.as_deref(),
         }
     }
@@ -211,6 +226,7 @@ impl FilePicks {
             without: choices.without_own,
             with: choices.as_kept,
             own: &self.own,
+            fonts: choices.fonts,
         };
         let place = self.place(choices.video, choices.script);
         let from_folder = |file: &Path| {
@@ -294,7 +310,12 @@ fn table_of(root: &Path, file: &str) -> toml::Table {
 
 fn series_picks(hss: &HssDocument, file: &Path) -> Result<MuxPicks, IncludeError> {
     let mut without_own = hss.clone();
-    let is_own = |block: &HssBlock| matches!(block, HssBlock::Mux(_) | HssBlock::MuxTrack(_));
+    let is_own = |block: &HssBlock| {
+        matches!(
+            block,
+            HssBlock::Mux(_) | HssBlock::MuxTrack(_) | HssBlock::MuxAttachment(_)
+        )
+    };
     without_own.blocks.retain(|block| !is_own(block));
     let includes = FsIncludeResolver::new(file, nearest_project_root(file).as_deref());
     let name = file.file_name().unwrap_or_default().to_string_lossy();

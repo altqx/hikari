@@ -243,6 +243,10 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
         let args = [("fields", picks.fields.join(", "))];
         notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
     }
+    if !picks.attachments.is_empty() {
+        let args = [("names", picks.attachments.join(", "))];
+        notes.push(tr_args(cx, "matroska-mux-picks-attachments-gone", &args));
+    }
     if !picks.name_parts.is_empty() {
         let args = [("parts", picks.name_parts.join(", "))];
         notes.push(tr_args(cx, "matroska-mux-picks-unknown-name-parts", &args));

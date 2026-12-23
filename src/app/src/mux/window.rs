@@ -13,12 +13,13 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
-use hikari_matroska::mux::picks::PicksLeftOut;
+use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, mime_type_of};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, MuxTrackPlan, TrackType,
+    ChapterSourceChoice, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource,
+    MuxTrackPlan, TrackType,
 };
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
@@ -43,8 +44,9 @@ use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
 use super::template::{TemplateForm, preset_name};
 use super::{
-    Added, CountedMux, LeftOut, Planned, Script, Video, chosen_folder, find_tools,
-    fonts_in_folders, on_own_thread, plan_for_file, read_video, text, tidied, tools_row,
+    Added, CountedMux, LeftOut, OtherFiles, Planned, Script, Video, attached_file, chosen_folder,
+    find_tools, fonts_in_folders, on_own_thread, plan_for_file, read_video, text, tidied,
+    tools_row,
 };
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
@@ -369,15 +371,15 @@ impl MuxWindow {
         self.reading = Some(video.clone());
         self.problem = None;
         let script = Arc::clone(&self.script);
-        let of_job = self
-            .taken
-            .as_ref()
-            .map(|plan| plan.added_files(&script.ass));
+        let of_job = self.taken.as_ref().map(|plan| OtherFiles {
+            tracks: plan.added_files(&script.ass),
+            attached: Vec::new(),
+        });
         let other = of_job.unwrap_or_else(|| {
             let picks = self.picks.as_ref();
             picks.map(|picks| picks.other_files()).unwrap_or_default()
         });
-        let video = on_own_thread(move || read_video(&tools, video, &other, &script));
+        let video = on_own_thread(move || read_video(&tools, video, other, &script));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(video) = video.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -468,6 +470,8 @@ impl MuxWindow {
                         track.keep = old.keep;
                     }
                 }
+                planned.plan.attachments = mem::take(&mut self.plan.attachments);
+                planned.plan.source_attachments = mem::take(&mut self.plan.source_attachments);
                 self.preset = preset;
                 self.ticks_from = None;
                 self.problem = None;
@@ -570,7 +574,7 @@ impl MuxWindow {
     /// Whether the window added this file, not the kept choices.
     pub(super) fn may_remove(&self, muxed: &Path) -> bool {
         let named = self.picks.as_ref().map(|picks| picks.other_files());
-        let named = named.unwrap_or_default();
+        let named = named.unwrap_or_default().tracks;
         let added = self.video.iter().flat_map(|video| &video.added);
         let mut added = added.filter(|added| added.muxed == muxed);
         added.any(|added| !named.contains(&added.file))
@@ -658,8 +662,13 @@ impl MuxWindow {
                         attach: this.every_font(),
                     },
                 };
-                if let Some((plan, check)) = this.ticks_from.take().zip(this.fonts.check()) {
-                    this.font_ticks = check.ticks_in(&plan);
+                if let Some(check) = this.fonts.check() {
+                    let chosen = this.picks.as_ref().map(FilePicks::chosen_attachments);
+                    if let Some(plan) = this.ticks_from.take() {
+                        this.font_ticks = check.ticks_in(&plan);
+                    } else if this.font_ticks.is_empty() {
+                        this.font_ticks = check.ticks_of(&chosen.unwrap_or_default());
+                    }
                 }
                 cx.notify();
             });
@@ -680,6 +689,70 @@ impl MuxWindow {
         by_picks
             .or_else(by_preset)
             .or_else(|| self.job_confined_to.clone())
+    }
+
+    pub(super) fn attach_files(
+        &mut self,
+        files: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_hss = |file: &&PathBuf| {
+            let ending = file.extension();
+            ending.is_some_and(|ending| ending.eq_ignore_ascii_case("hss"))
+        };
+        if let Some(file) = files.iter().find(is_hss) {
+            self.problem = Some(MuxError::HssForbidden { file: file.clone() });
+            return;
+        }
+        self.problem = None;
+        let read = self.read_count;
+        let read_files = on_own_thread(move || {
+            let read = files.into_iter().map(attached_file);
+            read.collect::<Result<Vec<_>, _>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(files) = read_files.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.read_count != read {
+                    return;
+                }
+                match files {
+                    Ok(files) => this.attach(files, window, cx),
+                    Err(problem) => this.problem = Some(problem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn attach(&mut self, files: Vec<AttachedFile>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else {
+            return;
+        };
+        for attached in files {
+            let name = attached.file.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let attachments = &mut self.plan.attachments;
+            if attachments.iter().any(|a| a.path == attached.file) {
+                continue;
+            }
+            let in_sources = self.plan.source_attachments.iter_mut();
+            for replaced in in_sources.filter(|attachment| attachment.name == name) {
+                replaced.keep = false;
+            }
+            attachments.push(MuxAttachmentPlan {
+                path: attached.file.clone(),
+                mime_type: mime_type_of(&name).to_owned(),
+                name,
+                description: None,
+                keep: true,
+                is_font: false,
+            });
+            video.attached.push(attached);
+        }
+        self.show_plan_in_fields(window, cx);
     }
 
     /// The places of the plan's source attachments that the font check lists.
@@ -815,7 +888,7 @@ impl MuxWindow {
     fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
         self.tools.is_some()
             && self.reading.is_none()
-            && self.advanced.is_read()
+            && self.advanced.is_read(plan)
             && self.fonts.check().is_some()
             && STEPS
                 .iter()
@@ -829,6 +902,10 @@ impl MuxWindow {
         if !self.remembers {
             return;
         }
+        let fonts = match &self.fonts {
+            Fonts::Checked(check) => check.against_the_check(&self.font_ticks),
+            _ => Vec::new(),
+        };
         let choices = Choices {
             plan,
             without_own: &self.without_own,
@@ -836,6 +913,7 @@ impl MuxWindow {
             video,
             is_new_video: self.first_video.as_ref() != Some(&video.file),
             script: &self.script,
+            fonts: &fonts,
         };
         let undo_name = tr(cx, "matroska-mux-remember-undo");
         match picks.remember(choices, &undo_name, cx) {

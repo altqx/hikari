@@ -7,11 +7,11 @@ use futures::channel::oneshot;
 use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
-use hikari_fonts::FontAttachment;
+use hikari_fonts::{FontAttachment, sha256_hex};
 use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
-use hikari_matroska::mux::picks::{PicksLeftOut, apply_picks};
+use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, apply_picks};
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
@@ -421,6 +421,23 @@ struct Video {
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
     effects_left_out: Vec<(PathBuf, usize)>,
+    /// The files that can be attached.
+    attached: Vec<AttachedFile>,
+}
+
+/// The files besides the video that a mux is asked to use.
+#[derive(Default)]
+struct OtherFiles {
+    tracks: Vec<PathBuf>,
+    attached: Vec<PathBuf>,
+}
+
+fn attached_file(file: PathBuf) -> Result<AttachedFile, MuxError> {
+    let bytes = fs::read(&file).map_err(unreadable(&file))?;
+    Ok(AttachedFile {
+        sha256: sha256_hex(&bytes),
+        file,
+    })
 }
 
 impl Video {
@@ -453,7 +470,7 @@ impl Video {
 fn read_video(
     tools: &MkvToolNixTools,
     file: PathBuf,
-    other: &[PathBuf],
+    other: OtherFiles,
     script: &Script,
 ) -> Result<Video, MuxError> {
     let source = read_source(tools, &file, None)?;
@@ -470,6 +487,7 @@ fn read_video(
             .unwrap_or_default(),
         crc32: None,
     };
+    let attached = other.attached.into_iter().map(attached_file);
     let mut video = Video {
         file,
         source,
@@ -478,12 +496,13 @@ fn read_video(
         added_fonts: Vec::new(),
         not_added: Vec::new(),
         effects_left_out: Vec::new(),
+        attached: attached.filter_map(Result::ok).collect(),
         hss_chapters: script.write_chapters(tools.version)?,
     };
-    for file in other {
-        match script.add(tools, file) {
+    for file in other.tracks {
+        match script.add(tools, &file) {
             Ok(added) => video.push(added),
-            Err(why) => video.not_added.push((file.clone(), why)),
+            Err(why) => video.not_added.push((file, why)),
         }
     }
     Ok(video)
@@ -730,6 +749,7 @@ mod tests {
             added_fonts: Vec::new(),
             not_added: Vec::new(),
             effects_left_out: Vec::new(),
+            attached: Vec::new(),
         };
         let project = OpenProject {
             root: folder.clone(),
@@ -775,6 +795,7 @@ mod tests {
                 video: &video,
                 is_new_video,
                 script: &script,
+                fonts: &[],
             };
             let mut same = first.plan.clone();
             for track in &mut same.tracks {
@@ -885,6 +906,7 @@ mod tests {
             added_fonts: Vec::new(),
             not_added: Vec::new(),
             effects_left_out: Vec::new(),
+            attached: Vec::new(),
         };
         let document = Some(folder.join("subs/ep04.ass"));
         let script = Document::new(load_ass(b"").document);

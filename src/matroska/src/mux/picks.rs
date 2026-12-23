@@ -8,13 +8,15 @@ use crate::mux::error::refuse_redirected_messages;
 use crate::mux::presets::{Expand, pattern_for, stays_inside};
 use crate::mux::recipes::{TRACK_PROPERTIES, bad_recipe, join_shell_options, split_shell_options};
 use crate::mux::{
-    AddedFile, ChapterSourceChoice, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
-    TrackFlags, TrackType, expand_output_pattern, expand_title,
+    AddedFile, ChapterSourceChoice, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan,
+    OutputTokens, SourceAttachmentPlan, TrackFlags, TrackType, expand_output_pattern, expand_title,
+    font_mime_type,
 };
 
 const THIS: &str = "this";
 const SOURCE: &str = "source";
 const TRACK: &str = "track";
+const ATTACHMENT: &str = "attachment";
 
 /// The choices made for one file's mux: a `.hss`'s `[mux]` blocks, or a `.ass`'s
 /// `[mux.files."<path>"]` table. What it leaves out comes from the preset.
@@ -36,6 +38,22 @@ pub struct MuxPicks {
     /// In the order of the output's tracks. The ones it doesn't name follow.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub track: Vec<TrackPicks>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachment: Vec<AttachmentPicks>,
+}
+
+/// An attachment of the output, by its name there. Without a `file` it is one of the video's or a
+/// font that the subtitles use, which is kept unless `drop` is set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct AttachmentPicks {
+    pub name: String,
+    #[serde(skip_serializing_if = "is_off")]
+    pub drop: bool,
+    pub file: Option<String>,
+    pub sha256: Option<String>,
+    pub mime: Option<String>,
+    pub description: Option<String>,
 }
 
 /// What differs from the preset for one track. A track with picks is kept unless `drop` is set.
@@ -85,6 +103,7 @@ pub struct PicksPlace<'a> {
     pub tokens: &'a OutputTokens,
     /// The other files that were read for the mux.
     pub added: &'a [AddedFile],
+    pub attached: &'a [AttachedFile],
     /// Set for picks that aren't trusted: they add no options, and use no file outside it.
     pub confined_to: Option<&'a Path>,
 }
@@ -121,6 +140,13 @@ pub fn named_file(folder: &Path, named: &str) -> PathBuf {
     folder.join(named.replace('\\', "/"))
 }
 
+/// A file that picks attach, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedFile {
+    pub file: PathBuf,
+    pub sha256: String,
+}
+
 /// The picks that the plan doesn't have.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PicksLeftOut {
@@ -131,6 +157,8 @@ pub struct PicksLeftOut {
     pub files: bool,
     /// Splitting isn't supported yet.
     pub split: bool,
+    /// The names of attachments whose files are missing or have changed.
+    pub attachments: Vec<String>,
     /// Track fields that this version doesn't know.
     pub fields: Vec<String>,
     /// Name parts of the output and the title that this version doesn't know.
@@ -140,6 +168,7 @@ pub struct PicksLeftOut {
 impl PicksLeftOut {
     pub fn and(mut self, other: Self) -> Self {
         self.unmatched.extend(other.unmatched);
+        self.attachments.extend(other.attachments);
         self.fields.extend(other.fields);
         self.name_parts.extend(other.name_parts);
         self.options |= other.options;
@@ -186,40 +215,60 @@ impl MuxPicks {
     /// These picks as `old`, their table until now, with the keys this version doesn't know.
     pub fn over_table(&self, old: &toml::Table) -> Result<toml::Table, MuxError> {
         let table = |value: Result<toml::Table, toml::ser::Error>| value.map_err(bad_recipe);
-        let over = |old: &toml::Table, before: toml::Table, now: toml::Table| {
-            let mut new = old.clone();
-            new.retain(|key, _| now.contains_key(key) || !before.contains_key(key));
-            new.extend(now);
-            new
-        };
         let before: Self = old.clone().try_into().map_err(bad_recipe)?;
-        let mut old_tracks: Vec<Option<(&toml::Table, &TrackPicks)>> = old
-            .get(TRACK)
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(toml::Value::as_table)
-            .zip(&before.track)
-            .map(Some)
-            .collect();
-        let mut tracks = Vec::with_capacity(self.track.len());
-        for track in &self.track {
-            let now = table(toml::Table::try_from(track))?;
-            let own = old_tracks
-                .iter_mut()
-                .find(|old| old.is_some_and(|(_, before)| before.key == track.key))
-                .and_then(Option::take);
-            tracks.push(toml::Value::Table(match own {
-                Some((old, before)) => over(old, table(toml::Table::try_from(before))?, now),
-                None => now,
-            }));
-        }
         let mut now = table(toml::Table::try_from(self))?;
-        if !tracks.is_empty() {
-            now.insert(TRACK.to_owned(), toml::Value::Array(tracks));
+        let same_key = |a: &TrackPicks, b: &TrackPicks| a.key == b.key;
+        let tracks = items_over(old.get(TRACK), &before.track, &self.track, same_key)?;
+        let same_name = |a: &AttachmentPicks, b: &AttachmentPicks| a.name == b.name;
+        let attachments = items_over(
+            old.get(ATTACHMENT),
+            &before.attachment,
+            &self.attachment,
+            same_name,
+        )?;
+        for (key, items) in [(TRACK, tracks), (ATTACHMENT, attachments)] {
+            if !items.is_empty() {
+                now.insert(key.to_owned(), toml::Value::Array(items));
+            }
         }
-        Ok(over(old, table(toml::Table::try_from(&before))?, now))
+        Ok(table_over(
+            old,
+            &table(toml::Table::try_from(&before))?,
+            now,
+        ))
     }
+}
+
+/// `now` with the keys of `old` that aren't in `before`, which is `old` as this version reads it.
+fn table_over(old: &toml::Table, before: &toml::Table, now: toml::Table) -> toml::Table {
+    let mut new = old.clone();
+    new.retain(|key, _| now.contains_key(key) || !before.contains_key(key));
+    new.extend(now);
+    new
+}
+
+/// [`table_over`] for each of `now`, with the first of `before` that is the same and not used yet.
+fn items_over<T: Serialize>(
+    old: Option<&toml::Value>,
+    before: &[T],
+    now: &[T],
+    is_same: impl Fn(&T, &T) -> bool,
+) -> Result<Vec<toml::Value>, MuxError> {
+    let table = |item: &T| toml::Table::try_from(item).map_err(bad_recipe);
+    let old = old.and_then(toml::Value::as_array).into_iter().flatten();
+    let old = old.filter_map(toml::Value::as_table).zip(before);
+    let mut old: Vec<Option<(&toml::Table, &T)>> = old.map(Some).collect();
+    let items = now.iter().map(|item| {
+        let same = |old: &&mut Option<(&toml::Table, &T)>| {
+            old.is_some_and(|(_, before)| is_same(before, item))
+        };
+        let own = old.iter_mut().find(same).and_then(Option::take);
+        Ok(toml::Value::Table(match own {
+            Some((old, before)) => table_over(old, &table(before)?, table(item)?),
+            None => table(item)?,
+        }))
+    });
+    items.collect()
 }
 
 /// Puts `picks` over the plan that a preset gave.
@@ -321,6 +370,37 @@ pub fn apply_picks(
         plan.tracks.push(track);
     }
     plan.tracks.extend(rest.into_iter().flatten());
+
+    for picks in &picks.attachment {
+        plan.attachments.retain(|before| before.name != picks.name);
+        let in_sources = plan.source_attachments.iter_mut();
+        let in_sources = in_sources.filter(|attachment| attachment.name == picks.name);
+        if picks.file.is_none() || picks.drop {
+            in_sources.for_each(|attachment| attachment.keep = !picks.drop);
+            continue;
+        }
+        let Some(path) = allowed_file(&picks.file, &mut left_out) else {
+            continue;
+        };
+        let wanted = picks.sha256.as_ref();
+        let is_it = |attached: &AttachedFile| {
+            attached.file == path && wanted.is_none_or(|sha256| *sha256 == attached.sha256)
+        };
+        if !place.attached.iter().any(is_it) {
+            left_out.attachments.push(picks.name.clone());
+            continue;
+        }
+        in_sources.for_each(|attachment| attachment.keep = false);
+        let mime = picks.mime.clone();
+        plan.attachments.push(MuxAttachmentPlan {
+            path,
+            mime_type: mime.unwrap_or_else(|| mime_type_of(&picks.name).to_owned()),
+            name: picks.name.clone(),
+            description: picks.description.clone(),
+            keep: true,
+            is_font: false,
+        });
+    }
     Ok(left_out)
 }
 
@@ -523,6 +603,9 @@ pub struct PicksBefore<'a> {
     /// `without` with `own` applied.
     pub with: &'a MuxPlan,
     pub own: &'a MuxPicks,
+    /// The fonts that the font check found, by name, and whether the user keeps one or leaves it
+    /// out against the check.
+    pub fonts: &'a [(String, Option<bool>)],
 }
 
 /// `before.own` with the choices that `plan` has changed since. What the window doesn't show stays,
@@ -534,7 +617,9 @@ pub fn changed_picks(
     place: PicksPlace<'_>,
     relative: impl Fn(&Path) -> Option<String>,
 ) -> Result<MuxPicks, MuxError> {
-    let PicksBefore { without, with, own } = before;
+    let PicksBefore {
+        without, with, own, ..
+    } = before;
     fn pick<T: PartialEq, P: Clone>(
         [now, with, without]: [&T; 3],
         own: &Option<P>,
@@ -614,6 +699,8 @@ pub fn changed_picks(
         &own.chapters,
         |choice| Ok(*choice),
     )?;
+
+    picks.attachment = changed_attachments(plan, before, place, &relative)?;
 
     if shows_same_tracks(plan, with, place) {
         return Ok(picks);
@@ -763,6 +850,129 @@ fn changed_properties(
     picks
 }
 
+fn changed_attachments(
+    plan: &MuxPlan,
+    before: PicksBefore<'_>,
+    place: PicksPlace<'_>,
+    relative: impl Fn(&Path) -> Option<String>,
+) -> Result<Vec<AttachmentPicks>, MuxError> {
+    let PicksBefore {
+        without,
+        with,
+        own,
+        fonts,
+    } = before;
+    let mut picks = own.attachment.clone();
+    let added = |plan: &'_ MuxPlan| {
+        let added = plan.attachments.iter().filter(|added| !added.is_font);
+        added.cloned().collect::<Vec<_>>()
+    };
+    let (now, old) = (added(plan), added(with));
+    let is_of = |picks: &AttachmentPicks, path: &Path| {
+        let file = picks.file.as_deref();
+        file.is_some_and(|file| place.file(file) == path)
+    };
+    for gone in &old {
+        if now.iter().any(|now| now.path == gone.path) {
+            continue;
+        }
+        picks.retain(|picks| !is_of(picks, &gone.path));
+        if added(without).iter().any(|series| series.name == gone.name) {
+            keep_attachment(&mut picks, &gone.name, false, None);
+        }
+    }
+    for new in now.iter().filter(|new| !old.contains(new)) {
+        let file = relative(&new.path).ok_or_else(|| MuxError::NotNameable {
+            file: new.path.clone(),
+        })?;
+        let mut attached = place.attached.iter().rev();
+        let attached = attached.find(|attached| attached.file == new.path);
+        let changed = AttachmentPicks {
+            name: new.name.clone(),
+            drop: false,
+            file: Some(file),
+            sha256: attached.map(|attached| attached.sha256.clone()),
+            mime: Some(new.mime_type.clone()).filter(|mime| mime != mime_type_of(&new.name)),
+            description: new.description.clone().filter(|text| !text.is_empty()),
+        };
+        match picks.iter_mut().find(|picks| is_of(picks, &new.path)) {
+            Some(picks) => *picks = changed,
+            None => picks.push(changed),
+        }
+    }
+    let kept_in = |plan: &MuxPlan, attachment: &SourceAttachmentPlan| {
+        let mut all = plan.source_attachments.iter();
+        all.find(|other| other.id == attachment.id && other.source_file == attachment.source_file)
+            .is_some_and(|other| other.keep)
+    };
+    for attachment in &plan.source_attachments {
+        let name = &attachment.name;
+        let is_elsewhere = fonts.iter().any(|(font, _)| font == name)
+            || now.iter().any(|added| added.name == *name);
+        if !is_elsewhere && attachment.keep != kept_in(with, attachment) {
+            let first = kept_in(without, attachment);
+            keep_attachment(&mut picks, name, attachment.keep, Some(first));
+        }
+    }
+    let names: BTreeSet<&String> = fonts.iter().map(|(name, _)| name).collect();
+    for name in names {
+        let of_name = fonts.iter().filter(|(font, _)| font == name);
+        match of_name.filter_map(|(_, keep)| *keep).next() {
+            Some(keep) => keep_attachment(&mut picks, name, keep, None),
+            None => keep_attachment(&mut picks, name, true, Some(true)),
+        }
+    }
+    Ok(picks)
+}
+
+/// Says that the attachment called `name` is kept or left out, unless that is so `without` it.
+fn keep_attachment(
+    picks: &mut Vec<AttachmentPicks>,
+    name: &str,
+    keep: bool,
+    without: Option<bool>,
+) {
+    let plain = AttachmentPicks {
+        name: name.to_owned(),
+        ..AttachmentPicks::default()
+    };
+    let own = picks
+        .iter()
+        .position(|picks| picks.name == name && picks.file.is_none());
+    if without == Some(keep) {
+        if let Some(own) = own {
+            picks[own].drop = false;
+            if picks[own] == plain {
+                picks.remove(own);
+            }
+        }
+        return;
+    }
+    match own {
+        Some(own) => picks[own].drop = !keep,
+        None => picks.push(AttachmentPicks {
+            drop: !keep,
+            ..plain
+        }),
+    }
+}
+
+/// The MIME type of an attachment that names none, by the ending of its name.
+pub fn mime_type_of(name: &str) -> &'static str {
+    let ending = Path::new(name).extension().unwrap_or_default();
+    match ending.to_ascii_lowercase().to_str().unwrap_or_default() {
+        "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => font_mime_type(name, false),
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "txt" | "nfo" => "text/plain",
+        "xml" => "text/xml",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
 fn place_of(track: &MuxTrackPlan) -> (bool, &Path, u64) {
     (track.from_source, &track.source_file, track.source_track_id)
 }
@@ -824,8 +1034,8 @@ fn is_same_track(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mux::SourceTrack;
     use crate::mux::recipes::{AddedSubtitle, MuxInputs, MuxPreset, build_plan_from_preset};
+    use crate::mux::{SourceAttachment, SourceTrack};
 
     fn source() -> MuxSource {
         let track = |id, track_type, language: &str| SourceTrack {
@@ -879,6 +1089,7 @@ mod tests {
             folder: Path::new("/show"),
             tokens,
             added: &[],
+            attached: &[],
             confined_to: None,
         }
     }
@@ -927,6 +1138,7 @@ mod tests {
             without: &without,
             with: &with,
             own: &own,
+            fonts: &[],
         };
         assert_eq!(changed_picks(&with, before, place, in_show).unwrap(), own);
 
@@ -959,6 +1171,7 @@ mod tests {
             without: &without,
             with: &without,
             own: &MuxPicks::default(),
+            fonts: &[],
         };
         let none = changed_picks(&without, unchanged, place, in_show).unwrap();
         assert_eq!(none, MuxPicks::default());
@@ -1001,6 +1214,7 @@ mod tests {
             without: &without,
             with: &with,
             own: &read,
+            fonts: &[],
         };
         let picks = changed_picks(&plan, before, place, in_show).unwrap();
         assert_eq!((&picks.title, &picks.track[2].name), (&None, &None));
@@ -1029,6 +1243,7 @@ mod tests {
         let place = PicksPlace {
             folder: Path::new("/show/subs"),
             added: &added,
+            attached: &[],
             ..place(&video, &tokens)
         };
         let mut without = preset_plan(&video, &tokens);
@@ -1039,6 +1254,7 @@ mod tests {
             without: &without,
             with: &without,
             own: &own,
+            fonts: &[],
         };
         let changed = |plan: &MuxPlan| changed_picks(plan, before, place, relative).unwrap();
         assert_eq!(changed(&without), own);
@@ -1069,6 +1285,90 @@ mod tests {
         };
         assert_eq!(kept(&again), kept(&plan));
         assert_eq!(again.global_tags_file, plan.global_tags_file);
+    }
+
+    #[test]
+    fn attachments_come_back_by_name_and_only_with_the_same_content() {
+        let mut source = source();
+        source.attachments = ["cover.jpg", "used.ttf", "unused.ttf"]
+            .into_iter()
+            .zip(1..)
+            .map(|(name, id)| SourceAttachment {
+                id,
+                file_name: name.into(),
+                content_type: String::new(),
+                description: None,
+                size: 1,
+                uid: None,
+            })
+            .collect();
+        let tokens = OutputTokens::default();
+        let attached = [AttachedFile {
+            file: "/show/art/cover.jpg".into(),
+            sha256: "ab".into(),
+        }];
+        let place = PicksPlace {
+            attached: &attached,
+            ..place(&source, &tokens)
+        };
+        let without = preset_plan(&source, &tokens);
+        let changed = |plan: &MuxPlan, with: &MuxPlan, own: &MuxPicks, fonts: &[_]| {
+            let before = PicksBefore {
+                without: &without,
+                with,
+                own,
+                fonts,
+            };
+            changed_picks(plan, before, place, in_show).unwrap()
+        };
+        let mut plan = without.clone();
+        plan.source_attachments[0].keep = false;
+        plan.source_attachments[2].keep = false;
+        plan.attachments.push(MuxAttachmentPlan {
+            path: attached[0].file.clone(),
+            name: "cover.jpg".into(),
+            mime_type: "image/jpeg".into(),
+            description: Some("Ours".into()),
+            keep: true,
+            is_font: false,
+        });
+        let by_the_check = [
+            ("used.ttf".to_owned(), None),
+            ("unused.ttf".to_owned(), None),
+        ];
+        let none = MuxPicks::default();
+        let picks = changed(&plan, &without, &none, &by_the_check);
+        let [cover] = &picks.attachment[..] else {
+            panic!("{picks:?}");
+        };
+        assert_eq!(cover.file.as_deref(), Some("art/cover.jpg"));
+        assert_eq!((cover.sha256.as_deref(), &cover.mime), (Some("ab"), &None));
+        let by_hand = [
+            ("used.ttf".to_owned(), Some(false)),
+            ("unused.ttf".to_owned(), None),
+        ];
+        let picks = changed(&plan, &without, &picks, &by_hand);
+        assert!(picks.attachment[1].drop && picks.attachment[1].name == "used.ttf");
+
+        let mut with = without.clone();
+        let left_out = apply_picks(&picks, place, &mut with).unwrap();
+        assert_eq!(left_out, PicksLeftOut::default());
+        assert_eq!(with.attachments, plan.attachments);
+        let kept: Vec<bool> = with.source_attachments.iter().map(|a| a.keep).collect();
+        assert_eq!(kept, [false, false, true]);
+        assert_eq!(changed(&with, &with, &picks, &by_hand), picks);
+        let mut removed = with.clone();
+        removed.attachments.clear();
+        removed.source_attachments[0].keep = true;
+        let fewer = changed(&removed, &with, &picks, &by_hand);
+        assert_eq!(fewer.attachment, picks.attachment[1..]);
+
+        let mut other = picks.clone();
+        other.attachment[0].sha256 = Some("cd".into());
+        let mut with = without.clone();
+        let left_out = apply_picks(&other, place, &mut with).unwrap();
+        assert_eq!(left_out.attachments, ["cover.jpg"]);
+        assert!(with.attachments.is_empty() && with.source_attachments[0].keep);
     }
 
     #[test]

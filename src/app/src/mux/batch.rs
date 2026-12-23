@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,9 +15,7 @@ use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan, output_place, rea
 use hikari_shell::OpenProject;
 use hikari_subtitle::Document;
 
-use super::fonts::{
-    FontCheck, FontCheckError, FontInputs, FontProof, FontTicks, check_fonts, unchecked,
-};
+use super::fonts::{FontCheck, FontCheckError, FontInputs, FontProof, check_fonts, unchecked};
 use super::hashes::input_hash;
 use super::hss::NotCompiled;
 use super::picks::{FilePicks, PickedVideo};
@@ -55,6 +53,7 @@ pub(super) struct Prepared {
     preset_left_out: LeftOut,
     picks_left_out: PicksLeftOut,
     confined_to: Option<PathBuf>,
+    attachments: BTreeMap<String, bool>,
 }
 
 /// A mux with its fonts, which only has to run.
@@ -219,7 +218,7 @@ impl Batch {
             }
             (None, None) => return Err(NotQueued::NoVideo),
         };
-        let mut video = read_video(&self.tools, video, &picks.other_files(), &script)?;
+        let mut video = read_video(&self.tools, video, picks.other_files(), &script)?;
         if let Some((file, why)) = video.not_added.pop() {
             return Err(NotQueued::NotAdded(file, why));
         }
@@ -233,6 +232,7 @@ impl Batch {
             plan: planned.plan,
             preset_left_out: planned.preset_left_out,
             picks_left_out: planned.picks_left_out,
+            attachments: picks.chosen_attachments(),
             confined_to: picks.confined_to,
         }))
     }
@@ -247,11 +247,11 @@ impl Batch {
             video,
             mut plan,
             confined_to,
+            attachments,
             ..
         } = prepared;
         script.refuse_own_files(&plan.output_path, Some(&video))?;
         let all_fonts = video.fonts_with(&script);
-        let ticks = FontTicks::new();
         let mut proof = None;
         let mut fonts = None;
         if let Some((service, in_folders)) = &self.fonts {
@@ -266,12 +266,14 @@ impl Batch {
             )?;
             let check = check_fonts(service.as_ref(), &inputs, &plan, cancel);
             let check = check.map_err(NotQueued::Fonts)?;
+            let ticks = check.ticks_of(&attachments);
             check.apply(&ticks, &mut plan);
             plan.input_hash = Some(input_hash(&plan, cancel)?);
             proof = FontProof::new(service, &Arc::new(inputs), &check, &ticks, &plan);
             fonts = Some(check);
         } else {
-            unchecked(&all_fonts, &script.folder).apply(&ticks, &mut plan);
+            let attached = unchecked(&all_fonts, &script.folder);
+            attached.apply(&attached.ticks_of(&attachments), &mut plan);
             plan.input_hash = Some(input_hash(&plan, cancel)?);
         }
         Ok(Ready {
