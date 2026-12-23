@@ -33,7 +33,7 @@ use crate::marketplace::Offer;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::wiring::{
     COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, PluginsPanelRequest, PluginsUnsandboxed,
-    report_error, set_plugin_enabled,
+    set_plugin_enabled,
 };
 
 mod installed_list;
@@ -77,7 +77,7 @@ fn tr_fmt(
 
 fn set_enabled(plugin: &str, enabled: bool, cx: &mut App) {
     if let Err(err) = set_plugin_enabled(plugin, enabled, cx) {
-        report_error("plugins-plugin-not-changed", &err, cx);
+        tell("plugins-plugin-not-changed", err, cx);
     }
     cx.refresh_windows();
 }
@@ -503,16 +503,17 @@ impl PluginsPanelView {
             .items_center()
             .gap(px(ThemeMetrics::SPACING[1]));
         let plugin = details.id.clone();
-        let next_enabled = !details.enabled;
-        let toggle = if details.enabled {
-            button("plugins-detail-toggle", "plugins-off")
+        let state = if details.enabled {
+            "plugins-on"
         } else {
-            button("plugins-detail-toggle", "plugins-on").primary()
+            "plugins-off"
         };
         actions = actions.child(
-            toggle
+            CheckBox::new("plugins-detail-toggle", tr(&self.i18n, cx, state))
+                .aria_label(details.name.clone())
+                .checked(details.enabled)
                 .disabled(revoked)
-                .on_click(move |_, _, cx| set_enabled(&plugin, next_enabled, cx)),
+                .on_toggle(move |on, _, cx| set_enabled(&plugin, on, cx)),
         );
 
         if let Some(link) = details.settings_link.clone() {
@@ -553,7 +554,7 @@ impl PluginsPanelView {
             let update = button("pluginUpdateFromFile", "plugins-update-from-file");
             actions = actions.child(update.icon("plugin-update").on_click(move |_, _, cx| {
                 if let Err(err) = pick_plugin_package(Some(plugin.clone()), cx) {
-                    report_error("plugins-plugin-not-changed", &err.to_string(), cx);
+                    tell("plugins-plugin-not-changed", err.to_string(), cx);
                 }
             }));
         }
