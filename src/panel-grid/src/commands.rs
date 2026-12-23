@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, SharedString, Task, WeakEntity};
-use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
+use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridColumn, GridTagsMode,
     InsertWhere, JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText,
@@ -14,14 +14,19 @@ use hikari_grid_core::{
     set_fps_from_video, sort_lines, split_at_video_time, split_by_karaoke, split_by_text,
     split_into_frames, swap_lines, translation_mode, turn_off_filtering,
 };
+use hikari_hss::EffectKind;
+use hikari_hss_generate::frames_items;
+use hikari_hss_session::{
+    EffectRefusal, HssBinding, HssEditError, apply_effect, copied_effects, paste_effects,
+};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogSeverity, MediaSessionHandle, MenuItem,
-    ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice, register_panel_menu,
-    show_status_message,
+    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogNoticeRequest, LogSeverity, MediaSessionHandle,
+    MenuItem, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice,
+    register_panel_menu, show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -33,6 +38,7 @@ use crate::video_commands::{select_line_from_video, select_visible_lines, snap_t
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
+const EFFECTS_MIME: &str = "application/x-hikarisub-effects";
 
 const COLUMN_TOGGLES: [(&str, u32, &str, bool); 11] = [
     ("GRID_HIDE_LAYER", 1, "grid-layer", true),
@@ -513,6 +519,44 @@ fn edit(
     Ok(json!({ "applied": result.is_ok() }))
 }
 
+fn add_frames_effect(animations: FrameAnimations, cx: &mut App) -> Result<Value, CommandError> {
+    let mut refused = None;
+    let done = edit(cx, |session, visible| {
+        let selected = &session.selection().selected;
+        let lines: Vec<LineId> = session
+            .document()
+            .lines()
+            .map(|line| line.id)
+            .filter(|id| selected.contains(id) && visible.is_none_or(|shown| shown(*id)))
+            .collect();
+        let items = frames_items(animations);
+        apply_effect(
+            session,
+            "Splitting lines",
+            &lines,
+            &EffectKind::Frames,
+            &items,
+        )
+        .map_err(|why| {
+            refused = Some(why);
+            CommandRefusal::Invalid
+        })
+    })?;
+    let id = match refused {
+        None => return Ok(done),
+        Some(HssEditError::Edit(EffectRefusal::OtherGenerator(_))) => "hss-effect-other-generator",
+        Some(HssEditError::Edit(EffectRefusal::NotALine(_))) => "hss-effect-not-a-line",
+        Some(_) => "hss-effect-not-saved",
+    };
+    let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.read(cx));
+    let text = |id: &str| i18n.map_or_else(|| id.to_owned(), |i18n| i18n.get(id).into_owned());
+    Err(CommandError::Failed(LogNoticeRequest::new(
+        LogSeverity::Warning,
+        text("hss-effect-not-split"),
+        text(id),
+    )))
+}
+
 fn selection_fact(fact: SelectionFact, cx: &App) -> bool {
     let work_out = |session: &DocumentSession, visible: Option<&dyn Fn(LineId) -> bool>| match fact
     {
@@ -600,37 +644,79 @@ fn tell_folds_converted(folds: FoldConversion, cx: &mut App) {
 
 fn copy_lines(cx: &mut App) -> Result<Value, CommandError> {
     let session = require_session(cx)?;
-    let (text, extradata) = {
+    let (text, extradata, effects) = {
         let s = session.read(cx).session();
-        if s.selection().selected.is_empty() {
+        let selected = &s.selection().selected;
+        if selected.is_empty() {
             return Ok(json!({ "copied": false }));
         }
-        (copy_rows(s), copy_rows_extradata(s))
+        let effects = copied_effects(s.document(), |line| selected.contains(&line));
+        (copy_rows(s), copy_rows_extradata(s), effects)
     };
     let text = String::from_utf8_lossy(&text).into_owned();
-    let item = if extradata.is_empty() {
+    let item = if extradata.is_empty() && effects.is_empty() {
         ClipboardItem::new_string(text)
     } else {
-        ClipboardItem::new_string_with_metadata(
-            text,
-            format!("{EXTRADATA_MIME}\n{}", String::from_utf8_lossy(&extradata)),
-        )
+        let extradata = String::from_utf8_lossy(&extradata);
+        let mut metadata = format!("{EXTRADATA_MIME}\n{extradata}");
+        if !effects.is_empty() {
+            metadata = format!("{metadata}\n{EFFECTS_MIME}\n{effects}");
+        }
+        ClipboardItem::new_string_with_metadata(text, metadata)
     };
     cx.write_to_clipboard(item);
     Ok(json!({ "copied": true }))
 }
 
-fn clipboard_rows(cx: &App) -> (Vec<u8>, Vec<u8>) {
+#[derive(Default)]
+struct CopiedRows {
+    text: Vec<u8>,
+    extradata: Vec<u8>,
+    effects: String,
+}
+
+fn clipboard_rows(cx: &App) -> CopiedRows {
     let Some(item) = cx.read_from_clipboard() else {
-        return (Vec::new(), Vec::new());
+        return CopiedRows::default();
     };
     let text = item.text().unwrap_or_default().into_bytes();
-    let extradata = item
-        .metadata()
-        .and_then(|m| m.strip_prefix(EXTRADATA_MIME).map(str::to_owned))
-        .map(|m| m.trim_start_matches('\n').as_bytes().to_vec())
-        .unwrap_or_default();
-    (text, extradata)
+    let metadata = item.metadata().and_then(|m| m.strip_prefix(EXTRADATA_MIME));
+    let metadata = metadata.unwrap_or_default();
+    let heading = format!("\n{EFFECTS_MIME}\n");
+    let (extradata, effects) = metadata.split_once(&heading).unwrap_or((metadata, ""));
+    CopiedRows {
+        text,
+        extradata: extradata.trim_start_matches('\n').as_bytes().to_vec(),
+        effects: effects.to_owned(),
+    }
+}
+
+/// Pastes the Lines and the effects they were copied with as one undo step.
+fn paste_copied(
+    session: &mut DocumentSession,
+    copied: &CopiedRows,
+    visible: Option<&dyn Fn(LineId) -> bool>,
+) -> Result<(), CommandRefusal> {
+    let CopiedRows {
+        text,
+        extradata,
+        effects,
+    } = copied;
+    let conversion = PasteConversion::default();
+    if effects.is_empty() || !session.begin_transaction(b"Pasting lines") {
+        return paste_rows(session, text, visible, &conversion, extradata);
+    }
+    let lines_before = session.document().lines().count();
+    let pasted = paste_rows(session, text, visible, &conversion, extradata);
+    let added = session.selection().selected.clone();
+    if pasted.is_ok() && session.document().lines().count() == lines_before + added.len() {
+        let lines: Vec<LineId> = added.iter().copied().collect();
+        let revision = session.revision();
+        let give = |document: &mut SubtitleDocument| paste_effects(document, &lines, effects);
+        let _ = session.run(Command::new(b"Pasting lines", revision, added, true, give));
+    }
+    session.commit_transaction();
+    pasted
 }
 
 fn insert(
@@ -722,10 +808,8 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             edit(cx, |s, _| delete_lines(s))
         });
         register(reg, "GRID_PASTE", Session, |cx| {
-            let (text, extradata) = clipboard_rows(cx);
-            edit(cx, |s, visible| {
-                paste_rows(s, &text, visible, &PasteConversion::default(), &extradata)
-            })
+            let copied = clipboard_rows(cx);
+            edit(cx, |s, visible| paste_copied(s, &copied, visible))
         });
         register(reg, "GLOBAL_REMOVE_LINES", Selection, |cx| {
             edit(cx, |s, _| delete_lines(s))
@@ -780,6 +864,9 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             } else {
                 FrameAnimations::Keep
             };
+            if active_session(cx).is_some_and(|s| HssBinding::of(s.read(cx).document()).is_some()) {
+                return add_frames_effect(animations, cx);
+            }
             edit(cx, |s, visible| {
                 split_into_frames(s, &tb, animations, visible)
             })

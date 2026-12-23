@@ -99,6 +99,7 @@ impl RowFacts {
 
 /// Finds what makes the Lines of a source.
 struct Makers<'a> {
+    binding: &'a HssBinding,
     sources: HashMap<&'a HssId, &'a HssBlock>,
     by_source: HashMap<&'a HssId, Generator>,
     templates: Vec<&'a TemplateBlock>,
@@ -110,6 +111,7 @@ impl<'a> Makers<'a> {
         let included = binding.included.iter();
         let included = included.flat_map(|file| file.blocks.iter().map(|(block, _)| block));
         let mut makers = Self {
+            binding,
             sources: HashMap::new(),
             by_source: HashMap::new(),
             templates: Vec::new(),
@@ -151,9 +153,10 @@ impl<'a> Makers<'a> {
         if let Some(generator) = self.by_source.get(source) {
             return generator.clone();
         }
-        let (style, is_karaoke) = match self.sources.get(source) {
-            Some(HssBlock::Karaoke(k)) => (&k.style, true),
-            Some(HssBlock::Line(l)) => (&l.style, false),
+        let karaoke = self.binding.karaoke.blocks.get(source);
+        let (style, is_karaoke) = match (karaoke, self.sources.get(source)) {
+            (Some(k), _) | (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
+            (None, Some(HssBlock::Line(l))) => (&l.style, false),
             _ => return Generator::Unknown,
         };
         let mut templates = self.templates.iter().filter(|_| is_karaoke);
@@ -291,7 +294,7 @@ impl HssBinding {
         let mut pending: Option<(LineId, &HssId, usize)> = None;
         for line in document.lines() {
             let line: &Line = line;
-            let origin = self.origins.get(&line.id);
+            let origin = self.origin(line.id);
             if let Some((source, id, depth)) = pending
                 && origin.map(|origin| &origin.id) != Some(id)
             {

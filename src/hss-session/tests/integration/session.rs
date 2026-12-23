@@ -7,7 +7,8 @@ use hikari_grid_core::filtering::{hide_selected_lines, toggle_hidden_block, turn
 use hikari_hss::{AttachmentKind, EffectKind, ExtraItem, HssBlock, attachment_file, parse_hss};
 use hikari_hss_session::{
     EffectRefusal, HssBinding, HssEditError, HssSaveRefusal, LockReason, NameOnDisk,
-    UnsupportedEdit, edit_hss, is_new_hss, new_hss, open_hss, open_hss_file, set_effect,
+    UnsupportedEdit, apply_effect, edit_hss, is_new_hss, new_hss, open_hss, open_hss_file,
+    set_effect,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility, LockedLine, SavePlace, SharedLine};
 use std::collections::{BTreeSet, HashMap};
@@ -41,7 +42,8 @@ fn conformance_fixtures_open_as_documents_and_save_back_byte_for_byte() {
             }
             Err(HssSaveRefusal::ReadOnly(reasons)) => {
                 assert!(!reasons.is_empty());
-                assert!(path.ends_with("invalid-syntax.hss"), "{}", path.display());
+                let name = path.file_name().unwrap().to_string_lossy();
+                assert!(name.starts_with("invalid-"), "{name}");
             }
             Err(other) => panic!("{}: {other:?}", path.display()),
         }
@@ -206,7 +208,12 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
         session.last_locked_lines(),
         locked(song, LockReason::Included)
     );
-    assert_eq!(run(&mut session, |doc| doc.remove_line(karaoke)), refused);
+    let bookmarked = |doc: &mut SubtitleDocument| {
+        let mut line = Line::clone(doc.line(karaoke).unwrap());
+        line.bookmark = true;
+        doc.replace_line(SharedLine::new(line))
+    };
+    assert_eq!(run(&mut session, bookmarked), refused);
     assert_eq!(
         session.last_locked_lines(),
         locked(karaoke, LockReason::Karaoke)
@@ -257,7 +264,7 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
         (b"Typed!".to_vec(), b"La la".to_vec())
     );
     let left: BTreeSet<LineId> = session.last_locked_lines().iter().map(|l| l.line).collect();
-    assert!(left.contains(&song) && left.contains(&karaoke) && !left.contains(&own));
+    assert!(left.contains(&song) && !left.contains(&karaoke) && !left.contains(&own));
     encode(session.document()).unwrap();
 }
 
@@ -583,6 +590,16 @@ fn a_tool_gives_lines_its_effect_and_changes_the_one_they_have() {
         Err(HssEditError::Edit(EffectRefusal::OtherGenerator(lines[1])))
     );
     assert_eq!(encode(&doc).unwrap().bytes, saved.as_bytes());
+    let steps = session.revision();
+    apply_effect(
+        &mut session,
+        "Same",
+        &lines[..1],
+        &EffectKind::Frames,
+        &bake,
+    )
+    .unwrap();
+    assert_eq!(session.revision(), steps);
     assert!(session.undo());
     assert_eq!(encode(session.document()).unwrap().bytes, source.as_bytes());
 }

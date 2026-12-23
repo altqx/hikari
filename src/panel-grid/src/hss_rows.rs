@@ -29,25 +29,26 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
         };
         let id = binding.hss_id(line);
         let block = id.as_ref().and_then(|id| blocks.get(id).copied());
-        let kind = match (facts.kind, block) {
-            (HssRowKind::KaraokeBlock, Some(HssBlock::Karaoke(karaoke))) => {
+        let kind = match facts.kind {
+            HssRowKind::KaraokeBlock => {
                 last_block = Some(line);
-                Some(SourceKind::Karaoke(strip_syllables(karaoke)))
+                let karaoke = binding.karaoke_block(line);
+                karaoke.map(|karaoke| SourceKind::Karaoke(strip_syllables(karaoke)))
             }
-            (HssRowKind::KaraokePart(part), _) => last_block.map(|block| SourceKind::KaraokePart {
+            HssRowKind::KaraokePart(part) => last_block.map(|block| SourceKind::KaraokePart {
                 block,
                 translation: part == KaraokePart::Translation,
             }),
-            (HssRowKind::IncludedLine, _) => {
-                facts.include.map(|file| SourceKind::Included { file })
-            }
+            HssRowKind::IncludedLine => facts.include.map(|file| SourceKind::Included { file }),
             _ => None,
         };
         let mut row = SourceRow {
             kind,
             ..SourceRow::default()
         };
-        if let Some(HssBlock::Line(line)) = block {
+        if row.kind.is_none()
+            && let Some(HssBlock::Line(line)) = block
+        {
             row.speaker = line.speaker.clone().filter(|name| !name.trim().is_empty());
             row.status = line.status;
         }

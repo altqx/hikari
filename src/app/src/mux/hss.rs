@@ -6,12 +6,13 @@ use hikari_hss::{HssDiagnosticKind, HssSeverity, parse_hss};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
 };
-use hikari_hss_generate::{Generators, Inputs};
 use hikari_hss_mux::chapters_of;
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
 use hikari_workspace::nearest_project_root;
 use serde::{Deserialize, Serialize};
+
+use crate::line_generators::LineGenerators;
 
 /// What a `.hss` gives a mux besides its compiled subtitles.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -50,20 +51,20 @@ pub(super) fn is_hss(document: &SubtitleDocument) -> bool {
 }
 
 /// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be, and
-/// `inputs` what its blocks need to make their Lines.
+/// `generators` what makes its Lines.
 pub(super) fn compile(
     document: &SubtitleDocument,
     file: &Path,
-    inputs: Inputs,
+    generators: &LineGenerators,
 ) -> Result<(Vec<u8>, FromHss), NotCompiled> {
     if let Some(why) = read_only(document, file) {
         return Err(why);
     }
-    let compiled = compile_document(
-        document,
-        &CompileJob {
+    let compiled = generators.run(file, |generators| {
+        let project = nearest_project_root(file);
+        let job = CompileJob {
             file,
-            project: nearest_project_root(file).as_deref(),
+            project: project.as_deref(),
             output: file,
             target: Target::Ass {
                 include_sources: false,
@@ -73,10 +74,11 @@ pub(super) fn compile(
             no_sdh: false,
             app_version: &crate::app_version(),
             export: ExportOptions::default(),
-            generators: &Generators { inputs },
-        },
-    )
-    .map_err(not_compiled)?;
+            generators,
+        };
+        compile_document(document, &job)
+    });
+    let compiled = compiled.map_err(not_compiled)?;
     let saved = HssBinding::of(document)
         .and_then(|binding| binding.encode(document).ok())
         .ok_or(NotCompiled::NotSaveable)?;

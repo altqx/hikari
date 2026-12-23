@@ -1,7 +1,7 @@
 use crate::{Inputs, Made, generated_line, source_document};
 use hikari_hss::{
-    BlockMeta, GeneratorContext, GeneratorFailure, HssBlock, HssId, MotionBlock, MotionFrame,
-    parse_hss_number,
+    BlockMeta, GeneratorContext, GeneratorFailure, HssBlock, HssId, MadePlace, MotionBlock,
+    MotionFrame, parse_hss_number,
 };
 use hikari_motion_data::{FrameTimes, MotionFollow, MotionOptions, Track, follow_track};
 
@@ -231,11 +231,54 @@ pub(crate) fn lines(
     let set = set_name(ctx.derived_seed);
     let followed = follow_track(&document, line, first, &times, &track, &options, &set)
         .ok_or(GeneratorFailure::Tool(NOT_COVERED))?;
+    let first_shown = times.frame_from_ms(line.start.value.microseconds() / 1000) - first;
+    let is_one_line = options.linear && followed.len() == 1;
     let mut made: Vec<_> = followed.iter().map(generated_line).collect();
+    for (frame, line) in (first_shown + 1..).zip(&mut made) {
+        let place = MadePlace::new(motion.id.clone());
+        line.place = Some(match usize::try_from(frame) {
+            Ok(frame) if !is_one_line => place.number("frame", frame),
+            _ => place,
+        });
+    }
     if !ctx.include_sources_for_aegisub {
         for line in &mut made {
             line.extradata.retain(|(key, _)| key != SET_KEY);
         }
     }
     Ok(Some(made))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Generators, Inputs};
+    use hikari_hss::{CompileOptions, HssDiagnosticKind, compile_to_ass, parse_hss};
+    use std::path::Path;
+
+    #[test]
+    fn changes_are_laid_over_the_lines_and_a_lost_one_is_told() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/hss");
+        let read = |name| std::fs::read(folder.join(name)).expect("the conformance file");
+        let parsed = parse_hss(&read("compile-changes.hss"));
+        assert_eq!(parsed.diagnostics, []);
+        let generators = Generators {
+            inputs: Inputs::default(),
+        };
+        let options = CompileOptions {
+            app_version: "1.0.0-test",
+            ..CompileOptions::default()
+        };
+        let compiled = compile_to_ass(&parsed.document, None, &generators, &options);
+        let compiled = compiled.expect("it compiles");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+        assert_eq!(
+            text(&compiled.ass_bytes),
+            text(&read("compile-changes.ass"))
+        );
+        let told: Vec<_> = compiled.diagnostics.iter().map(|told| &told.kind).collect();
+        assert!(
+            matches!(told[..], [HssDiagnosticKind::ChangeWithoutLine { change, .. }] if change.as_str() == "c3p6m2qd"),
+            "{told:?}"
+        );
+    }
 }

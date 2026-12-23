@@ -29,6 +29,8 @@ use hikari_grid_core::{
     ReviewState, RowKind, RowMarkKind as ShownMark, ShownRow, SourceControlMark, SourceKind,
     column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
+use hikari_hss_generate::uses_chance;
+use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -44,7 +46,8 @@ use hikari_shell::{
     WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    shows_generated_lines, status_bar_in, unseen_generated_sources, window_spell_checker,
+    shows_generated_lines, slow_line_menu, status_bar_in, unseen_generated_sources,
+    window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -66,8 +69,8 @@ use crate::colors::{
 use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
-    self, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY, OPEN_REVIEW_THREAD, grid_group_menu,
-    grid_row_menu,
+    self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
+    OPEN_REVIEW_THREAD, grid_group_menu, grid_row_menu,
 };
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
@@ -1980,12 +1983,38 @@ impl GridView {
             has_ai_change: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
                 commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
             }),
+            generated: self.generated_menu(cx),
         };
         let selected = self.selected_count();
-        let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        let mut items = self.slow_line_rows(cx);
+        items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn generated_menu(&self, cx: &App) -> Option<GeneratedMenu> {
+        let source = self.model.selection().active?;
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let document = workspace.active_in(self.window)?;
+        let session = workspace.session_entity(document)?.read(cx);
+        let binding = HssBinding::of(session.document())?;
+        let id = binding.hss_id(source)?;
+        let blocks = binding.generator_blocks(source);
+        let is_source = !blocks.is_empty()
+            || generated_lines(document, cx).is_some_and(|view| view.sources.contains_key(&id));
+        is_source.then(|| GeneratedMenu {
+            kind: blocks.iter().find_map(|block| GeneratorKind::of(block)),
+            uses_chance: blocks.iter().any(|block| uses_chance(block)),
+        })
+    }
+
+    fn slow_line_rows(&self, cx: &App) -> Vec<hikari_shell::MenuItem> {
+        let workspace = cx.try_global::<WorkspaceHandle>();
+        let document = workspace.and_then(|ws| ws.0.read(cx).active_in(self.window));
+        let shown = document.zip(self.model.selection().active);
+        let rows = shown.map(|(document, line)| slow_line_menu(document, line, cx));
+        rows.unwrap_or_default()
     }
 
     fn review_thread_on(line: LineId, cx: &App) -> Option<String> {

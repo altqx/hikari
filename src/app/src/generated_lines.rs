@@ -1,14 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, BorrowAppContext, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::ExportOptions;
 use hikari_hss::HssId;
 use hikari_hss_compile::{CompileJob, LiveLines, Target};
-use hikari_hss_generate::{AudioPeaks, Generators, Inputs, LuaPermission, Services, Stop};
+use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
 use hikari_panel_video::VideoFrameSource;
@@ -25,6 +25,8 @@ use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use crate::lifecycle::dialog_window::tr_count;
+use crate::lifecycle::hss_finished::{finished_files, set_found};
+use crate::line_generators::LineGenerators;
 use crate::video_wiring::{forget_script, live_video};
 use crate::window_media::media_window;
 
@@ -61,6 +63,7 @@ struct Runs {
     running: HashMap<DocumentId, Run>,
     made: HashMap<DocumentId, LiveLines>,
     media: HashMap<DocumentId, SeenMedia>,
+    looked_for_finished: HashSet<DocumentId>,
     sessions: HashMap<DocumentId, Subscription>,
     _workspace: Option<Subscription>,
 }
@@ -157,6 +160,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.sessions.remove(&id);
         runs.made.remove(&id);
         runs.media.remove(&id);
+        runs.looked_for_finished.remove(&id);
         forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
@@ -200,6 +204,7 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
                 text: Some(Arc::clone(services.0.text_measure())),
                 glyphs: Some(Arc::clone(services.0.glyph_outlines())),
                 lua_nodes: Some(Arc::clone(services.0.lua_node_executor())),
+                templater: Some(crate::template_helper()),
             })
             .unwrap_or_default(),
         stop: Stop::default(),
@@ -281,7 +286,7 @@ struct Work {
     revision: u64,
     document: SubtitleDocument,
     file: PathBuf,
-    generators: Generators,
+    generators: LineGenerators,
     made: LiveLines,
     looked_at: Vec<HssId>,
 }
@@ -296,17 +301,14 @@ impl Work {
             std::path::Path::to_path_buf,
         );
         let runs = cx.try_global::<Runs>();
+        let mut generators = LineGenerators::of(id, cx);
+        generators.inputs.stop = stop;
         Some(Self {
             revision,
             looked_at: looked_at(id, &document, cx),
             document,
             file,
-            generators: Generators {
-                inputs: Inputs {
-                    stop,
-                    ..inputs(id, cx)
-                },
-            },
+            generators,
             made: runs
                 .and_then(|runs| runs.made.get(&id).cloned())
                 .unwrap_or_default(),
@@ -324,22 +326,39 @@ impl Work {
     }
 
     fn with_job<R>(&self, run: impl FnOnce(&SubtitleDocument, &CompileJob<'_>) -> R) -> R {
-        let job = CompileJob {
-            file: &self.file,
-            project: nearest_project_root(&self.file).as_deref(),
-            output: &self.file,
-            target: Target::Ass {
-                include_sources: false,
-                embed_fonts: false,
-            },
-            forced_only: false,
-            no_sdh: false,
-            app_version: "",
-            export: ExportOptions::default(),
-            generators: &self.generators,
-        };
-        run(&self.document, &job)
+        let project = nearest_project_root(&self.file);
+        self.generators.run(&self.file, |generators| {
+            let job = CompileJob {
+                file: &self.file,
+                project: project.as_deref(),
+                output: &self.file,
+                target: Target::Ass {
+                    include_sources: false,
+                    embed_fonts: false,
+                },
+                forced_only: false,
+                no_sdh: false,
+                app_version: "",
+                export: ExportOptions::default(),
+                generators,
+            };
+            run(&self.document, &job)
+        })
     }
+}
+
+/// What makes the Lines of `document`, a changed copy of the open one. It is slow.
+pub(crate) fn lines_of_copy(
+    id: DocumentId,
+    document: SubtitleDocument,
+    stop: Stop,
+    cx: &App,
+) -> Option<impl FnOnce() -> Option<GeneratedView> + Send + use<>> {
+    let work = Work {
+        document,
+        ..Work::of(id, stop, cx)?
+    };
+    Some(move || Some(work.run(&SoFar::default())?.view))
 }
 
 /// The sources the user has before them: the active Line, then those at the playhead.
@@ -349,7 +368,7 @@ fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId
     };
     let workspace = cx.try_global::<WorkspaceHandle>();
     let session = workspace.and_then(|workspace| workspace.0.read(cx).session(id, cx));
-    let active = session.and_then(|session| session.active_line());
+    let active = session.and_then(|session| session.selection().active);
     let window = media_window(cx);
     let is_on_video =
         workspace.is_some_and(|workspace| workspace.0.read(cx).active_in(window) == Some(id));
@@ -410,6 +429,7 @@ fn is_running(id: DocumentId, number: u64, cx: &App) -> bool {
 fn work(id: DocumentId, number: u64, stop: Stop, so_far: SoFar, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(TYPING).await;
+        look_for_finished_lines(id, cx).await;
         let Some(work) = cx.update(|cx| Work::of(id, stop, cx)) else {
             return;
         };
@@ -432,6 +452,30 @@ fn work(id: DocumentId, number: u64, stop: Stop, so_far: SoFar, cx: &mut App) ->
     })
 }
 
+/// Once for each open file, before its first run.
+async fn look_for_finished_lines(id: DocumentId, cx: &mut AsyncApp) {
+    let to_look_in = cx.update(|cx| {
+        let is_known = cx
+            .default_global::<Runs>()
+            .looked_for_finished
+            .contains(&id);
+        let document = shown_document(id, cx).filter(|_| !is_known)?;
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let file = workspace.destination(id)?.to_path_buf();
+        let files = finished_files(id, &file, cx)?;
+        Some((document, file, files, LineGenerators::of(id, cx)))
+    });
+    let Some((document, file, files, generators)) = to_look_in else {
+        return;
+    };
+    let read = async move { generators.with_setup(&file, |setup| files.read(&document, setup)) };
+    let found = cx.background_spawn(read).await;
+    cx.update(|cx| {
+        set_found(id, found, cx);
+        cx.default_global::<Runs>().looked_for_finished.insert(id);
+    });
+}
+
 fn show_as_stopped(id: DocumentId, cx: &mut App) {
     let Some(mut view) = generated_lines(id, cx) else {
         return;
@@ -452,9 +496,7 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
         let mut waited = Duration::ZERO;
         let mut is_told = false;
         loop {
-            let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
-            let view = made.as_ref().map(|made| made.view.clone());
-            drop(made);
+            let view = view_so_far(&so_far);
             let goes_on = cx.update(|cx| {
                 if !is_running(id, number, cx) {
                     return false;
@@ -476,6 +518,11 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
             waited += BETWEEN_PICTURES;
         }
     })
+}
+
+fn view_so_far(so_far: &SoFar) -> Option<GeneratedView> {
+    let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    made.as_ref().map(|made| made.view.clone())
 }
 
 fn lines_to_come(view: &GeneratedView) -> usize {

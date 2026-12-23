@@ -18,10 +18,12 @@ pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]
 mod end_signals;
 mod file_menu;
+mod generated_lines;
 mod help_dialogs;
 pub(crate) mod hss;
 mod hss_bars;
 mod hss_convert;
+pub(crate) mod hss_finished;
 pub(crate) mod hss_problem_text;
 pub(crate) mod hss_saved;
 mod line_groups;

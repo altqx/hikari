@@ -1,3 +1,4 @@
+use crate::generated_change::{ChangeBlock, Changed, place_text};
 use crate::model::{
     AssBlock, BlockMeta, CURRENT_ENGINE, ChapterBlock, Collisions, EditionBlock, EffectBlock,
     ExtraItem, GraphBlock, GroupBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeTag,
@@ -58,11 +59,15 @@ pub(crate) fn push_block(out: &mut Vec<u8>, doc: &HssDocument, block: &HssBlock)
 /// Encodes a single block in canonical `.hss` layout (for diffing, merging, and canonicalization).
 pub fn encode_block(block: &HssBlock) -> Vec<u8> {
     let mut out = Vec::new();
-    match block {
-        HssBlock::Comment(c) => write_standalone_comment(&mut out, c),
-        _ => write_canonical_block(&mut out, block),
-    }
+    write_block(&mut out, block);
     out
+}
+
+pub(crate) fn write_block(out: &mut Vec<u8>, block: &HssBlock) {
+    match block {
+        HssBlock::Comment(c) => write_standalone_comment(out, c),
+        _ => write_canonical_block(out, block),
+    }
 }
 
 fn span_valid(source: &[u8], span: SourceSpan) -> bool {
@@ -350,6 +355,7 @@ fn write_canonical_block(out: &mut Vec<u8>, block: &HssBlock) {
         HssBlock::Graph(b) => write_graph(out, b),
         HssBlock::Effect(b) => write_effect(out, b),
         HssBlock::Motion(b) => write_motion(out, b),
+        HssBlock::Change(b) => write_change(out, b),
         HssBlock::Mux(b) => write_mux(out, b),
         HssBlock::MuxTrack(b) => write_mux_track(out, b),
         HssBlock::MuxAttachment(b) => write_mux_attachment(out, b),
@@ -646,7 +652,10 @@ fn write_karaoke(out: &mut Vec<u8>, b: &KaraokeBlock) {
         let body: Vec<String> = b
             .kanji
             .iter()
-            .map(|k| format!("{} {}", k.syllable_count, k.text))
+            .map(|k| match k.text.as_str() {
+                "" => k.syllable_count.to_string(),
+                text => format!("{} {text}", k.syllable_count),
+            })
             .collect();
         push_body_field(out, &b.meta, "kanji", &body);
     }
@@ -863,6 +872,84 @@ fn write_effect(out: &mut Vec<u8>, b: &EffectBlock) {
     push_extra_items(out, &b.meta.x_items);
     push_extra_items(out, &b.meta.unknown_items);
     push_comments(out, &b.meta.trailing_comments);
+}
+
+fn push_change<T>(
+    out: &mut Vec<u8>,
+    meta: &BlockMeta,
+    [was_key, key]: [&str; 2],
+    change: Option<&Changed<T>>,
+    text: impl Fn(&T) -> String,
+) {
+    if let Some(change) = change {
+        for (key, value) in [(was_key, &change.was), (key, &change.now)] {
+            push_value(out, meta, key, &text(value));
+        }
+    }
+}
+
+fn push_value(out: &mut Vec<u8>, meta: &BlockMeta, key: &str, value: &str) {
+    if value.is_empty() {
+        push_body_field(out, meta, key, &[]);
+    } else {
+        push_field(out, meta, key, value);
+    }
+}
+
+fn write_change(out: &mut Vec<u8>, b: &ChangeBlock) {
+    let meta = &b.meta;
+    push_comments(out, &meta.leading_comments);
+    push_line(out, &format!("[change {}]", b.id));
+    push_field(out, meta, "source", b.source.as_str());
+    push_field(out, meta, "by", b.by.as_str());
+    if let Some(node) = &b.place.node {
+        push_value(out, meta, "node", node);
+    }
+    if !b.place.parts.is_empty() {
+        push_field(out, meta, "at", &place_text(&b.place.parts));
+    }
+    if let Some(unit) = &b.place.unit {
+        push_value(out, meta, "unit", unit);
+    }
+    if let Some(times) = b.place.source_times {
+        let times = [times.start, times.end].map(format_hss_time).join(" ");
+        push_field(out, meta, "source-times", &times);
+    }
+    let change = &b.change;
+    if change.removed {
+        push_flag(out, meta, "removed");
+    }
+    for (key, by) in [("start", change.start), ("end", change.end)] {
+        if let Some(by) = by {
+            push_field(out, meta, key, &format_hss_time(by));
+        }
+    }
+    let style = change.style.as_ref();
+    push_change(out, meta, ["was-style", "style"], style, String::clone);
+    let layer = change.layer.as_ref();
+    push_change(out, meta, ["was-layer", "layer"], layer, i64::to_string);
+    let actor = change.actor.as_ref();
+    push_change(out, meta, ["was-actor", "actor"], actor, String::clone);
+    let effect = change.effect.as_ref();
+    push_change(out, meta, ["was-effect", "effect"], effect, String::clone);
+    let margins = change.margins.as_ref();
+    push_change(out, meta, ["was-margins", "margins"], margins, |sides| {
+        sides.map(|side| side.to_string()).join(" ")
+    });
+    if let Some(comment) = change.comment {
+        push_field(out, meta, "comment", if comment { "yes" } else { "no" });
+    }
+    if let Some(text) = &change.text {
+        push_value(out, meta, "was-text", &text.was);
+    }
+    push_extra_items(out, &meta.x_items);
+    push_extra_items(out, &meta.unknown_items);
+    push_comments(out, meta.comments_for(">"));
+    if let Some(text) = &change.text {
+        let mark = if text.now.is_empty() { ">" } else { "> " };
+        push_line(out, &format!("{mark}{}", text.now));
+    }
+    push_comments(out, &meta.trailing_comments);
 }
 
 fn write_motion(out: &mut Vec<u8>, b: &MotionBlock) {

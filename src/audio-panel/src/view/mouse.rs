@@ -227,6 +227,10 @@ impl AudioPanelView {
     ) {
         window.focus(&self.focus_handle, cx);
         self.refresh_hidden_lines(cx);
+        if self.press_in_block_rows(event, window, cx) {
+            cx.notify();
+            return;
+        }
         if let Some(held) = self.held.slot(event.button) {
             *held = true;
         }

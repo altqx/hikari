@@ -10,7 +10,6 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
 use hikari_fonts_ui::FontCatalogsHandle;
-use hikari_hss_generate::Inputs;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, PicksPlace, apply_picks};
@@ -30,6 +29,7 @@ use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, at
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
+use crate::line_generators::LineGenerators;
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
@@ -174,8 +174,8 @@ impl Script {
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
         let copied = if hss::is_hss(&open) {
-            let inputs = crate::generated_lines::inputs(id, cx);
-            Self::of_hss(&open, title.clone(), document, inputs)
+            let generators = LineGenerators::of(id, cx);
+            Self::of_hss(&open, title.clone(), document, &generators)
         } else {
             let subtitles = Document::new(open.parts().clone());
             Self::write(subtitles, title.clone(), document).map_err(NotCopied::Io)
@@ -195,11 +195,11 @@ impl Script {
         open: &SubtitleDocument,
         title: String,
         document: Option<PathBuf>,
-        inputs: Inputs,
+        generators: &LineGenerators,
     ) -> Result<Self, NotCopied> {
         let unsaved = || std::env::temp_dir().join("untitled.hss");
         let file = document.clone().unwrap_or_else(unsaved);
-        let (ass, from_hss) = hss::compile(open, &file, inputs).map_err(NotCopied::Hss)?;
+        let (ass, from_hss) = hss::compile(open, &file, generators).map_err(NotCopied::Hss)?;
         let compiled = Document::new(load_ass(&ass).document);
         let mut script = Self::write(compiled, title, document).map_err(NotCopied::Io)?;
         script.hss = Some(from_hss);
@@ -237,8 +237,9 @@ impl Script {
         if !is_apart_already && (is_hss || ending == "ass" || ending == "ssa") {
             let mut bytes = fs::read(file).map_err(unreadable(file))?;
             if is_hss {
+                let generators = LineGenerators::default();
                 let (ass, from_hss) =
-                    hss::compile(&open_saved_hss(&bytes, file), file, Inputs::default())
+                    hss::compile(&open_saved_hss(&bytes, file), file, &generators)
                         .map_err(NotAdded::Hss)?;
                 added.language = Some(from_hss.language).filter(|language| !language.is_empty());
                 bytes = ass;
@@ -723,7 +724,7 @@ mod tests {
             &Document::new(open),
             "ep04.hss".into(),
             Some(file.clone()),
-            Inputs::default(),
+            &LineGenerators::default(),
         );
         let script = script.ok().unwrap();
         let ass = String::from_utf8(fs::read(&script.ass).unwrap()).unwrap();
@@ -765,7 +766,7 @@ mod tests {
             &Document::new(open),
             "ep04.hss".into(),
             Some(file.clone()),
-            Inputs::default(),
+            &LineGenerators::default(),
         );
         assert!(matches!(
             refused,
@@ -778,7 +779,7 @@ mod tests {
             &Document::new(open),
             "ep04.hss".into(),
             Some(file.clone()),
-            Inputs::default(),
+            &LineGenerators::default(),
         );
         assert!(matches!(
             refused,

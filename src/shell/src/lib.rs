@@ -79,6 +79,7 @@ pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
+pub mod slow_lines;
 mod status_actions;
 pub mod status_bar;
 pub mod style_preview;
@@ -340,6 +341,11 @@ pub use shell_windows::{
     shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
+pub use slow_lines::{
+    IGNORE_SLOW_LINES, SlowLinesChanged, SlowLinesStore, SlowSources, TRY_QUICKER_LINES,
+    TriedLinesChanged, quicker_change_text, slow_line, slow_line_label, slow_line_menu,
+    slow_sources, tried_lines,
+};
 pub use status_actions::StatusAction;
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,

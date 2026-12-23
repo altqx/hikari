@@ -1,12 +1,12 @@
-use crate::binding::HssBinding;
+use crate::binding::{HssBinding, document_styles};
 use crate::rows::GeneratedLines;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{GeneratedAssLine, GeneratorFailure, HssBlock, HssId};
+use hikari_hss::{GeneratedAssLine, GeneratedOrigin, GeneratorFailure, HssBlock, HssId};
 use hikari_subtitle::{
     Chunked, DocumentParts, IntField, Line, LineId, Record, SectionKind, SharedLine, StyleRecord,
     TimeField,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 /// What the templates, graphs, effects and motion of an open `.hss` have made. It lives beside the
@@ -23,6 +23,26 @@ pub struct GeneratedView {
     pub styles: Arc<Vec<StyleRecord>>,
     /// Every source that a block makes Lines for.
     pub sources: Arc<BTreeMap<HssId, SourceState>>,
+    /// How each source's `lines` came about. A source whose Lines were read back from a compiled ASS isn't in it.
+    pub made: Arc<BTreeMap<HssId, Arc<MadeLines>>>,
+}
+
+/// The Lines of one source before its changes, and what the changes did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MadeLines {
+    /// What each block gave, in the order they were asked.
+    pub calls: Arc<Vec<BlockLines>>,
+    /// Where each of the source's shown Lines comes from.
+    pub origins: Vec<GeneratedOrigin>,
+    /// The made Lines that a change removes, by number, with the change.
+    pub removed: Vec<(usize, HssId)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockLines {
+    pub block: HssId,
+    /// `None` when the block made nothing because it failed or can't run.
+    pub lines: Option<Vec<GeneratedAssLine>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +105,25 @@ impl HssBinding {
     }
 }
 
+/// Adds each of `styles` that `lines` use and `document` doesn't have.
+pub(crate) fn add_used_styles<'a>(
+    document: &mut SubtitleDocument,
+    styles: &[StyleRecord],
+    lines: impl Iterator<Item = &'a GeneratedAssLine>,
+) {
+    if styles.is_empty() {
+        return;
+    }
+    let used: HashSet<&[u8]> = lines.map(|line| line.style.as_bytes()).collect();
+    let own = document_styles(document).into_iter();
+    let mut known: HashSet<Vec<u8>> = own.map(|style| style.name.clone()).collect();
+    for style in styles {
+        if used.contains(&*style.name) && known.insert(style.name.clone()) {
+            document.append_style(style.fields.clone());
+        }
+    }
+}
+
 /// `document` as the picture shows it: with its generated Lines where a compile puts them, except
 /// those of the `unseen` sources, which show as themselves. For showing only, never to edit or save.
 pub fn with_generated_lines(
@@ -107,13 +146,24 @@ pub fn with_generated_lines(
         if parts.sections[section].kind == SectionKind::Events {
             parts.sections.update_records(section, |records| {
                 let all: Vec<_> = records.iter().collect();
-                *records = Chunked::from(composer.shown(&all, None, None, &mut next));
+                *records = Chunked::from(composer.shown(&all, &mut next));
                 records.len()
             });
         }
     }
     parts.next_line_id = next;
     SubtitleDocument::new(parts)
+}
+
+fn style_names(parts: &Records) -> impl Iterator<Item = Vec<u8>> {
+    let records = parts
+        .sections
+        .iter()
+        .flat_map(|section| section.records.iter());
+    records.filter_map(|record| match record {
+        Record::Style(style) => Some(style.name.clone()),
+        _ => None,
+    })
 }
 
 type Records = DocumentParts<SharedLine>;
@@ -140,33 +190,35 @@ impl Composer<'_> {
         let kinds = parts.sections.iter().map(|section| section.kind);
         let styles = kinds.collect::<Vec<_>>();
         if let Some(section) = styles.iter().position(|kind| *kind == SectionKind::Styles) {
+            let own: HashSet<Vec<u8>> = style_names(parts).collect();
+            let added = self.view.styles.iter();
+            let added: Vec<_> = added.filter(|style| !own.contains(&style.name)).collect();
             parts.sections.update_records(section, |records| {
-                for style in self.view.styles.iter() {
-                    records.push(Record::Style(Box::new(style.clone())));
+                for style in &added {
+                    records.push(Record::Style(Box::new(StyleRecord::clone(style))));
                 }
-                self.view.styles.len()
+                added.len()
             });
         }
     }
 
     /// `records` with their generated Lines. `before` and `after` are the sources of the records
     /// around them: a karaoke block shows in several.
-    pub fn shown(
-        &self,
-        records: &[&LineRecord],
+    pub fn pieces<'r>(
+        &'r self,
+        records: &[&'r LineRecord],
         before: Option<&HssId>,
         after: Option<&HssId>,
-        next: &mut u64,
-    ) -> Vec<LineRecord> {
+    ) -> Vec<Piece<'r>> {
         let sources: Vec<_> = records.iter().map(|r| self.source_of(Some(r))).collect();
-        let mut shown = Vec::with_capacity(records.len());
+        let mut pieces = Vec::with_capacity(records.len());
         for (at, record) in records.iter().enumerate() {
             let source = sources[at].as_ref();
             let made = source
                 .filter(|source| !self.unseen.contains(*source))
-                .and_then(|source| Some((source, self.view.lines.get(source)?.as_slice())));
+                .and_then(|source| self.view.lines.get_key_value(source));
             let Some((source, made)) = made else {
-                shown.push((*record).clone());
+                pieces.push(Piece::Own(record));
                 continue;
             };
             let own = self.view.before_own.get(source).copied();
@@ -176,21 +228,48 @@ impl Composer<'_> {
                 None => before,
             };
             let following = sources.get(at + 1).map_or(after, Option::as_ref);
-            if previous != Some(source) {
-                push_generated(&mut shown, first, next);
+            if previous != Some(source) && !first.is_empty() {
+                pieces.push(Piece::Made(source, Side::Before, first));
             }
             if own.is_some() {
-                shown.push((*record).clone());
+                pieces.push(Piece::Own(record));
             }
-            if following != Some(source) {
-                push_generated(&mut shown, rest, next);
+            if following != Some(source) && !rest.is_empty() {
+                pieces.push(Piece::Made(source, Side::After, rest));
+            }
+        }
+        pieces
+    }
+
+    fn shown(&self, records: &[&LineRecord], next: &mut u64) -> Vec<LineRecord> {
+        let mut shown = Vec::with_capacity(records.len());
+        for piece in self.pieces(records, None, None) {
+            match piece {
+                Piece::Own(record) => shown.push(record.clone()),
+                Piece::Made(_, _, lines) => push_generated(&mut shown, lines, next),
             }
         }
         shown
     }
 }
 
-fn push_generated(shown: &mut Vec<LineRecord>, lines: &[GeneratedAssLine], next: &mut u64) {
+/// Which side of a source's own Line generated Lines are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Side {
+    Before,
+    After,
+}
+
+pub(crate) enum Piece<'a> {
+    Own(&'a LineRecord),
+    Made(&'a HssId, Side, &'a [GeneratedAssLine]),
+}
+
+pub(crate) fn push_generated(
+    shown: &mut Vec<LineRecord>,
+    lines: &[GeneratedAssLine],
+    next: &mut u64,
+) {
     shown.extend(lines.iter().map(|made| {
         let line = shown_line(made, LineId(*next));
         *next += 1;

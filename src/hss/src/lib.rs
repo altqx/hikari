@@ -3,31 +3,39 @@
 mod compile;
 mod diagnostics;
 mod fields;
+mod generated_change;
 mod id;
 mod import;
 mod includes;
+mod karaoke;
 mod merge;
 mod model;
 mod parser;
 mod script_paths;
+mod text_merge;
 mod time;
 mod tool_info;
 mod writer;
 
 pub use compile::{
     CompileError, CompileOptions, CompileRun, CompiledAss, CompiledAssReadBack, EFFECT_FROM_KEY,
-    GeneratedAssLine, GeneratedOutput, GeneratorContext, GeneratorFailure, GeneratorFile,
-    GeneratorProvider, LineMaker, LineSource, LiveBlocks, LiveSource, MadeFrom,
+    GeneratedAssLine, GeneratedOrigin, GeneratedOutput, GeneratorContext, GeneratorFailure,
+    GeneratorFile, GeneratorProvider, LineMaker, LineSource, LiveBlocks, LiveSource, MadeFrom,
     NoopGeneratorProvider, SOURCE_STAMP_KEY, SourceLines, ass_uu_decode, ass_uu_encode,
-    compile_to_ass, decode_generated, encode_generated, verify_compiled_ass,
+    compile_to_ass, decode_generated, encode_generated, has_changed_generated_lines,
+    verify_compiled_ass, without_source_stamp,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use fields::BlockField;
+pub use generated_change::{
+    ChangeBlock, ChangePlace, Changed, Laid, LaidLine, LineChange, MadePlace, PlaceNumber,
+    PlacePart, SourceTimes, change_place, lay_changes,
+};
 pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
-    ImportError, ImportOptions, ImportedAttachment, ImportedHss, attachment_file, has_karaoke_tags,
-    import_ass, is_view_state_key, section_body,
+    ImportError, ImportOptions, ImportedAttachment, ImportedHss, KaraokeSources, attachment_file,
+    has_karaoke_tags, import_ass, is_view_state_key, section_body,
 };
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,

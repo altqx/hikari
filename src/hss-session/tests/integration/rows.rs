@@ -66,6 +66,7 @@ fn generated(start: i64) -> GeneratedAssLine {
         effect: "fx".to_owned(),
         text: "hi".to_owned(),
         extradata: Vec::new(),
+        place: None,
     }
 }
 

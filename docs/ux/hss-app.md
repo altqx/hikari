@@ -65,7 +65,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **5: Make them again…** asks first: "Make the lines again? The changes in ep04.ass are lost." **Make them again** · **Cancel**.
 - **7** names what differs: the frames, the frame rate or the length. **Use this video** is one undo step.
 - **8** shows once for each path and file.
-- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
+- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Change only this line** · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
 
 ## Line details (4)
 
