@@ -10,10 +10,11 @@ use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock,
-    HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
+    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphScope,
+    HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -180,7 +181,8 @@ impl<'a> Planner<'a> {
         together.retain(|id| self.shown.own.contains_key(*id));
         let is_ready = |id: &HssId| self.made.sources.get(id) == Some(&SourceState::Ready);
         let made = |id: &HssId| self.made.lines.get(id).is_some_and(|made| !made.is_empty());
-        if let Some(&missing) = together.iter().find(|id| made(id) && !is_ready(id)) {
+        let is_source = |id: &HssId| made(id) || self.made.sources.contains_key(id);
+        if let Some(&missing) = together.iter().find(|id| is_source(id) && !is_ready(id)) {
             return Err(GeneratedEditError::NotMade(missing.clone()));
         }
         if !together.iter().any(|id| made(id)) {
@@ -234,39 +236,51 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
     in_place_of(line, source)
 }
 
-/// What `karaoke` shows beside its generated Lines `made`: the Lines in the styles that no template and no graph took.
-/// They come after the first `usize` of `made`, those of the templates.
-fn plain_lines(
-    binding: &HssBinding,
-    karaoke: &KaraokeBlock,
-    made: &[GeneratedAssLine],
-) -> (usize, Vec<Line>) {
-    let included = binding.included.iter().flat_map(|file| &file.blocks);
-    let blocks = binding.hss.blocks.iter();
-    let blocks: Vec<&HssBlock> = blocks.chain(included.map(|(block, _)| block)).collect();
-    let graphs: HashMap<String, &GraphBlock> = blocks
-        .iter()
-        .filter_map(|block| match block {
-            HssBlock::Graph(graph) => Some((format!("fx {}", graph.name), graph)),
-            _ => None,
-        })
-        .collect();
-    let is_of_graph = |line: &&GeneratedAssLine| graphs.contains_key(&line.effect);
-    let of_templates = made.iter().take_while(|line| !is_of_graph(line)).count();
-    let ran = made.iter().filter_map(|line| graphs.get(&line.effect));
-    let ran: Vec<&&GraphBlock> = ran.collect();
-    let is_taken = |style: &str| {
-        let by_template = blocks
-            .iter()
-            .any(|block| matches!(block, HssBlock::Template(template) if template.replaces(style)));
-        by_template || ran.iter().any(|graph| graph.selects(style))
-    };
-    let lines = karaoke
-        .plain_lines()
-        .into_iter()
-        .zip(karaoke.shown_styles());
-    let shown = lines.filter(|(_, style)| !is_taken(style));
-    (of_templates, shown.map(|(line, _)| line).collect())
+/// The templates and graphs that may show Lines in place of karaoke.
+#[derive(Default)]
+struct KaraokeMakers<'a> {
+    templates: Vec<&'a TemplateBlock>,
+    /// By the Effect field of the Lines they make.
+    graphs: HashMap<String, GraphScope>,
+}
+
+impl<'a> KaraokeMakers<'a> {
+    fn of(binding: &'a HssBinding) -> Self {
+        let included = binding.included.iter().flat_map(|file| &file.blocks);
+        let blocks = binding.hss.blocks.iter();
+        let mut makers = Self::default();
+        for block in blocks.chain(included.map(|(block, _)| block)) {
+            match block {
+                HssBlock::Template(template) => makers.templates.push(template),
+                HssBlock::Graph(graph) => {
+                    let effect = format!("fx {}", graph.name);
+                    makers.graphs.insert(effect, graph.scope());
+                }
+                _ => {}
+            }
+        }
+        makers
+    }
+
+    /// What `karaoke` shows beside its generated Lines `made`: the Lines in the styles that no template and no graph
+    /// took. They come after the first `usize` of `made`, those of the templates.
+    fn plain_lines(&self, karaoke: &KaraokeBlock, made: &[GeneratedAssLine]) -> (usize, Vec<Line>) {
+        let is_of_graph = |line: &&GeneratedAssLine| self.graphs.contains_key(&line.effect);
+        let of_templates = made.iter().take_while(|line| !is_of_graph(line)).count();
+        let ran: HashSet<&str> = made.iter().map(|line| line.effect.as_str()).collect();
+        let ran = ran.into_iter().filter_map(|effect| self.graphs.get(effect));
+        let ran: Vec<&GraphScope> = ran.collect();
+        let is_taken = |style: &str| {
+            self.templates.iter().any(|it| it.replaces(style))
+                || ran.iter().any(|graph| graph.takes_style(style))
+        };
+        let lines = karaoke
+            .plain_lines()
+            .into_iter()
+            .zip(karaoke.shown_styles());
+        let shown = lines.filter(|(_, style)| !is_taken(style));
+        (of_templates, shown.map(|(line, _)| line).collect())
+    }
 }
 
 /// The Lines to put beside a source, with whether a block made each.
@@ -295,6 +309,7 @@ fn apply(
     let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
     let lines = Shown::of(binding, document).own;
     let direction_of = binding.directions();
+    let karaoke_makers = KaraokeMakers::of(binding);
     let mut before = HashMap::new();
     let mut after = HashMap::new();
     let mut replaced = Vec::new();
@@ -310,7 +325,7 @@ fn apply(
         });
         let mut baked: Beside = baked.collect();
         if let Some(karaoke) = binding.karaoke_of(source.id) {
-            let (at, plain) = plain_lines(binding, karaoke, made);
+            let (at, plain) = karaoke_makers.plain_lines(karaoke, made);
             let plain = plain.into_iter();
             baked.splice(at..at, plain.map(|line| (in_place_of(line, source), false)));
             replaced.push(source.id);
@@ -526,11 +541,19 @@ impl HssBinding {
     }
 
     /// The template, graph, effect and motion blocks of the file itself that make Lines from `source`.
-    pub fn generator_blocks(&self, source: LineId) -> Vec<&HssBlock> {
-        self.generator_places(source)
-            .into_iter()
-            .map(|at| &self.hss.blocks[at])
-            .collect()
+    pub fn line_makers<'a>(&'a self, document: &'a SubtitleDocument) -> LineMakers<'a> {
+        let shared = self.hss.blocks.iter().enumerate();
+        let shared = shared.filter_map(|(at, block)| match block {
+            HssBlock::Template(template) => Some((at, SharedMaker::Template(template))),
+            HssBlock::Graph(graph) => Some((at, SharedMaker::Graph(graph.scope()))),
+            _ => None,
+        });
+        LineMakers {
+            binding: self,
+            document,
+            by_source: generators(&self.hss),
+            shared: shared.collect(),
+        }
     }
 
     /// The karaoke block `line` shows, as it is now, in the file itself or an included one.
@@ -545,27 +568,47 @@ impl HssBinding {
             _ => None,
         }
     }
+}
 
-    fn generator_places(&self, source: LineId) -> Vec<usize> {
-        let Some(id) = self.hss_id(source) else {
+enum SharedMaker<'a> {
+    Template(&'a TemplateBlock),
+    Graph(GraphScope),
+}
+
+/// The file's own blocks that make Lines, to look up by source.
+pub struct LineMakers<'a> {
+    binding: &'a HssBinding,
+    document: &'a SubtitleDocument,
+    by_source: HashMap<&'a HssId, usize>,
+    shared: Vec<(usize, SharedMaker<'a>)>,
+}
+
+impl<'a> LineMakers<'a> {
+    pub fn of(&self, source: LineId) -> Vec<&'a HssBlock> {
+        let places = self.places_of(source).into_iter();
+        places.map(|at| &self.binding.hss.blocks[at]).collect()
+    }
+
+    fn places_of(&self, source: LineId) -> Vec<usize> {
+        let Some(id) = self.binding.hss_id(source) else {
             return Vec::new();
         };
-        let karaoke = self.karaoke_of(source).filter(|karaoke| !karaoke.comment);
-        let effect = generators(&self.hss).get(&id).copied();
-        let blocks = self.hss.blocks.iter().enumerate();
-        let selecting = blocks.filter(|(_, block)| match block {
-            HssBlock::Template(template) => {
-                karaoke.is_some_and(|k| k.shown_styles().any(|style| template.selects(style)))
+        let line = self.document.line(source).filter(|line| !line.comment);
+        let karaoke = self.binding.karaoke_of(source);
+        let styles: Vec<Cow<'_, str>> = match (karaoke, line) {
+            (Some(karaoke), _) if karaoke.comment => Vec::new(),
+            (Some(karaoke), _) => karaoke.shown_styles().map(Cow::Borrowed).collect(),
+            (None, Some(line)) => vec![String::from_utf8_lossy(&line.style)],
+            (None, None) => Vec::new(),
+        };
+        let shared = self.shared.iter().filter(|(_, maker)| match maker {
+            SharedMaker::Template(template) => {
+                karaoke.is_some() && styles.iter().any(|style| template.selects(style))
             }
-            HssBlock::Graph(graph) => {
-                karaoke.is_some_and(|k| k.shown_styles().any(|style| graph.selects(style)))
-            }
-            _ => false,
+            SharedMaker::Graph(graph) => graph.takes(&id, styles.iter().map(Cow::as_ref)),
         });
-        effect
-            .into_iter()
-            .chain(selecting.map(|(at, _)| at))
-            .collect()
+        let own = self.by_source.get(&id).copied().into_iter();
+        own.chain(shared.map(|(at, _)| *at)).collect()
     }
 }
 
@@ -575,9 +618,10 @@ pub fn reroll(
     sources: &[LineId],
 ) -> Result<(), GeneratedEditError> {
     let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let makers = binding.line_makers(document);
     let mut places = HashSet::new();
     for &source in sources {
-        let found = binding.generator_places(source);
+        let found = makers.places_of(source);
         let mut seeded = found
             .into_iter()
             .filter(|at| !matches!(binding.hss.blocks[*at], HssBlock::Motion(_)))

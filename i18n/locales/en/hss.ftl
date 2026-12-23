@@ -389,6 +389,14 @@ hss-baked-left = { $count ->
    *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
 }
 
+# Shown under “Baked 97 lines” after “Bake the edits”. { $ass } is the .ass file that was edited
+hss-edits-left-in-includes = { $count ->
+    [one] The lines of { $count } source weren’t baked, because an included file has it. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+   *[other] The lines of { $count } sources weren’t baked, because included files have them. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+}
+
+hss-hide-in-the-preview = Hide in the preview
+
 hss-update-rules = Update rules
 
 hss-update-rules-title = Update the rules?

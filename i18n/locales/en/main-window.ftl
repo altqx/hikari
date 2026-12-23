@@ -284,6 +284,7 @@ main-window-build-layers-with-the-last = Build layers with the &last values
 
 main-window-t-ypesetting-graph = T&ypesetting graph…
 main-window-generated-lines = &Generated lines
+main-window-show-generated-lines = &Show generated lines
 main-window-bake-all = &Bake all
 main-window-reroll-all = &Reroll all
 main-window-update-rules = &Update rules…

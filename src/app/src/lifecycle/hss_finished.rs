@@ -14,14 +14,15 @@ use hikari_hss_session::{GeneratedView, HssBinding, bake_all};
 use hikari_settings::ids;
 use hikari_shell::{
     BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
-    LogNoticeRequest, LogSeverity, PushButtonKind, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, document_settings_window, post_notice,
+    LogNoticeRequest, LogSeverity, PushButtonKind, SettingsHandle, WorkspaceHandle,
+    document_settings_window, post_notice,
 };
 use hikari_tools_ui::hss_export::finished_ass_of;
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use super::generated_lines::{Open, counted, tell_baked};
 use super::hss_saved::{ass_beside, let_replace};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::background_save::digest;
@@ -263,10 +264,15 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
         let command = Command::new(name, revision, Default::default(), true, &mut bake);
         session.run(command, cx)
     });
+    let ass = edited(id, cx).map(|edited| name_of(&edited.ass));
     match baked.filter(|_| ran.is_ok()) {
         Some(baked) => {
             settle(id, own_sources, cx);
-            tell_baked(baked.line_count(), cx);
+            let left = (baked.left > 0).then(|| {
+                let ass = [("ass", ass.unwrap_or_default())];
+                tr_count(cx, "hss-edits-left-in-includes", counted(baked.left), &ass)
+            });
+            tell_baked(&Open { id, session }, &baked, left, cx);
         }
         None => {
             let title = tr(cx, "hss-edits-not-baked");
@@ -276,17 +282,6 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
             post_notice(cx, notice);
         }
     }
-}
-
-fn tell_baked(count: usize, cx: &mut App) {
-    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let count = i64::try_from(count).unwrap_or(i64::MAX);
-    let title = tr_count(cx, "hss-baked-lines", count, &[]);
-    toasts.update(cx, |host, cx| {
-        host.push_notice_with_actions(ToastLevel::Success, title, "", Vec::new(), cx);
-    });
 }
 
 fn close_bar(id: DocumentId, cx: &mut App) {

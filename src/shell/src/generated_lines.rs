@@ -3,6 +3,7 @@ use hikari_document::DocumentId;
 use hikari_hss::HssId;
 use hikari_hss_session::{GeneratedLines, GeneratedView, SourceState};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::WorkspaceHandle;
 
@@ -208,20 +209,37 @@ pub fn generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> 
 /// made none. A source that is being made or that failed isn't in it. Empty until
 /// [`GeneratedLinesReady`] comes for the document's revision.
 pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
-    let ready = || {
-        let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
-        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-        let revision = workspace.session(document, cx)?.revision();
-        if store.made_from.get(&document) != Some(&revision) {
-            return None;
-        }
-        let view = store.views.get(&document)?;
-        let ready = view.sources.iter();
-        let ready = ready.filter(|(_, state)| **state == SourceState::Ready);
-        let lines = ready.filter_map(|(id, _)| Some((id.clone(), view.lines.get(id)?.clone())));
-        Some(lines.collect())
-    };
-    ready().unwrap_or_default()
+    if !generated_lines_are_ready(document, cx) {
+        return GeneratedLines::default();
+    }
+    let view = generated_lines(document, cx).unwrap_or_default();
+    let ready = view.sources.iter();
+    let ready = ready.filter(|(_, state)| **state == SourceState::Ready);
+    let lines = ready.filter_map(|(id, _)| Some((id.clone(), view.lines.get(id)?.clone())));
+    lines.collect()
+}
+
+/// Whether the last finished run was for the document as it is now.
+pub fn generated_lines_are_ready(document: DocumentId, cx: &App) -> bool {
+    let store = cx.try_global::<GeneratedLinesGlobal>();
+    let made_from = store.and_then(|store| store.0.read(cx).made_from.get(&document).copied());
+    let workspace = cx.try_global::<WorkspaceHandle>();
+    let session = workspace.and_then(|workspace| workspace.0.read(cx).session(document, cx));
+    made_from.is_some() && made_from == session.map(|session| session.revision())
+}
+
+/// As [`generated_lines`], for a change that keeps them, such as Bake: Lines made before the last
+/// edit count as being made, as they do in [`ready_generated_lines`].
+pub fn generated_lines_to_keep(document: DocumentId, cx: &App) -> Option<GeneratedView> {
+    let mut view = generated_lines(document, cx)?;
+    if !generated_lines_are_ready(document, cx) {
+        let sources = view.sources.iter().map(|(id, state)| match state {
+            SourceState::Ready => (id.clone(), SourceState::Making { expected: None }),
+            state => (id.clone(), state.clone()),
+        });
+        view.sources = Arc::new(sources.collect());
+    }
+    Some(view)
 }
 
 /// Whether the document's tab shows generated Lines, in the picture and the Grid. On until the user

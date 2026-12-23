@@ -58,13 +58,20 @@ impl KaraokeBlock {
 
     /// The Aegisub karaoke text of the main line, with `\k` tags, `#` highlights and `\-` inline-fx.
     pub fn source_text(&self) -> String {
+        self.source_text_and_starts().0
+    }
+
+    /// The source text, with where the text of each syllable starts in it, in bytes.
+    pub fn source_text_and_starts(&self) -> (String, Vec<usize>) {
         let mut out = String::new();
+        let mut starts = Vec::with_capacity(self.syllables.len());
         self.push_lead_in(&mut out);
         for (i, syllable) in self.syllables.iter().enumerate() {
             let end = self.offset_after(i).max(syllable.offset_cs);
             let sung = syllable.highlights.first();
             let sung = sung.map_or(end, |first| first.offset_cs.max(syllable.offset_cs));
             self.push_tag(&mut out, sung - syllable.offset_cs, syllable.fx.as_deref());
+            starts.push(out.len());
             let (base, reading) = split_reading(&syllable.text);
             out.push_str(base);
             if syllable.word_break_after {
@@ -78,7 +85,7 @@ impl KaraokeBlock {
                 push_reading(&mut out, highlight.reading.as_deref());
             }
         }
-        out
+        (out, starts)
     }
 
     /// [`Self::source_text`] without the pause after the last syllable, which no template takes for a syllable.

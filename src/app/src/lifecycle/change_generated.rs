@@ -27,7 +27,9 @@ use super::dialog_window::{
     accept, body_text, close, default_button, footer, open_hosted, palette, plain_button, row, tr,
     tr_args, tr_count,
 };
-use super::generated_lines::{Open, change_or_tell, close_bar_in, line_in, open_in, view_of};
+use super::generated_lines::{
+    Open, change_or_tell, close_bar_in, index_in, line_in, open_in, revision_of, view_of,
+};
 use crate::generated_lines::make_to_change;
 
 const ID: &str = "changeGeneratedLine";
@@ -68,10 +70,6 @@ fn shown_time(time: DocumentTime) -> String {
     ass_time_text(milliseconds(time))
 }
 
-fn revision_of(open: &Open, cx: &App) -> u64 {
-    open.session.read(cx).session().revision()
-}
-
 fn styles_of(open: &Open, cx: &App) -> Vec<SharedString> {
     let session = open.session.read(cx);
     let sections = session.document().parts().sections.iter();
@@ -85,12 +83,10 @@ fn styles_of(open: &Open, cx: &App) -> Vec<SharedString> {
 }
 
 fn place_in(args: &Value, open: &Open, cx: &App) -> Result<Place, CommandError> {
-    let index = args.get("index").and_then(Value::as_u64);
-    let index = index.and_then(|index| usize::try_from(index).ok());
     Ok(Place {
         document: open.id,
         source: line_in(args)?,
-        index: index.ok_or_else(|| CommandError::Execution("no generated line".into()))?,
+        index: index_in(args).ok_or_else(|| CommandError::Execution("no generated line".into()))?,
         revision: revision_of(open, cx),
     })
 }

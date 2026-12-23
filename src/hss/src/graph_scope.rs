@@ -31,25 +31,26 @@ impl GraphBlock {
 }
 
 impl GraphScope {
-    pub(crate) fn takes_style(&self, style: &str) -> bool {
+    /// Whether the graph's Lines stand in place of the source's Lines in `style`, once it made some.
+    pub fn takes_style(&self, style: &str) -> bool {
         self.targets_lines || self.style.as_deref().is_none_or(|own| own == style)
     }
 
     /// Whether the graph may make Lines from `source`. A comment makes none.
     pub fn runs_on(&self, source: &HssBlock) -> bool {
-        let (is_comment, styles) = match source {
-            HssBlock::Line(line) => (line.comment, vec![line.style.as_str()]),
-            HssBlock::Karaoke(kara) => (kara.comment, kara.shown_styles().collect()),
-            _ => return false,
-        };
-        if is_comment || !styles.iter().any(|style| self.takes_style(style)) {
+        match source {
+            HssBlock::Line(line) => !line.comment && self.takes(&line.id, [line.style.as_str()]),
+            HssBlock::Karaoke(kara) => !kara.comment && self.takes(&kara.id, kara.shown_styles()),
+            _ => false,
+        }
+    }
+
+    /// As [`Self::runs_on`], for a source that isn't a comment and shows Lines in `styles`.
+    pub fn takes<'a>(&self, source: &HssId, styles: impl IntoIterator<Item = &'a str>) -> bool {
+        if !styles.into_iter().any(|style| self.takes_style(style)) {
             return false;
         }
-        let is_named = self
-            .named
-            .iter()
-            .flatten()
-            .any(|id| Some(id) == source.id());
+        let is_named = self.named.iter().flatten().any(|id| id == source);
         if self.targets_lines {
             is_named || self.named.contains(&None)
         } else {

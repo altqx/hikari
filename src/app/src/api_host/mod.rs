@@ -190,7 +190,7 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
     let mut paths = HashMap::new();
     let mut generated = HashMap::new();
     for (id, entity, path) in open {
-        if let Some(view) = hikari_shell::generated_lines(id, cx) {
+        if let Some(view) = hikari_shell::generated_lines_to_keep(id, cx) {
             generated.insert(id, view);
         }
         let title = path

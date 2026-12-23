@@ -869,7 +869,7 @@ With no cache entry, the app looks for the ASS that **Also write ASS on save** o
 
 - **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them. Only this file finds them there, so an `.ass` that came with a file can't change what another one shows. They have their changes in them, and no places. So a source that has a change doesn't fill the cache, its Lines are taken only while its `[change]` blocks are the same, and no change is laid over them again. A source's Lines are made again before one of them can be changed.
 - **The input hash differs:** it regenerates.
-- **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first. Until one of them is chosen, **Also write ASS on save** leaves that `.ass` as it is. If the `.hss` has changed since, the edits belong to an older version of it, and the bar only offers to make the Lines again.
+- **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first. It leaves out the Lines of included files, and says so, because those edits belong in the other file. Until one of them is chosen, **Also write ASS on save** leaves that `.ass` as it is. If the `.hss` has changed since, the edits belong to an older version of it, and the bar only offers to make the Lines again.
 - **Settings › General › Saving › Generated lines:** **Use the finished lines again** (default) or **Always make them again**.
 
 ### Seeds

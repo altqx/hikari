@@ -2012,13 +2012,17 @@ impl GridView {
         let session = workspace.session_entity(document)?.read(cx);
         let binding = HssBinding::of(session.document())?;
         let id = binding.hss_id(source)?;
-        let blocks = binding.generator_blocks(source);
+        let blocks = binding.line_makers(session.document()).of(source);
         let is_source = !blocks.is_empty()
             || generated_lines(document, cx).is_some_and(|view| view.sources.contains_key(&id));
         is_source.then(|| GeneratedMenu {
             kind: blocks.iter().find_map(|block| GeneratorKind::of(block)),
             uses_chance: blocks.iter().any(|block| uses_chance(block)),
             has_changes: binding.changes().any(|change| change.source == id),
+            source,
+            is_hidden: self
+                .has_eye(source)
+                .then(|| unseen_generated_sources(document, cx).contains(&id)),
         })
     }
 

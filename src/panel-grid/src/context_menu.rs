@@ -1,6 +1,7 @@
 use hikari_hss::{EffectKind, HssBlock};
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
+use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE};
+use hikari_subtitle::LineId;
 
 pub const LINE_HISTORY: &str = "source_control.line_history";
 pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
@@ -75,6 +76,9 @@ pub struct GeneratedMenu {
     pub uses_chance: bool,
     /// The user changed one of the Lines it makes.
     pub has_changes: bool,
+    pub source: LineId,
+    /// Whether its generated Lines are left out of the picture. `None` while it has none to show.
+    pub is_hidden: Option<bool>,
 }
 
 impl GeneratedMenu {
@@ -83,10 +87,18 @@ impl GeneratedMenu {
         let undo = LiteralMenuItem::new(UNDO_GENERATED_CHANGES, undo.into_owned());
         let edit = self.kind.and_then(GeneratorKind::edit_label);
         let remove = self.kind.and_then(GeneratorKind::remove_label);
+        let hide = self.is_hidden.map(|is_hidden| {
+            let label = i18n.get("hss-hide-in-the-preview").into_owned();
+            LiteralMenuItem::new(TOGGLE_GENERATED_IN_PICTURE, label)
+                .args(serde_json::json!({ "line": self.source.0, "only": false }))
+                .enabled(true)
+                .checked(is_hidden)
+        });
         let rows = [
             edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
             (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
+            hide.map(MenuItem::from),
             (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
             Some(MenuItem::Separator),

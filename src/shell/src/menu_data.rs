@@ -261,6 +261,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "main-window-generated-lines",
                     vec![
                         MenuItem::command(
+                            "GLOBAL_SHOW_GENERATED_LINES",
+                            "main-window-show-generated-lines",
+                        ),
+                        MenuItem::Separator,
+                        MenuItem::command(
                             "GLOBAL_BAKE_ALL_GENERATED_LINES",
                             "main-window-bake-all",
                         ),

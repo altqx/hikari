@@ -476,7 +476,7 @@ impl GridView {
         }
     }
 
-    fn has_eye(&self, source: LineId) -> bool {
+    pub(crate) fn has_eye(&self, source: LineId) -> bool {
         self.filter.made_fold_state(source) != FoldState::NotRunFirst
     }
 
