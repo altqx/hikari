@@ -14,9 +14,10 @@ mod time;
 mod timeline;
 
 pub use attachments::{
-    AttachedFile, AttachedFont, AttachedFontsKey, AttachmentInfo, AttachmentKind, attached_files,
-    attached_fonts, attached_fonts_key, attachment_bytes, attachment_name, attachments,
-    decode_ass_attachment, embedding_restricted, encode_ass_attachment, names_windows_device,
+    AttachedFile, AttachedFont, AttachedFontSections, AttachedFontsKey, AttachmentInfo,
+    AttachmentKind, attached_files, attached_fonts, attached_fonts_key, attachment_bytes,
+    attachment_name, attachments, decode_ass_attachment, embedding_restricted,
+    encode_ass_attachment, names_windows_device,
 };
 pub use checked::{
     ArithmeticError, Checked, Rounding, checked_add, checked_mul, checked_sub, compare_products,

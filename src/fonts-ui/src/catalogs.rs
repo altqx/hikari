@@ -29,7 +29,7 @@ use hikari_shell::{
     ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity,
     media_sessions, window_project,
 };
-use hikari_subtitle::{DocumentParts, SharedLine};
+use hikari_subtitle::{AttachedFontSections, SharedLine};
 use hikari_workspace::list_files::font_catalogs_from_text;
 
 use crate::catalog_notices::{
@@ -591,6 +591,8 @@ pub struct FontCatalogsEntity {
     installed_faces: usize,
     system_watch: Option<FolderWatch>,
     system_loading: Option<Task<()>>,
+    attached: Option<AttachedFontSections<SharedLine>>,
+    attached_loading: Option<Task<()>>,
     external_watch: Option<FolderWatch>,
     external_loading: Option<Task<()>>,
     external_rescan: bool,
@@ -683,6 +685,8 @@ impl FontCatalogsEntity {
             installed_faces: 0,
             system_watch: None,
             system_loading: None,
+            attached: None,
+            attached_loading: None,
             external_watch: None,
             external_loading: None,
             external_rescan: false,
@@ -1530,21 +1534,42 @@ impl FontCatalogsEntity {
         count
     }
 
-    /// Updates document-attached fonts in [`SessionFonts`] and publishes to every window's media session.
-    pub fn sync_document_attachments(
+    fn sync_attached_fonts(
         &mut self,
-        parts: Option<&DocumentParts<SharedLine>>,
+        session: Option<&Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let attachments = parts
-            .map(decode_document_font_attachments)
-            .unwrap_or_default();
-        if !self.session_fonts.set_document_attachments(attachments) {
-            return false;
+    ) {
+        let sections =
+            session.and_then(|session| AttachedFontSections::of(session.read(cx).parts()));
+        if self.attached == sections {
+            return;
         }
-        self.publish_media_font_environment(cx);
-        self.refresh_fonts_inner(false, cx);
-        true
+        self.attached = sections;
+        self.attached_loading = None;
+        let Some(session) = session.filter(|_| self.attached.is_some()) else {
+            self.set_attached_fonts(Vec::new(), cx);
+            return;
+        };
+        let parts = session.read(cx).parts().clone();
+        self.attached_loading = Some(cx.spawn(async move |this, cx| {
+            let fonts = cx
+                .background_executor()
+                .spawn(async move {
+                    memory_fonts(
+                        decode_document_font_attachments(&parts),
+                        MemoryFontSource::DocumentAttachment,
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.set_attached_fonts(fonts, cx));
+        }));
+    }
+
+    fn set_attached_fonts(&mut self, fonts: Vec<MemoryFont>, cx: &mut Context<Self>) {
+        if self.session_fonts.set_document_attachments(fonts) {
+            self.publish_media_font_environment(cx);
+            self.refresh_fonts_inner(false, cx);
+        }
     }
 
     fn memory_fonts_changed(&mut self, cx: &mut Context<Self>) {
@@ -1594,17 +1619,15 @@ impl FontCatalogsEntity {
     ) {
         self.active_doc_sub = None;
         let Some(session_entity) = session else {
-            self.sync_document_attachments(None, cx);
+            self.sync_attached_fonts(None, cx);
             return;
         };
         if self.system_loading.is_none() {
             self.watch_system_fonts(false, cx);
         }
-        let parts = session_entity.read(cx).parts().clone();
-        self.sync_document_attachments(Some(&parts), cx);
+        self.sync_attached_fonts(Some(&session_entity), cx);
         self.active_doc_sub = Some(cx.observe(&session_entity, |this, session_entity, cx| {
-            let parts = session_entity.read(cx).parts().clone();
-            this.sync_document_attachments(Some(&parts), cx);
+            this.sync_attached_fonts(Some(&session_entity), cx);
         }));
     }
 
