@@ -145,7 +145,7 @@ impl StyleManagerView {
         }
         rows.sort_unstable();
         let moved = if store {
-            self.change_catalogue(|styles| move_styles(styles, rows, to))
+            self.change_catalogue(|styles| move_styles(styles, rows, to), cx)
         } else {
             self.active_session(cx).and_then(|session| {
                 session.update(cx, |session, cx| {
@@ -162,7 +162,7 @@ impl StyleManagerView {
 
     pub fn sort_by_name(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
         let order = if store {
-            self.change_catalogue(|styles| sort_styles(styles, Some(&by_name)))
+            self.change_catalogue(|styles| sort_styles(styles, Some(&by_name)), cx)
         } else {
             self.active_session(cx).and_then(|session| {
                 session.update(cx, |session, cx| {

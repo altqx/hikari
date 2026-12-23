@@ -16,6 +16,7 @@ pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
 mod shift_times_state;
+mod style_catalogue_actions;
 mod style_catalogues;
 mod style_choice;
 mod style_list_actions;
@@ -131,9 +132,9 @@ pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
     StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
-    StyleManagerView, TransferClashInfo,
+    StyleManagerView,
 };
-pub use style_manager_window::StyleStep;
+pub use style_manager_window::{CopyTarget, StyleStep};
 pub use styles_panel::StylesPanelView;
 pub use timing_assistant::{
     TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,

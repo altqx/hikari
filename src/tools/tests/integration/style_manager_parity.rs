@@ -14,8 +14,8 @@ use hikari_tools::style_manager::{
     StyleList, StyleMove, Tier, clean_document_styles, commit_style, compare_styles,
     copy_style_changes, default_style, document_styles, free_style_name, free_style_name_in,
     move_document_styles, move_styles, names_of, new_style_name, set_document_styles,
-    sort_document_styles, sort_styles, style_field, transfer_styles, transfer_styles_with_choices,
-    write_catalog,
+    sort_document_styles, sort_styles, style_clashes, style_field, styles_in_file, transfer_styles,
+    transfer_styles_with_choices, write_catalog,
 };
 
 const SCRIPT: &str = "\
@@ -642,7 +642,7 @@ fn rejects_unsafe_catalog_names_without_escaping_styles_dir() {
     let outside = dirs.root.join("escape.sty");
 
     let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
-    catalogs.set_project_directory(dirs.project.clone());
+    catalogs.set_project_root(dirs.root.join("show"));
 
     let unsafe_names: &[&[u8]] = &[
         b"",
@@ -706,7 +706,7 @@ fn saving_a_catalogue_replaces_its_file_and_a_failed_move_keeps_the_original() {
     dirs.write(&dirs.mine, "Show", &[named_arial("Show")]);
     dirs.write(&dirs.project, "Other", &[named_arial("Other")]);
     let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
-    catalogs.set_project_directory(dirs.project.clone());
+    catalogs.set_project_root(dirs.root.join("show"));
     let show = dirs.mine.join("Show.sty");
     fs::remove_file(&show).unwrap();
     fs::create_dir(&show).unwrap();
@@ -720,4 +720,93 @@ fn saving_a_catalogue_replaces_its_file_and_a_failed_move_keeps_the_original() {
             .contains(&b"Show".to_vec())
     );
     assert!(!dirs.project.join("Show.sty").exists());
+}
+
+#[test]
+fn an_unsaved_catalogue_stays_shown_and_project_catalogues_stay_in_the_project() {
+    let dirs = TierDirs::new("refused-writes");
+    dirs.write(&dirs.mine, "Default", &[named_arial("Default")]);
+    dirs.write(&dirs.mine, "Show", &[named_arial("Show")]);
+    let show = dirs.root.join("show");
+    fs::create_dir_all(show.join(".hikari")).unwrap();
+    let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
+    catalogs.set_project_root(show.clone());
+
+    catalogs.styles_mut().push(named_arial("Edited"));
+    catalogs.mark_changed();
+    let file = dirs.mine.join("Default.sty");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(!catalogs.choose(b"Show"));
+    assert!(!catalogs.create(b"New".to_vec(), Tier::Mine));
+    assert!(!dirs.mine.join("New.sty").exists());
+    catalogs.set_project_root(PathBuf::new());
+    assert_eq!(catalogs.current(), b"Default");
+    assert_eq!(catalogs.styles().last().unwrap().name, b"Edited");
+    fs::remove_dir(&file).unwrap();
+    assert!(catalogs.choose(b"Show"));
+    assert!(fs::read(&file).unwrap().ends_with(b",1\r\n"));
+
+    #[cfg(unix)]
+    {
+        let outside = dirs.root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, show.join(".hikari/catalogs")).unwrap();
+        dirs.write(&outside, "Kept", &[named_arial("Kept")]);
+        catalogs.set_project_root(show);
+        let replace = ClashChoice {
+            action: ClashAction::Replace,
+            new_name: Vec::new(),
+        };
+        assert_eq!(catalogs.copy(b"Show", Tier::Mine, &replace), None);
+        assert!(!catalogs.create(b"New".to_vec(), Tier::Project));
+        assert!(!catalogs.remove_in(b"Kept", Tier::Project));
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn clashes_name_what_differs_and_offer_free_names() {
+    let into = [
+        named_arial("Main"),
+        named_arial("Sign"),
+        named_arial("Main (2)"),
+    ];
+    let copied = [
+        named("Main", "Times"),
+        named_arial("Sign"),
+        named_arial("New"),
+        named("New", "Times"),
+        named("Main", "Courier"),
+    ];
+    let clashes: Vec<_> = style_clashes(&into, &copied)
+        .into_iter()
+        .map(|clash| {
+            let text = |name: Vec<u8>| String::from_utf8(name).unwrap();
+            let (name, offered) = (text(clash.name), text(clash.suggestion));
+            (name, clash.occurrence, clash.fields, offered)
+        })
+        .collect();
+    let font = style_field::FONT_NAME;
+    let row = |name: &str, occurrence, fields, offered: &str| {
+        (name.to_owned(), occurrence, fields, offered.to_owned())
+    };
+    assert_eq!(
+        clashes,
+        [
+            row("Main", 0, font, "Main (3)"),
+            row("Sign", 0, 0, "Sign (2)"),
+            row("New", 1, font, "New (2)"),
+            row("Main", 1, font, "Main (4)"),
+        ]
+    );
+    let script = format!(
+        "[V4+ Styles]\n{}\n[Events]\nStyle: Not,this\n",
+        "Style: Main,Arial,20,0,0,0,0,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1"
+    );
+    let read = styles_in_file(script.as_bytes());
+    assert_eq!(
+        read.iter().map(|s| s.name.as_slice()).collect::<Vec<_>>(),
+        [b"Main"]
+    );
 }

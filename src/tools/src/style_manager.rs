@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument, atomic_write};
+use hikari_settings::{project_path_of, resolve_in_project, write_in_project};
 use hikari_subtitle::{
     LineId, SectionKind, SharedLine, StyleSlot, StyleValues, SubtitleFormat, decode_style,
     decode_styles, style_raw_fields,
@@ -726,6 +727,57 @@ pub fn clean_document_styles(session: &mut DocumentSession) -> Result<CleanResul
     Ok(result)
 }
 
+/// A style whose name the destination already has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StyleClash {
+    pub name: Vec<u8>,
+    /// Which of several copied styles of the same name this is.
+    pub occurrence: usize,
+    /// The `style_field` bits that differ; 0 when both styles are the same.
+    pub fields: u32,
+    pub suggestion: Vec<u8>,
+}
+
+/// The styles of `styles` that clash with `into`, or with an earlier one of `styles`.
+pub fn style_clashes(into: &[StyleValues], styles: &[StyleValues]) -> Vec<StyleClash> {
+    let mut first: HashMap<&[u8], &StyleValues> = HashMap::new();
+    for style in into {
+        first.entry(&style.name).or_insert(style);
+    }
+    let mut taken = names_of(into);
+    taken.extend(styles.iter().map(|style| style.name.clone()));
+    let mut seen: HashMap<&[u8], usize> = HashMap::new();
+    let mut out = Vec::new();
+    for style in styles {
+        let count = seen.entry(&style.name).or_default();
+        let occurrence = *count;
+        *count += 1;
+        let Some(there) = first.get(style.name.as_slice()) else {
+            first.insert(&style.name, style);
+            continue;
+        };
+        let suggestion = free_style_name_in(&taken, &style.name);
+        taken.insert(suggestion.clone());
+        out.push(StyleClash {
+            name: style.name.clone(),
+            occurrence,
+            fields: compare_styles(there, style),
+            suggestion,
+        });
+    }
+    out
+}
+
+/// The styles between the first `Style:` line and `[Events]` of an ASS file's bytes.
+pub fn styles_in_file(bytes: &[u8]) -> StyleList {
+    let start = memchr::memmem::find(bytes, b"\nStyle: ");
+    let end = memchr::memmem::find(bytes, b"[Events]");
+    match (start, end) {
+        (Some(start), Some(end)) if start < end => read_catalog(&bytes[start..end]),
+        _ => StyleList::new(),
+    }
+}
+
 /// Reads a `.sty` catalogue file (optional UTF-8 BOM, `Style: ` lines).
 pub fn read_catalog(mut bytes: &[u8]) -> StyleList {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
@@ -842,7 +894,7 @@ fn read_catalog_file(path: &Path) -> StyleList {
         .unwrap_or_default()
 }
 
-fn write_catalog_file(path: &Path, bytes: &[u8]) -> bool {
+fn write_own_file(path: &Path, bytes: &[u8]) -> bool {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     atomic_write(&target, bytes, None).is_ok()
 }
@@ -865,6 +917,7 @@ fn is_safe_catalog_name(name: &[u8]) -> bool {
 /// Manages Mine, Project, and read-only Plugin `.sty` style catalogues on disk.
 pub struct StyleCatalogs {
     dir: PathBuf,
+    project_root: PathBuf,
     project_dir: PathBuf,
     names: Vec<Vec<u8>>,
     project_names: Vec<Vec<u8>>,
@@ -882,11 +935,12 @@ impl StyleCatalogs {
         let mut names = scan_catalogs(&directory);
         if names.is_empty() {
             let default_bytes = b"\xEF\xBB\xBFStyle: Default,Garamond,30,&H00FFFFFF,&H000000FF,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,0,2,2,2,10,10,10,1";
-            write_catalog_file(&directory.join("Default.sty"), default_bytes);
+            write_own_file(&directory.join("Default.sty"), default_bytes);
             names.push(b"Default".to_vec());
         }
         let mut catalogs = Self {
             dir: directory,
+            project_root: PathBuf::new(),
             project_dir: PathBuf::new(),
             names,
             project_names: Vec::new(),
@@ -901,14 +955,20 @@ impl StyleCatalogs {
         catalogs
     }
 
-    pub fn set_project_directory(&mut self, directory: PathBuf) {
-        self.save();
-        self.project_dir = directory;
-        self.project_names = if self.project_dir.as_os_str().is_empty() {
-            Vec::new()
-        } else {
+    /// Lists the catalogues of the project at `root`, or only the user's own for an empty path.
+    /// The user's catalogue stays shown when it couldn't be saved.
+    pub fn set_project_root(&mut self, root: PathBuf) {
+        let saved = self.save();
+        self.project_dir = project_path_of("styleCatalogs", &root).unwrap_or_default();
+        self.project_root = root;
+        self.project_names = if self.has_project() {
             scan_catalogs(&self.project_dir)
+        } else {
+            Vec::new()
         };
+        if !saved && self.current_tier == Tier::Mine && !self.read_only() {
+            return;
+        }
         let name = self.current.clone();
         if listed(&self.project_names, &name) || listed(&self.names, &name) {
             let tier = self.resolve(&name);
@@ -918,8 +978,17 @@ impl StyleCatalogs {
         }
     }
 
-    pub fn project_directory(&self) -> &Path {
-        &self.project_dir
+    pub fn project_root(&self) -> &Path {
+        &self.project_root
+    }
+
+    pub fn has_project(&self) -> bool {
+        !self.project_dir.as_os_str().is_empty()
+    }
+
+    /// Whether the shown catalogue has changes that aren't in its file.
+    pub const fn unsaved(&self) -> bool {
+        self.changed
     }
 
     pub fn directory(&self, tier: Tier) -> &Path {
@@ -1004,7 +1073,9 @@ impl StyleCatalogs {
         else {
             return false;
         };
-        self.save();
+        if !self.save() {
+            return false;
+        }
         self.current = chosen.name;
         self.from_plugin = true;
         self.styles = read_catalog_file(&chosen.file);
@@ -1027,10 +1098,7 @@ impl StyleCatalogs {
         if !is_safe_catalog_name(&landed) {
             return None;
         }
-        if !write_catalog_file(
-            &self.file(&landed, Tier::Mine),
-            &write_catalog(&self.styles),
-        ) {
+        if !self.write(&landed, Tier::Mine, &self.styles) {
             return None;
         }
         if !listed(&self.names, &landed) {
@@ -1047,29 +1115,38 @@ impl StyleCatalogs {
     }
 
     pub fn choose_in(&mut self, name: &[u8], tier: Tier) -> bool {
-        if !listed(self.names_in_tier(tier), name) {
+        if !listed(self.names_in_tier(tier), name) || !self.save() {
             return false;
         }
-        self.save();
         self.load(name, tier);
         true
     }
 
+    /// Whether `tier`, or the project, already has a catalogue called `name`.
+    pub fn taken(&self, name: &[u8], tier: Tier) -> bool {
+        listed(self.names_in_tier(tier), name)
+            || listed(&self.project_names, name)
+            || is_safe_catalog_name(name) && self.file(name, tier).exists()
+    }
+
+    pub fn can_create(&self, name: &[u8], tier: Tier) -> bool {
+        is_safe_catalog_name(name)
+            && (tier == Tier::Mine || self.has_project())
+            && !self.taken(name, tier)
+    }
+
     pub fn create(&mut self, name: Vec<u8>, tier: Tier) -> bool {
-        if !is_safe_catalog_name(&name)
-            || listed(self.names_in_tier(tier), &name)
-            || (tier == Tier::Project && self.project_dir.as_os_str().is_empty())
-            || (tier == Tier::Mine && listed(&self.project_names, &name))
-        {
+        if !self.can_create(&name, tier) || !self.save() || !self.write(&name, tier, &[]) {
             return false;
         }
-        self.save();
-        self.names_in_mut(tier).push(name.clone());
+        let into = self.names_in_mut(tier);
+        let at = into.partition_point(|other| *other < name);
+        into.insert(at, name.clone());
         self.current = name;
         self.current_tier = tier;
         self.from_plugin = false;
         self.styles.clear();
-        self.changed = true;
+        self.changed = false;
         true
     }
 
@@ -1091,11 +1168,10 @@ impl StyleCatalogs {
         };
         let shown =
             !self.from_plugin && self.current.as_slice() == name && self.current_tier == tier;
-        if !shown {
-            self.save();
+        if !shown && !self.save() || !self.delete_file(name, tier) {
+            return false;
         }
         self.names_in_mut(tier).remove(index);
-        let _ = fs::remove_file(self.file(name, tier));
         if !shown {
             if tier == Tier::Project
                 && !self.from_plugin
@@ -1121,7 +1197,7 @@ impl StyleCatalogs {
     pub fn copy(&mut self, name: &[u8], from: Tier, clash: &ClashChoice) -> Option<Vec<u8>> {
         let to = from.other();
         if !is_safe_catalog_name(name)
-            || (to == Tier::Project && self.project_dir.as_os_str().is_empty())
+            || (to == Tier::Project && !self.has_project())
             || !listed(self.names_in_tier(from), name)
         {
             return None;
@@ -1138,7 +1214,7 @@ impl StyleCatalogs {
             return None;
         }
         let styles = read_catalog(&fs::read(self.file(name, from)).ok()?);
-        if !write_catalog_file(&self.file(&landed, to), &write_catalog(&styles)) {
+        if !self.write(&landed, to, &styles) {
             return None;
         }
         let into = self.names_in_mut(to);
@@ -1164,7 +1240,9 @@ impl StyleCatalogs {
         if from == Tier::Mine && name == b"Default" {
             return Some(landed);
         }
-        self.remove_in(name, from);
+        if !self.remove_in(name, from) {
+            return Some(landed);
+        }
         if was_shown {
             self.load(&landed, from.other());
         }
@@ -1198,12 +1276,41 @@ impl StyleCatalogs {
         if !is_safe_catalog_name(&self.current) {
             return false;
         }
-        let ok = write_catalog_file(
-            &self.file(&self.current, self.current_tier),
-            &write_catalog(&self.styles),
-        );
+        let ok = self.write(&self.current, self.current_tier, &self.styles);
         self.changed = !ok;
         ok
+    }
+
+    /// The free name to offer when the other tier already has a catalogue called `name`.
+    pub fn catalog_clash(&self, name: &[u8], from: Tier) -> Option<Vec<u8>> {
+        let taken = self.names_in_tier(from.other());
+        let rename = ClashChoice {
+            action: ClashAction::Rename,
+            new_name: Vec::new(),
+        };
+        listed(taken, name)
+            .then(|| landing_name(taken, name, &rename))
+            .flatten()
+    }
+
+    fn write(&self, name: &[u8], tier: Tier, styles: &[StyleValues]) -> bool {
+        let (path, bytes) = (self.file(name, tier), write_catalog(styles));
+        match tier {
+            Tier::Mine => write_own_file(&path, &bytes),
+            Tier::Project => write_in_project(&self.project_root, &path, &bytes).is_ok(),
+        }
+    }
+
+    fn delete_file(&self, name: &[u8], tier: Tier) -> bool {
+        let path = self.file(name, tier);
+        let path = match tier {
+            Tier::Mine => Ok(path),
+            Tier::Project => resolve_in_project(&self.project_root, &path),
+        };
+        match path.and_then(fs::remove_file) {
+            Ok(()) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
     }
 
     fn file(&self, name: &[u8], tier: Tier) -> PathBuf {

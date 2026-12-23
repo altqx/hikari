@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui::{App, Context};
 use hikari_document::document_files::NewFileStyles;
-use hikari_settings::{WindowId, ids, project_path_of};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{ProjectsHandle, SettingsHandle, document_settings_window};
 use hikari_tools::style_manager::StyleCatalogs;
 
@@ -11,11 +11,10 @@ use crate::style_manager_window::StyleCatalogDir;
 
 const NAMED_BY_EVERY_NEW_FILE: &[u8] = b"Default";
 
-fn project_catalogues(window: WindowId, cx: &App) -> PathBuf {
+fn project_root(window: WindowId, cx: &App) -> PathBuf {
     cx.try_global::<ProjectsHandle>()
         .and_then(|projects| projects.0.read(cx).root(window))
-        .and_then(|root| project_path_of("styleCatalogs", root))
-        .unwrap_or_default()
+        .map_or_else(PathBuf::new, PathBuf::from)
 }
 
 /// The styles of the catalogue chosen for new files, for a file made in `window`.
@@ -26,7 +25,7 @@ pub(crate) fn new_file_styles(window: WindowId, cx: &App) -> Option<NewFileStyle
         return None;
     }
     let mut catalogs = StyleCatalogs::new(cx.try_global::<StyleCatalogDir>()?.0.clone());
-    catalogs.set_project_directory(project_catalogues(window, cx));
+    catalogs.set_project_root(project_root(window, cx));
     let styles = catalogs.list(&catalog)?;
     Some(NewFileStyles { catalog, styles })
 }
@@ -59,15 +58,17 @@ impl StyleManagerView {
     }
 
     pub(crate) fn show_project_catalogues(&mut self, cx: &mut Context<Self>) {
-        let window = self
-            .workspace
-            .read(cx)
-            .active_document()
-            .map_or(WindowId(0), |id| document_settings_window(id, cx));
-        let directory = project_catalogues(window, cx);
-        if directory != self.catalogs.project_directory() {
-            self.catalogs.set_project_directory(directory);
+        let root = project_root(self.shell_window(cx), cx);
+        if root != self.catalogs.project_root() {
+            self.catalogs.set_project_root(root);
             cx.notify();
         }
+    }
+
+    pub(crate) fn shell_window(&self, cx: &App) -> WindowId {
+        self.workspace
+            .read(cx)
+            .active_document()
+            .map_or(WindowId(0), |id| document_settings_window(id, cx))
     }
 }

@@ -1,6 +1,7 @@
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, FieldAlign, TextField, ToolButton, int_input, with_tooltip,
+    Button, CheckBox, ComboBox, FieldAlign, TextField, TierTransfer, ToolButton, int_input,
+    with_tooltip,
 };
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -26,14 +27,16 @@ use hikari_shell::{
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
 use hikari_tools::style_manager::{
-    StyleList, StyleMove, compare_styles, copy_style_changes, document_styles, set_document_styles,
-    style_field,
+    ClashChoice, StyleList, StyleMove, Tier, compare_styles, copy_style_changes, document_styles,
+    set_document_styles, style_field,
 };
 
 use crate::dialog_window::{
     DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
 };
 use crate::qt_controls::{RADIUS, icon, role_px};
+use crate::style_catalogue_actions::CatalogueUi;
+pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_preview::StylePreviewer;
@@ -221,7 +224,7 @@ fn hex(colour: StyleColour) -> String {
     )
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
@@ -254,6 +257,7 @@ pub(crate) struct WindowUi {
     font_catalog_bar_built: bool,
     list_focus: Option<[gpui::FocusHandle; 2]>,
     more_button_bounds: [Rc<Cell<Bounds<Pixels>>>; 2],
+    pub(crate) catalogue: CatalogueUi,
     initial_focus_given: bool,
     pub(crate) cursors: [ListCursor; 2],
     pub(crate) list_scroll: [gpui::ScrollHandle; 2],
@@ -275,8 +279,20 @@ pub enum StyleStep {
         row: Option<usize>,
     },
     CopyAcross {
-        to_store: bool,
+        to: CopyTarget,
         row: Option<usize>,
+    },
+    CopyFromCatalogue(Vec<usize>),
+    LoadFromFile {
+        store: bool,
+    },
+    NewCatalogue {
+        name: String,
+        tier: Tier,
+    },
+    SendCatalogue {
+        transfer: TierTransfer,
+        choice: ClashChoice,
     },
     ChooseCatalog {
         name: String,
@@ -297,11 +313,16 @@ impl StyleStep {
 }
 
 impl StyleManagerView {
-    fn t(&self, key: &str, cx: &App) -> SharedString {
+    pub(crate) fn t(&self, key: &str, cx: &App) -> SharedString {
         SharedString::from(self.i18n.read(cx).get(key).into_owned())
     }
 
-    fn tf(&self, key: &str, args: &[(&str, FluentValue<'static>)], cx: &App) -> SharedString {
+    pub(crate) fn tf(
+        &self,
+        key: &str,
+        args: &[(&str, FluentValue<'static>)],
+        cx: &App,
+    ) -> SharedString {
         let mut fluent = FluentArgs::new();
         for (name, value) in args {
             fluent.set(*name, value.clone());
@@ -517,30 +538,6 @@ impl StyleManagerView {
             Some(self.editor.font_catalog_index),
         );
         self.select_with(combo, |this, i, _, cx| this.choose_font_catalog(i, cx), cx)
-    }
-
-    fn catalog_box(&self, cx: &mut Context<Self>) -> ComboBox {
-        let rows = self.catalog_rows();
-        let current_catalog = self.catalog_name();
-        let current = rows
-            .iter()
-            .position(|r| r.name == current_catalog)
-            .unwrap_or(0);
-        let items = rows.into_iter().map(|r| r.name.into()).collect();
-        let combo = ComboBox::new("styleCatalog", items, Some(current));
-        self.select_with(
-            combo,
-            |this, i, window, cx| {
-                if let Some(row) = this.catalog_rows().into_iter().nth(i) {
-                    let step = StyleStep::ChooseCatalog {
-                        name: row.name,
-                        tier: row.tier.to_string(),
-                    };
-                    this.leave_for(step, window, cx);
-                }
-            },
-            cx,
-        )
     }
 
     fn persist_preview_text(&mut self, cx: &mut Context<Self>) {
@@ -772,18 +769,26 @@ impl StyleManagerView {
                 }
                 self.duplicate(store, window, cx);
             }
-            StyleStep::CopyAcross { to_store, row } => {
+            StyleStep::CopyAcross { to, row } => {
+                let from_catalogue = to != CopyTarget::Catalogue;
                 if let Some(row) = row {
-                    self.choose(!to_store, row, window, cx);
+                    self.choose(from_catalogue, row, window, cx);
                 }
-                self.copy_across(to_store, window, cx);
+                let rows = self.selected_rows(from_catalogue).to_vec();
+                self.copy_rows(to, rows, window, cx);
+            }
+            StyleStep::CopyFromCatalogue(rows) => {
+                self.copy_rows(CopyTarget::File, rows, window, cx);
+            }
+            StyleStep::LoadFromFile { store } => self.pick_style_file(store, window, cx),
+            StyleStep::NewCatalogue { name, tier } => {
+                self.make_catalogue(&name, tier, window, cx);
+            }
+            StyleStep::SendCatalogue { transfer, choice } => {
+                self.send_catalogue(transfer, &choice, window, cx);
             }
             StyleStep::ChooseCatalog { name, tier } => {
-                let _ = self.choose_catalog_in(&name, &tier, true, cx);
-                self.store_selected.clear();
-                if self.editor.in_store {
-                    self.end_edit(cx);
-                }
+                self.show_catalogue(&name, &tier, window, cx);
             }
             StyleStep::DeleteUnused => self.delete_unused(window, cx),
             StyleStep::FollowDocument => {
@@ -998,13 +1003,14 @@ impl StyleManagerView {
     pub(crate) fn change_catalogue<R>(
         &mut self,
         change: impl FnOnce(&mut StyleList) -> R,
+        cx: &mut Context<Self>,
     ) -> Option<R> {
         if self.catalogs.read_only() {
             return None;
         }
         let out = change(self.catalogs.styles_mut());
         self.catalogs.mark_changed();
-        let _ = self.catalogs.save();
+        self.store_catalogue(cx);
         Some(out)
     }
 
@@ -1029,7 +1035,7 @@ impl StyleManagerView {
                 }
             }
             self.catalogs.mark_changed();
-            let _ = self.catalogs.save();
+            self.store_catalogue(cx);
         } else {
             let Some(session) = self.active_session(cx) else {
                 return;
@@ -1053,63 +1059,6 @@ impl StyleManagerView {
             self.set_selected_rows(store, left);
         }
         cx.notify();
-    }
-
-    fn copy_across(&mut self, to_store: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let in_file = self
-            .active_session(cx)
-            .and_then(|session| document_styles(session.read(cx).session()))
-            .unwrap_or_default();
-        let in_catalogue = self.catalogs.styles();
-        let (rows, from, into) = if to_store {
-            (self.doc_selected.clone(), &in_file, in_catalogue)
-        } else {
-            (self.store_selected.clone(), in_catalogue, &in_file)
-        };
-        let already_there: Vec<String> = rows
-            .iter()
-            .filter_map(|&row| from.get(row))
-            .filter(|style| into.iter().any(|other| other.name == style.name))
-            .map(|style| text(&style.name))
-            .collect();
-        let choices = Default::default();
-        let added = if to_store {
-            self.add_to_store(&rows, &choices, cx)
-        } else {
-            self.add_to_document(&rows, &choices, cx)
-        };
-        self.report_not_copied(to_store, &already_there, cx);
-        if !added.is_empty() {
-            self.choose_rows(to_store, added, window, cx);
-        }
-    }
-
-    fn report_not_copied(&self, to_store: bool, names: &[String], cx: &mut Context<Self>) {
-        if names.is_empty() {
-            return;
-        }
-        let key = if to_store {
-            "styles-the-catalogue-already-has-a"
-        } else {
-            "styles-this-file-already-has-a"
-        };
-        let reasons: Vec<String> = names
-            .iter()
-            .map(|name| {
-                self.tf(key, &[("arg1", FluentValue::from(name.clone()))], cx)
-                    .to_string()
-            })
-            .collect();
-        if let Some(messages) = self.ui.messages.clone() {
-            let notice = DialogSpec::new("styleCopyClash", "styles-copy-styles")
-                .message(reasons.join("\n"))
-                .buttons(vec![DialogButton {
-                    id: "ok".into(),
-                    label_ftl: "styles-ok".into(),
-                    role: DialogButtonRole::Primary,
-                }]);
-            messages.update(cx, |messages, cx| messages.open(notice, cx));
-        }
     }
 
     fn request_preview(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -1252,7 +1201,7 @@ fn several_colours_hatch(paper: Colour, ink: Colour) -> impl IntoElement {
     .inset_0()
 }
 
-fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: AnyElement) -> gpui::Div {
+pub(crate) fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: AnyElement) -> gpui::Div {
     let bounds = bounds.clone();
     div()
         .child(child)
@@ -1351,14 +1300,19 @@ impl StyleManagerView {
                 }),
             ))
             .child(separator(&roles))
-            .child(tool_button(
-                id("Load"),
-                "import",
-                self.t("styles-load-from-a-file", cx).into(),
-                false,
-                false,
-                &roles,
-                |_, _, _| {},
+            .child(measured(
+                &self.ui.catalogue.load_buttons[usize::from(store)],
+                tool_button(
+                    id("Load"),
+                    "import",
+                    self.t("styles-load-from-a-file", cx).into(),
+                    enabled,
+                    false,
+                    &roles,
+                    act(|this, store, window, cx| {
+                        this.leave_for(StyleStep::LoadFromFile { store }, window, cx);
+                    }),
+                ),
             ))
             .child(div().flex_1())
             .child(measured(
@@ -1516,7 +1470,6 @@ impl StyleManagerView {
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(window, cx);
         let filter = w.filter.clone();
-        let catalog = self.catalog_box(cx);
         let doc_rows = self.document_rows(cx);
         let available = doc_rows.is_some();
         let doc_rows = doc_rows.unwrap_or_default();
@@ -1543,18 +1496,17 @@ impl StyleManagerView {
         let copy_button = |id: &'static str,
                            role: &'static str,
                            label: SharedString,
+                           tip: SharedString,
                            enabled: bool,
-                           to_store: bool| {
+                           to: CopyTarget| {
             let weak = weak.clone();
             Button::new(id, label)
                 .flat()
                 .icon(role)
+                .tooltip(tip)
                 .disabled(!enabled)
                 .on_click(move |_, window, cx| {
-                    let step = StyleStep::CopyAcross {
-                        to_store,
-                        row: None,
-                    };
+                    let step = StyleStep::CopyAcross { to, row: None };
                     let _ = weak.update(cx, |this, cx| this.leave_for(step, window, cx));
                 })
         };
@@ -1599,55 +1551,41 @@ impl StyleManagerView {
                         "addToStore",
                         "move-down",
                         self.t("styles-copy-to-catalogue", cx),
+                        self.t("styles-copy-the-selected-file-styles", cx),
                         doc_selected && !read_only,
-                        true,
+                        CopyTarget::Catalogue,
                     ))
                     .child(copy_button(
                         "addToAss",
                         "move-up",
                         self.t("styles-copy-to-this-file", cx),
+                        self.t("styles-copy-the-selected-catalogue-styles-c65f49f9", cx),
                         store_selected && available,
-                        false,
+                        CopyTarget::File,
                     ))
                     .child(div().flex_1())
-                    .child(tool_button(
-                        "addToAllAss",
-                        "copy-to-all-ass",
-                        self.t("styles-add-to-all-open-files", cx).into(),
-                        false,
-                        false,
-                        &roles,
-                        |_, _, _| {},
-                    )),
+                    .child(
+                        ToolButton::new(
+                            "addToAllAss",
+                            "copy-to-all-ass",
+                            self.t("styles-add-to-all-open-files", cx),
+                        )
+                        .tip(self.t("styles-copy-the-selected-catalogue-styles-08383949", cx))
+                        .disabled(!store_selected)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let step = StyleStep::CopyAcross {
+                                to: CopyTarget::EveryFile,
+                                row: None,
+                            };
+                            this.leave_for(step, window, cx);
+                        })),
+                    ),
             )
-            .child(
-                div()
-                    .mt(px(8.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(heading(self.t("styles-catalogue", cx)))
-                    .child(div().flex_1().min_w(px(0.0)).child(catalog))
-                    .child(tool_button(
-                        "newCatalog",
-                        "add",
-                        self.t("styles-new-catalogue", cx).into(),
-                        false,
-                        false,
-                        &roles,
-                        |_, _, _| {},
-                    ))
-                    .child(tool_button(
-                        "deleteCatalog",
-                        "delete",
-                        self.t("styles-delete-catalogue", cx).into(),
-                        false,
-                        false,
-                        &roles,
-                        |_, _, _| {},
-                    )),
-            )
+            .child(self.catalogue_row(
+                heading(self.t("styles-catalogue", cx)).into_any_element(),
+                cx,
+            ))
+            .children(self.catalogue_note(cx))
             .child(
                 div()
                     .flex()
@@ -2330,14 +2268,7 @@ impl StyleManagerView {
                                     }
                                 }),
                         )
-                        .child(
-                            Button::new(
-                                "styleNoneFromCatalog",
-                                self.t("styles-from-the-catalogue", cx),
-                            )
-                            .flat()
-                            .disabled(true),
-                        ),
+                        .child(self.choose_from_catalogue_button(cx)),
                 )
                 .into_any_element();
         }
@@ -2548,6 +2479,7 @@ impl Render for StyleManagerView {
             .child(div().w(px(1.0)).h_full().bg(colour_to_rgba(roles.line())))
             .child(editor)
             .child(div().absolute().children(self.ui.messages.clone()))
+            .children(self.catalogue_popovers(cx))
             .children(self.ui.context_menu.clone());
         DialogLayout::new(WIDTH)
             .flush()
@@ -2644,7 +2576,7 @@ impl StyleManagerView {
                 let row = on_row(row);
                 if row.is_some() {
                     let step = StyleStep::CopyAcross {
-                        to_store: true,
+                        to: CopyTarget::Catalogue,
                         row,
                     };
                     self.leave_for(step, window, cx);
