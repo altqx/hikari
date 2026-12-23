@@ -17,9 +17,12 @@ use hikari_video::subtitle_render::{
 use std::ffi::{CString, c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use std::{fs, ptr, thread};
+
+/// Reloading the system fonts makes every renderer of the process anew.
+static SYSTEM_FONTS: RwLock<()> = RwLock::new(());
 
 const TEST_FONT_FAMILY: &str = "ForkTest Sym0020";
 
@@ -585,6 +588,7 @@ fn an_unchanged_frame_shares_the_shown_buffer() {
 
 #[test]
 fn prepare_keeps_the_renderer_while_the_fonts_stay() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let snap = |events: &str| RenderSnapshot {
         script: script_of(events),
@@ -624,6 +628,7 @@ fn prepare_keeps_the_renderer_while_the_fonts_stay() {
 
 #[test]
 fn edits_keep_the_renderer_while_the_fonts_stay() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let mut renderer = LibassRenderer::new();
     let mut edit = |text: &str| {
@@ -639,6 +644,7 @@ fn edits_keep_the_renderer_while_the_fonts_stay() {
 
 #[test]
 fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
+    let _reloads = SYSTEM_FONTS.write().unwrap();
     let font = test_font();
     let snap = || RenderSnapshot {
         script: heavy_test_script(640, 360, "&H00F0F0F0").into_bytes(),
@@ -675,6 +681,7 @@ fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
 
 #[test]
 fn kept_renderer_draws_edits_styles_and_resolutions_as_a_new_one() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let snap = |script: &str| RenderSnapshot {
         script: script.as_bytes().to_vec(),
@@ -723,7 +730,63 @@ fn kept_renderer_draws_edits_styles_and_resolutions_as_a_new_one() {
 }
 
 #[test]
+fn overlapping_lines_stack_as_when_played_from_the_start() {
+    const EVENTS: &str = "Dialogue: 0,0:00:01.00,0:00:05.00,D,,0,0,0,,{\\p1}m 0 0 l 50 0 50 9 0 9\n\
+         Dialogue: 0,0:00:03.00,0:00:08.00,D,,0,0,0,,{\\p1}m 0 0 l 30 0 30 9 0 9\n\
+         Dialogue: 0,0:00:06.00,0:00:09.00,D,,0,0,0,,{\\p1}m 0 0 l 10 0 10 9 0 9\n\
+         Dialogue: 0,0:00:12.00,0:00:13.00,D,,0,0,0,,{\\p1}m 0 0 l 70 0 70 9 0 9\n";
+    let draw = |renderer: &mut LibassRenderer, ms: i64| {
+        let frame = renderer.render(ms * 1000, 96, 64).expect("frame");
+        frame.pixels.as_slice().to_vec()
+    };
+    let new = |events: &str| {
+        let mut renderer = LibassRenderer::new();
+        renderer.prepare(snapshot(events)).expect("script");
+        renderer
+    };
+    let times = [2_000, 4_000, 5_500, 7_000, 8_500, 12_500];
+    let mut player = new(EVENTS);
+    let played: Vec<_> = (0..325)
+        .map(|frame| draw(&mut player, frame * 40))
+        .collect();
+    let played_at = |ms: i64| &played[usize::try_from(ms / 40).unwrap()];
+
+    let alone = EVENTS.lines().nth(1).unwrap();
+    assert_ne!(
+        &draw(&mut new(alone), 5_520),
+        played_at(5_520),
+        "a Line stays where it was when the one below it ends"
+    );
+
+    let mut seeking = new(EVENTS);
+    for &ms in times
+        .iter()
+        .rev()
+        .chain(&times)
+        .chain(&[7_000, 7_000, 4_000])
+    {
+        assert_eq!(
+            &draw(&mut seeking, ms),
+            played_at(ms),
+            "after a seek to {ms}"
+        );
+        assert_eq!(
+            &draw(&mut new(EVENTS), ms),
+            played_at(ms),
+            "reloaded at {ms}"
+        );
+    }
+    seeking.render(4_000_000, 48, 32).expect("smaller");
+    assert_eq!(
+        &draw(&mut seeking, 7_000),
+        played_at(7_000),
+        "after a resize"
+    );
+}
+
+#[test]
 fn the_track_cache_keeps_the_three_latest_scripts() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let mut renderer = LibassRenderer::new();
     let make_snap = |n: i32| RenderSnapshot {

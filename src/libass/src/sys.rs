@@ -203,6 +203,7 @@ unsafe extern "C" {
         now: c_longlong,
         detect_change: *mut c_int,
     ) -> *mut ASS_Image;
+    pub fn ass_track_reset_layout_state(track: *mut ASS_Track);
     pub fn ass_track_events_modified(track: *mut ASS_Track, first_eid: c_int);
     pub fn ass_frame_pack_atlas(
         priv_: *mut ASS_Renderer,

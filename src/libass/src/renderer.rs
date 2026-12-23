@@ -1,4 +1,5 @@
 use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands, overlay_pool};
+use crate::stacking::{ShownLine, Stacking};
 use crate::sys::{
     self, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer, ASS_Track,
 };
@@ -318,6 +319,9 @@ struct CachedTrack {
     hash: u64,
     size: usize,
     track: NonNull<ASS_Track>,
+    stacking: Stacking,
+    /// The time drawn last, which the places of its Lines belong to.
+    drawn: Option<i64>,
 }
 
 // SAFETY: `CachedTrack` is owned exclusively by `Engine` under `LibassRenderer`'s mutexes.
@@ -470,6 +474,28 @@ impl Engine {
         self.tracks.drain(keep..).map(|t| t.track).collect()
     }
 
+    /// Draws the current track as it looks at `ms` when it is played from the start. Also gives whether other times
+    /// were drawn before it, so that `change` doesn't compare with what is shown.
+    fn draw(&mut self, ms: i64, change: &mut c_int) -> (*mut ASS_Image, bool) {
+        let renderer = self.renderer.as_ptr();
+        let current = self.tracks.first_mut().expect("track present");
+        let track = current.track.as_ptr();
+        if current.drawn.is_some_and(|drawn| ms < drawn) {
+            // SAFETY: `track` is valid and only used under the renderer's lock.
+            unsafe { sys::ass_track_reset_layout_state(track) };
+            current.drawn = None;
+        }
+        let before = current.stacking.times_before(ms, current.drawn);
+        for &time in &before {
+            // SAFETY: `renderer` and `track` are valid under the renderer's lock.
+            unsafe { sys::ass_render_frame(renderer, track, time, ptr::null_mut()) };
+        }
+        current.drawn = Some(ms);
+        // SAFETY: as above.
+        let images = unsafe { sys::ass_render_frame(renderer, track, ms, change) };
+        (images, !before.is_empty())
+    }
+
     fn ensure_sizes(
         &mut self,
         frame_w: i32,
@@ -478,6 +504,18 @@ impl Engine {
         storage_h: i32,
         par: f64,
     ) {
+        let wanted = (frame_w, frame_h, storage_w, storage_h);
+        let now = (
+            self.frame_width,
+            self.frame_height,
+            self.storage_width,
+            self.storage_height,
+        );
+        if wanted != now || (par - self.par).abs() > f64::EPSILON {
+            for track in &mut self.tracks {
+                track.drawn = None;
+            }
+        }
         if frame_w != self.frame_width || frame_h != self.frame_height {
             // SAFETY: `self.renderer` is valid.
             unsafe { sys::ass_set_frame_size(self.renderer.as_ptr(), frame_w, frame_h) };
@@ -654,24 +692,25 @@ impl LibassRenderer {
             )
         })
         .ok_or(RenderError::InvalidInput)?;
+        // SAFETY: the new track isn't shared yet.
+        let stacking = unsafe { stacking_of(track_ptr.as_ref()) };
+        let new_track = CachedTrack {
+            hash,
+            size,
+            track: track_ptr,
+            stacking,
+            drawn: None,
+        };
 
         let (gone, old_engine, generation) = {
             let mut guard = self.state.lock().expect("libass state lock");
             let (gone, old_engine) = if let Some(mut fresh) = fresh_engine.take() {
-                let gone = fresh.show(CachedTrack {
-                    hash,
-                    size,
-                    track: track_ptr,
-                });
+                let gone = fresh.show(new_track);
                 let old = guard.engine.replace(fresh);
                 (gone, old)
             } else {
                 let engine = guard.engine.as_mut().expect("existing engine");
-                let gone = engine.show(CachedTrack {
-                    hash,
-                    size,
-                    track: track_ptr,
-                });
+                let gone = engine.show(new_track);
                 (gone, None)
             };
             guard.redraw = true;
@@ -749,14 +788,11 @@ impl LibassRenderer {
         let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
         let mut change: c_int = 0;
 
-        let (images, cost) = {
+        let (images, replayed, cost) = {
             let engine = guard.engine.as_mut().expect("engine present");
             engine.ensure_sizes(width, height, video_width, video_height, par);
             let track = engine.current().expect("track present");
-            // SAFETY: `engine.renderer` and `track` are valid and guarded by `self.state`.
-            let images = unsafe {
-                sys::ass_render_frame(engine.renderer.as_ptr(), track.as_ptr(), ms, &mut change)
-            };
+            let (images, replayed) = engine.draw(ms, &mut change);
             let mut cost = RenderCost::default();
             if count_enabled {
                 let started = Instant::now();
@@ -764,8 +800,9 @@ impl LibassRenderer {
                 unsafe { count_render_cost(&mut cost, &*track.as_ptr(), ms, images) };
                 cost.count_milliseconds = started.elapsed().as_secs_f64() * 1000.0;
             }
-            (images, cost)
+            (images, replayed, cost)
         };
+        guard.redraw |= replayed;
 
         let wx0 = window.x.clamp(0, width);
         let wy0 = window.y.clamp(0, height);
@@ -945,10 +982,15 @@ impl LibassRenderer {
     pub fn notify_events_modified(&self, first_eid: i32) {
         let mut guard = self.state.lock().expect("libass state lock");
         if let Some(engine) = guard.engine.as_mut()
-            && let Some(track) = engine.current()
+            && let Some(current) = engine.tracks.first_mut()
         {
             // SAFETY: `track` is valid under lock.
-            unsafe { sys::ass_track_events_modified(track.as_ptr(), first_eid) };
+            unsafe {
+                sys::ass_track_events_modified(current.track.as_ptr(), first_eid);
+                sys::ass_track_reset_layout_state(current.track.as_ptr());
+                current.stacking = stacking_of(current.track.as_ref());
+            }
+            current.drawn = None;
             guard.redraw = true;
         }
     }
@@ -1028,19 +1070,11 @@ impl LibassRenderer {
         let mut change: c_int = 0;
 
         guard.last_render_pooled = false;
-        let (images, cost_opt) = {
+        let (images, replayed, cost_opt) = {
             let engine = guard.engine.as_mut().expect("engine present");
             engine.ensure_sizes(fw, fh, sw, sh, par);
             let track = engine.current().expect("track present");
-            // SAFETY: `engine.renderer` and `track` are valid under lock.
-            let images = unsafe {
-                sys::ass_render_frame(
-                    engine.renderer.as_ptr(),
-                    track.as_ptr(),
-                    pts_ms,
-                    &mut change,
-                )
-            };
+            let (images, replayed) = engine.draw(pts_ms, &mut change);
             let cost_opt = if count_enabled {
                 let c_start = Instant::now();
                 let mut c = RenderCost::default();
@@ -1058,8 +1092,9 @@ impl LibassRenderer {
             } else {
                 None
             };
-            (images, cost_opt)
+            (images, replayed, cost_opt)
         };
+        guard.redraw |= replayed;
 
         if change == 0 && !guard.redraw {
             return Ok(SubtitleRenderStatus::Unchanged);
@@ -1163,16 +1198,8 @@ impl LibassRenderer {
         let engine = guard.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
         let track = engine.current().expect("track present");
-        // SAFETY: `engine.renderer` and `track` are valid under lock.
-        let images = unsafe {
-            sys::ass_render_frame(
-                engine.renderer.as_ptr(),
-                track.as_ptr(),
-                pts_ms,
-                &mut change,
-            )
-        };
-        if change == 0 && !force_redraw {
+        let (images, replayed) = engine.draw(pts_ms, &mut change);
+        if change == 0 && !force_redraw && !replayed {
             return Ok(SubtitleAtlasStatus::Unchanged);
         }
         let cost_opt = if count_enabled {
@@ -1577,6 +1604,28 @@ fn is_vector_clip_tag(tag: &str) -> bool {
     };
     let args = rest.find(')').map_or(rest, |end| &rest[..end]);
     args.bytes().any(|b| matches!(b, b'm' | b'M' | b'n' | b'N'))
+}
+
+/// # Safety
+/// `track` must come from libass, with nobody changing it meanwhile.
+unsafe fn stacking_of(track: &ASS_Track) -> Stacking {
+    let count = track.n_events.max(0) as usize;
+    if count == 0 || track.events.is_null() {
+        return Stacking::default();
+    }
+    // SAFETY: libass guarantees `events` has `n_events` valid entries.
+    let events = unsafe { std::slice::from_raw_parts(track.events, count) };
+    Stacking::of(events.iter().map(|event| ShownLine {
+        layer: event.layer,
+        start: event.start,
+        end: event.start + event.duration,
+        text: if event.text.is_null() {
+            &[]
+        } else {
+            // SAFETY: libass guarantees `text` is NUL-terminated.
+            unsafe { CStr::from_ptr(event.text) }.to_bytes()
+        },
+    }))
 }
 
 unsafe fn count_render_cost(
