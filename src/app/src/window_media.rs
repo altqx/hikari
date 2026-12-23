@@ -14,6 +14,7 @@ use hikari_shell::{
 
 use crate::audio_wiring::{self, AppAudioHandle, main_dock_window};
 use crate::chapters_wiring;
+use crate::video_questions;
 use crate::video_wiring::{self, LiveVideoHandle};
 
 /// What each shell window has loaded: one value of a type per window.
@@ -153,6 +154,7 @@ pub(crate) fn install(cx: &mut App) {
     cx.observe_global::<ActiveShellWindow>(|cx| {
         video_wiring::publish_window_video(cx);
         audio_wiring::publish_window_audio(cx);
+        video_questions::check_waiting_video(cx);
     })
     .detach();
     cx.on_window_closed(|cx, _| cx.defer(forget_closed_windows))

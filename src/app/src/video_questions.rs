@@ -9,7 +9,8 @@ use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
-    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, ask_question,
+    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, active_shell_window,
+    ask_question,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::perspective;
@@ -28,7 +29,8 @@ use crate::lifecycle::{Answer, Sizes, ask_resolution};
 use crate::media_commands::{post_notice, translate, translate_args};
 use crate::video_wiring::LiveVideoHandle;
 use crate::window_media::{
-    for_window, media_window, video_panel_of, window_state, window_video_panel,
+    default_window_state, for_window, media_window, video_panel_of, window_state,
+    window_video_panel,
 };
 use crate::windows::handle_of;
 
@@ -39,9 +41,25 @@ struct Question {
     left: SettingValue,
 }
 
-/// Compares the video that just opened with the edited subtitles, as qt-final's `checkShownVideo`:
-/// fixes what the settings say to fix and asks about the rest.
+#[derive(Default)]
+struct UncheckedVideo(bool);
+
+/// Checks the video that just opened, or puts that off until its window is the active one.
 pub(crate) fn check_opened_video(cx: &mut App) {
+    default_window_state::<UncheckedVideo>(cx).0 = true;
+    check_waiting_video(cx);
+}
+
+pub(crate) fn check_waiting_video(cx: &mut App) {
+    if media_window(cx) == active_shell_window(cx)
+        && std::mem::take(&mut default_window_state::<UncheckedVideo>(cx).0)
+    {
+        compare_with_subtitles(cx);
+    }
+}
+
+/// qt-final's `checkShownVideo`: fixes what the settings say to fix and asks about the rest.
+fn compare_with_subtitles(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
