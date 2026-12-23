@@ -787,21 +787,29 @@ impl Keymap {
     }
 
     fn rebuild_dispatch(&mut self) {
-        self.dispatch.clear();
-        let (scripts, built_ins): (Vec<_>, Vec<_>) = self
+        let mut claims: Vec<_> = self
             .bindings
             .iter()
-            .partition(|(action, _)| action.starts_with(SCRIPT_ACTION));
-        for (action, slots) in scripts.into_iter().chain(built_ins) {
-            for (idx, slot) in slots.iter().enumerate() {
-                if let Some(accel) = slot.as_deref()
-                    && let Some(ks) = parse_accel(accel)
-                    && let Some(key) = NormalizedKey::from_keystroke(&ks)
-                {
-                    self.dispatch
-                        .insert((HotkeyWindow::ALL[idx], key), action.clone());
-                }
-            }
+            .flat_map(|(action, slots)| {
+                let id = hotkey_id_of(action);
+                HotkeyWindow::ALL
+                    .into_iter()
+                    .zip(slots)
+                    .filter_map(move |(window, slot)| {
+                        let accel = slot.as_deref()?;
+                        let key = NormalizedKey::from_keystroke(&parse_accel(accel)?)?;
+                        let is_script = action.starts_with(SCRIPT_ACTION);
+                        let is_default = id.is_some_and(|id| {
+                            same_chord(default_hotkey(HotkeyKey { id, window }), accel)
+                        });
+                        Some(((is_script, is_default, id, action), (window, key)))
+                    })
+            })
+            .collect();
+        claims.sort_unstable_by_key(|&(rank, _)| rank);
+        self.dispatch.clear();
+        for ((_, _, _, action), key) in claims {
+            self.dispatch.entry(key).or_insert_with(|| action.clone());
         }
         self.generation = self.generation.wrapping_add(1);
     }

@@ -32,9 +32,9 @@ use hikari_shell::{
     VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest, VideoToolChrome,
     VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme, colour_to_rgba,
-    command_window, is_playback_taken, media_session_in, note_window_panel, open_shortcut_gesture,
-    program_direction, run_timing_key, shared_session, shown_session, take_playback,
-    window_or_app_value,
+    command_window, is_playback_taken, key_dispatch_context, media_session_in, note_window_panel,
+    open_shortcut_gesture, program_direction, run_timing_key, shared_session, shown_session,
+    take_playback, window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2696,7 +2696,8 @@ impl VideoPanelView {
             self.answer_association_offer(2, window, cx);
             return;
         }
-        if ev.keystroke.key == "enter" && self.is_zoom_mode(cx) {
+        let typing = key_dispatch_context(&window.context_stack(), cx).in_text_field;
+        if !typing && ev.keystroke.key == "enter" && self.is_zoom_mode(cx) {
             self.toggle_zoom_mode(cx);
             return;
         }
@@ -2722,17 +2723,17 @@ impl VideoPanelView {
             .is_some_and(|prefs| prefs.allow_numpad_hotkeys);
         let resolved = if let Some(local) = self.local_keymap.as_ref() {
             local
-                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
+                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, typing, allow_numpad)
                 .map(str::to_owned)
         } else if let Some(keymap_handle) = cx.try_global::<KeymapHandle>() {
             keymap_handle
                 .0
                 .read(cx)
-                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
+                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, typing, allow_numpad)
                 .map(str::to_owned)
         } else {
             Keymap::with_defaults()
-                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
+                .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, typing, allow_numpad)
                 .map(str::to_owned)
         };
         let resolved =
@@ -2759,10 +2760,16 @@ impl VideoPanelView {
                 return;
             }
         }
-        if self.fullscreen && matches!(ev.keystroke.key.as_str(), "escape" | "b" | "f") {
+        let leaves = match ev.keystroke.key.as_str() {
+            "escape" => true,
+            "b" | "f" => !typing,
+            _ => false,
+        };
+        if self.fullscreen && leaves {
             self.exit_fullscreen_in_window(Some(window), cx);
             cx.stop_propagation();
         } else if !self.fullscreen
+            && !typing
             && ev.keystroke.key == "f"
             && !ev.keystroke.modifiers.modified()
             && self.has_video(cx)
