@@ -791,9 +791,11 @@ impl ComboList {
         window: &Window,
         cx: &mut App,
     ) -> ListWindow {
+        let wanted = self.wanted(window, cx);
         let place = ListPlace {
             face,
-            wanted: self.wanted(window, cx),
+            wanted,
+            height_at_first: wanted.height,
             gap: px(0.0),
         };
         let host = window.window_handle();

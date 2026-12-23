@@ -64,6 +64,16 @@ pub(super) fn room_for(items: &[SharedString], window: &Window, cx: &App) -> Siz
     )
 }
 
+/// The height the list of `items` has under `filter`.
+pub(super) fn height_with(filter: &str, items: &[SharedString], cx: &App) -> Pixels {
+    height_for(matching(items, filter).len(), has_filter(items), cx)
+}
+
+/// What a key adds to the filter.
+pub(super) fn filter_text(event: &KeyDownEvent) -> Option<&str> {
+    typed(event).or_else(|| (event.keystroke.key == "space").then_some(" "))
+}
+
 fn matching(items: &[SharedString], filter: &str) -> Vec<usize> {
     let filter = filter.to_lowercase();
     (0..items.len())
@@ -181,9 +191,9 @@ impl DropdownList {
         if self.key(event, window, cx) {
             return;
         }
-        if let (Some(letter), Some((field, _))) = (typed(event), &self.filter) {
+        if let (Some(text), Some((field, _))) = (filter_text(event), &self.filter) {
             let filter = field.update(cx, |field, cx| {
-                field.insert(letter.to_owned(), window, cx);
+                field.insert(text.to_owned(), window, cx);
                 field.value()
             });
             self.filter_by(&filter, window, cx);

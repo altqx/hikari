@@ -286,7 +286,12 @@ impl ScriptDialogView {
                     "checkbox" => Widget::Check(cx.focus_handle().tab_stop(true)),
                     "dropdown" => {
                         let name = controller.name_for(index);
-                        let list = cx.new(|cx| ScriptDropdown::new(&spec.items, name, dir, cx));
+                        let control = &controller.controls()[index];
+                        let list = cx.new(|cx| {
+                            let mut list = ScriptDropdown::new(&spec.items, name, dir, cx);
+                            list.show(control.selected, &control.text, cx);
+                            list
+                        });
                         cx.subscribe(&list, move |this, _, Picked(item), cx| {
                             if let Some(control) = this.controller.control_mut(index) {
                                 control.select(*item);
@@ -1858,7 +1863,8 @@ mod tests {
         let host_i18n = i18n.clone();
         let (_, main) = cx.add_window_view(|_, _| DialogHost::new(host_i18n));
         let dialog = main
-            .update(|_, cx| open_script_dialog(two_row_dialog(&items), i18n, cx))
+            .cx
+            .update(|cx| open_script_dialog(two_row_dialog(&items), i18n, cx))
             .expect("the window has a dialog host");
         main.run_until_parked();
         let own = main.update(|_, cx| dialog.window.window(cx)).expect("open");

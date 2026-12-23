@@ -20,6 +20,8 @@ pub struct ListPlace {
     pub face: Bounds<Pixels>,
     /// Room for every item; the window gets less when the screen has less.
     pub wanted: Size<Pixels>,
+    /// Less than `wanted` when a filter hides some items from the start.
+    pub height_at_first: Pixels,
     pub gap: Pixels,
 }
 
@@ -31,7 +33,9 @@ impl ListPlace {
         origin: Option<Point<Pixels>>,
         screen: Bounds<Pixels>,
     ) -> PopupWindowSpec {
-        let Self { face, wanted, gap } = *self;
+        let Self {
+            face, wanted, gap, ..
+        } = *self;
         let anchor_screen = Bounds::new(origin.unwrap_or_default() + face.origin, face.size);
         let edges = gap + SCREEN_MARGIN;
         let below = screen.bottom() - anchor_screen.bottom() - edges;
@@ -86,6 +90,8 @@ impl ListWindow {
             display.map_or_else(|| window.bounds(), |display| display.visible_bounds()),
         );
         list.spec.set(Some(spec));
+        let mut first = spec;
+        first.size.height = spec.size.height.min(place.height_at_first);
         let on_closed = Rc::new(Cell::new(Some(on_closed)));
         let over = Rc::clone(&list.over);
         let finish = move |cx: &mut App| {
@@ -98,7 +104,7 @@ impl ListWindow {
         let failed = finish.clone();
         let opened = list.clone();
         let opening = open_popup_window(
-            spec,
+            first,
             move |window, cx| {
                 opened.window.set(Some(window.window_handle()));
                 if opened.over.get() {
@@ -123,11 +129,13 @@ impl ListWindow {
         self.window.get()
     }
 
-    /// Makes the list's `window` as high as its rows now need, but never higher than it opened.
+    /// Makes the list's `window` as high as its rows now need, if there is room.
     pub fn fit(&self, height: Pixels, window: &mut Window) {
         if let Some(mut spec) = self.spec.get() {
             spec.size.height = spec.size.height.min(height);
-            resize_popup_window(window, &spec);
+            // X11 forgets the size of a window that isn't on the screen yet.
+            window.on_next_frame(move |window, _| resize_popup_window(window, &spec));
+            window.refresh();
         }
     }
 
@@ -171,6 +179,7 @@ mod tests {
             let place = ListPlace {
                 face: rect(10.0, face_top, 120.0, 24.0),
                 wanted: size(px(wanted.0), px(wanted.1)),
+                height_at_first: px(wanted.1),
                 gap: px(2.0),
             };
             let origin = window.map(|(x, y)| point(px(x), px(y)));

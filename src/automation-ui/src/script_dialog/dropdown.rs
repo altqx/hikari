@@ -12,7 +12,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{LayoutDirection, ListPlace, ListWindow, LocaleDirectionExt as _};
 
-use super::dropdown_list::{DropdownList, ListContent, has_filter, room_for};
+use super::dropdown_list::{
+    DropdownList, ListContent, filter_text, has_filter, height_with, room_for,
+};
 
 const GAP: f32 = 2.0;
 
@@ -116,6 +118,7 @@ impl ScriptDropdown {
         let place = ListPlace {
             face,
             wanted: room_for(&self.items, window, cx),
+            height_at_first: height_with(filter, &self.items, cx),
             gap: px(GAP),
         };
         let content = ListContent {
@@ -144,6 +147,22 @@ impl ScriptDropdown {
         cx.notify();
     }
 
+    /// Opens the list once the dialog has scrolled its newly focused control into view, which it
+    /// does in the first of the next two frames.
+    fn open_when_in_view(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.list.is_none() {
+                        this.open("", window, cx);
+                    }
+                });
+            });
+        });
+        window.refresh();
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         if let Some(list) = self.list.take() {
             list.window.close(cx);
@@ -156,7 +175,7 @@ impl ScriptDropdown {
         let own = list.window.window();
         let Some(own) = own.and_then(|own| own.downcast::<DropdownList>()) else {
             if has_filter(&self.items) {
-                (list.filter.borrow_mut()).push_str(typed(event).unwrap_or_default());
+                (list.filter.borrow_mut()).push_str(filter_text(event).unwrap_or_default());
             }
             return;
         };
@@ -285,11 +304,13 @@ impl Render for ScriptDropdown {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    window.focus(&this.focus, cx);
                     if this.list.is_some() {
                         this.close(cx);
-                    } else {
+                    } else if this.focus.is_focused(window) {
                         this.open("", window, cx);
+                    } else {
+                        window.focus(&this.focus, cx);
+                        this.open_when_in_view(window, cx);
                     }
                     window.prevent_default();
                 }),
