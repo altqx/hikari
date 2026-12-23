@@ -2,28 +2,36 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, PathBuilder, Pixels, ScrollEvent, SharedString, Size, Stateful, TextRun,
-    Window, anchored, canvas, deferred, div, point, prelude::*, px, size, svg,
+    AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, Entity, FontWeight, Hsla,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollDelta,
+    ScrollEvent, SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
 use hikari_shell::controls::{
-    ComboPopupList, ControlColours, focus_outline, tab_focused, with_tooltip,
+    ComboPopupList, ControlColours, focus_outline, forget_tab_focus, tab_focused, with_tooltip,
 };
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
-    active_theme, colour_to_rgba, program_direction,
+    active_theme, colour_to_rgba, open_button_shortcut_gesture, program_direction,
 };
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
+mod as_it_was;
+mod folded_menu;
 mod inspector;
 mod popovers;
+mod run_strip;
 mod strip;
+mod suggestions;
 
 use super::EditorPanel;
-use crate::fields::{EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role};
+use crate::fields::{
+    DraggedField, EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role,
+};
 use crate::tag_buttons::visual_button_indices;
+use crate::tag_popup::LINES_PER_NOTCH;
 
 pub(super) const COLUMN_MARGIN_X: f32 = 8.0;
 const STRIP_SPACING: f32 = 2.0;
@@ -157,6 +165,10 @@ fn shortcut_text(action: &str, cx: &App) -> Option<String> {
         .keymap()
         .display_shortcut_for(action, Some(HotkeyWindow::Editor))
         .filter(|keys| !keys.is_empty())
+}
+
+fn tool_focus_outline(cx: &App) -> Div {
+    focus_outline(ThemeMetrics::RADIUS, 0.0, &ControlColours::active(cx))
 }
 
 fn tool_frame(
@@ -319,6 +331,7 @@ fn check_mark(colour: Colour) -> impl IntoElement + use<> {
 struct FieldLook {
     enabled: bool,
     focused: bool,
+    tabbed: bool,
     open: bool,
     pending: bool,
     hover_fill: bool,
@@ -333,6 +346,8 @@ fn field_background(
     let roles = active_theme(cx).roles;
     let border = if !look.enabled {
         roles.disabled()
+    } else if look.pending {
+        roles.warning()
     } else if look.focused || look.open {
         roles.accent()
     } else {
@@ -350,7 +365,7 @@ fn field_background(
         .border_1()
         .border_color(colour_to_rgba(border))
         .when(look.enabled, |el| {
-            let edged = !look.focused && !look.open;
+            let edged = !look.focused && !look.open && !look.pending;
             el.hover(move |s| {
                 let s = if edged {
                     s.border_color(colour_to_rgba(hover))
@@ -374,6 +389,13 @@ fn field_background(
                     .border_1()
                     .border_color(colour_to_rgba(warning)),
             )
+        })
+        .when(look.tabbed, |el| {
+            el.child(focus_outline(
+                ThemeMetrics::RADIUS,
+                1.0,
+                &ControlColours::active(cx),
+            ))
         })
 }
 
@@ -472,6 +494,19 @@ impl EditorPanel {
             + self.inspector_layout().height
             + gaps as f32 * COLUMN_SPACING;
         size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
+    }
+
+    fn sets_shortcut(
+        &self,
+        action: &str,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        click.modifiers().shift
+            && self.state.editable()
+            && self.state.has_line()
+            && open_button_shortcut_gesture(action, HotkeyWindow::Editor, false, window, cx)
     }
 
     fn mapped_tip(&self, text: &str, action: &str, cx: &App) -> SharedString {
@@ -712,12 +747,11 @@ impl EditorPanel {
     }
 }
 
-fn wheel_notches(event: &ScrollEvent, rest: &mut f32) -> i32 {
-    let dy = match event.delta {
-        gpui::ScrollDelta::Lines(l) => l.y * 120.0,
-        gpui::ScrollDelta::Pixels(p) => f32::from(p.y) * 3.0,
+fn wheel_notches(delta: ScrollDelta, rest: &mut f32) -> i32 {
+    *rest += match delta {
+        ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH * 120.0,
+        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) * 3.0,
     };
-    *rest += dy;
     let notches = (*rest / 120.0).trunc();
     *rest -= notches * 120.0;
     notches as i32
@@ -728,5 +762,18 @@ fn tag_button_text(button: &hikari_editor_core::TagButton) -> &str {
         &button.tag
     } else {
         &button.name
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_wheel_notch_is_one_step() {
+        let mut rest = 0.0;
+        let mut turn = |lines: f32| wheel_notches(ScrollDelta::Lines(point(0.0, lines)), &mut rest);
+        assert_eq!([turn(3.0), turn(-3.0), turn(6.0)], [1, -1, 2]);
+        assert_eq!([turn(1.5), turn(1.5)], [0, 1]);
     }
 }

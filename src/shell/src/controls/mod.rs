@@ -35,8 +35,8 @@ pub use field::{
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
-    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, pressable, tab_focused,
-    tab_key_focused,
+    control_focus, control_scope, focus_as_tab, forget_tab_focus, mark_focused_as_tab, pressable,
+    tab_focused, tab_key_focused,
 };
 pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,

@@ -221,8 +221,11 @@ pub(crate) fn hue_strip(
                 .w_full()
                 .top(px(top))
                 .h(px(bottom - top))
-                .bg(gpui::rgba(from))
-                .child(fade(0.0, to))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(gpui::rgba(from), 0.0),
+                    linear_color_stop(gpui::rgba(to), 1.0),
+                ))
         }))
         .child(
             div()
