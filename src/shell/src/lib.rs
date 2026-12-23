@@ -26,6 +26,7 @@ pub mod font_catalog_bar;
 pub mod font_checks;
 pub mod font_family_box;
 pub mod fonts;
+pub mod generated_lines;
 pub mod guide;
 pub mod header_tools;
 pub mod held_key;
@@ -159,6 +160,7 @@ pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
 };
+pub use generated_lines::{GeneratedLinesChanged, GeneratedLinesStore, generated_lines};
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
