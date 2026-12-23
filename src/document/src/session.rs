@@ -281,8 +281,10 @@ impl DocumentSession {
         self.read_only = read_only;
     }
 
+    /// Whether edits are refused: by [`set_read_only`](Self::set_read_only), or because the file can't be written again.
     pub fn is_read_only(&self) -> bool {
-        self.read_only
+        let native = self.document().parts().native.as_ref();
+        self.read_only || native.is_some_and(|native| native.format().is_read_only())
     }
 
     pub fn set_protected(&mut self, protected: bool) {
@@ -368,7 +370,7 @@ impl DocumentSession {
     }
 
     pub fn edit_draft(&mut self, line: LineId, change: &DraftChange) -> bool {
-        if self.protected || self.read_only || self.document().line(line).is_none() {
+        if self.protected || self.is_read_only() || self.document().line(line).is_none() {
             return false;
         }
         if self.refuse_locked_draft(line) {
@@ -396,7 +398,7 @@ impl DocumentSession {
     }
 
     pub fn edit_draft_text(&mut self, line: LineId, text: Vec<u8>) -> bool {
-        if self.protected || self.read_only || self.document().line(line).is_none() {
+        if self.protected || self.is_read_only() || self.document().line(line).is_none() {
             return false;
         }
         if self.refuse_locked_draft(line) {
@@ -466,7 +468,7 @@ impl DocumentSession {
         let Some(committed) = self.document().line(line).cloned() else {
             return false;
         };
-        if self.protected || self.read_only || elsewhere || self.refuse_locked_draft(line) {
+        if self.protected || self.is_read_only() || elsewhere || self.refuse_locked_draft(line) {
             return false;
         }
         let was_dirty = self.is_dirty();
@@ -772,7 +774,7 @@ impl DocumentSession {
         if self.protected {
             return Err(CommandRefusal::Protected);
         }
-        if self.read_only {
+        if self.is_read_only() {
             return Err(CommandRefusal::ReadOnly);
         }
         if let Some(ref draft) = self.draft
@@ -887,7 +889,7 @@ impl DocumentSession {
 
     /// Starts a grouped edit transaction; nested calls share the outermost transaction and fold into one undo step.
     pub fn begin_transaction(&mut self, name: impl Into<Vec<u8>>) -> bool {
-        if self.protected || self.read_only {
+        if self.protected || self.is_read_only() {
             return false;
         }
         if let Some(ref mut tx) = self.transaction {
@@ -976,7 +978,7 @@ impl DocumentSession {
     }
 
     pub fn undo(&mut self) -> bool {
-        if self.protected || self.read_only {
+        if self.protected || self.is_read_only() {
             return false;
         }
         if self.draft.is_some()
@@ -993,7 +995,7 @@ impl DocumentSession {
     }
 
     pub fn redo(&mut self) -> bool {
-        if self.protected || self.read_only || self.draft.is_some() || !self.can_redo() {
+        if self.protected || self.is_read_only() || self.draft.is_some() || !self.can_redo() {
             return false;
         }
         let Some(selection) = self.history.redo() else {
@@ -1003,7 +1005,7 @@ impl DocumentSession {
     }
 
     pub fn go_to(&mut self, step: usize) -> bool {
-        if self.protected || self.read_only {
+        if self.protected || self.is_read_only() {
             return false;
         }
         if self.draft.is_some() {

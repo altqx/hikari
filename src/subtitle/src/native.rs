@@ -58,6 +58,11 @@ pub trait NativeFormat: Any + Send + Sync {
         place: SavePlace<'_>,
     ) -> Option<NativeCopy>;
 
+    /// Whether nothing in the Document can change, because the format couldn't write it again.
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
     fn lock_of(&self, line: LineId) -> Option<LockReason>;
 
     /// The locked Lines that `after`, an edited copy of `before`, changed, removed or moved.

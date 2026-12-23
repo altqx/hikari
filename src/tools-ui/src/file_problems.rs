@@ -8,7 +8,7 @@ use gpui::{
     Styled as _, StyledText, div, px,
 };
 use hikari_document::SubtitleDocument;
-use hikari_hss::{CURRENT_VERSION, HssDiagnosticKind, HssSeverity, IncludeError};
+use hikari_hss::{HssDiagnosticKind, HssSeverity, IncludeError};
 use hikari_hss_session::{
     FilePlace, FileProblem, FileProblemCause, FileProblems, IncludeProblem, NearestLine,
 };
@@ -54,137 +54,87 @@ pub(crate) fn sentence(problem: &FileProblem, i18n: &I18n) -> String {
 
 fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
     use HssDiagnosticKind as Kind;
-    let text = |value: &'_ str| FluentValue::from(value.to_owned());
-    let number = |value: usize| FluentValue::from(value as i64);
+    let one = |name, value: &str| vec![(name, FluentValue::from(value.to_owned()))];
     match kind {
-        Kind::InvalidUtf8 => ("hss-problem-not-utf-8", vec![]),
-        Kind::InputTooLarge { limit, .. } => (
-            "hss-problem-file-too-large",
-            vec![("limit", number(limit >> 20))],
-        ),
-        Kind::BlockLimitExceeded { limit } => (
-            "hss-problem-too-many-blocks",
-            vec![("limit", number(*limit))],
-        ),
-        Kind::FieldLimitExceeded { limit } => (
-            "hss-problem-too-many-fields",
-            vec![("limit", number(*limit))],
-        ),
-        Kind::BodyLineLimitExceeded { limit } => {
-            ("hss-problem-too-many-rows", vec![("limit", number(*limit))])
-        }
-        Kind::MissingHeader => (
-            "hss-problem-no-first-row",
-            vec![(
-                "first",
-                text(&format!("HikariSub Source {CURRENT_VERSION}")),
-            )],
-        ),
-        Kind::InvalidHeader => ("hss-problem-no-version", vec![]),
+        Kind::InvalidUtf8 => ("hss-problem-not-utf8", vec![]),
+        Kind::InputTooLarge { .. }
+        | Kind::BlockLimitExceeded { .. }
+        | Kind::FieldLimitExceeded { .. }
+        | Kind::BodyLineLimitExceeded { .. } => ("hss-problem-too-large", vec![]),
+        Kind::MissingHeader | Kind::InvalidHeader => ("hss-problem-first-line", vec![]),
         Kind::UnsupportedVersion { .. } | Kind::UnsupportedEngine { .. } => {
             ("hss-problem-newer-version", vec![])
         }
-        Kind::UnknownRequiredFeature { feature } => (
-            "hss-problem-unknown-feature",
-            vec![("feature", text(feature))],
-        ),
-        Kind::UnsupportedTextFormat { format } => (
-            "hss-problem-unknown-text-format",
-            vec![("format", text(format))],
-        ),
-        Kind::GitConflictMarker => ("hss-problem-conflict-marker", vec![]),
-        Kind::SyntaxError => ("hss-problem-unreadable-row", vec![]),
-        Kind::HeaderFlagNotAllowed { key } => {
-            ("hss-problem-value-missing", vec![("key", text(key))])
+        Kind::UnknownRequiredFeature { feature } => {
+            ("hss-problem-unknown-feature", one("name", feature))
         }
-        Kind::HeaderBodyNotAllowed { key } => {
-            ("hss-problem-value-on-next-row", vec![("key", text(key))])
-        }
+        Kind::UnsupportedTextFormat { format } => ("hss-problem-text-format", one("name", format)),
+        Kind::GitConflictMarker => ("hss-problem-git-conflict", vec![]),
+        Kind::SyntaxError => ("hss-problem-syntax", vec![]),
+        Kind::HeaderFlagNotAllowed { key } => ("hss-problem-needs-value", one("key", key)),
+        Kind::HeaderBodyNotAllowed { key } => ("hss-problem-no-body", one("key", key)),
         Kind::InvalidId { raw } if raw.is_empty() => ("hss-problem-id-missing", vec![]),
-        Kind::InvalidId { raw } => ("hss-problem-not-an-id", vec![("value", text(raw))]),
-        Kind::DuplicateId { original, .. } => (
-            "hss-problem-id-used-twice",
-            vec![("id", text(original.as_str()))],
-        ),
-        Kind::DanglingReference { field, target } => (
-            "hss-problem-names-nothing",
-            vec![("key", text(field)), ("id", text(target.as_str()))],
-        ),
-        Kind::RepeatedKey { key } => ("hss-problem-key-twice", vec![("key", text(key))]),
-        Kind::InvalidTime { raw } if raw.is_empty() => ("hss-problem-time-missing", vec![]),
-        Kind::InvalidTime { raw } => ("hss-problem-not-a-time", vec![("value", text(raw))]),
-        Kind::NegativeTimeNotAllowed { raw } => {
-            ("hss-problem-time-below-zero", vec![("value", text(raw))])
-        }
-        Kind::InvalidNumber { key, raw } => (
-            "hss-problem-not-a-number",
-            vec![("key", text(key)), ("value", text(raw))],
-        ),
-        Kind::InvalidColour { raw, .. } => ("hss-problem-not-a-colour", vec![("value", text(raw))]),
-        Kind::InvalidFieldValue { key, raw } if raw.is_empty() => {
-            ("hss-problem-value-missing", vec![("key", text(key))])
-        }
-        Kind::InvalidFieldValue { key, raw } => (
-            "hss-problem-wrong-value",
-            vec![("key", text(key)), ("value", text(raw))],
-        ),
-        Kind::MissingRequiredField { key } => ("hss-problem-key-missing", vec![("key", text(key))]),
-        Kind::DuplicateStyle { name } => ("hss-problem-style-twice", vec![("name", text(name))]),
-        Kind::DuplicatePlugin { plugin_id } => {
-            ("hss-problem-plugin-twice", vec![("name", text(plugin_id))])
-        }
-        Kind::DuplicateDefaultEdition => ("hss-problem-two-default-editions", vec![]),
-        Kind::DuplicateGeneratorForLine { line_id } => (
-            "hss-problem-two-effects-for-line",
-            vec![("id", text(line_id.as_str()))],
-        ),
-        Kind::ChapterParentCycle { .. } => ("hss-problem-chapter-in-itself", vec![]),
-        Kind::InvalidChapterParent { target, .. } => (
-            "hss-problem-chapter-parent-missing",
-            vec![("id", text(target.as_str()))],
-        ),
-        Kind::SyllableOrderDecreasing => ("hss-problem-syllable-too-early", vec![]),
-        Kind::SyllablePastBlockEnd => ("hss-problem-syllable-after-end", vec![]),
-        Kind::BodyEndsWithEmptyLine { key } => {
-            ("hss-problem-ends-with-empty-row", vec![("key", text(key))])
-        }
-        Kind::LineMissingText => ("hss-problem-line-without-text", vec![]),
-        Kind::LineMultipleText => ("hss-problem-line-text-twice", vec![]),
-        Kind::LineTextNotLast => ("hss-problem-line-text-not-last", vec![]),
-        Kind::UnknownField { key }
-        | Kind::UnknownFlag { flag: key }
-        | Kind::UnknownBlockKind { kind: key } => {
-            ("hss-problem-unknown-part", vec![("name", text(key))])
-        }
-        Kind::IncludeCycle { chain } => (
-            "hss-problem-include-cycle",
-            vec![("files", text(&chain.join(" → ")))],
-        ),
+        Kind::InvalidId { raw } => ("hss-problem-id", one("value", raw)),
+        Kind::DuplicateId { original, .. } => ("hss-problem-same-id", one("id", original.as_str())),
         Kind::IncludeCrossFileDuplicateId {
             id,
             first_file,
             second_file,
-        } => (
-            "hss-problem-include-same-id",
-            vec![
-                ("first", text(first_file)),
-                ("second", text(second_file)),
-                ("id", text(id.as_str())),
-            ],
-        ),
-        Kind::IncludePlayResMismatch { file } => {
-            ("hss-problem-include-resolution", vec![("file", text(file))])
+        } => same_id_sentence(id.as_str(), first_file, second_file),
+        Kind::DanglingReference { field, target } => {
+            let mut args = one("key", field);
+            args.extend(one("id", target.as_str()));
+            ("hss-problem-no-such-id", args)
         }
-        Kind::IncludeChaptersDropped { file } => {
-            ("hss-problem-include-chapters", vec![("file", text(file))])
+        Kind::RepeatedKey { key } => ("hss-problem-repeated", one("key", key)),
+        Kind::InvalidTime { raw } if raw.is_empty() => ("hss-problem-time-missing", vec![]),
+        Kind::InvalidTime { raw } => ("hss-problem-time", one("value", raw)),
+        Kind::NegativeTimeNotAllowed { raw } => ("hss-problem-negative-time", one("value", raw)),
+        Kind::InvalidFieldValue { key, raw } if raw.is_empty() => {
+            ("hss-problem-needs-value", one("key", key))
         }
-        Kind::ScriptPathDoesNotFitAss { path } => {
-            ("hss-problem-script-not-in-ass", vec![("file", text(path))])
+        Kind::InvalidNumber { key, raw }
+        | Kind::InvalidColour { key, raw }
+        | Kind::InvalidFieldValue { key, raw } => {
+            let mut args = one("key", key);
+            args.extend(one("value", raw));
+            ("hss-problem-value", args)
         }
-        Kind::ScriptFoundByImport { path } => {
-            ("hss-problem-script-found", vec![("file", text(path))])
+        Kind::MissingRequiredField { key } => ("hss-problem-missing", one("key", key)),
+        Kind::DuplicateStyle { name } => ("hss-problem-same-style", one("name", name)),
+        Kind::DuplicatePlugin { plugin_id } => ("hss-problem-same-plugin", one("name", plugin_id)),
+        Kind::DuplicateDefaultEdition => ("hss-problem-default-editions", vec![]),
+        Kind::DuplicateGeneratorForLine { line_id } => {
+            ("hss-problem-two-effects", one("id", line_id.as_str()))
         }
+        Kind::ChapterParentCycle { .. } | Kind::InvalidChapterParent { .. } => {
+            ("hss-problem-chapter-parent", vec![])
+        }
+        Kind::SyllableOrderDecreasing => ("hss-problem-syllable-order", vec![]),
+        Kind::SyllablePastBlockEnd => ("hss-problem-syllable-end", vec![]),
+        Kind::BodyEndsWithEmptyLine { key } => ("hss-problem-empty-end", one("key", key)),
+        Kind::LineMissingText => ("hss-problem-no-text", vec![]),
+        Kind::LineMultipleText | Kind::LineTextNotLast => ("hss-problem-text-last", vec![]),
+        Kind::UnknownField { key: name }
+        | Kind::UnknownFlag { flag: name }
+        | Kind::UnknownBlockKind { kind: name } => ("hss-problem-unknown", one("name", name)),
+        Kind::IncludeCycle { chain } => cycle_sentence(chain),
+        Kind::IncludePlayResMismatch { .. } => ("hss-problem-playres", vec![]),
+        Kind::IncludeChaptersDropped { .. } => ("hss-problem-chapters-dropped", vec![]),
+        Kind::ScriptPathDoesNotFitAss { path } => ("hss-problem-script-path", one("file", path)),
+        Kind::ScriptFoundByImport { path } => ("hss-problem-script-found", one("file", path)),
     }
+}
+
+fn cycle_sentence(chain: &[String]) -> (&'static str, Args<'static>) {
+    let files = FluentValue::from(chain.join(" → "));
+    ("hss-problem-include-cycle", vec![("files", files)])
+}
+
+fn same_id_sentence(id: &str, first: &str, second: &str) -> (&'static str, Args<'static>) {
+    let args = [("first", first), ("second", second), ("id", id)];
+    let args = args.map(|(name, value)| (name, FluentValue::from(value.to_owned())));
+    ("hss-problem-include-same-id", args.into())
 }
 
 fn named_file_sentence<'a>(path: &str, error: &IncludeError) -> (&'static str, Args<'a>) {
@@ -197,10 +147,7 @@ fn named_file_sentence<'a>(path: &str, error: &IncludeError) -> (&'static str, A
         IncludeError::InvalidPath(path) => ("hss-problem-file-unreadable", file(path)),
         IncludeError::Io(_) if path.is_empty() => ("hss-problem-include-unreadable", vec![]),
         IncludeError::Io(_) => ("hss-problem-file-unreadable", file(path)),
-        IncludeError::Cycle(chain) => (
-            "hss-problem-include-cycle",
-            vec![("files", FluentValue::from(chain.join(" → ")))],
-        ),
+        IncludeError::Cycle(chain) => cycle_sentence(chain),
         IncludeError::DepthLimitExceeded { .. }
         | IncludeError::FileLimitExceeded { .. }
         | IncludeError::ByteLimitExceeded { .. } => ("hss-problem-includes-too-large", vec![]),
@@ -214,14 +161,7 @@ fn named_file_sentence<'a>(path: &str, error: &IncludeError) -> (&'static str, A
             id,
             first_file,
             second_file,
-        } => (
-            "hss-problem-include-same-id",
-            vec![
-                ("first", FluentValue::from(first_file.clone())),
-                ("second", FluentValue::from(second_file.clone())),
-                ("id", FluentValue::from(id.as_str().to_owned())),
-            ],
-        ),
+        } => same_id_sentence(id.as_str(), first_file, second_file),
     }
 }
 
