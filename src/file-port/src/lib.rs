@@ -124,8 +124,21 @@ fn temp_path_for(target: &Path, permit: PermitId) -> PathBuf {
     } else {
         name.push("hikari");
     }
-    name.push(format!(".hikari-tmp-{pid}-{}", permit.0));
+    name.push(format!("{TEMP_MARK}{pid}-{}", permit.0));
     target.with_file_name(name)
+}
+
+const TEMP_MARK: &str = ".hikari-tmp-";
+
+/// Whether `path` is the temporary file of a save.
+pub fn is_temporary_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    name.starts_with('.')
+        && name
+            .rsplit_once(TEMP_MARK)
+            .and_then(|(_, numbers)| numbers.split_once('-'))
+            .is_some_and(|(process, permit)| is_number(process) && is_number(permit))
 }
 
 /// The temporary file takes what of an existing `target` a replacement would lose.
@@ -384,6 +397,21 @@ impl Drop for FilePort {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn only_the_temporary_file_of_a_save_counts_as_one() {
+        let made = temp_path_for(Path::new("ep01.hss"), PermitId(7));
+        assert!(is_temporary_file(&format!("ep/{}", made.display())));
+        for own in [
+            "ep01.hss",
+            "ep.hikari-tmp-1-2",
+            ".ep.hikari-tmp-1-2/ep01.hss",
+            ".ep.hikari-tmp-notes",
+            ".ep.hikari-tmp-1-2.hss",
+        ] {
+            assert!(!is_temporary_file(own), "{own}");
+        }
+    }
 
     #[test]
     fn a_held_destination_is_waited_for_and_a_failed_replacement_leaves_it_alone() {
