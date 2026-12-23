@@ -4,11 +4,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point,
-    Render, ScrollHandle, SharedString, Size, Stateful, StyledText, Subscription, TextRun,
-    UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point, prelude::*,
-    px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton,
+    Pixels, Point, Render, ScrollHandle, SharedString, Size, Stateful, StyledText, Subscription,
+    TextRun, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point,
+    prelude::*, px, size,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp, TextDecoration,
@@ -21,7 +21,8 @@ use hikari_editor_core::SyntaxRun;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, HkTooltip as _, ProgressBar, ScrollBar, SpinBox,
-    SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextField, ToolButton, icon_element, padded_text_area, rgba,
+    SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextField, ToolButton, control_focus, control_scope,
+    focus_as_tab, focus_outline, icon_element, padded_text_area, pressable, rgba, tab_focused,
     with_opacity,
 };
 use hikari_shell::{
@@ -51,6 +52,7 @@ const TEXT_MIN_HEIGHT: f32 = 64.0;
 const TEXT_MAX_ROWS: usize = 100_000;
 const COMPLETION_ROW: f32 = 26.0;
 const COMPLETION_ROWS: f32 = 8.0;
+const ROWS_BEFORE_MEASURED: usize = 40;
 const TIP_DELAY: Duration = Duration::from_millis(600);
 const LAYER_LIMIT: i64 = 10_000_000;
 const TRUST_GUIDE_PANEL: &str = "NodeGraph";
@@ -251,6 +253,25 @@ fn text_width(window: &Window, cx: &App, text: &str) -> f32 {
     f32::from(line.width).ceil()
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct PreviewPlace {
+    top: Pixels,
+    row: Pixels,
+}
+
+impl PreviewPlace {
+    fn rows_in_view(self, count: usize, scroll: &ScrollHandle) -> Range<usize> {
+        if self.row <= px(0.0) {
+            return 0..count.min(ROWS_BEFORE_MEASURED);
+        }
+        let top = -scroll.offset().y - self.top;
+        let bottom = top + scroll.bounds().size.height;
+        let first = ((top / self.row).floor().max(0.0) as usize).min(count);
+        let last = ((bottom / self.row).ceil().max(0.0) as usize).min(count);
+        first..last.max(first)
+    }
+}
+
 type Anchor = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 fn record(anchor: &Anchor) -> impl IntoElement {
@@ -351,7 +372,7 @@ struct Shown {
     preview_kept: bool,
     preview_pending: bool,
     preview_ms: f64,
-    preview: Vec<PreviewLineRow>,
+    preview_count: usize,
     progress: Option<TemplateRunProgress>,
 }
 
@@ -388,7 +409,7 @@ impl Shown {
             preview_kept: c.preview_kept(),
             preview_pending: c.preview_pending(session),
             preview_ms: c.preview_ms(),
-            preview: c.preview_lines(),
+            preview_count: c.preview_count(),
             progress: editor.run_progress(),
         }
     }
@@ -398,11 +419,25 @@ impl Shown {
     }
 }
 
+struct Picker {
+    focus: FocusHandle,
+    back: Option<FocusHandle>,
+}
+
+struct PickerRow {
+    id: String,
+    text: SharedString,
+    keyword: &'static str,
+    on: bool,
+    radio: bool,
+}
+
 /// The Template editor panel (`TemplateEditor.qml`): the file's karaoke templates, the chosen
 /// one's fields and text, and a preview of all of them on one karaoke line.
 pub struct TemplateEditorView {
     editor: Entity<TemplateEditor>,
     focus: FocusHandle,
+    list_focus: FocusHandle,
     effect: Entity<InputState>,
     layer: Entity<SpinBox>,
     text: Entity<TextareaState>,
@@ -410,7 +445,7 @@ pub struct TemplateEditorView {
     completion: Option<Completion>,
     inserted: Option<String>,
     cursor: usize,
-    picker_open: bool,
+    picker: Option<Picker>,
     menu: Option<OpenMenu>,
     preview_unfolded: bool,
     line_loop: LineLoop,
@@ -423,6 +458,7 @@ pub struct TemplateEditorView {
     list_scroll: ScrollHandle,
     body_scroll: ScrollHandle,
     completion_scroll: ScrollHandle,
+    preview_place: Rc<Cell<PreviewPlace>>,
     _menu_closed: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -496,6 +532,7 @@ impl TemplateEditorView {
         let mut this = Self {
             editor,
             focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             effect,
             layer,
             text,
@@ -503,7 +540,7 @@ impl TemplateEditorView {
             completion: None,
             inserted: None,
             cursor: 0,
-            picker_open: false,
+            picker: None,
             menu: None,
             preview_unfolded: false,
             line_loop: LineLoop::default(),
@@ -516,6 +553,7 @@ impl TemplateEditorView {
             list_scroll: ScrollHandle::new(),
             body_scroll: ScrollHandle::new(),
             completion_scroll: ScrollHandle::new(),
+            preview_place: Rc::default(),
             _menu_closed: None,
             _subscriptions: subscriptions,
         };
@@ -903,15 +941,8 @@ impl TemplateEditorView {
         Some(row.into_any_element())
     }
 
-    fn status_text(&self, narrow: bool, cx: &App) -> Option<SharedString> {
-        let (applied, changed, number) = self.read(cx, |c, session| {
-            (
-                c.last_apply().cloned(),
-                c.changed_count(session),
-                c.changed_number(session),
-            )
-        })?;
-        if let Some(applied) = applied {
+    fn status_text(&self, shown: &Shown, narrow: bool, cx: &App) -> Option<SharedString> {
+        if let Some(applied) = self.editor.read(cx).controller().last_apply() {
             let lines = usize::try_from(applied.lines).unwrap_or_default();
             let from = karaoke_lines(cx, usize::try_from(applied.karaoke_lines).unwrap_or(0));
             return Some(if applied.problems > 0 {
@@ -930,18 +961,19 @@ impl TemplateEditorView {
                 )
             });
         }
-        match changed {
-            0 => None,
+        let mut changed = shown.rows.iter().filter(|row| row.changed);
+        let number = changed.next()?.number;
+        match changed.count() + 1 {
             _ if narrow => Some(tr(cx, "template-editor-changes-not-applied")),
             1 => Some(tr_args(
                 cx,
                 "template-editor-line-changed-since-the-last",
                 &[&number.to_string()],
             )),
-            _ => Some(tr_count(
+            count => Some(tr_count(
                 cx,
                 "template-editor-template-lines-changed-since-the",
-                changed,
+                count,
                 &[],
             )),
         }
@@ -1125,13 +1157,37 @@ impl TemplateEditorView {
             .into_any_element()
     }
 
+    fn choose_by_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some((rows, current)) = self.read(cx, |c, session| (c.templates(session), c.current()))
+        else {
+            return false;
+        };
+        let Some(last) = rows.len().checked_sub(1) else {
+            return false;
+        };
+        let at = rows.iter().position(|row| Some(row.id) == current);
+        let next = match (key, at) {
+            ("home", _) | ("down", None) => 0,
+            ("end", _) | ("up", None) => last,
+            ("down", Some(at)) => (at + 1).min(last),
+            ("up", Some(at)) => at.saturating_sub(1),
+            _ => return false,
+        };
+        let id = rows[next].id;
+        self.edit(cx, |c, session| c.set_current(Some(id), session));
+        self.list_scroll.scroll_to_item(next);
+        true
+    }
+
     fn render_list(
         &self,
         shown: &Shown,
         narrow: bool,
         c: &ControlColours,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ring = tab_focused(&self.list_focus, window, cx);
         let rows: Vec<AnyElement> = shown
             .rows
             .iter()
@@ -1162,13 +1218,21 @@ impl TemplateEditorView {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.list_scroll)
+                            .track_focus(&self.list_focus)
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                let key = &event.keystroke;
+                                if !key.modifiers.modified() && this.choose_by_key(&key.key, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .p(px(6.0))
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
                             .children(rows),
                     )
-                    .child(ScrollBar::vertical("template-list-bar", &self.list_scroll)),
+                    .child(ScrollBar::vertical("template-list-bar", &self.list_scroll))
+                    .when(ring, |d| d.child(focus_outline(0.0, -2.0, c))),
             )
             .child(
                 div()
@@ -1196,15 +1260,66 @@ impl TemplateEditorView {
             .into_any_element()
     }
 
+    fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.is_some() {
+            self.close_picker(window, cx);
+            return;
+        }
+        let picker = Picker {
+            focus: cx.focus_handle(),
+            back: window.focused(cx),
+        };
+        window.focus(&picker.focus, cx);
+        self.picker = Some(picker);
+        cx.notify();
+    }
+
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(back) = self.picker.take().and_then(|picker| picker.back) {
+            window.focus(&back, cx);
+        }
+        cx.notify();
+    }
+
     fn render_effect_field(
         &self,
         shown: &Shown,
         c: &ControlColours,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ui = UiFont::current(cx);
         let hover = c.hover;
         let choose = tr(cx, "template-editor-choose-what-the-template-runs");
+        let button = div()
+            .id("template-effect-picker")
+            .role(accesskit::Role::Button)
+            .aria_label(choose.clone())
+            .relative()
+            .w(px(22.0))
+            .h(px(24.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .text_color(rgba(c.muted))
+            .when(self.picker.is_some(), |d| d.bg(rgba(c.pressed)))
+            .child("⌄")
+            .hk_tooltip(choose);
+        let button = if shown.editable {
+            let view = cx.entity();
+            let (button, ring) = pressable(
+                &"template-effect-picker".into(),
+                button.hover(move |s| s.bg(rgba(hover))),
+                move |window, cx| view.update(cx, |this, cx| this.toggle_picker(window, cx)),
+                window,
+                cx,
+            );
+            button.when(ring, |d| d.child(focus_outline(4.0, 0.0, c)))
+        } else {
+            button
+        };
         div()
             .relative()
             .flex_1()
@@ -1219,50 +1334,30 @@ impl TemplateEditorView {
                         .disabled(!shown.editable),
                 ),
             )
-            .child(
-                div()
-                    .id("template-effect-picker")
-                    .role(accesskit::Role::Button)
-                    .aria_label(choose.clone())
-                    .w(px(22.0))
-                    .h(px(24.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .text_color(rgba(c.muted))
-                    .when(self.picker_open, |d| d.bg(rgba(c.pressed)))
-                    .when(shown.editable, |d| {
-                        d.tab_index(0)
-                            .hover(move |s| s.bg(rgba(hover)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.picker_open = !this.picker_open;
-                                cx.notify();
-                            }))
-                    })
-                    .child("⌄")
-                    .hk_tooltip(choose),
-            )
+            .child(button)
             .children(
-                self.picker_open
-                    .then(|| self.render_picker(shown, c, cx))
-                    .flatten(),
+                self.picker
+                    .as_ref()
+                    .and_then(|picker| self.render_picker(picker, shown, c, window, cx)),
             )
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn picker_row(
-        &self,
-        id: String,
-        text: SharedString,
-        keyword: &str,
-        on: bool,
-        radio: bool,
+        row: PickerRow,
         c: &ControlColours,
-        cx: &App,
-    ) -> Stateful<Div> {
+        on_press: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, FocusHandle) {
+        let PickerRow {
+            id,
+            text,
+            keyword,
+            on,
+            radio,
+        } = row;
+        let id = ElementId::from(SharedString::from(id));
         let hover = c.hover;
         let mark = match (on, radio) {
             (true, true) => "●",
@@ -1270,8 +1365,9 @@ impl TemplateEditorView {
             (false, true) => "○",
             (false, false) => "",
         };
-        div()
-            .id(SharedString::from(id))
+        let element = div()
+            .id(id.clone())
+            .relative()
             .role(if radio {
                 accesskit::Role::RadioButton
             } else {
@@ -1279,7 +1375,6 @@ impl TemplateEditorView {
             })
             .aria_label(text.clone())
             .aria_toggled(on.into())
-            .tab_index(0)
             .w_full()
             .h(px(28.0))
             .px(px(10.0))
@@ -1296,18 +1391,19 @@ impl TemplateEditorView {
                     .child(mark),
             )
             .child(line_of(text, c.text).flex_1())
-            .child(
-                div()
-                    .mono_font(cx)
-                    .text_color(rgba(c.muted))
-                    .child(SharedString::from(keyword.to_owned())),
-            )
+            .child(div().mono_font(cx).text_color(rgba(c.muted)).child(keyword));
+        let focus = control_focus(&id, None, true, window, cx);
+        let (element, ring) = pressable(&id, element, on_press, window, cx);
+        let element = element.when(ring, |d| d.child(focus_outline(0.0, -2.0, c)));
+        (element.into_any_element(), focus)
     }
 
     fn render_picker(
         &self,
+        picker: &Picker,
         shown: &Shown,
         c: &ControlColours,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let anchor = self.effect_at.get()?;
@@ -1317,17 +1413,17 @@ impl TemplateEditorView {
             ("", false) => "syl",
             (name, _) => name,
         };
-        let classes: &[(&str, &str)] = if code {
+        let classes: &[(&'static str, &str)] = if code {
             &CODE_CLASSES
         } else {
             &TEMPLATE_CLASSES
         };
-        let modifiers: &[(&str, &str)] = if code {
+        let modifiers: &[(&'static str, &str)] = if code {
             &CODE_MODIFIERS
         } else {
             &TEMPLATE_MODIFIERS
         };
-        let heading = |id: &str| {
+        let heading = |id: &str, cx: &App| {
             div()
                 .px(px(10.0))
                 .pb(px(2.0))
@@ -1335,34 +1431,46 @@ impl TemplateEditorView {
                 .text_color(rgba(c.muted))
                 .child(tr(cx, id))
         };
+        let view = cx.entity();
+        let mut stops = Vec::new();
+        let mut first_stop = 0;
         let mut list = div()
             .py(px(6.0))
-            .child(heading("template-editor-runs-for-each"));
+            .child(heading("template-editor-runs-for-each", cx));
         for &(name, text) in classes {
             let keyword = match name {
                 "pre-line" if shown.karaok => "line",
                 "line" if shown.karaok && !code => "lsyl",
                 name => name,
             };
-            list = list.child(
-                self.picker_row(
-                    format!("template-class-{name}"),
-                    tr(cx, text),
+            if class == name {
+                first_stop = stops.len();
+            }
+            let view = view.clone();
+            let (row, focus) = Self::picker_row(
+                PickerRow {
+                    id: format!("template-class-{name}"),
+                    text: tr(cx, text),
                     keyword,
-                    class == name,
-                    true,
-                    c,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit(cx, |c, session| {
-                        let effect = c.effect_with_class(&c.effect(session), name, session);
-                        c.set_effect(effect, session);
+                    on: class == name,
+                    radio: true,
+                },
+                c,
+                move |_, cx| {
+                    view.update(cx, |this, cx| {
+                        this.edit(cx, |c, session| {
+                            let effect = c.effect_with_class(&c.effect(session), name, session);
+                            c.set_effect(effect, session);
+                        });
                     });
-                })),
+                },
+                window,
+                cx,
             );
+            stops.push(focus);
+            list = list.child(row);
         }
-        list = list.child(heading("template-editor-modifiers").pt(px(6.0)));
+        list = list.child(heading("template-editor-modifiers", cx).pt(px(6.0)));
         for &(word, text) in modifiers {
             let text = if text == EVERY_STYLE {
                 tr_args(cx, text, &[&shown.style])
@@ -1373,23 +1481,30 @@ impl TemplateEditorView {
                 .read(cx, |c, _| c.has_modifier(&shown.effect, word))
                 .unwrap_or(false);
             let keyword = if word == "loop 2" { "loop n" } else { word };
-            list = list.child(
-                self.picker_row(
-                    format!("template-modifier-{word}"),
+            let view = view.clone();
+            let (row, focus) = Self::picker_row(
+                PickerRow {
+                    id: format!("template-modifier-{word}"),
                     text,
                     keyword,
                     on,
-                    false,
-                    c,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit(cx, |c, session| {
-                        let effect = c.effect_with_modifier(&c.effect(session), word, !on, session);
-                        c.set_effect(effect, session);
+                    radio: false,
+                },
+                c,
+                move |_, cx| {
+                    view.update(cx, |this, cx| {
+                        this.edit(cx, |c, session| {
+                            let effect =
+                                c.effect_with_modifier(&c.effect(session), word, !on, session);
+                            c.set_effect(effect, session);
+                        });
                     });
-                })),
+                },
+                window,
+                cx,
             );
+            stops.push(focus);
+            list = list.child(row);
         }
         let list = list.child(rule(c)).child(
             div()
@@ -1401,11 +1516,30 @@ impl TemplateEditorView {
         );
         let popup = popup_surface(c)
             .id("template-effect-popover")
+            .track_focus(&picker.focus)
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.modifiers.modified() {
+                    return;
+                }
+                let at = stops.iter().position(|stop| stop.is_focused(window));
+                let last = stops.len() - 1;
+                let next = match (key.key.as_str(), at) {
+                    ("up" | "down", None) => first_stop,
+                    ("up", Some(at)) => at.saturating_sub(1),
+                    ("down", Some(at)) => (at + 1).min(last),
+                    ("home", _) => 0,
+                    ("end", _) => last,
+                    _ => return,
+                };
+                focus_as_tab(&stops[next], window, cx);
+                cx.stop_propagation();
+            })
             .w(anchor.size.width.max(px(320.0)))
             .on_mouse_down_out(
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     if !anchor.contains(&event.position) {
-                        this.picker_open = false;
+                        this.picker = None;
                         cx.notify();
                     }
                 }),
@@ -1419,7 +1553,7 @@ impl TemplateEditorView {
         shown: &Shown,
         columns: usize,
         c: &ControlColours,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = |id: &str| {
@@ -1453,7 +1587,7 @@ impl TemplateEditorView {
             });
         });
         let layer = div().w(px(80.0)).flex_shrink_0().child(self.layer.clone());
-        let effect = self.render_effect_field(shown, c, cx);
+        let effect = self.render_effect_field(shown, c, window, cx);
         let row = || div().w_full().flex().items_center().gap(px(8.0));
         let fields = div().w_full().flex().flex_col().gap(px(6.0));
         match columns {
@@ -1851,7 +1985,7 @@ impl TemplateEditorView {
         shown: &Shown,
         columns: usize,
         c: &ControlColours,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = |id: &str| div().text_color(rgba(c.muted)).child(tr(cx, id));
@@ -1905,6 +2039,7 @@ impl TemplateEditorView {
         shown: &Shown,
         narrow: bool,
         c: &ControlColours,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let folded = narrow && !self.preview_unfolded;
@@ -1932,10 +2067,6 @@ impl TemplateEditorView {
                         .text_color(rgba(c.muted))
                         .child(if folded { "›" } else { "⌄" }),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_unfolded = !this.preview_unfolded;
-                    cx.notify();
-                }))
             })
             .child(line_of(title, c.text).font_weight(FontWeight::BOLD))
             .child(line_of(note, c.muted).flex_1())
@@ -1949,12 +2080,32 @@ impl TemplateEditorView {
                 d.child(line_of(
                     format!(
                         "{} · {}",
-                        tr_count(cx, "template-editor-lines", shown.preview.len(), &[]),
+                        tr_count(cx, "template-editor-lines", shown.preview_count, &[]),
                         milliseconds(cx, shown.preview_ms / 1000.0)
                     ),
                     c.muted,
                 ))
             });
+        let head = if narrow {
+            let view = cx.entity();
+            let (head, ring) = pressable(
+                &"template-preview-head".into(),
+                head.relative()
+                    .role(accesskit::Role::Button)
+                    .aria_expanded(!folded),
+                move |_, cx| {
+                    view.update(cx, |this, cx| {
+                        this.preview_unfolded = !this.preview_unfolded;
+                        cx.notify();
+                    });
+                },
+                window,
+                cx,
+            );
+            head.when(ring, |d| d.child(focus_outline(4.0, 0.0, c)))
+        } else {
+            head
+        };
         let wants_note = shown.source.is_none() || !shown.has_preview || shown.asks_for_trust();
         div()
             .w_full()
@@ -1967,7 +2118,7 @@ impl TemplateEditorView {
                 d.child(paragraph(self.preview_note(shown, cx), c.muted))
             })
             .when(!folded && shown.has_preview, |d| {
-                d.child(preview_table(shown, c, cx))
+                d.child(self.preview_table(shown, c, cx))
             })
             .into_any_element()
     }
@@ -1977,7 +2128,7 @@ impl TemplateEditorView {
         shown: &Shown,
         width: f32,
         c: &ControlColours,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let narrow = width < TEMPLATE_EDITOR_FOLD_WIDTH;
@@ -1991,7 +2142,7 @@ impl TemplateEditorView {
             .min_h_0()
             .w_full()
             .flex()
-            .child(self.render_list(shown, narrow, c, cx))
+            .child(self.render_list(shown, narrow, c, window, cx))
             .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(rgba(c.line)))
             .child(
                 div()
@@ -2009,7 +2160,7 @@ impl TemplateEditorView {
                                 d.child(self.render_line(shown, columns, c, window, cx))
                                     .child(rule(c))
                             })
-                            .child(self.render_preview(shown, narrow, c, cx)),
+                            .child(self.render_preview(shown, narrow, c, window, cx)),
                     )
                     .child(ScrollBar::vertical("template-body-bar", &self.body_scroll)),
             )
@@ -2095,69 +2246,114 @@ fn popup_at(at: Point<Pixels>, popup: impl IntoElement) -> impl IntoElement {
     .with_priority(1)
 }
 
-fn preview_table(shown: &Shown, c: &ControlColours, cx: &App) -> AnyElement {
-    let cells = |layer: AnyElement, start: AnyElement, end: AnyElement, text: AnyElement| {
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(div().ml(px(8.0)).w(px(16.0)).flex_shrink_0().child(layer))
-            .child(div().w(px(72.0)).flex_shrink_0().child(start))
-            .child(div().w(px(72.0)).flex_shrink_0().child(end))
-            .child(div().flex_1().min_w_0().mr(px(8.0)).child(text))
-    };
-    let heading = |id: &str| line_of(tr(cx, id), c.muted).into_any_element();
-    let value = |text: String| line_of(text, c.text).into_any_element();
-    let rows = shown.preview.iter().enumerate().map(|(index, row)| {
-        let text = line_of(row.text.clone(), c.muted)
-            .mono_font(cx)
-            .into_any_element();
-        div()
-            .id(("template-preview-row", index))
-            .role(accesskit::Role::ListItem)
-            .aria_label(format!("{} {} {}", row.start, row.end, row.text))
-            .relative()
-            .w_full()
-            .py(px(3.0))
-            .when(row.own, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(3.0))
-                        .bg(rgba(c.accent)),
-                )
-            })
-            .child(cells(
-                value(row.layer.to_string()),
-                value(row.start.clone()),
-                value(row.end.clone()),
-                text,
-            ))
-    });
-    div()
-        .w_full()
-        .bg(rgba(c.field))
-        .border_1()
-        .border_color(rgba(c.line))
-        .child(
+impl TemplateEditorView {
+    fn preview_table(&self, shown: &Shown, c: &ControlColours, cx: &App) -> AnyElement {
+        let cells = |layer: AnyElement, start: AnyElement, end: AnyElement, text: AnyElement| {
             div()
-                .id("template-preview-list")
-                .role(accesskit::Role::List)
                 .w_full()
-                .when(shown.preview_kept, |d| d.opacity(0.6))
-                .child(cells(
-                    heading("template-editor-l"),
-                    heading("template-editor-start"),
-                    heading("template-editor-end"),
-                    heading("template-editor-text-4c8f9839"),
-                ))
-                .children(rows),
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().ml(px(8.0)).w(px(16.0)).flex_shrink_0().child(layer))
+                .child(div().w(px(72.0)).flex_shrink_0().child(start))
+                .child(div().w(px(72.0)).flex_shrink_0().child(end))
+                .child(div().flex_1().min_w_0().mr(px(8.0)).child(text))
+        };
+        let heading = |id: &str| line_of(tr(cx, id), c.muted).into_any_element();
+        let value = |text: String| line_of(text, c.text).into_any_element();
+        let place = self.preview_place.get();
+        let range = place.rows_in_view(shown.preview_count, &self.body_scroll);
+        let (first, drawn) = (range.start, range.len());
+        let above = place.row * first as f32;
+        let below = place.row * (shown.preview_count - range.end) as f32;
+        let rows = self
+            .editor
+            .read(cx)
+            .controller()
+            .preview_rows(range)
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let index = first + index;
+                let text = line_of(row.text.clone(), c.muted)
+                    .mono_font(cx)
+                    .into_any_element();
+                div()
+                    .id(("template-preview-row", index))
+                    .role(accesskit::Role::ListItem)
+                    .aria_label(format!("{} {} {}", row.start, row.end, row.text))
+                    .relative()
+                    .w_full()
+                    .py(px(3.0))
+                    .when(row.own, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(3.0))
+                                .bg(rgba(c.accent)),
+                        )
+                    })
+                    .child(cells(
+                        value(row.layer.to_string()),
+                        value(row.start.clone()),
+                        value(row.end.clone()),
+                        text,
+                    ))
+            });
+        div()
+            .w_full()
+            .bg(rgba(c.field))
+            .border_1()
+            .border_color(rgba(c.line))
+            .child(
+                div()
+                    .id("template-preview-list")
+                    .role(accesskit::Role::List)
+                    .w_full()
+                    .when(shown.preview_kept, |d| d.opacity(0.6))
+                    .child(cells(
+                        heading("template-editor-l"),
+                        heading("template-editor-start"),
+                        heading("template-editor-end"),
+                        heading("template-editor-text-4c8f9839"),
+                    ))
+                    .child(div().h(above))
+                    .child(
+                        div()
+                            .relative()
+                            .child(self.record_preview_place(above, drawn))
+                            .children(rows),
+                    )
+                    .child(div().h(below)),
+            )
+            .into_any_element()
+    }
+
+    fn record_preview_place(&self, above: Pixels, drawn: usize) -> impl IntoElement {
+        let kept = Rc::clone(&self.preview_place);
+        let scroll = self.body_scroll.clone();
+        canvas(
+            move |bounds, window, _| {
+                let old = kept.get();
+                let top = bounds.top() - above - scroll.bounds().top() - scroll.offset().y;
+                let row = if drawn == 0 {
+                    old.row
+                } else {
+                    bounds.size.height * (drawn as f32).recip()
+                };
+                if (top - old.top).abs() > px(0.5) || (row - old.row).abs() > px(0.5) {
+                    kept.set(PreviewPlace { top, row });
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
         )
-        .into_any_element()
+        .absolute()
+        .size_full()
+    }
 }
 
 /// The note under the rows of the New menu.
@@ -2228,9 +2424,8 @@ impl Render for TemplateEditorView {
                 .session(cx)
                 .map(|session| Shown::read(editor, session))
         };
-        let mut root = div()
+        let mut root = control_scope(div())
             .id("template-editor")
-            .key_context("TemplateEditor")
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -2239,11 +2434,10 @@ impl Render for TemplateEditorView {
             .overflow_hidden()
             .bg(rgba(c.panel))
             .text_color(rgba(c.text))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.picker_open {
-                    this.picker_open = false;
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.picker.is_some() {
+                    this.close_picker(window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .child(
@@ -2270,7 +2464,7 @@ impl Render for TemplateEditorView {
             .map(|progress| self.render_applying(progress, &c, cx))
             .or_else(|| self.render_outcome(&c, window, cx))
             .or_else(|| {
-                self.status_text(narrow, cx).map(|text| {
+                self.status_text(&shown, narrow, cx).map(|text| {
                     div()
                         .w_full()
                         .flex_shrink_0()

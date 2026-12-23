@@ -24,7 +24,7 @@ use hikari_shell::{
     I18nHandle, LocaleChanged, LogSeverity, LuaTrustGlobal, MediaSessionChanged,
     MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged,
     WorkspaceChanged, WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given,
-    shell_window_of, show_on_video, show_status_message,
+    media_session_in, shell_window_of, show_on_video, show_status_message,
 };
 use hikari_subtitle::LineId;
 
@@ -89,16 +89,15 @@ struct OnVideo {
     window: TemplatePreviewWindow,
 }
 
-fn media_time(cx: &App) -> (i64, bool) {
-    cx.try_global::<MediaSessionHandle>()
-        .map_or((0, false), |media| {
-            let media = media.0.read(cx);
-            let time_ms = media
-                .current_frame()
-                .and_then(|frame| media.timeline().ms_at_frame(frame))
-                .unwrap_or(0);
-            (time_ms, media.is_playing())
-        })
+fn media_time(window: WindowId, cx: &App) -> (i64, bool) {
+    media_session_in(window, cx).map_or((0, false), |media| {
+        let media = media.read(cx);
+        let time_ms = media
+            .current_frame()
+            .and_then(|frame| media.timeline().ms_at_frame(frame))
+            .unwrap_or(0);
+        (time_ms, media.is_playing())
+    })
 }
 
 #[derive(Default)]
@@ -297,7 +296,7 @@ impl TemplateEditor {
                 }));
         }
         if !self.follows_media
-            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|m| m.0.clone())
+            && let Some(media) = self.window.and_then(|window| media_session_in(window, cx))
         {
             self.follows_media = true;
             self._subscriptions.push(cx.subscribe(
@@ -567,15 +566,18 @@ impl TemplateEditor {
             .session
             .clone()
             .filter(|session| active.as_ref() == Some(session));
-        let now = session.as_ref().and_then(|session| {
-            let session = session.read(cx).session();
-            let (time_ms, playing) = media_time(cx);
-            self.controller.video_preview(session).then(|| OnVideo {
-                document: session.serial(),
-                changes: self.controller.video_changed_count(),
-                window: self.controller.video_window(time_ms, playing, session),
-            })
-        });
+        let now = self
+            .window
+            .zip(session.as_ref())
+            .and_then(|(window, session)| {
+                let session = session.read(cx).session();
+                let (time_ms, playing) = media_time(window, cx);
+                self.controller.video_preview(session).then(|| OnVideo {
+                    document: session.serial(),
+                    changes: self.controller.video_changed_count(),
+                    window: self.controller.video_window(time_ms, playing, session),
+                })
+            });
         if now == self.on_video {
             return;
         }
@@ -587,7 +589,7 @@ impl TemplateEditor {
         let editor = cx.weak_entity();
         let of = session.downgrade();
         let change: VideoChange = Rc::new(move |document, cx| {
-            let (time_ms, playing) = media_time(cx);
+            let (time_ms, playing) = media_time(window, cx);
             editor
                 .upgrade()
                 .zip(of.upgrade())
