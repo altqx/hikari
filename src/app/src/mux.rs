@@ -283,7 +283,6 @@ impl Drop for Script {
     }
 }
 
-/// Another file whose tracks a mux adds, and the fonts it has.
 struct Added {
     file: AddedFile,
     fonts: Vec<FontAttachment>,
@@ -420,7 +419,6 @@ struct Video {
     added: Vec<AddedFile>,
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
-    /// The other files with effects that don't run, and how many.
     effects_left_out: Vec<(PathBuf, usize)>,
 }
 

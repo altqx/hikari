@@ -24,7 +24,8 @@ use super::picks::{FilePicks, PickedVideo};
 use super::presets::AllowedPreset;
 use super::queue::NewJob;
 use super::{
-    LeftOut, NotCopied, Script, Video, open_saved_hss, plan_for_file, read_video, text, unreadable,
+    LeftOut, NotAdded, NotCopied, Script, Video, open_saved_hss, plan_for_file, read_video, text,
+    unreadable,
 };
 
 const CRC_TOKEN: &str = "{crc32}";
@@ -64,17 +65,17 @@ pub(super) struct Ready {
     pub fonts: Option<FontCheck>,
     pub proof: Option<FontProof>,
     pub may_replace: bool,
-    /// The folder of an untrusted Project, which its files may not lead out of.
     pub confined_to: Option<PathBuf>,
 }
 
 pub(super) enum NotQueued {
     NoVideo,
+    VideoOutside,
+    VideoMissing(String),
+    NotAdded(PathBuf, NotAdded),
     TracksGone(Vec<String>),
     ChoicesLeftOut,
-    /// The names of the files with effects that don't run here.
     EffectsLeftOut(Vec<String>),
-    /// Another episode makes the same file.
     SameOutput,
     SeriesUnread(IncludeError),
     /// A file that HikariSub didn't mux is in the output's place.
@@ -110,20 +111,23 @@ pub(super) struct Batch {
     pub fonts: Option<(Arc<dyn FontServicePort>, Vec<FontAttachment>)>,
     /// Files in an output's place that HikariSub didn't mux are replaced too.
     pub force: bool,
-    /// See [`compare_outputs`](Self::compare_outputs).
     pub made_twice: HashSet<PathBuf>,
 }
 
 impl Batch {
     /// Finds the outputs that more than one of `files` makes. None of them is muxed: which one
     /// the user wants there isn't known.
-    pub(super) fn compare_outputs(&mut self, files: &[PathBuf], cancel: &AtomicBool) {
+    pub(super) fn compare_outputs(
+        &mut self,
+        files: impl IntoIterator<Item = PathBuf>,
+        cancel: &AtomicBool,
+    ) {
         let mut makers: HashMap<PathBuf, usize> = HashMap::new();
         for file in files {
             if is_cancelled(cancel) {
                 return;
             }
-            if let Ok(Some(prepared)) = self.prepare(file, None, true) {
+            if let Ok(Some(prepared)) = self.prepare(&file, None, true) {
                 let place = output_place(&prepared.plan.output_path);
                 *makers.entry(place).or_default() += 1;
             }
@@ -209,9 +213,16 @@ impl Batch {
         };
         let video = match (video, picks.video()) {
             (Some(video), _) | (None, Some(PickedVideo::Here(video))) => video,
-            _ => return Err(NotQueued::NoVideo),
+            (None, Some(PickedVideo::Outside)) => return Err(NotQueued::VideoOutside),
+            (None, Some(PickedVideo::Missing(video))) => {
+                return Err(NotQueued::VideoMissing(video));
+            }
+            (None, None) => return Err(NotQueued::NoVideo),
         };
-        let video = read_video(&self.tools, video, &picks.other_files(), &script)?;
+        let mut video = read_video(&self.tools, video, &picks.other_files(), &script)?;
+        if let Some((file, why)) = video.not_added.pop() {
+            return Err(NotQueued::NotAdded(file, why));
+        }
         let planned = plan_for_file(self.preset.clone(), Some(&picks), &video, &script)?;
         if !planned.picks_left_out.unmatched.is_empty() {
             return Err(NotQueued::TracksGone(planned.picks_left_out.unmatched));
@@ -360,6 +371,7 @@ impl From<Ready> for NewJob {
             script: ready.script,
             fonts: ready.all_fonts,
             may_replace: ready.may_replace,
+            replaces_only_muxed: true,
             confined_to: ready.confined_to,
         }
     }
@@ -396,7 +408,117 @@ fn made_before(output: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use hikari_matroska::mux::MkvToolNixVersion;
+
     use super::*;
+
+    /// Reads any video as the same one, and says when a mux starts.
+    #[cfg(unix)]
+    const FAKE_MKVMERGE: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+if [ "$1" = "-J" ]; then exec cat "$here/identify.json"; fi
+touch "$here/started"
+exit 2
+"#;
+    #[cfg(unix)]
+    const IDENTIFY: &str = r#"{
+  "container": { "type": "Matroska", "supported": true, "properties": {} },
+  "tracks": [ { "id": 0, "type": "video", "codec": "HEVC", "properties": {} } ]
+}"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_episode_is_refused_before_a_mux_starts_that_would_lose_something() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let folder = std::env::temp_dir().join(format!("hikari-mux-refuse-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        for inner in ["en", "mux"] {
+            fs::create_dir_all(folder.join(inner)).unwrap();
+        }
+        let folder = folder.canonicalize().unwrap();
+        let mkvmerge = folder.join("mkvmerge");
+        fs::write(&mkvmerge, FAKE_MKVMERGE).unwrap();
+        fs::set_permissions(&mkvmerge, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(folder.join("identify.json"), IDENTIFY).unwrap();
+        fs::write(folder.join("raw.mkv"), "raw").unwrap();
+        let script = |name: &str, more: &str| {
+            let source = format!(
+                "HikariSub Source 1\n\n[style Default]\nfont: 72 Arial\n\n\
+                 @aaaaaaaa 0 1\nstyle: Default\n> Abc\n\n{more}"
+            );
+            let file = folder.join(name);
+            fs::write(&file, source).unwrap();
+            file
+        };
+        let mut batch = Batch {
+            project: OpenProject {
+                name: String::new(),
+                root: folder.clone(),
+                trusted: true,
+            },
+            preset: AllowedPreset::default(),
+            tools: MkvToolNixTools {
+                mkvextract: mkvmerge.clone(),
+                mkvmerge,
+                mkvpropedit: None,
+                version: MkvToolNixVersion::new(104, 0),
+                bundled: false,
+            },
+            fonts: None,
+            force: true,
+            made_twice: HashSet::new(),
+        };
+        let never = AtomicBool::new(false);
+
+        let twice = [
+            script(
+                "ep03.hss",
+                "[mux]\nsource: raw.mkv\noutput: mux/twice.mkv\n",
+            ),
+            script(
+                "en/ep03.hss",
+                "[mux]\nsource: ../raw.mkv\noutput: ../mux/new/../twice.mkv\n",
+            ),
+        ];
+        batch.compare_outputs(twice.clone(), &never);
+        for file in twice {
+            let looked = batch.look_at(&file, Episodes::All, &never);
+            assert!(matches!(looked, Err(NotQueued::SameOutput)));
+        }
+
+        let look_at = |file: &Path| batch.look_at(file, Episodes::All, &never);
+        let to = |output: &str| format!("[mux]\nsource: raw.mkv\noutput: {output}\n");
+        symlink("../ep03.hss", folder.join("mux/linked.mkv")).unwrap();
+        for output in ["{hss}.hss", "ep03.hss", "mux/linked.mkv"] {
+            let looked = look_at(&script("ep04.hss", &to(output)));
+            let why = looked.err();
+            let is_refused = matches!(
+                why,
+                Some(NotQueued::Mux(MuxError::OutputIsSubtitles { .. }))
+            );
+            assert!(is_refused, "{output}");
+        }
+        let looked = look_at(&script("ep04.hss", &to("raw.mkv")));
+        let why = looked.err();
+        assert!(matches!(
+            why,
+            Some(NotQueued::Mux(MuxError::OutputReplacesInput))
+        ));
+
+        let effect = "[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n\n";
+        let effect = script("ep04.hss", &format!("{effect}{}", to("mux/ep04.mkv")));
+        let Err(NotQueued::EffectsLeftOut(files)) = look_at(&effect) else {
+            panic!("the effect is not named");
+        };
+        assert_eq!(files, ["ep04.hss"]);
+
+        let plain = look_at(&script("ep04.hss", &to("mux/ep04.mkv")));
+        assert!(matches!(plain, Ok(Looked::ToMux(_))));
+        assert!(!folder.join("started").exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn an_earlier_output_is_found_under_the_checksum_it_had() {

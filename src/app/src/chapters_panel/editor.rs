@@ -170,7 +170,8 @@ pub(super) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx:
 
 fn window_title(session: &Entity<DocumentSessionEntity>, cx: &App) -> Option<SharedString> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let name = workspace.name(workspace.document_of(session)?)?;
+    let name = workspace.name(workspace.document_of(session)?);
+    let name = name.unwrap_or_else(|| tr("documents-untitled", cx).to_string());
     Some(tr_args(
         cx,
         "matroska-edit-chapters-title-of",

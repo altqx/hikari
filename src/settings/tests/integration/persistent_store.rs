@@ -253,6 +253,15 @@ fn broken_and_newer_version_files_are_kept_aside() {
     fs::write(tmp.path().join("settings.toml"), "version = 2\n").unwrap();
     fs::write(tmp.path().join("state.json"), "{ not json").unwrap();
 
+    let mut only_read = FileStorage::read_only(tmp.path(), Defaults::default());
+    assert_eq!(only_read.problems().len(), 2);
+    only_read.write(
+        find_setting(ids::EDITOR_DICTIONARY_LANGUAGE).unwrap(),
+        SettingValue::Text("pl_PL".into()),
+    );
+    assert!(!only_read.flush());
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+
     let storage = FileStorage::open(tmp.path());
     assert_eq!(storage.problems().len(), 2);
     assert!(tmp.path().join("settings.toml.broken").exists());
