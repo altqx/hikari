@@ -548,6 +548,7 @@ fn follow_restored_layout(
         let _ = restore.await;
         cx.update(crate::reference_wiring::follow_layout);
         cx.update(|cx| arrangement_swapped(shell, cx));
+        cx.update(|cx| stop_check_without_panel(shell, cx));
     })
     .detach();
 }
@@ -737,6 +738,7 @@ fn subscribe(
             cx,
         ),
         DockWorkspaceEvent::SideBarsChanged => schedule_save(shell, cx),
+        DockWorkspaceEvent::FloatingPanelsClosed => stop_check_without_panel(shell, cx),
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(shell, cx),
         DockWorkspaceEvent::DraggedOutOfSideBar { panel_name } => {
             let name = panel_name.clone();
@@ -1200,6 +1202,14 @@ pub(crate) fn close_panel(
     stop_closed_check(dock, name, cx);
 }
 
+fn stop_check_without_panel(shell: WindowId, cx: &mut App) {
+    if let Some(dock) = dock(shell, cx)
+        && !timing_tools::has_place(&dock, ids::SPELLCHECKER, cx)
+    {
+        stop_closed_check(&dock, ids::SPELLCHECKER, cx);
+    }
+}
+
 fn stop_closed_check(dock: &Entity<DockWorkspace>, name: &str, cx: &mut App) {
     if let Some(panel) = guide::spellchecker(dock.read(cx), name) {
         panel.update(cx, |panel, cx| panel.stop(cx));
@@ -1363,6 +1373,7 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
             cx.spawn(async move |cx| {
                 let restored = restored.await;
                 cx.update(|cx| arrangement_shown(shell, cx));
+                cx.update(|cx| stop_check_without_panel(shell, cx));
                 matches!(restored, Ok(RestoreOutcome::Restored(_)))
             })
         }
@@ -1378,10 +1389,11 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
             let opening = install_qt_floats(&dock, &tree, &floats, window, cx);
             lock(&dock, locked && floats.is_empty(), window, cx);
             arrangement_shown(shell, cx);
-            cx.spawn(async move |_| {
+            cx.spawn(async move |cx| {
                 for window in opening {
                     let _ = window.await;
                 }
+                cx.update(|cx| stop_check_without_panel(shell, cx));
                 true
             })
         }
@@ -1391,6 +1403,7 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
             install_tree(&dock, &preset, window, cx);
             lock(&dock, locked, window, cx);
             arrangement_shown(shell, cx);
+            stop_check_without_panel(shell, cx);
             Task::ready(true)
         }
     }
@@ -1444,6 +1457,7 @@ fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
         panels.name_layout(None);
     }
     arrangement_shown(shell, cx);
+    stop_check_without_panel(shell, cx);
     schedule_save(shell, cx);
 }
 
@@ -1509,6 +1523,7 @@ fn enter_node_effects_tree(
     let saved = last_used.or_else(|| fs::read_to_string(folder(cx)?.join(NODE_EFFECTS_FILE)).ok());
     let Some(raw) = saved else {
         install_tree(dock, NODE_EFFECTS, window, cx);
+        stop_check_without_panel(shell, cx);
         return;
     };
     let restore = dock.update(cx, |dock, cx| {
@@ -1522,6 +1537,7 @@ fn enter_node_effects_tree(
                 });
             });
         }
+        cx.update(|cx| stop_check_without_panel(shell, cx));
     })
     .detach();
 }
@@ -2564,6 +2580,46 @@ mod tests {
         })
         .expect("tabs switch layouts in a headless window");
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_spelling_check_ends_when_its_panel_leaves_the_layout() {
+        run_headless_no_gpu(|session| async move {
+            let main = open_shell(&session).await?;
+            let checking = || session.update(|cx| hikari_spelling_ui::spellchecker_is_checking(cx));
+            let in_dock = |act: fn(&Entity<DockWorkspace>, &mut Window, &mut App)| {
+                session.update_window(main, |_, window, cx| {
+                    let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                    act(&dock, window, cx);
+                })
+            };
+            let show = || {
+                in_dock(|dock, window, cx| {
+                    show_panel(dock, ids::SPELLCHECKER, window, cx);
+                })
+            };
+            show()?;
+            assert!(checking());
+            in_dock(|_, window, cx| apply_preset(PRESET_TIMING, window, cx))?;
+            assert!(!checking(), "a layout without the panel");
+
+            show()?;
+            let floats = session.update_window(main, |_, window, cx| {
+                let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                DockWorkspace::toggle_floating(&dock, ids::SPELLCHECKER, window, cx)
+            })?;
+            assert!(floats.await.expect("the Spellchecker floats"));
+            assert!(checking(), "floating the panel goes on with the check");
+            in_dock(|dock, window, cx| {
+                let close = hikari_dock::FloatingWindowMenuAction::Close;
+                let name = ids::SPELLCHECKER;
+                DockWorkspace::invoke_floating_window_menu(dock, name, close, window, cx)
+                    .expect("the floating window closes");
+            })?;
+            assert!(!checking(), "the floating window's menu");
+            Ok(())
+        })
+        .expect("the Spellchecker opens in a headless window");
     }
 
     #[test]

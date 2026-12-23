@@ -81,6 +81,8 @@ pub enum DockWorkspaceEvent {
     PanelShown {
         panel_name: String,
     },
+    /// A floating window closed with its panels, by its own close button or its menu.
+    FloatingPanelsClosed,
 }
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
@@ -200,6 +202,7 @@ impl DockWorkspace {
             let _ = weak.update(cx, |ws, cx| {
                 ws.closed_floating.extend(panels);
                 cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                cx.emit(DockWorkspaceEvent::FloatingPanelsClosed);
                 cx.notify();
             });
         });
@@ -2162,6 +2165,9 @@ impl DockWorkspace {
                     });
                     ws.update(cx, |ws, _| ws.closed_floating.insert(name));
                 }
+                ws.update(cx, |_, cx| {
+                    cx.emit(DockWorkspaceEvent::FloatingPanelsClosed);
+                });
             }
         }
         Ok(())
