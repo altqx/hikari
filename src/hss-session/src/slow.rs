@@ -134,7 +134,7 @@ impl SourcesAlone {
         composer.add_styles(&mut parts);
         let mut next = parts.next_line_id;
         let own: Vec<&LineRecord> = own.iter().collect();
-        let lines = composer.shown(&own, None, None, &mut next);
+        let lines = composer.shown(&own, &mut next);
         let mut sections = parts.sections.iter();
         let events = sections.position(|section| section.kind == SectionKind::Events);
         if let Some(events) = events {
