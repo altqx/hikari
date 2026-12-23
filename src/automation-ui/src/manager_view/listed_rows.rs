@@ -59,6 +59,7 @@ impl AutomationPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let small = small_px(window, 2.0);
         let select = colour_to_rgba(roles.select());
         let stop = Current::Missing(missing.id.clone());
@@ -69,11 +70,17 @@ impl AutomationPanelView {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(div().truncate().child(missing.name.clone()))
+            .child(
+                div()
+                    .truncate()
+                    .text_align_by(&missing.name)
+                    .child(missing.name.clone()),
+            )
             .child(
                 div()
                     .text_size(small)
                     .text_color(colour_to_rgba(roles.warning()))
+                    .text_align_by(&missing.problem)
                     .child(missing.problem.clone()),
             );
         div()
@@ -82,10 +89,10 @@ impl AutomationPanelView {
             .aria_description(missing.problem.clone())
             .min_h(px(36.0))
             .py(px(2.0))
-            .pl(px(28.0))
-            .pr(px(8.0))
+            .ps_for(dir, px(28.0))
+            .pe_for(dir, px(8.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .map(|row| {
@@ -141,6 +148,7 @@ impl AutomationPanelView {
             return None;
         }
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let named: Vec<&str> = offered
             .iter()
             .take(OFFER_NAMED)
@@ -178,11 +186,13 @@ impl AutomationPanelView {
                 div()
                     .id("documentScriptsOfferText")
                     .hk_tooltip(SharedString::from(tip))
+                    .text_align_by(&text)
                     .child(text),
             )
             .child(
                 div()
                     .text_color(colour_to_rgba(roles.muted()))
+                    .text_align_for(dir)
                     .child(self.tr("automation-loading-a-script-runs-its", cx)),
             );
         Some(
@@ -192,7 +202,7 @@ impl AutomationPanelView {
                 .mb(px(6.0))
                 .p(px(8.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(8.0))
                 .bg(colour_to_rgba(roles.panel()))
@@ -214,6 +224,7 @@ impl AutomationPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let label = match why {
             HeldBack::Untrusted => "automation-trust-this-folder-to-use",
             HeldBack::NotApproved => "automation-load",
@@ -231,10 +242,10 @@ impl AutomationPanelView {
         div()
             .id(("heldBackRow", index))
             .min_h(px(36.0))
-            .pl(px(28.0))
-            .pr(px(8.0))
+            .ps_for(dir, px(28.0))
+            .pe_for(dir, px(8.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .child(icon("untrusted", 16.0, roles.text(), window, cx))
@@ -261,6 +272,7 @@ impl AutomationPanelView {
         cx: &App,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let (role, label) = if project {
             ("project", "automation-project")
         } else {
@@ -274,10 +286,10 @@ impl AutomationPanelView {
         div()
             .flex_none()
             .h(px(20.0))
-            .pl(px(5.0))
-            .pr(px(7.0))
+            .ps_for(dir, px(5.0))
+            .pe_for(dir, px(7.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .rounded(px(10.0))
