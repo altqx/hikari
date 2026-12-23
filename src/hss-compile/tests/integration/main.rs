@@ -144,7 +144,9 @@ fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
     ] {
         assert!(text.contains(wanted), "{wanted:?} isn't in {text}");
     }
-    assert_eq!(compiled.not_run, [HssId::parse("gggggggg").unwrap()]);
+    let graph = ProblemKind::NotRun(HssId::parse("gggggggg").unwrap());
+    let not_run = compiled.not_run.iter().map(|it| (it.line, &it.kind));
+    assert_eq!(not_run.collect::<Vec<_>>(), [(26, &graph)]);
 
     let dummy = "?dummy:23.976:40000:1920:1080:47:163:254:";
     let episode = EPISODE.replace("../raws/ep.mkv", dummy);

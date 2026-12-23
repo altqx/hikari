@@ -269,3 +269,19 @@ hss-problem-not-a-file = { $file } isn’t a file.
 hss-problem-includes-too-large = The included files are too many or too large.
 
 hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
+
+hss-compile-warning = Warning: { $text }
+
+hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.
+
+hss-compile-only-for-ass = { $option } works only for ASS.
+
+hss-compile-over-its-source = The .hss is made of this file, so it wasn’t replaced. Choose another name.
+
+hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
+
+hss-problem-not-run = HikariSub can’t turn this block into lines yet, so nothing was written.
+
+hss-problem-generator = This block couldn’t be turned into lines: { $text }
+
+hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.

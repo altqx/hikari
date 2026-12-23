@@ -1,4 +1,6 @@
-use hikari_hss::{CompileError, HssDiagnostic, HssDiagnosticKind, IncludeError, ReadOnlyReason};
+use hikari_hss::{
+    CompileError, HssDiagnostic, HssDiagnosticKind, HssId, IncludeError, ReadOnlyReason,
+};
 use hikari_hss_session::HssSaveRefusal;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +21,8 @@ pub enum ProblemKind {
     /// A font or graphic whose SHA-256 isn't the one written beside it.
     FileChanged(String),
     Generator(String),
+    /// A template, graph, effect or motion block that nothing ran, so its Lines aren't in the result.
+    NotRun(HssId),
 }
 
 /// Why nothing was compiled.
@@ -90,6 +94,16 @@ impl Problem {
             }
         }
     }
+}
+
+/// The text line of the block with `id`.
+pub(crate) fn block_line(source: &[u8], id: &HssId) -> Option<usize> {
+    let source = String::from_utf8_lossy(source);
+    let names_id = |line: &str| {
+        let head = line.strip_prefix('[').and_then(|line| line.split_once(']'));
+        head.is_some_and(|(head, _)| head.split_whitespace().any(|word| word == id.as_str()))
+    };
+    source.lines().position(names_id).map(|at| at + 1)
 }
 
 /// The text line of the `key` field that names `path`, or of the first one with that key.

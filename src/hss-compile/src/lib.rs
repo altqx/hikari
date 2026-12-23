@@ -6,6 +6,7 @@ mod source_lines;
 
 pub use problem::{CompileFailure, Problem, ProblemKind};
 
+use crate::problem::block_line;
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
@@ -15,7 +16,8 @@ use hikari_hss::{
 };
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -46,8 +48,10 @@ pub struct Compiled {
     pub bytes: Vec<u8>,
     pub warnings: Vec<Problem>,
     /// The template, graph, effect and motion blocks whose Lines aren't in the result.
-    pub not_run: Vec<HssId>,
+    pub not_run: Vec<Problem>,
     pub notes: Vec<ExportLineNote>,
+    /// The files that the job's file is made of besides itself: its includes, fonts and graphics.
+    pub parts: Vec<PathBuf>,
 }
 
 /// Compiles a file from disk without writing anything.
@@ -112,10 +116,21 @@ pub fn export_source(
 struct SourceFiles<'a> {
     added: &'a [AddedFile],
     disk: FsIncludeResolver,
+    loaded: Mutex<Vec<String>>,
+}
+
+impl SourceFiles<'_> {
+    fn loaded(&self) -> Vec<String> {
+        let loaded = self.loaded.lock();
+        loaded.unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 impl IncludeResolver for SourceFiles<'_> {
     fn load(&self, path: &str) -> Result<Vec<u8>, IncludeError> {
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        loaded.push(path.to_owned());
+        drop(loaded);
         match self.added.iter().find(|file| file.path == path) {
             Some(file) => Ok(file.bytes.clone()),
             None => self.disk.load(path),
@@ -127,6 +142,8 @@ struct Made {
     ass: CompiledAss,
     language: Option<String>,
     warnings: Vec<Problem>,
+    not_run: Vec<Problem>,
+    parts: Vec<PathBuf>,
 }
 
 impl Made {
@@ -162,8 +179,9 @@ fn compile_source(
     Ok(Compiled {
         bytes,
         warnings: made.warnings,
-        not_run: made.ass.not_run,
+        not_run: made.not_run,
         notes,
+        parts: made.parts,
     })
 }
 
@@ -193,6 +211,7 @@ fn compile_ass(
     let files = SourceFiles {
         added,
         disk: FsIncludeResolver::new(job.file, job.project),
+        loaded: Mutex::default(),
     };
     let (include_sources, embed_fonts) = match job.target {
         Target::Ass {
@@ -240,11 +259,45 @@ fn compile_ass(
         .map(|d| Problem::in_file(job.file, source, d))
         .collect();
     warnings.dedup();
+    let not_run = not_run(job.file, source, &ass.not_run, &files);
+    let header = document.header;
+    let named = header.font_files.into_iter().chain(header.graphic_files);
+    let parts = files
+        .loaded()
+        .into_iter()
+        .chain(named.map(|file| file.path));
+    let parts = parts.map(|path| job.file.with_file_name(path)).collect();
     Ok(Made {
         ass,
-        language: document.header.language,
+        language: header.language,
         warnings,
+        not_run,
+        parts,
     })
+}
+
+/// Where each of `ids` is, in `file` or in what it includes.
+fn not_run(file: &Path, source: &[u8], ids: &[HssId], files: &SourceFiles<'_>) -> Vec<Problem> {
+    let place = |id: &HssId| {
+        if let Some(line) = block_line(source, id) {
+            return (file.to_path_buf(), line);
+        }
+        let in_included = files.loaded().into_iter().find_map(|path| {
+            let line = block_line(&files.load(&path).ok()?, id)?;
+            Some((file.with_file_name(path), line))
+        });
+        in_included.unwrap_or_else(|| (file.to_path_buf(), 1))
+    };
+    let problem = |id: &HssId| {
+        let (file, line) = place(id);
+        Problem {
+            file,
+            line,
+            column: 1,
+            kind: ProblemKind::NotRun(id.clone()),
+        }
+    };
+    ids.iter().map(problem).collect()
 }
 
 fn text_layouts(styles: &[StyleBlock]) -> std::collections::BTreeMap<Vec<u8>, TextLayout> {

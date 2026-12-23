@@ -709,10 +709,15 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
 ### `hikarisub compile`
 
 ```
-hikarisub compile in.hss -o out.ass [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts] [--regenerate]
+hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts]
 ```
 
-It runs without a window or a display (Q864). It reads the cache and the read-back as the app does, unless `--regenerate` is given. It exits non-zero on an error, with `path:line:column` messages. A Lua template is refused unless the folder is a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)).
+- It runs without a window or a display (Q864), and writes the bytes that Export writes with its own options as they are at first. The two options are for ASS only, and both are off unless they are given.
+- Without `--format`, the ending of `<out>` says the format.
+- An `<out>` that exists is replaced, in one step, so a failed write leaves the earlier file. The `.hss`, a file it includes, and its fonts and graphics are never replaced, and neither is any other `.hss`.
+- **Exit codes** are those of [`hikarisub mux`](../ux/mkv-mux.md#the-cli): 0 done, 1 done with warnings, 2 failed, with nothing written.
+- **Messages** are `path:line:column: message`, one per line, or `path: message` when they are about the whole file. A problem in an included file names that file.
+- **Templates, graphs, effects and motion** can't be compiled yet, here or in Export. A file that needs one fails, with a message at each such block. When they can, the command gets `--regenerate`, which leaves the cache and the read-back alone, and `--trust`: a Lua template is refused unless the folder is a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)).
 
 ## Generated Lines
 
