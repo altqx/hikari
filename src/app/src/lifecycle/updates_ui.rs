@@ -11,11 +11,12 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    App, AppContext as _, AsyncApp, BorrowAppContext as _, ClipboardItem, Context, Entity,
-    FocusHandle, FontWeight, Global, IntoElement, ParentElement, Render, SharedString, Styled,
-    Subscription, Window, div, prelude::*, px,
+    App, AppContext as _, AsyncApp, BorrowAppContext as _, ClipboardItem, Context, Div, Entity,
+    FocusHandle, FontWeight, Global, IntoElement, KeyDownEvent, ParentElement, Render,
+    ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
+use hikari_shell::controls::{ScrollBar, scroll_area};
 use hikari_shell::{
     CommandError, CommandRegistry, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
 };
@@ -848,6 +849,7 @@ pub(crate) struct UpdateAvailableDialog {
     updates: Entity<UpdatesUi>,
     copied: bool,
     extra_height: f32,
+    scroll: ScrollHandle,
     _observe: Subscription,
 }
 
@@ -875,6 +877,7 @@ impl UpdateAvailableDialog {
                 updates,
                 copied: false,
                 extra_height: 0.0,
+                scroll: ScrollHandle::new(),
                 _observe: observe,
             }
         });
@@ -944,20 +947,23 @@ impl Render for UpdateAvailableDialog {
         );
         body.push(header.into_any_element());
         body.push(
-            field_box(cx)
-                .id("updateNotes")
-                .flex_1()
-                .min_h(px(96.0))
-                .mt(px(2.0))
-                .p(px(6.0))
-                .overflow_y_scroll()
-                .child(release_notes(
-                    "updateNotes",
-                    &release.notes,
-                    open_link(),
-                    cx,
-                ))
-                .into_any_element(),
+            scroll_area(
+                field_box(cx).flex_1().min_h(px(96.0)).mt(px(2.0)),
+                div()
+                    .id("updateNotes")
+                    .size_full()
+                    .p(px(6.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(release_notes(
+                        "updateNotes",
+                        &release.notes,
+                        open_link(),
+                        cx,
+                    )),
+                ScrollBar::vertical("updateNotes-scroll-bar", &self.scroll),
+            )
+            .into_any_element(),
         );
         if !runs {
             let text = if release.requirement_is_os {
@@ -1491,6 +1497,8 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
 pub(crate) struct WhatsNewDialog {
     focus: FocusHandle,
     updates: Entity<UpdatesUi>,
+    notes_focus: FocusHandle,
+    scroll: ScrollHandle,
     _observe: Subscription,
 }
 
@@ -1515,6 +1523,8 @@ impl WhatsNewDialog {
             Self {
                 focus,
                 updates,
+                notes_focus: cx.focus_handle().tab_stop(true),
+                scroll: ScrollHandle::new(),
                 _observe: observe,
             }
         });
@@ -1560,7 +1570,18 @@ impl Render for WhatsNewDialog {
                 .justify_center()
                 .child(empty_state(&snapshot, window, cx))
         } else {
-            frame.child(notes_list(&snapshot, cx))
+            scroll_area(
+                frame,
+                notes_list(&snapshot, &self.scroll, cx)
+                    .track_focus(&self.notes_focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if scroll_by_key(&this.scroll, &event.keystroke.key) {
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    })),
+                ScrollBar::vertical("whatsNewDialogNotes-scroll-bar", &self.scroll),
+            )
         };
         body.push(frame.into_any_element());
         let all = icon_text_button(
@@ -1639,13 +1660,30 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
     column.into_any_element()
 }
 
-fn notes_list(snapshot: &WhatsNewSnapshot, cx: &App) -> gpui::AnyElement {
+fn scroll_by_key(scroll: &ScrollHandle, key: &str) -> bool {
+    let page = scroll.bounds().size.height;
+    let furthest = scroll.max_offset().y;
+    let step = match key {
+        "up" => (page + furthest) * -0.1,
+        "down" => (page + furthest) * 0.1,
+        "pageup" => page * -0.9,
+        "pagedown" => page * 0.9,
+        _ => return false,
+    };
+    let mut offset = scroll.offset();
+    offset.y = (offset.y - step).clamp(-furthest, px(0.0));
+    scroll.set_offset(offset);
+    true
+}
+
+fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> Stateful<Div> {
     let p = palette(cx);
     let small = px(BODY_TEXT_PX * 11.0 / 13.0);
     let mut list = div()
         .id("whatsNewDialogNotes")
         .size_full()
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .flex()
         .flex_col();
     for (index, release) in snapshot.releases.iter().enumerate() {
@@ -1721,5 +1759,5 @@ fn notes_list(snapshot: &WhatsNewSnapshot, cx: &App) -> gpui::AnyElement {
                 .child(text),
         );
     }
-    list.child(div().h(px(12.0))).into_any_element()
+    list.child(div().h(px(12.0)))
 }

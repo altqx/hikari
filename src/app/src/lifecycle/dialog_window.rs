@@ -565,19 +565,15 @@ pub(crate) fn scroll_list(
     end_margin: f32,
     rows: Vec<AnyElement>,
 ) -> Div {
-    container
-        .relative()
-        .child(
-            div()
-                .id(id)
-                .absolute()
-                .inset_0()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .py(px(end_margin))
-                .children(rows),
-        )
-        .child(div().absolute().top_0().right_0().h_full().child(bar))
+    let list = div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .py(px(end_margin))
+        .children(rows);
+    controls::scroll_area(container, list, bar)
 }
 
 pub(crate) fn field_box(cx: &App) -> Div {

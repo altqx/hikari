@@ -599,12 +599,24 @@ impl ScrollBar {
         self.style = style;
         self
     }
+
+    fn fades(&self) -> bool {
+        self.style == ScrollBarStyle::Fusion && !self.always_on
+    }
+}
+
+/// Puts `list` into `area` with `bar` over its right edge, as QML's attached `ScrollBar.vertical`.
+pub fn scroll_area(area: gpui::Div, list: impl IntoElement, bar: ScrollBar) -> gpui::Div {
+    area.relative()
+        .child(list)
+        .child(div().absolute().top_0().right_0().h_full().child(bar))
 }
 
 impl RenderOnce for ScrollBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let thickness = self.thickness;
+        let fades = self.fades();
         let drag = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollDrag::default());
         let pad = match self.style {
             ScrollBarStyle::Fusion => 2.0,
@@ -652,6 +664,9 @@ impl RenderOnce for ScrollBar {
                                 .corner_radii(gpui::Corners::all(px(thickness / 2.0))),
                         );
                     }
+                    if !fades {
+                        return;
+                    }
                     window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                         if phase != DispatchPhase::Capture {
                             return;
@@ -680,7 +695,11 @@ impl RenderOnce for ScrollBar {
                 let hovered = *hovered;
                 hover.update(cx, |d, cx| {
                     d.hovered = hovered;
-                    d.fade_later(cx);
+                    if fades {
+                        d.fade_later(cx);
+                    } else {
+                        cx.notify();
+                    }
                 });
             });
         if self.style == ScrollBarStyle::Grid {
@@ -729,7 +748,9 @@ impl RenderOnce for ScrollBar {
             move |window, cx| {
                 drag.update(cx, |d, cx| {
                     if d.grab.take().is_some() {
-                        d.fade_later(cx);
+                        if fades {
+                            d.fade_later(cx);
+                        }
                         window.refresh();
                     }
                 });
