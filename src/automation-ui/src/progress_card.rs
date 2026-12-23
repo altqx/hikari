@@ -3,7 +3,7 @@ use gpui::{
     Pixels, Render, ScrollHandle, SharedString, Subscription, Window, div, list, prelude::*, px,
 };
 use hikari_shell::controls::{
-    BusyIcon, Button, ControlColours, ProgressBar, ToolButton, popover_surface, rgba,
+    BusyIcon, Button, ControlColours, ProgressBar, ScrollBar, ToolButton, popover_surface, rgba,
 };
 use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use hikari_theme::Colour;
@@ -243,7 +243,8 @@ impl ProgressCard {
     ) -> AnyElement {
         let size = small_px(window, 1.0);
         let height = size * 1.4 * LOG_LINES as f32;
-        let lines = if self.lines > LOG_LINES {
+        let long = self.lines > LOG_LINES;
+        let lines = if long {
             let line = cx.processor(move |this: &mut Self, index: usize, window, cx| {
                 this.log_line(index, size, window, cx)
             });
@@ -262,8 +263,14 @@ impl ProgressCard {
                 .children((0..self.lines).map(|index| self.log_line(index, size, window, cx)))
                 .into_any_element()
         };
+        let overflows = if long {
+            self.long_log.max_offset_for_scrollbar().y
+        } else {
+            self.short_log.max_offset().y
+        } > px(0.5);
         margins(div(), dir, TEXT_INDENT, 4.0)
             .id("automation-card-log")
+            .relative()
             .role(gpui::accesskit::Role::List)
             .aria_label(tr("automation-log"))
             .p(px(3.0))
@@ -271,6 +278,13 @@ impl ProgressCard {
             .border_1()
             .border_color(rgba(colours.line))
             .child(lines)
+            .when(overflows, |frame| {
+                frame.child(if long {
+                    ScrollBar::for_list("automation-card-log-bar", &self.long_log)
+                } else {
+                    ScrollBar::vertical("automation-card-log-bar", &self.short_log)
+                })
+            })
             .into_any_element()
     }
 
