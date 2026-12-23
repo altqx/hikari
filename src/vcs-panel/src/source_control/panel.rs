@@ -298,6 +298,7 @@ impl SourceControlPanelView {
                     section: Section::Changes,
                     file,
                 }) = self.rows.get(at)
+                    && !file.is_submodule
                 {
                     self.actions().discard(vec![file.path.clone()], window, cx);
                 }
@@ -1024,9 +1025,10 @@ impl SourceControlPanelView {
         let actions = row_buttons(index, cx)
             .child(changes)
             .child(open)
-            .when(can_change && section == Section::Changes, |actions| {
-                actions.child(discard)
-            })
+            .when(
+                can_change && section == Section::Changes && !file.is_submodule,
+                |actions| actions.child(discard),
+            )
             .when(can_change, |actions| actions.child(stage));
         let letter = div()
             .id(("change", index))

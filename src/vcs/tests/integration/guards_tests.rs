@@ -353,6 +353,74 @@ fn a_repository_inside_this_one_is_left_alone() {
 }
 
 #[test]
+fn what_stands_in_the_place_of_a_tracked_file_is_not_deleted() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    let tracked = ["fonts", "signs/a.ass", "typeset"];
+    fs::create_dir(root.join("signs")).unwrap();
+    for path in tracked {
+        repo.write(path, "base");
+    }
+    repo.commit(&tracked);
+    fs::remove_dir_all(root.join("signs")).unwrap();
+    repo.write("signs", "own");
+    fs::remove_file(root.join("fonts")).unwrap();
+    fs::create_dir(root.join("fonts")).unwrap();
+    repo.write("fonts/own.ttf", "own");
+    let other = Repo::new();
+    other.write("own.ass", "own");
+    other.commit(&["own.ass"]);
+    let inner = root.join("typeset");
+    fs::remove_file(&inner).unwrap();
+    fs::rename(&other.root, &inner).unwrap();
+
+    let stashed = git.stash_push(root, None, false).unwrap_err();
+    assert!(stashed.message.contains("stands in the place"));
+    let trash = Repo::new();
+    let move_away = |path: &Path| fs::rename(path, trash.root.join(path.file_name().unwrap()));
+    let entries = git.status(root).unwrap().entries;
+    let all: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+    let kept = git.discard(root, &all, &move_away).unwrap_err();
+    assert!(kept.message.contains("typeset"));
+    assert_eq!(trash.read("fonts/own.ttf"), "own");
+    assert_eq!(trash.read("signs"), "own");
+    assert_eq!(repo.read("signs/a.ass"), "base");
+    assert_eq!(git.log(&inner, None, 5).unwrap().len(), 1);
+
+    assert!(git.stage_all(root).unwrap().staged.is_empty());
+    let stashed = git.stash_push(root, None, false).unwrap_err();
+    assert!(stashed.message.contains("typeset"));
+    assert!(inner.join(".git").exists());
+}
+
+#[test]
+fn a_commit_without_its_parent_or_a_branch_is_not_undone() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("a.txt", "one");
+    repo.commit(&["a.txt"]);
+    repo.git(&["tag", "v1"]);
+    repo.write("a.txt", "two");
+    repo.commit(&["a.txt"]);
+    let copies = Repo::new();
+    let shallow = copies.root.join("shallow");
+    let url = format!("file://{}", root.display());
+    repo.git(&[
+        "clone",
+        "-q",
+        "--depth",
+        "1",
+        &url,
+        shallow.to_str().unwrap(),
+    ]);
+    git.switch_to(root, RefName::Tag("v1")).unwrap();
+    for place in [root, &shallow] {
+        git.undo_last_commit(place).unwrap_err();
+        assert_eq!(git.log(place, None, 5).unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn what_was_staged_is_staged_again_after_a_switch() {
     let repo = Repo::new();
     let (git, root) = (&repo.engine, &repo.root);

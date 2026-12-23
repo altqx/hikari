@@ -1492,7 +1492,6 @@ fn main() -> ExitCode {
         return answered;
     }
     let code = run();
-    hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
     hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
     code
 }
@@ -1843,6 +1842,7 @@ fn run() -> ExitCode {
     if interactive && let Some(text) = failed.get() {
         show_error_box(windows::APP_NAME, text);
     }
+    hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
     lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE

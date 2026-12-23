@@ -142,6 +142,8 @@ pub struct FileStatus {
     pub path: String,
     pub orig_path: Option<String>,
     pub score: Option<u32>,
+    /// Whether the index has another repository here, by its commit.
+    pub is_submodule: bool,
 }
 
 /// Full working-tree status of a repository.

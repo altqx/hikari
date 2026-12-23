@@ -43,6 +43,7 @@ pub struct ChangedFile {
     pub change: FileState,
     /// Stage all and Commit all leave the file out.
     pub is_media: bool,
+    pub is_submodule: bool,
 }
 
 /// The changed files in the side bar's groups. A file staged in part is in two of them.
@@ -68,6 +69,7 @@ impl ChangeGroups {
             path: entry.path.clone(),
             change,
             is_media: is_video_or_audio(&entry.path),
+            is_submodule: entry.is_submodule,
         };
         match entry.kind {
             FileStatusKind::Ignored => return,
