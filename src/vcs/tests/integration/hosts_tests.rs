@@ -15,6 +15,7 @@ use hikari_vcs::hosts::accounts::{
 };
 use hikari_vcs::hosts::api::{HostsApiCaller, HostsApiContext, handle_hosts_operation};
 use hikari_vcs::hosts::client::RestHostClient;
+use hikari_vcs::hosts::repositories::NewRepository;
 use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
 use hikari_vcs::hosts::{
     CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
@@ -1252,4 +1253,62 @@ fn a_request_with_a_revoked_token_is_sent_again_with_a_new_one() {
     assert!(client.list_pull_requests(&repo).unwrap().is_empty());
     let kept = sign_ins.read("git.example").unwrap().unwrap();
     assert_eq!(kept.access_token(), "access-2");
+}
+
+#[test]
+fn repositories_are_listed_page_by_page_and_created_where_the_user_chose() {
+    let server = FakeHttpServer::start(|method, path, headers, body| {
+        let host = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("host"));
+        let here = format!("https://{}", host.map_or("", |(_, host)| host));
+        let repo = |name: &str, site: &str| json!({ "full_name": name, "clone_url": format!("{site}/{name}.git"), "description": null });
+        let answer = match (method, path) {
+            ("GET", "/api/v1/user/repos?limit=50&page=1") => (0..50)
+                .map(|n| repo(&format!("ana/show-{n}"), &here))
+                .collect(),
+            ("GET", "/api/v1/user/repos?limit=50&page=2") => {
+                json!([
+                    repo("ana/last", &here),
+                    repo("ana/fake", "https://evil.example")
+                ])
+            }
+            ("GET", "/api/v1/user/orgs?limit=50&page=1") => json!([{ "username": "fansub" }]),
+            ("POST", "/api/v1/orgs/fansub/repos" | "/api/v1/user/repos") => {
+                let asked: serde_json::Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(
+                    (&asked["name"], &asked["private"]),
+                    (&json!("signs"), &json!(true))
+                );
+                let owner = path.trim_end_matches("/repos").rsplit('/').next().unwrap();
+                repo(&format!("{owner}/signs"), &here)
+            }
+            _ => return (404, "{}".to_owned()),
+        };
+        (200, answer.to_string())
+    });
+    let instance = HostInstance {
+        api_url: format!("{}/api/v1", server.base_url()),
+        ..site(&server, HostKind::Forgejo)
+    };
+    let sign_ins = signed_in(
+        &Arc::new(FakeCredentialStore::new()),
+        &[("git.example", "tok")],
+    );
+    let client = RestHostClient::new(instance, LoopbackTransport, sign_ins);
+
+    let found = client.list_repositories().unwrap();
+    assert_eq!((found.len(), &*found[50].name), (51, "ana/last"));
+
+    let owners = client.list_owners("ana").unwrap();
+    let made = owners.into_iter().map(|owner| {
+        let new = NewRepository {
+            owner,
+            name: "signs".to_owned(),
+            description: String::new(),
+            is_private: true,
+        };
+        client.create_repository(&new).unwrap().name
+    });
+    assert_eq!(made.collect::<Vec<_>>(), ["user/signs", "fansub/signs"]);
 }

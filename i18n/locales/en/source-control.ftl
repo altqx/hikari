@@ -497,3 +497,5 @@ source-control-host-is-known = { $name } is in the list already.
 source-control-host-not-recognised = It didn’t say what it is. Choose its kind and enter its API address:
 source-control-host-kind = Kind of site
 source-control-host-api-url = API address
+source-control-clone-from = From { $name }…
+source-control-clone-pick = Clone one of your repositories

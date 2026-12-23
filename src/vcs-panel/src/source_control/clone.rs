@@ -5,24 +5,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::StreamExt as _;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use gpui::{
     App, AppContext as _, AsyncWindowContext, Context, Entity, EventEmitter, Focusable as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div, px,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, CheckBox, FieldError, ProgressBar};
-use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, show_dialog};
+use hikari_shell::{
+    DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LocaleDirectionExt as _,
+    PickRequest, QuickPickItem, pick_from, show_dialog,
+};
+use hikari_vcs::hosts::HostInstance;
+use hikari_vcs::hosts::repositories::SiteRepository;
 use hikari_vcs::{GitProgress, VcsProblem, clone_folder_name, is_folder_name, without_credentials};
 
 use super::app::SourceControlApp;
 use super::flow::{Stop, ask, show_failure};
+use super::panel::direction;
 use super::questions::{Accepted, FIELD_WIDTH, GO, accept_on_enter, button, labelled};
 use super::service::SourceControl;
-use super::sign_in::{answer_prompts, close_dialog};
-use super::text::tr;
+use super::sign_in::{answer_prompts, close_dialog, press_in_dialog};
+use super::text::{tr, tr_name};
+use crate::accounts::{Accounts, accounts};
 
 const CLONE_DIALOG: &str = "sourceControlClone";
+const FROM_SITE: &str = "from-site";
 const CLONING_DIALOG: &str = "sourceControlCloning";
 
 struct CloneFields {
@@ -35,6 +43,11 @@ struct CloneFields {
     place: ClonePlace,
     known: Option<PlaceState>,
     _look: Task<()>,
+    /// The sites where the user is signed in.
+    sites: Vec<HostInstance>,
+    listing: Option<Task<()>>,
+    found: Vec<SiteRepository>,
+    cannot_list: Option<SharedString>,
 }
 
 /// Where a clone would go.
@@ -65,9 +78,14 @@ struct Wanted {
 }
 
 impl CloneFields {
-    fn new(app: Rc<dyn SourceControlApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        app: Rc<dyn SourceControlApp>,
+        address: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let parent = app.projects_folder(cx).to_string_lossy().into_owned();
-        let address = cx.new(|cx| InputState::new(window, cx));
+        let address = cx.new(|cx| InputState::new(window, cx).default_value(address));
         let parent = cx.new(|cx| InputState::new(window, cx).default_value(parent));
         let name = cx.new(|cx| InputState::new(window, cx));
         for field in [&address, &parent, &name] {
@@ -89,7 +107,15 @@ impl CloneFields {
             )
             .detach();
         }
-        Self {
+        if let Some(accounts) = accounts(cx) {
+            cx.observe(&accounts, |this, accounts, cx| {
+                this.sites = signed_in_sites(&accounts, cx);
+                cx.notify();
+            })
+            .detach();
+            accounts.update(cx, |it, cx| it.refresh(cx));
+        }
+        let mut this = Self {
             app,
             address,
             parent,
@@ -99,7 +125,58 @@ impl CloneFields {
             place: ClonePlace::default(),
             known: None,
             _look: Task::ready(()),
-        }
+            sites: Vec::new(),
+            listing: None,
+            found: Vec::new(),
+            cannot_list: None,
+        };
+        this.suggest_name(window, cx);
+        this.look_at_place(cx);
+        this
+    }
+
+    /// Reads the user's repositories at the site, then leaves the dialog so that one is picked.
+    fn list(&mut self, instance: HostInstance, window: &Window, cx: &mut Context<Self>) {
+        let Some(accounts) = accounts(cx) else {
+            return;
+        };
+        let client = accounts.read(cx).hosts().client(instance);
+        let listing = cx.background_spawn(async move { client.list_repositories() });
+        self.cannot_list = None;
+        self.listing = Some(cx.spawn_in(window, async move |this, cx| {
+            let found = listing.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.listing = None;
+                match found {
+                    Ok(found) => {
+                        this.found = found;
+                        cx.defer_in(window, |_, window, cx| {
+                            press_in_dialog(CLONE_DIALOG, Some(FROM_SITE), window, cx);
+                        });
+                    }
+                    Err(failure) => {
+                        let reason = failure.message.lines().next().unwrap_or_default();
+                        this.cannot_list = Some(reason.to_owned().into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn site_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        let is_listing = self.listing.is_some();
+        let button = |(index, site): (usize, &HostInstance)| {
+            let label = tr_name(cx, "source-control-clone-from", &site.host);
+            let site = site.clone();
+            Button::new(("clone-from", index), label)
+                .disabled(is_listing)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.list(site.clone(), window, cx);
+                }))
+        };
+        self.sites.iter().enumerate().map(button).collect()
     }
 
     fn look_at_place(&mut self, cx: &mut Context<Self>) {
@@ -194,6 +271,14 @@ impl Render for CloneFields {
                     cx.notify();
                 });
             });
+        let sites = div()
+            .flex()
+            .flex_wrap()
+            .flex_row_for(direction(cx))
+            .gap(px(8.0))
+            .children(self.site_buttons(cx));
+        let cannot_list = self.cannot_list.clone();
+        let cannot_list = cannot_list.map(|why| FieldError::new("clone-list-problem", why));
         let problem = self
             .problem()
             .map(|problem| FieldError::new("clone-problem", tr(cx, problem)));
@@ -208,6 +293,8 @@ impl Render for CloneFields {
                 &self.address,
                 cx,
             ))
+            .child(sites)
+            .children(cannot_list)
             .child(
                 div()
                     .flex()
@@ -227,12 +314,48 @@ impl Render for CloneFields {
     }
 }
 
+fn signed_in_sites(accounts: &Entity<Accounts>, cx: &App) -> Vec<HostInstance> {
+    let sites = accounts.read(cx).sites().iter();
+    let signed_in = sites.filter(|site| site.user().is_some());
+    signed_in.map(|site| site.instance.clone()).collect()
+}
+
+/// The address of the repository the user picks.
+async fn pick_repository(
+    found: Vec<SiteRepository>,
+    cx: &mut AsyncWindowContext,
+) -> Option<String> {
+    let (answer, answered) = oneshot::channel();
+    let _ = cx.update(|_, cx| {
+        let items = found.iter().map(|repository| QuickPickItem {
+            icon: "source-control".to_owned(),
+            description: repository.description.clone(),
+            ..QuickPickItem::new(repository.address.clone(), repository.name.clone())
+        });
+        let request = PickRequest {
+            asker: "clone-from",
+            title: tr(cx, "source-control-clone-pick").to_string(),
+            items: items.collect(),
+            ..PickRequest::default()
+        };
+        pick_from(
+            request,
+            move |picked, _| {
+                let _ = answer.send(picked);
+            },
+            cx,
+        );
+    });
+    answered.await.ok().flatten()
+}
+
 fn clone_dialog(
     app: Rc<dyn SourceControlApp>,
+    address: String,
     window: &mut Window,
     cx: &mut App,
 ) -> (DialogSpec, Entity<CloneFields>) {
-    let body = cx.new(|cx| CloneFields::new(app, window, cx));
+    let body = cx.new(|cx| CloneFields::new(app, address, window, cx));
     accept_on_enter(&body, CLONE_DIALOG, window, cx);
     let first = body.read(cx).address.read(cx).focus_handle(cx);
     let state = body.clone();
@@ -303,16 +426,25 @@ async fn ask_and_clone(
     cx: &mut AsyncWindowContext,
 ) -> Result<(), Stop> {
     let app = source_control.read_with(cx, |it, _| it.app());
-    let mut fields = None;
-    ask(cx, |window, cx| {
-        let (spec, body) = clone_dialog(Rc::clone(&app), window, cx);
-        fields = Some(body);
-        spec
-    })
-    .await?;
-    let Some(wanted) = fields.and_then(|fields| fields.read_with(cx, |it, cx| it.wanted(cx)))
-    else {
-        return Err(Stop::ByUser);
+    let mut address = String::new();
+    let wanted = loop {
+        let mut fields = None;
+        let pressed = ask(cx, |window, cx| {
+            let (spec, body) = clone_dialog(Rc::clone(&app), address.clone(), window, cx);
+            fields = Some(body);
+            spec
+        })
+        .await?;
+        let fields = fields.ok_or(Stop::ByUser)?;
+        if pressed == FROM_SITE {
+            let found = fields.update(cx, |it, _| std::mem::take(&mut it.found));
+            if let Some(picked) = pick_repository(found, cx).await {
+                address = picked;
+            }
+            continue;
+        }
+        let wanted = fields.read_with(cx, |it, cx| it.wanted(cx));
+        break wanted.ok_or(Stop::ByUser)?;
     };
 
     let cancel = Arc::new(AtomicBool::new(false));

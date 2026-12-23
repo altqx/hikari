@@ -170,7 +170,7 @@ pub fn saved_instances(cx: &App) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn accounts(cx: &App) -> Option<Entity<Accounts>> {
+pub(crate) fn accounts(cx: &App) -> Option<Entity<Accounts>> {
     cx.try_global::<AccountsHandle>().map(|it| it.0.clone())
 }
 

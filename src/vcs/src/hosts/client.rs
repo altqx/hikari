@@ -31,7 +31,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         &self.instance
     }
 
-    fn base_url(&self) -> Result<&str, VcsFailure> {
+    pub(super) fn base_url(&self) -> Result<&str, VcsFailure> {
         Ok(validate_https_url(&self.instance.api_url)?.trim_end_matches('/'))
     }
 
@@ -86,7 +86,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         headers
     }
 
-    fn request_json(
+    pub(super) fn request_json(
         &self,
         method: &str,
         url: String,
@@ -142,8 +142,13 @@ impl<T: HttpTransport> RestHostClient<T> {
                 None => excerpt.into_owned(),
             };
             let short: String = scrubbed.chars().take(240).collect();
+            let problem = match resp.status {
+                401 => VcsProblem::SignInNeeded,
+                404 => VcsProblem::NoFile,
+                _ => VcsProblem::Failed,
+            };
             return Err(VcsFailure::new(
-                VcsProblem::Failed,
+                problem,
                 format!("Host API error HTTP {}: {}", resp.status, short.trim()),
             ));
         }

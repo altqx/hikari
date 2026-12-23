@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod api;
 pub mod client;
 pub mod flows;
+pub mod repositories;
 pub mod shared;
 pub mod sign_in;
 pub mod transport;
