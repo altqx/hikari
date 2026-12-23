@@ -295,6 +295,7 @@ Function ${UN}HsRemoveAssociations
   !insertmacro HS_ASSOC_REMOVE ssa
   !insertmacro HS_ASSOC_REMOVE srt
   !insertmacro HS_ASSOC_REMOVE sub
+  !insertmacro HS_ASSOC_REMOVE hss
   !insertmacro HS_FOLDER_VERB_REMOVE "Directory" "%1"
   !insertmacro HS_FOLDER_VERB_REMOVE "Directory\Background" "%V"
   DeleteRegKey /ifempty SHCTX "${HS_CLASSES}\Applications\${HS_EXE}\SupportedTypes"
@@ -348,6 +349,9 @@ FunctionEnd
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}\shell\open\command" "" '"$INSTDIR\${HS_EXE}" "%1"'
   WriteRegNone SHCTX "${HS_CLASSES}\.${EXT}\OpenWithProgids" "HikariSub.${EXT}"
   ReadRegStr $0 SHCTX "${HS_CLASSES}\.${EXT}" ""
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "${HS_CLASSES}\.${EXT}" ""
+  ${EndIf}
   ${If} $0 == ""
     WriteRegStr SHCTX "${HS_CLASSES}\.${EXT}" "" "HikariSub.${EXT}"
   ${EndIf}
@@ -1169,9 +1173,9 @@ Section "-Program files" SecCore
 SectionEnd
 
 !if "${HS_CODEBASE}" == "qt"
-  !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub) and folders"
+  !define HS_ASSOC_SECTION "Open subtitle files and folders"
 !else
-  !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub)"
+  !define HS_ASSOC_SECTION "Open subtitle files"
 !endif
 Section "${HS_ASSOC_SECTION}" SecAssoc
 SectionEnd
@@ -1192,6 +1196,7 @@ Section "-Finish" SecFinish
     !insertmacro HS_ASSOC_WRITE srt "SRT subtitles" ${HS_ICON_ID_srt}
     !insertmacro HS_ASSOC_WRITE sub "SUB subtitles" ${HS_ICON_ID_sub}
     !if "${HS_CODEBASE}" == "qt"
+      !insertmacro HS_ASSOC_WRITE hss "HikariSub Source File" ${HS_ICON_ID_hss}
       !insertmacro HS_FOLDER_VERB_WRITE "Directory" "%1"
       !insertmacro HS_FOLDER_VERB_WRITE "Directory\Background" "%V"
     !endif
