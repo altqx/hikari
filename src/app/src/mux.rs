@@ -22,7 +22,7 @@ use hikari_matroska::mux::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, LogNoticeRequest, LogSeverity, Need,
-    SettingsHandle, WorkspaceHandle, command_window, post_notice, window_project,
+    SettingsHandle, WorkspaceHandle, command_window, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use hikari_workspace::nearest_project_root;
@@ -171,19 +171,20 @@ impl Script {
             .map(|name| name.to_string_lossy().into_owned())
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
-        if !hss::is_hss(&open) {
+        let copied = if hss::is_hss(&open) {
+            Self::of_hss(&open, title.clone(), document)
+        } else {
             let subtitles = Document::new(open.parts().clone());
-            return Self::write(subtitles, title, document).map_err(not_copied);
-        }
-        Self::of_hss(&open, title.clone(), document).map_err(|why| match why {
-            NotCopied::Io(error) => not_copied(error),
-            NotCopied::Hss(why) => {
-                let text = text::not_compiled(&why, &title, cx);
-                let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
-                notice.window = Some(shell_window);
-                post_notice(cx, notice);
-                refused(&text)
-            }
+            Self::write(subtitles, title.clone(), document).map_err(NotCopied::Io)
+        };
+        copied.map_err(|why| {
+            let text = match why {
+                NotCopied::Io(error) => {
+                    text::error(&not_writable(&std::env::temp_dir())(error), cx)
+                }
+                NotCopied::Hss(why) => text::not_compiled(&why, &title, cx),
+            };
+            CommandError::Failed(LogNoticeRequest::new(LogSeverity::Error, title, text))
         })
     }
 
