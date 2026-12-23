@@ -1,21 +1,26 @@
+mod before_export;
 mod failed_steps;
 mod line_counts;
 mod plugin_formats;
+mod recipes;
 mod report;
 mod run;
 mod srv3_table;
+mod step_settings;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use encoding_rs::Encoding;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription,
-    Window, div, prelude::*, px,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{
@@ -30,7 +35,7 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::{SettingValue, SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, FieldError, Segment, SegmentedButtons, TextField,
+    Button, CheckBox, ComboBox, FieldAlign, FieldError, Segment, SegmentedButtons, TextField,
 };
 use hikari_shell::{
     CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole,
@@ -46,19 +51,21 @@ use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
-    AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
-    ExportStepOutcome, ExportStepSettings, ExportStepValue, available_steps, export_filters_line,
-    lua_step_parts, new_step_list,
+    ExportFilterError, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStepOutcome,
+    ExportStepSettings, ExportStepState, export_filters_line,
 };
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{ProjectFile, current_export_format};
 use serde_json::{Map, Value, json};
 
+pub use before_export::BeforeExportState;
+use before_export::StepsUi;
 use line_counts::LineCounts;
 use plugin_formats::plugin_formats;
 pub use plugin_formats::{
     PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
 };
+use recipes::RecipeStore;
 use report::ReportList;
 pub use report::{ExportLossGroup, ExportReport};
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
@@ -91,6 +98,17 @@ pub struct ExportFrameTimes(pub fn(&App) -> Option<AegisubFrameTimes>);
 
 impl Global for ExportFrameTimes {}
 
+/// The active video's frame rate.
+pub struct ExportVideoFps(pub fn(&App) -> Option<f64>);
+
+impl Global for ExportVideoFps {}
+
+fn video_fps(cx: &App) -> Option<f64> {
+    (cx.try_global::<ExportVideoFps>())
+        .and_then(|fps| (fps.0)(cx))
+        .filter(|fps| *fps > 0.0)
+}
+
 /// The loaded scripts whose export filters can run before an export.
 #[derive(Default)]
 pub struct LoadedExportScripts {
@@ -98,13 +116,35 @@ pub struct LoadedExportScripts {
     pub runner: Option<Arc<dyn ExportFilterRunner>>,
 }
 
-pub struct ExportScripts(pub fn(&App) -> LoadedExportScripts);
+pub type StepSettingsHandler = Rc<dyn Fn(ExportStepSettings, &mut App)>;
+pub type StepSettingsAnswer = Result<AnyView, ExportFilterError>;
+pub type StepSettingsReady = Box<dyn FnOnce(StepSettingsAnswer, &mut App)>;
+pub type StepSettingsNow = Box<dyn FnOnce(&App) -> Option<ExportStepSettings>>;
+
+/// Asks a script for the settings its export filter offers.
+pub struct ScriptSettingsRequest {
+    pub script_file: String,
+    pub filter_name: String,
+    pub document: SubtitleDocument,
+    /// Set once nobody waits for the answer.
+    pub cancel: Arc<AtomicBool>,
+    /// The step's settings when the script has answered; `None` when nobody waits any more.
+    pub settings: StepSettingsNow,
+    /// Gets the settings when the controls are ready and after every change.
+    pub on_change: StepSettingsHandler,
+    pub on_ready: StepSettingsReady,
+}
+
+pub struct ExportScripts {
+    pub loaded: fn(&App) -> LoadedExportScripts,
+    pub ask_settings: fn(ScriptSettingsRequest, &mut App),
+}
 
 impl Global for ExportScripts {}
 
 fn loaded_scripts(cx: &App) -> LoadedExportScripts {
     (cx.try_global::<ExportScripts>())
-        .map(|scripts| (scripts.0)(cx))
+        .map(|scripts| (scripts.loaded)(cx))
         .unwrap_or_default()
 }
 
@@ -710,250 +750,6 @@ impl Srv3StyleRowState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SavedExportRecipe {
-    pub name: String,
-    pub tier: String,
-    pub steps: Vec<ExportStep>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct BeforeExportState {
-    pub available: Vec<AvailableStep>,
-    pub steps: Vec<ExportStep>,
-    pub steps_visible: bool,
-    pub recipe_name: String,
-    pub recipe_tier: String,
-    pub saved_snapshot: Option<Vec<ExportStep>>,
-    pub missing_script_count: usize,
-    /// What each step did in a run that a failed step ended.
-    pub outcome: Vec<ExportStepOutcome>,
-}
-
-impl BeforeExportState {
-    pub fn new(scripts: &[ExportScriptInfo]) -> Self {
-        Self {
-            available: available_steps(scripts),
-            ..Self::default()
-        }
-    }
-
-    pub fn recipe_label_with(&self, i18n: &I18n) -> String {
-        let key = if !self.recipe_name.is_empty() {
-            return self.recipe_name.clone();
-        } else if self.steps.is_empty() {
-            "export-no-steps"
-        } else {
-            "export-unsaved-steps"
-        };
-        i18n.get(key).into_owned()
-    }
-
-    pub fn show_steps_label(&self) -> &'static str {
-        if self.steps_visible {
-            "Hide steps"
-        } else {
-            "Show steps"
-        }
-    }
-
-    pub fn show_steps_label_with(&self, i18n: &I18n) -> String {
-        let key = if self.steps_visible {
-            "export-hide-steps"
-        } else {
-            "export-show-steps"
-        };
-        i18n.get(key).into_owned()
-    }
-
-    pub fn is_changed(&self) -> bool {
-        match &self.saved_snapshot {
-            Some(snap) => snap != &self.steps,
-            None => false,
-        }
-    }
-
-    pub fn missing_label(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.missing_label_with(rt))
-    }
-
-    pub fn missing_label_with(&self, i18n: &I18n) -> String {
-        if self.missing_script_count == 0 {
-            return String::new();
-        }
-        let mut args = FluentArgs::new();
-        args.set("count", FluentValue::from(self.missing_script_count as i64));
-        i18n.format("export-step-s-won-t-run", &args)
-    }
-
-    pub fn add_steps(&mut self) {
-        if self.steps.is_empty() {
-            self.steps = new_step_list(&self.available).steps;
-        }
-        self.steps_visible = true;
-    }
-
-    pub fn choose_none(&mut self) {
-        self.steps.clear();
-        self.recipe_name.clear();
-        self.recipe_tier.clear();
-        self.saved_snapshot = None;
-        self.missing_script_count = 0;
-        self.steps_visible = false;
-        self.outcome.clear();
-    }
-
-    pub fn set_on(&mut self, index: usize, on: bool) -> bool {
-        let Some(id) = self.steps.get(index).map(|s| s.id.clone()) else {
-            return false;
-        };
-        if on && self.is_step_missing(&id) {
-            return false;
-        }
-        self.steps[index].on = on;
-        true
-    }
-
-    pub fn set_setting(
-        &mut self,
-        index: usize,
-        key: impl Into<String>,
-        value: ExportStepValue,
-    ) -> bool {
-        let Some(step) = self.steps.get_mut(index) else {
-            return false;
-        };
-        step.settings.insert(key.into(), value);
-        true
-    }
-
-    pub fn move_step(&mut self, from: usize, to: usize) -> bool {
-        if from >= self.steps.len() || to >= self.steps.len() {
-            return false;
-        }
-        let step = self.steps.remove(from);
-        self.steps.insert(to, step);
-        true
-    }
-
-    fn is_step_missing(&self, id: &str) -> bool {
-        lua_step_parts(id).is_some() && !self.available.iter().any(|s| s.id == id)
-    }
-
-    pub fn load_recipe(&mut self, recipe: &SavedExportRecipe) {
-        self.missing_script_count = 0;
-        self.steps = recipe
-            .steps
-            .iter()
-            .cloned()
-            .map(|mut step| {
-                if self.is_step_missing(&step.id) {
-                    if step.on {
-                        self.missing_script_count += 1;
-                    }
-                    step.on = false;
-                }
-                step
-            })
-            .collect();
-        self.recipe_name = recipe.name.clone();
-        self.recipe_tier = recipe.tier.clone();
-        self.saved_snapshot = Some(self.steps.clone());
-        self.steps_visible = !self.steps.is_empty();
-        self.outcome.clear();
-    }
-}
-
-pub fn serialize_recipe(recipe: &SavedExportRecipe) -> String {
-    let steps: Vec<Value> = recipe
-        .steps
-        .iter()
-        .map(|s| {
-            let mut settings = Map::new();
-            for (k, v) in &s.settings {
-                let jv = match v {
-                    ExportStepValue::Bool(b) => Value::Bool(*b),
-                    ExportStepValue::Int(i) => json!(*i),
-                    ExportStepValue::Float(f) => json!(*f),
-                    ExportStepValue::Text(t) => Value::String(t.clone()),
-                };
-                settings.insert(k.clone(), jv);
-            }
-            json!({
-                "id": s.id,
-                "on": s.on,
-                "settings": settings,
-            })
-        })
-        .collect();
-    json!({
-        "name": recipe.name,
-        "tier": recipe.tier,
-        "steps": steps,
-    })
-    .to_string()
-}
-
-pub fn deserialize_recipe(raw: &str) -> Option<SavedExportRecipe> {
-    let v: Value = serde_json::from_str(raw).ok()?;
-    let name = v.get("name")?.as_str()?.to_owned();
-    let tier = v
-        .get("tier")
-        .and_then(Value::as_str)
-        .unwrap_or("mine")
-        .to_owned();
-    let mut steps = Vec::new();
-    for item in v.get("steps")?.as_array()? {
-        let id = item.get("id")?.as_str()?.to_owned();
-        let on = item.get("on").and_then(Value::as_bool).unwrap_or(false);
-        let mut settings: ExportStepSettings = BTreeMap::new();
-        if let Some(obj) = item.get("settings").and_then(Value::as_object) {
-            for (k, val) in obj {
-                let sv = if let Some(b) = val.as_bool() {
-                    ExportStepValue::Bool(b)
-                } else if let Some(i) = val.as_i64() {
-                    ExportStepValue::Int(i)
-                } else if let Some(f) = val.as_f64() {
-                    ExportStepValue::Float(f)
-                } else if let Some(t) = val.as_str() {
-                    ExportStepValue::Text(t.to_owned())
-                } else {
-                    continue;
-                };
-                settings.insert(k.clone(), sv);
-            }
-        }
-        steps.push(ExportStep { id, on, settings });
-    }
-    Some(SavedExportRecipe { name, tier, steps })
-}
-
-pub fn save_export_recipe_to_settings(
-    settings: &Entity<SettingsEntity>,
-    name: &str,
-    tier: &str,
-    steps: Vec<ExportStep>,
-    cx: &mut App,
-) -> Option<String> {
-    let trimmed = name.trim().to_owned();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let recipe = SavedExportRecipe {
-        name: trimmed.clone(),
-        tier: tier.to_owned(),
-        steps,
-    };
-    let encoded = serialize_recipe(&recipe);
-    let mut list = settings.read(cx).list("export.recipes", WindowId(0));
-    list.retain(|item| {
-        deserialize_recipe(item).is_none_or(|r| !(r.name == trimmed && r.tier == tier))
-    });
-    list.insert(0, encoded);
-    let _ = settings.update(cx, |s, cx| s.set("export.recipes", list, cx));
-    Some(trimmed)
-}
-
 #[derive(Clone, Debug)]
 pub enum ExportDialogEvent {
     Exported(PathBuf),
@@ -988,6 +784,9 @@ pub struct ExportDialogView {
     srv3_show_all: bool,
     srv3_popover: Srv3ColourPopoverState,
     before_export: BeforeExportState,
+    recipes: RecipeStore,
+    steps_ui: StepsUi,
+    scroll: ScrollHandle,
     mux: bool,
 
     question: Option<ExportQuestion>,
@@ -1051,6 +850,9 @@ impl ExportDialogView {
             srv3_show_all: false,
             srv3_popover: Srv3ColourPopoverState::default(),
             before_export: BeforeExportState::default(),
+            recipes: RecipeStore::default(),
+            steps_ui: StepsUi::default(),
+            scroll: ScrollHandle::new(),
             mux: false,
             question: None,
             problem: String::new(),
@@ -1306,12 +1108,12 @@ impl ExportDialogView {
         self.form_top_px = 0.0;
         self.line_scope = ExportLineScope::All;
         self.options = ExportOptions::default();
-        self.fps_text = "23.976".to_owned();
+        self.fps_text = fps_text(video_fps(cx).filter(|fps| *fps >= 1.0).unwrap_or(23.976));
         self.language_text.clear();
         self.encoding_index = 0;
         self.srv3_show_all = false;
         self.srv3_popover = Srv3ColourPopoverState::default();
-        self.before_export = BeforeExportState::new(&loaded_scripts(cx).scripts);
+        self.load_before_export(doc_id, cx);
         self.mux = false;
         self.formats = formats_for(session_entity.read(cx).document().parts().format);
 
@@ -1698,38 +1500,6 @@ impl ExportDialogView {
         cx.notify();
     }
 
-    pub fn save_current_recipe(&mut self, name: &str, tier: &str, cx: &mut Context<Self>) -> bool {
-        let Some(saved) = save_export_recipe_to_settings(
-            &self.settings,
-            name,
-            tier,
-            self.before_export.steps.clone(),
-            cx,
-        ) else {
-            return false;
-        };
-        self.before_export.recipe_name = saved;
-        self.before_export.recipe_tier = tier.to_owned();
-        self.before_export.saved_snapshot = Some(self.before_export.steps.clone());
-        cx.notify();
-        true
-    }
-
-    pub fn choose_saved_recipe(&mut self, name: &str, tier: &str, cx: &mut Context<Self>) -> bool {
-        let list = self.settings.read(cx).list("export.recipes", WindowId(0));
-        for raw in list {
-            if let Some(recipe) = deserialize_recipe(&raw)
-                && recipe.name == name
-                && recipe.tier == tier
-            {
-                self.before_export.load_recipe(&recipe);
-                cx.notify();
-                return true;
-            }
-        }
-        false
-    }
-
     pub fn answer_question(&mut self, answer: &str, cx: &mut Context<Self>) {
         let Some(q) = self.question.take() else {
             return;
@@ -1861,6 +1631,8 @@ impl ExportDialogView {
         if is_source_file(&destination) {
             return Err(text("export-is-named-hss", cx));
         }
+        let scripts = loaded_scripts(cx);
+        self.before_export.update_scripts(&scripts.scripts);
         let with_steps = self.before_export.steps.iter().any(|step| step.on);
         if with_steps {
             commit_pending_edits(cx);
@@ -1897,7 +1669,7 @@ impl ExportDialogView {
             },
             available: self.before_export.available.clone(),
             frame_times: with_steps.then(|| export_frame_times(cx)).flatten(),
-            filters: with_steps.then(|| loaded_scripts(cx).runner).flatten(),
+            filters: scripts.runner.filter(|_| with_steps),
             srv3_changed,
             consent,
             mux: self.mux && self.mux_visible(),
@@ -1991,7 +1763,15 @@ impl ExportDialogView {
             _ => 0,
         };
         self.save_remembered_choice(cx);
-        self.record_export_filters(&job.recipe, cx);
+        let skipped = |id: &str| {
+            (written.steps.iter())
+                .any(|step| step.id == id && step.state == ExportStepState::Skipped)
+        };
+        let ran = job.recipe.steps.iter().filter(|step| !skipped(&step.id));
+        let recipe = ExportRecipe {
+            steps: ran.cloned().collect(),
+        };
+        self.record_export_filters(&recipe, cx);
         self.report_list.show_from_start();
         let mut numbered = vec![&written.document];
         numbered.extend(job.hss.is_some().then_some(&job.document));
@@ -2001,7 +1781,7 @@ impl ExportDialogView {
                 &job.destination,
                 job.format,
                 &written.result,
-                &written.ran_before,
+                &written.steps,
                 srv3_saved,
                 rt,
             )
@@ -2255,7 +2035,7 @@ fn build_export_report(
     dest: &Path,
     format: ExportFormat,
     exported: &ExportResult,
-    ran_before: &[ExportStepOutcome],
+    steps: &[ExportStepOutcome],
     srv3_saved_count: usize,
     i18n: &I18n,
 ) -> ExportReport {
@@ -2329,16 +2109,22 @@ fn build_export_report(
         String::new()
     };
 
-    let ran_before_text = if ran_before.is_empty() {
-        String::new()
-    } else {
-        let names: Vec<_> = (ran_before.iter())
+    let ran_before = [
+        (ExportStepState::Done, "export-ran-before-export"),
+        (ExportStepState::Skipped, "export-steps-not-run"),
+    ]
+    .into_iter()
+    .filter_map(|(state, key)| {
+        let names: Vec<_> = (steps.iter())
+            .filter(|step| step.state == state)
             .map(|step| failed_steps::ran_name(step, i18n))
             .collect();
         let mut args = FluentArgs::new();
         args.set("arg1", FluentValue::from(names.join(", ")));
-        i18n.format("export-ran-before-export", &args)
-    };
+        (!names.is_empty()).then(|| i18n.format(key, &args))
+    })
+    .collect::<Vec<_>>()
+    .join(" ");
 
     let srv3_saved = if srv3_saved_count == 0 {
         String::new()
@@ -2352,7 +2138,7 @@ fn build_export_report(
         summary,
         skipped,
         nothing_lost_text,
-        ran_before: ran_before_text,
+        ran_before,
         srv3_saved,
         lost,
         lines_written: exported.lines_written,
@@ -2712,10 +2498,21 @@ impl ExportDialogView {
                         div().w(px(80.0)).child(
                             TextField::new("exportFps", &fps)
                                 .disabled(reported)
+                                .align(FieldAlign::Right)
+                                .filter(step_settings::rate_input)
                                 .aria_label(fps_label),
                         ),
                     )
-                    .child(export_hint(t("export-fps", cx), cx).w_auto()),
+                    .child(export_hint(t("export-fps", cx), cx).w_auto())
+                    .children(video_fps(cx).map(|rate| {
+                        Button::new("exportFpsFromVideo", t("export-use-video-frame-rate", cx))
+                            .icon("fps-from-video")
+                            .disabled(reported)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_fps_text(fps_text(rate), cx);
+                                this.sync_text_widgets(window, cx);
+                            }))
+                    })),
             );
         }
         if is_ttml_format(self.format) && o.ttml_profile == TtmlProfile::Netflix {
@@ -2761,97 +2558,6 @@ impl ExportDialogView {
             ));
         }
         col
-    }
-
-    fn before_export_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let dir = program_direction(cx);
-        let t = |key: &str, cx: &App| {
-            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
-        };
-        let has_steps = !self.before_export.steps.is_empty();
-        let label = crate::with_app_i18n(cx, |i| self.before_export.recipe_label_with(i));
-        let toggle_label = if !has_steps {
-            t("export-add-steps", cx)
-        } else if self.before_export.steps_visible {
-            t("export-hide-steps", cx)
-        } else {
-            t("export-show-steps", cx)
-        };
-        let header = div()
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                Button::new("beforeExportRecipe", label)
-                    .min_width(0.0)
-                    .disabled(self.reported)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.before_export.choose_none();
-                        cx.notify();
-                    })),
-            )
-            .when(self.before_export.is_changed(), |d| {
-                d.child(export_hint(t("export-changed", cx), cx).w_auto())
-            })
-            .child(div().flex_1())
-            .child(
-                Button::new("beforeExportToggle", toggle_label)
-                    .flat()
-                    .disabled(self.reported)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.before_export.steps.is_empty() {
-                            this.before_export.add_steps();
-                            this.before_export.steps_visible = true;
-                        } else {
-                            this.before_export.steps_visible = !this.before_export.steps_visible;
-                        }
-                        cx.notify();
-                    })),
-            );
-        let mut col = div()
-            .debug_selector(|| "beforeExport".into())
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(header);
-        if !has_steps {
-            col = col.child(export_hint(t("export-writes-the-document-as-it", cx), cx));
-        } else if self.before_export.steps_visible {
-            col = col.child(export_hint(t("export-run-in-this-order-on", cx), cx));
-            let names: Vec<(usize, String, bool)> = self
-                .before_export
-                .steps
-                .iter()
-                .enumerate()
-                .map(|(i, step)| {
-                    let name = self
-                        .before_export
-                        .available
-                        .iter()
-                        .find(|a| a.id == step.id)
-                        .map_or_else(|| step.id.clone(), |a| a.name.clone());
-                    (i, name, step.on)
-                })
-                .collect();
-            for (i, name, on) in names {
-                let weak = cx.entity().downgrade();
-                col = col.child(
-                    CheckBox::new(("beforeExportStep", i), name)
-                        .checked(on)
-                        .disabled(self.reported)
-                        .on_toggle(move |on, _, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.before_export.set_on(i, on);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-        }
-        col.children(self.failed_steps_panel(window, cx))
     }
 }
 
@@ -3137,7 +2843,7 @@ impl Render for ExportDialogView {
                 cx,
             ));
         }
-        let mut layout = DialogLayout::new(760.0);
+        let mut layout = DialogLayout::new(760.0).scrolls(&self.scroll);
         layout = if self.exporting() {
             layout.child(
                 div()

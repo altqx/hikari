@@ -177,3 +177,34 @@ fn project_presets_hide_and_trade_places_with_the_users() {
     assert!(state.set_project_root(Path::new("")));
     assert!(names(&state, PP).is_empty());
 }
+
+#[test]
+fn saving_a_project_preset_keeps_those_the_file_got_from_elsewhere() {
+    const PP: ShiftTool = ShiftTool::Postprocessor;
+    const SHIFT: ShiftTool = ShiftTool::Shift;
+    let project = TempDir::new("project-outside");
+    let store = settings_on(MemoryStorage::default());
+    let open = || {
+        let mut state = ShiftTimesState::load(&store);
+        assert!(state.set_project_root(project.path()));
+        state
+    };
+    let has = |tool, name: &str| names(&open(), tool).iter().any(|(known, ..)| known == name);
+
+    let mut here = open();
+    let mut elsewhere = open();
+    assert!(elsewhere.save_preset(PP, "Pulled", Tier::Project) && elsewhere.save_project());
+    assert!(here.save_preset(SHIFT, "Late", Tier::Project) && here.save_project());
+    assert!(here.save_project());
+    assert!(has(PP, "Pulled") && has(SHIFT, "Late"));
+
+    let file = project.path().join(".hikari/presets.toml");
+    let whole = fs::read(&file).expect("the presets file");
+    fs::write(&file, "<<<<<<< ours").expect("break the file");
+    let mut here = open();
+    assert!(here.save_project());
+    assert!(here.save_preset(SHIFT, "Early", Tier::Project) && !here.save_project());
+    fs::write(&file, whole).expect("repair the file");
+    assert!(here.save_project());
+    assert!(has(PP, "Pulled") && has(SHIFT, "Late") && has(SHIFT, "Early"));
+}
