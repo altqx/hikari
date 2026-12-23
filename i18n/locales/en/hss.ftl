@@ -244,7 +244,7 @@ hss-problem-same-plugin = The plugin { $name } has two blocks.
 
 hss-problem-default-editions = Only one edition can be the default.
 
-hss-problem-two-effects = The line { $id } has two effects of the same kind.
+hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
 
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
@@ -472,7 +472,7 @@ hss-problem-file-changed = { $file } isn’t the file that this .hss was saved w
 
 hss-effect-not-split = Not split into frames
 
-hss-effect-other-generator = Another effect already makes lines from one of these. Bake or remove it first.
+hss-effect-other-generator = Another effect or a graph already makes lines from one of these. Bake or remove it first.
 
 hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
 

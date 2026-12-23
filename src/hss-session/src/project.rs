@@ -167,7 +167,7 @@ pub(crate) fn info_pairs(hss: &HssDocument, styles: &[StyleBlock]) -> Vec<InfoPa
 }
 
 /// A style's name as the Document shows it: ASS fields can't hold a comma.
-pub(crate) fn shown_style_name(name: &str) -> String {
+pub fn shown_style_name(name: &str) -> String {
     name.replace(',', ";")
 }
 

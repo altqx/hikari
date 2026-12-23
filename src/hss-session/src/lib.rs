@@ -66,7 +66,7 @@ pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};
-pub use project::KaraokePart;
+pub use project::{KaraokePart, shown_style_name};
 pub use rows::{
     GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
     infer_ass_rows,

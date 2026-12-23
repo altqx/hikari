@@ -4165,6 +4165,23 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
         }
+        for block in &doc.blocks {
+            let HssBlock::Graph(graph) = block else {
+                continue;
+            };
+            for line_id in graph.scope().into_chosen() {
+                if generated_lines.contains(&line_id) {
+                    let pos = self.pos_for_offset(graph.meta.span.offset);
+                    let excerpt = line_id.to_string();
+                    self.push_diag(
+                        HssSeverity::Warning,
+                        HssDiagnosticKind::DuplicateGeneratorForLine { line_id },
+                        pos,
+                        &excerpt,
+                    );
+                }
+            }
+        }
     }
 
     fn pos_for_offset(&self, offset: usize) -> HssPosition {

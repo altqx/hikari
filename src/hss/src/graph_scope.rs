@@ -1,6 +1,7 @@
 use crate::id::HssId;
-use crate::model::{GraphBlock, HssBlock};
+use crate::model::{GraphBlock, HssBlock, HssDocument};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// Which sources a graph runs on, as its style and its settings say.
 #[derive(Debug, Clone)]
@@ -30,9 +31,32 @@ impl GraphBlock {
     }
 }
 
+/// An ASS, and a Document that shows a `.hss`, have `;` for a comma in a style's name.
+pub(crate) fn is_same_style(a: &str, b: &str) -> bool {
+    let shown = |name: &str| name.replace(',', ";");
+    a == b || shown(a) == shown(b)
+}
+
+impl HssDocument {
+    /// The Lines that the file's graphs with `target: lines` name by their ids.
+    pub fn lines_chosen_by_graphs(&self) -> HashSet<HssId> {
+        let scopes = self.blocks.iter().filter_map(|block| match block {
+            HssBlock::Graph(graph) => Some(graph.scope()),
+            _ => None,
+        });
+        scopes.flat_map(GraphScope::into_chosen).collect()
+    }
+}
+
 impl GraphScope {
+    pub(crate) fn into_chosen(self) -> impl Iterator<Item = HssId> {
+        let is_chosen = self.targets_lines;
+        self.named.into_iter().flatten().filter(move |_| is_chosen)
+    }
+
     pub(crate) fn takes_style(&self, style: &str) -> bool {
-        self.targets_lines || self.style.as_deref().is_none_or(|own| own == style)
+        let own = self.style.as_deref();
+        self.targets_lines || own.is_none_or(|own| is_same_style(own, style))
     }
 
     /// Whether the graph may make Lines from `source`. A comment makes none.

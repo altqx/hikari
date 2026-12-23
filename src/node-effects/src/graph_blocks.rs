@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_hss::{BlockMeta, GraphBlock, HssBlock, HssDocument, HssId, derive_line_seed};
-use hikari_hss_session::{HssBinding, edit_hss, insert_block};
+use hikari_hss_session::{HssBinding, edit_hss, insert_block, shown_style_name};
 use hikari_subtitle::{Line, LineId};
 
 use crate::eval::graph_candidates;
@@ -28,7 +28,7 @@ pub(crate) fn graph_of_block(block: &GraphBlock) -> DocumentGraph {
     DocumentGraph {
         line: graph_block_line(&block.id),
         name: block.name.clone(),
-        style: block.style.clone().unwrap_or_default(),
+        style: shown_style_name(block.style.as_deref().unwrap_or_default()),
         graph,
     }
 }
@@ -54,6 +54,28 @@ pub(crate) fn graph_block(document: &SubtitleDocument, line: LineId) -> Option<&
 /// Whether `document` makes its graphs' Lines itself, from `[graph]` blocks. Such a Document has no Apply.
 pub fn runs_its_own_graphs(document: &SubtitleDocument) -> bool {
     HssBinding::of(document).is_some()
+}
+
+/// The Lines that an effect or motion of the `.hss` already makes Lines from.
+pub(crate) fn lines_with_a_maker(document: &SubtitleDocument) -> BTreeSet<LineId> {
+    let Some(binding) = HssBinding::of(document) else {
+        return BTreeSet::new();
+    };
+    let sources = binding.hss().blocks.iter().flat_map(|block| match block {
+        HssBlock::Effect(effect) => &effect.sources[..],
+        HssBlock::Motion(motion) => &motion.sources[..],
+        _ => &[],
+    });
+    let sources: HashSet<&HssId> = sources.collect();
+    if sources.is_empty() {
+        return BTreeSet::new();
+    }
+    let is_source = |line: &LineId| {
+        let id = binding.hss_id(*line);
+        id.is_some_and(|id| sources.contains(&id))
+    };
+    let lines = document.lines().map(|line| line.id);
+    lines.filter(is_source).collect()
 }
 
 /// A graph's JSON as the Document holds it.
@@ -133,7 +155,7 @@ pub(crate) fn add_block(
     let block = GraphBlock {
         id,
         name: name.to_owned(),
-        style: (!style.is_empty()).then(|| style.to_owned()),
+        style: (!style.is_empty()).then(|| binding.stored_style(style)),
         seed: None,
         body: graph_body(graph),
         meta: BlockMeta::edited_default(),
@@ -143,6 +165,12 @@ pub(crate) fn add_block(
         Ok(())
     })?;
     Ok(line)
+}
+
+/// The file's own name of the style that the Document shows as `shown`.
+pub(crate) fn stored_style(document: &SubtitleDocument, shown: &str) -> String {
+    let binding = HssBinding::of(document);
+    binding.map_or_else(|| shown.to_owned(), |binding| binding.stored_style(shown))
 }
 
 pub(crate) fn delete_block(

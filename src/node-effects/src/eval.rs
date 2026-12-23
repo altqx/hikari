@@ -31,7 +31,7 @@ use crate::graph::{
     generated_effect, graph_name_of, is_generated_by, is_graph_name, node_field, node_ports,
     resolve_line_refs_with,
 };
-use crate::graph_blocks::{block_id, runs_its_own_graphs};
+use crate::graph_blocks::{block_id, lines_with_a_maker, runs_its_own_graphs};
 use crate::karaoke_layout::{
     ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
     StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
@@ -4056,6 +4056,11 @@ pub fn graph_candidates<'a>(
     graph: &NodeGraph,
 ) -> Vec<&'a Line> {
     let comments_make_nothing = runs_its_own_graphs(document);
+    let taken = if graph.target == GraphTarget::Lines {
+        lines_with_a_maker(document)
+    } else {
+        BTreeSet::new()
+    };
     document
         .lines()
         .filter(|l| {
@@ -4063,7 +4068,7 @@ pub fn graph_candidates<'a>(
                 return false;
             }
             if graph.target == GraphTarget::Lines {
-                is_typesetting_source(l)
+                is_typesetting_source(l) && !taken.contains(&l.id)
             } else {
                 is_karaoke_line(l) && (graph.all_styles || l.style == style.as_bytes())
             }
