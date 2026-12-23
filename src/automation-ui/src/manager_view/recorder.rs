@@ -66,7 +66,7 @@ impl AutomationPanelView {
         self.view = ManagerView::Scripts;
         let mut row = self.position_of(path, ordinal, cx);
         if row.is_none() {
-            self.filter.update(cx, |filter, cx| filter.clear(cx));
+            self.clear_filter(window, cx);
             self.folded.retain(|section| *section == "missing");
             row = self.position_of(path, ordinal, cx);
         }
