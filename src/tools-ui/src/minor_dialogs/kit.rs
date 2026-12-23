@@ -455,29 +455,6 @@ pub(crate) fn list_frame(cx: &App) -> Div {
         .overflow_hidden()
 }
 
-pub(crate) fn notice(text: impl Into<SharedString>, error: bool, window: &Window, cx: &App) -> Div {
-    let p = Palette::of(cx);
-    let tint = if error {
-        p.roles.danger()
-    } else {
-        p.roles.warning()
-    };
-    mirrored_row(cx)
-        .gap(px(6.0))
-        .child(div().mt(px(2.0)).child(icon(
-            if error {
-                "notice-error"
-            } else {
-                "notice-warning"
-            },
-            14.0,
-            tint,
-            window,
-            cx,
-        )))
-        .child(div().flex_1().child(text.into()))
-}
-
 pub(crate) fn field_error(text: impl Into<SharedString>) -> FieldError {
     FieldError::new("field-error", text)
 }

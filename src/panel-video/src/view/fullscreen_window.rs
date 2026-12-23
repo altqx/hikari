@@ -3,7 +3,9 @@ use std::time::Duration;
 use gpui::{
     Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
 };
-use hikari_shell::{ContextMenuEvent, ContextMenuHost, DialogHost, adopt_window};
+use hikari_shell::{
+    ContextMenuEvent, ContextMenuHost, DialogHost, adopt_window, move_focus_by_tab,
+};
 use hikari_theme::UiFontStyled as _;
 
 use super::*;
@@ -183,6 +185,7 @@ impl Render for VideoFullscreenRoot {
         let panel_hover = self.panel.clone();
         let panel_key_down = self.panel.clone();
         let panel_key_up = self.panel.clone();
+        let picture = self.focus_handle.clone();
         let panel_menu_key = self.panel.clone();
         div()
             .id("video-fullscreen-root")
@@ -205,6 +208,11 @@ impl Render for VideoFullscreenRoot {
                 }
             })
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let on_control = window.focused(cx).is_some_and(|focus| focus != picture);
+                if on_control && move_focus_by_tab(ev, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 panel_key_down.update(cx, |panel, cx| {
                     panel.handle_key_down(ev, window, cx);
                 });

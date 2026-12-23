@@ -1,19 +1,21 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, Rgba,
-    SharedString, Subscription, Window, div, prelude::*, px, rgb,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Font, FontWeight,
+    IntoElement, Pixels, Render, Rgba, ScrollHandle, SharedString, Subscription, TextRun, Window,
+    div, font, prelude::*, px, rgb,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{CheckBox, FieldInput, with_tooltip};
+use hikari_shell::controls::{CheckBox, FieldInput, ScrollBar, with_tooltip};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
     LocaleDirectionExt as _, Modality, PreviewSource, WorkspaceHandle, hide_from_video,
     open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
+use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::interpolate::{
     self, Options, Plan, Problem, Run, Skip, apply_plan, selected_run,
 };
@@ -46,6 +48,25 @@ fn format(cx: &App, id: &str, count: Option<i64>, args: &[(&'static str, String)
 const BODY_WIDTH: f32 = 560.0;
 const NOTICE_ICON: f32 = 14.0;
 const NOTICE_GAP: f32 = 6.0;
+const TAG_CHECK: f32 = 32.0;
+
+fn widest(labels: &[SharedString], font: Font, size: Pixels, window: &Window) -> Pixels {
+    let width = |label: &SharedString| {
+        let run = TextRun {
+            len: label.len(),
+            font: font.clone(),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(label.clone(), size, &[run], None);
+        line.width.ceil()
+    };
+    labels.iter().map(width).fold(px(0.0), Pixels::max)
+}
 
 fn problem_text(problem: Problem, cx: &App) -> SharedString {
     match problem {
@@ -150,6 +171,7 @@ pub struct InterpolateLinesWindow {
     plan: PlanView,
     excluded: Vec<String>,
     failure: String,
+    results_scroll: ScrollHandle,
     accel: String,
     accel_box: TextBoxes<(), Self>,
     shortest: bool,
@@ -194,6 +216,7 @@ impl InterpolateLinesWindow {
             plan: PlanView::default(),
             excluded: Vec::new(),
             failure: String::new(),
+            results_scroll: ScrollHandle::new(),
             accel: String::new(),
             accel_box: TextBoxes::new(|this, (), text, cx| {
                 this.accel = text;
@@ -375,7 +398,13 @@ impl InterpolateLinesWindow {
         self.replan(cx);
     }
 
-    fn value_label(text: String, colour: Option<Rgba>, muted: bool, p: &Palette) -> AnyElement {
+    fn value_label(
+        text: String,
+        colour: Option<Rgba>,
+        muted: bool,
+        p: &Palette,
+        cx: &App,
+    ) -> AnyElement {
         row(4.0, p.dir)
             .min_w_0()
             .when_some(colour, |d, c| {
@@ -390,7 +419,7 @@ impl InterpolateLinesWindow {
             })
             .child(
                 div()
-                    .font_family("monospace")
+                    .font_family(UiFont::mono_family(cx))
                     .text_color(if muted { p.muted } else { p.text })
                     .overflow_hidden()
                     .text_ellipsis()
@@ -400,58 +429,71 @@ impl InterpolateLinesWindow {
             .into_any_element()
     }
 
-    fn change_rows(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn change_rows(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = |id: &'static str| translate(cx, id);
         let heading = |text: SharedString| {
             div()
-                .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .type_role(TypeRole::SMALL_STRONG, cx)
                 .text_color(p.muted)
                 .child(text)
         };
+        let labels: Vec<SharedString> = self
+            .plan
+            .changes
+            .iter()
+            .map(|c| {
+                if c.before.is_empty() {
+                    return c.tag.clone().into();
+                }
+                let args = [("arg1", c.tag.clone()), ("arg2", c.before.clone())];
+                format(cx, "interpolate-before", None, &args).into()
+            })
+            .collect();
+        let small = UiFont::current(cx).role_size(TypeRole::SMALL_STRONG);
+        let heading_font = Font {
+            weight: FontWeight::SEMIBOLD,
+            ..font(UiFont::current(cx).family)
+        };
+        let mono = font(UiFont::mono_family(cx));
+        let tag_column = widest(&labels, mono, UiFont::current(cx).size, window).max(widest(
+            &[t("interpolate-tag")],
+            heading_font,
+            small,
+            window,
+        ));
         let mut grid = div().flex().flex_col().gap(px(4.0)).child(
             row(12.0, p.dir)
+                .child(div().w(px(TAG_CHECK)).flex_none())
                 .child(
                     div()
-                        .w(px(168.0))
+                        .w(tag_column)
                         .flex_none()
-                        .ps_for(p.dir, px(38.0))
                         .child(heading(t("interpolate-tag"))),
                 )
                 .child(div().flex_1().child(heading(t("interpolate-first-line"))))
                 .child(div().flex_1().child(heading(t("interpolate-last-line")))),
         );
-        for (ix, c) in self.plan.changes.iter().enumerate() {
+        for (ix, (c, label)) in self.plan.changes.iter().zip(labels).enumerate() {
             let enabled = c.skip.is_none();
             let checked = enabled && !self.excluded.contains(&c.id);
-            let label = if c.before.is_empty() {
-                c.tag.clone()
-            } else {
-                format(
-                    cx,
-                    "interpolate-before",
-                    None,
-                    &[("arg1", c.tag.clone()), ("arg2", c.before.clone())],
-                )
-            };
             let id = c.id.clone();
-            let tag = CheckBox::new(("interpolate-tag", ix), label.clone())
+            let check = CheckBox::new(("interpolate-tag", ix), "")
                 .aria_label(c.tag.clone())
-                .content(
-                    div()
-                        .ps_for(p.dir, px(12.0))
-                        .font_family("monospace")
-                        .text_color(if enabled { p.text } else { p.muted })
-                        .child(label),
-                )
                 .checked(checked)
                 .disabled(!enabled)
                 .on_toggle(flipping(cx, move |this: &mut Self, cx| {
                     this.toggle(id.clone(), cx);
                 }));
+            let tag = div()
+                .w(tag_column)
+                .flex_none()
+                .whitespace_nowrap()
+                .font_family(UiFont::mono_family(cx))
+                .text_color(if enabled { p.text } else { p.muted })
+                .child(label);
             let row = row(12.0, p.dir)
-                .items_start()
-                .child(div().w(px(168.0)).flex_none().child(tag));
+                .child(div().w(px(TAG_CHECK)).flex_none().child(check))
+                .child(tag);
             let row = match &c.skip {
                 Some(skip) => {
                     let none = t("interpolate-none").to_string();
@@ -474,10 +516,10 @@ impl InterpolateLinesWindow {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(Self::value_label(span, None, true, p))
+                            .child(Self::value_label(span, None, true, p, cx))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .type_role(TypeRole::SMALL, cx)
                                     .text_color(p.muted)
                                     .child(skip.clone()),
                             ),
@@ -489,12 +531,14 @@ impl InterpolateLinesWindow {
                         c.from_colour,
                         false,
                         p,
+                        cx,
                     )))
                     .child(div().flex_1().min_w_0().child(Self::value_label(
                         c.to.clone(),
                         c.to_colour,
                         false,
                         p,
+                        cx,
                     ))),
             };
             grid = grid.child(row);
@@ -580,7 +624,7 @@ impl Render for InterpolateLinesWindow {
         }
 
         if !self.plan.changes.is_empty() {
-            body = body.child(self.change_rows(&p, cx));
+            body = body.child(self.change_rows(&p, window, cx));
         }
 
         let accel = self.accel.clone();
@@ -654,7 +698,7 @@ impl Render for InterpolateLinesWindow {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .font_family("monospace")
+                            .font_family(UiFont::mono_family(cx))
                             .text_align_by(text)
                             .overflow_hidden()
                             .text_ellipsis()
@@ -670,20 +714,35 @@ impl Render for InterpolateLinesWindow {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .type_role(TypeRole::SMALL_STRONG, cx)
                             .child(t("interpolate-result", cx)),
                     )
                     .child(
                         div()
-                            .id("interpolate-lines-results")
+                            .relative()
                             .h(px(120.0))
-                            .p(px(1.0))
-                            .overflow_y_scroll()
                             .bg(p.field)
                             .border_1()
                             .border_color(p.line)
-                            .children(rows),
+                            .child(
+                                div()
+                                    .id("interpolate-lines-results")
+                                    .size_full()
+                                    .track_scroll(&self.results_scroll)
+                                    .overflow_y_scroll()
+                                    .children(rows),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .end_for(dir, px(0.0))
+                                    .child(ScrollBar::vertical(
+                                        "interpolate-lines-results-bar",
+                                        &self.results_scroll,
+                                    )),
+                            ),
                     ),
             );
         }

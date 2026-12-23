@@ -301,7 +301,8 @@ fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut A
     }
 }
 
-fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+/// Moves the focus for a plain Tab or Shift+Tab, as Qt's controls do; `false` for any other key.
+pub fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
     let m = event.keystroke.modifiers;
     if event.keystroke.key != "tab"
         || m.control

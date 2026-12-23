@@ -1,17 +1,8 @@
-use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px,
-};
+use gpui::{App, Entity};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::ComparisonSnapshot;
-use hikari_shell::{
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, WorkspaceEntity,
-    active_theme, colour_to_rgba, panel_padding_px,
-};
-use hikari_tools::interpolate::{
-    self, Options as InterpolateOptions, Plan as InterpolatePlan, Problem as InterpolateProblem,
-};
+use hikari_shell::{I18nHandle, WorkspaceEntity};
 use hikari_tools::resample::{Edges, ResampleOptions, change_resolution, fitting_edges};
 use hikari_tools::script_resolution::Resolution;
 use hikari_tools::subtitle_comparison::{ComparedDocument, SubtitleComparison};
@@ -128,108 +119,6 @@ impl ResolutionMismatchPrompt {
             self.visible = false;
         }
         ok
-    }
-}
-
-/// Interactive L3 GPUI Interpolate Lines dialog wrapping `hikari_tools::interpolate`.
-pub struct InterpolateDialogView {
-    focus_handle: FocusHandle,
-    workspace: Entity<WorkspaceEntity>,
-    visible: bool,
-    options: InterpolateOptions,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl Focusable for InterpolateDialogView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl InterpolateDialogView {
-    pub fn new(workspace: Entity<WorkspaceEntity>, cx: &mut Context<Self>) -> Self {
-        let _i18n_sub = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.clone())
-            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        Self {
-            focus_handle: cx.focus_handle(),
-            workspace,
-            visible: false,
-            options: InterpolateOptions::default(),
-            _i18n_sub,
-        }
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn open(&mut self, cx: &mut Context<Self>) {
-        self.visible = true;
-        cx.notify();
-    }
-
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.visible = false;
-        cx.notify();
-    }
-
-    pub fn options_mut(&mut self) -> &mut InterpolateOptions {
-        &mut self.options
-    }
-
-    pub fn preview(&self, cx: &App) -> Option<Result<InterpolatePlan, InterpolateProblem>> {
-        let session_entity = self.workspace.read(cx).active_session_entity()?;
-        let run = interpolate::selected_run(session_entity.read(cx).session(), None);
-        Some(interpolate::plan(&run.lines, &self.options))
-    }
-
-    pub fn apply(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.workspace.read(cx).active_session_entity() else {
-            return false;
-        };
-        let options = self.options.clone();
-        let ok = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                let run = interpolate::selected_run(session, None);
-                let Ok(plan) = interpolate::plan(&run.lines, &options) else {
-                    return false;
-                };
-                interpolate::apply_plan(session, &run, &plan).is_ok()
-            })
-        });
-        if ok {
-            self.visible = false;
-            cx.notify();
-        }
-        ok
-    }
-}
-
-impl Render for InterpolateDialogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let (dir, heading) = cx
-            .try_global::<I18nHandle>()
-            .map(|h| {
-                let r = h.0.read(cx);
-                (
-                    r.direction(),
-                    r.get("interpolate-interpolate-across-lines").into_owned(),
-                )
-            })
-            .unwrap_or_else(|| (LayoutDirection::Ltr, String::new()));
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .p(panel_padding_px())
-            .gap(px(8.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(heading))
     }
 }
 
