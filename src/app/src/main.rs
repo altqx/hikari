@@ -675,6 +675,9 @@ fn check_service_registry(
     }
 }
 
+#[cfg(all(feature = "webview-panel", target_os = "linux"))]
+use hikari_webview_addon_sys as _;
+
 fn build_webview_backend() -> Arc<dyn WebViewBackend> {
     #[cfg(feature = "webview-panel")]
     {
