@@ -615,14 +615,6 @@ impl VisualToolsController {
         }
     }
 
-    pub fn set_editor_selection(&mut self, from: usize, to: usize) {
-        self.host.editor_selection = (from, to);
-    }
-
-    pub fn editor_selection(&self) -> (usize, usize) {
-        self.host.editor_selection
-    }
-
     pub fn video_time_ms(&mut self, cx: &mut Context<Self>) -> i64 {
         self.host.sync_from_app(cx);
         self.host.video_time_ms
