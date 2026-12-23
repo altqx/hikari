@@ -57,6 +57,7 @@ hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
 hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
+hikari-matroska = { path = "../matroska" }
 hikari-mecab = { path = "../mecab" }
 hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-net-sys = { path = "../net-sys" }

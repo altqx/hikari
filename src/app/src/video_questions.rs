@@ -465,7 +465,7 @@ fn prompt(prompt: VideoOpenPrompt, cx: &App) -> Option<Question> {
     for (i, (id, label, _, _)) in actions.iter().enumerate() {
         let default = i == 0 && !leave_is_default;
         spec.choices
-            .push(choice(id, label, MessageChoiceRole::Accept, default));
+            .push(choice(id, label, MessageChoiceRole::Action, default));
     }
     let actions = actions
         .into_iter()

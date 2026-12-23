@@ -30,7 +30,7 @@ use hikari_shell::{
     MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, SharedSessionHandle, ShellPreferences,
     ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest,
     VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
     note_window_panel, open_shortcut_gesture, program_direction, run_timing_key,
 };
@@ -374,6 +374,7 @@ pub struct VideoPanelView {
     volume_bounds: SliderBounds,
     slider_drag: Option<SliderDrag>,
     play_until_ms: Option<i64>,
+    loop_span_ms: Option<(i64, i64)>,
     undecodable_video: Option<String>,
     filters: Vec<VideoFilterEntry>,
     keyframes: Vec<i64>,
@@ -457,6 +458,12 @@ impl VideoPanelView {
         };
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe(
+                &media_handle,
+                |this, _, request: &VideoRequest, cx| {
+                    this.carry_out(*request, cx);
+                },
+            ));
             subscriptions.push(cx.subscribe(
                 &media_handle,
                 |this, entity, event: &MediaSessionChanged, cx| {
@@ -582,6 +589,7 @@ impl VideoPanelView {
             volume_bounds: SliderBounds::default(),
             slider_drag: None,
             play_until_ms: None,
+            loop_span_ms: None,
             undecodable_video: None,
             filters: Vec::new(),
             keyframes: Vec::new(),
@@ -1575,13 +1583,17 @@ impl VideoPanelView {
 
     /// Shows the last frame before `ms`, where a line that ends then is still shown.
     pub fn seek_to_end_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
+        self.seek_to_frame(self.last_frame_before_ms(ms, cx), cx);
+    }
+
+    fn last_frame_before_ms(&self, ms: i64, cx: &App) -> i64 {
         let frame = match self.active_meta(cx) {
             Some(meta) if self.frame_pts_ms(meta.frame_count - 1, cx) < Some(ms) => {
                 meta.frame_count - 1
             }
             _ => self.first_frame_at_ms(ms, cx) - 1,
         };
-        self.seek_to_frame(frame.max(0), cx);
+        frame.max(0)
     }
 
     pub fn exit_fullscreen_in_window(
@@ -1594,7 +1606,7 @@ impl VideoPanelView {
         }
         if self.playing {
             self.playing = false;
-            self.play_until_ms = None;
+            self.play_on_to_the_end();
             self.vsync_driver = None;
             self.adopt_presented_frame(cx);
             if let Some(source) = self.active_source(cx) {
@@ -1726,6 +1738,7 @@ impl VideoPanelView {
     pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.playing = !self.playing;
         self.stopped &= !self.playing;
+        self.play_on_to_the_end();
         if !self.playing {
             self.adopt_presented_frame(cx);
         }
@@ -1751,10 +1764,15 @@ impl VideoPanelView {
         }
     }
 
+    fn play_on_to_the_end(&mut self) {
+        self.play_until_ms = None;
+        self.loop_span_ms = None;
+    }
+
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         self.playing = false;
         self.stopped = true;
-        self.play_until_ms = None;
+        self.play_on_to_the_end();
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
@@ -1912,6 +1930,9 @@ impl VideoPanelView {
             .as_ref()
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
+        if self.loop_span_ms.is_some() {
+            self.play_on_to_the_end();
+        }
         self.current_frame = clamped;
         if let Some(ms) = self.frame_pts_ms(clamped, cx) {
             self.pts_ms = ms;
@@ -1946,9 +1967,14 @@ impl VideoPanelView {
     }
 
     fn report_shown_frame(&mut self, cx: &mut Context<Self>) {
-        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id())
-            || self.is_seeking(cx)
-        {
+        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+            return;
+        }
+        let loops = self.playing && self.loop_span_ms.is_some();
+        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            media.update(cx, |media, cx| media.set_video_loops(loops, cx));
+        }
+        if self.is_seeking(cx) {
             return;
         }
         let Some(frame) = self.shown_frame(cx) else {
@@ -2030,9 +2056,12 @@ impl VideoPanelView {
             self.play_until_ms = None;
             self.report_undecodable_frame(frame, cx);
         }
+        let loop_span = self.loop_span_ms;
+        let mut span_ended = false;
         if self.playing && self.active_source(cx).is_some_and(|s| s.ended()) {
+            span_ended = true;
             self.playing = false;
-            self.play_until_ms = None;
+            self.play_on_to_the_end();
             self.adopt_presented_frame(cx);
             cx.notify();
         }
@@ -2044,10 +2073,14 @@ impl VideoPanelView {
             && !self.is_seeking(cx)
             && next_frame_ms >= end_ms
         {
+            span_ended = true;
             self.play_until_ms = None;
             if self.playing {
                 self.toggle_play_pause_opt(None, cx);
             }
+        }
+        if span_ended && let Some((start_ms, end_ms)) = loop_span {
+            self.loop_span(start_ms, end_ms, None, cx);
         }
         if ready {
             cx.notify();
@@ -3141,17 +3174,61 @@ impl VideoPanelView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.active_meta(cx).is_none() || end_ms <= start_ms {
+        let last_shown_ms = self
+            .active_meta(cx)
+            .and_then(|_| self.frame_pts_ms(self.last_frame_before_ms(end_ms, cx), cx));
+        if last_shown_ms.is_none_or(|last| start_ms >= last) {
             return false;
         }
-        self.seek_to_ms(start_ms, cx);
-        self.play_until_ms = Some(end_ms);
-        if !self.playing {
-            self.toggle_play_pause_opt(window, cx);
-        } else if let Some(window) = window {
-            self.schedule_vsync_tick(window, cx);
+        if self.playing {
+            self.toggle_play_pause_opt(None, cx);
         }
+        self.seek_to_ms(start_ms, cx);
+        self.toggle_play_pause_opt(window, cx);
+        self.play_until_ms = Some(end_ms);
         true
+    }
+
+    /// Plays that span over and over, until a pause or a seek.
+    pub fn loop_span(
+        &mut self,
+        start_ms: i64,
+        end_ms: i64,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let plays = self.play_span(start_ms, end_ms, window, cx);
+        if plays {
+            self.loop_span_ms = Some((start_ms, end_ms));
+        }
+        plays
+    }
+
+    fn carry_out(&mut self, request: VideoRequest, cx: &mut Context<Self>) {
+        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+            return;
+        }
+        match request {
+            VideoRequest::LoopSpan { start_ms, end_ms } => {
+                if self.loop_span(start_ms, end_ms, None, cx) {
+                    self.draw_frames_in_main_window(cx);
+                }
+            }
+            VideoRequest::Pause if self.playing => self.toggle_play_pause_opt(None, cx),
+            VideoRequest::Pause => {}
+        }
+    }
+
+    fn draw_frames_in_main_window(&self, cx: &mut Context<Self>) {
+        let Some(main_window) = self.main_window else {
+            return;
+        };
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = main_window.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |view, cx| view.schedule_vsync_tick(window, cx));
+            });
+        });
     }
 
     pub(super) fn render_time_field(
@@ -3483,7 +3560,7 @@ mod tests {
     };
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
-        FullscreenTypesettingChrome, I18nEntity, I18nHandle, MediaSessionChanged,
+        FullscreenTypesettingChrome, I18nEntity, I18nHandle, LineLoop, MediaSessionChanged,
         MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle, VideoToolChrome,
         VideoToolChromeFactory, install_shell_globals,
     };
@@ -3757,6 +3834,48 @@ mod tests {
         vcx.run_until_parked();
         assert_eq!(session_frame(vcx), Some(10));
         view.read_with(vcx, |v, _| assert!(v.picture_wait.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_loop_asked_for_by_another_panel_plays_until_a_pause_or_a_seek(cx: &mut TestAppContext) {
+        let media = cx.update(|cx| {
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media.clone()));
+            media
+        });
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let source = Arc::new(RecordingSource::new());
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source) as Arc<dyn VideoFrameSource>), cx);
+        });
+        let shows = |frame| source.show_slowly(frame, false);
+        let state = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            let plays = view.read_with(vcx, |v, _| v.is_playing());
+            (plays, media.read_with(vcx, |media, _| media.video_loops()))
+        };
+        let mut line = LineLoop::default();
+
+        vcx.update(|_, cx| line.start((1_000, 2_000), cx));
+        assert_eq!(state(vcx), (true, true));
+        view.update(vcx, |v, cx| {
+            shows(48);
+            v.poll_vsync_now(cx);
+            assert_eq!(*source.seeks.lock().expect("lock"), [25]);
+            shows(49);
+            v.poll_vsync_now(cx);
+            assert_eq!(*source.seeks.lock().expect("lock"), [25, 25]);
+            shows(25);
+        });
+        assert_eq!(state(vcx), (true, true));
+
+        view.update(vcx, |v, cx| v.seek_to_frame(300, cx));
+        assert_eq!(state(vcx), (true, false));
+
+        vcx.update(|_, cx| line.start((1_000, 2_000), cx));
+        assert_eq!(state(vcx), (true, true));
+        vcx.update(|_, cx| line.stop(cx));
+        assert_eq!(state(vcx), (false, false));
     }
 
     #[gpui::test]
