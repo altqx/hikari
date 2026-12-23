@@ -3,13 +3,12 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-#[cfg(unix)]
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 /// Magic header prefix for single-instance hand-off frames.
 pub const HANDOFF_MAGIC: &[u8; 15] = b"HIKARISUB-OPEN\x01";
@@ -26,6 +25,8 @@ const VERSION_OPTIONS: u32 = 3;
 const MAX_PAYLOAD_BYTES: usize = 1 << 20;
 const COMMIT_SIZE: usize = 5;
 const HANDED_ON_MAX_BYTES: u64 = 1 << 20;
+/// How many starts may try to open one saved list.
+pub const HANDED_ON_MAX_TRIES: u32 = 2;
 
 /// Window routing preference forwarded alongside launch files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +54,23 @@ impl WindowRequest {
 pub struct SingleInstanceLocation {
     pub server: String,
     pub lock: String,
+}
+
+impl SingleInstanceLocation {
+    /// Short name for files that belong to the app at this location.
+    pub fn tag(&self) -> String {
+        short_hash(&self.server)
+    }
+}
+
+fn short_hash(text: &str) -> String {
+    use std::fmt::Write;
+    Sha256::digest(text.as_bytes())[..8]
+        .iter()
+        .fold(String::with_capacity(16), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 /// Launch request delivered from a secondary start to the primary instance.
@@ -259,10 +277,7 @@ fn now_epoch_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn read_handed_on(path: &Path, max_age_secs: i64) -> Vec<String> {
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
+fn read_handed_on(file: &File, max_age_secs: i64) -> Vec<String> {
     let mut buf = Vec::new();
     if file
         .take(HANDED_ON_MAX_BYTES + 1)
@@ -290,7 +305,9 @@ pub fn save_handed_on(path: &Path, files: &[String]) -> bool {
 
 /// Persists `files` into `path` using an explicit Unix timestamp (seconds).
 pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool {
-    let mut kept = read_handed_on(path, i64::MAX);
+    let mut kept = File::open(path)
+        .map(|file| read_handed_on(&file, i64::MAX))
+        .unwrap_or_default();
     for file in files {
         if !kept.contains(file) {
             kept.push(file.clone());
@@ -338,19 +355,100 @@ pub fn save_handed_on_at(path: &Path, files: &[String], kept_secs: i64) -> bool 
     true
 }
 
-/// Atomically claims and removes the handed-on queue at `path`, dropping entries older than `max_age_secs`.
-pub fn take_handed_on(path: &Path, max_age_secs: i64) -> Vec<String> {
-    if !path.exists() {
-        return Vec::new();
+/// Files with the locked lists they came from. The lists stay on disk until [`Self::finish`];
+/// if this start dies first, a later one takes them again.
+#[derive(Debug, Default)]
+pub struct KeptFiles {
+    files: Vec<String>,
+    lists: Vec<(PathBuf, File)>,
+}
+
+impl KeptFiles {
+    pub fn files(&self) -> &[String] {
+        &self.files
     }
-    let taken = PathBuf::from(format!("{}.{}", path.display(), std::process::id()));
-    let _ = fs::remove_file(&taken);
-    if fs::rename(path, &taken).is_err() {
-        return Vec::new();
+
+    /// Removes the lists, once nothing needs their files any more.
+    pub fn finish(self) {
+        for (path, _lock) in &self.lists {
+            let _ = fs::remove_file(path);
+        }
     }
-    let files = read_handed_on(&taken, max_age_secs);
-    let _ = fs::remove_file(&taken);
-    files
+
+    fn add(&mut self, files: Vec<String>, list: (PathBuf, File)) {
+        for file in files {
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        self.lists.push(list);
+    }
+}
+
+/// Files earlier starts left behind.
+#[derive(Debug, Default)]
+pub struct HandedOn {
+    /// To finish once the files are open, passed on or saved again.
+    pub to_open: KeptFiles,
+    /// Files that [`HANDED_ON_MAX_TRIES`] starts ended before opening. To finish once the user has been told.
+    pub given_up: KeptFiles,
+}
+
+/// Claims the list at `path` and those of starts that died with one, dropping lists older than `max_age_secs`.
+pub fn take_handed_on(path: &Path, max_age_secs: i64) -> HandedOn {
+    let mut taken = HandedOn::default();
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return taken;
+    };
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_nanos());
+    let claimed = |tries: u32, id: &str| folder.join(format!("{name}.{tries}.{id}"));
+    let _ = fs::rename(
+        path,
+        claimed(0, &format!("{id:032x}-{}", std::process::id())),
+    );
+
+    let Ok(entries) = fs::read_dir(folder) else {
+        return taken;
+    };
+    let mut lists: Vec<(String, u32)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.file_name();
+            let (tries, id) = entry
+                .to_str()?
+                .strip_prefix(name)?
+                .strip_prefix('.')?
+                .split_once('.')?;
+            Some((id.to_owned(), tries.parse().ok()?))
+        })
+        .collect();
+    lists.sort();
+    for (id, tries) in lists {
+        let found = claimed(tries, &id);
+        let Ok(lock) = File::open(&found) else {
+            continue;
+        };
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let own = claimed(tries + 1, &id);
+        // MUST KILL: only this rename proves the list is ours; another start may have finished it before we got the lock
+        if fs::rename(&found, &own).is_err() {
+            continue;
+        }
+        let files = read_handed_on(&lock, max_age_secs);
+        if files.is_empty() {
+            let _ = fs::remove_file(&own);
+        } else if tries < HANDED_ON_MAX_TRIES {
+            taken.to_open.add(files, (own, lock));
+        } else {
+            taken.given_up.add(files, (own, lock));
+        }
+    }
+    taken
 }
 
 fn write_str(buf: &mut Vec<u8>, s: &str) {
@@ -550,8 +648,77 @@ pub fn decode_request(buffer: &[u8]) -> DecodeStatus {
     })
 }
 
-/// Callback invoked synchronously when a committed request is accepted by the holder.
-pub type RequestCallback = Arc<dyn Fn(SingleInstanceRequest) + Send + Sync>;
+/// Called on a connection's thread when a request waits for [`SingleInstance::drain_requests`].
+pub type RequestCallback = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct WaitingRequests {
+    list: Mutex<WaitingList>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct WaitingList {
+    next_id: u64,
+    open: Vec<WaitingRequest>,
+}
+
+struct WaitingRequest {
+    id: u64,
+    deadline: Instant,
+    request: SingleInstanceRequest,
+}
+
+impl WaitingRequests {
+    fn add(&self, request: SingleInstanceRequest, deadline: Instant) -> u64 {
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+        let id = list.next_id;
+        list.next_id += 1;
+        list.open.push(WaitingRequest {
+            id,
+            deadline,
+            request,
+        });
+        id
+    }
+
+    fn take_in_time(&self) -> Vec<SingleInstanceRequest> {
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let in_time: Vec<WaitingRequest> = list
+            .open
+            .extract_if(.., |waiting| now < waiting.deadline)
+            .collect();
+        self.changed.notify_all();
+        in_time.into_iter().map(|waiting| waiting.request).collect()
+    }
+
+    fn wake_all(&self) {
+        let _list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+        self.changed.notify_all();
+    }
+
+    /// Whether `id` was taken before its deadline or `stop`; if not, it can't be taken any more.
+    fn wait_taken(&self, id: u64, stop: &AtomicBool) -> bool {
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let Some(at) = list.open.iter().position(|open| open.id == id) else {
+                return true;
+            };
+            let deadline = list.open[at].deadline;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || stop.load(Ordering::Acquire) {
+                list.open.remove(at);
+                return false;
+            }
+            list = self
+                .changed
+                .wait_timeout(list, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
 
 struct PauseGate {
     paused: Mutex<bool>,
@@ -591,22 +758,23 @@ struct ServerState {
     listening: AtomicBool,
     timings: SingleInstanceTimings,
     pause: PauseGate,
-    tx: mpsc::Sender<SingleInstanceRequest>,
+    waiting: WaitingRequests,
     callback: Mutex<Option<RequestCallback>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl ServerState {
-    fn emit(&self, request: SingleInstanceRequest) {
-        let _ = self.tx.send(request.clone());
+    fn offer(&self, request: SingleInstanceRequest, deadline: Instant) -> bool {
+        let id = self.waiting.add(request, deadline);
         let cb = self
             .callback
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         if let Some(cb) = cb {
-            cb(request);
+            cb();
         }
+        self.waiting.wait_taken(id, &self.stop)
     }
 }
 
@@ -614,7 +782,6 @@ impl ServerState {
 pub struct SingleInstance {
     location: SingleInstanceLocation,
     timings: SingleInstanceTimings,
-    rx: Mutex<mpsc::Receiver<SingleInstanceRequest>>,
     state: Arc<ServerState>,
     lock: Mutex<Option<platform::InstanceLock>>,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
@@ -623,7 +790,12 @@ pub struct SingleInstance {
 impl SingleInstance {
     /// Derives the per-user, per-session lock and server endpoint for the current OS session.
     pub fn for_session() -> Option<SingleInstanceLocation> {
-        platform::for_session()
+        platform::for_session(None)
+    }
+
+    /// Like [`Self::for_session`], but shared only by starts that use the same user folder.
+    pub fn for_session_and_folder(folder: &Path) -> Option<SingleInstanceLocation> {
+        platform::for_session(Some(folder))
     }
 
     /// Derives the Unix session lock and server endpoint from explicit environment values.
@@ -633,7 +805,7 @@ impl SingleInstance {
         display: Option<&str>,
         xdg_runtime_dir: Option<&str>,
     ) -> Option<SingleInstanceLocation> {
-        platform::for_session_with_env(wayland_display, display, xdg_runtime_dir)
+        platform::for_session_with_env(None, wayland_display, display, xdg_runtime_dir)
     }
 
     /// Returns `false` on Windows above medium integrity (or when integrity cannot be read), `true` elsewhere.
@@ -648,27 +820,25 @@ impl SingleInstance {
 
     /// Creates a coordinator for `location` with custom protocol timings.
     pub fn with_timings(location: SingleInstanceLocation, timings: SingleInstanceTimings) -> Self {
-        let (tx, rx) = mpsc::channel();
         let state = Arc::new(ServerState {
             stop: AtomicBool::new(false),
             listening: AtomicBool::new(false),
             timings,
             pause: PauseGate::new(),
-            tx,
+            waiting: WaitingRequests::default(),
             callback: Mutex::new(None),
             workers: Mutex::new(Vec::new()),
         });
         Self {
             location,
             timings,
-            rx: Mutex::new(rx),
             state,
             lock: Mutex::new(None),
             accept_thread: Mutex::new(None),
         }
     }
 
-    /// Registers a callback invoked whenever a committed hand-off request is accepted.
+    /// Registers a callback that asks the app to call [`Self::drain_requests`].
     pub fn set_on_request(&self, cb: RequestCallback) {
         *self
             .state
@@ -687,14 +857,10 @@ impl SingleInstance {
         self.state.listening.load(Ordering::Acquire)
     }
 
-    /// Drains all accepted requests received so far.
+    /// Accepts all waiting requests. The caller must open their files: only now are the later starts told
+    /// that they were taken. A request that isn't accepted in time stays with the start that sent it.
     pub fn drain_requests(&self) -> Vec<SingleInstanceRequest> {
-        let rx = self.rx.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out = Vec::new();
-        while let Ok(req) = rx.try_recv() {
-            out.push(req);
-        }
-        out
+        self.state.waiting.take_in_time()
     }
 
     /// Attempts to claim primary ownership, or forward `request` to the running primary within `timeout`.
@@ -740,12 +906,12 @@ impl SingleInstance {
         self.serve() == SingleInstanceRole::Primary
     }
 
-    /// Stops listening, aborts uncommitted connections, lets taken receipts flush, and releases the OS lock.
+    /// Stops listening, refuses requests that weren't accepted, lets taken receipts flush, and releases the OS lock.
     pub fn release(&self) {
         self.state.stop.store(true, Ordering::Release);
         self.state.listening.store(false, Ordering::Release);
         self.state.pause.set_paused(false);
-        platform::wake_listener(&self.location.server);
+        self.state.waiting.wake_all();
 
         let current_id = thread::current().id();
         let accept = self
@@ -753,10 +919,12 @@ impl SingleInstance {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some(handle) = accept
-            && handle.thread().id() != current_id
-        {
-            let _ = handle.join();
+        let served = accept.is_some();
+        if let Some(handle) = accept {
+            platform::wake_listener(&self.location.server);
+            if handle.thread().id() != current_id {
+                let _ = handle.join();
+            }
         }
 
         let workers: Vec<JoinHandle<()>> = {
@@ -769,7 +937,9 @@ impl SingleInstance {
             }
         }
 
-        platform::cleanup_server_endpoint(&self.location.server);
+        if served {
+            platform::cleanup_server_endpoint(&self.location.server);
+        }
         self.unlock();
     }
 
@@ -979,8 +1149,10 @@ fn handle_connection(mut stream: platform::ServerStream, state: Arc<ServerState>
 
     let max_left = state.timings.max_commit_window.saturating_mul(2);
     let left = Duration::from_millis(u64::from(wait_ms)).min(max_left);
+    if !state.offer(request, acked_at + window) {
+        return;
+    }
     let taken_until = Instant::now() + left;
-    state.emit(request);
     if stream.write_all(&[HANDOFF_TAKEN]).is_err() {
         return;
     }
@@ -1051,8 +1223,7 @@ impl RawServerStream {
 
 #[cfg(unix)]
 mod platform {
-    use super::{Sha256, SingleInstanceLocation, clean_path};
-    use sha2::Digest;
+    use super::{SingleInstanceLocation, clean_path, short_hash};
     use std::ffi::CString;
     use std::fs;
     use std::io::{self, Read, Write};
@@ -1196,8 +1367,12 @@ mod platform {
             loop {
                 match UnixStream::connect(server) {
                     Ok(inner) => return Ok(Self { inner }),
-                    Err(err) if Instant::now() < deadline => {
-                        let _ = err;
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) && Instant::now() < deadline =>
+                    {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(err) => return Err(err),
@@ -1349,26 +1524,30 @@ mod platform {
         path.len() < max_sun
     }
 
-    pub fn for_session() -> Option<SingleInstanceLocation> {
+    pub fn for_session(folder: Option<&Path>) -> Option<SingleInstanceLocation> {
         let wayland = std::env::var("WAYLAND_DISPLAY").ok();
         let display = std::env::var("DISPLAY").ok();
         let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-        for_session_with_env(wayland.as_deref(), display.as_deref(), runtime.as_deref())
+        for_session_with_env(
+            folder,
+            wayland.as_deref(),
+            display.as_deref(),
+            runtime.as_deref(),
+        )
     }
 
     pub fn for_session_with_env(
+        folder: Option<&Path>,
         wayland_display: Option<&str>,
         display: Option<&str>,
         xdg_runtime_dir: Option<&str>,
     ) -> Option<SingleInstanceLocation> {
         const PREFIX: &str = "io.github.altqx.HikariSub.Instance-";
-        let digest =
-            Sha256::digest(session_display(wayland_display, display, xdg_runtime_dir).as_bytes());
-        let mut tag = String::with_capacity(16);
-        for byte in &digest[..8] {
-            use std::fmt::Write;
-            let _ = write!(&mut tag, "{byte:02x}");
+        let mut session = session_display(wayland_display, display, xdg_runtime_dir);
+        if let Some(folder) = folder {
+            session.push_str(&format!("\n{}", folder.to_string_lossy()));
         }
+        let tag = short_hash(&session);
         let make = |folder: &Path| {
             let base = format!("{}/{PREFIX}{tag}", folder.to_string_lossy());
             SingleInstanceLocation {
@@ -1404,12 +1583,13 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::SingleInstanceLocation;
+    use super::{SingleInstanceLocation, short_hash};
     use crate::user_alone::current_user_sid_string;
     use std::collections::HashSet;
     use std::ffi::OsStr;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
     use std::ptr;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -1861,16 +2041,12 @@ mod platform {
                 // SAFETY: Reading Win32 last error immediately after CreateFileW.
                 let err = unsafe { GetLastError() };
                 let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
+                if left.is_zero() || err != ERROR_PIPE_BUSY {
                     return Err(io::Error::from_raw_os_error(err as i32));
                 }
-                if err == ERROR_PIPE_BUSY {
-                    let wait_ms = left.as_millis().min(100) as u32;
-                    // SAFETY: Waiting for busy named pipe instance to become available.
-                    unsafe { WaitNamedPipeW(path_w.as_ptr(), wait_ms.max(1)) };
-                } else {
-                    std::thread::sleep(left.min(Duration::from_millis(10)));
-                }
+                let wait_ms = left.as_millis().min(100) as u32;
+                // SAFETY: Waiting for busy named pipe instance to become available.
+                unsafe { WaitNamedPipeW(path_w.as_ptr(), wait_ms.max(1)) };
             }
         }
 
@@ -2042,7 +2218,7 @@ mod platform {
 
     pub fn cleanup_server_endpoint(_server: &str) {}
 
-    pub fn for_session() -> Option<SingleInstanceLocation> {
+    pub fn for_session(folder: Option<&Path>) -> Option<SingleInstanceLocation> {
         const PREFIX: &str = "io.github.altqx.HikariSub.Instance-";
         let sid = current_user_sid_string()?;
         // SAFETY: GetCurrentProcess returns a pseudo-handle.
@@ -2058,6 +2234,9 @@ mod platform {
         let mut name = format!("{PREFIX}{sid}");
         if level != SECURITY_MANDATORY_MEDIUM_RID as u32 {
             name.push_str(&format!("-IL{level:x}"));
+        }
+        if let Some(folder) = folder {
+            name.push_str(&format!("-{}", short_hash(&folder.to_string_lossy())));
         }
         Some(SingleInstanceLocation {
             server: format!("{name}-{session}"),
@@ -2107,10 +2286,7 @@ mod platform {
         (ok != 0).then_some(elevation.TokenIsElevated != 0)
     }
 
-    pub fn spawn_at_low_integrity(
-        program: &std::path::Path,
-        command_line: &str,
-    ) -> io::Result<u32> {
+    pub fn spawn_at_low_integrity(program: &Path, command_line: &str) -> io::Result<u32> {
         use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
         use windows_sys::Win32::Security::{
             DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
@@ -2223,5 +2399,28 @@ mod platform {
                 Err(io::Error::last_os_error())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_past_its_deadline_is_never_taken_or_reported_as_taken() {
+        let waiting = WaitingRequests::default();
+        let named = |file: &str| SingleInstanceRequest {
+            files: vec![file.into()],
+            ..SingleInstanceRequest::default()
+        };
+        let now = Instant::now();
+        let late = waiting.add(named("/late.ass"), now);
+        let in_time = waiting.add(named("/in-time.ass"), now + Duration::from_secs(3600));
+
+        assert_eq!(waiting.take_in_time(), [named("/in-time.ass")]);
+        let stop = AtomicBool::new(false);
+        assert!(waiting.wait_taken(in_time, &stop));
+        assert!(!waiting.wait_taken(late, &stop));
+        assert_eq!(waiting.take_in_time(), []);
     }
 }

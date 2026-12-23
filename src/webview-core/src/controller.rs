@@ -15,6 +15,7 @@ use hikari_plugin_protocol::{
     PluginApiBridge, PluginLifecycleEvent, PluginRpcError, RpcResponse, WebViewPanelSpec,
 };
 use serde_json::Value;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -236,6 +237,7 @@ impl WebViewPanelSession {
         &mut self,
         bounds: LogicalRect,
         backend: &dyn WebViewBackend,
+        data_folder: &Path,
         bridge: &dyn PluginApiBridge,
     ) -> Option<ViewRequest> {
         self.shown = true;
@@ -254,7 +256,7 @@ impl WebViewPanelSession {
             | PanelLifecycleState::Error(_)
             | PanelLifecycleState::Ready => {}
         }
-        match self.prepare_view(bounds, backend) {
+        match self.prepare_view(bounds, backend, data_folder) {
             Ok(request) => {
                 self.requested = Some(request.number);
                 self.state = PanelLifecycleState::Idle;
@@ -271,6 +273,7 @@ impl WebViewPanelSession {
         &mut self,
         bounds: LogicalRect,
         backend: &dyn WebViewBackend,
+        data_folder: &Path,
     ) -> Result<ViewRequest, String> {
         validate_panel_entry(&self.spec)?;
         let https_scheme = backend.uses_https_scheme();
@@ -296,6 +299,7 @@ impl WebViewPanelSession {
                 initial_url,
                 initial_bounds: bounds.parked_offscreen(),
                 https_scheme,
+                data_folder: data_folder.to_path_buf(),
             },
             number: self.last_request,
             page,
@@ -777,6 +781,8 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
+    const DATA_FOLDER: &str = "web-view";
+
     #[derive(Default)]
     struct TestBridge {
         warnings: Mutex<Vec<(String, String, String)>>,
@@ -854,7 +860,9 @@ mod tests {
     fn show_checked(session: &mut WebViewPanelSession, backend: &FakeWebViewBackend) {
         let bridge = TestBridge::default();
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
-        if let Some(request) = session.request_view(bounds, backend, &bridge) {
+        if let Some(request) =
+            session.request_view(bounds, backend, Path::new(DATA_FOLDER), &bridge)
+        {
             let created = create(backend, &request);
             session.take_view(request, created, &bridge, None);
         }
@@ -925,8 +933,14 @@ mod tests {
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
         let mut session = checked_session(&base);
 
-        let closed = session.request_view(bounds, &backend, &bridge).unwrap();
-        assert!(session.request_view(bounds, &backend, &bridge).is_none());
+        let closed = session
+            .request_view(bounds, &backend, Path::new(DATA_FOLDER), &bridge)
+            .unwrap();
+        assert!(
+            session
+                .request_view(bounds, &backend, Path::new(DATA_FOLDER), &bridge)
+                .is_none()
+        );
         session.close(&bridge, None);
         let created = create(&backend, &closed);
         let late_view = closed.number();
@@ -1044,7 +1058,11 @@ mod tests {
             "en-US",
         );
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
-        assert!(session.request_view(bounds, &backend, &bridge).is_none());
+        assert!(
+            session
+                .request_view(bounds, &backend, Path::new(DATA_FOLDER), &bridge)
+                .is_none()
+        );
         assert!(!session.has_handle());
         assert!(backend.records().is_empty());
         assert_eq!(

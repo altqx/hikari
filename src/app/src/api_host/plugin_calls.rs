@@ -1,11 +1,12 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::App;
-use hikari_api::registry::ApiResult;
+use hikari_api::registry::{ApiResult, fail};
 use hikari_api::{
     Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
-    ProjectState, Registry, project_of_call,
+    ProjectState, Registry, errors, project_of_call,
 };
 use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
@@ -22,6 +23,8 @@ use super::{AppApi, PluginReach, with_api_host, with_plugin_reach};
 pub(crate) enum PluginAnswer {
     Now(ApiResult),
     Later(Box<dyn FnOnce() -> ApiResult + Send>),
+    /// The call needs slow work of the app: make it again through [`super::call_api`].
+    Slow(Box<Caller>, Value),
 }
 
 /// The Project of the one call it is made for.
@@ -89,15 +92,24 @@ pub(crate) fn call_for_plugin(
     if operation.starts_with("vcs.") {
         return read_git(caller, operation.to_owned(), params, cx);
     }
+    if operation == "karaoke.align" {
+        let why = "The user approves every run of an aligner, and a plugin can't ask for that.";
+        return PluginAnswer::Now(fail(errors::REFUSED, why));
+    }
+    let slow = RefCell::default();
     let mut port = ProgramsPort::new(programs);
     let reach = PluginReach {
         programs: Some(&mut port as &mut dyn ProgramHost),
         problems,
         packages: None,
+        slow: Some(&slow),
     };
     let result = with_plugin_reach(cx, reach, |api, host| {
         api.call(host, &caller, operation, &params)
     });
+    if slow.borrow_mut().take_missing().is_some() {
+        return PluginAnswer::Slow(Box::new(caller), params);
+    }
     match port.waiting {
         Some(program) => {
             let programs = Arc::clone(programs);

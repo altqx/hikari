@@ -55,6 +55,7 @@ mod tests {
             initial_url: "hikari-plugin://demo-plugin/panel.html".to_owned(),
             initial_bounds: LogicalRect::new(10.0, 20.0, 320.0, 240.0),
             https_scheme: false,
+            data_folder: PathBuf::from("/tmp/demo-data"),
         }
     }
 
@@ -268,6 +269,7 @@ mod tests {
             config: WebViewCreateConfig,
             callbacks: WebViewCallbacks,
         ) -> Result<Box<dyn WebViewHandle>, String> {
+            assert_eq!(config.data_folder, sample_config().data_folder);
             test_state()
                 .events
                 .lock()

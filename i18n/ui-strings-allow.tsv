@@ -13,11 +13,12 @@ src/ai-ui/src/component_section.rs	Bun {}	product name and version, untranslated
 src/plugins-ui/src/dialogs.rs	pluginDialogButton_{id}	element id of a plugin dialog button, never shown
 src/tools-ui/src/export_dialog/srv3_table.rs	YTSubConverter	product name on a style's tag, untranslated as in qt-final ExportDialog.qml
 src/tools-ui/src/export_dialog.rs	en	example language code in the empty Language field, untranslated as in qt-final ExportDialog.qml
-src/tools-ui/src/style_manager_window.rs	assRow{i}	element id of a style row, never shown
-src/tools-ui/src/style_manager_window.rs	storeRow{i}	element id of a catalogue row, never shown
+src/tools-ui/src/find_replace_panel/view.rs	Aa	Match case button face, untranslated as in qt-final SearchTool.qml
+src/tools-ui/src/style_manager_window.rs	{prefix}Pending	element id of a style row, never shown
 src/tools-ui/src/style_manager_window.rs	styleAlpha{}	element id of a transparency field, never shown
 src/tools-ui/src/styles_panel.rs	stylesRow{vis_index}	element id of a style row, never shown
 src/app/src/api_host/tests.rs	AI	test data: API caller label in a unit test, never shown
 src/app/src/api_host/tests.rs	Plugin	test data: API caller label in a unit test, never shown
 src/app/src/api_host/tests.rs	Chains	test data: plugin name in a unit test, never shown
+src/tools-ui/src/minor_dialogs/columns.rs	\\blur, \\bord, \\3c	ASS override tag names, untranslated in qt-final's ColumnsWindow.qml
 src/app/src/api_host/tests.rs	Claude Code	test data: an agent's name in a unit test, never shown

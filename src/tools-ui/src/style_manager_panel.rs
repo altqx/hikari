@@ -13,14 +13,13 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
-    PluginContent, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceEntity, WorkspaceHandle, plugin_content,
+    PluginContent, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsChanged,
+    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, plugin_content,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
-    ClashAction, ClashChoice, ClashChoices, CleanResult, PluginCatalog, StyleCatalogs, StyleEdit,
-    StyleMove, Tier, clean_document_styles, commit_style, compare_styles, default_style,
-    document_styles, free_style_name, move_styles, new_style_name, set_document_styles,
+    ClashChoices, PluginCatalog, StyleCatalogs, StyleEdit, StyleList, Tier, commit_style,
+    compare_styles, default_style, document_styles, new_style_name, set_document_styles,
     transfer_styles_with_choices,
 };
 use serde_json::json;
@@ -177,20 +176,6 @@ pub struct CatalogRowInfo {
     pub hidden: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TransferClashInfo {
-    pub name: String,
-    pub same: bool,
-    pub suggestion: String,
-    pub occurrence: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MissingStylePrompt {
-    pub style_name: String,
-    pub text: String,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleEditorLayoutReport {
     pub window_width: f32,
@@ -207,8 +192,13 @@ pub struct StyleEditorState {
     pub active: bool,
     pub in_store: bool,
     pub row: Option<usize>,
+    pub copy_of: Option<Vec<u8>>,
     pub original: Option<StyleValues>,
     pub draft: StyleValues,
+    /// The `style_field` bits that differ between the edited styles.
+    pub opened_mixed: u32,
+    /// Those of `opened_mixed` that nobody has changed yet.
+    pub mixed: u32,
     pub name_focused: bool,
     pub font_filter: String,
     pub available_fonts: Vec<String>,
@@ -368,13 +358,13 @@ pub struct StyleManagerView {
     pub(crate) doc_selected: Vec<usize>,
     pub(crate) store_selected: Vec<usize>,
     pub(crate) editor: StyleEditorState,
-    missing_style_prompt: Option<MissingStylePrompt>,
     pub(crate) preview_text: String,
     visible: bool,
     pub(crate) ui: crate::style_manager_window::WindowUi,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
     _plugins_sub: Subscription,
+    _projects_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for StyleManagerView {}
@@ -464,6 +454,7 @@ impl StyleManagerView {
                 cx.notify();
             }
         });
+        let projects = cx.try_global::<ProjectsHandle>().map(|p| p.0.clone());
         let editor = StyleEditorState {
             font_sample_filter_on,
             font_sample_filter_text,
@@ -479,13 +470,17 @@ impl StyleManagerView {
             doc_selected: Vec::new(),
             store_selected: Vec::new(),
             editor,
-            missing_style_prompt: None,
             preview_text,
             visible: false,
             ui: Default::default(),
             _i18n_sub,
             _settings_sub,
             _plugins_sub,
+            _projects_sub: projects.map(|projects| {
+                cx.subscribe(&projects, |this, _, _: &ProjectChanged, cx| {
+                    this.show_project_catalogues(cx);
+                })
+            }),
         };
         view.refresh_fonts(cx);
         view
@@ -533,10 +528,6 @@ impl StyleManagerView {
 
     pub fn catalog_from_plugin(&self) -> bool {
         self.catalogs.from_plugin()
-    }
-
-    pub fn delete_catalog_enabled(&self) -> bool {
-        !self.catalogs.read_only() && self.catalogs.current() != b"Default"
     }
 
     pub fn store_commands_enabled(&self) -> bool {
@@ -595,7 +586,7 @@ impl StyleManagerView {
         }
     }
 
-    fn persist_last_catalog(&self, cx: &mut Context<Self>) {
+    pub(crate) fn persist_last_catalog(&self, cx: &mut Context<Self>) {
         if self.catalogs.from_plugin() {
             return;
         }
@@ -605,8 +596,8 @@ impl StyleManagerView {
             .update(cx, |s, cx| s.set("styles.lastCatalog", name, cx));
     }
 
-    pub fn create_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        if !self.catalogs.create(name.as_bytes().to_vec(), Tier::Mine) {
+    pub fn create_catalog(&mut self, name: &str, tier: Tier, cx: &mut Context<Self>) -> bool {
+        if !self.catalogs.create(name.as_bytes().to_vec(), tier) {
             return false;
         }
         self.persist_last_catalog(cx);
@@ -642,6 +633,19 @@ impl StyleManagerView {
         }
         cx.notify();
         ok
+    }
+
+    pub(crate) fn choose_catalog_in_any_tier(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let chosen = self.catalogs.choose(name.as_bytes());
+        if chosen {
+            self.persist_last_catalog(cx);
+        }
+        cx.notify();
+        chosen
     }
 
     pub fn copy_plugin_catalog_to_mine(&mut self, cx: &mut Context<Self>) -> Option<String> {
@@ -687,16 +691,20 @@ impl StyleManagerView {
         &self.store_selected
     }
 
+    pub(crate) fn set_selected_rows(&mut self, store: bool, rows: Vec<usize>) {
+        if store {
+            self.store_selected = rows;
+        } else {
+            self.doc_selected = rows;
+        }
+    }
+
     pub fn editor(&self) -> &StyleEditorState {
         &self.editor
     }
 
     pub fn editor_mut(&mut self) -> &mut StyleEditorState {
         &mut self.editor
-    }
-
-    pub fn missing_style_prompt(&self) -> Option<&MissingStylePrompt> {
-        self.missing_style_prompt.as_ref()
     }
 
     pub fn refresh_fonts(&mut self, cx: &App) {
@@ -758,6 +766,18 @@ impl StyleManagerView {
         row: usize,
         cx: &mut Context<Self>,
     ) -> Option<StyleValues> {
+        let style = self.open_edit(in_store, row, cx)?;
+        self.set_selected_rows(in_store, vec![row]);
+        self.set_selected_rows(!in_store, Vec::new());
+        Some(style)
+    }
+
+    pub(crate) fn open_edit(
+        &mut self,
+        in_store: bool,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<StyleValues> {
         let style = if in_store {
             self.catalogs.styles().get(row)?.clone()
         } else {
@@ -771,15 +791,10 @@ impl StyleManagerView {
         self.editor.row = Some(row);
         self.editor.original = Some(style.clone());
         self.editor.draft = style.clone();
+        self.editor.opened_mixed = 0;
+        self.editor.mixed = 0;
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
-        self.doc_selected.clear();
-        self.store_selected.clear();
-        if in_store {
-            self.store_selected.push(row);
-        } else {
-            self.doc_selected.push(row);
-        }
         self.visible = true;
         cx.notify();
         Some(style)
@@ -799,12 +814,44 @@ impl StyleManagerView {
         self.editor.active = true;
         self.editor.in_store = in_store;
         self.editor.row = None;
+        self.editor.copy_of = None;
         self.editor.original = None;
         self.editor.draft = style.clone();
+        self.editor.opened_mixed = 0;
+        self.editor.mixed = 0;
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
         cx.notify();
         style
+    }
+
+    /// Starts a new style from `row`, added only when it is applied.
+    pub fn begin_copy(
+        &mut self,
+        in_store: bool,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<StyleValues> {
+        let mut copy = if in_store {
+            self.catalogs.styles().get(row)?.clone()
+        } else {
+            let session = self.active_session(cx)?;
+            let styles = document_styles(session.read(cx).session())?;
+            styles.get(row)?.clone()
+        };
+        let source = copy.name.clone();
+        let mut args = FluentArgs::new();
+        let shown = String::from_utf8_lossy(&source).into_owned();
+        args.set("arg1", FluentValue::from(shown));
+        copy.name = self
+            .i18n
+            .read(cx)
+            .format("styles-copy-of", &args)
+            .into_bytes();
+        self.begin_new(in_store, cx);
+        self.editor.copy_of = Some(source);
+        self.editor.draft = copy.clone();
+        Some(copy)
     }
 
     fn bind_document(&mut self, cx: &App) {
@@ -817,64 +864,11 @@ impl StyleManagerView {
         self.editor.active = false;
         self.editor.row = None;
         self.editor.original = None;
+        self.editor.opened_mixed = 0;
+        self.editor.mixed = 0;
         self.editor.name_focused = false;
         self.editor.colour_popover.opened = false;
         cx.notify();
-    }
-
-    /// Opens the Style Editor on the named document style, or asks to create it if missing.
-    pub fn edit_document_style_by_name(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session(cx) else {
-            return false;
-        };
-        let styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        if let Some(idx) = styles.iter().position(|s| s.name == name.as_bytes()) {
-            self.missing_style_prompt = None;
-            self.begin_edit(false, idx, cx);
-            return true;
-        }
-        self.visible = true;
-        self.editor.active = true;
-        let mut args = FluentArgs::new();
-        args.set("arg1", FluentValue::from(name));
-        let text = self
-            .i18n
-            .read(cx)
-            .format("styles-this-file-has-no-style", &args);
-        self.missing_style_prompt = Some(MissingStylePrompt {
-            style_name: name.to_owned(),
-            text,
-        });
-        cx.notify();
-        false
-    }
-
-    pub fn answer_missing_style_prompt(&mut self, answer: &str, cx: &mut Context<Self>) -> bool {
-        let Some(prompt) = self.missing_style_prompt.take() else {
-            return false;
-        };
-        if answer != "create" {
-            cx.notify();
-            return false;
-        }
-        let Some(session_entity) = self.active_session(cx) else {
-            return false;
-        };
-        let mut styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let mut origin: Vec<Option<usize>> = (0..styles.len()).map(Some).collect();
-        let new_index = styles.len();
-        let created = default_style(prompt.style_name.into_bytes());
-        styles.push(created.clone());
-        origin.push(None);
-        let ok = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                set_document_styles(session, &styles, &origin, None, None).is_ok()
-            })
-        });
-        if ok {
-            self.begin_edit(false, new_index, cx);
-        }
-        ok
     }
 
     pub fn needs_rename_question(&self, values: &StyleValues) -> bool {
@@ -898,11 +892,9 @@ impl StyleManagerView {
             .as_ref()
             .map(|o| o.name.clone())
             .unwrap_or_default();
-        let fields = self
-            .editor
-            .original
-            .as_ref()
-            .map_or(u32::MAX, |orig| compare_styles(orig, &values));
+        let fields = self.editor.original.as_ref().map_or(u32::MAX, |orig| {
+            compare_styles(orig, &values) | self.editor.opened_mixed & !self.editor.mixed
+        });
         let edit = StyleEdit {
             row: self.editor.row,
             style: values.clone(),
@@ -929,7 +921,7 @@ impl StyleManagerView {
                     .format("styles-style-named-already-exists", &args)
             })?;
             self.catalogs.mark_changed();
-            let _ = self.catalogs.save();
+            self.store_catalogue(cx);
             self.editor.row = Some(row);
             self.editor.original = Some(values.clone());
             self.editor.draft = values;
@@ -959,57 +951,24 @@ impl StyleManagerView {
         } else {
             None
         };
+        let copy = self
+            .editor
+            .copy_of
+            .clone()
+            .filter(|_| self.editor.row.is_none())
+            .map(|source| (source, values.name.clone()));
         session_entity
             .update(cx, |ent, cx| {
                 ent.update_session(cx, |session| {
-                    set_document_styles(session, &styles, &origin, rename, None)
+                    set_document_styles(session, &styles, &origin, rename, copy)
                 })
             })
             .map_err(|e| format!("{e:?}"))?;
         self.editor.row = Some(row);
         self.editor.original = Some(values.clone());
         self.editor.draft = values;
-        self.doc_selected = vec![row];
         cx.notify();
         Ok(row)
-    }
-
-    pub fn transfer_clashes(
-        &self,
-        to_store: bool,
-        rows: &[usize],
-        cx: &App,
-    ) -> Vec<TransferClashInfo> {
-        let Some(session_entity) = self.active_session(cx) else {
-            return Vec::new();
-        };
-        let doc_styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let (from, to) = if to_store {
-            (&doc_styles, self.catalogs.styles())
-        } else {
-            (self.catalogs.styles(), &doc_styles)
-        };
-        let mut out = Vec::new();
-        let mut counts: std::collections::BTreeMap<Vec<u8>, usize> =
-            std::collections::BTreeMap::new();
-        for &row in rows {
-            let Some(style) = from.get(row) else {
-                continue;
-            };
-            if let Some(existing) = to.iter().find(|s| s.name == style.name) {
-                let occ = counts.entry(style.name.clone()).or_insert(0);
-                let occurrence = *occ;
-                *occ += 1;
-                out.push(TransferClashInfo {
-                    name: String::from_utf8_lossy(&style.name).into_owned(),
-                    same: existing == style,
-                    suggestion: String::from_utf8_lossy(&free_style_name(to, &style.name))
-                        .into_owned(),
-                    occurrence,
-                });
-            }
-        }
-        out
     }
 
     pub fn add_to_store(
@@ -1018,115 +977,68 @@ impl StyleManagerView {
         choices: &ClashChoices,
         cx: &mut Context<Self>,
     ) -> Vec<usize> {
+        let Some(session) = self.active_session(cx) else {
+            return Vec::new();
+        };
+        let styles = document_styles(session.read(cx).session()).unwrap_or_default();
+        let picked = rows.iter().filter_map(|&row| styles.get(row).cloned());
+        self.add_styles_to_store(&picked.collect(), choices, cx)
+    }
+
+    pub(crate) fn add_styles_to_store(
+        &mut self,
+        styles: &StyleList,
+        choices: &ClashChoices,
+        cx: &mut Context<Self>,
+    ) -> Vec<usize> {
         if self.catalogs.read_only() {
             return Vec::new();
         }
-        let Some(session_entity) = self.active_session(cx) else {
-            return Vec::new();
-        };
-        let doc_styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let selected_set: BTreeSet<usize> = rows.iter().copied().collect();
-        let mut picked = Vec::new();
-        for (i, s) in doc_styles.iter().enumerate() {
-            if selected_set.contains(&i) {
-                picked.push(s.clone());
-            }
-        }
-        let landed = transfer_styles_with_choices(self.catalogs.styles_mut(), &picked, choices);
+        let landed = transfer_styles_with_choices(self.catalogs.styles_mut(), styles, choices);
         if !landed.is_empty() {
             self.catalogs.mark_changed();
-            let _ = self.catalogs.save();
+            self.store_catalogue(cx);
             cx.notify();
         }
         landed
     }
 
-    pub fn add_to_document(
+    pub(crate) fn add_styles_to_document(
         &mut self,
-        rows: &[usize],
+        styles: &StyleList,
         choices: &ClashChoices,
         cx: &mut Context<Self>,
     ) -> Vec<usize> {
-        let Some(session_entity) = self.active_session(cx) else {
+        let Some(session) = self.active_session(cx) else {
             return Vec::new();
         };
-        let mut doc_styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let old_len = doc_styles.len();
-        let picked: Vec<StyleValues> = rows
-            .iter()
-            .filter_map(|&i| self.catalogs.styles().get(i).cloned())
-            .collect();
-        let landed = transfer_styles_with_choices(&mut doc_styles, &picked, choices);
+        cx.notify();
+        Self::add_styles_to(&session, styles, choices, cx)
+    }
+
+    pub(crate) fn add_styles_to(
+        session: &Entity<DocumentSessionEntity>,
+        styles: &StyleList,
+        choices: &ClashChoices,
+        cx: &mut Context<Self>,
+    ) -> Vec<usize> {
+        let Some(mut into) = document_styles(session.read(cx).session()) else {
+            return Vec::new();
+        };
+        let before = into.len();
+        let landed = transfer_styles_with_choices(&mut into, styles, choices);
         if landed.is_empty() {
             return landed;
         }
-        let mut origin: Vec<Option<usize>> = (0..old_len).map(Some).collect();
-        while origin.len() < doc_styles.len() {
-            origin.push(None);
-        }
-        let _ = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                set_document_styles(session, &doc_styles, &origin, None, None)
+        let origin: Vec<Option<usize>> = (0..into.len())
+            .map(|row| (row < before).then_some(row))
+            .collect();
+        let _ = session.update(cx, |session, cx| {
+            session.update_session(cx, |session| {
+                set_document_styles(session, &into, &origin, None, None)
             })
         });
-        cx.notify();
         landed
-    }
-
-    pub fn move_document_styles(
-        &mut self,
-        rows: &[usize],
-        dir: StyleMove,
-        cx: &mut Context<Self>,
-    ) -> Vec<usize> {
-        let Some(session_entity) = self.active_session(cx) else {
-            return Vec::new();
-        };
-        let mut styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let next_selected = move_styles(&mut styles, rows.to_vec(), dir);
-        let origin: Vec<Option<usize>> = styles.iter().map(|_| None).collect();
-        let _ = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                set_document_styles(session, &styles, &origin, None, None)
-            })
-        });
-        self.doc_selected = next_selected.clone();
-        cx.notify();
-        next_selected
-    }
-
-    pub fn delete_unused_styles(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(CleanResult, String)> {
-        let session_entity = self.active_session(cx)?;
-        let res = session_entity
-            .update(cx, |ent, cx| ent.update_session(cx, clean_document_styles))
-            .ok()?;
-        let mut report = String::new();
-        if !res.deleted.is_empty() {
-            let mut args = FluentArgs::new();
-            args.set("count", FluentValue::from(res.deleted.len() as i64));
-            let header = self
-                .i18n
-                .read(cx)
-                .format("styles-deleted-unused-styles", &args);
-            report.push_str(&header);
-            report.push('\n');
-            for name in &res.deleted {
-                report.push_str(&String::from_utf8_lossy(name));
-                report.push('\n');
-            }
-        }
-        cx.notify();
-        Some((res, report))
-    }
-
-    pub fn clash_choice(action: ClashAction, new_name: &str) -> ClashChoice {
-        ClashChoice {
-            action,
-            new_name: new_name.as_bytes().to_vec(),
-        }
     }
 }
 
@@ -1153,20 +1065,6 @@ impl Panel for StyleManagerView {
 }
 
 impl StyleManagerView {
-    pub fn ass_more_menu_items(&self) -> Vec<&'static str> {
-        vec![
-            "assMoveToTop",
-            "assMoveToBottom",
-            "assSortByName",
-            "|",
-            "assClean",
-        ]
-    }
-
-    pub fn store_more_menu_items(&self) -> Vec<&'static str> {
-        vec!["storeMoveToTop", "storeMoveToBottom", "storeSortByName"]
-    }
-
     pub fn set_font_catalogs(
         &mut self,
         catalogs: BTreeMap<String, Vec<String>>,

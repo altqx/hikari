@@ -667,8 +667,6 @@ fonts-completed-copied-fonts-failed-to =
 
 fonts-completed-successfully-and-copied-fonts = Completed successfully and copied { $arg1 } fonts.
 
-fonts-added-1-font-to = Added 1 font to “{ $arg1 }”
-
 fonts-added-fonts-to =
     { $count ->
         [one] Added { $count } font to “{ $arg1 }”

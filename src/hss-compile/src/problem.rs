@@ -1,4 +1,5 @@
 use hikari_hss::{CompileError, HssDiagnostic, HssDiagnosticKind, IncludeError, ReadOnlyReason};
+use hikari_hss_session::HssSaveRefusal;
 use std::path::{Path, PathBuf};
 
 /// Something wrong at a place in a source file, counted from 1.
@@ -23,7 +24,10 @@ pub enum ProblemKind {
 /// Why nothing was compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileFailure {
+    NotHss,
     Unreadable(std::io::ErrorKind),
+    /// The Document has an edit that its file can't hold.
+    NotSaveable(HssSaveRefusal),
     Refused {
         problems: Vec<Problem>,
         reasons: Vec<ReadOnlyReason>,

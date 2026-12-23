@@ -19,9 +19,10 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
-    ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
-    LocaleChanged, MenuItem, NoticeSeverity, SettingsHandle, WorkspaceHandle, open_clash_review,
-    show_context_menu, show_dialog, update_context_menu,
+    ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LayoutDirection,
+    LiteralMenuItem, LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity,
+    SettingsHandle, WorkspaceHandle, open_clash_review, program_direction, show_context_menu,
+    show_dialog, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
 use hikari_theme::UiFontStyled as _;
@@ -36,6 +37,27 @@ const IN_CHOSEN_STYLES: i32 = 5;
 const GAP: f32 = 8.0;
 
 type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// The tier the list `bucket` was last saved to.
+pub(crate) fn remembered_tier(bucket: &str, cx: &App) -> Tier {
+    cx.try_global::<SettingsHandle>()
+        .and_then(|settings| {
+            let rows = (settings.0.read(cx)).list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+            remembered_save_tier(&rows, bucket)
+        })
+        .unwrap_or(Tier::Project)
+}
+
+pub(crate) fn remember_tier(bucket: &str, tier: Tier, cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, bucket, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
+}
 
 pub(crate) fn text(key: &str, cx: &App) -> SharedString {
     crate::with_app_i18n(cx, |rt| rt.get(key).into_owned().into())
@@ -146,23 +168,11 @@ impl ShiftPresetBar {
     }
 
     fn save_tier(&self, cx: &App) -> Tier {
-        cx.try_global::<SettingsHandle>()
-            .and_then(|s| {
-                let rows = s.0.read(cx).list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-                remembered_save_tier(&rows, self.save_tiers_bucket())
-            })
-            .unwrap_or(Tier::Project)
+        remembered_tier(self.save_tiers_bucket(), cx)
     }
 
     fn remember_tier(&self, tier: Tier, cx: &mut App) {
-        let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-            return;
-        };
-        settings.update(cx, |settings, cx| {
-            let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-            let rows = remember_save_tier(rows, self.save_tiers_bucket(), tier);
-            let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
-        });
+        remember_tier(self.save_tiers_bucket(), tier, cx);
     }
 
     fn typed_name(&self, cx: &App) -> String {
@@ -512,10 +522,16 @@ impl ShiftPresetBar {
             )
             .children(note)
             .child(
-                div().flex().justify_end().gap(px(8.0)).child(accept).child(
-                    Button::new("shift-preset-cancel", text("time-shift-cancel", cx))
-                        .on_click(move |_, _, cx| cancel(None, cx)),
-                ),
+                div()
+                    .flex()
+                    .flex_row_for(program_direction(cx))
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(accept)
+                    .child(
+                        Button::new("shift-preset-cancel", text("time-shift-cancel", cx))
+                            .on_click(move |_, _, cx| cancel(None, cx)),
+                    ),
             ),
         )
     }
@@ -582,6 +598,7 @@ impl Render for ShiftPresetBar {
         div()
             .w_full()
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(4.0))
             .child(div().flex_1().min_w_0().child(combo))
@@ -718,12 +735,14 @@ impl Render for ShiftLines {
         let chosen = (which == IN_CHOSEN_STYLES).then(|| {
             div()
                 .flex()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(4.0))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
+                        .text_left()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
@@ -770,6 +789,7 @@ pub fn shift_need(
     div()
         .w_full()
         .flex()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(8.0))
         .child(
@@ -872,6 +892,7 @@ fn preview_row(
 ) -> impl IntoElement + use<> {
     const NUMBER_WIDTH: f32 = 36.0;
     let c = ControlColours::active(cx);
+    let dir = program_direction(cx);
     let line = &row.line;
     let texts = [
         change_text(line.start_before, line.start),
@@ -905,13 +926,14 @@ fn preview_row(
         .aria_label(spoken)
         .w_full()
         .flex()
+        .flex_row_for(dir)
         .items_start()
         .gap(px(GAP))
         .child(
             div()
                 .w(px(NUMBER_WIDTH))
                 .flex_shrink_0()
-                .text_right()
+                .text_align_for(dir.flipped())
                 .text_color(rgba(c.muted))
                 .child((line.row + 1).to_string()),
         )
@@ -920,6 +942,7 @@ fn preview_row(
                 .flex_1()
                 .min_w_0()
                 .flex()
+                .flex_row_for(dir)
                 .flex_wrap()
                 .gap(px(GAP))
                 .children(texts.map(|text| div().mono_font(cx).whitespace_nowrap().child(text)))
@@ -961,6 +984,7 @@ pub fn shift_preview(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let c = ControlColours::active(cx);
+    let dir = program_direction(cx);
     let (status, ink) = match preview {
         Err(problem) => (problem.clone(), c.danger),
         Ok(preview) if preview.changed == 0 => (text("time-shift-no-line-changes", cx), c.text),
@@ -1003,6 +1027,7 @@ pub fn shift_preview(
             div()
                 .m(px(GAP))
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(GAP))
                 .child(
@@ -1034,14 +1059,7 @@ pub fn shift_preview(
                         .track_scroll(scroll)
                         .children(rows),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .child(ScrollBar::vertical("shift-preview-bar", scroll)),
-                ),
+                .child(ScrollBar::vertical("shift-preview-bar", scroll).at_edge()),
         )
         .children(more)
 }

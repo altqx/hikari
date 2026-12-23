@@ -118,15 +118,16 @@ kind_name()
 }
 as_tester() { runuser -u tester -- env HOME=$home XDG_RUNTIME_DIR=/tmp/xdg-tester "$@"; }
 mkdir -p /tmp/xdg-tester && chown tester /tmp/xdg-tester && chmod 0700 /tmp/xdg-tester
-# <what> [VAR=value…]: the desktop entry that takes hikarisub:// links, as the tester sees it.
+# <what> [VAR=value…]: the desktop entry that takes hikarisub:// links and .hss files, as the tester sees it.
 link_handler()
 {
-    local what=$1 got
+    local what=$1 got type
     shift
-    got=$(as_tester env "$@" xdg-mime query default x-scheme-handler/hikarisub 2>/dev/null || true)
-    [ "$got" = io.github.altqx.HikariSub.desktop ] ||
-        fail "$what: xdg-mime query default x-scheme-handler/hikarisub gave '$got'"
-    pass "$what: hikarisub:// links open io.github.altqx.HikariSub.desktop"
+    for type in x-scheme-handler/hikarisub text/x-hikarisub-source; do
+        got=$(as_tester env "$@" xdg-mime query default $type 2>/dev/null || true)
+        [ "$got" = io.github.altqx.HikariSub.desktop ] || fail "$what: xdg-mime query default $type gave '$got'"
+    done
+    pass "$what: hikarisub:// links and .hss files open io.github.altqx.HikariSub.desktop"
 }
 
 check_version() # <kind> <command...>
@@ -258,6 +259,8 @@ if want appimage; then
         fail "appimage: no Open Folder action"
     grep -q '^MimeType=.*x-scheme-handler/hikarisub;' "$work/squashfs-root/io.github.altqx.HikariSub.desktop" ||
         fail "appimage: no x-scheme-handler/hikarisub"
+    grep -q 'pattern="\*\.hss"' "$work/squashfs-root/usr/share/mime/packages/hikarisub.xml" ||
+        fail "appimage: no .hss file type"
     gui_start appimage env APPIMAGE_EXTRACT_AND_RUN=1 "$work/${appimage##*/}"
     check_webview_backend appimage disabled
     host_list_not_bundled appimage 'appimage_extracted|squashfs-root|/tmp/\.mount_'

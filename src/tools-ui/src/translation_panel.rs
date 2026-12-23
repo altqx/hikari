@@ -213,6 +213,10 @@ impl OriginalTextPanelView {
         cx.notify();
     }
 
+    pub fn original_input(&self) -> Option<&AnyView> {
+        self.original_input.as_ref()
+    }
+
     pub fn set_original_input(&mut self, input: Option<AnyView>, cx: &mut Context<Self>) {
         let id = |input: &Option<AnyView>| input.as_ref().map(AnyView::entity_id);
         if id(&self.original_input) != id(&input) {

@@ -26,7 +26,6 @@ hikari-editor-core = { path = "../editor-core" }
 hikari-helper-endpoint.workspace = true
 hikari-helper-framing.workspace = true
 hikari-seams.workspace = true
-interprocess.workspace = true
 minidumper.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -561,8 +561,6 @@ fonts-completed-copied-fonts-failed-to =
 
 fonts-completed-successfully-and-copied-fonts = เสร็จสมบูรณ์ คัดลอกแบบอักษร { $arg1 } รายการ
 
-fonts-added-1-font-to = เพิ่ม 1 แบบอักษรใน “{ $arg1 }” แล้ว
-
 fonts-added-fonts-to = เพิ่ม { $count } แบบอักษรใน “{ $arg1 }” แล้ว
 
 fonts-the-fonts-were-added-to = เพิ่มแบบอักษรใน “{ $arg1 }” แล้ว แต่บันทึกไม่ได้

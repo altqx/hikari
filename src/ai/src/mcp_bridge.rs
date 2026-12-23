@@ -1,6 +1,7 @@
 //! `hikarisub --mcp`: the stdio MCP server an agent starts, relayed to the running app.
 
 use crate::mcp_server::{LocalStream, McpEndpoint, connect_local};
+use crate::sandbox::PipeConnection;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc;
@@ -25,6 +26,26 @@ pub fn relay_local(
         let _ = to_app.shutdown(Shutdown::Write);
     });
     let _ = copy_flushed(&app as &LocalStream, to_agent);
+    Ok(())
+}
+
+/// Relays like [`relay_local`], over the agent's private pipe `app`. A pipe has no half-close, so
+/// what is still unanswered when `from_agent` ends is dropped.
+pub fn relay_pipe(
+    app: Box<dyn PipeConnection>,
+    token: &str,
+    from_agent: impl Read + Send + 'static,
+    to_agent: impl Write,
+) -> Result<(), String> {
+    let mut to_app = app.try_clone().map_err(|e| e.to_string())?;
+    to_app
+        .write_all(format!("{token}\n").as_bytes())
+        .map_err(|_| CHANNEL_CLOSED_MESSAGE)?;
+    thread::spawn(move || {
+        let _ = copy_flushed(from_agent, &mut to_app);
+        to_app.close();
+    });
+    let _ = copy_flushed(app, to_agent);
     Ok(())
 }
 

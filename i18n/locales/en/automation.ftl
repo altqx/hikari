@@ -352,11 +352,23 @@ automation-this-subtitle-file-wants-to =
 
 automation-scripts-can-read-change-and = Scripts can read, change and delete your files. Load them only if you trust where this subtitle file came from.
 
-automation-always-trust-scripts-in-this = Always trust scripts in this folder
+automation-always-load-this-script = Always load this script
 
-automation-always-trust-scripts-in-these = Always trust scripts in these folders
+automation-always-load-these-scripts = Always load these scripts
+
+automation-this-project-wants-to-run =
+    { $count ->
+        [one] This project wants to run { $count } new or changed script on your computer.
+       *[other] This project wants to run { $count } new or changed scripts on your computer.
+    }
+
+automation-load-project-scripts-only-if = Scripts can read, change and delete your files. Load them only if you trust where this project came from.
 
 automation-don-t-load = Don’t load
+
+automation-needs-a-file-that-is-new = “{ $arg1 }” needs a file that is new or has changed.
+
+automation-show-the-file = Show the file
 
 automation-select-a-script-editor = Select a script editor
 

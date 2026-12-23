@@ -61,7 +61,7 @@ fn text_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn muted_note(text: SharedString, cx: &App) -> gpui::Div {
+pub(crate) fn muted_note(text: SharedString, cx: &App) -> gpui::Div {
     div()
         .text_size(px(NOTE_TEXT))
         .line_height(line_of(NOTE_TEXT, cx))
@@ -79,7 +79,7 @@ fn row_of(controls: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn column(items: Vec<AnyElement>) -> AnyElement {
+pub(crate) fn column(items: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()

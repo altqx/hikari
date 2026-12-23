@@ -9,10 +9,12 @@ use hikari_document::{DocumentSession, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, LocaleChanged,
-    MediaSessionChanged, MediaSessionHandle, OWN_ALT_LETTERS_CONTEXT, SettingsChanged,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandAvailability, CommandRegistry, DocumentSessionEntity, EmptyStateView, I18nEntity,
+    LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
+    OWN_ALT_LETTERS_CONTEXT, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, active_theme, colour_to_rgba,
     controls::{BODY_TEXT, Button, ButtonKind, TextField},
+    program_direction,
 };
 use hikari_subtitle::SharedLine;
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
@@ -733,6 +735,7 @@ impl Render for TimingAssistantView {
         let line_c = colour_to_rgba(roles.line());
         let i18n_entity = self.i18n.clone();
         let i18n = i18n_entity.read(cx).runtime();
+        let dir = program_direction(cx);
         let narrow = self.width > 0.0 && self.width < NARROW_WIDTH_PX;
         let mut root = div()
             .id("timing-assistant")
@@ -748,6 +751,7 @@ impl Render for TimingAssistantView {
             .flex_col()
             .gap(px(8.0))
             .size_full()
+            .text_align_for(dir)
             .text_color(text)
             .child({
                 let weak = cx.entity().downgrade();
@@ -778,7 +782,13 @@ impl Render for TimingAssistantView {
             } else {
                 i18n.get("time-shift-select-a-line-to-time").into_owned()
             };
-            return root.child(div().id("assistant-empty").text_color(muted).child(msg));
+            return root.child(
+                div()
+                    .id("assistant-empty")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(EmptyStateView::new(msg).with_icon("timing-assistant")),
+            );
         };
         let s = line.suggestion;
 
@@ -789,7 +799,7 @@ impl Render for TimingAssistantView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(8.0))
                     .child(
                         div()
@@ -801,6 +811,7 @@ impl Render for TimingAssistantView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .text_left()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -811,6 +822,7 @@ impl Render for TimingAssistantView {
             .child(
                 div()
                     .p(px(6.0))
+                    .text_left()
                     .bg(colour_to_rgba(roles.field()))
                     .border_1()
                     .border_color(line_c)
@@ -877,7 +889,7 @@ impl Render for TimingAssistantView {
          -> gpui::AnyElement {
             let head = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(10.0))
                 .child(
@@ -911,7 +923,7 @@ impl Render for TimingAssistantView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(10.0))
                     .text_color(muted)
                     .child(div().flex_none().w(label_w))
@@ -989,7 +1001,7 @@ impl Render for TimingAssistantView {
         root = root.child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(

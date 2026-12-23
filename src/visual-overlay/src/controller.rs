@@ -1,21 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, BorrowAppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, Global,
-    Keystroke, Modifiers, MouseButton, Subscription, Window,
+    App, ClipboardItem, Context, CursorStyle, Entity, EntityId, EventEmitter, Keystroke, Modifiers,
+    MouseButton, Subscription, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, HotkeyWindow, Keymap, SettingsChanged, SettingsEntity, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, text_field_owns_key,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoWheelEvent, command_window,
+    text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
-    PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
-    ToolValue, ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool,
+    PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolOption, ToolValue,
+    ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool, copy_coordinates_text,
     default_all_tags, family_info, keys, line_warning, make_visual_tool, rail_order,
 };
 use hikari_workspace::list_files::ListFile;
@@ -26,8 +27,10 @@ use crate::host::{
     session_supports_visual_tools,
 };
 use crate::paint::{paint_overlay, pointer_shape_to_cursor, sync_video_view};
+use crate::preset_lists::PresetList;
+use crate::window_tools::{reload_lists_except, tools_in, tools_of, visual_tools};
 
-/// Returns the canonical `VideoOverlayRegistry` tool id for a visual tool [`Family`].
+/// The id of a visual tool [`Family`] in command results.
 pub const fn family_tool_id(family: Family) -> &'static str {
     match family {
         Family::Crosshair => "visual.crosshair",
@@ -52,12 +55,6 @@ pub const fn family_tool_id(family: Family) -> &'static str {
 pub struct VisualToolsChanged {
     pub family: Family,
 }
-
-/// Global handle to the active [`VisualToolsController`] entity.
-#[derive(Clone)]
-pub struct VisualToolsHandle(pub Entity<VisualToolsController>);
-
-impl Global for VisualToolsHandle {}
 
 /// Tools that are not active, kept so each still has its options when it is chosen again.
 #[derive(Default)]
@@ -96,6 +93,34 @@ fn new_name(name: &str, renamed: &[Renamed]) -> String {
     })
 }
 
+/// What the active tool last read, so it reads again when any of it changes.
+#[derive(Default, PartialEq, Eq)]
+struct SeenLine {
+    session: Option<EntityId>,
+    revision: u64,
+    active: Option<LineId>,
+    draft: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl SeenLine {
+    fn now(shell: WindowId, cx: &App) -> Self {
+        let Some(entity) = editable_session_entity(shell, cx) else {
+            return Self::default();
+        };
+        let session = entity.read(cx).session();
+        let active = session.selection().active;
+        Self {
+            session: Some(entity.entity_id()),
+            revision: session.revision(),
+            active,
+            draft: session
+                .draft_record()
+                .filter(|line| Some(line.id) == active)
+                .map(|line| (line.text, line.translation)),
+        }
+    }
+}
+
 /// Stateful GPUI controller bridging `hikari-visual-tools` to `hikari-shell` and the video canvas.
 pub struct VisualToolsController {
     family: Family,
@@ -110,7 +135,7 @@ pub struct VisualToolsController {
     pointer_in_picture: bool,
     last_pointer: Option<(i32, i32)>,
     last_copied_coords: Option<String>,
-    last_active_line: Option<LineId>,
+    seen: SeenLine,
     last_video_time_ms: i64,
     was_blocked: bool,
     cached_overlay: Overlay,
@@ -120,14 +145,15 @@ pub struct VisualToolsController {
 impl EventEmitter<VisualToolsChanged> for VisualToolsController {}
 
 impl VisualToolsController {
-    pub fn new() -> Self {
+    /// The visual tools of the shell window `shell`, which act on that window's current document.
+    pub fn new(shell: WindowId) -> Self {
         let family = Family::Crosshair;
         let tool = make_visual_tool(family).expect("Crosshair family is always constructed");
         Self {
             family,
             tool,
             shelf: ToolShelf::default(),
-            host: VisualHostState::default(),
+            host: VisualHostState::new(shell),
             viewport: VideoViewport::default(),
             viewport_needs_reset: false,
             left_down: false,
@@ -136,12 +162,16 @@ impl VisualToolsController {
             pointer_in_picture: false,
             last_pointer: None,
             last_copied_coords: None,
-            last_active_line: None,
+            seen: SeenLine::default(),
             last_video_time_ms: 0,
             was_blocked: false,
             cached_overlay: Overlay::default(),
             settings_subscription: None,
         }
+    }
+
+    pub fn shell(&self) -> WindowId {
+        self.host.shell
     }
 
     pub fn handle_scale(&self) -> f32 {
@@ -255,11 +285,11 @@ impl VisualToolsController {
     }
 
     pub fn rail_enabled(&self, cx: &App) -> bool {
-        session_supports_visual_tools(cx)
+        session_supports_visual_tools(self.shell(), cx)
     }
 
     pub fn has_editable_session(&self, cx: &App) -> bool {
-        editable_session_entity(cx).is_some()
+        editable_session_entity(self.shell(), cx).is_some()
     }
 
     pub fn hide_cursor(&self) -> bool {
@@ -288,6 +318,7 @@ impl VisualToolsController {
     }
 
     pub fn pick_lines(&mut self, lines: Vec<LineId>, cx: &mut Context<Self>) {
+        self.follow_document(cx);
         self.host.picker.pick(lines);
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.targets_changed(&mut bridge);
@@ -300,7 +331,7 @@ impl VisualToolsController {
     }
 
     pub fn pick_selected(&mut self, cx: &mut Context<Self>) -> usize {
-        let selected: Vec<LineId> = editable_session_entity(cx)
+        let selected: Vec<LineId> = editable_session_entity(self.shell(), cx)
             .map(|ent| {
                 let s = ent.read(cx).session();
                 s.document()
@@ -397,13 +428,14 @@ impl VisualToolsController {
         self.host.all_tags_settings.tiered()
     }
 
-    pub fn set_shapes_file(&mut self, file: Arc<ListFile>, cx: &mut Context<Self>) {
-        self.host.shape_presets.set_user_file(file);
-        self.options_changed(cx);
-    }
-
-    pub fn set_all_tags_file(&mut self, file: Arc<ListFile>, cx: &mut Context<Self>) {
-        self.host.all_tags_settings.set_user_file(file);
+    pub(crate) fn set_user_list_files(
+        &mut self,
+        shapes: Option<Arc<ListFile>>,
+        tags: Option<Arc<ListFile>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.shape_presets.set_user_file(shapes);
+        self.host.all_tags_settings.set_user_file(tags);
         self.options_changed(cx);
     }
 
@@ -469,6 +501,27 @@ impl VisualToolsController {
         renamed: &[Renamed],
         cx: &mut Context<Self>,
     ) {
+        self.change_shapes(|list| list.replace(presets), renamed, cx);
+        self.share_lists(cx);
+    }
+
+    fn share_lists(&self, cx: &mut Context<Self>) {
+        let shell = self.shell();
+        cx.defer(move |cx| reload_lists_except(shell, cx));
+    }
+
+    /// Takes in list changes another window has saved.
+    pub(crate) fn reload_lists(&mut self, cx: &mut Context<Self>) {
+        self.change_shapes(PresetList::load, &[], cx);
+        self.change_tags(PresetList::load, &[], cx);
+    }
+
+    fn change_shapes(
+        &mut self,
+        change: impl FnOnce(&mut PresetList<ShapePreset>),
+        renamed: &[Renamed],
+        cx: &mut Context<Self>,
+    ) {
         let shown = self.family == Family::Drawing;
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         let drawing = self
@@ -481,7 +534,7 @@ impl VisualToolsController {
             .ok()
             .and_then(|at| bridge.state.shape_presets.visible().get(at))
             .map(|preset| new_name(&preset.name, renamed));
-        bridge.state.shape_presets.replace(presets);
+        change(&mut bridge.state.shape_presets);
         let visible = bridge.state.shape_presets.visible();
         if let Some(at) = chosen.and_then(|name| visible.iter().position(|p| p.name == name)) {
             selection = at as i32 + 1;
@@ -504,6 +557,16 @@ impl VisualToolsController {
         if tags.is_empty() {
             tags = default_all_tags();
         }
+        self.change_tags(|list| list.replace(tags), renamed, cx);
+        self.share_lists(cx);
+    }
+
+    fn change_tags(
+        &mut self,
+        change: impl FnOnce(&mut PresetList<AllTagsSetting>),
+        renamed: &[Renamed],
+        cx: &mut Context<Self>,
+    ) {
         let old_names: Vec<String> = self
             .host
             .all_tags_settings
@@ -511,7 +574,7 @@ impl VisualToolsController {
             .iter()
             .map(|tag| new_name(&tag.name, renamed))
             .collect();
-        self.host.all_tags_settings.replace(tags);
+        change(&mut self.host.all_tags_settings);
         let shown = self.family == Family::Hydra;
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         if let Some(tool) = self
@@ -540,7 +603,7 @@ impl VisualToolsController {
         else {
             return;
         };
-        if let Some(editor) = crate::all_tags_window::open_editor(cx) {
+        if let Some(editor) = crate::all_tags_window::open_editor(self.shell(), cx) {
             cx.defer(move |cx| {
                 editor.update(cx, |editor, cx| editor.set_placing_of(&name, placing, cx));
             });
@@ -548,39 +611,8 @@ impl VisualToolsController {
             self.host
                 .all_tags_settings
                 .edit_visible(tag, |shown| shown.mode = placing as u8);
+            self.share_lists(cx);
         }
-    }
-
-    pub(crate) fn hidden_lines(&self) -> Option<&BTreeSet<LineId>> {
-        self.host.hidden_lines_filter.as_ref()
-    }
-
-    pub fn set_hidden_lines(&mut self, hidden: BTreeSet<LineId>, cx: &mut Context<Self>) {
-        self.host.hidden_lines_filter = if hidden.is_empty() {
-            None
-        } else {
-            Some(hidden)
-        };
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.targets_changed(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
-    }
-
-    pub fn set_ignore_filtered(&mut self, ignore: bool, cx: &mut Context<Self>) {
-        self.host.ignore_filtered = ignore;
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.targets_changed(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
     }
 
     pub fn set_editor_selection(&mut self, from: usize, to: usize) {
@@ -594,14 +626,6 @@ impl VisualToolsController {
     pub fn video_time_ms(&mut self, cx: &mut Context<Self>) -> i64 {
         self.host.sync_from_app(cx);
         self.host.video_time_ms
-    }
-
-    pub fn take_notices(&mut self) -> Vec<ToolNotice> {
-        std::mem::take(&mut self.host.pending_notices)
-    }
-
-    pub fn last_notice(&self) -> Option<&ToolNotice> {
-        self.host.pending_notices.last()
     }
 
     pub fn preview_lines(&mut self, cx: &mut Context<Self>) -> Vec<Line> {
@@ -629,18 +653,7 @@ impl VisualToolsController {
             self.cached_overlay = Overlay::default();
         }
 
-        let active_line = editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
-        let line_changed = active_line != self.last_active_line;
-        if line_changed {
-            self.last_active_line = active_line;
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            if bridge.gesture().is_some() {
-                bridge.cancel_gesture();
-            }
-            self.tool.reset(&mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            self.host.dirty_overlay = true;
-        }
+        self.follow_document(cx);
 
         if self.viewport_needs_reset && !self.gesture_active() {
             self.viewport_needs_reset = false;
@@ -669,6 +682,36 @@ impl VisualToolsController {
             self.was_blocked = false;
             bridge.state.dirty_overlay = true;
             bridge.flush_preview(Some(self.tool.as_ref()));
+        }
+    }
+
+    fn follow_document(&mut self, cx: &mut Context<Self>) {
+        let now = SeenLine::now(self.shell(), cx);
+        let kept_revision = self
+            .host
+            .committed_revision
+            .take()
+            .filter(|_| self.tool.keeps_state_after_commit());
+        if now == self.seen {
+            return;
+        }
+        let before = std::mem::replace(&mut self.seen, now);
+        let other_document = before.session != self.seen.session;
+        let other_line = other_document || before.active != self.seen.active;
+        let edited =
+            before.revision != self.seen.revision && kept_revision != Some(self.seen.revision);
+        let typed = before.draft != self.seen.draft && !self.gesture_active();
+        if other_line {
+            self.escape(cx);
+        }
+        if other_document {
+            self.host.picker.clear();
+        }
+        if other_line || edited || typed {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            self.tool.reset(&mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            self.host.dirty_overlay = true;
         }
     }
 
@@ -704,8 +747,7 @@ impl VisualToolsController {
             self.sync_session(cx);
             return;
         }
-        self.last_active_line =
-            editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
+        self.follow_document(cx);
         if self.family == family {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             self.tool.selected(&mut bridge);
@@ -827,9 +869,11 @@ impl VisualToolsController {
                 window.defer(cx, |window, cx| {
                     crate::shapes_window::open_shapes_editor(window, cx);
                 });
-            } else if crate::fullscreen_typesetting::is_active(cx) {
-                cx.defer(|cx| {
+            } else if crate::fullscreen_typesetting::is_active(self.shell(), cx) {
+                let shell = self.shell();
+                cx.defer(move |cx| {
                     crate::fullscreen_typesetting::open_tool(
+                        shell,
                         crate::fullscreen_typesetting::FullscreenToolKind::Shapes,
                         cx,
                     );
@@ -846,9 +890,11 @@ impl VisualToolsController {
                 window.defer(cx, |window, cx| {
                     crate::all_tags_window::open_all_tags_editor(window, cx);
                 });
-            } else if crate::fullscreen_typesetting::is_active(cx) {
-                cx.defer(|cx| {
+            } else if crate::fullscreen_typesetting::is_active(self.shell(), cx) {
+                let shell = self.shell();
+                cx.defer(move |cx| {
                     crate::fullscreen_typesetting::open_tool(
+                        shell,
                         crate::fullscreen_typesetting::FullscreenToolKind::Tags,
                         cx,
                     );
@@ -1014,50 +1060,38 @@ impl VisualToolsController {
     }
 
     pub fn takes_wheel(&self, mods: Modifiers) -> bool {
-        if mods.control {
-            return false;
-        }
-        matches!(
-            self.family,
-            Family::VectorClip
-                | Family::Drawing
-                | Family::TextOnPath
-                | Family::Perspective
-                | Family::Hydra
-        )
+        self.tool.takes_wheel(mods.shift, mods.control)
     }
 
     pub fn handle_wheel(
         &mut self,
-        steps: i32,
-        mods: Modifiers,
+        event: &VideoWheelEvent,
         viewport: &VideoViewport,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if steps == 0 || !self.takes_wheel(mods) || !self.rail_enabled(cx) {
-            return false;
+    ) -> VideoOverlayOutcome {
+        if event.steps == 0 || !self.rail_enabled(cx) {
+            return VideoOverlayOutcome::Ignored;
         }
         self.sync_viewport(viewport);
         self.sync_session(cx);
-        let (x, y) = self.last_pointer.unwrap_or((0, 0));
+        let (x, y) = device_point(event.position, viewport);
+        self.last_pointer = Some((x, y));
         let ptr = Pointer {
             kind: PointerKind::Wheel,
             x,
             y,
-            wheel_steps: steps,
-            shift: mods.shift,
-            control: mods.control,
-            alt: mods.alt,
+            wheel_steps: event.steps,
+            shift: event.modifiers.shift,
+            control: event.modifiers.control,
+            alt: event.modifiers.alt,
             left_down: self.left_down,
             right_down: self.right_down,
             middle_down: self.middle_down,
             ..Pointer::default()
         };
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None
-            || !self.tool.takes_wheel(&ptr, &bridge)
-        {
-            return false;
+        if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None {
+            return VideoOverlayOutcome::Ignored;
         }
         self.tool.pointer(&ptr, &mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
@@ -1066,7 +1100,7 @@ impl VisualToolsController {
             family: self.family,
         });
         cx.notify();
-        true
+        VideoOverlayOutcome::ConsumedAndNeedsRepaint
     }
 
     pub fn handle_pointer(
@@ -1116,9 +1150,7 @@ impl VisualToolsController {
             return VideoOverlayOutcome::Ignored;
         }
 
-        let dpr = f64::from(viewport.scale_factor).max(1.0);
-        let dev_x = ((event.position.x - viewport.stage_rect.x) * dpr).round() as i32;
-        let dev_y = ((event.position.y - viewport.stage_rect.y) * dpr).round() as i32;
+        let (dev_x, dev_y) = device_point(event.position, viewport);
 
         let button = match event.button {
             Some(MouseButton::Left) => PointerButton::Left,
@@ -1170,7 +1202,7 @@ impl VisualToolsController {
             self.last_pointer = Some((dev_x, dev_y));
         }
 
-        let non_ass = session_format(cx) != Some(SubtitleFormat::Ass);
+        let non_ass = session_format(self.shell(), cx) != Some(SubtitleFormat::Ass);
         if non_ass
             && matches!(
                 kind,
@@ -1268,28 +1300,29 @@ impl VisualToolsController {
         used
     }
 
-    /// Copies the current video pointer's script coordinates (`x,y`) to the clipboard.
-    pub fn copy_coords(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let vals = self.values(cx);
-        let x = vals.iter().find(|v| v.name == "x").map(|v| v.text.as_str());
-        let y = vals.iter().find(|v| v.name == "y").map(|v| v.text.as_str());
-        let formatted = if let (Some(x), Some(y)) = (x, y)
-            && !x.is_empty()
-            && !y.is_empty()
-        {
-            format!("{x},{y}")
-        } else if let Some((px, py)) = self.last_pointer {
-            let script = self
-                .host
-                .view
-                .view_to_script(PointF::new(px as f32, py as f32));
-            format!("{},{}", script.x.round() as i32, script.y.round() as i32)
-        } else {
+    /// Copies the script position of the window point `at`, else of the pointer over the picture,
+    /// else of `cursor`.
+    pub fn copy_coords(
+        &mut self,
+        at: Option<Point2D>,
+        cursor: Option<Point2D>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.sync_session(cx);
+        let view = &self.host.view;
+        if !self.host.has_video || !view.has_video() {
             return None;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(formatted.clone()));
-        self.last_copied_coords = Some(formatted.clone());
-        Some(formatted)
+        }
+        let stage = self.viewport.stage_rect;
+        let on_stage = |p: Point2D| (view.to_device(p.x - stage.x), view.to_device(p.y - stage.y));
+        let (x, y) = at
+            .map(on_stage)
+            .or(self.last_pointer)
+            .or(cursor.map(on_stage))?;
+        let copied = copy_coordinates_text(view, x, y);
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        self.last_copied_coords = Some(copied.clone());
+        Some(copied)
     }
 
     pub fn active_overlay(&mut self, viewport: &VideoViewport, cx: &mut Context<Self>) -> &Overlay {
@@ -1329,6 +1362,14 @@ impl VisualToolsController {
         }
         paint_overlay(&self.cached_overlay, viewport, window, cx);
     }
+}
+
+fn device_point(at: Point2D, viewport: &VideoViewport) -> (i32, i32) {
+    let dpr = f64::from(viewport.scale_factor).max(1.0);
+    (
+        ((at.x - viewport.stage_rect.x) * dpr).round() as i32,
+        ((at.y - viewport.stage_rect.y) * dpr).round() as i32,
+    )
 }
 
 fn compute_warning(
@@ -1380,60 +1421,9 @@ fn keeps_its_work_while_zooming(family: Family) -> bool {
     )
 }
 
-impl Default for VisualToolsController {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Switches the active visual tool on both [`VisualToolsController`] and [`VideoOverlayRegistry`].
-pub fn activate_family(family: Family, cx: &mut App) {
-    let actual = if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-        handle.0.update(cx, |ctrl, ctrl_cx| {
-            ctrl.select_family(family, ctrl_cx);
-            ctrl.active_family()
-        })
-    } else {
-        family
-    };
-    if cx.has_global::<VideoOverlayRegistry>() {
-        cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-            reg.set_active_tool(Some(family_tool_id(actual)), cx);
-        });
-    } else {
-        cx.defer(move |cx| {
-            if cx.has_global::<VideoOverlayRegistry>() {
-                cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-                    reg.set_active_tool(Some(family_tool_id(actual)), cx);
-                });
-            }
-        });
-    }
-}
-
-/// Toggles `family` on both [`VisualToolsController`] and [`VideoOverlayRegistry`].
-pub fn toggle_family(family: Family, cx: &mut App) -> Family {
-    let next = if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-        handle
-            .0
-            .update(cx, |ctrl, ctrl_cx| ctrl.toggle_family(family, ctrl_cx))
-    } else {
-        family
-    };
-    if cx.has_global::<VideoOverlayRegistry>() {
-        cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-            reg.set_active_tool(Some(family_tool_id(next)), cx);
-        });
-    } else {
-        cx.defer(move |cx| {
-            if cx.has_global::<VideoOverlayRegistry>() {
-                cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
-                    reg.set_active_tool(Some(family_tool_id(next)), cx);
-                });
-            }
-        });
-    }
-    next
+/// Makes `family` the active visual tool of the shell window `shell`.
+pub fn activate_family(shell: WindowId, family: Family, cx: &mut App) {
+    visual_tools(shell, cx).update(cx, |tools, cx| tools.select_family(family, cx));
 }
 
 /// Focus and hover context supplied when routing a keystroke to visual tool hotkeys and arrow nudge.
@@ -1514,11 +1504,9 @@ pub fn dispatch_visual_key_press(
         if VideoOverlayRegistry::cancel_point_pick_global(cx) {
             return VisualKeyOutcome::Consumed;
         }
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let cancelled = handle.0.update(cx, |ctrl, ctrl_cx| ctrl.escape(ctrl_cx));
-            if cancelled {
-                return VisualKeyOutcome::Consumed;
-            }
+        let tools = command_window(window.as_deref(), cx).and_then(|shell| tools_in(shell, cx));
+        if tools.is_some_and(|tools| tools.update(cx, |tools, cx| tools.escape(cx))) {
+            return VisualKeyOutcome::Consumed;
         }
         return VisualKeyOutcome::Ignored;
     }
@@ -1533,9 +1521,10 @@ pub fn dispatch_visual_key_press(
     }
 
     if let Some(vkey) = gpui_keystroke_to_visual_key(ks, false)
-        && let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned()
+        && let Some(shell) = command_window(window.as_deref(), cx)
+        && let Some(tools) = tools_in(shell, cx)
     {
-        let consumed = handle.0.update(cx, |ctrl, ctrl_cx| {
+        let consumed = tools.update(cx, |ctrl, ctrl_cx| {
             ctrl.sync_viewport(viewport);
             ctrl.takes_key(&vkey) && ctrl.handle_key(&vkey, ctrl_cx)
         });
@@ -1568,14 +1557,19 @@ pub fn dispatch_visual_key_press(
 }
 
 /// Delivers a key release to the active visual tool even if hover left the video panel mid-nudge.
-pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx: &mut App) -> bool {
+pub fn dispatch_visual_key_release(
+    ks: &Keystroke,
+    viewport: &VideoViewport,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
     let Some(vkey) = gpui_keystroke_to_visual_key(ks, true) else {
         return false;
     };
-    let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
+    let Some(tools) = tools_of(window, cx) else {
         return false;
     };
-    handle.0.update(cx, |ctrl, ctrl_cx| {
+    tools.update(cx, |ctrl, ctrl_cx| {
         if !ctrl.gesture_active() && !ctrl.takes_key(&vkey) {
             return false;
         }
@@ -1586,10 +1580,12 @@ pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx:
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    use gpui::AppContext as _;
+    use gpui::{App, AppContext as _};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, StagedOpen, SubtitleDocument};
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
@@ -1598,6 +1594,7 @@ mod tests {
         VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, document_on_video,
         install_shell_globals,
     };
+    use hikari_subtitle::LineId;
     use hikari_visual_tools::{
         AllTagsSetting, Family, Renamed, ShapePreset, Tier, TierMark, ValueEdit,
     };
@@ -1605,7 +1602,8 @@ mod tests {
         ListFile, ListFormat, ListReport, SHAPES_FORMAT, TAGS_FORMAT,
     };
 
-    use super::{VisualToolsController, VisualToolsHandle, activate_family};
+    use super::{VisualToolsController, activate_family, visual_tools};
+    use crate::grid_lines::GridFilterSource;
 
     const TL_SCRIPT: &str = "\
 [Script Info]
@@ -1670,7 +1668,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     ent.update_session(cx, |s| s.set_selection(Selection::single(first_id)));
                 });
 
-                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                let ctrl = visual_tools(WindowId(0), cx);
                 assert!((ctrl.read(cx).handle_scale() - 1.0).abs() < f32::EPSILON);
                 assert_eq!(
                     ctrl.read(cx).freehand_smoothing(Family::VectorClip),
@@ -1690,7 +1688,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 
             session.update(|cx| {
                 let settings = cx.global::<SettingsHandle>().0.clone();
-                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                let ctrl = visual_tools(WindowId(0), cx);
                 assert!((ctrl.read(cx).handle_scale() - 2.5).abs() < f32::EPSILON);
                 assert_eq!(
                     ctrl.read(cx).freehand_smoothing(Family::VectorClip),
@@ -1698,7 +1696,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 );
                 assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(18));
 
-                activate_family(Family::VectorClip, cx);
+                activate_family(WindowId(0), Family::VectorClip, cx);
                 let vc_val = ctrl.update(cx, |c, cx| {
                     c.set_option("freehand", 1, cx);
                     c.values(cx)
@@ -1716,7 +1714,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 
             session.update(|cx| {
                 let settings = cx.global::<SettingsHandle>().0.clone();
-                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                let ctrl = visual_tools(WindowId(0), cx);
                 let vc_after = ctrl.update(cx, |c, cx| {
                     c.values(cx)
                         .into_iter()
@@ -1725,7 +1723,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 });
                 assert_eq!(vc_after.as_deref(), Some("33"));
 
-                activate_family(Family::Drawing, cx);
+                activate_family(WindowId(0), Family::Drawing, cx);
                 let dr_val = ctrl.update(cx, |c, cx| {
                     c.set_option("freehand", 1, cx);
                     c.values(cx)
@@ -1775,7 +1773,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 
             session.update(|cx| {
                 let settings = cx.global::<SettingsHandle>().0.clone();
-                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                let ctrl = visual_tools(WindowId(0), cx);
                 assert!((ctrl.read(cx).handle_scale() - 0.5).abs() < f32::EPSILON);
                 assert!(!ctrl.read(cx).warnings_off());
                 let media_handle = cx.global::<MediaSessionHandle>().0.clone();
@@ -1793,13 +1791,26 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                         Vec::new(),
                         cx,
                     );
-                    m.seek_ms(5_000, std::time::Instant::now(), cx);
+                    m.seek_ms(5_000, Instant::now(), cx);
                 });
-                activate_family(Family::Position, cx);
+                activate_family(WindowId(0), Family::Position, cx);
                 assert_eq!(
                     ctrl.update(cx, |c, cx| c.warning(cx)),
                     super::LineWarning::NotVisible
                 );
+                media_handle.update(cx, |m, cx| {
+                    let shown_at = Instant::now().checked_sub(Duration::from_secs(5));
+                    m.play_ms(1_000, shown_at.expect("five seconds of uptime"), cx);
+                });
+                assert_eq!(ctrl.update(cx, |c, cx| c.video_time_ms(cx)), 1_000);
+                assert_eq!(
+                    ctrl.update(cx, |c, cx| c.warning(cx)),
+                    super::LineWarning::None
+                );
+                media_handle.update(cx, |m, cx| {
+                    m.seek_ms(5_000, Instant::now(), cx);
+                    m.pause(Instant::now(), cx);
+                });
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_VISUAL_WARNINGS_OFF, SettingValue::Bool(true), cx)
@@ -1808,7 +1819,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
             });
 
             session.update(|cx| {
-                let ctrl = cx.global::<VisualToolsHandle>().0.clone();
+                let ctrl = visual_tools(WindowId(0), cx);
                 assert!(ctrl.read(cx).warnings_off());
                 assert_eq!(
                     ctrl.update(cx, |c, cx| c.warning(cx)),
@@ -1869,7 +1880,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
             (Family::Drawing, zoomed, false),
             (Family::Drawing, hd, true),
         ] {
-            let mut tools = VisualToolsController::new();
+            let mut tools = VisualToolsController::new(WindowId(0));
             tools.sync_viewport(&shown());
             tools.viewport_needs_reset = false;
             tools.family = family;
@@ -1907,9 +1918,12 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 let folder = Folder::new();
                 let open = |cx: &mut gpui::App| {
                     cx.new(|cx| {
-                        let mut tools = VisualToolsController::new();
-                        tools.set_shapes_file(folder.file("shapes.toml", &SHAPES_FORMAT), cx);
-                        tools.set_all_tags_file(folder.file("tags.toml", &TAGS_FORMAT), cx);
+                        let mut tools = VisualToolsController::new(WindowId(0));
+                        tools.set_user_list_files(
+                            Some(folder.file("shapes.toml", &SHAPES_FORMAT)),
+                            Some(folder.file("tags.toml", &TAGS_FORMAT)),
+                            cx,
+                        );
                         tools.set_project_list_files(
                             Some(folder.file("project-shapes.toml", &SHAPES_FORMAT)),
                             Some(folder.file("project-tags.toml", &TAGS_FORMAT)),
@@ -1991,7 +2005,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 let document = SubtitleDocument::new(load_ass(TL_SCRIPT.as_bytes()).document);
                 workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
 
-                let tools = cx.global::<VisualToolsHandle>().0.clone();
+                let tools = visual_tools(WindowId(0), cx);
                 tools.update(cx, |tools, cx| {
                     tools.select_family(Family::Drawing, cx);
                     tools.set_option("shape", 2, cx);
@@ -2009,6 +2023,114 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     tools.select_family(Family::Drawing, cx);
                     assert_eq!(tools.shape_choice(cx), 1);
                 });
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
+
+    #[test]
+    fn the_tool_follows_undo_typing_and_the_shown_document() {
+        fn first_tab_line(text: &str) -> SubtitleDocument {
+            let script = TL_SCRIPT
+                .replace("TLMode: Yes\nTLMode Style: O\n", "")
+                .replace("Gate", text);
+            SubtitleDocument::new(load_ass(script.as_bytes()).document)
+        }
+
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                crate::register(cx);
+                let tools = visual_tools(WindowId(0), cx);
+
+                let open = |text: &str, cx: &mut App| {
+                    let document = first_tab_line(text);
+                    let line = document.lines().next().expect("line").id;
+                    let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                    let entity = workspace.read(cx).session_entity(id).expect("session");
+                    entity.update(cx, |ent, cx| ent.set_selection(Selection::single(line), cx));
+                    (entity, line)
+                };
+                let x = |cx: &mut App| {
+                    tools.update(cx, |tools, cx| {
+                        let values = tools.values(cx);
+                        values.into_iter().find(|v| v.name == "x").map(|v| v.text)
+                    })
+                };
+
+                let (first, line) = open("{\\pos(100,100)}Gate", cx);
+                tools.update(cx, |tools, cx| tools.select_family(Family::Position, cx));
+                let placed = x(cx).expect("x value");
+
+                first.update(cx, |ent, cx| {
+                    ent.edit_draft_text(line, b"{\\pos(300,100)}Gate".to_vec(), cx)
+                });
+                let typed = x(cx).expect("x value");
+                assert_ne!(typed, placed);
+                first.update(cx, |ent, cx| ent.commit_draft(cx));
+                assert_eq!(x(cx).as_ref(), Some(&typed));
+                first.update(cx, |ent, cx| ent.undo(cx));
+                assert_eq!(x(cx), Some(placed));
+
+                tools.update(cx, |tools, cx| tools.pick_lines(vec![line], cx));
+                let (_, other) = open("{\\pos(300,100)}Gate", cx);
+                assert_eq!(other, line);
+                assert_eq!(x(cx), Some(typed));
+                assert_eq!(tools.read(cx).batch_count(), 0);
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
+
+    #[test]
+    fn tools_leave_out_the_picked_lines_the_grid_hides() {
+        fn lines_without_gate(shell: WindowId, cx: &App) -> Option<HashSet<LineId>> {
+            let session = cx
+                .global::<WorkspaceHandle>()
+                .0
+                .read(cx)
+                .active_session_in(shell)?;
+            let lines = session.read(cx).document().lines();
+            Some(lines.filter(|l| l.text != b"Gate").map(|l| l.id).collect())
+        }
+
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                cx.set_global(GridFilterSource {
+                    shown: lines_without_gate,
+                    ignored_in_actions: |_| false,
+                });
+                crate::register(cx);
+                let script = TL_SCRIPT.replace("TLMode: Yes\nTLMode Style: O\n", "");
+                let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+                let lines: Vec<LineId> = document.lines().map(|l| l.id).collect();
+                let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                let entity = workspace.read(cx).session_entity(id).expect("session");
+                entity.update(cx, |ent, cx| {
+                    ent.set_selection(Selection::single(lines[1]), cx)
+                });
+
+                let tools = visual_tools(WindowId(0), cx);
+                tools.update(cx, |tools, cx| {
+                    tools.pick_lines(lines.clone(), cx);
+                    assert_eq!(tools.target_count(cx), 1);
+                });
+                entity.update(cx, |ent, cx| {
+                    ent.edit_draft_text(lines[0], b"Open gate".to_vec(), cx);
+                    ent.commit_draft(cx)
+                });
+                tools.update(cx, |tools, cx| assert_eq!(tools.target_count(cx), 2));
             });
             Ok(())
         })

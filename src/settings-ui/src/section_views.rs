@@ -8,6 +8,7 @@ use crate::sidebar::parent_page_of;
 /// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
 const OWN_SECTIONS: &[&str] = &[
     "general.trustedFolders",
+    "general.legacy",
     "automation.keptAnswersAndPresets",
     "editing.cycleValues",
     "updates.installing",
@@ -42,6 +43,7 @@ impl SettingsPanelView {
             "general.notices" => self.notices_section(rows, window, cx),
             "general.folders" => self.folders_section(rows, window, cx),
             "general.trustedFolders" => self.trusted_folders_section(cx),
+            "general.legacy" => self.legacy_section(window, cx),
             "video.view" => self.video_view_section(rows, window, cx),
             "video.scriptResolution" => self.script_resolution_section(rows, window, cx),
             "audio.playback" => self.playback_section(rows, window, cx),

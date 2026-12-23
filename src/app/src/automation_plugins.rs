@@ -12,7 +12,10 @@ use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_audio_core::kanji_timer::has_karaoke_tags;
-use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
+use hikari_automation_ui::{
+    AutomationRuntimeConfig, COMMAND_SHORTCUTS_IN_SETTINGS, register_automation_runtime,
+};
+use hikari_hotkeys::HotkeyFilterMode;
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::ConditionFacts;
 use hikari_plugin_protocol::manifest::WebViewPanelSpec;
@@ -23,11 +26,13 @@ use hikari_plugins_ui::{
     install_marketplace, on_plugins_changed, register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
+use hikari_settings_ui::open_shortcut_settings;
 use hikari_shell::{
-    MessageBoxOutcome, MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
-    request_panel,
+    CommandRegistry, MessageBoxOutcome, MessageBoxSpec, PanelAction, PanelRegistrationStore,
+    WorkspaceHandle, request_panel,
 };
 use hikari_webview_panel::register_webview_panel;
+use serde_json::Value;
 
 pub(crate) use web_pages::panel_log;
 
@@ -60,12 +65,21 @@ pub(crate) fn install(
     user_folder: Option<&Path>,
     cx: &mut App,
 ) {
-    let config = AutomationRuntimeConfig::from_include_dir(
-        helper_path,
-        include_dir,
-        user_folder.map(Path::to_path_buf),
-    );
+    let config = AutomationRuntimeConfig {
+        behind_drive: Some(crate::projects::path_behind_drive),
+        ..AutomationRuntimeConfig::from_include_dir(
+            helper_path,
+            include_dir,
+            user_folder.map(Path::to_path_buf),
+        )
+    };
     register_automation_runtime(config, Arc::new(show_panel), cx);
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(COMMAND_SHORTCUTS_IN_SETTINGS, |_, _, cx| {
+            open_shortcut_settings(HotkeyFilterMode::Automation, cx);
+            Ok(Value::Null)
+        });
+    });
     let unsandboxed = !OsSandbox.system_coverage(false).complete();
     cx.set_global(PluginsUnsandboxed(unsandboxed));
     cx.set_global(PluginContentChecks(Rc::new(

@@ -20,13 +20,15 @@ const WIDTH: u32 = 640;
 const HEIGHT: u32 = 360;
 const TEST_FONT_FAMILY: &str = "ForkTest Sym0020";
 
-fn test_font() -> Arc<Vec<u8>> {
+fn test_font() -> Arc<[u8]> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
         .expect("repo root")
         .join("tests/fixtures/libass-fork/forktest-sym0020.ttf");
-    Arc::new(fs::read(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display())))
+    fs::read(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+        .into()
 }
 
 const SIGNS_ASS: &str = "\
@@ -179,7 +181,7 @@ impl MediaHost for FakeMedia {
 
 struct LibassRenderHost {
     renderer: LibassRenderer,
-    font: Arc<Vec<u8>>,
+    font: Arc<[u8]>,
 }
 
 impl LibassRenderHost {

@@ -56,6 +56,7 @@ fn layout_bar(cx: &App) -> Option<InlineBarSpec> {
         severity: InlineBarSeverity::Plain,
         icon_role: None,
         text,
+        progress: None,
         actions: restore.into_iter().chain([dismiss]).collect(),
         close: None,
     })

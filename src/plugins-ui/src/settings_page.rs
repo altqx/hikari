@@ -424,7 +424,14 @@ impl PluginsSettingsPageView {
                 });
                 self.synced.insert(key.to_owned(), text.to_owned());
             }
-            state.update(cx, |s, cx| s.set_masked(masked, window, cx));
+            state.update(cx, |s, cx| {
+                s.set_masked(masked, window, cx);
+                if let Some(text) = placeholder
+                    && *s.presentation().placeholder() != text
+                {
+                    s.set_placeholder(text, window, cx);
+                }
+            });
             return state;
         }
         let state = cx.new(|cx| {

@@ -78,7 +78,6 @@ pub fn insert_line(
     session: &mut DocumentSession,
     where_: InsertWhere,
     video_ms: Option<i64>,
-    visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> Result<(), CommandRefusal> {
     let active = session.selection().active.ok_or(CommandRefusal::Invalid)?;
     let lines: Vec<Line> = session.document().lines().map(|l| (**l).clone()).collect();
@@ -94,14 +93,14 @@ pub fn insert_line(
         line.end.value = ms(zero_it(vms + 4_000));
     } else if where_ == InsertWhere::Before {
         line.end.value = current.start.value;
-        let prev = neighbour(&lines, index, -1, visible);
+        let prev = neighbour(&lines, index, -1, None);
         line.start.value = match prev {
             Some(p) if p.end.value > current.start.value => p.end.value,
             _ => ms(ms_of(current.start.value) - 4_000),
         };
     } else {
         line.start.value = current.end.value;
-        let next = neighbour(&lines, index, 1, visible);
+        let next = neighbour(&lines, index, 1, None);
         line.end.value = match next {
             Some(n) if n.start.value > current.end.value => n.start.value,
             _ => ms(ms_of(current.end.value) + 4_000),
@@ -356,7 +355,7 @@ fn replace_shown_selected_text(
         return Err(CommandRefusal::Invalid);
     }
     let touches: BTreeSet<LineId> = replacements.keys().copied().collect();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         name,
         session.revision(),
         touches,
@@ -596,7 +595,7 @@ struct LineTree {
 
 const TREE_TOP: usize = usize::MAX;
 
-fn tree_of(lines: &[Line]) -> LineTree {
+fn tree_of(lines: &[&Line]) -> LineTree {
     let n = lines.len();
     let mut parent = vec![TREE_TOP; n];
     let mut span_end = vec![0usize; n];
@@ -635,14 +634,14 @@ fn append_span(tree: &LineTree, item: usize, out: &mut Vec<usize>) {
     }
 }
 
-fn moved_order(
+fn moved_tree(
     session: &DocumentSession,
+    lines: &[&Line],
     up: bool,
     visible: Option<&dyn Fn(LineId) -> bool>,
-) -> Option<Vec<LineId>> {
-    let lines: Vec<Line> = session.document().lines().map(|l| (**l).clone()).collect();
+) -> Option<LineTree> {
     let n = lines.len();
-    let mut tree = tree_of(&lines);
+    let mut tree = tree_of(lines);
     let mut shown_before = vec![0usize; n + 1];
     for (i, line) in lines.iter().enumerate() {
         shown_before[i + 1] = shown_before[i] + usize::from(visible.is_none_or(|f| f(line.id)));
@@ -702,10 +701,17 @@ fn moved_order(
         }
     }
 
-    if !moved {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(n);
+    moved.then_some(tree)
+}
+
+fn moved_order(
+    session: &DocumentSession,
+    up: bool,
+    visible: Option<&dyn Fn(LineId) -> bool>,
+) -> Option<Vec<LineId>> {
+    let lines: Vec<&Line> = session.document().lines().map(|l| &**l).collect();
+    let tree = moved_tree(session, &lines, up, visible)?;
+    let mut rows = Vec::with_capacity(lines.len());
     if let Some(top_items) = tree.children.get(&TREE_TOP) {
         for &item in top_items {
             append_span(&tree, item, &mut rows);
@@ -719,7 +725,11 @@ pub fn can_move_lines(
     up: bool,
     visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> bool {
-    moved_order(session, up, visible).is_some()
+    if session.selection().selected.is_empty() {
+        return false;
+    }
+    let lines: Vec<&Line> = session.document().lines().map(|l| &**l).collect();
+    moved_tree(session, &lines, up, visible).is_some()
 }
 
 pub fn move_lines(
@@ -781,7 +791,7 @@ pub fn make_continuous(
     }
     let touches: BTreeSet<LineId> = chosen.iter().map(|&(_, id)| id).collect();
     let selection = session.selection().clone();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         b"Setting line times as continuous",
         session.revision(),
         touches,
@@ -957,7 +967,7 @@ fn retime_all(
         })
         .collect();
     let touches: BTreeSet<LineId> = times.iter().map(|&(id, _, _)| id).collect();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         name,
         session.revision(),
         touches,

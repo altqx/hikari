@@ -9,10 +9,11 @@ use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
-    CompileOptions, GeneratorProvider, HssId, HssSeverity, StyleBlock, TextDirection,
-    compile_to_ass, parse_hss,
+    CompileOptions, GeneratorProvider, HssId, HssSeverity, IncludeError, IncludeResolver,
+    StyleBlock, TextDirection, compile_to_ass, parse_hss,
 };
-use hikari_hss_session::FsIncludeResolver;
+use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, NameOnDisk};
+use hikari_subtitle::SavePlace;
 use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,46 @@ pub struct Compiled {
 pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
     let source =
         std::fs::read(job.file).map_err(|error| CompileFailure::Unreadable(error.kind()))?;
-    let parsed = parse_hss(&source);
+    compile_source(job, &source, &[])
+}
+
+/// Compiles an open `.hss` as it is now, saved or not. `job.file` is where it is saved, or would be.
+pub fn compile_document(
+    document: &SubtitleDocument,
+    job: &CompileJob<'_>,
+) -> Result<Compiled, CompileFailure> {
+    let binding = HssBinding::of(document).ok_or(CompileFailure::NotHss)?;
+    let place = SavePlace {
+        file: job.file,
+        ..SavePlace::default()
+    };
+    let save = binding
+        .encode_at(document, place, &|_, _| NameOnDisk::Free)
+        .map_err(CompileFailure::NotSaveable)?;
+    compile_source(job, &save.bytes, &save.added_files)
+}
+
+/// The files a save would add, then the ones on disk.
+struct SourceFiles<'a> {
+    added: &'a [AddedFile],
+    disk: FsIncludeResolver,
+}
+
+impl IncludeResolver for SourceFiles<'_> {
+    fn load(&self, path: &str) -> Result<Vec<u8>, IncludeError> {
+        match self.added.iter().find(|file| file.path == path) {
+            Some(file) => Ok(file.bytes.clone()),
+            None => self.disk.load(path),
+        }
+    }
+}
+
+fn compile_source(
+    job: &CompileJob<'_>,
+    source: &[u8],
+    added: &[AddedFile],
+) -> Result<Compiled, CompileFailure> {
+    let parsed = parse_hss(source);
     let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
         .diagnostics
         .into_iter()
@@ -62,7 +102,7 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
         return Err(CompileFailure::Refused {
             problems: errors
                 .into_iter()
-                .map(|d| Problem::in_file(job.file, &source, d))
+                .map(|d| Problem::in_file(job.file, source, d))
                 .collect(),
             reasons,
         });
@@ -70,7 +110,10 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
     warnings.retain(|d| d.severity == HssSeverity::Warning);
 
     let document = parsed.document;
-    let files = FsIncludeResolver::new(job.file, job.project);
+    let files = SourceFiles {
+        added,
+        disk: FsIncludeResolver::new(job.file, job.project),
+    };
     let (include_sources, embed_fonts) = match job.target {
         Target::Ass {
             include_sources,
@@ -84,7 +127,7 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
     };
     let load = |wanted: &[_], key| {
         if embed_fonts {
-            fonts::load(job.file, &source, key, wanted, &files).map_err(refused)
+            fonts::load(job.file, source, key, wanted, &files).map_err(refused)
         } else {
             Ok(Vec::new())
         }
@@ -109,13 +152,13 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
         ..CompileOptions::default()
     };
     let compiled = compile_to_ass(&document, Some(&files), job.generators, &options)
-        .map_err(|error| Problem::of_compile_error(job.file, &source, error))
+        .map_err(|error| Problem::of_compile_error(job.file, source, error))
         .map_err(|problem| refused(vec![problem]))?;
 
     let mut warnings: Vec<Problem> = warnings
         .into_iter()
         .chain(compiled.diagnostics)
-        .map(|d| Problem::in_file(job.file, &source, d))
+        .map(|d| Problem::in_file(job.file, source, d))
         .collect();
     warnings.dedup();
     let (bytes, notes) = match job.target {

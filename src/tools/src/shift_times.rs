@@ -1288,7 +1288,7 @@ pub fn shift_times(
             true
         },
     );
-    session.run_keeping_marks(command)?;
+    session.run_on_unlocked_keeping_marks(command)?;
     Ok(plan.outcome)
 }
 

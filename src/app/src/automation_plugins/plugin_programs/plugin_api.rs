@@ -26,8 +26,8 @@ use serde_json::Value;
 
 use super::{PluginEntry, PluginNews, Shared, lock, plugins_may_connect};
 use crate::api_host::{
-    PluginAnswer, call_about_package, call_for_plugin, clear_marks_of_caller, end_open_group,
-    forget_caller, is_about_package, marks_of_caller, subscribe_caller,
+    PluginAnswer, call_about_package, call_api, call_for_plugin, clear_marks_of_caller,
+    end_open_group, forget_caller, is_about_package, marks_of_caller, subscribe_caller,
 };
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
@@ -222,6 +222,14 @@ impl AppPluginApi {
         match self.call_api(plugin, &entry, operation, params, cx) {
             PluginAnswer::Now(result) => answer(&answer_of(result), cx),
             PluginAnswer::Later(work) => answer_later(answer, move || answer_of(work()), cx),
+            PluginAnswer::Slow(caller, params) => {
+                let operation = operation.to_owned();
+                cx.spawn(async move |cx| {
+                    let result = call_api(&caller, &operation, &params, cx).await;
+                    cx.update(|cx| answer(&answer_of(result), cx));
+                })
+                .detach();
+            }
         }
     }
 

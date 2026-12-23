@@ -230,7 +230,7 @@ impl InputBox {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_align_for(program_direction(cx))
+                        .text_align_by(line)
                         .child(SharedString::from(line.clone())),
                 ),
         )

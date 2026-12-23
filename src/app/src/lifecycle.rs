@@ -16,10 +16,11 @@ pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+mod line_groups;
 mod local_time;
 mod message_box;
 mod open_video_question;
-mod recent;
+pub(crate) mod recent;
 mod release_notes;
 mod report_issue;
 mod resolution_question;
@@ -83,6 +84,12 @@ fn style_catalog_folder(cx: &App) -> PathBuf {
             || std::env::temp_dir().join("hikarisub-catalogs"),
             |folder| folder.join("catalogs"),
         )
+}
+
+/// The User folder's personal mux presets.
+pub(crate) fn mux_preset_folder(cx: &App) -> Option<PathBuf> {
+    let user_folder = cx.try_global::<Lifecycle>()?.user_folder.as_deref()?;
+    Some(user_folder.join("mux-presets"))
 }
 
 /// Whether What's new has release notes to show.
@@ -238,6 +245,7 @@ fn register_commands(cx: &mut App) {
 
 /// Installs updates, help commands, the hang watchdog and crash reports, as qt-final's `runWindow` did.
 pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
+    hss::install_lock_notices(cx);
     let watchdog = match (&config.user_folder, config.interactive) {
         (Some(folder), true) => {
             let crashes = crash_folder(folder);
@@ -270,6 +278,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     register_commands(cx);
     file_menu::register(cx);
     recent::install(cx);
+    line_groups::install(cx);
     let session_folder = config.user_folder.as_deref().filter(|_| config.interactive);
     session::install(
         session_folder,

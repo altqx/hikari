@@ -14,6 +14,7 @@ use crate::ttml::{ttml_losses, write_ttml};
 /// Target subtitle format for [`export_document`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ExportFormat {
+    Ass,
     Srt,
     WebVtt,
     Sbv,
@@ -203,7 +204,7 @@ fn losses_for(format: ExportFormat, o: &ExportOptions, f: &Flat<'_>) -> u32 {
             lose(positioned(f), ExportLoss::Position);
         }
         ExportFormat::Ttml | ExportFormat::Dfxp => return ttml_losses(o, f),
-        ExportFormat::Srv3 => {}
+        ExportFormat::Ass | ExportFormat::Srv3 => {}
     }
     l
 }
@@ -954,8 +955,10 @@ pub fn export_document(
     format: ExportFormat,
     options: &ExportOptions,
 ) -> ExportResult {
-    if format == ExportFormat::Srv3 {
-        return crate::srv3::export_srv3(document, options);
+    match format {
+        ExportFormat::Ass => return crate::ass::export_ass(document, options),
+        ExportFormat::Srv3 => return crate::srv3::export_srv3(document, options),
+        _ => {}
     }
     let mut result = ExportResult::default();
     let mut styles: StyleMap = StyleMap::new();
@@ -1060,7 +1063,7 @@ pub fn export_document(
             format == ExportFormat::Ttml,
             &mut losses,
         ),
-        ExportFormat::Srv3 => {}
+        ExportFormat::Ass | ExportFormat::Srv3 => {}
     }
     result.bytes = out;
     if !direct_notes && !losses.is_empty() {

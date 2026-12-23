@@ -1,8 +1,9 @@
 use hikari_settings::{SettingType, SettingValue, Settings, SettingsStorage, convert, ids};
 use std::collections::VecDeque;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunTimestamp {
@@ -23,6 +24,18 @@ impl RunTimestamp {
             hour,
             minute,
             second,
+        }
+    }
+
+    pub fn now() -> Self {
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+        Self {
+            year: i32::from(now.year()),
+            month: now.month() as u8,
+            day: now.day() as u8,
+            hour: now.hour() as u8,
+            minute: now.minute() as u8,
+            second: now.second() as u8,
         }
     }
 
@@ -149,11 +162,12 @@ impl AutomationRuns {
     pub const MAX_TEXT: usize = 4_000;
 
     pub fn new() -> Self {
+        let made = Instant::now();
         Self {
             runs: VecDeque::new(),
             next_id: 1,
-            clock: Box::new(|| 0),
-            wall_clock: Box::new(RunTimestamp::default),
+            clock: Box::new(move || i64::try_from(made.elapsed().as_millis()).unwrap_or(i64::MAX)),
+            wall_clock: Box::new(RunTimestamp::now),
             removed_ids: Vec::new(),
         }
     }
@@ -633,33 +647,20 @@ impl AutomationRunLines {
         runs.text(self.run_id, self.times, |l| self.accepts(l), false)
     }
 
-    pub fn save_shown(&self, runs: &AutomationRuns, path: &Path) -> Result<(), String> {
-        if runs.run(self.run_id).is_none() {
-            return Err("The run is no longer kept.".to_owned());
-        }
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        if !parent.is_dir() {
-            return Err(format!("Folder does not exist: {}", parent.display()));
-        }
+    pub fn save_shown(&self, runs: &AutomationRuns, path: &Path) -> io::Result<()> {
         let body = runs.text(self.run_id, self.times, |l| self.accepts(l), true);
-        let mut tmp_os = path.as_os_str().to_os_string();
-        tmp_os.push(".tmp");
-        let tmp = std::path::PathBuf::from(tmp_os);
-        let res = (|| -> std::io::Result<()> {
-            let mut file = fs::File::create(&tmp)?;
+        let mut tmp = path.as_os_str().to_os_string();
+        tmp.push(".tmp");
+        let written = fs::File::create(&tmp).and_then(|mut file| {
             file.write_all(body.as_bytes())?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&tmp, path)?;
-            Ok(())
-        })();
-        if res.is_err() {
+            fs::rename(&tmp, path)
+        });
+        if written.is_err() {
             let _ = fs::remove_file(&tmp);
         }
-        res.map_err(|e| e.to_string())
+        written
     }
 
     pub fn suggested_name(&self, runs: &AutomationRuns) -> String {

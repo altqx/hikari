@@ -1157,6 +1157,8 @@ options-name = Name
 
 options-base-url = Base URL
 
+options-api = API
+
 options-gemini-api-key = Gemini API key
 
 options-openrouter-key = OpenRouter key

@@ -349,6 +349,55 @@ fn plugin_settings_are_written_to_the_shared_file() {
 }
 
 #[test]
+fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
+    let dir = TempProject::new("mux-preset");
+    let shared = dir.write(
+        ".hikari/project.toml",
+        "version = 1\n# Ours\nfonts = [\"fonts\"]\n\n[mux]\ntitle = \"{video}\"\noptions = \"--no-cues\"\n\n\
+         [[mux.rule]]\ntype = \"audio\"\nkeep = false\n\n[mux.preset.BD]\ntitle = \"BD\"\n\n\
+         [mux.files.\"ep04.ass\"]\ntitle = \"Four\"\n",
+    );
+    let preset: toml::Table = "title = \"New\"\nrule = [ { type = \"video\", keep = true } ]\n"
+        .parse()
+        .unwrap();
+    let mut project = ProjectFile::open(dir.path());
+    assert!(project.set_mux_preset(None, &preset));
+    assert!(project.set_mux_preset(Some("Web 1080p"), &preset));
+
+    let mux = ProjectFile::open(dir.path()).mux();
+    assert_eq!(mux["title"].as_str(), Some("New"));
+    assert!(!mux.contains_key("options"));
+    assert_eq!(mux["rule"], preset["rule"]);
+    assert_eq!(mux["preset"]["BD"]["title"].as_str(), Some("BD"));
+    assert_eq!(mux["preset"]["Web 1080p"].as_table(), Some(&preset));
+    assert_eq!(mux["files"]["ep04.ass"]["title"].as_str(), Some("Four"));
+    assert!(read_all(&shared).contains("fonts = ["));
+
+    let local = dir.write(
+        ".hikari/project.local.toml",
+        "version = 1\n[mux]\ntitle = \"Mine\"\noptions = \"--no-date\"\n\n\
+         [mux.preset.BD]\ntitle = \"My BD\"\noutput = \"bd.mkv\"\n",
+    );
+    let newer: toml::Table = "title = \"Newer\"\nchapters = \"none\"\n".parse().unwrap();
+    let before = read_all(&shared);
+    let mut project = ProjectFile::open(dir.path());
+    assert!(project.set_mux_preset(Some("BD"), &newer));
+    assert_eq!(read_all(&shared), before);
+    assert!(project.set_mux_preset(None, &newer));
+    assert!(read_all(&shared).contains("title = \"New\""));
+    assert!(read_all(&local).contains("title = \"Newer\""));
+
+    let mux = ProjectFile::open(dir.path()).mux();
+    assert_eq!(mux["preset"]["BD"].as_table(), Some(&newer));
+    assert_eq!(mux["preset"]["Web 1080p"].as_table(), Some(&preset));
+    let own_keys: toml::Table = mux
+        .into_iter()
+        .filter(|(key, _)| !["preset", "files"].contains(&key.as_str()))
+        .collect();
+    assert_eq!(own_keys, newer);
+}
+
+#[test]
 fn the_local_file_wins_over_the_shared_one() {
     let root = TempProject::new("local_wins");
     root.write(".hikari/project.toml", HAND_WRITTEN);

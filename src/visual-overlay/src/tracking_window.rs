@@ -1,22 +1,23 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Global, IntoElement,
-    KeyDownEvent, Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality, open_dialog_window,
-};
+use hikari_shell::{DialogContent, DialogWindowSpec, I18nHandle, Modality, open_dialog_window};
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
-    DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
+    DialogHandle, Number, NumberBoxes, check_box, combo_box, icon_push_button, push_button,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
+use crate::host::commit_typed_text;
+use crate::motion_window::{Kind, status_row};
 use crate::tracking_file::choose_tracking_file;
 use crate::views::translate;
-use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
+use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, popup_menu};
+use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> String {
     let mut fa = FluentArgs::new();
@@ -28,12 +29,9 @@ fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> Strin
         .unwrap_or_else(|| id.to_owned())
 }
 
-struct OpenPerspectiveTracking(DialogWindowHandle);
-
-impl Global for OpenPerspectiveTracking {}
-
 /// qt-final `PerspectiveTrackingWindow`: pastes or opens Power-Pin data and applies it to the selected lines.
 pub struct PerspectiveTrackingWindow {
+    numbers: NumberBoxes<Self>,
     focus: FocusHandle,
     apply_focus: FocusHandle,
     handle: DialogHandle,
@@ -86,7 +84,16 @@ impl PerspectiveTrackingWindow {
         }
     }
 
+    fn set_relative_frame(&mut self, frame: i32, cx: &mut Context<Self>) {
+        self.state.relative_frame = frame.clamp(1, self.state.frame_count.max(1));
+        self.state.revalidate(cx);
+        cx.notify();
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
+        for (changed, value) in self.numbers.typed(cx) {
+            changed(self, value, cx);
+        }
         if self.state.apply(cx) {
             self.accept(cx);
         }
@@ -110,30 +117,11 @@ impl PerspectiveTrackingWindow {
 impl Render for PerspectiveTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let t = |id: &'static str| translate(cx, id);
-        let (kind, status) = if !self.load_error.is_empty() {
-            ("error", self.load_error.clone())
-        } else if self.state.data.trim().is_empty() {
-            ("idle", t("tracking-paste-the-power-pin-data").to_string())
-        } else if self.state.apply_enabled {
-            ("ok", self.state.status_text.clone())
+        let status = self.state.status();
+        let (kind, status) = if self.load_error.is_empty() {
+            (status.kind, status.text.clone())
         } else {
-            ("error", self.state.status_text.clone())
-        };
-        let tint = match kind {
-            "error" => p.danger,
-            "idle" => p.muted,
-            _ => p.text,
-        };
-        let status_icon = match kind {
-            "ok" => "run-applied",
-            "error" => "notice-error",
-            _ => "notice-info",
-        };
-        let tint_colour = match kind {
-            "error" => p.roles.danger(),
-            "idle" => p.roles.muted(),
-            _ => p.roles.text(),
+            (Kind::Error, self.load_error.clone())
         };
 
         let data_field = div()
@@ -152,7 +140,7 @@ impl Render for PerspectiveTrackingWindow {
                             .flex_1()
                             .text_size(px(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(t("tracking-power-pin-data")),
+                            .child(translate(cx, "tracking-power-pin-data")),
                     )
                     .child(
                         icon_push_button(
@@ -162,7 +150,7 @@ impl Render for PerspectiveTrackingWindow {
                             window,
                             cx,
                         )
-                        .tooltip(crate::widgets::tip_builder(t("tracking-paste")))
+                        .tooltip(crate::widgets::tip_builder(translate(cx, "tracking-paste")))
                         .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
                     )
                     .child(
@@ -173,7 +161,10 @@ impl Render for PerspectiveTrackingWindow {
                             window,
                             cx,
                         )
-                        .tooltip(crate::widgets::tip_builder(t("tracking-open-file")))
+                        .tooltip(crate::widgets::tip_builder(translate(
+                            cx,
+                            "tracking-open-file",
+                        )))
                         .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
                     ),
             )
@@ -190,28 +181,13 @@ impl Render for PerspectiveTrackingWindow {
                     .text_size(px(12.0))
                     .child(SharedString::from(self.state.data.clone())),
             )
-            .child(
-                div()
-                    .min_h(px(34.0))
-                    .flex()
-                    .flex_row()
-                    .gap(px(6.0))
-                    .children(icon(status_icon, 14.0, tint_colour, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.0))
-                            .text_color(tint)
-                            .child(SharedString::from(status)),
-                    ),
-            );
+            .child(status_row(kind, status, window, cx));
 
         let frames = self.state.frame_count.max(1);
         let origin_names = [
-            t("tracking-centre").to_string(),
+            translate(cx, "tracking-centre").to_string(),
             format1(cx, "tracking-no", &[("arg1", "\\fax".to_owned())]),
-            t("tracking-keep").to_string(),
+            translate(cx, "tracking-keep").to_string(),
         ];
         let origin_ix = self.state.org_mode as usize;
         let origin_cell = self.origin_cell.clone();
@@ -237,14 +213,14 @@ impl Render for PerspectiveTrackingWindow {
                                     .h(px(24.0))
                                     .flex()
                                     .items_center()
-                                    .child(t("tracking-relative-to-frame")),
+                                    .child(translate(cx, "tracking-relative-to-frame")),
                             )
                             .child(
                                 div()
                                     .h(px(24.0))
                                     .flex()
                                     .items_center()
-                                    .child(t("tracking-origin")),
+                                    .child(translate(cx, "tracking-origin")),
                             ),
                     )
                     .child(
@@ -261,19 +237,19 @@ impl Render for PerspectiveTrackingWindow {
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(
-                                        spin_box("perspective-tracking-frame", relative, &p, {
-                                            let this = cx.entity().downgrade();
-                                            move |dir, _, cx| {
-                                                let _ = this.update(cx, |w, cx| {
-                                                    w.state.relative_frame =
-                                                        (w.state.relative_frame + dir)
-                                                            .clamp(1, w.state.frame_count.max(1));
-                                                    w.state.revalidate(cx);
-                                                    cx.notify();
-                                                });
-                                            }
-                                        })
-                                        .w(px(120.0)),
+                                        self.numbers
+                                            .show(
+                                                Number {
+                                                    id: "perspective-tracking-frame",
+                                                    name_id: "tracking-relative-to-frame",
+                                                    value: relative,
+                                                    enabled: true,
+                                                },
+                                                Self::set_relative_frame,
+                                                window,
+                                                cx,
+                                            )
+                                            .w(px(120.0)),
                                     )
                                     .child(
                                         div()
@@ -302,6 +278,8 @@ impl Render for PerspectiveTrackingWindow {
                                     self.origin_at.is_some(),
                                     &p,
                                 )
+                                .role(gpui::accesskit::Role::ComboBox)
+                                .aria_label(translate(cx, "tracking-origin"))
                                 .relative()
                                 .child(bounds_probe(self.origin_cell.clone(), None))
                                 .on_click(cx.listener(
@@ -317,7 +295,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 check_box(
                     "perspective-tracking-fit-flat",
-                    t("tracking-fit-flat-lines-to-the"),
+                    translate(cx, "tracking-fit-flat-lines-to-the"),
                     self.state.fit_flat,
                     &p,
                 )
@@ -329,7 +307,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 check_box(
                     "perspective-tracking-clips",
-                    t("tracking-move-clips-with-the-plane"),
+                    translate(cx, "tracking-move-clips-with-the-plane"),
                     self.state.move_clips,
                     &p,
                 )
@@ -341,7 +319,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 check_box(
                     "perspective-tracking-borders",
-                    t("tracking-scale-outline-and-shadow"),
+                    translate(cx, "tracking-scale-outline-and-shadow"),
                     self.state.scale_borders,
                     &p,
                 )
@@ -354,7 +332,7 @@ impl Render for PerspectiveTrackingWindow {
                 div()
                     .text_size(px(12.0))
                     .text_color(p.muted)
-                    .child(t("tracking-the-plane-is-saved-with")),
+                    .child(translate(cx, "tracking-the-plane-is-saved-with")),
             );
 
         let mut body = div()
@@ -433,11 +411,11 @@ impl DialogContent for PerspectiveTrackingWindow {
             "perspective-tracking-apply",
             translate(cx, "tracking-apply"),
             true,
-            self.state.apply_enabled,
+            self.state.status().can_apply,
             &p,
         )
         .track_focus(&self.apply_focus);
-        let apply = if self.state.apply_enabled {
+        let apply = if self.state.status().can_apply {
             apply.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
         } else {
             apply
@@ -456,21 +434,21 @@ impl DialogContent for PerspectiveTrackingWindow {
 
 /// Opens the "Apply Power-Pin data" window when the selection can be tracked.
 pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = cx
-        .try_global::<OpenPerspectiveTracking>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if let Some(open) = open_dialog(shell, ToolDialog::PerspectiveTracking, cx) {
         open.raise(cx);
         return true;
     }
-    let mut state = PerspectiveTrackingDialogState::default();
+    commit_typed_text(shell, cx);
+    let mut state = PerspectiveTrackingDialogState::new(shell);
     if !state.open_from_clipboard(cx) {
         return false;
     }
-    state.org_mode = OrgMode::Keep;
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| PerspectiveTrackingWindow {
+        numbers: NumberBoxes::default(),
         focus: cx.focus_handle(),
         apply_focus: cx.focus_handle().tab_stop(true),
         handle: handle.clone(),
@@ -497,6 +475,6 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenPerspectiveTracking(opened));
+    dialog_opened(shell, ToolDialog::PerspectiveTracking, opened, cx);
     true
 }

@@ -1,15 +1,14 @@
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 #[cfg(target_os = "linux")]
 use hikari_os_hooks::OsCredentialStore;
+#[cfg(windows)]
+use hikari_os_hooks::channel_problem;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, PrivatePipeServer,
-    channel_problem, is_for_user_alone,
+    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, is_for_user_alone,
 };
 use hikari_seams::{CredentialStore, ServiceError};
 
@@ -500,55 +499,6 @@ fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
         0,
         "low-integrity process must not list secrets folder"
     );
-}
-
-#[test]
-fn private_pipe_opens_channel_for_low_rights_agents() {
-    let dir = TempDir::new("private-pipe");
-    let helper = dir.path().join("helper");
-    fs::write(&helper, b"stub").expect("write helper");
-    assert_eq!(channel_problem(&helper), "");
-
-    let my_pid = std::process::id();
-    #[cfg(unix)]
-    let endpoint = dir.path().join("agent.sock").to_string_lossy().into_owned();
-    #[cfg(windows)]
-    let endpoint = format!(r"\\.\pipe\hikari-test-private-{}", std::process::id());
-
-    let server = PrivatePipeServer::listen(&endpoint, None, Arc::new(move |pid| pid == my_pid))
-        .expect("listen private pipe");
-    let ep = server.endpoint().to_owned();
-
-    let handle = thread::spawn(move || {
-        let mut stream = server.accept().expect("accept");
-        let mut buf = [0u8; 4];
-        stream.read_exact(&mut buf).expect("read ping");
-        assert_eq!(&buf, b"ping");
-        stream.write_all(b"pong").expect("write pong");
-    });
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::net::UnixStream;
-        let mut client = UnixStream::connect(&ep).expect("connect unix");
-        client.write_all(b"ping").expect("send ping");
-        let mut buf = [0u8; 4];
-        client.read_exact(&mut buf).expect("recv pong");
-        assert_eq!(&buf, b"pong");
-    }
-    #[cfg(windows)]
-    {
-        let mut client = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&ep)
-            .expect("connect pipe");
-        client.write_all(b"ping").expect("send ping");
-        let mut buf = [0u8; 4];
-        client.read_exact(&mut buf).expect("recv pong");
-        assert_eq!(&buf, b"pong");
-    }
-    handle.join().expect("server thread");
 }
 
 #[cfg(windows)]

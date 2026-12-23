@@ -1,10 +1,15 @@
+mod automation;
 mod commands;
+mod effects;
 mod grid;
+mod karaoke;
+mod media;
 mod packages;
 mod panels;
 mod plugin_calls;
 mod plugins;
 mod ports;
+mod slow;
 #[cfg(test)]
 mod tests;
 
@@ -23,25 +28,33 @@ use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost,
-    EventBus, FROZEN_REFERENCE_JSON, PanelHost, Problems, ProgramHost, Registry, RowMarks,
-    SettingsHost, WorkspaceDocument,
+    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost,
+    DocumentHost, EventBus, FROZEN_REFERENCE_JSON, PanelHost, Problems, ProgramHost, Registry,
+    RowMarks, SettingsHost, WorkspaceDocument, check_write_place,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
 use hikari_plugins_ui::command_facts;
 use hikari_settings::UserFolderEnv;
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
-    ServiceRegistryGlobal, SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, MediaSessionChanged,
+    MediaSessionHandle, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, lua_trust,
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
+use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
+use crate::audio_wiring::AppAudioHandle;
 use crate::automation_plugins::formats::file_format;
+use crate::video_wiring::LiveVideoHandle;
+use automation::watch_macros;
 use commands::{CommandsPort, RanCommands, watch_commands};
+use effects::EffectsPort;
 use grid::ShownInGrid;
+use karaoke::KaraokePort;
+use media::{KeyframesPort, MediaPort, OpenVideo, RenderPort};
 use packages::PackageDesk;
 pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
@@ -53,6 +66,7 @@ use plugins::PluginsPort;
 use ports::{
     AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
 };
+use slow::{SlowWork, Studio};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match cx.try_global::<I18nHandle>() {
@@ -77,9 +91,11 @@ pub(crate) struct AppApi {
     state: Option<ApiState>,
     events: EventBus,
     ran: RanCommands,
+    studio: Option<Rc<Studio>>,
     in_grid: ShownInGrid,
     subscriptions: Vec<Subscription>,
     panels_sub: Option<Subscription>,
+    macros_sub: Option<Subscription>,
     session_subs: HashMap<DocumentId, Subscription>,
 }
 
@@ -101,9 +117,11 @@ impl AppApi {
             user_folder: user_folder.map(Path::to_path_buf),
             folders: UserFolderEnv::current(false, None),
             ran: RanCommands::default(),
+            studio: None,
             in_grid: ShownInGrid::default(),
             subscriptions: Vec::new(),
             panels_sub: None,
+            macros_sub: None,
             session_subs: HashMap::new(),
         }
     }
@@ -184,12 +202,13 @@ fn return_documents(open: OpenDocuments, cx: &mut App) {
     }
 }
 
-/// What only a plugin's call reaches.
+/// What only some calls reach.
 #[derive(Default)]
 struct PluginReach<'a> {
     programs: Option<&'a mut dyn ProgramHost>,
     problems: Option<&'a mut Problems>,
     packages: Option<&'a mut PackageDesk>,
+    slow: Option<&'a RefCell<SlowWork>>,
 }
 
 pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R) -> R {
@@ -201,6 +220,8 @@ fn with_plugin_reach<R>(
     reach: PluginReach<'_>,
     f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R,
 ) -> R {
+    let no_slow_work = RefCell::default();
+    let slow = reach.slow.unwrap_or(&no_slow_work);
     let ApiState {
         mut api,
         skills,
@@ -225,9 +246,31 @@ fn with_plugin_reach<R>(
     let mut review_port = AiReviewHub::global(cx).map(|hub| ReviewPort {
         controller: Arc::clone(hub.read(cx).controller()),
     });
-    let regex = cx
+    let services = cx
         .try_global::<ServiceRegistryGlobal>()
-        .map(|services| Arc::clone(services.regex_engine()));
+        .map(|services| services.0.clone());
+    let video = cx
+        .try_global::<LiveVideoHandle>()
+        .and_then(|handle| OpenVideo::of(&handle.0));
+    let audio = cx
+        .try_global::<AppAudioHandle>()
+        .map(|handle| Arc::clone(&handle.peaks));
+    let shown = open.as_ref().and_then(|open| {
+        let session = open.port.sessions.get(&open.port.editing_target?)?;
+        Some(session.document().clone())
+    });
+    let mut media_port = MediaPort::new(video.clone(), audio.clone(), shown, slow);
+    let mut render_port = RenderPort { video, slow };
+    let mut karaoke_port = KaraokePort::new(
+        services
+            .as_ref()
+            .map(|services| Arc::clone(services.morph_analyzer()))
+            .filter(|analyzer| analyzer.is_available()),
+        audio.as_ref().and_then(|audio| audio.audio()),
+        lua_trust(cx),
+        slow,
+    );
+    let effects_port = EffectsPort { services, audio };
     let has_settings = cx.has_global::<SettingsHandle>();
     let git = GitEngine::new();
 
@@ -237,6 +280,7 @@ fn with_plugin_reach<R>(
         let mut files_port = FilesPort(app);
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
+        let mut keyframes_port = KeyframesPort(app);
         let mut commands_port = CommandsPort {
             cx: app,
             after: Rc::clone(&after),
@@ -276,7 +320,16 @@ fn with_plugin_reach<R>(
             }),
             programs: reach.programs.map(|port| port as &mut dyn ProgramHost),
             marks: Some(&mut marks),
-            regex: regex.as_deref(),
+            regex: effects_port
+                .services
+                .as_ref()
+                .map(|services| services.regex_engine().as_ref()),
+            media: Some(&mut media_port),
+            render: Some(&mut render_port),
+            keyframes: Some(&mut keyframes_port),
+            karaoke: Some(&mut karaoke_port),
+            effects: Some(&effects_port),
+            typeset: Some(&effects_port),
             vcs: Some(&git),
             ..ApiHost::default()
         };
@@ -322,6 +375,10 @@ enum Job {
         caller: Caller,
         params: Value,
         reply: mpsc::SyncSender<Option<String>>,
+    },
+    HoldsCodeOrSettings {
+        path: String,
+        reply: mpsc::SyncSender<bool>,
     },
 }
 
@@ -418,6 +475,18 @@ impl AiApiHost for AppAiApiHost {
         rx.recv().ok().flatten()
     }
 
+    fn holds_code_or_settings(&self, path: &str) -> bool {
+        if self.on_ui_thread() {
+            return true;
+        }
+        let (reply, answer) = mpsc::sync_channel(1);
+        let path = path.to_owned();
+        self.sender
+            .unbounded_send(Job::HoldsCodeOrSettings { path, reply })
+            .is_err()
+            || answer.recv().unwrap_or(true)
+    }
+
     fn operation_summary(&self, method: &str) -> Option<String> {
         Registry::global().find(method).map(|op| op.summary.clone())
     }
@@ -472,6 +541,7 @@ fn watch_app(cx: &mut App) {
             cx.subscribe(&workspace, |ws, change: &WorkspaceChanged, cx| {
                 watch_sessions(&ws, cx);
                 observe_changes(cx);
+                close_other_videos(cx);
                 if let WorkspaceChanged::Saved(document) = change {
                     announce_saved(&ws, *document, cx);
                 }
@@ -481,6 +551,13 @@ fn watch_app(cx: &mut App) {
     }
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
         subs.push(cx.subscribe(&projects, |_, _: &ProjectChanged, cx| observe_changes(cx)));
+    }
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        subs.push(cx.subscribe(&media, |_, change: &MediaSessionChanged, cx| {
+            if change.timeline_changed {
+                close_other_videos(cx);
+            }
+        }));
     }
     let store = shared_problems(cx);
     subs.push(
@@ -497,6 +574,7 @@ fn watch_app(cx: &mut App) {
     cx.global_mut::<AppApi>().subscriptions = subs;
     watch_commands(cx);
     watch_panels(cx);
+    watch_macros(cx);
 }
 
 fn active_document(cx: &App) -> Option<DocumentId> {
@@ -505,6 +583,82 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .read(cx)
         .active_document()
 }
+
+fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
+    with_api_host(cx, |_, host| {
+        check_write_place(host, &Caller::default(), path, path).is_err()
+    })
+}
+
+const MOST_SLOW_STEPS: usize = 8;
+
+/// Runs an operation, doing the slow work it needs off the UI thread.
+pub(crate) async fn call_api(
+    caller: &Caller,
+    operation: &str,
+    params: &Value,
+    cx: &mut AsyncApp,
+) -> ApiResult {
+    let slow = RefCell::new(SlowWork::default());
+    let call = |cx: &mut AsyncApp| {
+        let result = cx.update(|cx| {
+            let reach = PluginReach {
+                slow: Some(&slow),
+                ..PluginReach::default()
+            };
+            with_plugin_reach(cx, reach, |api, host| {
+                api.call(host, caller, operation, params)
+            })
+        });
+        (result, slow.borrow_mut().take_missing())
+    };
+    let (mut result, mut missing) = call(cx);
+    for _ in 0..MOST_SLOW_STEPS {
+        let Some(wanted) = missing else {
+            break;
+        };
+        let Some(studio) = cx.update(studio) else {
+            break;
+        };
+        let Ok(done) = studio.run(wanted.clone()).await else {
+            break;
+        };
+        slow.borrow_mut().give(wanted, done);
+        (result, missing) = call(cx);
+    }
+    result
+}
+
+fn studio(cx: &mut App) -> Option<Rc<Studio>> {
+    if let Some(studio) = &cx.try_global::<AppApi>()?.studio {
+        return Some(Rc::clone(studio));
+    }
+    let decoders = cx.try_global::<ApiVideoDecoders>()?.0.clone();
+    let studio = Rc::new(Studio::start(decoders).ok()?);
+    cx.global_mut::<AppApi>().studio = Some(Rc::clone(&studio));
+    let at_quit = Rc::clone(&studio);
+    cx.on_app_quit(move |_| {
+        at_quit.end_aligners();
+        async {}
+    })
+    .detach();
+    Some(studio)
+}
+
+fn close_other_videos(cx: &App) {
+    if let Some(studio) = cx
+        .try_global::<AppApi>()
+        .and_then(|api| api.studio.as_ref())
+    {
+        let live = cx.try_global::<LiveVideoHandle>();
+        studio.keep_only(live.and_then(|live| live.0.path()));
+    }
+}
+
+/// Opens the open video again for API calls, apart from playback.
+pub(crate) struct ApiVideoDecoders(pub(crate) Arc<dyn VideoDecoderFactory>);
+
+impl Global for ApiVideoDecoders {}
 
 /// Tells the agents about every edit, so that a change proposed for an older text can't be applied.
 pub(crate) fn watch_proposals(agent: AgentController, cx: &mut App) {
@@ -560,13 +714,11 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                     params,
                     reply,
                 } => {
-                    let result = cx.update(|cx| {
-                        with_api_host(cx, |api, host| {
-                            api.call(host, &caller, &operation, &params)
-                                .map_err(|err| map_error(*err))
-                        })
-                    });
-                    reply(result);
+                    cx.spawn(async move |cx: &mut AsyncApp| {
+                        let result = call_api(&caller, &operation, &params, cx).await;
+                        reply(result.map_err(|err| map_error(*err)));
+                    })
+                    .detach();
                 }
                 Job::WriteTarget {
                     caller,
@@ -578,6 +730,10 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                             .and_then(|app_api| app_api.state.as_ref())
                             .and_then(|state| state.api.write_target(&caller, &params))
                     });
+                    let _ = reply.send(result);
+                }
+                Job::HoldsCodeOrSettings { path, reply } => {
+                    let result = cx.update(|cx| holds_code_or_settings(&path, cx));
                     let _ = reply.send(result);
                 }
             }
