@@ -2,9 +2,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityId, Focusable as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Styled as _, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle,
+    Focusable as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Styled as _,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::tiered_presets::{
@@ -107,6 +107,7 @@ pub(super) struct RecipeStore {
     working: bool,
     queue: VecDeque<ProjectWork>,
     failure: String,
+    delete_after_work: Option<EntityId>,
 }
 
 impl RecipeStore {
@@ -199,6 +200,9 @@ impl ExportDialogView {
             return;
         }
         let Some(ProjectWork { root, edit }) = self.recipes.queue.pop_front() else {
+            if let Some(field) = self.recipes.delete_after_work.take() {
+                self.delete_recipe(field, cx);
+            }
             return;
         };
         self.recipes.working = true;
@@ -307,6 +311,8 @@ pub(super) enum RecipePopover {
     Manage {
         button: Bounds<Pixels>,
         names: Vec<RecipeName>,
+        focus: FocusHandle,
+        take_focus: bool,
     },
 }
 
@@ -419,7 +425,12 @@ impl ExportDialogView {
                 }
             })
             .collect();
-        self.steps_ui.popover = Some(RecipePopover::Manage { button, names });
+        self.steps_ui.popover = Some(RecipePopover::Manage {
+            button,
+            names,
+            focus: cx.focus_handle(),
+            take_focus: false,
+        });
         cx.notify();
     }
 
@@ -464,10 +475,20 @@ impl ExportDialogView {
         cx.notify();
     }
 
-    pub(super) fn show_refused_names_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(RecipePopover::Manage { names, .. }) = &mut self.steps_ui.popover else {
+    pub(super) fn update_managed_recipes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(RecipePopover::Manage {
+            names,
+            focus,
+            take_focus,
+            ..
+        }) = &mut self.steps_ui.popover
+        else {
             return;
         };
+        if std::mem::take(take_focus) {
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         for row in names.iter_mut().filter(|row| row.refused) {
             row.refused = false;
             let name = row.name.clone();
@@ -475,24 +496,26 @@ impl ExportDialogView {
         }
     }
 
-    fn delete_recipe(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn delete_recipe(&mut self, field: EntityId, cx: &mut Context<Self>) {
         if self.recipes.working {
+            self.recipes.delete_after_work = Some(field);
             return;
         }
-        let Some(RecipePopover::Manage { names, .. }) = &self.steps_ui.popover else {
+        let Some(row) = self.managed_recipe(field) else {
             return;
         };
-        let Some(row) = names.get(index) else {
-            return;
-        };
-        let (field, name, tier) = (row.field.entity_id(), row.name.clone(), row.tier);
+        let (name, tier) = (row.name.clone(), row.tier);
         let edit = RecipeEdit::Remove(name.clone());
         let done = move |this: &mut Self, result, _: &mut Context<Self>| {
             if result == EditResult::Failed {
                 return;
             }
-            if let Some(RecipePopover::Manage { names, .. }) = &mut this.steps_ui.popover {
+            if let Some(RecipePopover::Manage {
+                names, take_focus, ..
+            }) = &mut this.steps_ui.popover
+            {
                 names.retain(|row| row.field.entity_id() != field);
+                *take_focus = true;
             }
             this.before_export.forget_recipe(&name, tier);
         };
@@ -502,9 +525,12 @@ impl ExportDialogView {
     pub(super) fn recipe_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match self.steps_ui.popover.as_ref()? {
             RecipePopover::Save { button, name, .. } => self.save_popover(*button, name, cx),
-            RecipePopover::Manage { button, names } => {
-                Some(self.manage_popover(*button, names, cx))
-            }
+            RecipePopover::Manage {
+                button,
+                names,
+                focus,
+                ..
+            } => Some(self.manage_popover(*button, names, focus, cx)),
         }
     }
 
@@ -533,16 +559,21 @@ impl ExportDialogView {
             "export-save"
         };
         let warning = taken.then(|| {
-            div()
+            let warning = div()
                 .w(px(SAVE_WIDTH))
                 .text_align_for(program_direction(cx))
                 .text_color(colour_to_rgba(active_theme(cx).roles.warning()))
-                .child(text("export-a-recipe-with-this-name", cx))
+                .child(text("export-a-recipe-with-this-name", cx));
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .child(warning)
         });
         let field = TextField::new("recipeName", name).aria_label(text("export-recipe-name", cx));
         let field = div()
-            .w(px(SAVE_WIDTH))
-            .child(field)
+            .flex()
+            .flex_row_for(program_direction(cx))
+            .child(div().w(px(SAVE_WIDTH)).child(field))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
                     if !this.typed_recipe(cx).is_empty() && !this.recipes.working {
@@ -590,12 +621,14 @@ impl ExportDialogView {
         &self,
         button: Bounds<Pixels>,
         names: &[RecipeName],
+        focus: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let i18n = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone());
         let chip_of = i18n.filter(|_| self.recipes.has_project());
         let rows: Vec<_> = (names.iter().enumerate())
             .map(|(index, row)| {
+                let field_id = row.field.entity_id();
                 let label = text_1("export-name-of", row.name.clone(), cx);
                 let field = TextField::new("name", &row.field).aria_label(label);
                 let delete = text_1("export-delete", row.name.clone(), cx);
@@ -608,11 +641,11 @@ impl ExportDialogView {
                     .child(div().w(px(NAME_WIDTH)).child(field))
                     .children((chip_of.as_ref()).map(|i18n| TierChip::new("tier", i18n, row.tier)))
                     .child(
-                        ToolButton::new("delete", "delete", delete)
-                            .disabled(self.recipes.working)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.delete_recipe(index, cx);
-                            })),
+                        ToolButton::new("delete", "delete", delete).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.delete_recipe(field_id, cx);
+                            },
+                        )),
                     )
                     .into_any_element()
             })
@@ -623,6 +656,7 @@ impl ExportDialogView {
         };
         let (keep, revert) = (cx.entity().downgrade(), cx.entity().downgrade());
         let list = div()
+            .track_focus(focus)
             .flex()
             .flex_col()
             .gap(px(8.0))

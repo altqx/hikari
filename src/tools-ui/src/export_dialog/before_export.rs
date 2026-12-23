@@ -521,7 +521,7 @@ impl ExportDialogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        self.show_refused_names_again(window, cx);
+        self.update_managed_recipes(window, cx);
         let menu = self.menu_host(cx);
         let state = &self.before_export;
         let mut column = div()

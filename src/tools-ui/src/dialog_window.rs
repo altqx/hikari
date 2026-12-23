@@ -8,7 +8,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::ScrollBar;
+use hikari_shell::controls::{ScrollBar, mark_focused_as_tab, push_button_focused};
 use hikari_shell::{
     DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, LocaleDirectionExt as _, LogSeverity,
     UiFontStyled as _, active_theme, centred_dialog_rect, colour_to_rgba, log_notice,
@@ -448,7 +448,11 @@ impl DialogLayout {
                         cx.stop_propagation();
                         on_escape(this, window, cx);
                     }
-                    "enter" if !ks.modifiers.control && !ks.modifiers.alt => {
+                    "enter"
+                        if !ks.modifiers.control
+                            && !ks.modifiers.alt
+                            && !push_button_focused(window, cx) =>
+                    {
                         cx.stop_propagation();
                         on_enter(this, window, cx);
                     }
@@ -459,7 +463,7 @@ impl DialogLayout {
                         } else {
                             window.focus_next(cx);
                         }
-                        hikari_shell::controls::mark_focused_as_tab(window, cx);
+                        mark_focused_as_tab(window, cx);
                     }
                     _ => {}
                 }
