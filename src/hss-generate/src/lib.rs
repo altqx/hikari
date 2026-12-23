@@ -27,7 +27,10 @@ pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, rea
 pub use chance::uses_chance;
 pub use installed_fonts::InstalledFonts;
 pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
-pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use motion_edit::{
+    MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
+    remove_motion, selected_motion, set_motion,
+};
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, LuaHelper, Services};
 
