@@ -488,7 +488,7 @@ mod tests {
         fs::write(folder.join("SKILL.md"), text).unwrap();
     }
 
-    fn hidden<'a>(groups: &'a [SkillGroup], group: Group) -> Vec<(&'a str, Option<HiddenBy>)> {
+    fn hidden(groups: &[SkillGroup], group: Group) -> Vec<(&str, Option<HiddenBy>)> {
         let group = groups.iter().find(|found| found.group == group).unwrap();
         let rows = group.rows.iter();
         rows.map(|row| (row.report.folder.as_str(), row.hidden))
