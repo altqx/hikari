@@ -5,11 +5,12 @@ mod row_menu;
 mod runs_view;
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
@@ -18,8 +19,8 @@ use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    BusyIcon, CheckBox, HkTooltip as _, ScrollBar, Segment, SegmentedButtons, TextField,
-    paint_fold_arrow,
+    BusyIcon, Button, ButtonKind, CheckBox, ControlColours, HkTooltip as _, LinkButton, ScrollBar,
+    Segment, SegmentedButtons, TextField, ToolButton, focus_outline, paint_fold_arrow, pressable,
 };
 use hikari_shell::{
     CommandRegistry, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged,
@@ -31,7 +32,7 @@ use hikari_theme::ThemeMetrics;
 use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
-use crate::widgets::{icon, icon_tool_button, small_px};
+use crate::widgets::{icon, small_px};
 use listed_rows::{HeldBack, MissingMacro};
 use recommended::{RecommendedEvent, RecommendedView};
 use recorder::Recording;
@@ -189,7 +190,7 @@ impl AutomationPanelView {
             recommended: None,
             anchors: MenuAnchors::default(),
             scroll: ScrollHandle::new(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             recording: None,
             recorder: cx.focus_handle(),
             question: cx.focus_handle(),
@@ -451,28 +452,34 @@ impl AutomationPanelView {
                 });
             });
         let tabs_width = px(tabs.least_width(window));
-        let load = icon_tool_button("automation-load", "automation", true, window, cx)
-            .a11y_button(self.tr("automation-load-script", cx))
-            .hk_tooltip(self.tr("automation-load-script", cx))
-            .on_click(|_, window, cx| Self::dispatch(COMMAND_LOAD_SCRIPT, window, cx));
-        let refresh = icon_tool_button("automation-refresh", "refresh", !running, window, cx)
-            .a11y_button(self.tr("main-window-refresh-autoload-scripts", cx))
-            .hk_tooltip(self.tr("main-window-refresh-autoload-scripts", cx))
-            .when(!running, |b| {
-                b.on_click(|_, window, cx| Self::dispatch(COMMAND_RELOAD_AUTOLOAD, window, cx))
-            });
-        let rerun = icon_tool_button("automation-rerun", "rerun-macro", can_rerun, window, cx)
-            .a11y_button(self.tr("main-window-run-the-last-macro-again", cx))
-            .hk_tooltip(self.tr("main-window-run-the-last-macro-again", cx))
-            .when(can_rerun, |b| {
-                b.on_click(|_, window, cx| Self::dispatch(COMMAND_RERUN_LAST, window, cx))
-            });
-        let repeat = icon_tool_button("automation-repeat", "repeat-run", can_repeat, window, cx)
-            .a11y_button(self.tr("main-window-repeat-last-run", cx))
-            .hk_tooltip(repeat_tip)
-            .when(can_repeat, |b| {
-                b.on_click(|_, window, cx| Self::dispatch(COMMAND_REPEAT_LAST, window, cx))
-            });
+        let load = ToolButton::new(
+            "automation-load",
+            "automation",
+            self.tr("automation-load-script", cx),
+        )
+        .on_click(|_, window, cx| Self::dispatch(COMMAND_LOAD_SCRIPT, window, cx));
+        let refresh = ToolButton::new(
+            "automation-refresh",
+            "refresh",
+            self.tr("main-window-refresh-autoload-scripts", cx),
+        )
+        .disabled(running)
+        .on_click(|_, window, cx| Self::dispatch(COMMAND_RELOAD_AUTOLOAD, window, cx));
+        let rerun = ToolButton::new(
+            "automation-rerun",
+            "rerun-macro",
+            self.tr("main-window-run-the-last-macro-again", cx),
+        )
+        .disabled(!can_rerun)
+        .on_click(|_, window, cx| Self::dispatch(COMMAND_RERUN_LAST, window, cx));
+        let repeat = ToolButton::new(
+            "automation-repeat",
+            "repeat-run",
+            self.tr("main-window-repeat-last-run", cx),
+        )
+        .tip(repeat_tip)
+        .disabled(!can_repeat)
+        .on_click(|_, window, cx| Self::dispatch(COMMAND_REPEAT_LAST, window, cx));
         div()
             .flex()
             .flex_row_for(dir)
@@ -501,19 +508,18 @@ impl AutomationPanelView {
         key: &'static str,
         title: SharedString,
         count: usize,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let folded = self.folded.contains(key);
         let id = ("section", key.len() * 31 + key.as_bytes()[0] as usize);
-        section_row(id, title, count, folded, window, cx)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if !this.folded.remove(key) {
-                    this.folded.insert(key);
-                }
-                cx.notify();
-            }))
-            .into_any_element()
+        let fold = cx.listener(move |this, _: &(), _, cx| {
+            if !this.folded.remove(key) {
+                this.folded.insert(key);
+            }
+            cx.notify();
+        });
+        section_row(id, title, count, folded, fold, window, cx)
     }
 
     fn render_script(
@@ -607,28 +613,44 @@ impl AutomationPanelView {
             let path = script.path.clone();
             let runtime = self.runtime.clone();
             header = header.child(
-                icon_tool_button(("reload", index), "refresh", !busy, window, cx)
-                    .a11y_button(self.tr("automation-reload", cx))
-                    .hk_tooltip(self.tr("automation-reload", cx))
-                    .when(!busy, |b| {
-                        b.on_click(move |_, _, cx| {
-                            runtime.update(cx, |rt, cx| {
-                                rt.reload(&path, cx);
-                            });
-                        })
-                    }),
+                ToolButton::new(
+                    ("reload", index),
+                    "refresh",
+                    self.tr("automation-reload", cx),
+                )
+                .disabled(busy)
+                .on_click(move |_, _, cx| {
+                    runtime.update(cx, |rt, cx| {
+                        rt.reload(&path, cx);
+                    });
+                }),
             );
         }
         let menu_path = script.path.clone();
+        let open_menu = cx.listener(move |this, _: &(), window, cx| {
+            this.open_script_menu(index, &menu_path, None, window, cx);
+        });
+        let open_menu = Rc::new(open_menu);
+        let by_key = Rc::clone(&open_menu);
         header = header.child(
-            icon_tool_button(("scriptMenu", index), "panel-menu", true, window, cx)
-                .a11y_button(self.tr("workspace-more-options", cx))
-                .hk_tooltip(self.tr("workspace-more-options", cx))
+            div()
                 .relative()
+                .flex_none()
+                .child(
+                    ToolButton::new(
+                        ("scriptMenu", index),
+                        "panel-menu",
+                        self.tr("workspace-more-options", cx),
+                    )
+                    .on_click(move |_, window, cx| open_menu(&(), window, cx)),
+                )
                 .child(menu_anchor(&self.anchors, index))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.open_script_menu(index, &menu_path, None, window, cx);
-                })),
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "menu" {
+                        cx.stop_propagation();
+                        by_key(&(), window, cx);
+                    }
+                }),
         );
 
         let right_click_path = script.path.clone();
@@ -674,25 +696,28 @@ impl AutomationPanelView {
             if long || full {
                 let path = script.path.clone();
                 column = column.child(
-                    div()
-                        .id(("fullError", index))
-                        .ms_for(dir, px(24.0))
-                        .px(px(4.0))
-                        .py(px(2.0))
-                        .cursor_pointer()
-                        .text_color(colour_to_rgba(roles.text()))
-                        .hover(|s| s.bg(colour_to_rgba(roles.raised())))
-                        .child(if full {
-                            self.tr("automation-show-less", cx)
-                        } else {
-                            self.tr("automation-show-full-error", cx)
-                        })
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if !this.full_errors.remove(&path) {
-                                this.full_errors.insert(path.clone());
-                            }
-                            cx.notify();
-                        })),
+                    div().flex().flex_row_for(dir).ms_for(dir, px(24.0)).child(
+                        Button::new(
+                            ("fullError", index),
+                            self.tr(
+                                if full {
+                                    "automation-show-less"
+                                } else {
+                                    "automation-show-full-error"
+                                },
+                                cx,
+                            ),
+                        )
+                        .kind(ButtonKind::Flat)
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                if !this.full_errors.remove(&path) {
+                                    this.full_errors.insert(path.clone());
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    ),
                 );
             }
         }
@@ -782,15 +807,14 @@ impl AutomationPanelView {
         if current || hovered {
             let (run_path, run_ordinal) = key.clone();
             line = line.child(
-                icon_tool_button(("run", index), "media-play", runnable, window, cx)
-                    .a11y_button(self.tr("automation-run", cx))
-                    .hk_tooltip(self.tr("automation-run-enter", cx))
-                    .when(runnable, |b| {
-                        b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.run_macro(&run_path, run_ordinal, cx);
-                        }))
-                    }),
+                ToolButton::new(("run", index), "media-play", self.tr("automation-run", cx))
+                    .tip(self.tr("automation-run-enter", cx))
+                    .no_focus()
+                    .disabled(!runnable)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.run_macro(&run_path, run_ordinal, cx);
+                    })),
             );
         }
         line = line.child(self.render_keys(index, path, ordinal, window, cx));
@@ -846,7 +870,6 @@ impl AutomationPanelView {
 
     fn render_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let dir = program_direction(cx);
         let muted = colour_to_rgba(roles.muted());
         let (rows, script_count) = self.rows(cx);
         let mut body = div().flex().flex_col().flex_1().min_h_0();
@@ -870,41 +893,16 @@ impl AutomationPanelView {
                                 .child(self.tr("automation-no-scripts-loaded", cx)),
                         )
                         .child(
-                            div()
-                                .id("scriptsEmptyLoad")
-                                .a11y_button(load_label.clone())
-                                .hk_tooltip(self.tr("automation-load-an-automation-script", cx))
-                                .flex()
-                                .flex_row_for(dir)
-                                .items_center()
-                                .gap(px(6.0))
-                                .h(px(ThemeMetrics::CONTROL_HEIGHT + 4.0))
-                                .px(px(10.0))
-                                .rounded(px(ThemeMetrics::RADIUS))
-                                .bg(colour_to_rgba(roles.control()))
-                                .text_color(colour_to_rgba(roles.text()))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colour_to_rgba(roles.hover())))
-                                .child(icon("automation", 16.0, roles.text(), window, cx))
-                                .child(load_label)
+                            Button::new("scriptsEmptyLoad", load_label)
+                                .icon("automation")
+                                .tooltip(self.tr("automation-load-an-automation-script", cx))
                                 .on_click(|_, window, cx| {
                                     Self::dispatch(COMMAND_LOAD_SCRIPT, window, cx)
                                 }),
                         )
                         .child(
-                            div()
-                                .id("scriptsEmptyRecommended")
-                                .a11y_button(recommended.clone())
-                                .flex()
-                                .flex_row_for(dir)
-                                .items_center()
-                                .gap(px(6.0))
-                                .p(px(2.0))
-                                .cursor_pointer()
-                                .text_color(colour_to_rgba(roles.accent()))
-                                .hover(|s| s.underline())
-                                .child(icon("plugin-install", 14.0, roles.accent(), window, cx))
-                                .child(recommended)
+                            LinkButton::new("scriptsEmptyRecommended", recommended)
+                                .icon("plugin-install")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.show_view(ManagerView::Recommended, cx);
                                 })),
@@ -1064,15 +1062,19 @@ fn section_row(
     title: SharedString,
     count: usize,
     folded: bool,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
+    fold: impl Fn(&(), &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let id = id.into();
     let roles = active_theme(cx).roles;
     let dir = program_direction(cx);
     let text = colour_to_rgba(roles.text());
-    div()
-        .id(id)
+    let count_size = small_px(window, 2.0);
+    let row = div()
+        .id(id.clone())
         .a11y_button(title.clone())
+        .relative()
         .flex_none()
         .h(px(28.0))
         .px(px(12.0))
@@ -1098,10 +1100,21 @@ fn section_row(
         )
         .child(
             div()
-                .text_size(small_px(window, 2.0))
+                .text_size(count_size)
                 .text_color(colour_to_rgba(roles.muted()))
                 .child(count.to_string()),
-        )
+        );
+    let (row, ring) = pressable(
+        &id,
+        row,
+        move |window, cx| fold(&(), window, cx),
+        window,
+        cx,
+    );
+    row.when(ring, |row| {
+        row.child(focus_outline(0.0, 0.0, &ControlColours::active(cx)))
+    })
+    .into_any_element()
 }
 
 fn shown_error(script: &ScriptRow) -> String {
