@@ -420,3 +420,30 @@ grid-clear-or-adjust-the-active-filter = Clear or adjust the active filter to sh
 # $name is a branch, a tag or a commit
 grid-marks-since = Marks: { $name }
 grid-stop-marks-since = Mark changes since the last commit instead of { $name }
+
+# The folded rows under a line in a .hss while its template, graph or effect runs
+grid-making-lines =
+    { $count ->
+        [0] Making lines…
+        [one] Making { $count } line…
+       *[other] Making { $count } lines…
+    }
+
+grid-couldnt-make-lines = Couldn’t make lines · { $reason }
+
+# After “52 generated lines”: what made them. $class is a template keyword such as “syl”
+grid-made-by-template = template { $class } · { $style }
+
+grid-made-by-graph = graph · { $name }
+
+grid-made-by-gradient = gradient
+
+grid-made-by-layers = layers
+
+grid-made-by-frames = frames
+
+grid-made-by-motion =
+    { $count ->
+        [one] motion · { $count } frame
+       *[other] motion · { $count } frames
+    }

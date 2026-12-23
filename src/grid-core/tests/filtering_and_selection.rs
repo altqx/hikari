@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, GridColumn, GridSelection, HiddenBlockKind, LineFilterModel, LineTableModel,
-    filter_by, filter_lines, hidden_block_after, hide_selected_lines, is_filtered,
-    toggle_hidden_block,
+    MadeRow, MadeRun, ShownRow, filter_by, filter_lines, hidden_block_after, hide_selected_lines,
+    is_filtered, toggle_hidden_block,
 };
-use hikari_subtitle::{LineId, LineVisibility, SharedLine};
+use hikari_hss::GeneratedAssLine;
+use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 
 fn load(text: &str) -> SubtitleDocument {
     common::load(text)
@@ -297,4 +298,85 @@ fn grid_workflow_home_shift_down_select_all_and_plain_arrow() {
     let next_row = (model.row_of(step3.active.unwrap()).unwrap() + 1).min(model.row_count() - 1);
     let step4 = rules.plain(&step3, model.line_at(next_row).unwrap());
     assert_eq!(step4.selected.len(), 1);
+}
+
+#[test]
+fn made_rows_sit_below_their_shown_source_and_never_join_the_selection() {
+    let (model, mut filter) = six_lines_without_c_and_d();
+    let made = |source: u64, last: u64, count: usize| MadeRun {
+        source: LineId(source),
+        last: LineId(last),
+        lines: vec![made_line(); count].into(),
+    };
+    let runs = vec![made(5, 5, 2), made(1, 2, 3), made(3, 3, 4), made(6, 6, 0)];
+    filter.set_made_runs(&model, runs);
+    let shown = |filter: &LineFilterModel| -> Vec<(u64, Option<usize>)> {
+        (0..filter.row_count())
+            .map(|row| match filter.shown_row(row).unwrap() {
+                ShownRow::Line(source) => {
+                    assert_eq!(filter.proxy_row(source), Some(row));
+                    (model.line_at(source).unwrap().0, None)
+                }
+                ShownRow::Made(made) => {
+                    assert_eq!(filter.proxy_row_of_made(made), Some(row));
+                    assert_eq!(MadeRow::from_key(made.key()), Some(made));
+                    assert_eq!(filter.source_row(row), None);
+                    (made.source.0 * 100, made.index)
+                }
+            })
+            .collect()
+    };
+    let line = |id: u64| (id, None);
+    let fold = |id: u64| (id * 100, None);
+    assert_eq!(
+        shown(&filter),
+        [
+            line(1),
+            line(2),
+            fold(1),
+            line(5),
+            fold(5),
+            line(6),
+            fold(6)
+        ]
+    );
+    filter.set_made_run_open(&model, LineId(1), true);
+    filter.set_made_run_open(&model, LineId(6), true);
+    assert_eq!(
+        shown(&filter),
+        [
+            line(1),
+            line(2),
+            fold(1),
+            (100, Some(0)),
+            (100, Some(1)),
+            (100, Some(2)),
+            line(5),
+            fold(5),
+            line(6),
+            fold(6)
+        ]
+    );
+
+    let rules = GridSelection::new(&model, &filter);
+    let s = rules.shift_key(&at(&rules, 1), 2);
+    assert_eq!(s.active, Some(LineId(5)));
+    assert_eq!(s.selected, ids(&[1, 2, 3, 4, 5]));
+}
+
+fn made_line() -> GeneratedAssLine {
+    GeneratedAssLine {
+        comment: false,
+        layer: 0,
+        start: DocumentTime::default(),
+        end: DocumentTime::default(),
+        style: String::new(),
+        actor: String::new(),
+        margin_left: 0,
+        margin_right: 0,
+        margin_vertical: 0,
+        effect: String::new(),
+        text: String::new(),
+        extradata: Vec::new(),
+    }
 }

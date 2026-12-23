@@ -170,10 +170,13 @@ impl KaraokeStrip {
     }
 }
 
-pub(crate) fn paint_karaoke_glyph(
+pub(crate) const KARAOKE_ICON: &str = "hikari/icons/karaoke.svg";
+
+pub(crate) fn paint_source_glyph(
     window: &mut Window,
     cell: Bounds<Pixels>,
     right_inset: f32,
+    icon: &'static str,
     ink: Colour,
     cx: &App,
 ) {
@@ -187,7 +190,7 @@ pub(crate) fn paint_karaoke_glyph(
     );
     let _ = window.paint_svg(
         bounds,
-        "hikari/icons/karaoke.svg".into(),
+        icon.into(),
         None,
         TransformationMatrix::unit(),
         colour_to_hsla(ink),

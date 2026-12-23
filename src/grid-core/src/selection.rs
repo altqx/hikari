@@ -33,11 +33,11 @@ impl<'a> GridSelection<'a> {
     }
 
     pub fn displayed_from(&self, origin: Option<LineId>, rows: i64) -> Option<LineId> {
-        let last = self.displayed.row_count().checked_sub(1)?;
+        let last = self.displayed.shown_line_count().checked_sub(1)?;
         let at = match origin.and_then(|id| self.document.row_of(id)) {
-            Some(row) => match self.displayed.proxy_row(row) {
+            Some(row) => match self.displayed.shown_line_of(row) {
                 Some(shown) => shown as i64,
-                None => match self.displayed.first_shown_from(row) {
+                None => match self.displayed.first_shown_line_from(row) {
                     Some(shown) if rows > 0 => shown as i64 - 1,
                     Some(shown) => shown as i64,
                     None => last as i64 + 1,
@@ -47,7 +47,7 @@ impl<'a> GridSelection<'a> {
             None => 0,
         };
         let target = (at + rows).clamp(0, last as i64) as usize;
-        self.document.line_at(self.displayed.source_row(target)?)
+        self.document.line_at(self.displayed.shown_line(target)?)
     }
 
     pub fn plain(&self, current: &Selection, destination: LineId) -> Selection {
