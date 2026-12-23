@@ -4279,6 +4279,7 @@ dependencies = [
  "hikari-export",
  "hikari-hss",
  "hikari-hss-session",
+ "hikari-subtitle",
  "sha2 0.11.3",
 ]
 
