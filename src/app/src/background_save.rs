@@ -158,13 +158,10 @@ impl Saves {
 
     fn awaited(&self, awaited: &Awaited) -> Vec<DocumentId> {
         let mut saving: Vec<DocumentId> = self.queue.saving().collect();
-        saving.retain(|id| {
-            let is_wanted = match awaited {
-                Awaited::All => true,
-                Awaited::Of(documents) => documents.contains(id),
-                Awaited::Files(_) => false,
-            };
-            is_wanted
+        saving.retain(|id| match awaited {
+            Awaited::All => true,
+            Awaited::Of(documents) => documents.contains(id),
+            Awaited::Files(_) => false,
         });
         saving.sort_unstable();
         saving.dedup();

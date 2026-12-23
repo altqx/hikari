@@ -12,7 +12,7 @@ use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_d
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel, WorkspaceHandle, document_settings_window, post_notice,
+    ToastLevel, document_settings_window, post_notice,
 };
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
