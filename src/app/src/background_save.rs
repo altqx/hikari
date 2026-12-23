@@ -947,6 +947,15 @@ pub(crate) mod tests {
         cx.set_global(SaveThreads(Arc::new(move |save| pool.submit(save))));
     }
 
+    /// Keeps the only save thread busy until something is sent.
+    pub(crate) fn hold_saves(cx: &App) -> Sender<()> {
+        let (start, started) = channel();
+        (cx.global::<SaveThreads>().0)(Box::new(move || {
+            let _ = started.recv();
+        }));
+        start
+    }
+
     pub(crate) struct Desk {
         pub(crate) folder: PathBuf,
         pub(crate) workspace: Entity<WorkspaceEntity>,
@@ -1119,10 +1128,7 @@ pub(crate) mod tests {
             drain(cx);
             assert_eq!(desk.answers.take(), [("new", true)]);
 
-            let (start, started) = channel::<()>();
-            (cx.global::<SaveThreads>().0)(Box::new(move || {
-                let _ = started.recv();
-            }));
+            let start = hold_saves(cx);
             desk.type_text(id, "first", cx);
             desk.save(id, "first", None, cx);
             desk.type_text(id, "second", cx);
