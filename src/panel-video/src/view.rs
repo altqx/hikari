@@ -2480,7 +2480,9 @@ impl VideoPanelView {
             return;
         }
         if ev.button == MouseButton::Right {
-            self.show_context_menu_at(ev.position, window, cx);
+            if self.has_video(cx) {
+                self.show_context_menu_at(ev.position, window, cx);
+            }
         } else if clicked && self.pause_on_click && !ev.modifiers.control && self.has_video(cx) {
             self.toggle_play_pause(window, cx);
         }
@@ -2493,11 +2495,8 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_meta(cx).is_none() {
-            return;
-        }
         let model = self.context_menu_model(cx);
-        let items = video_panel_menu(&model, self.i18n.read(cx).runtime());
+        let items = video_panel_menu(&model, anchor, self.i18n.read(cx).runtime());
         let weak = cx.entity().downgrade();
         let spec = hikari_shell::ContextMenuSpec::new(anchor, items).on_activate(
             move |id, args, window, cx| {
@@ -2960,7 +2959,7 @@ impl VideoPanelView {
                 .then(|| EmptyStateView::new(self.no_video_text(cx)).with_icon("open-video"));
             stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(pal.panel).children(empty));
         }
-        if has_video && let Some(chrome) = self.tool_chrome(cx) {
+        if let Some(chrome) = self.tool_chrome(cx) {
             stage_wrap = stage_wrap.child(chrome.stage);
         }
         if has_video && let Some(cover) = self.cover_view(cx) {
@@ -3855,7 +3854,13 @@ mod tests {
     struct NoResize;
 
     impl VideoResizeSink for NoResize {
-        fn resize_context(&self, _: &str, _: &Window, _: &App) -> Option<ResizeContext> {
+        fn resize_context(
+            &self,
+            _: &str,
+            _: FitSize,
+            _: &Window,
+            _: &App,
+        ) -> Option<ResizeContext> {
             None
         }
 

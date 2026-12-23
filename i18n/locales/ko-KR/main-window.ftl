@@ -547,10 +547,6 @@ main-window-don-t-ask-again = 다시 묻지 않음
 
 main-window-details = 세부 정보
 
-main-window-expanded = 펼침
-
-main-window-collapsed = 접힘
-
 main-window-copy-details = 세부 정보 복사
 
 main-window-notices = 알림

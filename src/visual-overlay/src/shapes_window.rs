@@ -71,7 +71,7 @@ pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| ShapesWindow::new(shell, edition, handle.clone(), cx));
     let enter = handle.clone();
-    let mut spec = DialogWindowSpec::new("shapesEdition", translate(cx, TITLE));
+    let mut spec = DialogWindowSpec::titled("shapesEdition", TITLE);
     spec.modality = Modality::None;
     spec.resizable = true;
     spec.smallest_width = Some(px(WINDOW_WIDTH));

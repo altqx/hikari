@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn open_toast_sync_delays_until_threshold_updates_and_dismisses_on_cancel() {
         run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
+            let cancelled = session.update(|cx| {
                 let i18n_entity = cx.new(|_| I18nEntity::bundled());
                 let toasts = cx.new(|_| ToastHost::new(i18n_entity));
                 let i18n = I18n::bundled();
@@ -496,11 +496,11 @@ mod tests {
                 }
 
                 assert!(toasts.update(cx, |host, cx| host.trigger_action(tid, cx)));
-                assert_eq!(cancelled.lock().unwrap().as_slice(), &[job]);
-
                 sync.sync(&[], &i18n, &toasts, &on_cancel, cx);
                 assert_eq!(sync.active_count(), 0);
+                cancelled
             });
+            assert_eq!(cancelled.lock().unwrap().as_slice(), &[OpenJobId(9)]);
             Ok(())
         })
         .expect("headless gpui sync test");

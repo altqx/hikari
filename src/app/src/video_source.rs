@@ -1284,14 +1284,12 @@ impl LiveVideoFrameSource {
     }
 
     /// The colour space and range the video is read with, when they differ from the file's own.
-    #[allow(dead_code)]
     pub fn input_matrix(&self) -> Option<MatrixInput> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.player_colour()
     }
 
     /// The fonts the subtitles are drawn with besides the installed ones.
-    #[allow(dead_code)]
     pub fn subtitle_fonts(&self) -> Vec<FontLease> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.fonts().to_vec()
@@ -1870,7 +1868,7 @@ mod tests {
             Ok(())
         }
 
-        fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+        fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
 
         fn clear_memory_fonts(&mut self) {}
 

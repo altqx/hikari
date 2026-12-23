@@ -3,15 +3,18 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Focusable as _, FontWeight, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString,
+    AnyElement, App, Bounds, ClickEvent, Context, Focusable as _, FontWeight, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::catalogue_section_of;
 use hikari_shell::controls::{ControlColours, LinkButton, rgba};
-use hikari_shell::{LocaleDirectionExt as _, SettingsPageId, SettingsTab, program_direction};
+use hikari_shell::{
+    InlineBarParts, InlineBarSeverity, LocaleDirectionExt as _, SettingsPageId, SettingsTab,
+    inline_bar, program_direction,
+};
 
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::ProjectSection;
@@ -49,7 +52,7 @@ pub(crate) struct ColumnScroll {
     followed: Pixels,
     target: Option<Anchor>,
     landed: bool,
-    just_moved: bool,
+    moved_to: Option<Pixels>,
     pub(crate) row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     drawing: Option<Anchor>,
     rows: HashMap<String, Anchor>,
@@ -65,6 +68,7 @@ struct Drawn {
 
 pub(crate) enum Content {
     FileProblem,
+    LandingNote,
     Text(String),
     Heading { title: SharedString, ruled: bool },
     Page(SettingsPageId),
@@ -220,7 +224,7 @@ impl ColumnScroll {
         let top = (places[index].top - px(above)).max(px(0.0));
         if places[..index].iter().all(|place| place.known) {
             self.handle.set_offset(point(self.handle.offset().x, -top));
-            self.just_moved = true;
+            self.moved_to = Some(top);
             if !matches!(self.target, Some(Anchor::Row(_))) {
                 self.target = None;
                 self.landed = true;
@@ -272,9 +276,8 @@ impl ColumnScroll {
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
         let offset = self.handle.offset().y;
-        if std::mem::take(&mut self.just_moved) {
-            self.followed = offset;
-            return None;
+        if let Some(top) = self.moved_to.take() {
+            self.followed = -top.min(self.handle.max_offset().y).max(px(0.0));
         }
         if self.target.is_some() || offset == self.followed {
             return None;
@@ -516,6 +519,9 @@ impl SettingsPanelView {
         if self.render_file_problem(window, cx).is_some() {
             items.push(Item::plain("file problem", Content::FileProblem));
         }
+        if self.landing_note.is_some() {
+            items.push(Item::plain("landing note", Content::LandingNote));
+        }
         if let Some(text) = self.no_results(cx) {
             items.push(Item::plain("no results", Content::Text(text)));
         }
@@ -564,6 +570,9 @@ impl SettingsPanelView {
             Content::FileProblem => self
                 .render_file_problem(window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
+            Content::LandingNote => self
+                .render_landing_note(window, cx)
+                .unwrap_or_else(|| div().into_any_element()),
             Content::Text(text) => div()
                 .text_color(rgba(c.muted))
                 .child(text)
@@ -604,6 +613,22 @@ impl SettingsPanelView {
                 .shortcut_results(window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
         }
+    }
+
+    fn render_landing_note(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = self.landing_note.clone()?;
+        let close = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.landing_note = None;
+            cx.notify();
+        });
+        let note = InlineBarParts {
+            severity: InlineBarSeverity::Info,
+            icon_role: None,
+            text,
+            actions: Vec::new(),
+            on_close: Some(Box::new(close)),
+        };
+        Some(inline_bar("settings-landing-note", note, window, cx).into_any_element())
     }
 
     pub(crate) fn no_results(&self, cx: &gpui::App) -> Option<String> {
@@ -688,7 +713,7 @@ impl SettingsPanelView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, size};
     use hikari_settings::{Defaults, WindowId, ids};
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
@@ -714,7 +739,7 @@ mod tests {
         (panel, cx)
     }
 
-    fn draw_all_frames(cx: &mut VisualTestContext) {
+    pub(crate) fn draw_all_frames(cx: &mut VisualTestContext) {
         for _ in 0..20 {
             cx.run_until_parked();
             if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {

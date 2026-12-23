@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};
 use hikari_document::document_files::{
-    ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
+    NewFileStyles, ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
 };
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
@@ -1356,6 +1356,13 @@ pub enum WorkspaceChanged {
     Opened(DocumentId),
     Activated(Option<DocumentId>),
     Closed(DocumentId),
+    /// `new` takes `old`'s place in the tabs; always sent before `old`'s `Closed`.
+    Replaced {
+        old: DocumentId,
+        new: DocumentId,
+        /// `new` also takes over the video that `old` shows.
+        keeps_video: bool,
+    },
     Saved(DocumentId),
     TabLabelsChanged,
     Reference(Option<DocumentId>),
@@ -1388,6 +1395,7 @@ pub struct TabText {
 struct DocumentMeta {
     destination: Option<PathBuf>,
     imported_from: Option<PathBuf>,
+    suggested_path: Option<PathBuf>,
     known_bytes: Option<Vec<u8>>,
     generation: u64,
     last_save: Option<SaveStatus>,
@@ -1412,6 +1420,7 @@ pub struct WorkspaceEntity {
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
     project_garbage_source: Option<ProjectGarbageSource>,
+    opened_file_hook: Option<OpenedFileHook>,
     titles: HashMap<DocumentId, String>,
 }
 
@@ -1420,6 +1429,10 @@ pub struct WorkspaceEntity {
 /// can't read the workspace.
 pub type ProjectGarbageSource =
     Rc<dyn Fn(DocumentId, &Path, Option<WindowId>, &App) -> Vec<ProjectGarbageEdit>>;
+
+/// Prepares a file opened as a new tab in the given window, before the tab shows it.
+/// Reloads and references don't run it.
+pub type OpenedFileHook = Rc<dyn Fn(WindowId, &mut DocumentSession, &App)>;
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
@@ -1436,6 +1449,11 @@ fn opened_session(loaded: Loaded) -> DocumentSession {
     select_saved_active_line(&mut session);
     session
 }
+
+/// The styles a file made in a window starts with; the built-in one without it.
+pub struct NewFileStylesSource(pub fn(WindowId, &App) -> Option<NewFileStyles>);
+
+impl Global for NewFileStylesSource {}
 
 impl WorkspaceEntity {
     pub fn new() -> Self {
@@ -1457,6 +1475,7 @@ impl WorkspaceEntity {
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
             project_garbage_source: None,
+            opened_file_hook: None,
             titles: HashMap::new(),
         }
     }
@@ -1484,6 +1503,10 @@ impl WorkspaceEntity {
                 source(id, destination, shown_in, cx)
             })
             .unwrap_or_default()
+    }
+
+    pub fn set_opened_file_hook(&mut self, hook: OpenedFileHook) {
+        self.opened_file_hook = Some(hook);
     }
 
     pub fn tab_text_max_chars(&self) -> usize {
@@ -1614,6 +1637,22 @@ impl WorkspaceEntity {
         true
     }
 
+    /// Where a save of `id` starts: its source file, or the path [`Self::suggest_path`] gave it.
+    pub fn suggested_path(&self, id: DocumentId) -> Option<&Path> {
+        self.source_file(id)
+            .or_else(|| self.meta.get(&id)?.suggested_path.as_deref())
+    }
+
+    /// Names a document that has no file after `path`, which need not exist.
+    pub fn suggest_path(&mut self, id: DocumentId, path: PathBuf, cx: &mut Context<Self>) {
+        if let Some(name) = path.file_name() {
+            self.set_title(id, name.to_string_lossy(), cx);
+        }
+        if let Some(meta) = self.meta.get_mut(&id) {
+            meta.suggested_path = Some(path);
+        }
+    }
+
     /// The tab title of a document that has no file yet, such as "name (recovered)".
     pub fn set_title(&mut self, id: DocumentId, title: impl Into<String>, cx: &mut Context<Self>) {
         if self.meta.contains_key(&id) {
@@ -1672,7 +1711,12 @@ impl WorkspaceEntity {
     }
 
     pub fn create_new_in(&mut self, window: WindowId, cx: &mut Context<Self>) -> DocumentId {
-        let entity = cx.new(|_| DocumentSessionEntity::new_empty_ass());
+        let styles = cx
+            .try_global::<NewFileStylesSource>()
+            .map(|source| source.0)
+            .and_then(|source| source(window, cx));
+        let entity =
+            cx.new(|_| DocumentSessionEntity::new(DocumentSession::new_ass(styles.as_ref())));
         self.open_tab(window, entity, None, None, cx)
     }
 
@@ -1690,10 +1734,23 @@ impl WorkspaceEntity {
         document: SubtitleDocument,
         cx: &mut Context<Self>,
     ) -> DocumentId {
+        let id = self.take_document_id();
+        self.open_unsaved_as(id, window, document, cx);
+        id
+    }
+
+    fn open_unsaved_as(
+        &mut self,
+        id: DocumentId,
+        window: WindowId,
+        document: SubtitleDocument,
+        cx: &mut Context<Self>,
+    ) {
         let mut session = DocumentSession::new(document, false);
         session.mark_unsaved();
+        select_saved_active_line(&mut session);
         let entity = cx.new(|_| DocumentSessionEntity::new(session));
-        self.open_tab(window, entity, None, None, cx)
+        self.open_tab_as(id, window, entity, None, None, cx);
     }
 
     fn open_tab(
@@ -1705,12 +1762,26 @@ impl WorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> DocumentId {
         let id = self.take_document_id();
+        self.open_tab_as(id, window, entity, destination, known_bytes, cx);
+        id
+    }
+
+    fn open_tab_as(
+        &mut self,
+        id: DocumentId,
+        window: WindowId,
+        entity: Entity<DocumentSessionEntity>,
+        destination: Option<PathBuf>,
+        known_bytes: Option<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) {
         self.sessions.insert(id, entity);
         self.meta.insert(
             id,
             DocumentMeta {
                 destination,
                 imported_from: None,
+                suggested_path: None,
                 known_bytes,
                 generation: 1,
                 last_save: None,
@@ -1721,7 +1792,6 @@ impl WorkspaceEntity {
         cx.emit(WorkspaceChanged::Opened(id));
         self.show_in(window, Some(id), cx);
         cx.notify();
-        id
     }
 
     pub fn activate_staged(
@@ -1769,8 +1839,13 @@ impl WorkspaceEntity {
             return Ok(target.document);
         }
 
-        if staged.is_import() {
-            let mut session = opened_session(staged.loaded);
+        let imported = staged.is_import();
+        let mut session = opened_session(staged.loaded);
+        if let Some(hook) = self.opened_file_hook.clone() {
+            hook(window, &mut session, cx);
+        }
+
+        if imported {
             session.mark_unsaved();
             let entity = cx.new(|_| DocumentSessionEntity::new(session));
             let title = staged.path.with_extension("ass");
@@ -1784,7 +1859,7 @@ impl WorkspaceEntity {
             return Ok(id);
         }
 
-        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
+        let entity = cx.new(|_| DocumentSessionEntity::new(session));
         Ok(self.open_tab(
             window,
             entity,

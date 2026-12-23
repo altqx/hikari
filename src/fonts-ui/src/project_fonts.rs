@@ -193,8 +193,8 @@ mod tests {
         cx.update(|cx| {
             let catalogs = cx.global::<FontCatalogsHandle>().0.read(cx);
             [
-                catalogs.folder_font_leases(WindowId(0), cx),
-                catalogs.folder_font_leases(WindowId(1), cx),
+                catalogs.font_leases(WindowId(0), None, cx),
+                catalogs.font_leases(WindowId(1), None, cx),
                 catalogs.environment().attachments,
             ]
             .map(|fonts| {

@@ -18,7 +18,7 @@ use gpui_component::input::{
 use hikari_shell::controls::{
     BODY_TEXT, Button, ControlColours, FieldLook, TextField, field_frame, rgba, tab_focused,
 };
-use hikari_shell::{WorkspaceHandle, active_theme};
+use hikari_shell::{I18nHandle, LocaleChanged, WorkspaceHandle, active_theme};
 use hikari_theme::ThemeMetrics;
 use image::{Frame, RgbaImage};
 
@@ -265,8 +265,7 @@ impl ReportIssueWindow {
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
-            let summary = tr(cx, "reports-a-short-summary");
-            let title = cx.new(|cx| InputState::new(window, cx).placeholder(summary));
+            let title = cx.new(|cx| InputState::new(window, cx));
             let fields = [(); 3].map(|_| text_area_state(SharedString::default(), window, cx));
             let mut subscriptions = vec![cx.subscribe_in(
                 &title,
@@ -284,6 +283,17 @@ impl ReportIssueWindow {
                         if matches!(event, InputEvent::Change) {
                             cx.notify();
                         }
+                    },
+                ));
+            }
+            if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+                subscriptions.push(cx.subscribe_in(
+                    &i18n,
+                    window,
+                    |this, _, _: &LocaleChanged, window, cx| {
+                        window.set_window_title(&tr(cx, "reports-report-an-issue"));
+                        this.apply_placeholders(window, cx);
+                        cx.notify();
                     },
                 ));
             }
@@ -379,6 +389,9 @@ impl ReportIssueWindow {
                 String::new(),
             ),
         };
+        let summary = tr(cx, "reports-a-short-summary");
+        self.title
+            .update(cx, |input, cx| input.set_placeholder(summary, window, cx));
         self.fields[0].update(cx, |input, cx| input.set_placeholder(first, window, cx));
         self.fields[1].update(cx, |input, cx| input.set_placeholder(second, window, cx));
     }

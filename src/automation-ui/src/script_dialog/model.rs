@@ -52,6 +52,14 @@ pub(crate) fn tr(id: &str) -> String {
     with_i18n(|i18n| i18n.get(id).into_owned())
 }
 
+pub(crate) fn tr_count(id: &str, count: usize) -> String {
+    with_i18n(|i18n| {
+        let mut args = FluentArgs::new();
+        args.set("count", count);
+        i18n.format(id, &args)
+    })
+}
+
 pub(crate) fn tr_1(id: &str, arg1: &str) -> String {
     with_i18n(|i18n| {
         let mut args = FluentArgs::new();

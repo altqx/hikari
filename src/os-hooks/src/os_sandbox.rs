@@ -36,6 +36,10 @@ impl ProcessHandle for Confined {
     fn kill_tree(&mut self) {
         self.0.kill_tree();
     }
+
+    fn runs(&self, pid: u32) -> bool {
+        self.0.runs(pid)
+    }
 }
 
 fn network(allowed: bool) -> Network {
@@ -111,5 +115,40 @@ impl SandboxLauncher for OsSandbox {
             stdout: Box::new(stdout),
             stderr: Box::new(stderr),
         })
+    }
+
+    #[cfg(windows)]
+    fn open_pipe(&self, profile: &SandboxProfile) -> io::Result<Arc<dyn hikari_seams::AgentPipe>> {
+        let pipe = crate::AgentPipe::open(launcher(profile).container_sid())?;
+        Ok(Arc::new(pipe))
+    }
+}
+
+#[cfg(windows)]
+impl hikari_seams::AgentPipe for crate::AgentPipe {
+    fn name(&self) -> &str {
+        self.name()
+    }
+
+    fn accept(
+        &self,
+        admits: &dyn Fn(u32) -> bool,
+    ) -> io::Result<Box<dyn hikari_seams::PipeConnection>> {
+        Ok(Box::new(self.accept(admits)?))
+    }
+
+    fn close(&self) {
+        self.close();
+    }
+}
+
+#[cfg(windows)]
+impl hikari_seams::PipeConnection for crate::AgentPipeStream {
+    fn try_clone(&self) -> io::Result<Box<dyn hikari_seams::PipeConnection>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+
+    fn close(&self) {
+        self.close();
     }
 }

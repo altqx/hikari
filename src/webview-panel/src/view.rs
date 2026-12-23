@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -67,9 +68,10 @@ fn command_for_page_key(shortcut: &ForwardedShortcut, cx: &App) -> Option<String
 
 async fn engine_started(
     backend: &dyn WebViewBackend,
+    data_folder: &Path,
     cx: &mut AsyncApp,
 ) -> Result<Option<Box<dyn WebViewStart>>, String> {
-    let Some(mut start) = backend.begin_start() else {
+    let Some(mut start) = backend.begin_start(data_folder) else {
         return Ok(None);
     };
     while !start.poll()? {
@@ -354,16 +356,16 @@ impl WebViewPanelView {
         let Some(parent) = Self::raw_parent_or_synthetic(window, self.session.support()) else {
             return;
         };
-        let Some((backend, bridge)) = cx
-            .try_global::<WebViewRuntime>()
-            .map(|rt| (Arc::clone(&rt.backend), Arc::clone(&rt.bridge)))
-        else {
+        let Some(runtime) = cx.try_global::<WebViewRuntime>() else {
             return;
         };
+        let backend = Arc::clone(&runtime.backend);
+        let bridge = Arc::clone(&runtime.bridge);
+        let data_folder = runtime.data_folder.clone();
         let bounds = to_logical_rect(bounds);
-        let Some(request) = self
-            .session
-            .request_view(bounds, backend.as_ref(), bridge.as_ref())
+        let Some(request) =
+            self.session
+                .request_view(bounds, backend.as_ref(), &data_folder, bridge.as_ref())
         else {
             if !self.session.is_opening() {
                 cx.notify();
@@ -372,7 +374,7 @@ impl WebViewPanelView {
         };
         let callbacks = self.make_callbacks(request.number());
         self.creating = Some(cx.spawn(async move |this, cx| {
-            let started = engine_started(backend.as_ref(), cx).await;
+            let started = engine_started(backend.as_ref(), &data_folder, cx).await;
             let wanted = this.read_with(cx, |view, _| view.session.wants(&request));
             if !matches!(wanted, Ok(true)) {
                 return;
@@ -1216,6 +1218,7 @@ mod tests {
             backend.clone(),
             Arc::new(NoApi),
             root.join("plugin-panels.json"),
+            root.join("web-view"),
         );
         cx.update(|cx| {
             install_shell_globals(cx);

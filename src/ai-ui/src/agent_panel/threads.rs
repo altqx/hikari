@@ -1,7 +1,10 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, SharedString, Window, div, prelude::*, px,
+    AnyElement, Bounds, ClickEvent, Context, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    SharedString, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_ai::agent_controller::ThreadListItem;
 use hikari_ai::thread::iso_day_of_ms;
@@ -103,9 +106,12 @@ impl AgentPanelView {
         let now = now_ms();
         let current = self.controller.current();
         let select = colour_to_rgba(roles.select());
+        let focus = colour_to_rgba(roles.focus());
         let raised = colour_to_rgba(roles.raised());
         let mut list = div()
             .id("agentThreadRows")
+            .role(accesskit::Role::List)
+            .aria_label(tr_cx(cx, "agent-threads"))
             .flex_1()
             .min_h_0()
             .flex()
@@ -142,6 +148,7 @@ impl AgentPanelView {
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" · ");
+            let details = SharedString::from(details);
             let title = if thread.title.is_empty() {
                 tr_cx(cx, "agent-new-thread")
             } else {
@@ -149,9 +156,42 @@ impl AgentPanelView {
             };
             let highlighted = thread.id == current;
             let id = thread.id.clone();
+            let (keyed, clicked) = (id.clone(), id.clone());
+            let bounds = Rc::new(Cell::new(Bounds::default()));
+            let drawn = bounds.clone();
             list = list.child(
                 div()
                     .id(("agentThreadRow", row))
+                    .role(accesskit::Role::ListItem)
+                    .aria_label(title.clone())
+                    .aria_description(details.clone())
+                    .aria_selected(highlighted)
+                    .tab_index(0)
+                    .focus_visible(move |s| s.border_color(focus))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .relative()
+                    .child(
+                        canvas(move |area, _, _| drawn.set(area), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if key.key == "menu" || (key.key == "f10" && key.modifiers.shift) {
+                            let row = bounds.get();
+                            this.controller.open(&keyed);
+                            this.open_thread_menu_at(row.origin, Some(row), window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.controller.open(&clicked);
+                            this.open_thread_menu_at(event.position, None, window, cx);
+                        }),
+                    )
                     .flex_none()
                     .px(px(8.0))
                     .py(px(6.0))
@@ -182,17 +222,13 @@ impl AgentPanelView {
                                     .text_color(muted)
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .child(SharedString::from(details)),
+                                    .child(details),
                             ),
                     )
                     .children(state_chip(&thread.state, &roles, cx))
-                    .on_click(
-                        cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            this.controller.open(&id);
-                            this.threads_list_open = false;
-                            cx.notify();
-                        }),
-                    ),
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.show_thread(&id, window, cx);
+                    })),
             );
         }
         view = view.child(list);

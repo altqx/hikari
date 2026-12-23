@@ -330,10 +330,6 @@ automation-this-subtitle-file-wants-to =
 
 automation-scripts-can-read-change-and = ச்கிரிப்ட்கள் உங்கள் கோப்புகளைப் படிக்கவும், மாற்றவும், நீக்கவும் முடியும். இந்த வசனக் கோப்பு வந்த இடத்தை நீங்கள் நம்பினால் மட்டுமே அவற்றை ஏற்றவும்.
 
-automation-always-trust-scripts-in-this = இந்தக் கோப்புறையில் உள்ள ச்கிரிப்ட்களை எப்போதும் நம்பு
-
-automation-always-trust-scripts-in-these = இந்தக் கோப்புறைகளில் உள்ள ச்கிரிப்ட்களை எப்போதும் நம்பு
-
 automation-don-t-load = ஏற்ற வேண்டாம்
 
 automation-select-a-script-editor = ச்கிரிப்ட் எடிட்டரைத் தேர்ந்தெடுக்கவும்

@@ -32,5 +32,6 @@
 #define IDI_FILETYPE_SRT       111
 #define IDI_FILETYPE_SUB       112
 #define IDI_FILETYPE_TXT       113
+#define IDI_FILETYPE_HSS       127
 
-#define IDI_FILETYPE_LAST      113
+#define IDI_FILETYPE_LAST      127

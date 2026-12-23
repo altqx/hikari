@@ -1,10 +1,14 @@
 #![forbid(unsafe_code)]
 
+pub mod minidump;
+pub mod modules;
 pub mod record;
 pub mod report;
 pub mod reports;
 pub mod scrub;
 
+pub use minidump::record_of_minidump;
+pub use modules::{Module, NamedFolders, debug_id};
 pub use record::{
     CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE, CRASH_RUST_PANIC_TYPE, CRASH_SLOW_START_TYPE,
     CrashFrame, CrashRecord, DIAGNOSIS_BLOCKED, DIAGNOSIS_BUSY, DIAGNOSIS_STARVED,

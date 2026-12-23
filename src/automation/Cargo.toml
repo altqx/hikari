@@ -28,6 +28,7 @@ hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-tools = { path = "../tools" }
+jiff = "=1.1.1"
 serde_json.workspace = true
 sha2.workspace = true
 unicode-segmentation.workspace = true

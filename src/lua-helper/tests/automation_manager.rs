@@ -1,8 +1,9 @@
 use hikari_automation::{
-    AliasProblem, AutomationManager, AutomationServiceRouter, RunOutcome, ScriptHostState,
+    AliasProblem, AutomationManager, AutomationServiceRouter, LoadPermission, RunOutcome,
+    ScriptHostState, content_sha256,
 };
 use hikari_i18n::I18n;
-use hikari_lua_protocol::{MacroSnapshot, ScriptState, ScriptStatus};
+use hikari_lua_protocol::{MacroSnapshot, ScriptGuard, ScriptState, ScriptStatus};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -195,6 +196,79 @@ fn reload_is_visible_and_runs_the_top_level_again() {
         logs.lock().unwrap().first().map(String::as_str),
         Some("runs=1")
     );
+}
+
+#[test]
+fn only_a_reload_refused_a_changed_include_keeps_the_version_that_worked() {
+    let folder = std::fs::canonicalize(temp_dir("refused-include")).unwrap();
+    let main = "aegisub.register_macro('Above', '', function() end)
+include('part.lua')
+aegisub.register_macro(name, '', function() end)
+";
+    let script = folder.join("main.lua").to_string_lossy().replace('\\', "/");
+    std::fs::write(&script, main).unwrap();
+    let approved = Arc::new(Mutex::new(BTreeSet::from([content_sha256(
+        main.as_bytes(),
+    )])));
+
+    let mut manager = AutomationManager::new(helper_path(), include_dir());
+    let approvals = Arc::clone(&approved);
+    manager.set_permission_for(Arc::new(move |_| {
+        LoadPermission::Guarded(ScriptGuard {
+            free_folders: vec![include_dir()],
+            approved: approvals.lock().unwrap().iter().cloned().collect(),
+        })
+    }));
+    let macros = |manager: &AutomationManager| -> Vec<String> {
+        let status = status_of(manager, &script);
+        status.info.macros.into_iter().map(|m| m.name).collect()
+    };
+    let approve = |part: &str| {
+        approved
+            .lock()
+            .unwrap()
+            .insert(content_sha256(part.as_bytes()))
+    };
+    let [first, second] = ["name = 'First'", "name = 'Second'"];
+
+    std::fs::write(folder.join("part.lua"), first).unwrap();
+    approve(first);
+    manager.load(&script);
+    assert!(wait_settled(&manager, &script));
+    assert_eq!(macros(&manager), ["Above", "First"]);
+
+    std::fs::write(folder.join("part.lua"), second).unwrap();
+    assert!(manager.reload(&script));
+    assert!(wait_settled(&manager, &script));
+    assert_eq!(status_of(&manager, &script).state, ScriptState::LoadFailed);
+    assert!(macros(&manager).is_empty());
+    manager.reload_ended(&script, true);
+    assert_eq!(status_of(&manager, &script).state, ScriptState::Ready);
+    assert_eq!(macros(&manager), ["Above", "First"]);
+    assert!(manager.run(&script, 1, &MacroSnapshot::default(), false));
+    assert!(wait_until(Duration::from_secs(10), || !manager.busy()));
+    let ended = manager
+        .host(&script)
+        .and_then(|host| host.wait_finished(Duration::from_secs(10)));
+    assert_eq!(ended.map(|(outcome, _)| outcome), Some(RunOutcome::Ok));
+
+    approve(second);
+    assert!(manager.reload(&script));
+    assert!(wait_settled(&manager, &script));
+    manager.reload_ended(&script, false);
+    assert_eq!(macros(&manager), ["Above", "Second"]);
+
+    let broken = "name = ";
+    std::fs::write(folder.join("part.lua"), broken).unwrap();
+    approve(broken);
+    assert!(manager.reload(&script));
+    assert!(wait_settled(&manager, &script));
+    manager.reload_ended(&script, false);
+    let status = status_of(&manager, &script);
+    assert_eq!(status.state, ScriptState::LoadFailed);
+    assert!(status.error.contains("part.lua"), "{}", status.error);
+    assert!(status.info.macros.is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]

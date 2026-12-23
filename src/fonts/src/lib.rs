@@ -32,7 +32,8 @@ pub use fixture::{FixturePlacement, owns_placed_fixture, place_fixture_file, rem
 pub use matroska::{
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus,
     MatroskaFontsSaved, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension, matroska_fonts,
-    matroska_fonts_from_attachments, read_matroska_fonts, save_matroska_fonts,
+    matroska_fonts_from_attachments, read_matroska_font_tabs, save_matroska_fonts,
+    usable_matroska_fonts,
 };
 pub use output::{
     FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,

@@ -1,4 +1,5 @@
 use crate::policy::is_change;
+use crate::sandbox::{AgentPipe, PipeConnection};
 use crate::sidecar_host::WeakSidecarHost;
 use crate::{ApiCaller, ApiError, api_errors};
 use serde_json::{Map, Value, json};
@@ -8,6 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -19,6 +21,7 @@ pub const NOT_LISTENING_MESSAGE: &str = "HikariSub isn't running with its MCP se
 
 const MAX_HEADER_BYTES: usize = 32 << 10;
 const MAX_MESSAGE_BYTES: usize = 16 << 20;
+const TOKEN_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpEndpoint {
@@ -124,11 +127,14 @@ fn stop_listening(listener: &TcpListener) {
 
 pub type SidecarFor = Arc<dyn Fn() -> Option<WeakSidecarHost> + Send + Sync>;
 pub type SkillsFor = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+/// Whether a process may use an agent's pipe.
+pub type PipeAdmits = Box<dyn Fn(u32) -> bool + Send>;
 
 enum ClientCloser {
     Tcp(TcpStream),
     #[cfg(unix)]
     Unix(std::os::unix::net::UnixStream),
+    Pipe(Box<dyn PipeConnection>),
 }
 
 impl ClientCloser {
@@ -141,6 +147,7 @@ impl ClientCloser {
             Self::Unix(s) => {
                 let _ = s.shutdown(Shutdown::Both);
             }
+            Self::Pipe(s) => s.close(),
         }
     }
 }
@@ -152,6 +159,7 @@ struct ServerInner {
     host: Option<WeakSidecarHost>,
     local_socket_name: String,
     local_stop: Option<Arc<AtomicBool>>,
+    pipe: Option<Arc<dyn AgentPipe>>,
     http_port: u16,
     http_stop: Option<Arc<AtomicBool>>,
     http_join: Option<thread::JoinHandle<()>>,
@@ -177,6 +185,7 @@ impl McpServer {
                 host: None,
                 local_socket_name: String::new(),
                 local_stop: None,
+                pipe: None,
                 http_port: 0,
                 http_stop: None,
                 http_join: None,
@@ -358,6 +367,25 @@ impl McpServer {
         }
     }
 
+    /// Serves this session's agent over `pipe`: the first client that `admits` allows and that sends
+    /// the token first. Then the pipe is closed.
+    pub fn listen_pipe(&self, pipe: Arc<dyn AgentPipe>, admits: PipeAdmits) {
+        self.inner.lock().expect("mcp server mutex").pipe = Some(Arc::clone(&pipe));
+        let inner = Arc::clone(&self.inner);
+        let sidecar_for = Arc::clone(&self.sidecar_for);
+        thread::spawn(move || {
+            while let Ok(client) = pipe.accept(&*admits) {
+                if let (Ok(to), Ok(closer)) = (client.try_clone(), client.try_clone()) {
+                    let closer = ClientCloser::Pipe(closer);
+                    if handle_local_stream(client, to, closer, &inner, &sidecar_for) {
+                        break;
+                    }
+                }
+            }
+            pipe.close();
+        });
+    }
+
     pub fn listen_http(&self, port: u16) -> Result<u16, String> {
         self.close_http();
         let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.to_string())?;
@@ -433,15 +461,19 @@ impl McpServer {
 impl Drop for McpServer {
     fn drop(&mut self) {
         self.close_http();
-        let (closers, host_opt) = {
+        let (closers, host_opt, pipe) = {
             let mut g = self.inner.lock().expect("mcp server mutex");
             if let Some(stop) = g.local_stop.take() {
                 stop.store(true, Ordering::SeqCst);
             }
             let closers: Vec<ClientCloser> = g.local_clients.drain().map(|(_, (_, c))| c).collect();
-            let host = g.host.take();
-            (closers, host)
+            let gated = g.channel.is_empty();
+            let host = g.host.clone().filter(|_| gated);
+            (closers, host, g.pipe.take())
         };
+        if let Some(pipe) = pipe {
+            pipe.close();
+        }
         for c in closers {
             c.close();
         }
@@ -557,7 +589,7 @@ fn relay(
     if let Some(h) = http_headers {
         params.insert("http".to_owned(), h);
     }
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let sent = host.request(
         MCP_MESSAGE,
         Value::Object(params),
@@ -600,24 +632,50 @@ fn next_message(from: &mut impl BufRead) -> Option<Vec<u8>> {
     }
 }
 
+/// The first line a client sends, if it is no longer than a token of `length` bytes and comes in
+/// time.
+fn read_token(
+    from: &mut impl BufRead,
+    length: usize,
+    closer: ClientCloser,
+) -> Option<(Vec<u8>, ClientCloser)> {
+    let (arrived, waiting) = mpsc::channel::<()>();
+    let timer = thread::spawn(move || {
+        if waiting.recv_timeout(TOKEN_WAIT) == Err(RecvTimeoutError::Timeout) {
+            closer.close();
+        }
+        closer
+    });
+    let mut line = Vec::new();
+    let mut limited = from.by_ref().take(length as u64 + 2);
+    let read = limited.read_until(b'\n', &mut line);
+    drop(arrived);
+    let closer = timer.join().ok()?;
+    let complete = read.is_ok() && line.ends_with(b"\n");
+    complete.then(|| (line.trim_ascii().to_vec(), closer))
+}
+
+/// Relays one client's messages until it leaves. Answers whether it sent the token.
 fn handle_local_stream(
     from: impl Read,
-    to: impl Write + Send,
+    to: impl Write + Send + 'static,
     closer: ClientCloser,
     inner: &Arc<Mutex<ServerInner>>,
     sidecar_for: &SidecarFor,
-) {
+) -> bool {
     let mut from = BufReader::new(from);
-    let Some(token) = next_message(&mut from) else {
-        return;
+    let length = inner.lock().expect("mcp server mutex").token.len();
+    let Some((token, closer)) = read_token(&mut from, length, closer) else {
+        return false;
     };
+    let still_reads_after_it_ends = !matches!(closer, ClientCloser::Pipe(_));
     let (client_id, conn_name) = {
         let mut g = inner.lock().expect("mcp server mutex");
         if !same_secret(&token, g.token.as_bytes()) {
-            return;
+            return false;
         }
         if !g.channel.is_empty() && !g.local_clients.is_empty() {
-            return;
+            return false;
         }
         let id = g.next_id;
         g.next_id += 1;
@@ -630,29 +688,39 @@ fn handle_local_stream(
         (id, conn)
     };
 
-    let to = Mutex::new(to);
-    thread::scope(|answers| {
-        while let Some(message) = next_message(&mut from) {
-            let relayed = relay(inner, sidecar_for, &conn_name, &message, None);
-            let to = &to;
-            answers.spawn(move || {
-                if let (Some(mut reply), _) = relayed() {
-                    reply.push('\n');
-                    let mut to = to.lock().expect("mcp client");
+    let to = Arc::new(Mutex::new(Some(to)));
+    let mut answers = Vec::new();
+    while let Some(message) = next_message(&mut from) {
+        let relayed = relay(inner, sidecar_for, &conn_name, &message, None);
+        let to = Arc::clone(&to);
+        answers.retain(|answer: &thread::JoinHandle<()>| !answer.is_finished());
+        answers.push(thread::spawn(move || {
+            if let (Some(mut reply), _) = relayed() {
+                reply.push('\n');
+                if let Some(to) = &mut *to.lock().expect("mcp client") {
                     let _ = to.write_all(reply.as_bytes()).and_then(|()| to.flush());
                 }
-            });
+            }
+        }));
+    }
+    if still_reads_after_it_ends {
+        for answer in answers {
+            let _ = answer.join();
         }
-    });
+    }
 
-    let host_opt = {
+    let (client, host) = {
         let mut g = inner.lock().expect("mcp server mutex");
-        g.local_clients.remove(&client_id);
-        g.host.clone()
+        (g.local_clients.remove(&client_id), g.host.clone())
     };
-    if let Some(host) = host_opt {
+    if let Some((_, closer)) = client {
+        closer.close();
+    }
+    to.lock().expect("mcp client").take();
+    if let Some(host) = host {
         host.notify(MCP_CLOSED, json!({ "connection": conn_name }));
     }
+    true
 }
 
 fn http_status_text(status: u16) -> &'static str {

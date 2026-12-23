@@ -278,10 +278,6 @@ video-the-keyframes-file-could-not = เขียนไฟล์คีย์เ�
 
 video-invalid-fps-value = ค่า FPS ไม่ถูกต้อง
 
-video-the-file-is-not-a =
-    ไฟล์ดังกล่าวไม่ใช่ไฟล์วิดีโอที่ถูกต้องหรืออาจเสียหาย
-    ตัวแปลงสัญญาณหรือตัวแยกสัญญาณอาจขาดหายไป
-
 video-no-video-open = ไม่ได้เปิดวิดีโอ
 
 video-opening-dummy-video = กำลังเปิดวิดีโอจำลอง…

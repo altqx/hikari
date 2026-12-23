@@ -47,6 +47,8 @@ pub struct JoinedEdges {
     pub right: bool,
 }
 
+const LIST_CHEVRON: f32 = 12.0;
+
 /// A push button drawn as qt-final drew it: 24 px tall, 80 px wide at least, 12 × 3 px padding.
 #[derive(IntoElement)]
 pub struct Button {
@@ -64,11 +66,13 @@ pub struct Button {
     elide: bool,
     tooltip: Option<SharedString>,
     aria_label: Option<SharedString>,
+    aria_description: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
     focusable: bool,
     on_click: Option<ClickHandler>,
     menu: Option<(SharedString, MenuOpener)>,
+    opens_list: bool,
 }
 
 impl Button {
@@ -88,10 +92,12 @@ impl Button {
             elide: false,
             tooltip: None,
             aria_label: None,
+            aria_description: None,
             focus: None,
             tab_index: None,
             focusable: true,
             menu: None,
+            opens_list: false,
             on_click: None,
         }
     }
@@ -104,6 +110,13 @@ impl Button {
         open: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.menu = Some((name.into(), Rc::new(open)));
+        self
+    }
+
+    /// Fills its row with the label at the start and a chevron at the end, and is announced as a
+    /// combo box whose value is the label, as qt-final's model buttons are.
+    pub fn opens_list(mut self) -> Self {
+        self.opens_list = true;
         self
     }
 
@@ -186,6 +199,11 @@ impl Button {
     /// The accessible name, where it says more than the visible label.
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.aria_description = Some(description.into());
         self
     }
 
@@ -436,7 +454,24 @@ impl RenderOnce for Button {
                 )),
             };
         }
-        face = if let Some(content) = self.content {
+        face = if self.opens_list {
+            face.gap(px(4.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(self.label.clone()),
+                )
+                .children(icon_element(
+                    "chevron-down",
+                    LIST_CHEVRON,
+                    ink,
+                    self.disabled,
+                    window,
+                    cx,
+                ))
+        } else if let Some(content) = self.content {
             face.child(content)
         } else if icon_only {
             face
@@ -455,17 +490,24 @@ impl RenderOnce for Button {
         let mut button = div()
             .id(self.id)
             .group(group)
-            .a11y_button(match self.aria_label {
-                Some(label) => label,
-                None if icon_only => self.tooltip.clone().unwrap_or_default(),
-                None => self.label.clone(),
+            .map(|button| match self.aria_label {
+                Some(name) if self.opens_list => {
+                    button.a11y_combobox(name, self.label.clone(), false)
+                }
+                Some(label) => button.a11y_button(label),
+                None if icon_only => button.a11y_button(self.tooltip.clone().unwrap_or_default()),
+                None => button.a11y_button(self.label.clone()),
+            })
+            .when_some(self.aria_description, |button, description| {
+                button.aria_description(description)
             })
             .h(px(if icon_only {
                 ICON + 6.0
             } else {
                 button_height(window, cx)
             }))
-            .min_w(px(if self.elide || icon_only {
+            .when(self.opens_list, |button| button.w_full())
+            .min_w(px(if self.elide || icon_only || self.opens_list {
                 0.0
             } else {
                 self.min_width

@@ -32,8 +32,8 @@ use hikari_shell::{
     I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, PlayingWindow,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines,
     WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba, context_menu_for,
-    is_playback_taken, open_button_shortcut_gesture, panel_in, panel_window, shared_session,
-    show_context_menu, shown_keys, shown_lines, shown_session, take_playback, window_or_app_value,
+    is_playback_taken, open_button_shortcut_gesture, panel_in, shared_session, show_context_menu,
+    shown_keys, shown_lines, shown_session, take_playback, window_of_panel, window_or_app_value,
 };
 use hikari_theme::ThemeRole;
 
@@ -222,7 +222,7 @@ pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
         cx.try_global::<ActiveAudioPanel>()
             .and_then(|slot| slot.0.as_ref())
             .and_then(WeakEntity::upgrade)
-            .filter(|panel| panel_window(panel, cx).is_none())
+            .filter(|panel| window_of_panel(panel, cx).is_none())
     })
 }
 

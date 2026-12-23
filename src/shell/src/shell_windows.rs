@@ -113,6 +113,16 @@ pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId>
     shell
 }
 
+/// The shell window whose dock holds a panel that is being built in `window`.
+pub fn panel_window(window: &Window, cx: &App) -> WindowId {
+    shell_window_of(window.window_handle().window_id(), cx).unwrap_or_else(|| {
+        cx.try_global::<WorkspaceHandle>()
+            .map_or(WindowId(0), |workspace| {
+                workspace.0.read(cx).active_window()
+            })
+    })
+}
+
 /// Whether `window` is still open, for work that finishes after its window may have closed.
 pub fn is_shell_window_open(window: WindowId, cx: &App) -> bool {
     cx.try_global::<ShellWindows>()
@@ -179,7 +189,7 @@ pub fn panel_in<V: 'static>(window: WindowId, cx: &App) -> Option<Entity<V>> {
 }
 
 /// The shell window `panel` was built for.
-pub fn panel_window<V: 'static>(panel: &Entity<V>, cx: &App) -> Option<WindowId> {
+pub fn window_of_panel<V: 'static>(panel: &Entity<V>, cx: &App) -> Option<WindowId> {
     let panels = &cx.try_global::<WindowPanels<V>>()?.0;
     let (built_for, _) = panels
         .iter()
@@ -371,9 +381,9 @@ mod tests {
         });
 
         let unchanged: VideoChange = Rc::new(|document, _| document.clone());
-        cx.update(|cx| show_on_video(PreviewSource::Layers, &session, unchanged, cx));
+        cx.update(|cx| show_on_video(PreviewSource::Layers(WindowId(0)), &session, unchanged, cx));
         workspace.update(cx, |w, cx| w.activate_window(WindowId(1), cx));
-        cx.update(|cx| hide_from_video(PreviewSource::Layers, cx));
+        cx.update(|cx| hide_from_video(PreviewSource::Layers(WindowId(0)), cx));
         cx.run_until_parked();
         assert_eq!(*redrawn.borrow(), [0, 0]);
     }

@@ -21,14 +21,18 @@ use serde_json::{Value, json};
 
 use super::ai_files::ask_about_ai_files;
 use super::dialog_window::{
-    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
+    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
+use super::message_box::{Severity, message_body};
 use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
+    ask_for_encoding, confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as,
+    save_then, tab_title,
 };
 use super::view_close;
-use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
+use crate::document_commands::{
+    SaveFailure, close_document, document_to_save, mixes_encodings, try_save_document,
+};
 use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
@@ -378,7 +382,11 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Window(shell) => discard_window(shell, cx),
             CloseKind::Command(_) => run_pending_step(cx),
-            CloseKind::Quit => super::updates_ui::quit(cx),
+            CloseKind::Quit => {
+                crate::windows::begin_quit(cx);
+                super::updates_ui::quit(cx);
+                return;
+            }
         }
         run_waiting(cx);
     });
@@ -462,7 +470,21 @@ fn cancel_unless_reviewing(cx: &mut App) {
     }
 }
 
+/// Ends the close with the question Save asks about a file whose encoding hasn't been chosen.
+fn ask_for_encoding_instead(id: DocumentId, cx: &mut App) {
+    super::dialog_window::accept(REVIEW, cx);
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws.update(cx, |ws, cx| ws.set_active(id, cx));
+    }
+    ask_for_encoding(id, Box::new(|_, cx| cancel_close(cx)), cx);
+}
+
 fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
+    let mut saving = choices.iter().filter(|c| c.save).map(|c| c.doc.id);
+    if let Some(id) = saving.find(|&id| mixes_encodings(id, cx)) {
+        ask_for_encoding_instead(id, cx);
+        return;
+    }
     let single = (choices.len() == 1).then(|| choices[0].doc.clone());
     pick_untitled(
         choices,
@@ -533,40 +555,9 @@ fn answer_save(question: &WeakEntity<CloseQuestion>, cx: &mut App) {
 
 impl Render for CloseQuestion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let w = words(self.kind, 1, &self.doc.title, cx);
-        let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
-        if let Some(glyph) = icon(
-            "notice-warning",
-            32.0,
-            p.raw_warning,
-            p.raw_warning,
-            window,
-            cx,
-        ) {
-            row = row.child(div().flex_none().child(glyph));
-        }
-        body_text(
-            row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .mt(px(4.0))
-                    .flex_1()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(w.one),
-                    )
-                    .child(
-                        div()
-                            .text_color(p.muted)
-                            .child(tr(cx, "documents-changes-you-don-t-save")),
-                    ),
-            ),
-        )
+        let text = words(self.kind, 1, &self.doc.title, cx).one;
+        let detail = vec![tr(cx, "documents-changes-you-don-t-save")];
+        message_body(Severity::Warning, text, detail, window, cx)
     }
 }
 
@@ -708,6 +699,11 @@ impl CloseReview {
             ],
             usize::from(!choice.save),
         )
+        .aria_label(tr_args(
+            cx,
+            "documents-save-f3589bd0",
+            &[("arg1", choice.doc.title.clone())],
+        ))
         .on_activate(move |segment, _, cx| {
             if let Some(this) = weak.upgrade() {
                 this.update(cx, |this, cx| {
@@ -1343,6 +1339,44 @@ mod tests {
             );
         });
         std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn tab_commands_stay_in_their_window(cx: &mut TestAppContext) {
+        let ws = cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            ws
+        });
+        let [first, second] = std::array::from_fn(|_| crate::windows::tests::shell_window(cx));
+        let [one, two] =
+            cx.update(|cx| [first, second].map(|w| shell_window_of(w.window_id(), cx)));
+        let (one, two) = (one.expect("first"), two.expect("second"));
+        let [_, b, c] = cx.update(|cx| {
+            ws.update(cx, |ws, cx| {
+                let documents = [one, two, two].map(|window| ws.create_new_in(window, cx));
+                ws.set_active(documents[0], cx);
+                documents
+            })
+        });
+
+        for expected in [b, c, b] {
+            second
+                .update(cx, |_, window, cx| {
+                    CommandRegistry::dispatch_global(
+                        "GLOBAL_NEXT_TAB",
+                        &Value::Null,
+                        Some(window),
+                        cx,
+                    )
+                    .expect("next tab");
+                })
+                .expect("window");
+            ws.read_with(cx, |ws, _| assert_eq!(ws.active_in(two), Some(expected)));
+        }
     }
 
     #[gpui::test]

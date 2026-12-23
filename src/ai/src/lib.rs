@@ -7,6 +7,7 @@ pub mod broker;
 pub mod ca_bundle;
 pub mod cited_answer;
 pub mod cli;
+mod command_arguments;
 pub mod compaction;
 pub mod config_store;
 pub mod features;
@@ -106,6 +107,9 @@ impl ApiError {
 /// Receives the result of a submitted operation.
 pub type ApiReply = Box<dyn FnOnce(Result<Value, ApiError>) + Send>;
 
+/// Whether somebody still waits for the result of a submitted operation.
+pub type StillWaiting = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Host bridge for invoking HikariSub API operations from the AI sidecar or MCP server.
 pub trait AiApiHost: Send + Sync {
     /// Waits for the result, so the thread that runs the operations must use [`Self::submit`].
@@ -116,12 +120,29 @@ pub trait AiApiHost: Send + Sync {
         done(self.call(caller, method, params));
     }
 
+    /// As [`Self::submit`], but slow work ends early once nobody is `waiting` for its result.
+    fn submit_while(
+        &self,
+        caller: &ApiCaller,
+        method: &str,
+        params: Value,
+        _waiting: StillWaiting,
+        done: ApiReply,
+    ) {
+        self.submit(caller, method, params, done);
+    }
+
     fn is_write_operation(&self, method: &str) -> bool {
         policy::is_change(method)
     }
 
     fn write_target(&self, _caller: &ApiCaller, _params: &Value) -> Option<String> {
         None
+    }
+
+    /// Whether the app runs code or reads settings from `path`.
+    fn holds_code_or_settings(&self, _path: &str) -> bool {
+        true
     }
 
     fn operation_summary(&self, _method: &str) -> Option<String> {

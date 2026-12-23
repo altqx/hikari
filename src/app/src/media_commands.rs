@@ -3,16 +3,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, SharedString, Window};
-use hikari_audio_core::{DisplayAudio, SaveAudioError, save_selected_audio_wav};
+use hikari_audio_core::{AudioBox, DisplayAudio, SaveAudioError, save_selected_audio_wav};
 use hikari_document::{DocumentSession, Selection, atomic_write};
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::video_loaded;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LastDirMemory, OpenFileRequest, SaveFileRequest,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters, keyframes_filters,
-    picker_folder, video_filters, with_picker_folder,
+    FileDialogService, FileFilter, I18nHandle, LastDirMemory, Need, OpenFileRequest,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters,
+    keyframes_filters, picker_folder, video_filters, with_picker_folder,
 };
 use hikari_subtitle::{LineId, LineVisibility};
 use hikari_tools::center_times_in_frames;
@@ -141,7 +141,6 @@ pub fn register_media_commands(cx: &mut App) {
             "GLOBAL_SET_VIDEO_AT_END_TIME",
             "GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY",
             "GLOBAL_NEXT_SUBTITLE_BOUNDARY",
-            "GLOBAL_RELOAD_VIDEO",
             "VIDEO_DELETE_FILE",
             "GLOBAL_AUDIO_FROM_VIDEO",
             "GLOBAL_SAVE_KEYFRAMES",
@@ -162,6 +161,18 @@ pub fn register_media_commands(cx: &mut App) {
                 enabled_if(video_loaded(cx) && has_editing_target(cx))
             });
         }
+        reg.set_availability("GLOBAL_RELOAD_VIDEO", |cx| {
+            let is_file =
+                current_video_path(cx).is_some_and(|path| !is_dummy_video(&path.to_string_lossy()));
+            enabled_if(video_loaded(cx) && is_file)
+        });
+        reg.set_needs("GLOBAL_CLOSE_AUDIO", &[Need::Audio]);
+        reg.set_availability("GLOBAL_RELOAD_AUDIO", |cx| {
+            enabled_if(
+                open_audio_path(cx)
+                    .is_some_and(|path| !AudioBox::is_dummy_name(&path.to_string_lossy())),
+            )
+        });
         reg.register_handler("GLOBAL_SAVE_KEYFRAMES", |_, _, cx| {
             save_keyframes_command(cx)
         });
@@ -672,7 +683,7 @@ fn open_audio_command(
     }
     pick_file(
         FileDialogRole::Audio,
-        "main-window-open-audio-3fbfe0dd",
+        "audio-choose-audio-file",
         audio_filters(),
         cx,
         open_audio,
@@ -697,14 +708,17 @@ fn audio_from_video_command(
     Ok(json!({ "opening": true }))
 }
 
+fn open_audio_path(cx: &App) -> Option<PathBuf> {
+    window_state::<AppAudioHandle>(cx)?.path.clone()
+}
+
 fn reload_audio_command(
     _: &Value,
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let path = window_state::<AppAudioHandle>(cx)
-        .and_then(|h| h.path.clone())
-        .ok_or_else(|| CommandError::Execution("no audio is open".into()))?;
+    let path =
+        open_audio_path(cx).ok_or_else(|| CommandError::Execution("no audio is open".into()))?;
     open_audio_file_in_background(path, cx);
     Ok(json!({ "opening": true }))
 }
@@ -797,15 +811,13 @@ fn tell_invalid_keyframes(level: ToastLevel, cx: &mut App) {
 
 /// Why [`replace_keyframes`] kept the old keyframes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum ReplaceKeyframesError {
     NoVideo,
     NotWritten,
-    NotOpened(String),
+    NotOpened,
 }
 
 /// Replaces the open video's keyframes. With `file`, writes them there first and opens that file.
-#[allow(dead_code)]
 pub fn replace_keyframes(
     frames: &[i32],
     file: Option<&Path>,
@@ -825,7 +837,7 @@ pub fn replace_keyframes(
     let rows: Vec<i64> = frames.iter().copied().map(i64::from).collect();
     atomic_write(path, hikari_keyframes::format(&rows).as_bytes(), None)
         .map_err(|_| ReplaceKeyframesError::NotWritten)?;
-    load_keyframes_file(path, cx).map_err(ReplaceKeyframesError::NotOpened)
+    load_keyframes_file(path, cx).map_err(|_| ReplaceKeyframesError::NotOpened)
 }
 
 fn open_keyframes_command(
@@ -843,7 +855,7 @@ fn open_keyframes_command(
     }
     pick_file(
         FileDialogRole::Keyframes,
-        "main-window-open-keyframes-4d60f3c2",
+        "video-choose-keyframes-file",
         keyframes_filters(),
         cx,
         open_keyframes,

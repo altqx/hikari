@@ -1,4 +1,4 @@
-use gpui::{App, BorrowAppContext as _, Entity, Window};
+use gpui::{App, BorrowAppContext as _, Context, Entity, Window};
 use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_node_panel::NodeEffects;
 use hikari_settings::ids::AI_OFF;
@@ -11,10 +11,13 @@ use hikari_shell::menu_ids::{
     panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window, request_panel,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
+    PanelAction, SettingsHandle, active_settings_window, needs_met, request_panel,
 };
-use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
+use hikari_tools_ui::{
+    FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,
+    run_find_replace_command,
+};
 use serde_json::{Value, json};
 
 use super::timing_tools::show_history;
@@ -47,7 +50,7 @@ struct PanelCommand {
     id: &'static str,
     panel: &'static str,
     opens: Opens,
-    needs_file: bool,
+    needs: &'static [Need],
     lane_handler_wins: bool,
 }
 
@@ -57,13 +60,13 @@ impl PanelCommand {
             id,
             panel,
             opens,
-            needs_file: false,
+            needs: &[],
             lane_handler_wins: false,
         }
     }
 
-    const fn needs_file(mut self) -> Self {
-        self.needs_file = true;
+    const fn needs(mut self, needs: &'static [Need]) -> Self {
+        self.needs = needs;
         self
     }
 
@@ -101,10 +104,8 @@ impl PanelCommand {
     }
 
     fn availability(self, cx: &App) -> CommandAvailability {
-        if !registered(self.panel, cx) {
+        if !registered(self.panel, cx) || !needs_met(self.needs, cx) {
             CommandAvailability::Disabled(None)
-        } else if self.needs_file && !file_open(cx) {
-            CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
         } else if self.opens == Opens::Toggle {
             locked_reason(cx)
         } else {
@@ -117,14 +118,15 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
-    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::ShowHistory).needs_file(),
-    PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false }).needs_file(),
+    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::ShowHistory).needs(&[Need::Document]),
+    PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false })
+        .needs(&[Need::ActiveLine]),
     PanelCommand::new(
         "GLOBAL_FIND_REPLACE",
         ids::SEARCH,
         Opens::Find { replace: true },
     )
-    .needs_file(),
+    .needs(&[Need::ActiveLine]),
     PanelCommand::new("GLOBAL_SHOW_SHIFT_TIMES", ids::TIMING, Opens::Show),
     PanelCommand::new(
         "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
@@ -132,7 +134,7 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
         Opens::Show,
     ),
     PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
-        .needs_file()
+        .needs(&[Need::Document])
         .lane_handler_wins(),
     PanelCommand::new("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_AGENT", ids::AGENT, Opens::Show),
@@ -140,18 +142,35 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("audio.toggle", ids::AUDIO, Opens::Toggle).lane_handler_wins(),
 ];
 
-fn file_open(cx: &App) -> bool {
-    cx.try_global::<WorkspaceHandle>()
-        .is_some_and(|workspace| workspace.0.read(cx).active_document().is_some())
+fn find_view(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<FindReplacePanelView>> {
+    let entry = dock.read(cx).catalog().get(ids::SEARCH)?;
+    entry.any_view().downcast::<FindReplacePanelView>().ok()
 }
 
+fn find_again_availability(cx: &App) -> CommandAvailability {
+    let busy = dock(cx)
+        .and_then(|dock| find_view(&dock, cx))
+        .is_some_and(|view| view.read(cx).busy());
+    if busy || !needs_met(&[Need::ActiveLine], cx) {
+        CommandAvailability::Disabled(None)
+    } else {
+        CommandAvailability::Enabled
+    }
+}
+
+type FindAgain = fn(&mut FindReplacePanelView, &mut Context<FindReplacePanelView>);
+
+const FIND_AGAIN_COMMANDS: [(&str, FindAgain); 2] = [
+    (FIND_NEXT_COMMAND_ID, FindReplacePanelView::find_next_again),
+    (
+        FIND_PREVIOUS_COMMAND_ID,
+        FindReplacePanelView::find_previous_again,
+    ),
+];
+
 fn open_find(dock: &Entity<DockWorkspace>, replace: bool, window: &mut Window, cx: &mut App) {
-    let find_view = |cx: &App| {
-        let entry = dock.read(cx).catalog().get(ids::SEARCH)?;
-        entry.any_view().downcast::<FindReplacePanelView>().ok()
-    };
     let has_focus = panel_has_focus(dock, ids::SEARCH, window, cx);
-    let replace_shown = find_view(cx).is_some_and(|view| view.read(cx).replace_shown());
+    let replace_shown = find_view(dock, cx).is_some_and(|view| view.read(cx).replace_shown());
     if has_focus && (!replace || replace_shown) {
         hide_panel(dock, ids::SEARCH, window, cx);
         if let Some(editor) = dock.read(cx).catalog().get(ids::EDITOR) {
@@ -160,10 +179,9 @@ fn open_find(dock: &Entity<DockWorkspace>, replace: bool, window: &mut Window, c
         return;
     }
     show_panel(dock, ids::SEARCH, window, cx);
-    if let Some(view) = find_view(cx) {
+    if let Some(view) = find_view(dock, cx) {
         view.update(cx, |view, cx| {
-            view.escape_focus(cx);
-            view.open_find(replace, None, cx);
+            view.open_find(replace, cx);
             view.focus_find(window, cx);
         });
     }
@@ -411,6 +429,18 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(command.id, move |cx| command.availability(cx));
         }
 
+        for (id, find) in FIND_AGAIN_COMMANDS {
+            ensure(reg, id);
+            reg.register_handler(id, move |_, _, cx| {
+                let view = dock(cx)
+                    .and_then(|dock| find_view(&dock, cx))
+                    .ok_or_else(|| CommandError::Execution("the Find panel is not here".into()))?;
+                view.update(cx, find);
+                ok()
+            });
+            reg.set_availability(id, find_again_availability);
+        }
+
         for panel in super::view_menu::panels() {
             let show = panel_show_command(panel);
             ensure(reg, &show);
@@ -632,7 +662,7 @@ mod tests {
     use hikari_document::Document;
     use hikari_panel_grid::GridPanelView;
     use hikari_plugins_ui::PluginRuntimeGlobal;
-    use hikari_shell::SettingsHandle;
+    use hikari_shell::{SettingsHandle, WorkspaceHandle};
 
     use super::*;
     use crate::{ShellWindow, build_service_registry, install_standard_globals};
@@ -651,7 +681,8 @@ mod tests {
                         .unwrap();
                 });
                 let workspace = cx.global::<WorkspaceHandle>().0.clone();
-                let document = Document::new(load_ass(b"[Script Info]\n").document);
+                let one_line = b"[Script Info]\n\n[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,line\n";
+                let document = Document::new(load_ass(one_line).document);
                 workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
             });
             let window = session

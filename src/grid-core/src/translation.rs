@@ -270,7 +270,7 @@ pub fn toggle_unconfirmed(session: &mut DocumentSession) -> Result<(), CommandRe
         }
     }
     let touches = lines.clone();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         b"Mark unconfirmed",
         session.revision(),
         touches,
@@ -294,6 +294,7 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
         .document()
         .lines()
         .filter(|l| !l.translation.is_empty() || l.unconfirmed || l.original_span.is_some())
+        .filter(|l| session.line_lock(l.id).is_none())
         .map(|l| l.id)
         .collect();
     let touch_list: Vec<LineId> = touches.iter().copied().collect();
@@ -471,7 +472,7 @@ pub fn paste_translation(
         }
     }
 
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         b"Pasting translation",
         session.revision(),
         touches,

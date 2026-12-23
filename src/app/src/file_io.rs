@@ -6,7 +6,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     AUDIO_EXTENSIONS, AppLinkRouter, CommandError, CommandRegistry, ForwardedLaunchQueue,
     I18nHandle, SettingsHandle, ToastHandle, ToastLevel, WindowRequest, WorkspaceHandle,
-    command_window, is_video_extension, parse_app_link,
+    command_window, is_video_extension,
 };
 use hikari_text_services::collate;
 use hikari_workspace::{OpenEntryPoint, OpenKind, find_same_named_file, open_kind_of};
@@ -111,6 +111,12 @@ fn toast_cannot_open(path: &Path, cx: &mut App) {
     });
 }
 
+fn make_current(shell: WindowId, cx: &mut App) {
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws.update(cx, |w, cx| w.activate_window(shell, cx));
+    }
+}
+
 /// Runs a command in the window `shell`, which it makes the active one for commands that ask.
 fn dispatch_in(
     shell: WindowId,
@@ -118,9 +124,7 @@ fn dispatch_in(
     args: &Value,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws.update(cx, |w, cx| w.activate_window(shell, cx));
-    }
+    make_current(shell, cx);
     match crate::windows::handle_of(shell, cx) {
         Some(handle) => handle
             .update(cx, |_, window, cx| {
@@ -273,10 +277,15 @@ fn ask_and_open_video(path: PathBuf, shell: WindowId, cx: &mut App) {
 
 /// Opens the file chosen in File › Open subtitles, as qt-final's `openChosenSubtitles`.
 pub(crate) fn open_chosen_subtitles(path: PathBuf, shell: WindowId, cx: &mut App) {
-    if path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("ogm"))
-    {
+    let has_extension = |wanted| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(wanted))
+    };
+    if has_extension("mkv") {
+        hikari_tools_ui::begin_mkv_import(path, shell, cx);
+        return;
+    }
+    if has_extension("ogm") {
         ask_and_open_video(path, shell, cx);
         return;
     }
@@ -428,12 +437,10 @@ fn route_link(link: &str, shell: WindowId, cx: &mut App) {
     if !routed {
         return;
     }
+    make_current(shell, cx);
     let router = cx.remove_global::<AppLinkRouter>();
-    let handled = router.route(link, cx);
+    router.route(link, cx);
     cx.set_global(router);
-    if handled && parse_app_link(link).is_some_and(|parsed| parsed.host == "settings") {
-        let _ = dispatch_in(shell, "GLOBAL_SETTINGS", &json!({}), cx);
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +455,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         .try_global::<ForwardedLaunchQueue>()
         .is_none_or(ForwardedLaunchQueue::is_empty)
     {
+        cx.defer(crate::launch_handover::kept_files_opened);
         return;
     }
     let Some(shell) = command_window(Some(window), cx) else {
@@ -491,6 +499,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         if drained.pick_folder {
             let _ = dispatch_in(shell, "GLOBAL_OPEN_FOLDER", &json!({}), cx);
         }
+        cx.defer(crate::launch_handover::kept_files_opened);
     });
 }
 

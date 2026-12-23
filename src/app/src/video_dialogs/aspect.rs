@@ -12,7 +12,8 @@ use hikari_panel_video::{AspectChoice, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
-    active_theme, command_window, media_session_in, open_dialog_window, program_direction,
+    active_theme, command_window, dispatch_global_shortcut, media_session_in, open_dialog_window,
+    program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
@@ -54,7 +55,7 @@ fn label(aspect: f32, cx: &App) -> String {
 }
 
 fn apply(shell: WindowId, choice: AspectChoice, cx: &mut App) {
-    if let Some(panel) = video_panel_in(shell, cx) {
+    if let Some(panel) = video_panel_in(shell, cx).filter(|panel| panel.read(cx).has_video(cx)) {
         panel.update(cx, |view, cx| view.set_aspect_choice(choice, cx));
     }
 }
@@ -68,6 +69,7 @@ pub(crate) struct AspectRatioWindow {
     shell: WindowId,
     focus: FocusHandle,
     ok_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     handle: DialogHandle,
     popover: bool,
     before: AspectChoice,
@@ -97,6 +99,7 @@ impl AspectRatioWindow {
             shell,
             focus: cx.focus_handle(),
             ok_focus: cx.focus_handle().tab_stop(true),
+            return_focus: None,
             handle,
             popover,
             before,
@@ -136,7 +139,7 @@ impl AspectRatioWindow {
 
     fn reset(&mut self, cx: &mut Context<Self>) {
         apply(self.shell, AspectChoice::Auto, cx);
-        let aspect = own_aspect(self.shell, cx).unwrap_or(aspect_from_slider(self.slider));
+        let aspect = own_aspect(self.shell, cx).unwrap_or_else(|| last_aspect(self.shell, cx));
         self.slider = aspect_slider_value(aspect).clamp(SLIDER_WIDER, SLIDER_TALLER);
         self.label = label(aspect, cx);
         cx.notify();
@@ -161,43 +164,41 @@ impl AspectRatioWindow {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let step = (SLIDER_TALLER - SLIDER_WIDER) / 100;
+    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.return_focus.take() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev.keystroke.key.as_str() {
+            "tab" => return,
             "escape" if self.popover => {
                 self.reject(cx);
-                cx.stop_propagation();
+                self.give_focus_back(window, cx);
             }
             "enter" if self.popover => {
                 self.accept(cx);
-                cx.stop_propagation();
+                self.give_focus_back(window, cx);
             }
-            "left" | "down" => {
-                self.moved(self.slider + step, cx);
-                cx.stop_propagation();
+            _ if self.popover => {
+                dispatch_global_shortcut(ev, window, cx);
             }
-            "right" | "up" => {
-                self.moved(self.slider - step, cx);
-                cx.stop_propagation();
+            key => {
+                let percent_wider = match key {
+                    "left" | "down" => -1,
+                    "right" | "up" => 1,
+                    "pagedown" => -10,
+                    "pageup" => 10,
+                    "home" => -100,
+                    "end" => 100,
+                    _ => return,
+                };
+                let percent = (SLIDER_TALLER - SLIDER_WIDER) / 100;
+                self.moved(self.slider - percent * percent_wider, cx);
             }
-            "pageup" => {
-                self.moved(self.slider - step * 10, cx);
-                cx.stop_propagation();
-            }
-            "pagedown" => {
-                self.moved(self.slider + step * 10, cx);
-                cx.stop_propagation();
-            }
-            "home" => {
-                self.moved(SLIDER_TALLER, cx);
-                cx.stop_propagation();
-            }
-            "end" => {
-                self.moved(SLIDER_WIDER, cx);
-                cx.stop_propagation();
-            }
-            _ => {}
         }
+        cx.stop_propagation();
     }
 
     fn reset_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -396,6 +397,10 @@ impl DialogContent for AspectRatioWindow {
     }
 }
 
+fn last_aspect(shell: WindowId, cx: &App) -> f32 {
+    video_panel_in(shell, cx).map_or(0.0, |panel| panel.read(cx).stage_aspect_ratio())
+}
+
 fn opening(shell: WindowId, cx: &App) -> Option<(AspectChoice, f32)> {
     let before = video_panel_in(shell, cx)?.read(cx).aspect_choice();
     Some((before, current_aspect(shell, before, cx)?))
@@ -454,7 +459,8 @@ pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// Opens qt-final's compact "Change aspect ratio" popover under the window point `at`.
+/// Opens qt-final's compact "Change aspect ratio" popover under the window point `at`, with or
+/// without a video.
 pub(crate) fn open_aspect_ratio_popover(
     at: Point<Pixels>,
     window: Option<&mut Window>,
@@ -463,9 +469,11 @@ pub(crate) fn open_aspect_ratio_popover(
     let Some(shell) = command_window(window.as_deref(), cx) else {
         return false;
     };
-    let Some((before, aspect)) = opening(shell, cx) else {
+    let Some(panel) = video_panel_in(shell, cx) else {
         return false;
     };
+    let (before, aspect) = opening(shell, cx)
+        .unwrap_or_else(|| (panel.read(cx).aspect_choice(), last_aspect(shell, cx)));
     let view = cx.new(|cx| {
         let mut this = AspectRatioWindow::new(shell, before, aspect, true, Rc::default(), cx);
         this._media = media_session_in(shell, cx).map(|m| {
@@ -479,7 +487,11 @@ pub(crate) fn open_aspect_ratio_popover(
         this
     });
     if let Some(window) = window {
-        let focus = view.read(cx).focus.clone();
+        let before = window.focused(cx);
+        let focus = view.update(cx, |this, _| {
+            this.return_focus = before;
+            this.focus.clone()
+        });
         window.focus(&focus, cx);
     }
     show_stage_popover(shell, at, view.into(), cx);

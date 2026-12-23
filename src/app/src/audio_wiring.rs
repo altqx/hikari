@@ -21,10 +21,10 @@ use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaIndex, MediaTimeline};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in, panel_window,
-    shell_window_of, window_value, windows_with_value,
+    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in, shell_window_of,
+    window_of_panel, window_value, windows_with_value,
 };
-use hikari_tools_ui::AudioMark;
+use hikari_tools_ui::set_audio_mark;
 use serde_json::{Value, json};
 
 use crate::audio_open::{
@@ -118,6 +118,12 @@ pub(crate) fn publish_window_audio(cx: &mut App) {
     let audio = loaded_audio(cx);
     publish_peaks(audio, cx);
     crate::audio_player::publish_window_sound(cx);
+}
+
+/// The active window's audio, for the API.
+pub(crate) fn shown_audio_peaks(cx: &App) -> Option<Arc<SharedAudioPeaks>> {
+    cx.try_global::<AudioServices>()
+        .map(|services| Arc::clone(&services.peaks))
 }
 
 fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
@@ -217,17 +223,18 @@ pub fn follow_shown_video(cx: &mut App) {
         cx.observe_self(mark_shown_video).detach();
     })
     .detach();
-    cx.observe_new(|_: &mut AudioPanelView, _, cx| {
-        cx.observe_self(copy_audio_mark).detach();
+    cx.observe_new(|_: &mut AudioPanelView, window, cx| {
+        let Some(window) =
+            window.and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
+        else {
+            return;
+        };
+        cx.observe_self(move |audio, cx| set_audio_mark(window, audio.mark_ms(), cx))
+            .detach();
+        cx.on_release(move |_, cx| set_audio_mark(window, None, cx))
+            .detach();
     })
     .detach();
-}
-
-fn copy_audio_mark(audio: &mut AudioPanelView, cx: &mut Context<AudioPanelView>) {
-    let mark = audio.mark_ms();
-    if cx.try_global::<AudioMark>().and_then(|known| known.0) != mark {
-        cx.set_global(AudioMark(mark));
-    }
 }
 
 /// Keeps the Audio panel's frame times and keyframes up with the open video.
@@ -247,7 +254,7 @@ fn follow_window_timeline(cx: &mut App) {
 
 fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>) {
     let panel = cx.entity();
-    let window = panel_window(&panel, cx).unwrap_or_else(|| media_window(cx));
+    let window = window_of_panel(&panel, cx).unwrap_or_else(|| media_window(cx));
     let frame = video.shown_frame(cx);
     let shown = video
         .time_and_length_ms(cx)

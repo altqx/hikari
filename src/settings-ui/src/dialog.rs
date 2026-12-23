@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::SettingLink;
 use hikari_shell::controls::{Button, ControlColours, rgba};
+use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality,
     SettingsHandle, SettingsTab, dialog_body, dialog_window_handle, shell_window_of,
@@ -16,6 +17,7 @@ use hikari_shell::{
 };
 
 use crate::menus::without_broken_filter;
+use crate::open_notices::warn_of_missing_conversion_style;
 use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
@@ -64,10 +66,6 @@ impl SettingsDialogView {
                 this.search.update(cx, |search, cx| {
                     search.set_placeholder(placeholder, window, cx);
                 });
-                if let Some(handle) = dialog_window_handle(SETTINGS_DIALOG_ID, cx) {
-                    let title = i18n.read(cx).get("options-settings").into_owned();
-                    handle.set_title(title, cx);
-                }
             },
         );
         Self {
@@ -223,6 +221,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
     };
     open_settings_with(
         Some(Rc::new(move |panel, cx| {
+            panel.landing_note = None;
             panel.show_search("", cx);
             panel.set_tab(tab, cx);
             panel.select_page(&page_id, cx);
@@ -231,7 +230,16 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
     );
 }
 
+/// Opens Settings (or raises it) on the Shortcuts page, listing only the shortcuts of `mode`.
+pub fn open_shortcut_settings(mode: HotkeyFilterMode, cx: &mut App) {
+    open_settings_with(
+        Some(Rc::new(move |panel, cx| panel.show_shortcuts(mode, cx))),
+        cx,
+    );
+}
+
 fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
+    warn_of_missing_conversion_style(cx);
     let open = dialog_window_handle(SETTINGS_DIALOG_ID, cx).zip(
         cx.try_global::<OpenSettingsDialog>()
             .and_then(|open| open.0.upgrade()),
@@ -244,11 +252,7 @@ fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
         }
         return;
     }
-    let title = cx
-        .try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).get("options-settings").into_owned())
-        .unwrap_or_else(|| "Settings".to_owned());
-    let mut spec = DialogWindowSpec::new(SETTINGS_DIALOG_ID, title);
+    let mut spec = DialogWindowSpec::titled(SETTINGS_DIALOG_ID, "options-settings");
     spec.modality = Modality::Window;
     spec.resizable = true;
     spec.flush = true;

@@ -3,6 +3,7 @@ use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
 use crate::media::{LocalPath, Media, unheld_sections};
+use crate::moved::Moved;
 use crate::project::{
     IncludedContent, Origin, OriginKind, Projection, effective_styles, info_pairs, line_data,
     project, style_records,
@@ -11,7 +12,6 @@ use crate::reconcile::{
     Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
     reconcile_data, same_line, same_locked_line, text, unused_id,
 };
-use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
 use crate::styles::{lost_styles, reconcile_styles};
 use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
@@ -21,11 +21,11 @@ use hikari_hss::{
     IncludeLimits, IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{
-    DocumentParts, GroupMarker, Line, LineId, NativeCopy, NativeFormat, NativeSource, Record,
-    SectionKind, SharedLine, StyleRecord,
+    DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy, NativeFormat,
+    NativeSource, Record, SavePlace, SectionKind, SharedLine, StyleRecord,
 };
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Where a `.hss` file's `include:` paths resolve: the file's own path and a reader for its folder.
@@ -35,6 +35,8 @@ pub struct IncludeSource<'a> {
     pub resolver: &'a dyn IncludeResolver,
     /// The bytes aren't those of a file at `root_path`, so its fonts and graphics may not be on disk.
     pub unsaved: bool,
+    /// The file's folder, for a later save into another one.
+    pub folder: Option<&'a Path>,
 }
 
 /// Why a file's included Lines aren't in the Document.
@@ -93,6 +95,7 @@ pub struct HssBinding {
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
     new_ids: Arc<Mutex<NewIds>>,
+    folder: Option<PathBuf>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -108,6 +111,15 @@ pub struct HssSave {
     pub bytes: Vec<u8>,
     pub local_paths: Vec<LocalPath>,
     pub added_files: Vec<AddedFile>,
+    pub moved: Option<MovedPaths>,
+}
+
+/// What to check after a save into another folder.
+#[derive(Debug, Clone)]
+pub struct MovedPaths {
+    pub includes: Vec<String>,
+    /// Paths with no relative way from the new folder, kept as they were.
+    pub unreachable: Vec<String>,
 }
 
 /// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
@@ -122,7 +134,7 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
         &mut document,
     );
     let media = Media::of(&document);
-    let binding = HssBinding::new(
+    let mut binding = HssBinding::new(
         parsed.document,
         included,
         projection.origins,
@@ -131,6 +143,7 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
         include_problem,
         parsed.diagnostics,
     );
+    binding.folder = includes.and_then(|source| source.folder.map(Path::to_path_buf));
     Loaded {
         document: DocumentParts {
             native: Some(NativeSource::new(binding)),
@@ -196,6 +209,7 @@ pub fn open_hss_file(bytes: &[u8], path: &Path, project: Option<&Path>) -> Loade
             root_path: &root,
             resolver: &FsIncludeResolver::new(path, project),
             unsaved: false,
+            folder: path.parent(),
         }),
     )
 }
@@ -233,13 +247,66 @@ impl NativeFormat for HssBinding {
         HSS_EXTENSION
     }
 
-    fn copy_of(&self, parts: &DocumentParts<SharedLine>) -> Option<NativeCopy> {
-        let save = self.encode(&SubtitleDocument::new(parts.clone())).ok()?;
+    fn copy_of(
+        &self,
+        parts: &DocumentParts<SharedLine>,
+        place: SavePlace<'_>,
+    ) -> Option<NativeCopy> {
+        let document = SubtitleDocument::new(parts.clone());
+        let folder = place.file.parent().unwrap_or(Path::new(""));
+        let on_disk = |path: &str, bytes: &[u8]| match NameOnDisk::find(&folder.join(path), bytes) {
+            NameOnDisk::SameBytes => NameOnDisk::SameBytes,
+            _ => NameOnDisk::Free,
+        };
+        let save = self.encode_at(&document, place, &on_disk).ok()?;
         let files = save.added_files.into_iter();
         Some(NativeCopy {
             bytes: save.bytes,
             files: files.map(|file| (file.path, file.bytes)).collect(),
         })
+    }
+
+    fn lock_of(&self, line: LineId) -> Option<LockReason> {
+        self.origins.get(&line).and_then(Self::lock_of_origin)
+    }
+
+    fn locked_changes(
+        &self,
+        before: &SubtitleDocument,
+        after: &SubtitleDocument,
+    ) -> Vec<LockedLine> {
+        let mut locked: Vec<LockedLine> = after
+            .touched()
+            .iter()
+            .filter_map(|&line| {
+                let lock = NativeFormat::lock_of(self, line)?;
+                let was = before.line(line)?;
+                let kept = after.line(line).is_some_and(|now| {
+                    let included = lock == LockReason::Included;
+                    same_locked_line(was, now)
+                        && !(included && was.group_depth() != now.group_depth())
+                });
+                (!kept).then_some(LockedLine { line, lock })
+            })
+            .collect();
+        if locked.is_empty() && after.reordered() {
+            let included = |document: &SubtitleDocument| -> Vec<LineId> {
+                let lines = document.lines().map(|line| line.id);
+                lines
+                    .filter(|&line| NativeFormat::lock_of(self, line) == Some(LockReason::Included))
+                    .collect()
+            };
+            let order = included(before).into_iter().zip(included(after));
+            locked.extend(
+                order
+                    .filter(|(was, now)| was != now)
+                    .map(|(_, line)| LockedLine {
+                        line,
+                        lock: LockReason::Included,
+                    }),
+            );
+        }
+        locked
     }
 }
 
@@ -268,6 +335,7 @@ impl HssBinding {
             include_problem,
             diagnostics,
             new_ids: Arc::default(),
+            folder: None,
         }
     }
 
@@ -327,7 +395,7 @@ impl HssBinding {
         first.into_iter().map(|(id, line)| (line, id)).collect()
     }
 
-    pub(crate) fn lock_of(origin: &Origin) -> Option<LockReason> {
+    pub(crate) fn lock_of_origin(origin: &Origin) -> Option<LockReason> {
         match origin.kind {
             OriginKind::Own { .. } | OriginKind::Group { .. } => None,
             OriginKind::Karaoke { .. } => Some(LockReason::Karaoke),
@@ -394,14 +462,15 @@ impl HssBinding {
 
     /// Lays out again only the blocks `document` changed; an unchanged Document gives the bytes that were read.
     pub fn encode(&self, document: &SubtitleDocument) -> Result<HssSave, HssSaveRefusal> {
-        self.encode_beside(document, &|_, _| NameOnDisk::Free)
+        self.encode_at(document, SavePlace::default(), &|_, _| NameOnDisk::Free)
     }
 
-    /// As [`encode`](Self::encode), with added files named apart from what `on_disk` finds at a path. The last name
-    /// tried is given even when it is taken too, so check again before writing.
-    pub fn encode_beside(
+    /// As [`encode`](Self::encode), with paths that lead on from `place`, and added files named apart from what
+    /// `on_disk` finds at a path. The last name tried is given even when it is taken too, so check again before writing.
+    pub fn encode_at(
         &self,
         document: &SubtitleDocument,
+        place: SavePlace<'_>,
         on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Result<HssSave, HssSaveRefusal> {
         if self.hss.is_read_only() {
@@ -462,7 +531,7 @@ impl HssBinding {
             };
             known_lines += 1;
             let shown = &*origin.shown;
-            let locked = Self::lock_of(origin).is_some();
+            let locked = Self::lock_of_origin(origin).is_some();
             let same = if locked { same_locked_line } else { same_line };
             let unchanged = Arc::ptr_eq(shared.as_arc(), &origin.shown) || same(shown, line);
             let line = if locked && unchanged { shown } else { line };
@@ -526,7 +595,7 @@ impl HssBinding {
                     unread.included.push(line);
                 }
             }
-            if !unchanged && let Some(lock) = Self::lock_of(origin) {
+            if !unchanged && let Some(lock) = Self::lock_of_origin(origin) {
                 problems.push(UnsupportedEdit::LockedLineEdited {
                     line: line.id,
                     lock,
@@ -536,7 +605,7 @@ impl HssBinding {
         let mut removed_groups = Vec::new();
         if known_lines < self.origins.len() {
             for (line, origin) in self.removed_lines(document) {
-                match (Self::lock_of(origin), &origin.kind) {
+                match (Self::lock_of_origin(origin), &origin.kind) {
                     (Some(lock), _) => {
                         problems.push(UnsupportedEdit::LockedLineRemoved { line, lock });
                     }
@@ -569,7 +638,16 @@ impl HssBinding {
             &mut problems,
         );
         reconcile_data(&mut hss, &data_before, data);
-        let info = document_info(document);
+        let target = place.file.parent();
+        let mut moved = self
+            .folder
+            .as_deref()
+            .zip(target)
+            .and_then(|(opened, target)| Moved::between(opened, target));
+        let mut info = document_info(document);
+        if let Some(moved) = &mut moved {
+            moved.fix_info(&mut info, &self.baseline_info);
+        }
         let tools = ToolInfo::of(
             &info,
             styles.iter().copied(),
@@ -583,9 +661,16 @@ impl HssBinding {
             })?;
         }
         reconcile_srv3(&mut hss, &tools.srv3);
-        let (media, local_paths) = Media::of(document).split_local();
+        let mut media = Media::of(document);
+        if let Some(moved) = &mut moved {
+            moved.fix_media(&mut media, &self.baseline_media, place.placed_media);
+            moved.fix_file(&mut hss, |path| self.attachments.holds(path));
+        }
+        let (media, local_paths) = media.split_local();
         media.apply(&self.baseline_media, &mut hss.header);
-        let added_files = self.attachments.reconcile(&mut hss, document, on_disk);
+        let added_files = self
+            .attachments
+            .reconcile(&mut hss, document, moved.is_some(), on_disk);
         problems.extend(unheld_sections(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
@@ -624,6 +709,10 @@ impl HssBinding {
             bytes: hss.encode(),
             local_paths,
             added_files,
+            moved: moved.map(|moved| MovedPaths {
+                includes: hss.header.includes.iter().map(|i| i.path.clone()).collect(),
+                unreachable: moved.unreachable(),
+            }),
         })
     }
 }
