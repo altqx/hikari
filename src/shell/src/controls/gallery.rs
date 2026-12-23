@@ -564,7 +564,10 @@ impl Render for ControlGallery {
             )
             .child(div().w(px(90.0)).child(self.spin.clone()))
             .child(div().w(px(90.0)).child(self.disabled_spin.clone()));
-        let tier = |tier, hidden| ComboTier { tier, hidden };
+        let tier = |tier, hidden| ComboTier {
+            tier: Some(tier),
+            hidden,
+        };
         let presets = |id: &'static str, show_tiers: bool| {
             let entity = entity.clone();
             div().w(px(260.0)).child(

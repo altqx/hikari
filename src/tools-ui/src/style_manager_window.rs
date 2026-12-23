@@ -322,6 +322,7 @@ pub enum StyleStep {
         name: String,
         tier: String,
     },
+    CopyPluginCatalogue,
     DeleteUnused,
     FollowDocument,
 }
@@ -846,6 +847,7 @@ impl StyleManagerView {
             StyleStep::ChooseCatalog { name, tier } => {
                 self.show_catalogue(&name, &tier, window, cx);
             }
+            StyleStep::CopyPluginCatalogue => self.copy_plugin_catalogue(window, cx),
             StyleStep::DeleteUnused => self.delete_unused(window, cx),
             StyleStep::FollowDocument => {
                 self.document = self.workspace.read(cx).active_document();
@@ -983,7 +985,26 @@ impl StyleManagerView {
         if self.editor.draft.name.iter().all(u8::is_ascii_whitespace) {
             return Some(self.t("styles-a-style-needs-a-name", cx).to_string());
         }
-        self.ui.problem.clone()
+        self.name_clash(cx).or_else(|| self.ui.problem.clone())
+    }
+
+    fn name_clash(&self, cx: &App) -> Option<String> {
+        let editor = &self.editor;
+        let name = &editor.draft.name;
+        if self.edits_several() || editor.original.as_ref().is_some_and(|o| o.name == *name) {
+            return None;
+        }
+        let (styles, text_key) = if editor.in_store {
+            (self.catalogs.styles(), "styles-the-catalogue-already-has-a")
+        } else {
+            (&self.ui.seen_styles, "styles-this-file-already-has-a")
+        };
+        (styles.iter().enumerate())
+            .any(|(row, style)| editor.row != Some(row) && style.name == *name)
+            .then(|| {
+                let args = [("arg1", FluentValue::from(text(name)))];
+                self.tf(text_key, &args, cx).to_string()
+            })
     }
 
     fn commit(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {

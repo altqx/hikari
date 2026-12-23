@@ -547,7 +547,7 @@ impl Render for ShiftPresetBar {
         let tiers = rows
             .iter()
             .map(|r| ComboTier {
-                tier: r.tier,
+                tier: Some(r.tier),
                 hidden: r.hidden,
             })
             .collect();
