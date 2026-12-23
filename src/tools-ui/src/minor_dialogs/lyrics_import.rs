@@ -16,15 +16,17 @@ use hikari_document::SubtitleDocument;
 use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
-use hikari_shell::{DialogContent, FileDialogRole, lyrics_filters};
+use hikari_shell::{
+    DialogContent, FileDialogRole, LocaleDirectionExt as _, lyrics_filters, program_direction,
+};
 use hikari_text_encoding::{LyricsEncoding, detect_lyrics_encoding, lyrics_utf8};
 use hikari_theme::UiFont;
 use serde_json::{Map, Value, json};
 
 use super::active_session;
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, combo, field_error, label, menu_heading, radio,
-    spin_box, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, caption_cells, caption_grid, combo,
+    field_error, label, menu_heading, mirrored_row, radio, spin_box, tr, tr_args,
 };
 use super::text_import::{
     ImportTarget, choose_file, could_not_read, import_target, open_as_new_file,
@@ -489,9 +491,7 @@ impl Render for LyricsImportDialog {
             })
             .collect();
         let current = ENCODINGS.iter().position(|(e, _)| *e == self.encoding);
-        let grid = div()
-            .grid()
-            .grid_cols_max_content(2)
+        let grid = caption_grid(cx)
             .items_center()
             .gap_x(px(12.0))
             .gap_y(px(4.0))
@@ -503,12 +503,15 @@ impl Render for LyricsImportDialog {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .text_align_by(&self.file_name)
                     .child(self.file_name.clone()),
+                cx,
             ))
             .when(can_import, |d| {
                 d.children(form_cells(
                     tr(cx, "documents-format"),
                     div().text_color(p.muted).child(self.format_text(cx)),
+                    cx,
                 ))
             })
             .when(!song.is_empty(), |d| {
@@ -521,7 +524,9 @@ impl Render for LyricsImportDialog {
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
+                        .text_align_by(&song)
                         .child(song),
+                    cx,
                 ))
             })
             .when(readable, |d| {
@@ -538,6 +543,7 @@ impl Render for LyricsImportDialog {
                             this.reread(cx);
                         }),
                     ),
+                    cx,
                 ))
             });
         let encrypted = self.encrypted.then(|| {
@@ -552,7 +558,7 @@ impl Render for LyricsImportDialog {
                 .border_color(p.line)
                 .p(px(9.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .gap(px(10.0))
                 .child(kit::icon(
                     "notice-warning",
@@ -580,9 +586,7 @@ impl Render for LyricsImportDialog {
                 .preview
                 .iter()
                 .map(|(start, end, text)| {
-                    div()
-                        .flex()
-                        .flex_row()
+                    mirrored_row(cx)
                         .gap(px(12.0))
                         .child(
                             div()
@@ -601,6 +605,7 @@ impl Render for LyricsImportDialog {
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis()
+                                .text_align_by(text)
                                 .child(text.clone()),
                         )
                 })
@@ -609,7 +614,7 @@ impl Render for LyricsImportDialog {
             (rows, more)
         });
         let styles = self.target.styles.clone();
-        let mut body = body_column()
+        let mut body = body_column(cx)
             .child(grid)
             .children(encrypted)
             .when_some(self.problem.clone(), |d, problem| {
@@ -656,12 +661,10 @@ impl Render for LyricsImportDialog {
                 ))
                 .when(self.into_open_file, |d| {
                     d.child(
-                        div()
-                            .flex()
-                            .flex_row()
+                        mirrored_row(cx)
                             .items_center()
                             .gap(px(8.0))
-                            .ml(px(24.0))
+                            .ms_for(program_direction(cx), px(24.0))
                             .child(label(tr(cx, "documents-style")))
                             .child(combo(
                                 "lyricsImportStyle",
@@ -692,16 +695,21 @@ impl Render for LyricsImportDialog {
                     cx.listener(|this, _, _, cx| this.set_gap_on(true, cx)),
                 ))
                 .child(
-                    div()
-                        .grid()
-                        .grid_cols_max_content(2)
+                    caption_grid(cx)
                         .items_center()
                         .gap_x(px(8.0))
                         .gap_y(px(4.0))
-                        .child(label(tr(cx, "documents-gap-s")).ml(px(24.0)))
-                        .child(spin_box(&self.gap, 120.0))
-                        .child(label(tr(cx, "documents-last-line-lasts-s")))
-                        .child(spin_box(&self.last_line, 120.0)),
+                        .children(caption_cells(
+                            label(tr(cx, "documents-gap-s"))
+                                .ms_for(program_direction(cx), px(24.0)),
+                            spin_box(&self.gap, 120.0),
+                            cx,
+                        ))
+                        .children(caption_cells(
+                            label(tr(cx, "documents-last-line-lasts-s")),
+                            spin_box(&self.last_line, 120.0),
+                            cx,
+                        )),
                 );
         }
         div()
@@ -713,6 +721,6 @@ impl Render for LyricsImportDialog {
     }
 }
 
-fn form_cells(caption: SharedString, field: impl IntoElement) -> [AnyElement; 2] {
-    [label(caption).into_any_element(), field.into_any_element()]
+fn form_cells(caption: SharedString, field: impl IntoElement, cx: &App) -> [AnyElement; 2] {
+    caption_cells(label(caption), field, cx)
 }

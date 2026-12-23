@@ -63,8 +63,9 @@ pub fn file_drop_area(
     on_files: impl Fn(&[PathBuf], &mut Window, &mut App) + 'static,
 ) -> Div {
     let accent = active_theme(cx).roles.accent().to_hsla();
-    div().when(files_over(window.window_handle().window_id(), cx), |area| {
-        area.absolute().inset_0().child(deferred(
+    let over = files_over(window.window_handle().window_id(), cx);
+    div().absolute().when(over, |area| {
+        area.inset_0().child(deferred(
             drop_layer(Rc::new(on_files)).drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_2().border_color(accent)
             }),
