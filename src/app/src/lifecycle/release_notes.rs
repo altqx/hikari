@@ -6,9 +6,10 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div, px,
 };
 use hikari_shell::{LocaleDirectionExt as _, text_direction};
+use hikari_theme::UiFont;
 use hikari_updates::render_markdown;
 
-use super::dialog_window::{BODY_TEXT_PX, palette};
+use super::dialog_window::palette;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Run {
@@ -427,7 +428,7 @@ pub(crate) fn release_notes(
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .line_height(px(BODY_TEXT_PX * 1.25))
+        .line_height(UiFont::label_height(cx) * 1.1)
         .children(children)
         .into_any_element()
 }

@@ -20,6 +20,11 @@ pub fn type_role_size(reference: f32, cx: &App) -> Pixels {
     UiFont::current(cx).role_size(TypeRole::new(reference, FontWeight::NORMAL))
 }
 
+/// qt-final's `DialogWindow.fontAt`: `reference` scaled from the 13 body, however small it gets.
+pub fn dialog_text_size(reference: f32, cx: &App) -> Pixels {
+    UiFont::current(cx).role_size(TypeRole::dialog(reference, FontWeight::NORMAL))
+}
+
 /// Tints the bundled icon `role` like Qt's `Icon` item, mirrored in right-to-left layouts when the icon asks for it.
 pub fn icon(
     role: &str,

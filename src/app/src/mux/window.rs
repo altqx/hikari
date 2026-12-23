@@ -23,7 +23,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
-    OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle, video_filters,
+    OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle, dialog_text_size,
+    video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 
@@ -38,7 +39,7 @@ use super::{
     LeftOut, Script, Video, chosen_folder, find_tools, on_own_thread, plan_with, read_video, text,
 };
 use crate::lifecycle::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
+    DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
     icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
     tr, tr_args, tr_count,
 };
@@ -1072,7 +1073,7 @@ impl MuxWindow {
             div()
                 .flex()
                 .gap(px(10.0))
-                .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
+                .text_size(dialog_text_size(11.0, cx))
                 .text_color(muted)
                 .child(head(210.0, "matroska-mux-field-track"))
                 .child(head(180.0, "matroska-mux-field-name"))
