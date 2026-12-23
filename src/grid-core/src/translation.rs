@@ -294,7 +294,7 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
         .document()
         .lines()
         .filter(|l| !l.translation.is_empty() || l.unconfirmed || l.original_span.is_some())
-        .filter(|l| session.line_lock(l.id).is_none())
+        .filter(|l| session.edit_lock(l.id).is_none())
         .map(|l| l.id)
         .collect();
     let touch_list: Vec<LineId> = touches.iter().copied().collect();
