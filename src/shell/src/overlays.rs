@@ -2482,6 +2482,13 @@ impl ToastHost {
         !self.drawn || is_modal_dialog_open(cx)
     }
 
+    fn restart_fades(&mut self, now: Instant, cx: &mut Context<Self>) {
+        for expires_at in self.toasts.iter_mut().filter_map(|t| t.expires_at.as_mut()) {
+            *expires_at = now + TOAST_FADE_AFTER;
+        }
+        self.schedule_prune(cx);
+    }
+
     fn schedule_prune(&mut self, cx: &mut Context<Self>) {
         let next = self
             .toasts
@@ -2539,10 +2546,7 @@ impl ToastHost {
     /// nobody can read them, so their time starts again.
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
         if self.fades_are_held(cx) {
-            for expires_at in self.toasts.iter_mut().filter_map(|t| t.expires_at.as_mut()) {
-                *expires_at = now + TOAST_FADE_AFTER;
-            }
-            self.schedule_prune(cx);
+            self.restart_fades(now, cx);
             return 0;
         }
         let mut removed = 0;
@@ -2603,7 +2607,9 @@ impl Render for ToastHost {
                 cx.notify();
             }));
         }
-        self.drawn = true;
+        if !std::mem::replace(&mut self.drawn, true) {
+            self.restart_fades(Instant::now(), cx);
+        }
         self.give_focus_back(window, cx);
         let dir = self.i18n.read(cx).direction();
         let latest_polite = self
