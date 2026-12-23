@@ -197,10 +197,10 @@ fn lines_in_file_order(binding: &HssBinding) -> Vec<(Range<usize>, LineId)> {
             OriginKind::Own { block } | OriginKind::Karaoke { block: Some(block) } => {
                 Some((span_of(block)?, line))
             }
-            OriginKind::Karaoke { block: None }
-            | OriginKind::Group { .. }
-            | OriginKind::KaraokePart(_)
-            | OriginKind::Included { .. } => None,
+            OriginKind::Karaoke { block: None } => None,
+            OriginKind::Group { .. } | OriginKind::KaraokePart(_) | OriginKind::Included { .. } => {
+                None
+            }
         })
         .collect();
     lines.sort_by_key(|(span, line)| (span.start, *line));
