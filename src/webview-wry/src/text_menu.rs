@@ -50,8 +50,11 @@ mod linux {
     }
 
     async fn field_place(view: &WebView) -> Option<(f32, f32)> {
-        let place = view.run_javascript_future(FIELD_PLACE).await.ok()?;
-        let place = place.js_value()?.to_string();
+        let place = view
+            .evaluate_javascript_future(FIELD_PLACE, None, None)
+            .await
+            .ok()?;
+        let place = place.to_string();
         let (x, y) = place.split_once(' ')?;
         let part = |text: &str| text.parse().ok().filter(|part: &f32| part.is_finite());
         Some((part(x)?, part(y)?))
