@@ -568,15 +568,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             let reason = with_app_i18n(cx, |i| i.get("export-only-an-ass-file-can").into_owned());
             return Err(CommandError::Execution(reason));
         }
-        if (target.format == ExportFormat::Ass || hss.is_some())
-            && (ws.active_document()).is_some_and(|id| export_dialog::is_own_file(ws, id, &dest))
-        {
-            return Err(CommandError::Execution(export_dialog::own_file_text(
-                &dest, cx,
-            )));
-        }
-        if export_dialog::is_source_file(&dest) {
-            let reason = with_app_i18n(cx, |i| i.get("export-is-named-hss").into_owned());
+        let own = (ws.active_document())
+            .filter(|_| target.format == ExportFormat::Ass || hss.is_some())
+            .and_then(|id| ws.destination(id));
+        if let Some(reason) = export_dialog::kept_file_text(&dest, own, cx) {
             return Err(CommandError::Execution(reason));
         }
         let document = export_dialog::document_with_draft(session_entity.read(cx));

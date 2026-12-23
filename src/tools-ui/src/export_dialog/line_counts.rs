@@ -4,6 +4,7 @@ use hikari_export::ExportFormat;
 use hikari_shell::ShownLines;
 
 use super::ExportDialogView;
+use super::versions::MarkedLines;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Counted {
@@ -18,6 +19,7 @@ pub(super) struct LineCounts {
     counted: Option<Counted>,
     all: usize,
     shown: usize,
+    marked: MarkedLines,
     _shown_lines_sub: Subscription,
 }
 
@@ -27,11 +29,16 @@ impl LineCounts {
             counted: None,
             all: 0,
             shown: 0,
+            marked: MarkedLines::default(),
             _shown_lines_sub: cx.observe_global::<ShownLines>(|this, cx| {
                 this.line_counts.counted = None;
                 cx.notify();
             }),
         }
+    }
+
+    pub(super) fn marked(&self) -> &MarkedLines {
+        &self.marked
     }
 }
 
@@ -65,6 +72,7 @@ impl ExportDialogView {
                     shown += 1;
                 }
             }
+            self.line_counts.marked = MarkedLines::of(entity.read(cx).document(), comments);
             self.line_counts.counted = Some(now);
             (self.line_counts.all, self.line_counts.shown) = (all, shown);
         }
