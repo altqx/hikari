@@ -702,6 +702,9 @@ pub enum Modality {
 
 pub type DialogAction = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
 
+/// Whether a dialog may close now.
+pub type AdmitClose = Rc<dyn Fn(&mut gpui::App) -> bool>;
+
 /// qt-final's `DialogWindow` properties for [`open_dialog_window`].
 #[derive(Clone)]
 pub struct DialogWindowSpec {
@@ -731,6 +734,10 @@ pub struct DialogWindowSpec {
     pub on_accept: Option<DialogAction>,
     /// Escape, the close button and the window manager's close, when `closable`.
     pub on_reject: Option<DialogAction>,
+    /// Asked before `on_reject`; `false` keeps the dialog open, as qt-final's `close.accepted = false`.
+    /// It runs while the [`DialogHost`] is borrowed: only decide here, and open a question or use
+    /// the dialog's handle from `cx.defer`.
+    pub admit_close: Option<AdmitClose>,
 }
 
 impl DialogWindowSpec {
@@ -754,6 +761,7 @@ impl DialogWindowSpec {
             on_enter: None,
             on_accept: None,
             on_reject: None,
+            admit_close: None,
         }
     }
 }
@@ -1127,6 +1135,13 @@ impl DialogHost {
         let Some(index) = self.position(serial) else {
             return false;
         };
+        if let (Outcome::Reject, DialogBody::View { spec, .. }) =
+            (&outcome, &self.stack[index].body)
+            && let Some(admit_close) = spec.admit_close.clone()
+            && !admit_close(cx)
+        {
+            return false;
+        }
         let dialog = self.stack.remove(index);
         let id = dialog.id().to_owned();
         if let Some(window) = dialog.window {
@@ -1200,7 +1215,10 @@ impl DialogHost {
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
         match self.stack.last() {
-            Some(top) if top.facts().closable => self.finish(top.serial, Outcome::Reject, cx),
+            Some(top) if top.facts().closable => {
+                self.finish(top.serial, Outcome::Reject, cx);
+                true
+            }
             _ => false,
         }
     }

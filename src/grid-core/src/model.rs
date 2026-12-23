@@ -2103,6 +2103,10 @@ impl LineTableModel {
             .unwrap_or(&[])
     }
 
+    pub fn qc_current_at(&self, row: usize) -> bool {
+        self.qc_current.is_some() && self.line_at(row) == self.qc_current
+    }
+
     pub fn row_marks_at(&self, row: usize) -> &[RowMark] {
         self.shown_row(row)
             .and_then(|r| self.row_marks.get(&r.line.id))

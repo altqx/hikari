@@ -22,6 +22,8 @@ matroska-time-elapsed = Time elapsed: { $arg1 }
 
 matroska-indexing-error-occurred = Indexing error occurred: { $arg1 }
 
+matroska-the-media-helper-stopped = The media helper isn’t running. If this happens again, reinstall HikariSub.
+
 matroska-mux-queue-title = Mux queue
 matroska-mux-chapters-title = Chapters
 matroska-mux-window-title = Mux to MKV

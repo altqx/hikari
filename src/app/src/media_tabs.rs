@@ -59,6 +59,14 @@ pub(crate) fn window_showing(document: DocumentId, cx: &App) -> Option<WindowId>
         })
 }
 
+/// Keeps the loaded media for the document that took the shown one's place.
+pub(crate) fn shown_document_replaced(old: DocumentId, new: DocumentId, cx: &mut App) {
+    let tabs = cx.default_global::<MediaTabs>();
+    if tabs.shown == Some(old) {
+        tabs.shown = Some(new);
+    }
+}
+
 pub(crate) fn shown_media(cx: &App) -> Option<&TabMedia> {
     tab_media(media_document(cx)?, cx)
 }

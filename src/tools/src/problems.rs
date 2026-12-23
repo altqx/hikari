@@ -160,6 +160,7 @@ pub struct Problems {
     open_notes: BTreeMap<u64, Vec<QcNote>>,
     qc_properties: BTreeMap<u64, QcPropertyList>,
     next_id: u64,
+    generation: u64,
     observer: Option<Observer>,
 }
 
@@ -170,8 +171,14 @@ impl Problems {
             open_notes: BTreeMap::new(),
             qc_properties: BTreeMap::new(),
             next_id: 1,
+            generation: 0,
             observer: None,
         }
+    }
+
+    /// A number that changes with every change to the held problems.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn set_observer(&mut self, observer: impl Fn(u64, Vec<String>) + Send + Sync + 'static) {
@@ -207,6 +214,7 @@ impl Problems {
         if self.next_id == 0 {
             self.next_id = 1;
         }
+        self.generation += 1;
         let bucket = self
             .sources
             .entry(source.to_owned())
@@ -267,6 +275,7 @@ impl Problems {
         if bucket.documents.is_empty() {
             self.sources.remove(source);
         }
+        self.generation += 1;
         for doc_id in touched {
             self.notify(doc_id, vec![source.to_owned()]);
         }
@@ -275,6 +284,7 @@ impl Problems {
 
     /// Removes every source owned by `owner` and notifies each affected document once.
     pub fn clear_owner(&mut self, owner: &str) {
+        self.generation += 1;
         let mut touched: BTreeMap<u64, Vec<String>> = BTreeMap::new();
         self.sources.retain(|source, bucket| {
             if bucket.owner != owner {
@@ -292,6 +302,7 @@ impl Problems {
 
     /// Drops state for every document not listed in `open`.
     pub fn keep_only(&mut self, open: &[u64]) {
+        self.generation += 1;
         self.sources.retain(|_, bucket| {
             bucket.documents.retain(|doc_id, _| open.contains(doc_id));
             !bucket.documents.is_empty()
@@ -302,6 +313,7 @@ impl Problems {
 
     /// Drops stale problems whose line disappeared or whose field text changed, and tracks open QC note changes.
     pub fn refresh(&mut self, document_id: u64, document: &SubtitleDocument) {
+        self.generation += 1;
         let mut sources = Vec::new();
         self.sources.retain(|source, bucket| {
             let Some(sets) = bucket.documents.get_mut(&document_id) else {

@@ -5,6 +5,7 @@ use hikari_document::{Command, DocumentId, DocumentSession, SubtitleDocument};
 use hikari_seams::{CompiledRegex, RegexEngine};
 use hikari_subtitle::{Line, LineId, LineVisibility, Record, SectionKind, SharedLine};
 
+use crate::case_fold::fold_char;
 use crate::raw_dialogue::{
     COLUMN_ACTOR, COLUMN_EFFECT, COLUMN_STYLE, COLUMN_TEXT, RawDialogueFields, raw_dialogue_fields,
     raw_dialogue_with_field,
@@ -180,9 +181,6 @@ pub fn find_replace_options(s: &FindReplaceSettings) -> i32 {
     options
 }
 
-/// Case-folding function mapping one UTF-16 unit to one UTF-16 unit so offsets stay aligned.
-pub type CaseFold = Arc<dyn Fn(&[u16]) -> Vec<u16> + Send + Sync>;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindResult {
     pub header: bool,
@@ -254,12 +252,24 @@ pub enum FindAnswer {
     Cancel,
 }
 
+/// How [`FindReplaceHost::write_file`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileWrite {
+    Written,
+    /// The file's own encoding can't hold the new text.
+    WrittenAsUtf8,
+    Failed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindLogKind {
     InvalidRegex,
     MatchError,
     LineEdited,
     CannotBackUp,
+    CannotWrite,
+    CannotKeepBytes,
+    SavedAsUtf8,
     ReplaceHidden,
 }
 
@@ -294,6 +304,11 @@ pub trait FindReplaceHost {
     fn session(&self, id: DocumentId) -> Option<&DocumentSession>;
     fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession>;
 
+    /// Whether `id` may be searched but never changed, such as the reference document.
+    fn is_protected(&self, id: DocumentId) -> bool {
+        self.session(id).is_some_and(DocumentSession::is_protected)
+    }
+
     fn action_line_visible(&self, _id: DocumentId, _line: LineId) -> bool {
         true
     }
@@ -327,7 +342,10 @@ pub trait FindReplaceHost {
     fn read_file(&mut self, path: &[u8]) -> Option<Vec<u16>>;
     fn file_exists(&mut self, path: &[u8]) -> bool;
     fn backup_file(&mut self, path: &[u8]) -> bool;
-    fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool;
+    fn write_file(&mut self, path: &[u8], text: &[u16]) -> FileWrite;
+
+    /// Whether `path` holds bytes that reading it as text and writing it back would change.
+    fn rewriting_damages(&mut self, path: &[u8]) -> bool;
 
     /// Opens `path` as a tab. Returning `Some(id)` completes synchronously; returning `None`
     /// leaves [`FindReplace::busy`] true until [`FindReplace::complete_open_file`] is called.
@@ -386,16 +404,15 @@ enum PendingWait {
     },
 }
 
-fn ascii_fold_u16(s: &[u16]) -> Vec<u16> {
-    s.iter()
-        .map(|&c| {
-            if (b'A' as u16..=b'Z' as u16).contains(&c) {
-                c - b'A' as u16 + b'a' as u16
-            } else {
-                c
-            }
-        })
-        .collect()
+fn fold_case_utf16(text: &[u16]) -> Vec<u16> {
+    let mut folded = Vec::with_capacity(text.len());
+    for unit in char::decode_utf16(text.iter().copied()) {
+        match unit {
+            Ok(c) => folded.extend_from_slice(fold_char(c).encode_utf16(&mut [0; 2])),
+            Err(lone) => folded.push(lone.unpaired_surrogate()),
+        }
+    }
+    folded
 }
 
 fn to_u16(bytes: &[u8]) -> Vec<u16> {
@@ -627,13 +644,65 @@ fn without_cr_u16(line: &[u16]) -> &[u16] {
     line.strip_suffix(&[b'\r' as u16]).unwrap_or(line)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Ass,
+    Srt,
+    Other,
+    KeepsItsBytes,
+}
+
+impl FileKind {
+    fn of(path: &[u8]) -> Self {
+        match extension_lower(path).as_str() {
+            "ass" => Self::Ass,
+            "srt" => Self::Srt,
+            "txt" => Self::KeepsItsBytes,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Whether Replace in files changes only the found text of `path` and leaves every other byte as it is.
+pub fn replace_keeps_file_bytes(path: &[u8]) -> bool {
+    FileKind::of(path) == FileKind::KeepsItsBytes
+}
+
 struct FilePiece {
     blank: bool,
     token: Vec<u16>,
     raw: Vec<u16>,
+    line_end: Vec<u16>,
 }
 
-fn file_pieces(text: &[u16], srt: bool) -> Vec<FilePiece> {
+impl FilePiece {
+    fn searched_text(
+        &self,
+        dialogue: &RawDialogueFields,
+        field: FindField,
+        kind: FileKind,
+    ) -> Vec<u16> {
+        let text = raw_element(dialogue, field);
+        if kind == FileKind::KeepsItsBytes && !self.token.ends_with(&text) {
+            return self.token.clone();
+        }
+        text
+    }
+
+    fn with_text_in_place(&self, searched: &[u16], value: &[u16]) -> Vec<u16> {
+        let text_start = self.token.len() - searched.len();
+        [
+            &self.raw[..text_start],
+            value,
+            &self.raw[self.token.len()..],
+            &self.line_end,
+        ]
+        .concat()
+    }
+}
+
+fn file_pieces(text: &[u16], kind: FileKind) -> Vec<FilePiece> {
+    let srt = kind == FileKind::Srt;
     let crlf = [b'\r' as u16, b'\n' as u16];
     let mut out = Vec::new();
     if srt {
@@ -659,6 +728,7 @@ fn file_pieces(text: &[u16], srt: bool) -> Vec<FilePiece> {
                     blank: false,
                     token: trim_right_u16(std::mem::take(&mut token)),
                     raw: trim_right_u16(std::mem::take(&mut raw)),
+                    line_end: crlf.to_vec(),
                 });
             } else {
                 token.extend_from_slice(t);
@@ -676,28 +746,36 @@ fn file_pieces(text: &[u16], srt: bool) -> Vec<FilePiece> {
             .position(|&c| c == b'\n' as u16)
             .map_or(text.len(), |rel| i + rel);
         let line = &text[i..j];
-        if line.is_empty() {
-            out.push(FilePiece {
-                blank: true,
-                token: Vec::new(),
-                raw: Vec::new(),
-            });
-        } else {
-            out.push(FilePiece {
-                blank: false,
-                token: trim_right_u16(line.to_vec()),
-                raw: without_cr_u16(line).to_vec(),
-            });
-        }
-        i = j + 1;
+        let raw = without_cr_u16(line);
+        let next = (j + 1).min(text.len());
+        out.push(FilePiece {
+            blank: line.is_empty(),
+            token: trim_right_u16(line.to_vec()),
+            raw: raw.to_vec(),
+            line_end: if kind == FileKind::KeepsItsBytes {
+                text[i + raw.len()..next].to_vec()
+            } else {
+                crlf.to_vec()
+            },
+        });
+        i = next;
     }
     out
 }
 
-fn changed_piece(piece: &FilePiece, srt: bool, column: u32, value: &[u16]) -> Vec<u16> {
+fn changed_piece(
+    piece: &FilePiece,
+    kind: FileKind,
+    column: u32,
+    searched: &[u16],
+    value: &[u16],
+) -> Vec<u16> {
+    if kind == FileKind::KeepsItsBytes {
+        return piece.with_text_in_place(searched, value);
+    }
     let crlf = [b'\r' as u16, b'\n' as u16];
     let arrow = to_u16(b" --> ");
-    if srt {
+    if kind == FileKind::Srt {
         let mut lines = Vec::new();
         let mut i = 0;
         while i <= piece.raw.len() {
@@ -744,6 +822,48 @@ fn ass_events_start(text: &[u16]) -> Option<usize> {
         (Some(a), None) | (None, Some(a)) => Some(a),
         (None, None) => None,
     }
+}
+
+fn log_file(host: &mut dyn FindReplaceHost, kind: FindLogKind, message: &str, path: &[u8]) {
+    host.log_line(FindLog {
+        kind,
+        text: [message.as_bytes(), path, b"."].concat(),
+        first: path.to_vec(),
+        second: Vec::new(),
+    });
+}
+
+fn backed_up(host: &mut dyn FindReplaceHost, path: &[u8]) -> bool {
+    let copied = host.backup_file(path);
+    if !copied {
+        log_file(host, FindLogKind::CannotBackUp, "Cannot back up ", path);
+    }
+    copied
+}
+
+fn written(host: &mut dyn FindReplaceHost, path: &[u8], text: &[u16]) -> bool {
+    let write = host.write_file(path, text);
+    match write {
+        FileWrite::Written => {}
+        FileWrite::WrittenAsUtf8 => {
+            log_file(host, FindLogKind::SavedAsUtf8, "Saved as UTF-8 ", path);
+        }
+        FileWrite::Failed => log_file(host, FindLogKind::CannotWrite, "Cannot write ", path),
+    }
+    write != FileWrite::Failed
+}
+
+fn safe_to_rewrite(host: &mut dyn FindReplaceHost, path: &[u8]) -> bool {
+    let damages = host.rewriting_damages(path);
+    if damages {
+        log_file(
+            host,
+            FindLogKind::CannotKeepBytes,
+            "Cannot keep every byte of ",
+            path,
+        );
+    }
+    !damages
 }
 
 fn lines_of(w: &FindReplaceSettings) -> FindLines {
@@ -795,8 +915,6 @@ fn find_bytes_ascii_ci(haystack: &[u8], needle_lower: &[u8], from: usize) -> Opt
 /// Stateful Find and Replace engine covering Document, Open Documents, and Folder scopes.
 pub struct FindReplace {
     engine: Arc<dyn RegexEngine>,
-    fold: CaseFold,
-    has_custom_fold: bool,
     recent: FindRecent,
     window: FindReplaceSettings,
     pending: Option<PendingWait>,
@@ -846,12 +964,9 @@ pub struct FindReplace {
 }
 
 impl FindReplace {
-    pub fn new(engine: Arc<dyn RegexEngine>, fold: Option<CaseFold>) -> Self {
-        let has_custom_fold = fold.is_some();
+    pub fn new(engine: Arc<dyn RegexEngine>) -> Self {
         Self {
             engine,
-            fold: fold.unwrap_or_else(|| Arc::new(ascii_fold_u16)),
-            has_custom_fold,
             recent: FindRecent::default(),
             window: FindReplaceSettings::default(),
             pending: None,
@@ -949,10 +1064,6 @@ impl FindReplace {
 
     pub fn can_replace_checked(&self) -> bool {
         self.replace_checked_enabled
-    }
-
-    fn lower(&self, s: &[u16]) -> Vec<u16> {
-        (self.fold)(s)
     }
 
     fn raw_field_bytes<'a>(&self, line: &'a Line, tl: bool) -> Option<&'a [u8]> {
@@ -1439,10 +1550,7 @@ impl FindReplace {
                 let mut total = 0;
                 let lines = lines_of(&self.window);
                 for id in host.tab_ids() {
-                    let Some(session) = host.session(id) else {
-                        continue;
-                    };
-                    if session.is_protected() {
+                    if host.session(id).is_none() || host.is_protected(id) {
                         continue;
                     }
                     let w = self.window.clone();
@@ -1596,12 +1704,12 @@ impl FindReplace {
         let ltext = if self.match_case {
             text.to_vec()
         } else {
-            self.lower(text)
+            fold_case_utf16(text)
         };
         let lfind = if self.match_case {
             self.find_string.clone()
         } else {
-            self.lower(&self.find_string)
+            fold_case_utf16(&self.find_string)
         };
         if self.start_line && (ltext.starts_with(&lfind) || lfind.is_empty()) {
             from = 0;
@@ -1904,7 +2012,7 @@ impl FindReplace {
         if host.session(id).is_none() || window.scope == FindScope::Folder {
             return out;
         }
-        let mut probe = FindReplace::new(Arc::clone(&self.engine), Some(Arc::clone(&self.fold)));
+        let mut probe = FindReplace::new(Arc::clone(&self.engine));
         probe.quiet = true;
         if probe.update_values(host, window) {
             return out;
@@ -1945,7 +2053,7 @@ impl FindReplace {
         host: &mut dyn FindReplaceHost,
         window: &FindReplaceSettings,
     ) -> String {
-        let mut probe = FindReplace::new(Arc::clone(&self.engine), Some(Arc::clone(&self.fold)));
+        let mut probe = FindReplace::new(Arc::clone(&self.engine));
         probe.quiet = true;
         probe.update_values(host, window);
         u16_to_string(&probe.pattern_error)
@@ -2005,7 +2113,7 @@ impl FindReplace {
             if self.match_case {
                 self.find_string.clone()
             } else {
-                self.lower(&self.find_string)
+                fold_case_utf16(&self.find_string)
             }
         } else {
             Vec::new()
@@ -2044,7 +2152,7 @@ impl FindReplace {
     ) {
         let mut tab_text_position = 0_usize;
         let ltext = if !self.reg_ex && !self.match_case {
-            Some(self.lower(text))
+            Some(fold_case_utf16(text))
         } else {
             None
         };
@@ -2148,7 +2256,7 @@ impl FindReplace {
             if self.match_case {
                 self.find_string.clone()
             } else {
-                self.lower(&self.find_string)
+                fold_case_utf16(&self.find_string)
             }
         } else {
             Vec::new()
@@ -2170,7 +2278,6 @@ impl FindReplace {
             && !self.start_line
             && !self.end_line
             && self.window.find.is_ascii()
-            && !self.has_custom_fold
         {
             Some(self.window.find.to_ascii_lowercase())
         } else {
@@ -2508,12 +2615,12 @@ impl FindReplace {
             let ltext = if self.match_case {
                 text.clone()
             } else {
-                self.lower(text)
+                fold_case_utf16(text)
             };
             let lfind = if self.match_case {
                 self.find_string.clone()
             } else {
-                self.lower(&self.find_string)
+                fold_case_utf16(&self.find_string)
             };
             let starts_tag_block = ltext.starts_with(&[b'{' as u16]);
             let ends_tag_block = ltext.ends_with(&[b'}' as u16]);
@@ -2547,12 +2654,12 @@ impl FindReplace {
         let lfind = if self.match_case {
             self.find_string.clone()
         } else {
-            self.lower(&self.find_string)
+            fold_case_utf16(&self.find_string)
         };
         let ltext = if self.match_case {
             text.clone()
         } else {
-            self.lower(text)
+            fold_case_utf16(text)
         };
         let mut newpos = 0_usize;
         let mut flen = lfind.len();
@@ -3023,15 +3130,18 @@ impl FindReplace {
         path: &[u8],
         find: bool,
     ) -> usize {
-        let ext = extension_lower(path);
+        let kind = FileKind::of(path);
         let Some(mut subs_text) = host.read_file(path) else {
+            if !find {
+                safe_to_rewrite(host, path);
+            }
             return 0;
         };
         let mut replaced_text = Vec::new();
         let mut tab_line_position = 0_usize;
         let mut position_id = 0_usize;
-        let is_srt = ext == "srt";
-        let is_ass = ext == "ass";
+        let is_srt = kind == FileKind::Srt;
+        let is_ass = kind == FileKind::Ass;
         let mut tl_mode_style = Vec::new();
         let mut has_tl_mode = false;
         let crlf = [b'\r' as u16, b'\n' as u16];
@@ -3054,15 +3164,16 @@ impl FindReplace {
         let mut is_first = true;
         let mut file_replacements = 0_usize;
         let column = column_of(self.field);
-        for piece in file_pieces(&subs_text, is_srt) {
+        for piece in file_pieces(&subs_text, kind) {
             if piece.blank {
                 if !find {
-                    replaced_text.extend_from_slice(&crlf);
+                    replaced_text.extend_from_slice(&piece.line_end);
                 }
                 continue;
             }
             let dial = raw_dialogue_fields(&to_u8(&piece.token));
-            let mut dialtxt = raw_element(&dial, self.field);
+            let searched = piece.searched_text(&dial, self.field, kind);
+            let mut dialtxt = searched.clone();
             let style_u16 = to_u16(&dial.style);
             if dial.comment && self.skip_comments {
                 let not_tl_style = style_u16 != tl_mode_style;
@@ -3077,13 +3188,17 @@ impl FindReplace {
                         } else {
                             &piece.raw
                         });
-                        replaced_text.extend_from_slice(&crlf);
+                        replaced_text.extend_from_slice(&piece.line_end);
                     }
                     continue;
                 }
             }
             if find {
-                let dial_text_u16 = to_u16(&dial.text);
+                let dial_text_u16 = if kind == FileKind::KeepsItsBytes {
+                    searched
+                } else {
+                    to_u16(&dial.text)
+                };
                 self.find_in_line(
                     host,
                     &dialtxt,
@@ -3103,12 +3218,13 @@ impl FindReplace {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 if reps > 0 {
-                    replaced_text
-                        .extend_from_slice(&changed_piece(&piece, is_srt, column, &dialtxt));
+                    replaced_text.extend_from_slice(&changed_piece(
+                        &piece, kind, column, &searched, &dialtxt,
+                    ));
                     file_replacements += reps;
                 } else {
                     replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                    replaced_text.extend_from_slice(&crlf);
+                    replaced_text.extend_from_slice(&piece.line_end);
                     if is_srt {
                         replaced_text.extend_from_slice(&crlf);
                     }
@@ -3120,18 +3236,12 @@ impl FindReplace {
             }
         }
         if file_replacements > 0 {
-            if !host.backup_file(path) {
-                let mut msg = b"Cannot back up ".to_vec();
-                msg.extend_from_slice(path);
-                msg.push(b'.');
-                host.log_line(FindLog {
-                    kind: FindLogKind::CannotBackUp,
-                    text: msg,
-                    first: path.to_vec(),
-                    second: Vec::new(),
-                });
+            let saved = safe_to_rewrite(host, path)
+                && backed_up(host, path)
+                && written(host, path, &replaced_text);
+            if !saved {
+                return 0;
             }
-            host.write_file(path, &replaced_text);
         }
         file_replacements
     }
@@ -3265,13 +3375,14 @@ impl FindReplace {
             return 0;
         }
         let path = results[0].path.clone();
-        let ext = extension_lower(&path);
+        let kind = FileKind::of(&path);
         let Some(mut subs_text) = host.read_file(&path) else {
+            safe_to_rewrite(host, &path);
             return 0;
         };
         let mut replaced_text = Vec::new();
-        let is_srt = ext == "srt";
-        if ext == "ass" {
+        let is_srt = kind == FileKind::Srt;
+        if kind == FileKind::Ass {
             let Some(events) = ass_events_start(&subs_text) else {
                 return 0;
             };
@@ -3283,9 +3394,9 @@ impl FindReplace {
         let mut num_of_changes = 0_usize;
         let mut line_num = 0_usize;
         let column = column_of(self.field);
-        for piece in file_pieces(&subs_text, is_srt) {
+        for piece in file_pieces(&subs_text, kind) {
             if piece.blank {
-                replaced_text.extend_from_slice(&crlf);
+                replaced_text.extend_from_slice(&piece.line_end);
                 continue;
             }
             if num_of_result >= results.len() || results[num_of_result].key_line != line_num {
@@ -3294,14 +3405,16 @@ impl FindReplace {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                replaced_text.extend_from_slice(&crlf);
+                replaced_text.extend_from_slice(&piece.line_end);
                 if is_srt {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 line_num += 1;
                 continue;
             }
-            let mut dialtxt = raw_element(&raw_dialogue_fields(&to_u8(&piece.token)), self.field);
+            let dial = raw_dialogue_fields(&to_u8(&piece.token));
+            let searched = piece.searched_text(&dial, self.field, kind);
+            let mut dialtxt = searched.clone();
             let mut replacement_diff = 0_isize;
             let seek = &results[num_of_result];
             if dialtxt != seek.text {
@@ -3320,7 +3433,7 @@ impl FindReplace {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                replaced_text.extend_from_slice(&crlf);
+                replaced_text.extend_from_slice(&piece.line_end);
                 if is_srt {
                     replaced_text.extend_from_slice(&crlf);
                 }
@@ -3345,24 +3458,17 @@ impl FindReplace {
                 replaced_text.extend_from_slice(&to_u16((line_num + 1).to_string().as_bytes()));
                 replaced_text.extend_from_slice(&crlf);
             }
-            replaced_text.extend_from_slice(&changed_piece(&piece, is_srt, column, &dialtxt));
+            replaced_text
+                .extend_from_slice(&changed_piece(&piece, kind, column, &searched, &dialtxt));
             line_num += 1;
         }
         if num_of_changes == 0 {
             return 0;
         }
-        if !host.backup_file(&path) {
-            let mut msg = b"Cannot back up ".to_vec();
-            msg.extend_from_slice(&path);
-            msg.push(b'.');
-            host.log_line(FindLog {
-                kind: FindLogKind::CannotBackUp,
-                text: msg,
-                first: path.clone(),
-                second: Vec::new(),
-            });
-        }
-        if host.write_file(&path, &replaced_text) {
+        if safe_to_rewrite(host, &path)
+            && backed_up(host, &path)
+            && written(host, &path, &replaced_text)
+        {
             num_of_changes
         } else {
             0
@@ -3435,13 +3541,10 @@ impl FindReplace {
             let Some(doc_id) = r.document else {
                 continue;
             };
-            if !tab_ids.contains(&doc_id) {
+            if !tab_ids.contains(&doc_id) || host.is_protected(doc_id) {
                 continue;
             }
             let Some((line_id, orig_text, orig_tl)) = host.session(doc_id).and_then(|s| {
-                if s.is_protected() {
-                    return None;
-                }
                 s.document()
                     .lines()
                     .nth(r.key_line)
@@ -3733,8 +3836,8 @@ mod fast_path_tests {
     use regex::RegexBuilder;
 
     use super::{
-        CaseFold, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion, FindReplace,
-        FindReplaceHost, FindReplaceSettings,
+        FileWrite, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion, FindReplace,
+        FindReplaceHost, FindReplaceSettings, fold_case_utf16,
     };
 
     struct MiniRegex;
@@ -3838,7 +3941,10 @@ mod fast_path_tests {
         fn backup_file(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn write_file(&mut self, _: &[u8], _: &[u16]) -> bool {
+        fn write_file(&mut self, _: &[u8], _: &[u16]) -> FileWrite {
+            FileWrite::Failed
+        }
+        fn rewriting_damages(&mut self, _: &[u8]) -> bool {
             false
         }
         fn open_file(&mut self, _: &[u8]) -> Option<Option<DocumentId>> {
@@ -3862,7 +3968,7 @@ mod fast_path_tests {
             ("Hero", ""),
         ]);
 
-        let mut fr = FindReplace::new(Arc::new(MiniRegex), None);
+        let mut fr = FindReplace::new(Arc::new(MiniRegex));
         let opts = FindReplaceSettings {
             find: b"alpha".to_vec(),
             match_case: false,
@@ -3879,24 +3985,22 @@ mod fast_path_tests {
         fr.find_all_in_current(&mut host, &opts_cs);
         assert_eq!(hits(&fr), vec![(0, 9, 5)]);
 
-        let unicode_fold: CaseFold = Arc::new(|u: &[u16]| {
-            u.iter()
-                .map(|&c| match c {
-                    0x212A => b'k' as u16,
-                    0x017F => b's' as u16,
-                    0x41..=0x5A => c + 32,
-                    _ => c,
-                })
-                .collect()
-        });
-        let mut fr_fold = FindReplace::new(Arc::new(MiniRegex), Some(unicode_fold));
         let opts_fold = FindReplaceSettings {
             find: b"simple".to_vec(),
             match_case: false,
             ..FindReplaceSettings::default()
         };
-        fr_fold.find_all_in_current(&mut host, &opts_fold);
-        assert_eq!(hits(&fr_fold), vec![(1, 7, 6)]);
+        fr.find_all_in_current(&mut host, &opts_fold);
+        assert_eq!(hits(&fr), vec![(1, 7, 6)]);
+
+        let opts_accent = FindReplaceSettings {
+            find: "CAFÉ".as_bytes().to_vec(),
+            match_case: false,
+            ..FindReplaceSettings::default()
+        };
+        fr.find_all_in_current(&mut host, &opts_accent);
+        assert_eq!(hits(&fr), vec![(1, 0, 4)]);
+        assert_eq!(fold_case_utf16(&[0xD800, 0xC4]), [0xD800, 0xE4]);
 
         let opts_re = FindReplaceSettings {
             find: b"alpha".to_vec(),
