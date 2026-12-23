@@ -595,9 +595,11 @@ fn service_registry_reports_missing_noop_slots_until_all_injected() {
             sha256: [0u8; 32],
             source: MemoryFontSource::MkvAttachment,
             bytes: Arc::from(b"ttf".as_slice()),
+            face_names: Arc::from(["Test Sans".to_owned()]),
         }]),
     };
-    assert_eq!(env.memory_fonts.len(), 1);
+    assert!(env.has_face_named("test sans"));
+    assert!(!env.has_face_named("test.ttf"));
 }
 
 #[test]
