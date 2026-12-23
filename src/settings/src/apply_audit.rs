@@ -485,6 +485,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("workspace.monitorSize", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("workspace.offeredHss", ApplyMode::OnAction { owner: "hikarisub::lifecycle::hss_convert" }),
     entry("workspace.pickerFolders", ApplyMode::OnAction { owner: "hikari-shell::file_dialog" }),
+    entry("workspace.quietSlowLines", ApplyMode::OnAction { owner: "hikarisub::slow_lines" }),
     entry("workspace.saveTiers", ApplyMode::OnAction { owner: "hikari-panel-workspace::project_windows + hikari-automation-ui::dialog_memory" }),
     entry("workspace.settingsPage", ApplyMode::OnAction { owner: "hikari-settings-ui::panel" }),
     entry("workspace.shiftTimesOn", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),

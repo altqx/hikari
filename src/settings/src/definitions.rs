@@ -461,6 +461,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("workspace.finishedAss", "", SettingType::StringList, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::List(&[]), Anyone),
     setting("workspace.toldHssPlayers", "", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("workspace.offeredHss", "", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
+    setting("workspace.quietSlowLines", "", SettingType::StringList, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::List(&[]), Anyone),
     setting("scm.gitPath", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
     setting("scm.fetchAutomatically", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("scm.notifications", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),

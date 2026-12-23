@@ -618,6 +618,7 @@ mod tests {
             effect: String::new(),
             text: text.to_owned(),
             extradata: Vec::new(),
+            place: None,
         }
     }
 

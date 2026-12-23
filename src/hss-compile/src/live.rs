@@ -167,7 +167,7 @@ impl LiveLines {
                 scope.spawn(|| {
                     let done = done;
                     let mut made = whole_runs.into_iter().map(make);
-                    made.try_for_each(|made| done.send(made))
+                    made.try_for_each(|made| done.send(made).ok())
                 });
             } else {
                 drop(done);

@@ -326,10 +326,11 @@ impl Work {
     }
 
     fn with_job<R>(&self, run: impl FnOnce(&SubtitleDocument, &CompileJob<'_>) -> R) -> R {
+        let project = nearest_project_root(&self.file);
         self.generators.run(&self.file, |generators| {
             let job = CompileJob {
                 file: &self.file,
-                project: nearest_project_root(&self.file).as_deref(),
+                project: project.as_deref(),
                 output: &self.file,
                 target: Target::Ass {
                     include_sources: false,
@@ -346,6 +347,20 @@ impl Work {
     }
 }
 
+/// What makes the Lines of `document`, a changed copy of the open one. It is slow.
+pub(crate) fn lines_of_copy(
+    id: DocumentId,
+    document: SubtitleDocument,
+    stop: Stop,
+    cx: &App,
+) -> Option<impl FnOnce() -> Option<GeneratedView> + Send + use<>> {
+    let work = Work {
+        document,
+        ..Work::of(id, stop, cx)?
+    };
+    Some(move || Some(work.run(&SoFar::default())?.view))
+}
+
 /// The sources the user has before them: the active Line, then those at the playhead.
 fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId> {
     let Some(binding) = HssBinding::of(document) else {
@@ -353,7 +368,7 @@ fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId
     };
     let workspace = cx.try_global::<WorkspaceHandle>();
     let session = workspace.and_then(|workspace| workspace.0.read(cx).session(id, cx));
-    let active = session.and_then(|session| session.active_line());
+    let active = session.and_then(|session| session.selection().active);
     let window = media_window(cx);
     let is_on_video =
         workspace.is_some_and(|workspace| workspace.0.read(cx).active_in(window) == Some(id));
@@ -481,9 +496,7 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
         let mut waited = Duration::ZERO;
         let mut is_told = false;
         loop {
-            let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
-            let view = made.as_ref().map(|made| made.view.clone());
-            drop(made);
+            let view = view_so_far(&so_far);
             let goes_on = cx.update(|cx| {
                 if !is_running(id, number, cx) {
                     return false;
@@ -505,6 +518,11 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
             waited += BETWEEN_PICTURES;
         }
     })
+}
+
+fn view_so_far(so_far: &SoFar) -> Option<GeneratedView> {
+    let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    made.as_ref().map(|made| made.view.clone())
 }
 
 fn lines_to_come(view: &GeneratedView) -> usize {

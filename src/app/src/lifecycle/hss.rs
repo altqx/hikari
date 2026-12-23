@@ -782,6 +782,7 @@ style: Default
                 effect: String::new(),
                 text: "Made".to_owned(),
                 extradata: Vec::new(),
+                place: None,
             }]))
         }
     }

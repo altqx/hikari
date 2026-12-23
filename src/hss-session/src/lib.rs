@@ -24,6 +24,7 @@ mod reconcile;
 mod rows;
 mod save_as;
 mod shown_script;
+mod slow;
 mod styles;
 mod tool_info;
 
@@ -39,7 +40,8 @@ pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
-    EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
+    EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
+    release_sources, set_effect,
 };
 pub use follow::{copied_effects, paste_effects};
 pub use fs_includes::FsIncludeResolver;
@@ -60,3 +62,4 @@ pub use rows::{
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
+pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};

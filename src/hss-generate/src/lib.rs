@@ -2,6 +2,9 @@
 
 mod cache;
 mod chance;
+#[cfg(test)]
+mod effect_tests;
+mod fields;
 mod frames;
 mod gradient;
 mod graph;
@@ -10,6 +13,7 @@ mod layers;
 mod lua_code;
 mod motion;
 mod motion_edit;
+mod quicker;
 mod scratch;
 mod services;
 mod templates;
@@ -24,9 +28,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, read_back};
 pub use chance::uses_chance;
+pub use frames::{frames_animations, frames_items};
+pub use gradient::{gradient_spec, settled_gradient, write_gradient};
 pub use installed_fonts::InstalledFonts;
+pub use layers::{layer_items, layer_options};
 pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use quicker::quicker_blocks;
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, LuaHelper, Services};
 

@@ -24,6 +24,7 @@ use hikari_subtitle::{
 };
 use sha2::{Digest, Sha256};
 use std::any::{Any, TypeId};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -367,50 +368,57 @@ pub enum CompiledAssReadBack {
     },
 }
 
-struct InEffect {
+struct InEffect<'a> {
     styles: Vec<StyleBlock>,
-    blocks: Vec<HssBlock>,
+    blocks: Cow<'a, [HssBlock]>,
     diagnostics: Vec<HssDiagnostic>,
 }
 
 /// The file's blocks with those of its includes, and the styles that result.
-fn in_effect(
-    doc: &HssDocument,
+fn in_effect<'a>(
+    doc: &'a HssDocument,
     includes: Option<&dyn IncludeResolver>,
     options: &CompileOptions<'_>,
-) -> Result<InEffect, CompileError> {
+) -> Result<InEffect<'a>, CompileError> {
     if !doc.header.includes.is_empty() {
         let resolver = includes.ok_or(CompileError::IncludeResolverRequired)?;
         let limits = options.include_limits;
         let resolved = resolve_includes(doc, options.root_path, resolver, limits)?;
         return Ok(InEffect {
             styles: resolved.styles,
-            blocks: resolved.blocks,
+            blocks: resolved.blocks.into(),
             diagnostics: resolved.diagnostics,
         });
     }
     let mut styles: Vec<StyleBlock> = Vec::new();
     let mut style_pos: HashMap<&str, usize> = HashMap::new();
-    let mut blocks = Vec::new();
     for block in &doc.blocks {
-        match block {
-            HssBlock::Style(style) => match style_pos.get(style.name.as_str()) {
+        if let HssBlock::Style(style) = block {
+            match style_pos.get(style.name.as_str()) {
                 Some(&at) => styles[at] = style.clone(),
                 None => {
                     style_pos.insert(&style.name, styles.len());
                     styles.push(style.clone());
                 }
-            },
-            HssBlock::Comment(_) => {}
-            other => blocks.push(other.clone()),
+            }
         }
     }
+    let is_kept = |block: &HssBlock| !matches!(block, HssBlock::Style(_) | HssBlock::Comment(_));
+    let first = doc.blocks.iter().position(is_kept);
+    let in_a_row = &doc.blocks[first.unwrap_or(doc.blocks.len())..];
+    let blocks = if in_a_row.iter().all(is_kept) {
+        Cow::Borrowed(in_a_row)
+    } else {
+        in_a_row.iter().filter(|b| is_kept(b)).cloned().collect()
+    };
     Ok(InEffect {
         styles,
         blocks,
         diagnostics: Vec::new(),
     })
 }
+
+const BLOCKS_WORTH_A_THREAD: usize = 1000;
 
 /// Compiles `doc` (and any transitive includes) into byte-stable ASS output.
 pub fn compile_to_ass(
@@ -429,7 +437,11 @@ pub fn compile_to_ass(
         diagnostics: include_diags,
     } = in_effect(doc, includes, options)?;
 
-    let input_hash = compute_input_hash(doc, &styles, &blocks, generators, options);
+    let outside = generators.outside_inputs(&GeneratorFile {
+        doc,
+        styles: &styles,
+        blocks: &blocks,
+    });
     let ass_block = doc.blocks.iter().find_map(|b| match b {
         HssBlock::Ass(a) => Some(a),
         _ => None,
@@ -437,7 +449,7 @@ pub fn compile_to_ass(
     let run = CompileRun::default();
     let plan = Plan::new(doc, &styles, &blocks, &run, options);
     let templates = &plan.templates;
-    let mut events: Vec<PlannedEvent> = Vec::new();
+    let mut events: Vec<PlannedEvent> = Vec::with_capacity(blocks.len());
     let mut not_run: HashSet<HssId> = HashSet::new();
     let mut laying = Laying::new(&plan);
 
@@ -460,9 +472,24 @@ pub fn compile_to_ass(
         }
     }
 
-    for block in &blocks {
-        plan.events_of(block, generators, &mut events, &mut not_run, &mut laying)?;
-    }
+    let hash_input = || compute_input_hash(doc, &styles, &blocks, &outside, options);
+    let mut make_events = || {
+        let mut blocks = blocks.iter();
+        blocks.try_for_each(|block| {
+            plan.events_of(block, generators, &mut events, &mut not_run, &mut laying)
+        })
+    };
+    let input_hash = if blocks.len() < BLOCKS_WORTH_A_THREAD {
+        make_events()?;
+        hash_input()
+    } else {
+        std::thread::scope(|scope| -> Result<String, CompileError> {
+            let hash = scope.spawn(hash_input);
+            make_events()?;
+            hash.join()
+                .map_err(|panic| std::panic::resume_unwind(panic))
+        })?
+    };
 
     let extradata_table = number_lines(&mut events);
 
@@ -972,6 +999,7 @@ impl LiveBlocks {
             return Err(CompileError::CannotCompile(doc.read_only.clone()));
         }
         let InEffect { styles, blocks, .. } = in_effect(&doc, includes, options)?;
+        let blocks = blocks.into_owned();
         let mut bare = blocks.clone();
         for meta in bare.iter_mut().filter_map(HssBlock::meta_mut) {
             *meta = BlockMeta::default();
@@ -1400,7 +1428,12 @@ pub fn verify_compiled_ass(
     }
 
     let InEffect { styles, blocks, .. } = in_effect(doc, includes, options)?;
-    let expected_input_hash = compute_input_hash(doc, &styles, &blocks, generators, options);
+    let outside = generators.outside_inputs(&GeneratorFile {
+        doc,
+        styles: &styles,
+        blocks: &blocks,
+    });
+    let expected_input_hash = compute_input_hash(doc, &styles, &blocks, &outside, options);
     let loaded = load_ass(compiled_ass);
     let Some((found_in, found_out)) = stamp_of(&loaded.document) else {
         return Ok(CompiledAssReadBack::MissingStamp);
@@ -2365,16 +2398,12 @@ fn compute_input_hash(
     doc: &HssDocument,
     styles: &[StyleBlock],
     blocks: &[HssBlock],
-    generators: &dyn GeneratorProvider,
+    outside: &[u8],
     options: &CompileOptions<'_>,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"hss-compile-v2\0");
-    hasher.update(generators.outside_inputs(&GeneratorFile {
-        doc,
-        styles,
-        blocks,
-    }));
+    hasher.update(outside);
     hasher.update([0u8]);
     hasher.update(options.app_version.as_bytes());
     hasher.update([0u8]);
@@ -2392,9 +2421,12 @@ fn compute_input_hash(
         hasher.update(crate::writer::encode_block(&HssBlock::Style(s.clone())));
         hasher.update([0u8]);
     }
+    let mut text = Vec::new();
     for b in blocks {
-        hasher.update(crate::writer::encode_block(b));
-        hasher.update([0u8]);
+        text.clear();
+        crate::writer::write_block(&mut text, b);
+        text.push(0);
+        hasher.update(&text);
     }
     hex_lower(&hasher.finalize())
 }

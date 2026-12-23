@@ -431,12 +431,15 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 
 | Kind | Fields | Output |
 | --- | --- | --- |
-| `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:`; `merge`; `shape:`, the mask frame, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
-| `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines above the source Line, which stays |
+| `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:` (`rgb` or `hsl`); `merge`; `shape:` (`wedge`, `box`, `ring`, `star`, `vignette`), `mask:`, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
+| `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines, then the source Line as the tool leaves it: on a layer above them, without what now has its own Line. Together they take the source Line's place |
 | `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
 
 - **Edits keep it whole,** in the same undo step. A copy, a pasted Line and each part of a split Line have the effect of the original: an effect gets its own copy when all its Lines were copied, and `[motion]` lists the new Line too. A deleted, cut or joined Line leaves its block, and a block with no Line left goes.
+- **A gradient's settings.** `tag:` is a tag's name and its first and last value, `tag: 1c &H000000FF &H00FF0000`: a colour as elsewhere in the file, an alpha as `&HFF`, any other tag a number. Points are `x y` in script pixels, and `mask:` is the mask's two or three points in a row. The tool writes at most three decimals and only what its mode uses. The two flags are on when they are there: `merge` joins equal strips, `measured` spaces characters by their width instead of their count. A value the tool wouldn't take is an error in the block.
+- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. In `by-line` each Line gets one step of the `tag:` values. A Line that moves (`\move`) is measured where it starts.
 - **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
+- **`layers` values.** A colour is `&H00BBGGRR`, or `-` for the Line's own. An alpha is `&HAA`. No `glow:`, `border`, `second-border:` or `shadow` means that part is off. `under:` is `border` or `transparent`, and `fade-fix:` is milliseconds or `off`. Without `border-blur:` and `steps:` the tool works them out from the Line.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
 
 ### `[motion id]`
@@ -756,7 +759,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   - `[Aegisub Extradata]` holds the Lines' `data:` entries and the generated-Line links, with ids counted from 1 in event order.
   - Then the `[ass]` block's sections, and `[Fonts]` and `[Graphics]` when **Embed fonts** is on (Q861).
   - Line ends and the byte order mark are as the app's ASS writer writes a new file.
-- **Event order** is Line order. Each karaoke block's output sits in the block's place. A gradient's or frames output takes its source Line's place, a `layers` output goes right before its source Line, and motion output takes its source Line's place. A graph's output follows its source.
+- **Event order** is Line order. Each karaoke block's output sits in the block's place. Effect and motion output takes its source Line's place. A graph's output follows its source.
 - **Generated Lines are linked** to their source by Hikari's existing extradata (Q917). Template and graph output carries `_hikari_kara_from` with `1;` and the karaoke block's id. Effect and motion output carries `_hikari_from` with `1;` and the source Line's id. So HikariSub's `.ass` Grid folds them under their source, and the read-back below can split them.
 - **The stamp** is the last `[Script Info]` key (Q905):
 
