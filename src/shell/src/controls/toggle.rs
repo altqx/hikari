@@ -325,6 +325,7 @@ pub struct SegmentedButtons {
     current: usize,
     label: SharedString,
     disabled: bool,
+    wraps_labels: bool,
     on_activate: Option<IndexHandler>,
 }
 
@@ -336,6 +337,7 @@ impl SegmentedButtons {
             current,
             label: SharedString::default(),
             disabled: false,
+            wraps_labels: false,
             on_activate: None,
         }
     }
@@ -347,6 +349,12 @@ impl SegmentedButtons {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Qt's `wrapsLabels`: fills its parent, with labels on up to two lines.
+    pub fn wraps_labels(mut self, wraps: bool) -> Self {
+        self.wraps_labels = wraps;
         self
     }
 
@@ -378,8 +386,13 @@ impl RenderOnce for SegmentedButtons {
             .aria_label(self.label.clone())
             .flex()
             .flex_row()
-            .h(px(CONTROL_HEIGHT))
-            .min_w(px(least_width))
+            .map(|strip| {
+                if self.wraps_labels {
+                    strip.w_full().min_h(px(CONTROL_HEIGHT)).items_stretch()
+                } else {
+                    strip.h(px(CONTROL_HEIGHT)).min_w(px(least_width))
+                }
+            })
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
@@ -408,10 +421,15 @@ impl RenderOnce for SegmentedButtons {
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .px(px(10.0))
                 .bg(base.map_or_else(transparent, rgba))
                 .text_color(rgba(if enabled { c.text } else { c.disabled }))
-                .whitespace_nowrap();
+                .map(|cell| {
+                    if self.wraps_labels {
+                        cell.min_w_0().py(px(3.0)).text_center()
+                    } else {
+                        cell.px(px(10.0)).whitespace_nowrap()
+                    }
+                });
             if index == 0 {
                 cell = cell.rounded_l(corner);
             }
@@ -448,7 +466,11 @@ impl RenderOnce for SegmentedButtons {
             {
                 cell = cell.child(icon);
             }
-            cell = cell.child(segment.text.clone());
+            cell = if self.wraps_labels {
+                cell.child(div().w_full().line_clamp(2).child(segment.text.clone()))
+            } else {
+                cell.child(segment.text.clone())
+            };
             if let Some(focus) = &focus {
                 cell = cell.track_focus(focus);
             }
