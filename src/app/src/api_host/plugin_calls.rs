@@ -1,23 +1,23 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::App;
 use hikari_api::registry::{ApiResult, fail};
 use hikari_api::{
     Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
-    ProjectState, Registry, errors, project_of_call,
+    ProjectList, ProjectState, Registry, errors, project_of_call,
 };
 use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
 use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::PluginMarks;
 use hikari_shell::WorkspaceHandle;
-use hikari_vcs::GitEngine;
 use serde_json::Value;
 
 use super::ports::DocumentsPort;
-use super::{AppApi, PluginReach, with_api_host, with_plugin_reach};
+use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 
 /// What a plugin's call came to: its answer, or work that takes too long for the window's thread.
 pub(crate) enum PluginAnswer {
@@ -39,8 +39,12 @@ impl ProjectHost for ProjectOfCall {
         self.0.clone()
     }
 
-    fn ai_exclude(&self, _: &str) -> Vec<String> {
-        Vec::new()
+    fn kept_from_ai(&self, _: &Path) -> ProjectList {
+        ProjectList::NoProject
+    }
+
+    fn unreadable_settings(&self, _: &Path) -> String {
+        String::new()
     }
 }
 
@@ -66,10 +70,10 @@ fn read_git(caller: Caller, operation: String, params: Value, cx: &mut App) -> P
             .and_then(|projects| project_of_call(projects, &params));
         (host.documents.as_deref().map(copy_to_read), project)
     });
+    let git = chosen_git(cx);
     PluginAnswer::Later(Box::new(move || {
         let mut documents = documents;
         let project = ProjectOfCall(project);
-        let git = GitEngine::new();
         let mut host = ApiHost {
             documents: documents.as_mut().map(|port| port as &mut dyn DocumentHost),
             project: Some(&project),

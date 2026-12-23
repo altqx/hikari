@@ -14,6 +14,8 @@ export const kGroups = {
     effects: "The node-effect editor's node types and graphs.",
     plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
         "package the user granted, once they approve.",
+    git: "Git: a repository's state, changes per Line, commits and a Line's history; staging, committing, branches, " +
+        "stashes, fetching, pulling and pushing; the pull requests at its site.",
     app: "Workspace panels and settings, and the Problems list with its quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
@@ -135,6 +137,24 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
             "every install asks, in every mode. A declined install answers what the user said.",
     },
     "plugins.run": { group: "plugins" },
+    "vcs.status": { group: "git" },
+    "vcs.diff": { group: "git" },
+    "vcs.log": { group: "git" },
+    "vcs.line_history": { group: "git" },
+    "vcs.stage": { group: "git" },
+    "vcs.unstage": { group: "git" },
+    "vcs.discard": { group: "git" },
+    "vcs.commit": { group: "git" },
+    "vcs.branch_create": { group: "git" },
+    "vcs.switch": { group: "git" },
+    "vcs.stash_push": { group: "git" },
+    "vcs.stash_apply": { group: "git" },
+    "vcs.fetch": { group: "git" },
+    "vcs.pull": { group: "git" },
+    "vcs.push": { group: "git" },
+    "hosts.pull_requests": { group: "git" },
+    "hosts.pull_request": { group: "git" },
+    "hosts.pull_request_create": { group: "git" },
     "problems.list": { group: "app" },
     "problems.fix": { group: "app" },
     "panels.list": { group: "app" },

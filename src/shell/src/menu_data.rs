@@ -11,6 +11,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_OPEN_SUBS", "main-window-open-subtitles"),
                 MenuItem::command("GLOBAL_OPEN_VIDEO", "main-window-open-video-35879ba2"),
                 MenuItem::command("GLOBAL_OPEN_FOLDER", "main-window-open-folder"),
+                MenuItem::command("source_control.clone", "source-control-clone-repository"),
                 MenuItem::command("GLOBAL_QUICK_OPEN", "hotkeys-quick-open"),
                 MenuItem::submenu(
                     "file-recently-opened-subtitles",
@@ -632,6 +633,16 @@ pub fn default_menu_bar() -> MenuBarModel {
                         ),
                         MenuItem::submenu("view-panels-explorer", "explorer-explorer", vec![]),
                         MenuItem::submenu(
+                            "view-panels-source-control",
+                            "source-control-panel-title",
+                            vec![],
+                        ),
+                        MenuItem::submenu(
+                            "view-panels-pull-requests",
+                            "source-control-pull-requests-title",
+                            vec![],
+                        ),
+                        MenuItem::submenu(
                             "view-panels-chapters",
                             "matroska-mux-chapters-title",
                             vec![],
@@ -657,6 +668,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                 ),
                 MenuItem::command("PANEL_MENU_MOVE", "main-window-move-panel"),
                 MenuItem::command("GLOBAL_SHOW_EXPLORER", "explorer-explorer"),
+                MenuItem::command("source_control.show", "source-control-panel-title"),
+                MenuItem::command(
+                    "source_control.show_pull_requests",
+                    "source-control-pull-requests-title",
+                ),
                 MenuItem::command("GLOBAL_SHOW_LOG", "main-window-log"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_NODE_EFFECTS", "hotkeys-node-effects"),

@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
@@ -50,8 +49,8 @@ impl TempWorkspace {
     }
 
     fn git_raw(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
-        let git = find_git_executable(None, None).expect("git on PATH");
-        let mut cmd = Command::new(git);
+        let _git = find_git_executable(None, None).expect("git on PATH");
+        let mut cmd = crate::git_command();
         cmd.args(args)
             .current_dir(cwd)
             .env("HOME", self.home())
@@ -102,7 +101,7 @@ impl TempWorkspace {
         ws.git_ok(&["add", "."]);
         ws.commit("Time the OP");
 
-        let mut reader = GitEngine::new();
+        let mut reader = crate::engine();
         reader.set_home_override(Some(ws.home()));
         (ws, reader)
     }
@@ -520,7 +519,7 @@ fn a_git_without_no_lazy_fetch_still_uses_no_transport() {
     trap(&ws);
     let args = ["cat-file", "-p", "v1:season1/a.ass"].map(str::to_owned);
     let env = clean_untrusted_env();
-    Command::new(find_git_executable(None, None).unwrap())
+    crate::git_command()
         .args(guarded_untrusted_args(&args))
         .current_dir(ws.repo())
         .env_clear()

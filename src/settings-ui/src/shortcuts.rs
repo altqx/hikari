@@ -48,6 +48,13 @@ const GLOBAL_OFF_MENU_GROUPS: &[StaticGroupSpec] = &[
             5345,
         ],
     },
+    StaticGroupSpec {
+        title_ftl: "source-control-panel-title",
+        ids: &[
+            5379, 5380, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388, 5389, 5390, 5391, 5392,
+            5393,
+        ],
+    },
 ];
 
 const GRID_GROUPS: &[StaticGroupSpec] = &[
@@ -94,6 +101,10 @@ const GRID_GROUPS: &[StaticGroupSpec] = &[
         ids: &[
             4001, 4002, 4004, 4008, 4016, 4032, 4064, 4128, 4256, 4512, 4513,
         ],
+    },
+    StaticGroupSpec {
+        title_ftl: "source-control-panel-title",
+        ids: &[4561, 4562],
     },
 ];
 

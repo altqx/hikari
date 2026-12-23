@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{Hsla, Rgba};
-use hikari_grid_core::{ComparisonKind, MarkColour, Rgb, RowMark, SpellMarksFn};
+use hikari_grid_core::{
+    ComparisonKind, MarkColour, Rgb, RowMark, RowMarkKind as ShownMark, SpellMarksFn,
+};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{
     MarkColour as SeamMarkColour, ProblemMarkersSnapshot, ProblemSeverity, RowMarkKind,
@@ -229,26 +231,29 @@ pub fn collect_gutter_row_marks(
             .collect();
         let total = counts.iter().sum();
         let note = counted("grid-problem-s-cd0372f4", total, &parts.join(", "));
-        out.entry(line_id)
-            .or_default()
-            .push(RowMark { colour, note });
+        out.entry(line_id).or_default().push(RowMark {
+            kind: ShownMark::Noted,
+            colour,
+            note,
+        });
     }
 
     if !external_marks.is_empty() {
         for line_id in line_ids {
             for row_mark in external_marks.for_line(line_id) {
-                let (colour, note) = match &row_mark.kind {
-                    RowMarkKind::Added => (MarkColour::Success, "Added".to_owned()),
-                    RowMarkKind::Changed => (MarkColour::Warning, "Changed".to_owned()),
-                    RowMarkKind::Removed => (MarkColour::Danger, "Removed".to_owned()),
-                    RowMarkKind::ReviewThread { thread_id } => {
-                        (MarkColour::Accent, format!("Review thread {thread_id}"))
-                    }
-                    RowMarkKind::Noted { colour, note } => (noted_colour(*colour), note.clone()),
+                let (kind, colour) = match &row_mark.kind {
+                    RowMarkKind::Added => (ShownMark::Changed, MarkColour::Success),
+                    RowMarkKind::Changed => (ShownMark::Changed, MarkColour::Accent),
+                    RowMarkKind::RemovedAbove => (ShownMark::RemovedAbove, MarkColour::Danger),
+                    RowMarkKind::RemovedBelow => (ShownMark::RemovedBelow, MarkColour::Danger),
+                    RowMarkKind::ReviewThread { .. } => (ShownMark::Noted, MarkColour::Accent),
+                    RowMarkKind::Noted { colour } => (ShownMark::Noted, noted_colour(*colour)),
                 };
-                out.entry(line_id)
-                    .or_default()
-                    .push(RowMark { colour, note });
+                out.entry(line_id).or_default().push(RowMark {
+                    kind,
+                    colour,
+                    note: row_mark.note.clone(),
+                });
             }
         }
     }

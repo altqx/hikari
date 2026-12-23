@@ -19,6 +19,8 @@ pub enum RepoEvent {
     /// The repository looks different from the last snapshot.
     Changed(Box<RepoSnapshot>),
     CannotRead(VcsFailure),
+    /// The repository was read again. A changed file can look the same in a [`RepoSnapshot`].
+    Checked,
     /// Changes on disk won't show until [`RepoSession::refresh`].
     CannotWatch(VcsFailure),
     JobStarted(JobId),
@@ -168,6 +170,7 @@ impl Shared {
                 });
                 last = Some(seen);
             }
+            (self.on_event)(RepoEvent::Checked);
             if refreshes.recv().is_err() {
                 break;
             }

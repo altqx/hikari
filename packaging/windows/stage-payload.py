@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + language data + CRT +
+"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + git/ + language data + CRT +
 licences) and PDB symbols."""
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ CRT_DLLS = (
 DLL_RE = re.compile(r"[A-Za-z0-9_.-]+\.[Dd][Ll][Ll]")
 RESERVED_PAYLOAD_NAMES = ("package-kind.txt", "install-manifest.txt")
 VSFILTERMOD_LIBRARY = ("vsfiltermod.dll", "Csri/VSFiltermod.dll")
+GIT_FOLDER = "git"
 
 
 def pe_pdb_name(data: bytes) -> str | None:
@@ -133,9 +134,10 @@ def check_dumpbin_imports(stage_dir: Path, system_dir: Path | None = None) -> No
     if not dumpbin:
         raise RuntimeError("dumpbin not found on PATH (run inside MSVC developer environment)")
     sys_dir = system_dir or (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32")
-    present = {p.name.lower() for p in stage_dir.rglob("*") if p.is_file()}
+    own = [p for p in sorted(stage_dir.rglob("*")) if p.relative_to(stage_dir).parts[0] != GIT_FOLDER]
+    present = {p.name.lower() for p in own if p.is_file()}
     problems: list[str] = []
-    for binary in sorted(stage_dir.rglob("*")):
+    for binary in own:
         if not binary.is_file() or binary.suffix.lower() not in (".exe", ".dll"):
             continue
         proc = subprocess.run([dumpbin, "/nologo", "/dependents", str(binary)], capture_output=True, text=True)
@@ -165,6 +167,7 @@ def stage_windows_payload(
     run_dumpbin: bool = True,
     repo_root: Path = ROOT,
     vsfiltermod: Path | None = None,
+    git: Path | None = None,
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -239,6 +242,11 @@ def stage_windows_payload(
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
+    if git is not None:
+        if not (git / "cmd/git.exe").is_file():
+            raise RuntimeError(f"no Git in {git}")
+        shutil.copytree(git, out_dir / GIT_FOLDER)
+
     license_file = repo_root / "LICENSE"
     if not license_file.is_file():
         raise RuntimeError(f"missing repo LICENSE: {license_file}")
@@ -311,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
     )
+    parser.add_argument("--git", type=Path, required=True, help="directory from packaging/windows/fetch-git.py")
     parser.add_argument(
         "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
     )
@@ -326,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         crt_dir=args.crt_dir.resolve() if args.crt_dir else None,
         run_dumpbin=not args.skip_dumpbin,
         vsfiltermod=args.vsfiltermod.resolve(),
+        git=args.git.resolve(),
     )
     print(f"Windows payload: {len(files)} files in {args.out}")
     return 0

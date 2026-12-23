@@ -2,7 +2,7 @@ use gpui::{App, SharedString};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::I18nHandle;
 
-pub(super) fn tr(cx: &App, id: &str) -> SharedString {
+pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
     cx.try_global::<I18nHandle>()
         .map_or_else(
             || id.to_owned(),
@@ -11,7 +11,7 @@ pub(super) fn tr(cx: &App, id: &str) -> SharedString {
         .into()
 }
 
-pub(super) fn tr_args<'a>(
+pub(crate) fn tr_args<'a>(
     cx: &App,
     id: &str,
     values: impl IntoIterator<Item = (&'static str, FluentValue<'a>)>,
@@ -28,12 +28,11 @@ pub(super) fn tr_args<'a>(
         .into()
 }
 
-pub(super) fn tr_name(cx: &App, id: &str, name: &str) -> SharedString {
+pub(crate) fn tr_name(cx: &App, id: &str, name: &str) -> SharedString {
     tr_args(cx, id, [("name", name.into())])
 }
 
-/// The names one per line, cut after a few with how many more there are.
-pub(super) fn name_list<'a>(cx: &App, names: impl ExactSizeIterator<Item = &'a str>) -> String {
+pub(crate) fn name_list<'a>(cx: &App, names: impl ExactSizeIterator<Item = &'a str>) -> String {
     const MOST: usize = 8;
     let total = names.len();
     let shown = if total > MOST { MOST - 1 } else { total };

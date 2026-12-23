@@ -2,15 +2,35 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 
+RETRY_AFTER_SECONDS = (5, 20, 60)
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def read(url: str) -> bytes:
+    for wait in (*RETRY_AFTER_SECONDS, None):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as error:
+            is_final = isinstance(error, urllib.error.HTTPError) and error.code in (401, 403, 404, 410)
+            if wait is None or is_final:
+                raise
+            print(f"{url}: {error}; trying again in {wait} s", flush=True)
+            time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def download(url: str, expected: str, cache: Path) -> bytes:
@@ -19,8 +39,7 @@ def download(url: str, expected: str, cache: Path) -> bytes:
         data = cached.read_bytes()
         if sha256(data) == expected:
             return data
-    with urllib.request.urlopen(url, timeout=120) as response:
-        data = response.read()
+    data = read(url)
     if sha256(data) != expected:
         raise RuntimeError(f"SHA-256 mismatch for {url}: got {sha256(data)}, pinned {expected}")
     cache.mkdir(parents=True, exist_ok=True)

@@ -2,9 +2,11 @@ use serde_json::{Value, json};
 
 use crate::api::{VcsApiError, VcsApiResult};
 use crate::error::VcsFailure;
+use crate::hosts::discussion::{Discussion, TextLine};
+use crate::hosts::review::{LineComment, NewReview};
 use crate::hosts::{
-    CreatePullRequest, GitHostClient, HostAccount, MergeMethod, NewComment, RemoteRepoRef,
-    ReviewEvent, parse_remote_url, validate_path_segment,
+    CreatePullRequest, GitHostClient, HostAccount, MergeMethod, RemoteRepoRef, ReviewEvent,
+    parse_remote_url, validate_path_segment,
 };
 
 /// Caller grants for `hosts.*` API v1 operations.
@@ -65,15 +67,13 @@ pub fn handle_hosts_operation(
     let repo = resolve_repo(ctx, params)?;
     match op {
         "hosts.pull_requests" => {
-            let prs = client.list_pull_requests(&repo).map_err(map_host_err)?;
+            let prs = client.open_pull_requests(&repo).map_err(map_host_err)?;
             Ok(json!({"pull_requests": prs}))
         }
         "hosts.pull_request" => {
             let number = req_u64(params, "number")?;
-            let (pr, threads) = client
-                .get_pull_request(&repo, number)
-                .map_err(map_host_err)?;
-            Ok(json!({"pull_request": pr, "threads": threads}))
+            let read = client.discussion(&repo, number).map_err(map_host_err)?;
+            Ok(json!(read))
         }
         "hosts.pull_request_create" => {
             let req = CreatePullRequest {
@@ -84,6 +84,7 @@ pub fn handle_hosts_operation(
                     .unwrap_or_default()
                     .to_owned(),
                 head_branch: req_str(params, "head")?.to_owned(),
+                head_repository: None,
                 base_branch: req_str(params, "base")?.to_owned(),
                 draft: params
                     .get("draft")
@@ -97,32 +98,50 @@ pub fn handle_hosts_operation(
         }
         "hosts.comment" => {
             let number = req_u64(params, "number")?;
-            let reply_to = params
-                .get("reply_to")
-                .and_then(Value::as_str)
-                .map(|v| {
-                    validate_path_segment("reply_to", v)
-                        .map(str::to_owned)
-                        .map_err(invalid_param_err)
-                })
-                .transpose()?;
-            let comment = NewComment {
-                body: req_str(params, "body")?.to_owned(),
-                path: params
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                line: params.get("line").and_then(Value::as_u64).map(|n| n as u32),
-                commit_id: params
-                    .get("commit_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                reply_to,
-            };
-            let created = client
-                .add_comment(&repo, number, &comment)
-                .map_err(map_host_err)?;
-            Ok(json!({"comment": created}))
+            let body = req_str(params, "body")?;
+            if let Some(thread) = params.get("thread_id").and_then(Value::as_str) {
+                let read = client.discussion(&repo, number).map_err(map_host_err)?;
+                let thread = read.threads.iter().find(|known| known.id == thread);
+                let thread = thread.ok_or_else(|| VcsApiError {
+                    code: "not_found",
+                    message: "The pull request has no such thread.".to_owned(),
+                    reason: None,
+                })?;
+                client
+                    .reply(&repo, number, thread, body)
+                    .map_err(map_host_err)?;
+            } else if let Some(path) = params.get("path").and_then(Value::as_str) {
+                let line = |key: &str| params.get(key)?.as_u64()?.try_into().ok();
+                let comment = LineComment {
+                    path: path.to_owned(),
+                    old_path: params
+                        .get("old_path")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    line: TextLine {
+                        old: line("old_line"),
+                        new: line("line"),
+                    },
+                    body: body.to_owned(),
+                };
+                if comment.line.old.is_none() && comment.line.new.is_none() {
+                    return Err(VcsApiError {
+                        code: "invalid_params",
+                        message: "line or old_line is required with path".to_owned(),
+                        reason: None,
+                    });
+                }
+                let review = NewReview {
+                    event: ReviewEvent::Comment,
+                    body: String::new(),
+                    comments: vec![comment],
+                };
+                let read = client.discussion(&repo, number).map_err(map_host_err)?;
+                submit(client, &repo, &read, &review)?;
+            } else {
+                client.comment(&repo, number, body).map_err(map_host_err)?;
+            }
+            Ok(json!({"ok": true}))
         }
         "hosts.review_submit" => {
             let number = req_u64(params, "number")?;
@@ -142,9 +161,13 @@ pub fn handle_hosts_operation(
                 .get("body")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            client
-                .submit_review(&repo, number, event, body)
-                .map_err(map_host_err)?;
+            let review = NewReview {
+                event,
+                body: body.to_owned(),
+                comments: Vec::new(),
+            };
+            let read = client.discussion(&repo, number).map_err(map_host_err)?;
+            submit(client, &repo, &read, &review)?;
             Ok(json!({"ok": true}))
         }
         "hosts.thread_resolve" => {
@@ -156,7 +179,7 @@ pub fn handle_hosts_operation(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             client
-                .set_thread_resolved(&repo, number, thread_id, resolved)
+                .set_resolved(&repo, number, thread_id, resolved)
                 .map_err(map_host_err)?;
             Ok(json!({"ok": true}))
         }
@@ -178,23 +201,21 @@ pub fn handle_hosts_operation(
                     });
                 }
             };
-            let title = params.get("commit_title").and_then(Value::as_str);
-            client
-                .merge_pull_request(&repo, number, method, title)
-                .map_err(map_host_err)?;
+            let read = client.discussion(&repo, number).map_err(map_host_err)?;
+            client.merge(&repo, &read, method).map_err(map_host_err)?;
             Ok(json!({"ok": true}))
         }
         "hosts.checks" => {
             let git_ref =
                 validate_path_segment("ref", req_str(params, "ref")?).map_err(invalid_param_err)?;
-            let checks = client.list_checks(&repo, git_ref).map_err(map_host_err)?;
+            let checks = client.checks_of(&repo, git_ref).map_err(map_host_err)?;
             Ok(json!({"checks": checks}))
         }
         "hosts.checks_rerun" => {
-            let check_id = validate_path_segment("check_id", req_str(params, "check_id")?)
-                .map_err(invalid_param_err)?;
+            let git_ref =
+                validate_path_segment("ref", req_str(params, "ref")?).map_err(invalid_param_err)?;
             client
-                .rerun_failed_check(&repo, check_id)
+                .run_failed_checks_again(&repo, git_ref)
                 .map_err(map_host_err)?;
             Ok(json!({"ok": true}))
         }
@@ -266,5 +287,18 @@ fn map_host_err(f: VcsFailure) -> VcsApiError {
         code: "unavailable",
         message: f.message,
         reason: Some("host_error"),
+    }
+}
+
+fn submit(
+    client: &dyn GitHostClient,
+    repo: &RemoteRepoRef,
+    about: &Discussion,
+    review: &NewReview,
+) -> Result<(), VcsApiError> {
+    let sent = client.submit_review(repo, about, review);
+    match sent.map_err(map_host_err)? {
+        Some(unsent) => Err(map_host_err(unsent.failure)),
+        None => Ok(()),
     }
 }

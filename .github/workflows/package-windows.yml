@@ -160,6 +160,34 @@ jobs:
           & "$bin\cargo" fetch --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
 
+      - name: Restore downloads for the package
+        id: package-downloads
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            out/git-cache
+            out/vsfiltermod-cache
+          key: package-downloads-windows-${{ hashFiles('packaging/windows/git.lock', 'packaging/vsfiltermod.lock') }}
+
+      - name: Fetch what the package carries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/fetch-git.py out/git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/language_data.py windows-x86_64 out/language-data
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save downloads for the package
+        if: steps.package-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            out/git-cache
+            out/vsfiltermod-cache
+          key: ${{ steps.package-downloads.outputs.cache-primary-key }}
+
       - name: Build and stage payload and symbols
         env:
           HIKARI_VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
@@ -182,15 +210,12 @@ jobs:
           python -B tests/tools/packaging_windows_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python packaging/language_data.py windows-x86_64 out/language-data
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/notices.py windows-x86_64 out/rust-notices
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/stage-payload.py `
             --bin-dir target/dist `
             --vsfiltermod out/vsfiltermod `
+            --git out/git `
             --language-data out/language-data `
             --rust-notices out/rust-notices `
             --out out/package/payload/HikariSub `
@@ -207,6 +232,11 @@ jobs:
           if ($verOut -notmatch "^$([regex]::Escape($env:VERSION)) \(portable-windows\)$") {
             throw "unexpected --version output: $verOut"
           }
+
+          $git = & "$p/git/cmd/git.exe" --version
+          if ($LASTEXITCODE -ne 0 -or $git -notmatch '^git version 2\.') { throw "bundled Git: $git" }
+          & "$p/git/cmd/git.exe" lfs version
+          if ($LASTEXITCODE -ne 0) { throw "the bundled Git doesn't find git-lfs" }
 
           python tests/packaging/check-helpers.py --dir $p --helpers app,media,plugin,lua,confine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

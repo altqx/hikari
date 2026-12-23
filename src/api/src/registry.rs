@@ -191,6 +191,8 @@ pub(crate) enum OpKind {
     PresenceSetText,
     VcsRefs,
     VcsShow,
+    /// The Git operations of AI threads.
+    Git,
     PluginsList,
     PluginsManifest,
     PluginsScaffold,
@@ -290,6 +292,24 @@ impl OpKind {
             "presence.set_text" => Self::PresenceSetText,
             "vcs.refs" => Self::VcsRefs,
             "vcs.show" => Self::VcsShow,
+            "vcs.status"
+            | "vcs.diff"
+            | "vcs.log"
+            | "vcs.line_history"
+            | "vcs.stage"
+            | "vcs.unstage"
+            | "vcs.discard"
+            | "vcs.commit"
+            | "vcs.branch_create"
+            | "vcs.switch"
+            | "vcs.stash_push"
+            | "vcs.stash_apply"
+            | "vcs.fetch"
+            | "vcs.pull"
+            | "vcs.push"
+            | "hosts.pull_requests"
+            | "hosts.pull_request"
+            | "hosts.pull_request_create" => Self::Git,
             "plugins.list" => Self::PluginsList,
             "plugins.manifest" => Self::PluginsManifest,
             "plugins.scaffold" => Self::PluginsScaffold,
@@ -485,6 +505,24 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "programs.start" => Some(90),
         "programs.send" => Some(91),
         "programs.stop" => Some(92),
+        "vcs.status" => Some(93),
+        "vcs.diff" => Some(94),
+        "vcs.log" => Some(95),
+        "vcs.line_history" => Some(96),
+        "vcs.stage" => Some(97),
+        "vcs.unstage" => Some(98),
+        "vcs.discard" => Some(99),
+        "vcs.commit" => Some(100),
+        "vcs.branch_create" => Some(101),
+        "vcs.switch" => Some(102),
+        "vcs.stash_push" => Some(103),
+        "vcs.stash_apply" => Some(104),
+        "vcs.fetch" => Some(105),
+        "vcs.pull" => Some(106),
+        "vcs.push" => Some(107),
+        "hosts.pull_requests" => Some(108),
+        "hosts.pull_request" => Some(109),
+        "hosts.pull_request_create" => Some(110),
         _ => None,
     }
 }
@@ -1360,7 +1398,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 93);
+        assert_eq!(reg.operations().len(), 111);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);
@@ -1397,6 +1435,12 @@ mod tests {
             "project.info",
             "vcs.refs",
             "vcs.show",
+            "vcs.status",
+            "vcs.diff",
+            "vcs.log",
+            "vcs.line_history",
+            "hosts.pull_requests",
+            "hosts.pull_request",
         ] {
             let op = reg.find(name).unwrap_or_else(|| panic!("missing {name}"));
             assert_eq!(op.access, Access::Read, "{name} should be read");

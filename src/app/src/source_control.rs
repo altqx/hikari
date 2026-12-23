@@ -1,32 +1,45 @@
-use std::collections::BTreeMap;
-use std::fs;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::{env, fs};
 
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
-use hikari_document::DocumentId;
+use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
+use hikari_i18n::FluentArgs;
+use hikari_package_info::{PackageKind, detect_current_package_kind};
+use hikari_panel_grid::{RowNotes, grid_action_lines};
+use hikari_seams::CredentialStore;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
-    LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
-    ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, apply_unapplied_work,
-    command_window, commit_pending_edits, post_notice, window_project,
+    LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore,
+    ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle,
+    SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
+    commit_pending_edits, post_notice, register_setting_row_extra, status_bar_in, window_project,
 };
-use hikari_vcs::GitEngine;
-use hikari_vcs_panel::source_control::Trash;
+use hikari_vcs::hosts::shared::Hosts;
+use hikari_vcs::hosts::sign_in::HostSignIns;
+use hikari_vcs::hosts::transport::HttpsTransport;
+use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
+use hikari_vcs_panel::accounts::{
+    Accounts, AccountsHandle, AccountsPageRegistration, saved_instances,
+};
+use hikari_vcs_panel::source_control::{AiQuestion, FolderChosen, KeptFromAi, Trash};
 use hikari_vcs_panel::{
-    SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration, Tab,
-    install_source_control_commands,
+    GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsHandle,
+    PullRequestsPanelRegistration, SourceControl, SourceControlApp, SourceControlHandle,
+    SourceControlPanelRegistration, Tab, install_line_history, install_row_marks,
+    install_source_control_commands, install_thread_marks, last_change_of_line, status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
 use crate::document_commands::{SaveFailure, save_and_then};
-use crate::{file_bars, projects};
+use crate::{ai_questions, background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
 
@@ -99,6 +112,14 @@ impl SourceControlApp for AppAround {
         Arc::new(|path| trash::delete(path).map_err(io::Error::other))
     }
 
+    fn shown_lines(&self, cx: &App) -> Option<HashSet<LineId>> {
+        grid_action_lines(cx)
+    }
+
+    fn load_options(&self) -> BackgroundLoadOptions {
+        background_open::load_options()
+    }
+
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let command = match classify(&name) {
@@ -117,6 +138,11 @@ impl SourceControlApp for AppAround {
         let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
     }
 
+    fn open_at_line(&self, path: &Path, index: usize, window: &mut Window, cx: &mut App) {
+        let args = json!({ "file": path, "row": index });
+        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &args, Some(window), cx);
+    }
+
     fn show_in_folder(&self, path: &Path, cx: &mut App) {
         cx.reveal_path(path);
     }
@@ -124,6 +150,38 @@ impl SourceControlApp for AppAround {
     fn open_folder(&self, window: &mut Window, cx: &mut App) {
         let open = projects::OPEN_FOLDER;
         let _ = CommandRegistry::dispatch_global(open, &Value::Null, Some(window), cx);
+    }
+
+    fn open_project(&self, folder: &Path, window: &mut Window, cx: &mut App) {
+        let args = json!({ "folder": folder });
+        let _ = CommandRegistry::dispatch_global(projects::OPEN_FOLDER, &args, Some(window), cx);
+    }
+
+    fn projects_folder(&self, cx: &App) -> PathBuf {
+        projects::picker_folder(cx)
+    }
+
+    fn choose_folder(&self, chosen: FolderChosen, cx: &mut App) {
+        projects::choose_folder("source-control-clone-parent", cx, chosen);
+    }
+
+    fn askpass_helper(&self) -> Option<PathBuf> {
+        let program = env::current_exe().ok()?;
+        let start = env::var_os("APPDIR").map(|folder| PathBuf::from(folder).join("AppRun"));
+        let is_app_image = |start: &PathBuf| {
+            let folder = start.parent();
+            folder.is_some_and(|folder| program.starts_with(folder)) && start.exists()
+        };
+        // Git runs the helper with the system's libraries, and only AppRun puts HikariSub's back.
+        Some(start.filter(is_app_image).unwrap_or(program))
+    }
+
+    fn driver_program(&self) -> Option<PathBuf> {
+        match detect_current_package_kind().kind {
+            PackageKind::AppImage => env::var_os("APPIMAGE").map(PathBuf::from),
+            PackageKind::Flatpak => None,
+            _ => env::current_exe().ok(),
+        }
     }
 
     fn choose_git(&self, _: &mut Window, cx: &mut App) {
@@ -163,6 +221,18 @@ impl SourceControlApp for AppAround {
                 }
             }),
         );
+    }
+
+    fn can_ask_ai(&self, cx: &App) -> bool {
+        ai_questions::can_ask(cx)
+    }
+
+    fn kept_from_ai(&self, repository: &Path, project: Option<&Path>, cx: &App) -> KeptFromAi {
+        ai_questions::kept_from_ai(repository, project, cx)
+    }
+
+    fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>> {
+        ai_questions::ask(question, cx)
     }
 }
 
@@ -213,16 +283,139 @@ fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
     });
 }
 
+/// Shows each window its own repository in its status bar and side bars.
+fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
+    let windows: Vec<WindowId> = source_control.read(cx).windows().collect();
+    for window in windows {
+        let actions = status_actions(source_control, window, cx);
+        if let Some(bar) = status_bar_in(window, cx) {
+            bar.update(cx, |bar, cx| bar.set_actions(actions, cx));
+        }
+        let current = source_control.read(cx).current(window);
+        let changed = current.map_or(0, |repo| repo.groups.changed_files);
+        let pull_requests = cx.try_global::<PullRequestsHandle>();
+        let waiting = pull_requests.map_or(0, |it| it.0.read(cx).waiting(window, cx));
+        if let Some(dock) = panels::dock(window, cx) {
+            dock.update(cx, |dock, cx| {
+                dock.set_badge(PANEL_SOURCE_CONTROL, changed, cx);
+                dock.set_badge(PANEL_PULL_REQUESTS, waiting, cx);
+            });
+        }
+    }
+}
+
+/// Looks for new commits and pull requests.
+pub(crate) fn window_got_focus(cx: &mut App) {
+    let Some(source_control) = cx
+        .try_global::<SourceControlHandle>()
+        .map(|it| it.0.clone())
+    else {
+        return;
+    };
+    source_control.update(cx, |it, _| it.app_got_focus());
+    if let Some(pull_requests) = cx.try_global::<PullRequestsHandle>().cloned() {
+        pull_requests.0.update(cx, |it, cx| it.app_got_focus(cx));
+    }
+    show_status(&source_control, cx);
+}
+
+fn follow_auto_fetch(source_control: &Entity<SourceControl>, cx: &mut App) {
+    let settings = cx.try_global::<SettingsHandle>();
+    let is_on = settings.is_some_and(|it| {
+        it.0.read(cx)
+            .boolean(ids::SCM_FETCH_AUTOMATICALLY, ANY_WINDOW)
+    });
+    source_control.update(cx, |it, cx| it.set_fetches_by_itself(is_on, cx));
+}
+
+fn follow_notifications(pull_requests: &Entity<PullRequests>, cx: &mut App) {
+    let settings = cx.try_global::<SettingsHandle>();
+    let is_on =
+        settings.is_some_and(|it| it.0.read(cx).boolean(ids::SCM_NOTIFICATIONS, ANY_WINDOW));
+    pull_requests.update(cx, |it, _| it.set_notifies(is_on));
+}
+
+fn install_pull_requests(
+    source_control: &Entity<SourceControl>,
+    accounts: &Entity<Accounts>,
+    cx: &mut App,
+) -> Entity<PullRequests> {
+    let (it, accounts) = (source_control.clone(), accounts.clone());
+    let pull_requests = cx.new(|cx| PullRequests::new(it, accounts, cx));
+    cx.set_global(PullRequestsHandle(pull_requests.clone()));
+    let it = source_control.clone();
+    cx.observe(&pull_requests, move |_, cx| show_status(&it, cx))
+        .detach();
+    install_thread_marks(&pull_requests, cx);
+    follow_notifications(&pull_requests, cx);
+    pull_requests
+}
+
+fn git_row(source_control: &Entity<SourceControl>, cx: &App) -> SettingRowExtra {
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    let with_version = |id, version: &GitVersion| {
+        let mut args = FluentArgs::new();
+        args.set("version", version.to_string());
+        args.set("needed", MIN_GIT_VERSION.to_string());
+        i18n.runtime().format(id, &args)
+    };
+    let note = match source_control.read(cx).git() {
+        GitState::Checking => String::new(),
+        GitState::Ready(version) => with_version("source-control-options-git-found", version),
+        GitState::TooOld(version) => with_version("source-control-git-too-old", version),
+        GitState::Missing => i18n.get("source-control-git-missing").into_owned(),
+    };
+    SettingRowExtra {
+        note: note.into(),
+        button: i18n.get("source-control-choose-git").into_owned().into(),
+        on_click: Rc::new(|window, cx| AppAround.choose_git(window, cx)),
+    }
+}
+
+fn install_accounts(hosts: Hosts, cx: &mut App) -> Entity<Accounts> {
+    let accounts = cx.new(|_| Accounts::new(hosts));
+    cx.set_global(AccountsHandle(accounts.clone()));
+    let saved = saved_instances(cx);
+    accounts.update(cx, |it, cx| it.read_saved(&saved, cx));
+    if cx.has_global::<SettingsPageRegistry>() {
+        cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
+            pages.register(AccountsPageRegistration);
+        });
+    }
+    accounts
+}
+
+/// The Git that the Windows package has beside the program.
+fn bundled_git() -> Option<PathBuf> {
+    let program = env::current_exe().ok().filter(|_| cfg!(windows))?;
+    Some(program.parent()?.join("git/cmd/git.exe"))
+}
+
 /// Installs the Source control panel and keeps it on the open project, documents and settings.
-pub(crate) fn install(cx: &mut App) {
+pub(crate) fn install(
+    credentials: Arc<dyn CredentialStore>,
+    user_folder: Option<&Path>,
+    cx: &mut App,
+) {
     let mut git = GitEngine::new();
     git.set_git(git_path(cx));
+    git.set_bundled_git(bundled_git());
     let source_control = cx.new(|cx| SourceControl::new(Rc::new(AppAround), git, cx));
+    let locks = user_folder.map_or_else(env::temp_dir, Path::to_path_buf);
+    let sign_ins = HostSignIns::new(credentials, locks.join("sign-ins"));
+    let hosts = Hosts::new(Arc::new(HttpsTransport::new()), Arc::new(sign_ins));
+    source_control.update(cx, |it, _| it.set_hosts(hosts.clone()));
+    let accounts = install_accounts(hosts, cx);
     cx.set_global(SourceControlHandle(source_control.clone()));
+    let pull_requests = install_pull_requests(&source_control, &accounts, cx);
     install_source_control_commands(cx);
+    install_row_marks(&source_control, cx);
+    install_line_history(cx);
+    cx.set_global(RowNotes(last_change_of_line));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
             panels.register(SourceControlPanelRegistration);
+            panels.register(PullRequestsPanelRegistration);
         });
     }
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|it| it.0.clone()) {
@@ -238,15 +431,46 @@ pub(crate) fn install(cx: &mut App) {
     }
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|it| it.0.clone()) {
         let it = source_control.clone();
-        cx.observe(&workspace, move |_, cx| follow_tabs(&it, cx))
+        cx.observe(&workspace, move |_, cx| {
+            follow_tabs(&it, cx);
+            show_status(&it, cx);
+        })
+        .detach();
+    }
+    if let Some(i18n) = cx.try_global::<I18nHandle>().map(|it| it.0.clone()) {
+        let it = source_control.clone();
+        cx.subscribe(&i18n, move |_, _: &LocaleChanged, cx| show_status(&it, cx))
             .detach();
     }
+    let mut last_git = source_control.read(cx).git().clone();
+    cx.observe(&source_control, move |it, cx| {
+        show_status(&it, cx);
+        let git = it.read(cx).git();
+        if *git != last_git {
+            last_git = git.clone();
+            cx.refresh_windows();
+        }
+    })
+    .detach();
+    let it = source_control.clone();
+    register_setting_row_extra(ids::SCM_GIT_PATH, move |cx| git_row(&it, cx), cx);
+    follow_auto_fetch(&source_control, cx);
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|it| it.0.clone()) {
         cx.subscribe(&settings, move |_, event: &SettingsChanged, cx| {
             let changed = |id| event.full_reload || event.changed_ids.contains(&id);
             if changed(ids::SCM_GIT_PATH) {
                 let path = git_path(cx);
                 source_control.update(cx, |it, cx| it.set_git_path(path, cx));
+            }
+            if changed(ids::SCM_FETCH_AUTOMATICALLY) {
+                follow_auto_fetch(&source_control, cx);
+            }
+            if changed(ids::SCM_NOTIFICATIONS) {
+                follow_notifications(&pull_requests, cx);
+            }
+            if changed(ids::HOSTS_INSTANCES) {
+                let saved = saved_instances(cx);
+                accounts.update(cx, |it, cx| it.read_saved(&saved, cx));
             }
             if changed(ids::TRUST_FOLDERS) {
                 source_control.update(cx, |it, cx| it.update_engines(cx));

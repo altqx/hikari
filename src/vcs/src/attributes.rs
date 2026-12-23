@@ -71,7 +71,6 @@ struct AttributeLines {
     kinds_with_new_line_ends: Vec<&'static SubtitleKind>,
 }
 
-/// Decides which lines `.gitattributes` still needs. A rule the user wrote for these files wins.
 fn plan_lines(existing: &str, with_drivers: bool) -> AttributeLines {
     let rules: Vec<(&str, String, Vec<&str>)> = existing.lines().filter_map(rule).collect();
     let mut plan = AttributeLines::default();
@@ -154,15 +153,17 @@ impl ChangedFiles {
 }
 
 impl GitEngine {
+    /// The lines that [`crate::install_gitattributes_and_drivers`] would add to `.gitattributes`.
+    pub fn attribute_lines_to_add(&self, repo: &Path) -> Result<Vec<String>, VcsFailure> {
+        let existing = read_lines(&repo.join(FILE))?;
+        Ok(plan_lines(&String::from_utf8_lossy(&existing), true).missing)
+    }
+
     pub(crate) fn changed_files(&self, repo: &Path) -> Result<ChangedFiles, VcsFailure> {
         let entries = self.status(repo)?.entries;
         Ok(ChangedFiles(entries.into_iter().map(|e| e.path).collect()))
     }
 
-    /// Stops Git from converting subtitle files' line endings, and checks out again the unchanged
-    /// ones it had converted.
-    ///
-    /// `has_unsaved_edits` is asked right before a file is replaced.
     pub(crate) fn keep_line_ends(
         &self,
         repo: &Path,
@@ -251,7 +252,6 @@ impl GitEngine {
             .collect())
     }
 
-    /// Writes the index's version of `paths` into a folder inside the Git folder.
     fn check_out_beside(&self, repo: &Path, paths: &[String]) -> Result<PathBuf, VcsFailure> {
         let args = svec(&["rev-parse", "--git-path", REWRITTEN_FILES]);
         let out = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
@@ -278,27 +278,32 @@ pub(crate) fn write_line_end_rules(repo: &Path) -> Result<(), VcsFailure> {
     write_lines(repo, false).map(|_| ())
 }
 
+fn read_lines(path: &Path) -> Result<Vec<u8>, VcsFailure> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(VcsFailure::new(
+            VcsProblem::Failed,
+            format!("{FILE} couldn't be read: {e}"),
+        )),
+    }
+}
+
 fn write_lines(repo: &Path, with_drivers: bool) -> Result<AttributeLines, VcsFailure> {
     let path = repo.join(FILE);
-    let failed = |e: io::Error| {
-        VcsFailure::new(
-            VcsProblem::Failed,
-            format!("{FILE} couldn't be written: {e}"),
-        )
-    };
-    let existing = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(failed(e)),
-    };
+    let existing = read_lines(&path)?;
     let plan = plan_lines(&String::from_utf8_lossy(&existing), with_drivers);
     if !plan.missing.is_empty() {
-        append_lines(&path, &plan.missing).map_err(failed)?;
+        append_lines(&path, &plan.missing).map_err(|e| {
+            VcsFailure::new(
+                VcsProblem::Failed,
+                format!("{FILE} couldn't be written: {e}"),
+            )
+        })?;
     }
     Ok(plan)
 }
 
-/// Reads one `i/<ends> w/<ends> attr/<attributes>\t<path>` record.
 fn converted_subtitle<'a>(record: &'a str, kinds: &[&SubtitleKind]) -> Option<&'a str> {
     let (info, path) = record.split_once('\t')?;
     let (ends, attributes) = info.split_once("attr/")?;

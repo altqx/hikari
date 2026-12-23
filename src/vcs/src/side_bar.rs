@@ -1,3 +1,4 @@
+use crate::drivers::DriverSetupStatus;
 use crate::guards::is_video_or_audio;
 use crate::snapshot::{LocalBranch, OpenOperation, RepoSnapshot};
 use crate::types::{FileStatus, FileStatusKind, RepoOperation, RepoStatus, StashEntry, TrustMode};
@@ -97,7 +98,12 @@ pub enum SideBarNotice {
         open: OpenOperation,
         conflicts: usize,
     },
+    /// `.gitattributes` names HikariSub's drivers, and this clone doesn't define them.
+    DriversMissing,
 }
+
+/// What `git status` calls the branch of a detached HEAD.
+const DETACHED: &str = "(detached)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitAction {
@@ -136,11 +142,19 @@ impl SideBar<'_> {
         if self.trust == TrustMode::Untrusted {
             return Some(SideBarNotice::Untrusted);
         }
-        let open = self.snapshot.operation.clone()?;
-        Some(SideBarNotice::Operation {
-            open,
-            conflicts: self.groups.conflicts.len(),
-        })
+        if let Some(open) = self.snapshot.operation.clone() {
+            let conflicts = self.groups.conflicts.len();
+            return Some(SideBarNotice::Operation { open, conflicts });
+        }
+        let drivers = &self.snapshot.drivers;
+        let is_missing = matches!(drivers, DriverSetupStatus::NeedsLocalConfig { .. });
+        is_missing.then_some(SideBarNotice::DriversMissing)
+    }
+
+    pub fn can_set_up_drivers(&self) -> bool {
+        self.can_write()
+            && self.snapshot.operation.is_none()
+            && self.snapshot.drivers != DriverSetupStatus::Configured
     }
 
     pub fn commit_button(&self, message: &str) -> CommitButton {
@@ -211,6 +225,32 @@ impl SideBar<'_> {
         branch.upstream.as_deref().filter(|_| branch.ahead == 0)
     }
 
+    /// The checked-out branch, unless HEAD is detached or has no commit to push.
+    pub fn pushed_branch(&self) -> Option<&str> {
+        let branch = &self.snapshot.status.branch;
+        let name = branch.head.as_deref().filter(|name| *name != DETACHED)?;
+        let can_push = self.can_write()
+            && branch.oid.is_some()
+            && self.snapshot.operation.is_none()
+            && !self.snapshot.remotes.is_empty();
+        can_push.then_some(name)
+    }
+
+    /// Whether a push makes the branch on the remote.
+    pub fn publishes_branch(&self) -> bool {
+        self.pushed_branch().is_some() && self.snapshot.status.branch.upstream.is_none()
+    }
+
+    pub fn can_pull(&self) -> bool {
+        self.can_write()
+            && self.snapshot.operation.is_none()
+            && self.snapshot.status.branch.upstream.is_some()
+    }
+
+    pub fn can_fetch(&self) -> bool {
+        self.can_write() && !self.snapshot.remotes.is_empty()
+    }
+
     pub fn can_write(&self) -> bool {
         self.trust == TrustMode::Trusted
     }
@@ -246,7 +286,6 @@ pub fn branch_name_problem(name: &str, branches: &[LocalBranch]) -> Option<Branc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::DriverSetupStatus;
     use crate::porcelain::parse_porcelain_v2_z;
 
     fn snapshot(entries: &[&str]) -> RepoSnapshot {

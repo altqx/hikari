@@ -416,3 +416,7 @@ grid-keep-layout = Keep layout
 grid-open-a-subtitle-file-to-start = Open a subtitle file to start editing.
 
 grid-clear-or-adjust-the-active-filter = Clear or adjust the active filter to show lines.
+
+# $name is a branch, a tag or a commit
+grid-marks-since = Marks: { $name }
+grid-stop-marks-since = Mark changes since the last commit instead of { $name }

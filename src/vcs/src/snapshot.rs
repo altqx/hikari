@@ -156,7 +156,6 @@ impl GitEngine {
         Ok(out.stdout)
     }
 
-    /// The commit that an open merge brings in.
     pub(crate) fn merge_head(&self, repo: &Path) -> Result<Option<String>, VcsFailure> {
         let args = svec(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
@@ -205,8 +204,6 @@ fn joined<T>(read: thread::ScopedJoinHandle<'_, Result<T, VcsFailure>>) -> Resul
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-/// The text of a file that a repository brought along. Links and devices aren't read, because
-/// they can go on without an end.
 pub(crate) fn read_small_text(path: &Path, longest: u64) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
     let is_readable = meta.is_file() && meta.len() <= longest;

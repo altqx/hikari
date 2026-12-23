@@ -36,7 +36,8 @@ use super::menus::{show_commit_menu, show_row_menu};
 use super::rows::{Row, RowKey, Section, can_change, rows};
 use super::service::{GitState, Repository, SourceControl, SourceControlHandle};
 use super::text::{tr, tr_args, tr_name};
-use crate::views::PANEL_SOURCE_CONTROL;
+
+pub const PANEL_SOURCE_CONTROL: &str = "SourceControl";
 
 const ROW_HEIGHT: f32 = 24.0;
 const ROW_GAP: f32 = 6.0;
@@ -198,6 +199,10 @@ impl SourceControlPanelView {
             Some(Row::Heading {
                 section, is_folded, ..
             }) => self.set_folded(section, !is_folded, cx),
+            Some(Row::File {
+                section: Section::Conflicts,
+                file,
+            }) => self.actions().open_merge(&file.path, window, cx),
             Some(Row::File { file, .. }) => self.open_file(&file.path, window, cx),
             Some(Row::Branch(branch)) if !branch.current => {
                 let target = PickedRef::Branch(branch.name);
@@ -228,9 +233,19 @@ impl SourceControlPanelView {
     ) {
         self.select(index, cx);
         window.focus(&self.focus.list, cx);
-        let is_heading = matches!(self.rows.get(index), Some(Row::Heading { .. }));
-        if is_heading || event.click_count() == 2 {
-            self.activate(index, window, cx);
+        match self.rows.get(index) {
+            Some(Row::File {
+                section: Section::Conflicts,
+                file,
+            }) if event.click_count() == 1 => {
+                self.actions().open_merge(&file.path, window, cx);
+            }
+            Some(Row::File { section, file }) if event.click_count() == 1 => {
+                self.actions().show_changes(*section, &file.path, cx);
+            }
+            Some(Row::Heading { .. }) => self.activate(index, window, cx),
+            _ if event.click_count() == 2 => self.activate(index, window, cx),
+            _ => {}
         }
     }
 
@@ -350,20 +365,21 @@ impl Focusable for SourceControlPanelView {
 }
 
 /// The dock tracks the panel's own focus around the panel, so the list inside has another one.
-struct ListFocus {
-    panel: FocusHandle,
-    list: FocusHandle,
+pub(crate) struct ListFocus {
+    pub panel: FocusHandle,
+    pub list: FocusHandle,
 }
 
 impl ListFocus {
-    fn new(cx: &mut App) -> Self {
+    pub fn new(cx: &mut App) -> Self {
         Self {
             panel: cx.focus_handle(),
             list: cx.focus_handle().tab_stop(true),
         }
     }
 
-    fn follow(&self, is_listed: bool, window: &mut Window, cx: &mut App) {
+    /// Hands the panel's focus on to its list, and back when the list isn't shown any more.
+    pub fn follow(&self, is_listed: bool, window: &mut Window, cx: &mut App) {
         let (from, to) = match is_listed {
             true => (&self.panel, &self.list),
             false => (&self.list, &self.panel),
@@ -375,16 +391,16 @@ impl ListFocus {
     }
 }
 
-fn direction(cx: &App) -> LayoutDirection {
+pub(crate) fn direction(cx: &App) -> LayoutDirection {
     cx.try_global::<I18nHandle>()
         .map_or(LayoutDirection::Ltr, |i18n| i18n.0.read(cx).direction())
 }
 
-fn column() -> Div {
+pub(crate) fn column() -> Div {
     div().flex().flex_col()
 }
 
-fn one_line(text: impl Into<SharedString>) -> Div {
+pub(crate) fn one_line(text: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
         .overflow_hidden()
@@ -393,7 +409,7 @@ fn one_line(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
+pub(crate) fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
     let bounds = Rc::clone(bounds);
     canvas(move |seen, _, _| bounds.set(seen), |_, _, _, _| {})
         .absolute()
@@ -419,10 +435,10 @@ impl Render for SourceControlPanelView {
         let source_control = self.source_control.read(cx);
         match source_control.git() {
             GitState::Checking => return panel,
-            GitState::Missing => return panel.child(self.git_card(None, cx)),
+            GitState::Missing => return panel.child(git_card(&self.source_control, None, cx)),
             GitState::TooOld(version) => {
                 let version = version.to_string();
-                return panel.child(self.git_card(Some(&version), cx));
+                return panel.child(git_card(&self.source_control, Some(&version), cx));
             }
             GitState::Ready(_) => {}
         }
@@ -448,50 +464,6 @@ impl Render for SourceControlPanelView {
 }
 
 impl SourceControlPanelView {
-    fn card(&self, title: SharedString, detail: Option<SharedString>, cx: &App) -> Div {
-        let c = ControlColours::active(cx);
-        column()
-            .gap(px(GAP))
-            .p(panel_padding_px())
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
-    }
-
-    fn git_card(&self, too_old: Option<&str>, cx: &mut Context<Self>) -> Div {
-        let (title, detail) = match too_old {
-            Some(version) => {
-                let versions = [
-                    ("version", version.into()),
-                    ("needed", needed_version().into()),
-                ];
-                (tr_args(cx, "source-control-git-too-old", versions), None)
-            }
-            None => (
-                tr(cx, "source-control-git-missing"),
-                Some(tr_name(
-                    cx,
-                    "source-control-git-missing-detail",
-                    &needed_version(),
-                )),
-            ),
-        };
-        let install = Button::new("install-git", tr(cx, "source-control-install-git"))
-            .on_click(|_, _, cx| cx.open_url(INSTALL_GIT_PAGE));
-        let choose = Button::new("choose-git", tr(cx, "source-control-choose-git")).on_click(
-            cx.listener(|this, _, window, cx| {
-                let app = this.source_control.read(cx).app();
-                app.choose_git(window, cx);
-            }),
-        );
-        let again = Button::new("check-git", tr(cx, "source-control-check-again")).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.source_control.update(cx, |it, cx| it.check_git(cx));
-            }),
-        );
-        self.card(title, detail, cx)
-            .child(buttons(cx).child(install).child(choose).child(again))
-    }
-
     fn is_listed(&self, cx: &App) -> bool {
         let source_control = self.source_control.read(cx);
         let repo = source_control.current(self.shell);
@@ -503,6 +475,13 @@ impl SourceControlPanelView {
         if self.source_control.read(cx).is_searching(self.shell) {
             return div();
         }
+        let clone = Button::new(
+            "clone-repository",
+            tr(cx, "source-control-clone-repository"),
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.actions().clone_repository(window, cx);
+        }));
         let offer = self.offer_card(cx);
         if !self.source_control.read(cx).has_project(self.shell) {
             if let Some(offer) = offer {
@@ -514,9 +493,8 @@ impl SourceControlPanelView {
                     app.open_folder(window, cx);
                 }),
             );
-            return self
-                .card(tr(cx, "source-control-no-repository"), None, cx)
-                .child(buttons(cx).child(open));
+            return card(tr(cx, "source-control-no-repository"), None, cx)
+                .child(buttons(cx).child(open).child(clone));
         }
         let can_start = self
             .source_control
@@ -535,11 +513,10 @@ impl SourceControlPanelView {
             this.actions().start_repository(window, cx);
         }));
         let title = tr(cx, "source-control-folder-has-no-repository");
-        let start = self.card(title, None, cx).child(buttons(cx).child(start));
+        let start = card(title, None, cx).child(buttons(cx).child(start).child(clone));
         column().child(start).children(offer)
     }
 
-    /// Offers the repository around the home folder or a drive, which never opens on its own.
     fn offer_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         let source_control = self.source_control.read(cx);
         let root = source_control.offered(self.shell)?.to_path_buf();
@@ -555,15 +532,14 @@ impl SourceControlPanelView {
                     .update(cx, |it, cx| it.open_offered(root.clone(), cx));
             }),
         );
-        let card = self.card(title, Some(detail), cx);
+        let card = card(title, Some(detail), cx);
         Some(card.child(buttons(cx).child(open)))
     }
 
     fn cannot_read_card(&self, reason: String, cx: &mut Context<Self>) -> Div {
         let again = self.read_again(cx);
         let title = tr(cx, "source-control-cannot-read");
-        self.card(title, Some(reason.into()), cx)
-            .child(buttons(cx).child(again))
+        card(title, Some(reason.into()), cx).child(buttons(cx).child(again))
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -573,16 +549,18 @@ impl SourceControlPanelView {
         };
         let c = ControlColours::active(cx);
         let head = current.head().unwrap_or_default();
+        let row = div()
+            .flex()
+            .flex_row_for(direction(cx))
+            .items_center()
+            .gap(px(ROW_GAP));
         let repositories: Vec<&Repository> = source_control.repositories_in(self.shell).collect();
         if repositories.len() < 2 {
-            return div()
-                .flex()
-                .flex_row_for(direction(cx))
-                .items_center()
-                .gap(px(ROW_GAP))
+            return row
                 .child(one_line(current.name()).font_weight(FontWeight::SEMIBOLD))
                 .children(icon_element("branch", ICON, c.muted, false, window, cx))
                 .child(one_line(head).flex_1().text_color(rgba(c.muted)))
+                .children(self.sync_buttons(current, cx))
                 .into_any_element();
         }
         let roots: Vec<PathBuf> = repositories.iter().map(|repo| repo.root.clone()).collect();
@@ -594,13 +572,48 @@ impl SourceControlPanelView {
             })
             .collect();
         let at = roots.iter().position(|root| *root == current.root);
+        let sync = self.sync_buttons(current, cx);
         let (picker, shell) = (self.source_control.clone(), self.shell);
-        ComboBox::new("source-control-repository", names, at)
+        let picker = ComboBox::new("source-control-repository", names, at)
             .aria_label(tr(cx, "source-control-repository"))
             .on_select(move |index, _, cx| {
                 picker.update(cx, |it, cx| it.pick(shell, &roots[index], cx));
-            })
+            });
+        row.child(div().flex_1().min_w_0().child(picker))
+            .children(sync)
             .into_any_element()
+    }
+
+    fn sync_buttons(&self, repo: &Repository, cx: &Context<Self>) -> [ToolButton; 2] {
+        let bar = repo.side_bar().filter(|_| !repo.is_busy);
+        let publishes = bar.is_some_and(|bar| bar.publishes_branch());
+        let push = if publishes {
+            "source-control-publish-branch"
+        } else {
+            "source-control-push"
+        };
+        let can_publish = self.actions().can_publish(cx);
+        let push = if can_publish {
+            ToolButton::new("publish", "publish", tr(cx, "source-control-publish")).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.actions().publish(window, cx);
+                }),
+            )
+        } else {
+            ToolButton::new("push", "push", tr(cx, push))
+                .disabled(!bar.is_some_and(|bar| bar.pushed_branch().is_some()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.actions().push(window, cx);
+                }))
+        };
+        [
+            ToolButton::new("pull", "pull", tr(cx, "source-control-pull"))
+                .disabled(!bar.is_some_and(|bar| bar.can_pull()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.actions().pull(false, window, cx);
+                })),
+            push,
+        ]
     }
 
     fn notice_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -621,6 +634,15 @@ impl SourceControlPanelView {
                             .update(cx, |it, cx| it.trust_folder(&root, window, cx));
                     }),
                 ),
+            ),
+            SideBarNotice::DriversMissing => (
+                "merge",
+                tr(cx, "source-control-drivers-missing"),
+                Button::new("define-drivers", tr(cx, "source-control-define-drivers"))
+                    .disabled(is_busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.actions().define_drivers(window, cx);
+                    })),
             ),
             SideBarNotice::Operation { open, conflicts } => {
                 let is_merge = open.kind == RepoOperation::Merge;
@@ -653,7 +675,6 @@ impl SourceControlPanelView {
         Some(bar(icon, text, button, window, cx))
     }
 
-    /// The list is from before Git stopped answering.
     fn old_list_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let repo = self.source_control.read(cx).current(self.shell)?;
         let failure = repo.cannot_read.as_ref()?;
@@ -741,11 +762,40 @@ impl SourceControlPanelView {
         column()
             .gap(px(SMALL_GAP))
             .child(
-                TextArea::new("commit-message", &self.message)
-                    .aria_label(tr(cx, "source-control-message"))
-                    .disabled(!can_write),
+                div()
+                    .relative()
+                    .child(
+                        TextArea::new("commit-message", &self.message)
+                            .aria_label(tr(cx, "source-control-message"))
+                            .disabled(!can_write),
+                    )
+                    .children(self.write_message_button(cx)),
             )
             .child(split)
+    }
+
+    fn write_message_button(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let actions = self.actions();
+        let is_writing = actions.current(cx)?.is_writing_message();
+        if !is_writing && !actions.can_write_message(cx) {
+            return None;
+        }
+        let (icon, label) = if is_writing {
+            ("media-stop", "source-control-stop-writing-message")
+        } else {
+            ("ai-assistant", "source-control-write-message")
+        };
+        let button = ToolButton::new("write-message", icon, tr(cx, label))
+            .side(20.0)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.actions().write_message(window, cx);
+            }));
+        let corner = div().absolute().top(px(2.0));
+        let corner = match direction(cx) {
+            LayoutDirection::Ltr => corner.right(px(2.0)),
+            LayoutDirection::Rtl => corner.left(px(2.0)),
+        };
+        Some(corner.child(button))
     }
 
     fn job_row(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -975,6 +1025,22 @@ impl SourceControlPanelView {
             .read(cx)
             .current(self.shell)
             .is_some_and(can_change);
+        let shown = file.path.clone();
+        let is_in_conflict = section == Section::Conflicts;
+        let (icon, label) = if is_in_conflict {
+            ("merge", "source-control-resolve-conflicts")
+        } else {
+            ("changes", "source-control-open-changes")
+        };
+        let changes = ToolButton::new(("open-changes", index), icon, tr(cx, label))
+            .no_focus()
+            .on_click(on_button(cx, move |this, window, cx| {
+                if is_in_conflict {
+                    this.actions().open_merge(&shown, window, cx);
+                } else {
+                    this.actions().show_changes(section, &shown, cx);
+                }
+            }));
         let opened = file.path.clone();
         let open = ToolButton::new(
             ("open-file", index),
@@ -1006,6 +1072,7 @@ impl SourceControlPanelView {
                 this.toggle_staged(index, window, cx)
             }));
         let actions = row_buttons(index, self.is_selected(index), cx)
+            .child(changes)
             .child(open)
             .when(
                 can_change && section == Section::Changes && !file.is_submodule,
@@ -1036,7 +1103,48 @@ impl SourceControlPanelView {
     }
 }
 
-/// A handler for a button inside a row, which must not also click the row.
+pub(crate) fn card(title: SharedString, detail: Option<SharedString>, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    column()
+        .gap(px(GAP))
+        .p(panel_padding_px())
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
+}
+
+pub(crate) fn git_card(
+    source_control: &Entity<SourceControl>,
+    too_old: Option<&str>,
+    cx: &App,
+) -> Div {
+    let (title, detail) = match too_old {
+        Some(version) => {
+            let versions = [
+                ("version", version.into()),
+                ("needed", needed_version().into()),
+            ];
+            (tr_args(cx, "source-control-git-too-old", versions), None)
+        }
+        None => (
+            tr(cx, "source-control-git-missing"),
+            Some(tr_name(
+                cx,
+                "source-control-git-missing-detail",
+                &needed_version(),
+            )),
+        ),
+    };
+    let install = Button::new("install-git", tr(cx, "source-control-install-git"))
+        .on_click(|_, _, cx| cx.open_url(INSTALL_GIT_PAGE));
+    let it = source_control.clone();
+    let choose = Button::new("choose-git", tr(cx, "source-control-choose-git"))
+        .on_click(move |_, window, cx| it.read(cx).app().choose_git(window, cx));
+    let it = source_control.clone();
+    let again = Button::new("check-git", tr(cx, "source-control-check-again"))
+        .on_click(move |_, _, cx| it.update(cx, |it, cx| it.check_git(cx)));
+    card(title, detail, cx).child(buttons(cx).child(install).child(choose).child(again))
+}
+
 fn on_button<F>(
     cx: &Context<SourceControlPanelView>,
     run: F,
@@ -1055,7 +1163,6 @@ fn row_group(index: usize) -> SharedString {
     format!("source-control-row-{index}").into()
 }
 
-/// The buttons that show at a row's trailing end while the pointer is on it.
 fn row_buttons(index: usize, is_selected: bool, cx: &App) -> Div {
     const BESIDE_LETTER: f32 = 24.0;
     let c = ControlColours::active(cx);
@@ -1097,7 +1204,7 @@ fn bar(icon: &str, text: SharedString, button: Button, window: &Window, cx: &App
         .child(buttons(cx).child(button))
 }
 
-fn buttons(cx: &App) -> Div {
+pub(crate) fn buttons(cx: &App) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -1165,7 +1272,7 @@ fn change_name(change: FileState) -> &'static str {
     }
 }
 
-fn file_icon(name: &str) -> &'static str {
+pub(crate) fn file_icon(name: &str) -> &'static str {
     match classify(name) {
         _ if Path::new(name).extension().is_some_and(|e| e == "hss") => "file-subtitles",
         FileKind::Subtitles => "file-subtitles",
@@ -1177,7 +1284,7 @@ fn file_icon(name: &str) -> &'static str {
     }
 }
 
-fn age(time: i64, cx: &App) -> SharedString {
+pub(crate) fn age(time: i64, cx: &App) -> SharedString {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;

@@ -24,6 +24,7 @@ use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
 use crate::shell_windows::active_shell_window;
+use crate::status_actions::{StatusAction, status_action};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -647,6 +648,7 @@ pub struct StatusBarHost {
     cached_i18n_gen: u64,
     cached_stop_label: SharedString,
     review_waiting: usize,
+    actions: Vec<StatusAction>,
     plugin_items: Vec<PluginStatusItem>,
     working: Vec<WorkingPlugin>,
     stop_plugin: Option<StopPlugin>,
@@ -676,6 +678,7 @@ impl StatusBarHost {
             cached_i18n_gen: 0,
             cached_stop_label: SharedString::default(),
             review_waiting: 0,
+            actions: Vec::new(),
             plugin_items: Vec::new(),
             working: Vec::new(),
             stop_plugin: None,
@@ -723,6 +726,14 @@ impl StatusBarHost {
     pub fn set_review_waiting(&mut self, waiting: usize, cx: &mut Context<Self>) {
         if self.review_waiting != waiting {
             self.review_waiting = waiting;
+            cx.notify();
+        }
+    }
+
+    /// Replaces the items at the start of the status bar.
+    pub fn set_actions(&mut self, actions: Vec<StatusAction>, cx: &mut Context<Self>) {
+        if self.actions != actions {
+            self.actions = actions;
             cx.notify();
         }
     }
@@ -1481,6 +1492,8 @@ impl Render for StatusBarHost {
             .h_full()
             .gap(px(STATUS_FIELD_SPACING));
 
+        let actions = self.actions.iter().enumerate();
+        left = left.children(actions.map(|(index, it)| status_action(index, it, dir, cx)));
         if !self.working.is_empty() {
             left = left.child(self.working_field(dir, window, cx));
         }

@@ -111,6 +111,16 @@ pub type ApiReply = Box<dyn FnOnce(Result<Value, ApiError>) + Send>;
 /// Whether somebody still waits for the result of a submitted operation.
 pub type StillWaiting = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// A call that refuses once it isn't about the same thing any more.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettledCall {
+    pub params: Value,
+    /// The user has to be asked whatever they allowed before.
+    pub must_ask: bool,
+    /// What the user is told: a name for the interface to translate, and the text.
+    pub about: Vec<(String, String)>,
+}
+
 /// Host bridge for invoking HikariSub API operations from the AI sidecar or MCP server.
 pub trait AiApiHost: Send + Sync {
     /// Waits for the result, so the thread that runs the operations must use [`Self::submit`].
@@ -144,6 +154,16 @@ pub trait AiApiHost: Send + Sync {
     /// Whether the app runs code or reads settings from `path`.
     fn holds_code_or_settings(&self, _path: &str) -> bool {
         true
+    }
+
+    /// Settles what a Git change is about before the user is asked. `None` when that isn't needed.
+    fn settle(
+        &self,
+        _caller: &ApiCaller,
+        _operation: &str,
+        _params: &Value,
+    ) -> Result<Option<SettledCall>, ApiError> {
+        Ok(None)
     }
 
     fn operation_summary(&self, _method: &str) -> Option<String> {

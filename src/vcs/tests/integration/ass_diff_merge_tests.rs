@@ -1,16 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use hikari_seams::{RowMarkKind, RowMarksStore};
-use hikari_subtitle::LineId;
 use hikari_vcs::{
-    ChangeKind, DriverSetupStatus, GitEngine, LineDiffKind, LineField, TextDiffKind, TrustMode,
-    VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass, diff_ass_text, find_git_executable,
-    format_ass_diff_for_terminal, install_gitattributes_and_drivers, publish_vcs_row_marks,
-    run_git_diff_driver, run_git_merge_driver,
+    ChangeKind, DriverSetupStatus, LineDiffKind, LineField, TextDiffKind, TrustMode,
+    check_driver_setup, diff_ass, diff_ass_text, format_ass_diff_for_terminal,
+    install_gitattributes_and_drivers, run_git_diff_driver, run_git_merge_driver,
 };
 
 const BASE_ASS: &str = "\
@@ -54,14 +50,13 @@ impl Drop for TempDir {
 }
 
 fn configure_identity(repo: &Path) {
-    let git = find_git_executable(None, None).expect("git");
     for (k, v) in [
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgSign", "false"),
     ] {
         assert!(
-            Command::new(&git)
+            crate::git_command()
                 .args(["config", k, v])
                 .current_dir(repo)
                 .status()
@@ -157,36 +152,6 @@ fn inline_text_diff_treats_override_blocks_as_atomic_units() {
 }
 
 #[test]
-fn vcs_row_marks_project_onto_live_line_ids_and_publish_to_store() {
-    let edited = "\
-[Script Info]
-Title: Episode 01
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello edited!
-Dialogue: 0,0:00:07.00,0:00:09.00,Sign,,0,0,0,,Keep this line.
-Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Brand new line.
-";
-    let diff = diff_ass(BASE_ASS.as_bytes(), edited.as_bytes());
-    let live_ids = [LineId(10), LineId(20), LineId(30)];
-    let mut store = RowMarksStore::new();
-    let proj = publish_vcs_row_marks(&mut store, &diff, &live_ids);
-
-    assert_eq!(proj.removed_anchors.len(), 1);
-    assert_eq!(proj.removed_anchors[0].anchor_line, Some(LineId(20)));
-    assert_eq!(proj.removed_anchors[0].removed_count, 1);
-
-    let snap = store.snapshot();
-    assert_eq!(snap.for_line(LineId(10))[0].kind, RowMarkKind::Changed);
-    assert_eq!(snap.for_line(LineId(20))[0].kind, RowMarkKind::Removed);
-    assert_eq!(snap.for_line(LineId(30))[0].kind, RowMarkKind::Added);
-
-    store.clear_source(VCS_ROW_MARKS_SOURCE);
-    assert!(store.snapshot().is_empty());
-}
-
-#[test]
 fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     let tmp = TempDir::new("drivers");
     let base_p = tmp.path.join("base.ass");
@@ -206,14 +171,29 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     assert!(merged.contains("Hello ours!"));
     assert!(merged.contains("Keep theirs!"));
 
-    let diff_text = run_git_diff_driver(&base_p, &ours_p).unwrap();
+    let diff = |old: &Path, new: &Path| run_git_diff_driver("ep01.ass", old, new).unwrap();
+    let diff_text = diff(&base_p, &ours_p);
+    assert!(diff_text.starts_with("--- a/ep01.ass\n+++ b/ep01.ass\n"));
     assert!(diff_text.contains("Hello ours!"));
     assert!(diff_text.contains("Keep theirs!"));
     assert!(!format_ass_diff_for_terminal(BASE_ASS.as_bytes(), BASE_ASS.as_bytes()).contains('~'));
 
+    let commented = tmp.path.join("commented.ass");
+    fs::write(&commented, format!("; checked\n{BASE_ASS}")).unwrap();
+    assert!(diff(&base_p, &commented).contains("+ ; checked\n"));
+    let hss = |file: &str, text: &str| {
+        let path = tmp.path.join(file);
+        let line = format!("@k3m5x2qa 0:01.00 0:02.00\nstyle: Default\n> {text}\n");
+        fs::write(&path, format!("HikariSub Source 1\n\n{line}")).unwrap();
+        path
+    };
+    let diff_text = diff(&hss("old.hss", "Hello"), &hss("new.hss", "Goodbye"));
+    assert!(diff_text.contains("Goodbye"), "{diff_text}");
+    assert!(diff(Path::new("/dev/null"), &ours_p).contains("+ #1"));
+
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
     configure_identity(&repo);
@@ -223,7 +203,7 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
         DriverSetupStatus::NotConfigured
     );
 
-    let fake_exe = tmp.path.join("hikarisub-fake");
+    let fake_exe = tmp.path.join("100% $fake");
     fs::write(&fake_exe, b"bin").unwrap();
     install_gitattributes_and_drivers(&engine, &repo, &fake_exe, &|_| false).unwrap();
     assert_eq!(
@@ -239,6 +219,29 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
         check_driver_setup(&engine, &repo).unwrap(),
         DriverSetupStatus::NeedsLocalConfig { .. }
     ));
+
+    let git = |args: &[&str]| {
+        let mut git = crate::git_command();
+        let out = git.args(args).current_dir(&repo).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let write = |text: &str| fs::write(repo.join("ep01.ass"), text).unwrap();
+    let commit = |text: &str| {
+        write(text);
+        git(&["add", "ep01.ass"]);
+        git(&["commit", "-q", "-m", "Edit"]);
+    };
+    commit("one\n2\n3\n4\n5\nsix\n");
+    git(&["switch", "-q", "-c", "side"]);
+    commit("theirs\n2\n3\n4\n5\nSIX\n");
+    git(&["switch", "-q", "main"]);
+    commit("ours\n2\n3\n4\n5\nsix\n");
+    git(&["merge", "side"]);
+    let merged = fs::read_to_string(repo.join("ep01.ass")).unwrap();
+    assert!(merged.starts_with("<<<<<<< ours\n") && merged.ends_with("SIX\n"));
+    git(&["merge", "--abort"]);
+    write("new\n2\n3\n4\n5\nsix\n");
+    assert!(git(&["diff"]).contains("+new"));
 }
 
 #[test]
