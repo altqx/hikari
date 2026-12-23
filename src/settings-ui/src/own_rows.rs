@@ -2,8 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{
@@ -127,7 +126,7 @@ impl SettingsPanelView {
             "hidden-questions",
             self.tr("options-questions-hidden-with-don-t", cx),
         );
-        let row = self.render_frame(frame, vec![ask.into_any_element()], cx);
+        let row = self.render_frame(frame, vec![ask.into_any_element()], window, cx);
         self.rows_with(rows, None, vec![row], window, cx)
     }
 
@@ -171,6 +170,7 @@ impl SettingsPanelView {
             self.render_frame(
                 frame,
                 vec![path.into_any_element(), open.into_any_element()],
+                window,
                 cx,
             )
         });
@@ -196,7 +196,7 @@ impl SettingsPanelView {
                 "settings-open-glossary",
                 self.tr("options-open-settings-file", cx),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(None, cx))),
             _ => return None,
         };
         Some(button.icon("folder-open").into_any_element())
@@ -303,7 +303,11 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    pub(crate) fn kept_answers_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn kept_answers_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let kept = !self
             .list_setting(ids::AUTOMATION_DIALOG_ANSWERS, cx)
             .is_empty();
@@ -328,7 +332,7 @@ impl SettingsPanelView {
         }));
         let mut frame = RowFrame::plain("last-answers", self.tr("options-last-answers", cx));
         frame.note = self.tr("options-presets-are-kept-delete-them", cx);
-        self.render_frame(frame, vec![clear.into_any_element()], cx)
+        self.render_frame(frame, vec![clear.into_any_element()], window, cx)
     }
 
     /// Whether this copy of HikariSub shows the row at all.
@@ -367,7 +371,12 @@ impl SettingsPanelView {
             }));
             let frame = RowFrame::plain("skipped-version", self.tr("options-skipped-version", cx));
             let version = div().child(skipped).into_any_element();
-            extra.push(self.render_frame(frame, vec![version, again.into_any_element()], cx));
+            extra.push(self.render_frame(
+                frame,
+                vec![version, again.into_any_element()],
+                window,
+                cx,
+            ));
             extra.push(
                 muted_note(self.tr("options-skip-this-version-hides-one", cx), cx)
                     .into_any_element(),
@@ -523,7 +532,7 @@ impl SettingsPanelView {
         }));
         controls.push(second);
         let frame = RowFrame::plain(key, self.tr(label, cx));
-        self.render_frame(frame, controls, cx)
+        self.render_frame(frame, controls, window, cx)
     }
 
     pub(crate) fn playback_section(
@@ -620,7 +629,12 @@ impl SettingsPanelView {
             });
         });
         let field = div().w(px(FPS_WIDTH)).child(combo).into_any_element();
-        let row = self.render_frame(RowFrame::plain("frame-rate", label), vec![field], cx);
+        let row = self.render_frame(
+            RowFrame::plain("frame-rate", label),
+            vec![field],
+            window,
+            cx,
+        );
         self.rows_with(
             rows,
             Some(ids::CONVERT_FPS_FROM_VIDEO),
@@ -701,6 +715,7 @@ impl SettingsPanelView {
         self.render_frame(
             frame,
             vec![write.into_any_element(), field.into_any_element()],
+            window,
             cx,
         )
     }
@@ -761,16 +776,14 @@ impl SettingsPanelView {
         &mut self,
         frame: RowFrame,
         controls: Vec<AnyElement>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
-        let changed = {
-            let modified = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
-            frame
-                .settings
-                .iter()
-                .any(|id| modified.contains(&id.as_str()))
-        };
+        let changed = frame
+            .settings
+            .iter()
+            .any(|id| self.modified.contains(id.as_str()));
         let reset = changed.then(|| {
             let settings = frame.settings.clone();
             div()
@@ -790,16 +803,22 @@ impl SettingsPanelView {
                         self.tr("options-reset-to-the-default", cx),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        for id in &settings {
-                            this.show_stored_value(id);
-                            this.reset_setting(id, cx);
-                        }
+                        this.reset_shown(&settings, cx);
                     })),
                 )
         });
-        let inline = frame.inline;
-        let (head, below) = match inline {
-            Some(control) => (control, None),
+        let more = (!frame.settings.is_empty()).then(|| {
+            let label = frame.label.clone();
+            self.row_menu_button(&frame.key, &frame.settings, label, changed, window, cx)
+        });
+        let focus = self.row_focus(&frame.key, cx);
+        let (head, below) = match frame.inline {
+            Some(control) => (
+                focus
+                    .around_controls(div().min_w_0().child(control), cx)
+                    .into_any_element(),
+                None,
+            ),
             None => (
                 div()
                     .line_height(UiFont::label_height(cx))
@@ -807,7 +826,7 @@ impl SettingsPanelView {
                     .text_color(rgba(c.text))
                     .child(frame.label)
                     .into_any_element(),
-                Some(div().mt(px(4.0)).child(row_of(controls))),
+                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls)), cx)),
             ),
         };
         let header = div()
@@ -817,37 +836,17 @@ impl SettingsPanelView {
             .gap(px(6.0))
             .child(head)
             .children(reset);
-        let key = frame.key;
-        let hovered = self.hovered_row.as_ref() == Some(&key);
-        div()
-            .id(SharedString::from(format!("setting-row-{key}")))
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-4.0))
-                    .bottom(px(-4.0))
-                    .left(px(-8.0))
-                    .right(px(-8.0))
-                    .rounded(px(2.0))
-                    .when(hovered, |el| el.bg(rgba(c.raised))),
-            )
-            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                this.set_hovered_row(hovering.then(|| key.clone()), cx);
-            }))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(header)
-                    .when(!frame.note.is_empty(), |el| {
-                        el.child(muted_note(frame.note, cx))
-                    })
-                    .children(frame.under)
-                    .children(below),
-            )
-            .into_any_element()
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(header)
+            .when(!frame.note.is_empty(), |el| {
+                el.child(muted_note(frame.note, cx))
+            })
+            .children(frame.under)
+            .children(below)
+            .children(more);
+        self.render_row_around(frame.key, body, window, cx)
     }
 }

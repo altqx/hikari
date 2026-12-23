@@ -15,6 +15,7 @@ use hikari_shell::{
     show_dialog_window,
 };
 
+use crate::menus::without_broken_filter;
 use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
@@ -37,13 +38,19 @@ impl SettingsDialogView {
             panel.update(cx, |panel, cx| panel.set_shell_window(shell, cx));
         }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        panel.update(cx, |panel, _| panel.search_field = Some(search.clone()));
         let panel_for_search = panel.clone();
         let search_sub = cx.subscribe_in(
             &search,
             window,
-            move |_, state, event: &InputEvent, _, cx| {
+            move |_, state, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    let query = state.read(cx).value().to_string();
+                    let mut query = state.read(cx).value().to_string();
+                    let before = panel_for_search.read(cx).search_query().to_owned();
+                    if let Some(rest) = without_broken_filter(&before, &query) {
+                        query = rest;
+                        state.update(cx, |state, cx| state.set_value(query.clone(), window, cx));
+                    }
                     panel_for_search.update(cx, |panel, cx| panel.set_search_query(query, cx));
                 }
             },
@@ -72,6 +79,19 @@ impl SettingsDialogView {
 
     pub fn panel(&self) -> &Entity<SettingsPanelView> {
         &self.panel
+    }
+
+    /// Empties the search field when the key was pressed in it and it holds text.
+    fn clear_search(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let search = self.search.read(cx);
+        if search.value().is_empty() || !search.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.panel
+            .update(cx, |panel, cx| panel.set_search_query("", cx));
+        true
     }
 
     fn close(&self, cx: &mut Context<Self>) {
@@ -109,10 +129,21 @@ impl Render for SettingsDialogView {
             .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "escape" {
                     cx.stop_propagation();
-                    this.close(cx);
+                    let undone = this.clear_search(window, cx)
+                        || this
+                            .panel
+                            .update(cx, |panel, cx| panel.undo_typing(window, cx));
+                    if !undone {
+                        this.close(cx);
+                    }
+                } else if key.key == "f" && key.modifiers.secondary(cx) {
+                    cx.stop_propagation();
+                    this.search
+                        .update(cx, |search, cx| search.focus(window, cx));
                 }
             }))
             .child(header)
@@ -192,6 +223,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
     };
     open_settings_with(
         Some(Rc::new(move |panel, cx| {
+            panel.show_search("", cx);
             panel.set_tab(tab, cx);
             panel.select_page(&page_id, cx);
         })),

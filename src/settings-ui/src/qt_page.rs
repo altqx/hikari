@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextAlign, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TextAlign, Window, accesskit, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
@@ -14,17 +14,17 @@ use hikari_settings::{
     find_options_binding, find_setting, ids,
 };
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
-    label_height, paint_chevron, rgba, spin_box_height, tab_focused,
+    Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
+    paint_chevron, rgba, spin_box_height, tab_focused,
 };
-use hikari_shell::{SettingsPageId, SettingsTab, active_theme, with_text_menu};
+use hikari_shell::{SettingsTab, active_theme, with_text_menu};
 use hikari_theme::UiFont;
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::renderers::{renderer_label, subtitle_renderers};
-use crate::shortcuts_page::ShortcutsPageView;
-use crate::sidebar::{SidebarEntryKind, parent_page_of};
+use crate::section_views::opens_page;
+use crate::sidebar::SidebarEntryKind;
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
 const TREE_ROW_HEIGHT: f32 = 28.0;
@@ -34,8 +34,7 @@ const TREE_MARK: f32 = 16.0;
 const TREE_GAP: f32 = 6.0;
 const TREE_PAGE_LABEL_X: f32 = TREE_PADDING + 2.0 * (TREE_MARK + TREE_GAP);
 const TREE_CHILD_INDENT: f32 = 12.0;
-const CONTENT_X: f32 = 24.0;
-const SHORTCUTS_ROOM_BELOW: f32 = 96.0;
+const PLUGINS_PAGE: &str = "plugins";
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
 pub(crate) const NOTE_TEXT: f32 = 12.0;
@@ -104,9 +103,11 @@ pub(crate) type SaveTyped =
     Rc<dyn Fn(&mut SettingsPanelView, &str, &mut Context<SettingsPanelView>)>;
 
 pub(crate) struct RowInput {
-    field: Entity<InputState>,
+    pub(crate) field: Entity<InputState>,
     shown: Option<String>,
-    save: SaveTyped,
+    /// The text when the field got the focus, for fields where Escape puts it back.
+    pub(crate) before: Option<SharedString>,
+    pub(crate) save: SaveTyped,
 }
 
 impl RowInput {
@@ -118,11 +119,12 @@ impl RowInput {
         Self {
             field: field.clone(),
             shown: Some(shown.to_owned()),
+            before: None,
             save,
         }
     }
 
-    fn unsaved(&self, cx: &App) -> Option<(SaveTyped, SharedString)> {
+    pub(crate) fn unsaved(&self, cx: &App) -> Option<(SaveTyped, SharedString)> {
         let typed = self.typed(cx);
         let shown = self.shown.as_deref()?;
         (typed.as_ref() != shown).then(|| (Rc::clone(&self.save), typed))
@@ -268,7 +270,10 @@ impl SettingsPanelView {
         let field = input.field.clone();
         if input.shown.as_deref() != Some(stored) {
             input.shown = Some(stored.to_owned());
-            if field.read(cx).value().as_ref() != stored {
+            let typed = field.read(cx).value();
+            let still_typing =
+                typed.trim() == stored && field.read(cx).focus_handle(cx).is_focused(window);
+            if typed.as_ref() != stored && !still_typing {
                 let stored = stored.to_owned();
                 field.update(cx, |field, cx| field.set_value(stored, window, cx));
             }
@@ -338,14 +343,19 @@ impl SettingsPanelView {
         let id = setting.to_owned();
         let save: SaveTyped = Rc::new(move |this, text, cx| this.commit_input(&id, kind, text, cx));
         let on_leave = Rc::clone(&save);
+        let key = setting.to_owned();
+        let is_text = kind == InputKind::Text;
         let sub = cx.subscribe_in(
             &state,
             window,
-            move |this, state, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            move |this, state, event: &InputEvent, _window, cx| match event {
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     let text = state.read(cx).value();
                     on_leave(this, &text, cx);
                 }
+                InputEvent::Focus if is_text => this.remember_text(&key, cx),
+                InputEvent::Change if is_text => this.save_text_soon(&key, cx),
+                _ => {}
             },
         );
         self.input_subscriptions.push(sub);
@@ -419,16 +429,20 @@ impl SettingsPanelView {
             .size_full()
             .gap(px(TREE_ROW_SPACING))
             .p(px(TREE_PADDING))
-            .overflow_y_scroll();
+            .role(accesskit::Role::Tree)
+            .aria_label(self.tr("options-settings-contents", cx))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if !key.modifiers.modified() && this.press_tree_key(&key.key, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .overflow_y_scroll()
+            .track_scroll(&self.tree_scroll);
+        self.keep_current_node_in_view(&entries);
         for (idx, entry) in entries.into_iter().enumerate() {
-            let selected = match &entry.kind {
-                SidebarEntryKind::Page { page_id, .. } => {
-                    self.active_section.is_none() && self.active_page == *page_id
-                }
-                SidebarEntryKind::Section { section_id, .. } => {
-                    self.active_section.as_deref() == Some(section_id.as_str())
-                }
-            };
+            let selected = self.is_current_node(&entry.kind);
             let kind = entry.kind.clone();
             let mut row = div()
                 .id(("settings-node", idx))
@@ -444,15 +458,13 @@ impl SettingsPanelView {
                 .when(selected, |el| el.bg(rgba(c.select)))
                 .when(!selected, |el| el.hover(move |s| s.bg(rgba(c.hover))))
                 .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| match &kind {
-                        SidebarEntryKind::Page { page_id, .. } => this.select_page(page_id, cx),
-                        SidebarEntryKind::Section { section_id, .. } => {
-                            this.select_section(section_id, cx)
-                        }
-                    }),
-                );
+                .role(accesskit::Role::TreeItem)
+                .aria_label(entry.label.clone())
+                .aria_level(usize::from(entry.depth) + 1)
+                .aria_selected(selected)
+                .when(selected, |el| el.aria_active_descendant())
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| this.open_node(&kind, cx)));
             match &entry.kind {
                 SidebarEntryKind::Page {
                     page_id,
@@ -461,7 +473,9 @@ impl SettingsPanelView {
                     expanded,
                     ..
                 } => {
-                    row = row.pl(px(TREE_PADDING));
+                    row = row
+                        .pl(px(TREE_PADDING))
+                        .when(*has_children, |el| el.aria_expanded(*expanded));
                     let fold_id = page_id.clone();
                     let mark = div()
                         .id(("settings-fold", idx))
@@ -528,6 +542,24 @@ impl SettingsPanelView {
                     .truncate()
                     .child(entry.label.clone()),
             );
+            if let SidebarEntryKind::Page { page_id, .. } = &entry.kind
+                && page_id != PLUGINS_PAGE
+                && self.page_state.read(cx).tab == SettingsTab::Yours
+            {
+                let (page, title) = (page_id.clone(), entry.label.clone());
+                row = row.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.open_page_menu(
+                            page.clone(),
+                            title.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                );
+            }
             if let Some(count) = entry.match_count {
                 row = row.child(div().text_color(rgba(c.muted)).child(count.to_string()));
             }
@@ -544,83 +576,7 @@ impl SettingsPanelView {
             .into_any_element()
     }
 
-    pub(crate) fn render_qt_content(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let c = ControlColours::active(cx);
-        self.load_style_choices(cx);
-        let page_id = self.active_page.clone();
-        let title = self.active_page_title(cx);
-        let heading = div()
-            .mt(px(12.0))
-            .text_size(px(HEADING_TEXT))
-            .line_height(line_of(HEADING_TEXT, cx))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgba(c.text))
-            .child(title);
-        let mut column = div()
-            .id("settings-rows")
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(CONTENT_X))
-            .pt(px(12.0))
-            .pb(px(24.0))
-            .gap(px(12.0))
-            .children(self.render_file_problem(window, cx));
-
-        let ext_id = SettingsPageId::new(page_id.clone());
-        let project_column = if self.page_state.read(cx).tab == SettingsTab::Project {
-            self.render_project_column(window, cx)
-        } else {
-            None
-        };
-        if let Some(pages) = project_column {
-            column = column.children(pages);
-        } else {
-            column = column.child(heading);
-            if let Some(view) = self.ensure_external_view(&ext_id, window, cx) {
-                column = column.child(view);
-            } else if page_id == "hotkeys" {
-                column = column.child(self.fitted_shortcuts_page(window, cx));
-            } else {
-                for (index, (section, rows)) in
-                    self.page_sections(&page_id, cx).into_iter().enumerate()
-                {
-                    column = column.child(self.render_section(index, section, rows, window, cx));
-                }
-            }
-        }
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(rgba(c.panel))
-            .child(column)
-            .into_any_element()
-    }
-
-    fn fitted_shortcuts_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ShortcutsPageView> {
-        let room = self.content_scroll.bounds().size.height;
-        if room == px(0.0) {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-        }
-        let page = self.shortcuts_page(window, cx);
-        page.update(cx, |page, _| {
-            page.set_height(room - px(SHORTCUTS_ROOM_BELOW))
-        });
-        page
-    }
-
-    fn render_section(
+    pub(crate) fn render_section(
         &mut self,
         index: usize,
         section: &str,
@@ -646,9 +602,9 @@ impl SettingsPanelView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .when(index > 0, |el| {
-                el.mt(px(12.0))
-                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
+            .when(index > 0, |el| el.mt(px(12.0)))
+            .when(!opens_page(section), |el| {
+                el.child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
             })
             .child(
                 div()
@@ -691,11 +647,11 @@ impl SettingsPanelView {
                     })
                     .into_any_element(),
             );
-            return self.render_frame(frame, Vec::new(), cx);
+            return self.render_frame(frame, Vec::new(), window, cx);
         }
         let mut controls = vec![self.render_control(&row.id, &row.value, control, window, cx)];
         controls.extend(self.row_extras(&row.id, cx));
-        self.render_frame(frame, controls, cx)
+        self.render_frame(frame, controls, window, cx)
     }
 
     pub(crate) fn render_control(
@@ -825,14 +781,9 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.fill_search_field(window, cx);
         let c = ControlColours::active(cx);
-        let (filter_tip, open_file) = {
-            let i18n = self.i18n.read(cx);
-            (
-                i18n.get("options-filter").into_owned(),
-                i18n.get("options-open-settings-file").into_owned(),
-            )
-        };
+        let open_file = self.tr("options-open-settings-file", cx);
         div()
             .flex()
             .flex_row()
@@ -854,16 +805,16 @@ impl SettingsPanelView {
                     )
                     .child(sized_input(search, body_text_px(cx), cx)),
             )
-            .child(ToolButton::new("settings-filter", "filter", filter_tip))
+            .child(self.filter_button(cx))
             .child(
                 Button::new("settings-open-file", open_file)
                     .icon("folder-open")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(None, cx))),
             )
             .into_any_element()
     }
 
-    fn render_file_problem(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+    pub(crate) fn render_file_problem(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         if self.page_state.read(cx).tab != SettingsTab::Yours {
             return None;
         }
@@ -949,34 +900,6 @@ impl SettingsPanelView {
                 ))
                 .into_any_element(),
         )
-    }
-
-    pub(crate) fn scroll_to_active_section(&self, cx: &App) {
-        if self.page_state.read(cx).tab == SettingsTab::Project {
-            let column = self.project_column_ids(cx);
-            let position = |id: &str| column.iter().position(|shown| shown == id);
-            if let Some(index) = self
-                .active_section
-                .as_deref()
-                .and_then(position)
-                .or_else(|| position(&self.active_page))
-            {
-                self.content_scroll.scroll_to_top_of_item(index);
-                return;
-            }
-        }
-        let Some(section) = self.active_section.as_deref() else {
-            self.content_scroll
-                .set_offset(gpui::point(px(0.0), px(0.0)));
-            return;
-        };
-        if let Some(index) = self
-            .page_sections(parent_page_of(section), cx)
-            .iter()
-            .position(|(id, _)| *id == section)
-        {
-            self.content_scroll.scroll_to_item(index + 1);
-        }
     }
 }
 
