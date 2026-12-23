@@ -95,11 +95,14 @@ struct RegisteredPage {
     insertion_order: usize,
 }
 
+type SectionBuilder = dyn Fn(&mut Window, &mut App) -> Option<AnyView>;
+
 /// Global registry of external settings pages consumed by the Settings UI crate.
 #[derive(Default)]
 pub struct SettingsPageRegistry {
     entries: HashMap<SettingsPageId, RegisteredPage>,
     next_order: usize,
+    sections: HashMap<&'static str, Rc<SectionBuilder>>,
 }
 
 impl Global for SettingsPageRegistry {}
@@ -138,6 +141,25 @@ impl SettingsPageRegistry {
                 insertion_order,
             },
         );
+    }
+
+    /// Registers what the built-in section `id` shows under its title, for a section another crate draws.
+    pub fn register_section(
+        &mut self,
+        id: &'static str,
+        build: impl Fn(&mut Window, &mut App) -> Option<AnyView> + 'static,
+    ) {
+        self.sections.insert(id, Rc::new(build));
+    }
+
+    pub fn has_section(&self, id: &str) -> bool {
+        self.sections.contains_key(id)
+    }
+
+    /// Builds a registered section from the global registry without holding a global borrow.
+    pub fn build_section_global(id: &str, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+        let build = Rc::clone(cx.try_global::<Self>()?.sections.get(id)?);
+        build(window, cx)
     }
 
     pub fn contains(&self, id: &SettingsPageId) -> bool {

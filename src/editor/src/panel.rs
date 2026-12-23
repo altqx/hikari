@@ -4301,4 +4301,5 @@ pub fn register_editor_panel(cx: &mut App) {
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(EditorPanelRegistration);
     });
+    crate::tag_button_settings::register_tag_button_settings(cx);
 }
