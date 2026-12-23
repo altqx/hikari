@@ -436,11 +436,13 @@ fn results_from_a_replaced_source_are_stale() {
         }),
     );
 
-    assert_eq!(
-        old_rx
-            .recv_timeout(Duration::from_secs(30))
-            .expect("old frame"),
-        Err(SourceError::Stale)
+    let old = old_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("old frame");
+    assert!(
+        matches!(&old, Err(SourceError::Stale))
+            || old.as_ref().is_ok_and(|frame| frame.generation == 1),
+        "a late answer is stale, one before the switch is the old video's"
     );
     let reopened = reopen_rx
         .recv_timeout(Duration::from_secs(30))

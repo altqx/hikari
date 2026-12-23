@@ -555,6 +555,10 @@ impl FolderListing {
         let mut entries =
             legacy_dir::entries(folder, pattern, kind | self.shown).unwrap_or_default();
         entries.retain(|path| !path.is_symlink());
+        entries.sort_by_cached_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        });
         entries
     }
 
