@@ -5114,6 +5114,7 @@ dependencies = [
  "hikari-document",
  "hikari-editor-core",
  "hikari-export",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",
  "hikari-node-effects",
