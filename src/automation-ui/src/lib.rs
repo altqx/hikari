@@ -65,9 +65,9 @@ pub use repeat::{
 };
 pub use runtime::{
     ApprovedScript, ApprovedScriptEnd, AskedAbout, AutomationRuntime, AutomationRuntimeConfig,
-    AutomationRuntimeEvent, AutomationRuntimeHandle, FinishedRun, MacroNotice, MacroOutcome,
-    MacroRequest, MediaAnswers, NotStarted, ScriptAnswer, ScriptNotStarted, ScriptQuestion,
-    edit_script,
+    AutomationRuntimeEvent, AutomationRuntimeHandle, FinishedRun, FrameReply, MacroMediaHandle,
+    MacroMediaSource, MacroNotice, MacroOutcome, MacroRequest, MediaAnswers, MediaPlace,
+    NotStarted, ScriptAnswer, ScriptNotStarted, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
