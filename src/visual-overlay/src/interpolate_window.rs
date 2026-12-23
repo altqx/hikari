@@ -739,6 +739,9 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).apply_focus.clone());
+    if !view.read(cx).can_apply() {
+        spec.initial_focus = Some(view.read(cx).focus.clone());
+    }
     spec.on_enter = Some(Rc::new(move |_, cx| {
         if let Some(view) = enter.upgrade() {
             view.update(cx, |this, cx| this.apply(cx));

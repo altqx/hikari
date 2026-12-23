@@ -14,7 +14,7 @@ use hikari_motion_data::{
     extrapolate_moves, revert_motion, worst_confidence,
 };
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::CheckBox;
+use hikari_shell::controls::{CheckBox, focus_as_tab};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
     LocaleDirectionExt as _, Modality, SettingsHandle, WorkspaceHandle, colour_to_rgba,
@@ -347,7 +347,8 @@ impl DataField {
             let focus = area.read(cx).focus_handle(cx);
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
-        if *area.read(cx).value() != *field.text {
+        let shown = area.read(cx);
+        if !shown.is_composing() && *shown.value() != *field.text {
             let text = field.text.clone();
             area.update(cx, |area, cx| area.set_value(text, window, cx));
         }
@@ -1252,6 +1253,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
 pub struct ExtendTrackingWindow {
     numbers: NumberBoxes<Self>,
     focus: FocusHandle,
+    took_first_focus: bool,
     extend_focus: FocusHandle,
     handle: DialogHandle,
     at: Opening,
@@ -1405,6 +1407,19 @@ impl Render for ExtendTrackingWindow {
             width: 170.0,
         };
         let dir = program_direction(cx);
+        let frames = Number {
+            id: "extend-tracking-frames",
+            name_id: "tracking-frames-to-add",
+            value: self.frames,
+            enabled: true,
+        };
+        let frames = self.numbers.show(frames, Self::set_frames, window, cx);
+        if self.focus.is_focused(window) && !self.took_first_focus {
+            self.took_first_focus = true;
+            if let Some(focus) = self.numbers.focus_handle("extend-tracking-frames", cx) {
+                window.defer(cx, move |window, cx| focus_as_tab(&focus, window, cx));
+            }
+        }
         column(10.0, dir)
             .id("extend-tracking")
             .track_focus(&self.focus)
@@ -1416,17 +1431,7 @@ impl Render for ExtendTrackingWindow {
                             .pe_for(dir, px(4.0))
                             .child(translate(cx, "tracking-add")),
                     )
-                    .child(self.numbers.show(
-                        Number {
-                            id: "extend-tracking-frames",
-                            name_id: "tracking-frames-to-add",
-                            value: self.frames,
-                            enabled: true,
-                        },
-                        Self::set_frames,
-                        window,
-                        cx,
-                    ))
+                    .child(frames)
                     .child(translate(cx, "tracking-frames-00d2b19d"))
                     .child(combo_box(at, cx, |view: &mut Self, index, cx| {
                         view.after = index == 1;
@@ -1516,6 +1521,7 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
         ExtendTrackingWindow {
             numbers: NumberBoxes::default(),
             focus: cx.focus_handle(),
+            took_first_focus: false,
             extend_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
             at,

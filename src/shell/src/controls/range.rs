@@ -363,8 +363,12 @@ impl RenderOnce for Slider {
                 let fraction = slider_fraction(bounds.bottom() - at.y, bounds.size.height);
                 snap(min + fraction * (max - min), min, max, step)
             } else {
-                let (left, right) = if mirrored { (max, min) } else { (min, max) };
-                slider_value_at(at.x, bounds, left, right, step)
+                let x = if mirrored {
+                    bounds.left() + bounds.right() - at.x
+                } else {
+                    at.x
+                };
+                slider_value_at(x, bounds, min, max, step)
             }
         };
         let press = drag.clone();
@@ -1064,16 +1068,19 @@ fn scroll_to(
 mod tests {
     use gpui::{Modifiers, PlatformInput, TestAppContext};
 
+    use hikari_i18n::Pseudo;
+
     use super::*;
     use crate::theme_bridge::ensure_theme_initialized;
+    use crate::{I18nEntity, I18nHandle};
 
-    struct SliderAt(f64);
+    struct SliderAt(f64, f64);
 
     impl Render for SliderAt {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let view = cx.entity();
             let slider = Slider::new("slider", self.0, 0.0, 100.0)
-                .step(1.0)
+                .step(self.1)
                 .on_change(move |value, _, cx| {
                     view.update(cx, |this, cx| {
                         this.0 = value;
@@ -1089,7 +1096,7 @@ mod tests {
     #[gpui::test]
     fn click_released_before_the_next_paint_ends_the_drag(cx: &mut TestAppContext) {
         cx.update(ensure_theme_initialized);
-        let (view, cx) = cx.add_window_view(|_, _| SliderAt(0.0));
+        let (view, cx) = cx.add_window_view(|_, _| SliderAt(0.0, 1.0));
         cx.run_until_parked();
         let position = point(px(56.0), px(7.0));
         cx.update(|window, cx| {
@@ -1121,6 +1128,26 @@ mod tests {
         cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.0), 80.0);
+    }
+
+    #[gpui::test]
+    fn a_mirrored_slider_counts_its_steps_from_its_least_value(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|cx| {
+                let mut i18n = I18nEntity::bundled();
+                i18n.set_pseudo(Pseudo::RightToLeft, cx);
+                i18n
+            });
+            cx.set_global(I18nHandle(i18n));
+        });
+        let (view, cx) = cx.add_window_view(|_, _| SliderAt(50.0, 3.0));
+        cx.run_until_parked();
+        for (x, expected) in [(106.0, 0.0), (81.0, 24.0), (6.0, 99.0)] {
+            let at = point(px(x), px(7.0));
+            cx.simulate_click(at, Modifiers::default());
+            assert_eq!(view.read_with(cx, |view, _| view.0), expected, "x {x}");
+        }
     }
 
     struct UprightSlider(f64);

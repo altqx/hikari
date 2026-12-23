@@ -366,6 +366,7 @@ pub(crate) struct Segmented {
     pub(crate) current: usize,
     pub(crate) enabled: bool,
     pub(crate) fill: bool,
+    pub(crate) height: f32,
 }
 
 pub(crate) fn segmented(shown: Segmented, on_pick: SegmentPick, window: &Window) -> Div {
@@ -381,8 +382,9 @@ pub(crate) fn segmented(shown: Segmented, on_pick: SegmentPick, window: &Window)
     });
     let buttons = SegmentedButtons::new(shown.id, segments.collect(), shown.current)
         .disabled(!shown.enabled)
+        .height(shown.height)
         .on_activate(move |index, window, cx| on_pick(index, window, cx));
-    let group = div().h(px(ThemeMetrics::CONTROL_HEIGHT));
+    let group = div().h(px(shown.height));
     if shown.fill {
         group.w_full().child(buttons.shortens())
     } else {
@@ -520,6 +522,7 @@ impl Render for TopBar {
             current: 1,
             enabled: true,
             fill: false,
+            height: 28.0,
         };
         let mode = segmented(
             mode,
@@ -534,8 +537,7 @@ impl Render for TopBar {
                 }
             }),
             window,
-        )
-        .h(px(28.0));
+        );
         let leave = translate(cx, "video-leave-full-screen");
         let esc = translate(cx, "visual-tools-key-esc");
         let leave_tip = tip_with_key(&leave, "VIDEO_FULL_SCREEN", &esc, cx);

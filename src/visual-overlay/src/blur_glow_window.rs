@@ -3,14 +3,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle, Focusable,
-    IntoElement, MouseButton, Pixels, Render, Rgba, SharedString, Stateful, Subscription, Task,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EntityId, FocusHandle,
+    Focusable, IntoElement, MouseButton, Pixels, Render, Rgba, SharedString, Stateful,
+    Subscription, Task, Window, div, prelude::*, px, rgb,
 };
+use hikari_a11y::ControlA11yExt as _;
 use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::controls::{CheckBox, FieldAlign, Segment, SegmentedButtons};
+use hikari_shell::controls::{
+    CheckBox, ControlColours, FieldAlign, Segment, SegmentedButtons, drawn_button, rgba,
+};
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandRegistry, DialogContent,
     DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, PreviewSource, SettingsHandle,
@@ -928,9 +931,10 @@ impl BlurGlowWindow {
         id: impl Into<gpui::ElementId>,
         enabled: bool,
         tip: SharedString,
-        p: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let p = Palette::of(cx);
         let colour = self.colour_text(target);
         let inner = match (colour.is_empty(), rgb_of(&colour)) {
             (false, Some(rgb)) => div().size_full().rounded(px(3.0)).bg(rgba_of(rgb)),
@@ -947,8 +951,35 @@ impl BlurGlowWindow {
         };
         let open = self.colouring(target);
         let bounds = BoundsCell::default();
-        let mut el = div()
-            .id(id)
+        let press = {
+            let bounds = bounds.clone();
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if !this.colouring(target) {
+                    let anchor = bounds.get();
+                    // MUST KILL: opening at once would hand the last swatch's queued Preview to this one
+                    cx.defer_in(window, move |this, _, cx| {
+                        this.open_colour(target, anchor, cx);
+                    });
+                }
+            }
+        };
+        let (face, focused) = if enabled {
+            let press = press.clone();
+            let by_key = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    press(this, window, cx);
+                }
+            });
+            drawn_button(id, tip.clone(), by_key, window, cx)
+        } else {
+            (div().id(id).a11y_button(tip.clone()), false)
+        };
+        let inner_edge = if focused {
+            rgba(ControlColours::active(cx).focus)
+        } else {
+            p.line
+        };
+        let mut el = face
             .flex_none()
             .w(px(34.0))
             .h(px(24.0))
@@ -965,7 +996,7 @@ impl BlurGlowWindow {
             .bg(p.raised)
             .relative()
             .tooltip(tip_builder(tip))
-            .child(inner.border_1().border_color(p.line))
+            .child(inner.border_1().border_color(inner_edge))
             .child(bounds_probe(bounds.clone(), None));
         if !enabled {
             el = el.opacity(0.5);
@@ -973,13 +1004,7 @@ impl BlurGlowWindow {
             el = el.cursor_pointer().on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    if !this.colouring(target) {
-                        let anchor = bounds.get();
-                        // MUST KILL: opening at once would hand the last swatch's queued Preview to this one
-                        cx.defer_in(window, move |this, _, cx| {
-                            this.open_colour(target, anchor, cx);
-                        });
-                    }
+                    press(this, window, cx);
                     cx.stop_propagation();
                 }),
             );
@@ -1096,7 +1121,7 @@ impl Render for BlurGlowWindow {
                     ("layers-glow-colour", row),
                     true,
                     numbered(tip, cx),
-                    &p,
+                    window,
                     cx,
                 ));
                 alphas = alphas.child(self.field(
@@ -1281,7 +1306,7 @@ impl Render for BlurGlowWindow {
                         "layers-second-colour",
                         second_on,
                         second_tip,
-                        &p,
+                        window,
                         cx,
                     )),
             );
@@ -1325,7 +1350,7 @@ impl Render for BlurGlowWindow {
                 "layers-near-colour",
                 true,
                 near_tip,
-                &p,
+                window,
                 cx,
             );
             let far = self.swatch(
@@ -1333,7 +1358,7 @@ impl Render for BlurGlowWindow {
                 "layers-far-colour",
                 true,
                 far_tip,
-                &p,
+                window,
                 cx,
             );
             let near_alpha = self.field(
@@ -1502,6 +1527,9 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).build_focus.clone());
+    if !view.update(cx, |this, cx| this.status(cx).can_apply) {
+        spec.initial_focus = Some(view.read(cx).focus.clone());
+    }
     spec.on_enter = Some(Rc::new(move |_, cx| {
         if let Some(view) = enter.upgrade() {
             view.update(cx, |this, cx| this.build(cx));
