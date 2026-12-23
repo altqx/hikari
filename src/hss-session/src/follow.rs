@@ -49,12 +49,7 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
         return true;
     };
     let sources = effect_sources(&binding.hss);
-    let noted = binding.hss.blocks.iter().filter_map(|block| match block {
-        HssBlock::Note(note) => note.line.as_ref(),
-        _ => None,
-    });
-    let noted: HashSet<&HssId> = noted.collect();
-    if sources.is_empty() && noted.is_empty() {
+    if sources.is_empty() {
         return true;
     }
 
@@ -68,7 +63,7 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
         .filter(|&&line| after.line(line).is_none() && before.line(line).is_some())
         .filter(|line| !is_part(line))
         .filter_map(|&line| binding.hss_id(line))
-        .filter(|id| sources.contains(id) || noted.contains(id))
+        .filter(|id| sources.contains(id))
         .collect();
     let copied: Vec<(LineId, HssId)> = after
         .copies()
@@ -131,9 +126,6 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
                     }
                     None => {}
                 },
-                HssBlock::Note(note) if note.line.as_ref().is_some_and(|l| removed.contains(l)) => {
-                    note.line = None;
-                }
                 _ => {}
             }
             hss.blocks.push(block);

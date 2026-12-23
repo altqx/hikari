@@ -2,7 +2,7 @@ use crate::binding::HssBinding;
 use crate::project::{KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::same_locked_line;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssBlock, HssDocument, HssHeader, HssId, KaraokeBlock, NoteBlock};
+use hikari_hss::{HssBlock, HssDocument, HssHeader, HssId, KaraokeBlock};
 use hikari_subtitle::{Line, LineId, NativeSource, SharedLine};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,14 +42,6 @@ fn same_placed_block(before: &HssBlock, after: &HssBlock) -> bool {
         (HssBlock::Karaoke(before), HssBlock::Karaoke(after)) => {
             before.id == after.id && before.group == after.group
         }
-        (HssBlock::Note(before), HssBlock::Note(after)) => {
-            let line = after.line.clone();
-            *after
-                == NoteBlock {
-                    line,
-                    ..before.clone()
-                }
-        }
         _ => before == after,
     }
 }
@@ -83,7 +75,7 @@ fn mark_changed(before: &HssDocument, after: &mut HssDocument) {
     for block in &mut after.blocks {
         let offset = block.meta().map(|meta| meta.span.offset);
         let as_read = offset.and_then(|offset| read.get(&offset));
-        if (is_editable(block) || matches!(block, HssBlock::Karaoke(_) | HssBlock::Note(_)))
+        if (is_editable(block) || matches!(block, HssBlock::Karaoke(_)))
             && as_read.is_none_or(|read| **read != *block)
             && let Some(meta) = block.meta_mut()
         {
@@ -98,8 +90,7 @@ fn mark_changed(before: &HssDocument, after: &mut HssDocument) {
 /// Changes a `.hss` Document's templates, graphs, effects, motion, chapters, editions, mux blocks and karaoke, and
 /// the header's `seed:` and `engine:`. Run it in a Command, so that undo brings them back.
 ///
-/// Karaoke blocks can change but not come, go or move to another group; their Lines in the Document follow. Of a note
-/// only its `line:` can change.
+/// Karaoke blocks can change but not come, go or move to another group; their Lines in the Document follow.
 /// [`HssBinding::hss`] then gives the changed blocks. On an error the Document is unchanged.
 pub fn edit_hss<E>(
     document: &mut SubtitleDocument,

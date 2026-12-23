@@ -337,6 +337,43 @@ fn reroll_and_remove_change_only_their_blocks() {
 }
 
 #[test]
+fn bake_and_remove_leave_the_other_lines_of_a_motion_block_moving() {
+    const MOVING: &str = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> One
+
+@k3m5x2qb 3 4
+style: Default
+> Two
+
+[motion m3m6k2qa]
+source: k3m5x2qa
+source: k3m5x2qb
+track:
+  0 0 100 100 0
+";
+    let opened = open(MOVING, &includes());
+    let (before, made) = compiled(&opened);
+    let one = id_of(&opened, "k3m5x2qa");
+
+    let mut baked = opened.clone();
+    assert_eq!(bake(&mut baked, &made, &[one]).unwrap().line_count(), 2);
+    let mut removed = opened.clone();
+    assert_eq!(remove_effects(&mut removed, &[one]), Ok(1));
+    for doc in [&baked, &removed] {
+        let left = compiled(doc).1;
+        let left: Vec<&str> = left.lines.keys().map(|id| id.as_str()).collect();
+        assert_eq!(left, ["k3m5x2qb"]);
+    }
+    assert_eq!(compiled(&baked).0, before);
+}
+
+#[test]
 fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     let mut session = DocumentSession::new(open(SOURCE, &includes()), false);
     let shown = |doc: &SubtitleDocument, id: &str| -> Vec<String> {

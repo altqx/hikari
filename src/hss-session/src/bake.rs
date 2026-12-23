@@ -147,17 +147,16 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// The Lines the block that makes `source` works on: they share it, so they are baked together.
+    /// The Lines the effect of `source` works on together, so they are baked together. Motion works on each by itself.
     fn baked_with(&self, source: &'a HssId) -> (Option<usize>, Vec<&'a HssId>) {
         let Some(&at) = self.generators.get(source) else {
             return (None, vec![source]);
         };
-        let sources = match &self.hss.blocks[at] {
-            HssBlock::Effect(effect) => &effect.sources,
-            HssBlock::Motion(motion) => &motion.sources,
-            _ => return (None, vec![source]),
+        let HssBlock::Effect(effect) = &self.hss.blocks[at] else {
+            return (None, vec![source]);
         };
-        let own = sources
+        let own = effect
+            .sources
             .iter()
             .filter(|source| self.generators.get(source) == Some(&at));
         (Some(at), own.collect())
@@ -454,7 +453,8 @@ pub fn bake_all(
     Ok(Baked { left, ..baked })
 }
 
-/// Removes the effect and motion blocks of `sources`, which stay as ordinary Lines. Gives how many blocks went.
+/// Removes the effects of `sources`, which stay as ordinary Lines, and takes them out of their motion blocks, whose
+/// other Lines keep moving. Gives how many blocks changed.
 pub fn remove_effects(
     document: &mut SubtitleDocument,
     sources: &[LineId],
@@ -467,11 +467,17 @@ pub fn remove_effects(
         let at = generators.get(id);
         blocks.insert(*at.ok_or(GeneratedEditError::NothingGenerated(*line))?);
     }
+    let count = blocks.len();
+    blocks.retain(|at| matches!(binding.hss.blocks[*at], HssBlock::Effect(_)));
+    let is_motion = |block: &HssBlock| matches!(block, HssBlock::Motion(_));
+    let moves = |id: &HssId| is_motion(&binding.hss.blocks[generators[id]]);
+    let still: Vec<HssId> = ids.iter().map(|(_, id)| id.clone()).filter(moves).collect();
     edit_hss(document, |hss| {
         remove_blocks(hss, &blocks);
+        release_sources(hss, &still, is_motion);
         Ok(())
     })?;
-    Ok(blocks.len())
+    Ok(count)
 }
 
 fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {

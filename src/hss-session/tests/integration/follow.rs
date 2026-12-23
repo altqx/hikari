@@ -34,11 +34,6 @@ style: Default
 style: Default
 > Plain
 
-[note n2c5m7qa] 1
-line: k3m5x2qa
-kind: qc
-> Too bright
-
 [effect e2c5m7qa] layers
 source: k3m5x2qa
 border
