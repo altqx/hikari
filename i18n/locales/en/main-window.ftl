@@ -221,6 +221,7 @@ main-window-writes-a-copy-of-the = Writes a copy of the document in another form
 
 main-window-export-as = &Export as…
 main-window-convert-to-hss = Con&vert to .hss…
+main-window-shows-generated-lines = Shows the lines that templates, graphs, effects and motion make. Off, the picture and the Grid show the lines they are made from.
 main-window-turns-this-ass-into-a = Turns this .ass into a HikariSub Source file, which keeps karaoke, effects, notes and groups as they are.
 main-window-mux-to-mkv = &Mux to MKV…
 main-window-puts-the-video-and-these = Puts the video and these subtitles in one MKV file.
@@ -282,6 +283,17 @@ main-window-builds-the-layers-again-with = Builds the layers again with the valu
 main-window-build-layers-with-the-last = Build layers with the &last values
 
 main-window-t-ypesetting-graph = T&ypesetting graph…
+main-window-generated-lines = &Generated lines
+main-window-bake-all = &Bake all
+main-window-reroll-all = &Reroll all
+main-window-update-rules = &Update rules…
+
+main-window-run-templates = Run &templates
+main-window-bakes-every-generated-line = Turns every generated line into an ordinary line you can edit. The karaoke and effects they came from stop making lines.
+main-window-rerolls-every-generated-line = Makes every generated line that uses random numbers again, with new ones
+main-window-updates-the-rules = Makes this file’s generated lines with this version’s rules
+
+main-window-runs-the-templates = Runs this file’s karaoke templates again. If they hold code you haven’t allowed yet, it asks first.
 
 main-window-notes-from-a-qc-pass = Notes from a QC pass, kept in the file, with the lines they mark
 

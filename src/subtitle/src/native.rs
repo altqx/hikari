@@ -90,6 +90,12 @@ pub trait NativeFormat: Any + Send + Sync {
         before: &Document<SharedLine>,
         after: &Document<SharedLine>,
     ) -> Vec<LockedLine>;
+
+    /// Brings what the format holds beside the Lines in line with `after`, an edited copy of `before`: nothing names
+    /// a Line that is gone, and a [copy](Document::mark_copy) has what its original has. `false` refuses the edit.
+    fn follow(&self, _before: &Document<SharedLine>, _after: &mut Document<SharedLine>) -> bool {
+        true
+    }
 }
 
 /// The [`NativeFormat`] of a Document. Every clone and undo step of the Document shares it.

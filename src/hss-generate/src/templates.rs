@@ -7,21 +7,26 @@ use hikari_automation::{
 };
 use hikari_document::Selection;
 use hikari_hss::{
-    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssId, KaraokeBlock,
-    MadePlace, TemplateBlock, TemplateKind, TemplateLines, TemplaterKind,
+    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssBlock, HssId,
+    KaraokeBlock, MadePlace, TemplateBlock, TemplateKind, TemplaterKind,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, MacroInfoLine, MacroResult, MacroSnapshot,
     MacroStyleLine, MadeAt,
 };
 use hikari_subtitle::{LineId, StyleRecord};
-use std::sync::Arc;
+use std::collections::BTreeMap;
 use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const STOP_CHECK: Duration = Duration::from_millis(50);
 
 type Failed = (HssId, GeneratorFailure);
+type TemplateLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
+
+#[derive(Default)]
+struct OneRun(OnceLock<Result<Option<TemplateLines>, CompileError>>);
 
 struct Run<'a> {
     templates: &'a [&'a TemplateBlock],
@@ -31,9 +36,31 @@ struct Run<'a> {
     karaoke_of_line: Vec<(usize, Option<&'static str>)>,
 }
 
-/// Runs the templates over all the karaoke, in one Lua state for each templater. `None` when this
-/// version lacks a templater that the file asks for.
+/// The templates' lines of one karaoke block. They run once, over all the file's karaoke. `None`
+/// when this version lacks a templater that the file asks for.
 pub(crate) fn lines(
+    templates: &[&TemplateBlock],
+    karaoke: &KaraokeBlock,
+    ctx: &GeneratorContext<'_>,
+    inputs: &Inputs,
+) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+    let run = ctx.run.shared::<OneRun>();
+    let made = run.0.get_or_init(|| {
+        let sung = ctx.blocks.iter().filter_map(|block| match block {
+            HssBlock::Karaoke(karaoke) if !karaoke.comment => Some(karaoke),
+            _ => None,
+        });
+        run_all(templates, &sung.collect::<Vec<_>>(), ctx, inputs)
+    });
+    let of_block = |made: &TemplateLines| made.get(&karaoke.id).cloned().unwrap_or_default();
+    match made {
+        Ok(made) => Ok(made.as_ref().map(of_block)),
+        Err(error) => Err(error.clone()),
+    }
+}
+
+/// Runs the templates over all the karaoke, in one Lua state for each templater.
+fn run_all(
     templates: &[&TemplateBlock],
     karaoke: &[&KaraokeBlock],
     ctx: &GeneratorContext<'_>,

@@ -559,6 +559,7 @@ fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
                         let Some(new_id) = doc.insert_line_after(anchor, &source) else {
                             break;
                         };
+                        doc.mark_copy(new_id, *id);
                         anchor = new_id;
                         inserted += 1;
                     }

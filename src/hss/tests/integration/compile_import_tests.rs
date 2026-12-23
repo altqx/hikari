@@ -4,8 +4,8 @@ use hikari_hss::{
     EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock, HssBlock,
     HssDiagnosticKind, HssId, ImportOptions, IncludeError, IncludeResolver, KaraokeBlock,
     KaraokeTag, MotionBlock, NoopGeneratorProvider, NoteKind, SOURCE_STAMP_KEY, TemplateBlock,
-    TemplateLines, TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed,
-    encode_hss, import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
+    TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed, encode_hss,
+    import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
 };
 use hikari_subtitle::{DocumentTime, Line, LineFields, Record, SectionKind};
 use std::collections::HashMap;
@@ -60,10 +60,9 @@ impl GeneratorProvider for RecordingGenerator {
     fn run_templates(
         &self,
         templates: &[&TemplateBlock],
-        karaoke: &[&KaraokeBlock],
+        karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<TemplateLines>, CompileError> {
-        let karaoke = karaoke[0];
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
         let seed = derive_line_seed(
             &ctx.block_seed(templates[0].seed.as_ref()),
             &templates[0].id,
@@ -74,7 +73,7 @@ impl GeneratorProvider for RecordingGenerator {
             seed,
             lua_seed_53(seed),
         ));
-        let line = GeneratedAssLine {
+        Ok(Some(vec![GeneratedAssLine {
             comment: false,
             layer: 5,
             start: karaoke.start,
@@ -88,11 +87,7 @@ impl GeneratorProvider for RecordingGenerator {
             text: "Generated karaoke".to_owned(),
             extradata: Vec::new(),
             place: None,
-        };
-        Ok(Some(TemplateLines::from([(
-            karaoke.id.clone(),
-            vec![line],
-        )])))
+        }]))
     }
 
     fn run_graph(

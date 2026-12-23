@@ -1,4 +1,5 @@
 use gpui::{AnyView, WindowId};
+use hikari_document::DocumentId;
 use hikari_shell::{CompareKey, HeldKey, VideoCover, VideoCoverHandle, after_blur};
 
 use super::*;
@@ -33,8 +34,22 @@ impl VideoPanelView {
     }
 
     fn send_compare_key(&self, key: CompareKey, cx: &mut Context<Self>) -> bool {
-        self.installed_cover(cx)
-            .is_some_and(|(cover, window)| cover.compare_key(key, window, cx))
+        let cover = self.installed_cover(cx);
+        cover.is_some_and(|(cover, window)| cover.compare_key(key, window, cx))
+            || self.compare_generated_lines(key == CompareKey::Pressed, cx)
+    }
+
+    pub(super) fn compare_generated_lines(&self, is_held: bool, cx: &mut Context<Self>) -> bool {
+        let document = self.document_with_generated_lines(cx);
+        let compared = document.filter(|_| is_held);
+        GeneratedLinesStore::global(cx).update(cx, |store, cx| store.compare(compared, cx));
+        document.is_some()
+    }
+
+    pub(super) fn document_with_generated_lines(&self, cx: &App) -> Option<DocumentId> {
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let document = workspace.active_in(self.shell)?;
+        generated_lines(document, cx).map(|_| document)
     }
 
     pub(super) fn compare_key_down(

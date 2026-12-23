@@ -6,7 +6,7 @@ use hikari_hss::{
     TextDirection, compile_to_ass,
 };
 use hikari_subtitle::{Line, LineId};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// `blocks` as the ASS Document an `.ass` tool would find them in: the file's Script Info and
@@ -19,16 +19,38 @@ pub fn source_document(
     Ok(compiled_sources(blocks, ctx)?.0)
 }
 
+/// The data of every Line of the file, with its place in the file.
+#[derive(Default)]
+struct DataOfLines(OnceLock<HashMap<HssId, Vec<(usize, AssExtraDataEntry)>>>);
+
+impl DataOfLines {
+    fn of(&self, file: &HssDocument) -> &HashMap<HssId, Vec<(usize, AssExtraDataEntry)>> {
+        self.0.get_or_init(|| {
+            let every_data = file.blocks.iter().filter_map(|block| match block {
+                HssBlock::Ass(ass) => Some(&ass.data),
+                _ => None,
+            });
+            let mut by_line: HashMap<_, Vec<_>> = HashMap::new();
+            for (at, entry) in every_data.flatten().enumerate() {
+                let of_line = by_line.entry(entry.line_id.clone()).or_default();
+                of_line.push((at, entry.clone()));
+            }
+            by_line
+        })
+    }
+}
+
 fn data_of(blocks: &[HssBlock], ctx: &GeneratorContext<'_>) -> Vec<AssExtraDataEntry> {
+    let data = ctx.run.shared::<DataOfLines>();
+    let data = data.of(ctx.doc);
     let ids: HashSet<&HssId> = blocks.iter().filter_map(HssBlock::id).collect();
-    let every_data = ctx.doc.blocks.iter().filter_map(|block| match block {
-        HssBlock::Ass(ass) => Some(&ass.data),
-        _ => None,
-    });
-    let of_blocks = every_data
+    let mut found: Vec<_> = ids
+        .iter()
+        .filter_map(|id| data.get(*id))
         .flatten()
-        .filter(|entry| ids.contains(&entry.line_id));
-    of_blocks.cloned().collect()
+        .collect();
+    found.sort_by_key(|(at, _)| *at);
+    found.into_iter().map(|(_, entry)| entry.clone()).collect()
 }
 
 fn compiled_sources(
@@ -121,26 +143,7 @@ impl WholeFile {
 
 /// A Line a tool made, as compile takes it.
 pub fn generated_line(line: &Line) -> GeneratedAssLine {
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    GeneratedAssLine {
-        comment: line.comment,
-        layer: line.layer.value,
-        start: line.start.value,
-        end: line.end.value,
-        style: text(&line.style),
-        actor: text(&line.actor),
-        margin_left: line.margin_left.value,
-        margin_right: line.margin_right.value,
-        margin_vertical: line.margin_vertical.value,
-        effect: text(&line.effect),
-        text: text(&line.text),
-        extradata: line
-            .extra
-            .iter()
-            .map(|entry| (text(&entry.key), entry.value.clone()))
-            .collect(),
-        place: None,
-    }
+    GeneratedAssLine::from(line)
 }
 
 #[cfg(test)]

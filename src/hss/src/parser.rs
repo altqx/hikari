@@ -4508,6 +4508,7 @@ fn is_known_effect_field(kind: &EffectKind, key: &str) -> bool {
                 | "accel"
                 | "blend"
                 | "shape"
+                | "mask"
                 | "spacing"
                 | "thickness"
                 | "centre"

@@ -59,9 +59,16 @@ hss-saved-without-ass = Saved { $file }, but not { $ass }
 
 hss-ass-is-another-file = { $ass } wasn’t made from a .hss file, so it stays as it is. Rename or move it to have an .ass written here.
 
+hss-ass-was-changed = { $ass } was changed in another program, so it stays as it is.
+
 hss-ass-not-written = { $ass } couldn’t be written. If there was one before, it is unchanged.
 
-hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
+hss-making-lines = { $count ->
+    [one] Making { $count } line…
+   *[other] Making { $count } lines…
+}
+
+hss-stop-making-lines = Cancel
 
 hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
@@ -264,3 +271,223 @@ hss-problem-change-without-line = This change has no generated line any more, so
 hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
 
 hss-problem-script-found = The script { $file } was found beside the file.
+
+hss-generated-lines = Generated lines
+
+# { $line } is the number of the source line
+hss-bake-bar = This line is made from line { $line }.
+
+hss-bake-bar-edit = Edit line { $line }
+
+# Keeps the line generated and stores the change beside its source
+hss-bake-bar-change = Change only this line
+
+hss-bake-bar-bake = Bake into ordinary lines
+
+hss-generated-bake = Bake
+
+hss-generated-bake-all = Bake all
+
+hss-generated-reroll = Reroll
+
+hss-generated-reroll-all = Reroll all
+
+hss-generated-remove = Remove effect
+
+hss-generated-undo = Undo
+
+hss-edit-gradient = Edit gradient…
+
+hss-edit-layers = Edit layers…
+
+hss-edit-motion = Edit motion…
+
+hss-edit-graph = Edit node graph…
+
+hss-edit-template = Edit template…
+
+hss-remove-gradient = Remove gradient
+
+hss-remove-layers = Remove layers
+
+hss-remove-frames = Remove frames
+
+hss-remove-motion = Remove motion
+
+hss-bar-ass-was-changed = { $ass } was changed in another program. Making its lines again would lose those changes.
+
+hss-bar-bake-the-edits = Bake the edits
+
+hss-bar-make-them-again = Make them again…
+
+hss-make-the-lines-again = Make the lines again?
+
+hss-changes-in-the-ass-are-lost = The changes in { $ass } are lost.
+
+hss-make-them-again = Make them again
+
+hss-baked-lines = { $count ->
+    [one] Baked { $count } line
+   *[other] Baked { $count } lines
+}
+
+# Shown under “Baked 97 lines”
+hss-baked-left = { $count ->
+    [one] The lines of { $count } source stay generated: they aren’t made yet, or an included file has the source.
+   *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
+}
+
+hss-update-rules = Update rules
+
+hss-update-rules-title = Update the rules?
+
+hss-update-rules-text = Generated lines may look a little different. You can undo this.
+
+hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
+
+hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
+
+hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
+
+hss-generated-read-only = This file is read-only.
+
+hss-generated-no-seed = Nothing changed: the system gave no random numbers.
+
+hss-only-in-hss = Only a .hss file has these.
+
+hss-generated-none = This file has nothing that makes lines.
+
+hss-generated-none-selected = The selected lines have nothing to do this with.
+
+hss-rules-are-newest = This file already has this version’s rules.
+
+hss-edits-not-baked = Couldn’t bake the edits
+
+hss-file-and-ass-are-unchanged = The .hss and the .ass are unchanged.
+hss-bar-no-include = { $file } can’t be found, so its lines and styles are missing here.
+
+hss-bar-include-unused = { $file } can’t be used, so its lines and styles are missing here. { $why }
+
+hss-bar-find-file = Find file…
+
+hss-bar-remove-include = Remove from this file
+
+hss-include-not-changed = Nothing was changed. { $why }
+
+hss-include-must-be-inside = Included files must be in the project folder.
+
+hss-include-stale = The document changed meanwhile. Try again.
+
+hss-step-find-include = Find an included file
+
+hss-step-remove-include = Remove an included file
+
+hss-problem-unreadable = This file can’t be read.
+
+hss-problem-no-file = There is no file { $file }.
+
+hss-problem-full-path = { $file } is a full path. A .hss names its files from its own folder.
+
+hss-problem-outside = { $file } is outside the project folder, so it isn’t read.
+
+hss-problem-not-a-file = { $file } isn’t a file.
+
+hss-problem-includes-too-large = The included files are too many or too large.
+
+hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
+
+hss-compile-warning = Warning: { $text }
+
+hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.
+
+hss-compile-only-for-ass = { $option } works only for ASS.
+
+hss-compile-over-its-source = The .hss is made of this file, so it wasn’t replaced. Choose another name.
+
+hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
+
+hss-problem-cant-make-lines = HikariSub can’t make lines from this block yet.
+
+hss-problem-lua-not-allowed = This block runs Lua that hasn’t been allowed for this file.
+
+hss-problem-lines-stopped = Making the lines of this block was stopped.
+
+hss-problem-no-frame-times = This block needs the frame times of a video. Open the video of this file.
+
+hss-problem-bad-field = The “{ $field }” of this block is missing or can’t be used.
+
+hss-problem-script = This block’s script failed: { $text }
+
+hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
+
+hss-effect-not-split = Not split into frames
+
+hss-effect-other-generator = Another effect already makes lines from one of these. Bake or remove it first.
+
+hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
+
+hss-effect-not-saved = The effect can’t be added to this file.
+
+hss-slow-to-play = { $count ->
+    [one] Slow to play: { $count } line
+   *[other] Slow to play: { $count } lines
+}
+
+hss-slow-menu = Slow to play
+
+hss-slow-detail = { $ms } ms a frame, { $budget } available
+
+hss-slow-looking = Looking for quicker settings…
+
+hss-slow-nothing-quicker = No setting makes it quicker
+
+hss-slow-ignore = Don’t warn about this line
+
+hss-quicker-way = { $change }: { $ms } ms less a frame
+
+hss-quicker-strips = Strips { $to } wide instead of { $from }
+
+hss-quicker-spacing = Mask lines { $to } apart instead of { $from }
+
+hss-quicker-glows = { $to ->
+    [one] { $to } glow instead of { $from }
+   *[other] { $to } glows instead of { $from }
+}
+
+hss-quicker-shadow = { $to ->
+    [one] Shadow in { $to } step instead of { $from }
+   *[other] Shadow in { $to } steps instead of { $from }
+}
+
+hss-quicker-shadow-steps = { $to ->
+    [one] Shadow in { $to } step
+   *[other] Shadow in { $to } steps
+}
+
+hss-quicker-loop = { $to ->
+    [one] The template’s loop runs once instead of { $from } times
+   *[other] The template’s loop runs { $to } times instead of { $from }
+}
+
+hss-quicker-named-loop = { $to ->
+    [one] The loop “{ $name }” runs once instead of { $from } times
+   *[other] The loop “{ $name }” runs { $to } times instead of { $from }
+}
+
+hss-quicker-copies = { $to ->
+    [one] The node “{ $node }” makes { $to } copy instead of { $from }
+   *[other] The node “{ $node }” makes { $to } copies instead of { $from }
+}
+
+hss-quicker-bar = Preview: { $change }. A frame takes { $ms } ms instead of { $before } ms.
+
+hss-quicker-bar-others = { $count ->
+    [one] It also changes { $count } other source line.
+   *[other] It also changes { $count } other source lines.
+}
+
+hss-quicker-use = Use it
+
+hss-quicker-step = Make lines quicker to play
+
+hss-quicker-stale = The document changed meanwhile. Try again.

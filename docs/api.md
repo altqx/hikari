@@ -42,6 +42,10 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `effects.edit` | read | Edits a graph in steps (`add`, `connect`, `disconnect`, `remove`, `set`) and gives the new graph with its problems; the Document doesn't change. |
 | `effects.preview` | read | Runs a graph on the karaoke Lines and gives the Lines it would write; Lua nodes don't run. |
 | `effects.save` | write | A graph into a new graph Line, or in place of one, as one undo step. |
+| `generated.bake` | write | Generated Lines of a `.hss` become [ordinary Lines](#generated-lines-of-a-hss), for some sources or all. |
+| `generated.remove` | write | The effect or motion of some Lines of a `.hss` goes; the Lines stay. |
+| `generated.reroll` | write | New random numbers for the generated Lines of a `.hss`. |
+| `generated.update_rules` | write | A `.hss` made under older rules moves to this version's. |
 | `effects.apply` | write | A graph Line's generated Lines, as the editor's Apply writes them, as one undo step; Lua nodes don't run. |
 | `plugins.list`, `plugins.manifest` | read | The installed plugins with their tier and commands, and one plugin's `hikari-plugin.json`. |
 | `vcs.refs`, `vcs.show` | read | Plugins with `vcs.read` only: the branches, tags and recent commits of the git repository holding a Document, and the Document's file at a ref, read-only ([Git](plugins.md#git)). |
@@ -656,6 +660,16 @@ Both are read-only and HikariSub works them out on each call. In an `.ass`, and 
  "fields": [{"key": "style", "value": "Default"}, {"key": "speaker", "value": "Hana"}, {"key": "forced", "value": true},
             {"key": ">", "value": "To the shrine."}]}
 ```
+
+### Generated Lines of a `.hss`
+
+The Lines that templates, graphs, effects and motion make aren't in `lines.list`, because the file [doesn't hold them](formats/hss.md#generated-lines). To work on them, bake them first.
+
+- **`generated.bake`** without `lines` bakes every source it can, and `left` counts the others. With `lines` it bakes all of them or none.
+- **Whole blocks.** A gradient over several Lines is one block, so baking one of its Lines bakes them all. `baked` lists each. Motion works on each Line by itself, so its other Lines keep moving.
+- **Not made yet.** HikariSub makes the Lines in the background after each edit. Until they are made for the Document as it is, the answer is `refused` with reason `not_made`. Lua that the user hasn't allowed never runs for this.
+- In a document that isn't a `.hss`, each answers `unavailable` with reason `not_hss`.
+- Each operation is one undo step.
 
 ## Versioning
 

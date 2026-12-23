@@ -14,6 +14,8 @@ layer = "L0"
 hikari-ass.workspace = true
 hikari-automation.workspace = true
 hikari-document.workspace = true
+hikari-fonts = { path = "../fonts" }
+hikari-grid-core.workspace = true
 hikari-hss.workspace = true
 hikari-hss-session = { path = "../hss-session" }
 hikari-lua-protocol.workspace = true
@@ -21,6 +23,7 @@ hikari-motion-data = { path = "../motion-data" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
+hikari-visual-tools.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 

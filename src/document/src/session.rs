@@ -838,6 +838,11 @@ impl DocumentSession {
             }
             self.leave_locked(locked);
         }
+        if let Some(native) = working.parts().native.clone()
+            && !native.format().follow(self.document(), &mut working)
+        {
+            return Err(CommandRefusal::Invalid);
+        }
         if mark {
             self.mark_changed_lines(&mut working);
         }

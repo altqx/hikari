@@ -79,6 +79,7 @@ pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
+pub mod slow_lines;
 mod status_actions;
 pub mod status_bar;
 pub mod style_preview;
@@ -161,7 +162,12 @@ pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
 };
-pub use generated_lines::{GeneratedLinesChanged, GeneratedLinesStore, generated_lines};
+pub use generated_lines::{
+    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SHOW_GENERATED_LINES,
+    TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines, picture_shows_generated_lines,
+    ready_generated_lines, remembered_unseen_sources, shows_generated_lines,
+    unseen_generated_sources,
+};
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
@@ -338,6 +344,11 @@ pub use shell_windows::{
     shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
+pub use slow_lines::{
+    IGNORE_SLOW_LINES, SlowLinesChanged, SlowLinesStore, SlowSources, TRY_QUICKER_LINES,
+    TriedLinesChanged, quicker_change_text, slow_line, slow_line_label, slow_line_menu,
+    slow_sources, tried_lines,
+};
 pub use status_actions::StatusAction;
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,

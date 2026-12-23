@@ -152,7 +152,7 @@ fn template_of_active_line(id: DocumentId, cx: &App) -> Option<HssId> {
     let binding = HssBinding::of(session.document())?;
     let karaoke = binding.karaoke_block(session.selection().active?)?;
     binding.blocks().find_map(|block| match block {
-        HssBlock::Template(template) if template.makes_lines_of(karaoke) => {
+        HssBlock::Template(template) if karaoke.shown_styles().any(|s| template.replaces(s)) => {
             Some(template.id.clone())
         }
         _ => None,

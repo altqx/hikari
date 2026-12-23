@@ -744,15 +744,16 @@ pub struct GraphBlock {
 }
 
 impl TemplateBlock {
-    /// Whether the Lines it makes stand for a karaoke Line of `style`.
-    pub fn selects(&self, style: &str) -> bool {
+    /// Whether the Lines it makes stand in place of the karaoke Lines of `style`.
+    pub fn replaces(&self, style: &str) -> bool {
         self.kind == TemplateKind::Template
             && self.class != TemplateClass::Once
-            && (self.all || self.styles.is_empty() || self.styles.iter().any(|name| name == style))
+            && self.selects(style)
     }
 
-    pub fn makes_lines_of(&self, karaoke: &KaraokeBlock) -> bool {
-        karaoke.shown_styles().any(|style| self.selects(style))
+    /// Whether it runs on the karaoke of `style`.
+    pub fn selects(&self, style: &str) -> bool {
+        self.all || self.styles.is_empty() || self.styles.iter().any(|name| name == style)
     }
 }
 

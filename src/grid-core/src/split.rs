@@ -9,7 +9,7 @@ use crate::animation::{
     BakeFrame, Resolution, RetimeWindow, StyleValues, bake_animations, decode_styles,
     drop_redundant, merge_blocks, retime_animations, script_resolution, stamp_script_resolution,
 };
-use crate::doc_ext::{edit_line, insert_shared_after, ms, ms_of, zero_it};
+use crate::doc_ext::{edit_line, insert_copy_after, ms, ms_of, zero_it};
 use crate::timebase::LegacyTimebase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +211,7 @@ pub fn split_at_video_time(
             if !edit_line(doc, id, |l| l.end.value = ms(cut)) {
                 return false;
             }
-            insert_shared_after(doc, id, copy).is_some()
+            insert_copy_after(doc, id, copy).is_some()
         },
     ))
 }
@@ -305,7 +305,7 @@ pub fn split_into_frames(
                 }
                 let mut prev = id;
                 for frame in frames.into_iter().skip(1) {
-                    let Some(added) = insert_shared_after(doc, prev, frame) else {
+                    let Some(added) = insert_copy_after(doc, prev, frame) else {
                         return false;
                     };
                     prev = added;
@@ -426,7 +426,7 @@ pub fn split_every(
                 }
                 let mut prev = id;
                 for piece in pieces.into_iter().skip(1) {
-                    let Some(added) = insert_shared_after(doc, prev, piece) else {
+                    let Some(added) = insert_copy_after(doc, prev, piece) else {
                         return false;
                     };
                     prev = added;
@@ -1445,7 +1445,7 @@ pub fn split_at_cursor(
             }) {
                 return false;
             }
-            insert_shared_after(doc, id, second).is_some()
+            insert_copy_after(doc, id, second).is_some()
         },
     ))
 }
@@ -1832,7 +1832,7 @@ pub fn split_by_text(
                     } else {
                         next_line.text = t;
                     }
-                    let Some(added) = insert_shared_after(doc, prev, next_line) else {
+                    let Some(added) = insert_copy_after(doc, prev, next_line) else {
                         return false;
                     };
                     prev = added;
@@ -2187,7 +2187,7 @@ pub fn split_by_karaoke(
                 }
                 made.push(*id);
                 for s in syllables.iter().skip(1) {
-                    let Some(added) = insert_shared_after(doc, *made.last().unwrap(), make_line(s))
+                    let Some(added) = insert_copy_after(doc, *made.last().unwrap(), make_line(s))
                     else {
                         return false;
                     };
