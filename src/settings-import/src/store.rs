@@ -136,6 +136,13 @@ pub struct Snapshot {
     pub theme_files: Vec<String>,
 }
 
+/// Why [`SettingsImportStore::snapshot`] failed; `Read` names the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnapshotError {
+    Read(String),
+    Write,
+}
+
 /// Outcome of staging an import generation or rolling back to a previous one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreResult {
@@ -833,15 +840,15 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
     }
 
     /// Reads and persists an immutable snapshot of `root`, reusing an existing identical snapshot.
-    pub fn snapshot(&self, root: &Root) -> Result<Snapshot, String> {
+    pub fn snapshot(&self, root: &Root) -> Result<Snapshot, SnapshotError> {
         let mut sources = Vec::with_capacity(root.files.len());
         let mut ids = Vec::with_capacity(root.files.len());
         for rel in &root.files {
             if !is_safe_relative_path(rel) {
-                return Err(format!("Cannot read {rel}"));
+                return Err(SnapshotError::Read(rel.clone()));
             }
             let Some(bytes) = read_bounded(&root.path.join(rel), MAX_SOURCE_FILE_BYTES) else {
-                return Err(format!("Cannot read {rel}"));
+                return Err(SnapshotError::Read(rel.clone()));
             };
             let kind = known_sources()
                 .iter()
@@ -872,7 +879,7 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         let mut files = Vec::with_capacity(snap.sources.len());
         for src in &snap.sources {
             if !write_atomic(&dir.join(&src.path), &src.bytes) {
-                return Err("Cannot write the snapshot".to_owned());
+                return Err(SnapshotError::Write);
             }
             let decoded = decode_settings_text(&src.bytes, CURRENT_READ_BY, None);
             let mut f = JsonMap::new();
@@ -920,9 +927,9 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
             ),
         );
         let json_bytes = serde_json::to_vec_pretty(&JsonValue::Object(meta))
-            .map_err(|_| "Cannot write the snapshot".to_owned())?;
+            .map_err(|_| SnapshotError::Write)?;
         if !write_atomic(&dir.join("snapshot.json"), &json_bytes) {
-            return Err("Cannot write the snapshot".to_owned());
+            return Err(SnapshotError::Write);
         }
         Ok(snap)
     }
