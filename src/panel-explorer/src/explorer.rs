@@ -22,10 +22,11 @@ use hikari_shell::controls::{Button, CONTROL_HEIGHT, TextField, ToolButton, them
 use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogSpec, EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle,
-    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
-    PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba, command_window, panel_padding_px, panel_window,
-    register_panel_menu, show_context_menu, show_dialog, window_project,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, NEW_FORMAT_HSS,
+    PanelDescriptor, PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged,
+    SettingsHandle, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
+    panel_padding_px, panel_window, register_panel_menu, show_context_menu, show_dialog,
+    window_project,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -483,6 +484,10 @@ impl ExplorerPanelController {
         self.model.set_excludes(excludes);
     }
 
+    fn sync_new_format_from_settings(&mut self, new_format: i64) {
+        let _ = self.settings.set(ids::DOCUMENTS_NEW_FORMAT, new_format);
+    }
+
     fn sync_toggles_from_settings(&mut self, all_files: bool, group_by_name: bool) {
         let _ = self.settings.set(ids::EXPLORER_ALL_FILES, all_files);
         let _ = self
@@ -856,7 +861,9 @@ impl ExplorerPanelController {
             return false;
         }
         let folder = self.model.folder_at(row);
-        let text = format!("{}.ass", self.i18n.get("explorer-untitled"));
+        let is_hss = self.settings.integer(ids::DOCUMENTS_NEW_FORMAT) == NEW_FORMAT_HSS;
+        let extension = if is_hss { "hss" } else { "ass" };
+        let text = format!("{}.{extension}", self.i18n.get("explorer-untitled"));
         self.problem = None;
         self.inline_edit = Some(ExplorerInlineEdit {
             kind: ExplorerInlineEditKind::NewFile { folder },
@@ -1164,6 +1171,7 @@ impl ExplorerPanelView {
                             ids::EXPLORER_EXCLUDE,
                             ids::EXPLORER_ALL_FILES,
                             ids::EXPLORER_GROUP_BY_NAME,
+                            ids::DOCUMENTS_NEW_FORMAT,
                         ];
                         if event.full_reload
                             || followed.iter().any(|id| event.changed_ids.contains(id))
@@ -1215,6 +1223,9 @@ impl ExplorerPanelView {
         let settings = settings.0.read(cx);
         self.controller
             .sync_excludes_from_settings(settings.list(ids::EXPLORER_EXCLUDE, self.window));
+        self.controller.sync_new_format_from_settings(
+            settings.integer(ids::DOCUMENTS_NEW_FORMAT, self.window),
+        );
         self.controller.sync_toggles_from_settings(
             settings.boolean(ids::EXPLORER_ALL_FILES, self.window),
             settings.boolean(ids::EXPLORER_GROUP_BY_NAME, self.window),
