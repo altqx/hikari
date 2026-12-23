@@ -54,7 +54,7 @@ impl VideoPanelView {
         let line_height = font.line_height + px(COST_TEXT_EXTRA_PX);
         div()
             .absolute()
-            .top(px(8.0))
+            .top(px(self.corner_text_top(cx)))
             .left(px(8.0))
             .flex()
             .flex_col()
