@@ -1,3 +1,4 @@
+use crate::runs::RunLineLevel;
 use crate::script_host::{
     LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler, ServiceReply,
 };
@@ -22,6 +23,7 @@ pub struct TemplaterRun {
 
 pub type TemplaterDone = Box<dyn FnOnce(TemplaterRun) + Send + 'static>;
 pub type ProgressHandler = Arc<dyn Fn(f64) + Send + Sync + 'static>;
+pub type LogHandler = Arc<dyn Fn(String, RunLineLevel) + Send + Sync + 'static>;
 pub type PreviewDone = Box<dyn FnOnce(PreviewRun) + Send + 'static>;
 pub type ReadyChangedHandler = Arc<dyn Fn() + Send + Sync + 'static>;
 
@@ -41,6 +43,7 @@ struct RunnerState {
     host: Option<Arc<LuaScriptHost>>,
     host_generation: u64,
     on_progress: Option<ProgressHandler>,
+    on_logged: Option<LogHandler>,
     pending: Option<Pending>,
     running: Option<(String, TemplaterDone)>,
     busy: bool,
@@ -198,6 +201,7 @@ impl KaraokePreviewRunner {
                     services: None,
                     on_ready_changed: None,
                     on_progress: None,
+                    on_logged: None,
                     host: None,
                     host_generation: 0,
                     pending: None,
@@ -220,6 +224,11 @@ impl KaraokePreviewRunner {
 
     pub fn on_progress(&self, handler: ProgressHandler) {
         self.shared.lock().on_progress = Some(handler);
+    }
+
+    /// Told what the script writes to its log while it runs, in order.
+    pub fn on_logged(&self, handler: LogHandler) {
+        self.shared.lock().on_logged = Some(handler);
     }
 
     pub fn set_grace_period(&self, ms: u64) {
@@ -303,6 +312,18 @@ impl KaraokePreviewRunner {
                             };
                             if let Some(handler) = handler {
                                 handler(percent);
+                            }
+                        }
+                        ScriptHostEvent::Logged { text, level } => {
+                            let handler = {
+                                let st = shared.lock();
+                                if st.host_generation != generation {
+                                    return;
+                                }
+                                st.on_logged.clone()
+                            };
+                            if let Some(handler) = handler {
+                                handler(text, RunLineLevel::from_raw(level));
                             }
                         }
                         ScriptHostEvent::Finished { outcome, message } => {

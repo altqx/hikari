@@ -12,9 +12,9 @@ use gpui::{
     Window,
 };
 use hikari_automation::{
-    BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, KaraokeTemplaterPort, PreviewRun, RunOutcome,
-    TemplatePreviewWindow, TemplaterRun, apply_macro_result, measure_service_handler,
-    read_karaoke_report, snapshot_for_macro,
+    BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, KaraokeTemplaterPort, PreviewRun,
+    RunLineLevel, RunOutcome, TemplatePreviewWindow, TemplaterRun, apply_macro_result,
+    measure_service_handler, read_karaoke_report, snapshot_for_macro,
 };
 use hikari_document::{CommandRefusal, DocumentSession, SessionSerial};
 use hikari_lua_protocol::MacroSnapshot;
@@ -114,6 +114,7 @@ enum FromHelper {
     Ready,
     Ran { run: u64, preview: PreviewRun },
     Progress(f64),
+    Logged(String, RunLineLevel),
     Applied(TemplaterRun),
 }
 
@@ -456,6 +457,10 @@ impl TemplateEditor {
             let _ = results.unbounded_send(FromHelper::Progress(percent));
         }));
         let results = self.results.clone();
+        run.runner.on_logged(Arc::new(move |text, level| {
+            let _ = results.unbounded_send(FromHelper::Logged(text, level));
+        }));
+        let results = self.results.clone();
         run.runner.apply(
             selected_only,
             run.snapshot.clone(),
@@ -532,9 +537,8 @@ impl TemplateEditor {
                 Err(refused) => ("refused", Some(refused)),
             },
             RunOutcome::Failed | RunOutcome::NotValid => ("failed", None),
-            RunOutcome::Cancelled => ("cancelled", None),
+            RunOutcome::Cancelled | RunOutcome::ForceStopped => ("cancelled", None),
             RunOutcome::HelperLost => ("lost", Some("automation-the-script-s-helper-ended")),
-            RunOutcome::ForceStopped => ("stopped", Some("automation-the-macro-was-force-stopped")),
         };
         let text = text_id.map_or(ran.message, |id| text_of(id, cx));
         let end = match ended {
@@ -591,6 +595,17 @@ impl TemplateEditor {
                     });
                     cx.emit(TemplateEditorEvent::Changed);
                     cx.notify();
+                }
+            }
+            FromHelper::Logged(text, level) => {
+                if let Some(run_id) = self.run.as_ref().and_then(|run| run.logged_as) {
+                    in_run_log(cx, |runtime, cx| {
+                        runtime
+                            .progress_mut()
+                            .runs_mut()
+                            .append(run_id, &text, level);
+                        cx.notify();
+                    });
                 }
             }
             FromHelper::Applied(run) => self.run_finished(run, cx),
