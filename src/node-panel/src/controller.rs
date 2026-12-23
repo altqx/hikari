@@ -4880,6 +4880,26 @@ mod tests {
         let job = c.start_preview(&doc).expect("it previews");
         c.finish_preview(job.run());
         assert!(c.preview.as_ref().is_some_and(|run| !run.lines.is_empty()));
+
+        let own = doc.document().clone();
+        let source = c.source.expect("the karaoke Line");
+        let mut shown = own.clone();
+        shown.remove_lines_if(|line| line.id == source);
+        shown.append_lines(&[SharedLine::new(Line {
+            effect: format!("fx {}", c.name()).into_bytes(),
+            text: b"made before the edit".to_vec(),
+            generated_from: source,
+            ..Line::default()
+        })]);
+        let picture = c.video_document(&shown, &own).expect("it previews");
+        let previewed = c.preview.as_ref().map(|run| run.lines.len());
+        assert_eq!(Some(picture.lines().count()), previewed);
+        assert!(
+            picture
+                .lines()
+                .all(|line| line.text != b"made before the edit")
+        );
+
         assert!(!c.can_apply() && !c.apply(false, &mut doc) && !c.apply_to_every(&mut doc));
         assert_eq!(doc.document().lines().count(), lines);
     }

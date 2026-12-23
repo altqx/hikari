@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -103,12 +103,19 @@ pub struct NodeEffectProgress {
     pub stop: Arc<AtomicBool>,
 }
 
-type CachedEmitLines = Vec<(Vec<i32>, Line)>;
+#[derive(Debug)]
+struct CachedEmit {
+    lines: Vec<(Vec<i32>, Line)>,
+    last_run: u64,
+}
+
+const MAX_CACHED_LINES: usize = 100_000;
 
 /// Thread-safe cross-run cache of generated lines keyed by emit signature, line layout, and audio identity.
 #[derive(Debug, Default)]
 pub struct NodeEffectCache {
-    lines: Mutex<BTreeMap<String, CachedEmitLines>>,
+    lines: Mutex<BTreeMap<String, CachedEmit>>,
+    runs: AtomicU64,
 }
 
 impl NodeEffectCache {
@@ -128,6 +135,17 @@ impl NodeEffectCache {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Past the limit, drops what `run` of the graph `name` didn't use.
+    fn drop_unused(&self, name: &str, run: u64) {
+        let Ok(mut cached) = self.lines.lock() else {
+            return;
+        };
+        if cached.values().map(|emit| emit.lines.len()).sum::<usize>() > MAX_CACHED_LINES {
+            let of_graph = format!("{name}\x1e");
+            cached.retain(|key, emit| emit.last_run >= run || !key.starts_with(&of_graph));
+        }
     }
 }
 
@@ -4333,6 +4351,9 @@ pub fn run_node_effect(
         .collect();
     let trace_slot = Mutex::new(options.trace.take());
 
+    let cache_run = options
+        .cache
+        .map_or(0, |cache| cache.runs.fetch_add(1, Ordering::Relaxed) + 1);
     let run_one = |i: usize| {
         if is_stopped() {
             return;
@@ -4390,10 +4411,11 @@ pub fn run_node_effect(
             });
             let mut cached = false;
             if let (Some(cache), Some(kstr)) = (options.cache, &key)
-                && let Ok(guard) = cache.lines.lock()
-                && let Some(entries) = guard.get(kstr)
+                && let Ok(mut guard) = cache.lines.lock()
+                && let Some(entry) = guard.get_mut(kstr)
             {
-                for (ord, line) in entries {
+                entry.last_run = cache_run;
+                for (ord, line) in &entry.lines {
                     out.push(Generated {
                         key: ord.clone(),
                         line: line.clone(),
@@ -4409,12 +4431,12 @@ pub fn run_node_effect(
                     && !is_stopped()
                     && let Ok(mut guard) = cache.lines.lock()
                 {
-                    guard.insert(
-                        kstr.clone(),
-                        out.iter()
-                            .map(|g| (g.key.clone(), g.line.clone()))
-                            .collect(),
-                    );
+                    let lines = out.iter().map(|g| (g.key.clone(), g.line.clone()));
+                    let entry = CachedEmit {
+                        lines: lines.collect(),
+                        last_run: cache_run,
+                    };
+                    guard.insert(kstr.clone(), entry);
                 }
             }
             for g in &mut out {
@@ -4469,6 +4491,10 @@ pub fn run_node_effect(
                 });
             }
         });
+    }
+
+    if let Some(cache) = options.cache.filter(|_| !is_stopped()) {
+        cache.drop_unused(name, cache_run);
     }
 
     let mut seen_styles = BTreeSet::new();
