@@ -1460,7 +1460,7 @@ fn opened_session(loaded: Loaded) -> DocumentSession {
 }
 
 /// The index of `.hss` in the choices of `documents.newFormat`.
-const NEW_FORMAT_HSS: i64 = 0;
+pub const NEW_FORMAT_HSS: i64 = 0;
 
 fn new_documents_are_hss(window: WindowId, cx: &App) -> bool {
     cx.try_global::<SettingsHandle>().is_some_and(|settings| {
