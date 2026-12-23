@@ -15,6 +15,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
+use hikari_hss_generate::Stop;
 use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, free_name, mime_type_of};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
@@ -29,8 +30,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, dialog_text_size, log_notice,
-    video_filters,
+    FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, active_settings_window,
+    dialog_text_size, log_notice, video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 use serde_json::Value;
@@ -60,6 +61,7 @@ use crate::lifecycle::dialog_window::{
     icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
     row, tr, tr_args, tr_count,
 };
+use crate::line_generators::SavedFileGenerators;
 
 pub(super) const MUX_WINDOW: &str = "muxToMkv";
 
@@ -196,12 +198,22 @@ impl TrackFields {
     }
 }
 
+struct StopOnDrop(Stop);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 pub(super) struct MuxWindow {
     focus: FocusHandle,
     pub(super) script: Arc<Script>,
     pub(super) tools: Option<MkvToolNixTools>,
     pub(super) reading: Option<PathBuf>,
     read_count: u64,
+    /// Stops making the Lines of the files that are read now.
+    making: Option<StopOnDrop>,
     pub(super) video: Option<Video>,
     presets: PresetList,
     preset: Option<PresetId>,
@@ -323,6 +335,7 @@ impl MuxWindow {
                 tools: None,
                 reading: None,
                 read_count: 0,
+                making: None,
                 video: None,
                 preset,
                 presets,
@@ -439,7 +452,8 @@ impl MuxWindow {
             let picks = self.picks.as_ref();
             picks.map(|picks| picks.other_files()).unwrap_or_default()
         });
-        let video = on_own_thread(move || read_video(&tools, video, other, &script));
+        let lines = self.saved_lines(cx);
+        let video = on_own_thread(move || read_video(&tools, video, other, &script, &lines));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(video) = video.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -457,6 +471,12 @@ impl MuxWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    fn saved_lines(&mut self, cx: &App) -> SavedFileGenerators {
+        let stop = Stop::default();
+        self.making = Some(StopOnDrop(stop.clone()));
+        SavedFileGenerators::for_app(active_settings_window(cx), stop, cx)
     }
 
     fn show(
@@ -589,14 +609,16 @@ impl MuxWindow {
         let Some(first) = files.first() else {
             return;
         };
+        let video_size = video.source.video_size();
         self.read_count += 1;
         let read = self.read_count;
         self.reading = Some(first.clone());
         self.problem = None;
         let script = Arc::clone(&self.script);
+        let lines = self.saved_lines(cx);
         let added = on_own_thread(move || {
             let read = files.into_iter().map(|file| {
-                let added = script.add(&tools, &file);
+                let added = script.add(&tools, &file, &lines.of(&file, video_size));
                 added.map_err(|why| (file, why))
             });
             read.collect::<Vec<_>>()

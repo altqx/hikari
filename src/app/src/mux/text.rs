@@ -36,6 +36,10 @@ pub(super) fn not_compiled(why: &NotCompiled, title: &str, cx: &App) -> SharedSt
     match why {
         NotCompiled::Error { file, line } => at("matroska-mux-hss-error", file, line),
         NotCompiled::NamedFile { file, line } => at("matroska-mux-hss-named-file", file, line),
+        NotCompiled::LuaNotAllowed { file, line } => {
+            at("matroska-mux-hss-lua-not-allowed", file, line)
+        }
+        NotCompiled::Stopped => error(&MuxError::Cancelled, cx),
         NotCompiled::ReadOnly => about("matroska-mux-hss-read-only"),
         NotCompiled::NotSaveable => about("matroska-mux-hss-not-saveable"),
     }

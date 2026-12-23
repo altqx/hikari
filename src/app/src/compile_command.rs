@@ -7,24 +7,19 @@ use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
-use hikari_font_sys::LibassFontService;
-use hikari_fonts::FontAttachment;
 use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, compile_file, own_fonts};
-use hikari_hss_generate::{Inputs, LuaPermission, Services};
+use hikari_hss_generate::Stop;
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
 use hikari_workspace::nearest_project_root;
 
-use crate::file_fonts::FileFonts;
 use crate::lifecycle::dialog_window::{tr, tr_args};
-use crate::line_generators::{LineGenerators, install_cache};
-use crate::projects::trusted;
+use crate::line_generators::{SavedFileGenerators, install_cache};
 use problem_text::{is_warning, problem_text, read_only_text};
 
 const USAGE: &str = "\
@@ -227,28 +222,13 @@ impl Wanted {
         };
         let full_input = absolute(&self.input).unwrap_or_else(|_| self.input.clone());
         let project = nearest_project_root(&full_input);
-        let folder = project.as_deref().or(full_input.parent());
-        let may_run_lua = self.trust || folder.is_some_and(|folder| trusted(folder, cx));
-        let inputs = Inputs {
-            lua: match may_run_lua {
-                true => LuaPermission::Allowed,
-                false => LuaPermission::Denied,
-            },
-            services: generator_services(),
-            ..Inputs::default()
-        };
         let source = fs::read(&self.input).unwrap_or_default();
         let (own, font_problems) = own_fonts(&self.input, project.as_deref(), &source);
-        let own = own.into_iter().map(|(name, bytes)| FontAttachment {
-            name,
-            bytes: bytes.into(),
-        });
-        let others = crate::mux::fonts_of(project.as_deref(), may_run_lua, cx);
-        let fonts = FileFonts::new(
-            Arc::new(LibassFontService::new()),
-            own.chain(others).collect(),
-        );
-        let generators = LineGenerators::for_command(inputs, Arc::new(fonts), cx);
+        let generators = SavedFileGenerators::for_command(self.trust, Stop::default(), cx);
+        let is_trusted = generators.trusts(&self.input);
+        let others = crate::mux::fonts_of(project.as_deref(), is_trusted, cx);
+        let generators = generators.with_fonts(others);
+        let generators = generators.with_own_fonts(&self.input, own, None);
         let compiled = generators.run(&self.input, |generators| {
             compile_file(&CompileJob {
                 file: &self.input,
@@ -301,18 +281,6 @@ impl Wanted {
             false => output,
         };
         atomic_write(&output, bytes, None).ok().map(|_| ())
-    }
-}
-
-fn generator_services() -> Services {
-    let fonts = LibassFontService::new();
-    Services {
-        text: Some(Arc::new(fonts.text_measure_port())),
-        glyphs: Some(Arc::new(fonts.glyph_outline_port())),
-        audio: None,
-        lua_nodes: Some(Arc::new(crate::lua_node_helper())),
-        templater: Some(crate::template_helper()),
-        graph_cache: None,
     }
 }
 

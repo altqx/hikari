@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::SubtitleDocument;
 use hikari_export::ExportOptions;
-use hikari_hss::{HssDiagnosticKind, HssSeverity, parse_hss};
+use hikari_hss::{GeneratorFailure, HssDiagnosticKind, HssSeverity, parse_hss};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
 };
@@ -40,6 +40,13 @@ pub(super) enum NotCompiled {
         file: PathBuf,
         line: usize,
     },
+    /// The block in this place runs Lua that isn't allowed.
+    LuaNotAllowed {
+        file: PathBuf,
+        line: usize,
+    },
+    /// The user or the end of the app stopped it.
+    Stopped,
     /// It opened read-only without an error, as a file from a newer version does.
     ReadOnly,
     /// Saving it says why.
@@ -78,6 +85,9 @@ pub(super) fn compile(
         };
         compile_document(document, &job)
     });
+    if generators.inputs.stop.is_stopped() {
+        return Err(NotCompiled::Stopped);
+    }
     let compiled = compiled.map_err(not_compiled)?;
     let saved = HssBinding::of(document)
         .and_then(|binding| binding.encode(document).ok())
@@ -133,6 +143,12 @@ fn not_compiled(failure: CompileFailure) -> NotCompiled {
             kind: ProblemKind::File(_) | ProblemKind::FileChanged(_),
             ..
         }) => NotCompiled::NamedFile { file, line },
+        Some(Problem {
+            file,
+            line,
+            kind: ProblemKind::Generator(GeneratorFailure::LuaNotAllowed),
+            ..
+        }) => NotCompiled::LuaNotAllowed { file, line },
         Some(Problem { file, line, .. }) => NotCompiled::Error { file, line },
         None => NotCompiled::NotSaveable,
     }

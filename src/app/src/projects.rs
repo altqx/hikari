@@ -206,21 +206,34 @@ fn names_root(saved: &str, root: &str, target: impl Fn(char) -> Option<String>) 
 }
 
 pub(crate) fn trusted(root: &Path, cx: &App) -> bool {
-    let Some(settings) = cx.try_global::<SettingsHandle>() else {
-        return false;
-    };
-    let folders = settings.0.read(cx).list(ids::TRUST_FOLDERS, MAIN);
-    let root = display(root);
-    if !cfg!(windows) {
-        return folder_trusted(&root, &folders, false);
+    TrustedFolders::of(cx).hold(root)
+}
+
+/// The Trusted folders as they are now, for work on another thread.
+#[derive(Clone, Default)]
+pub(crate) struct TrustedFolders(Vec<String>);
+
+impl TrustedFolders {
+    pub(crate) fn of(cx: &App) -> Self {
+        let settings = cx.try_global::<SettingsHandle>();
+        let folders = settings.map(|s| s.0.read(cx).list(ids::TRUST_FOLDERS, MAIN));
+        Self(folders.unwrap_or_default())
     }
-    folder_trusted(&root, &folders, true) || {
-        let target = drive_target(&root);
-        let resolved: Vec<String> = folders
-            .iter()
-            .filter_map(|folder| behind_drive(folder, &target))
-            .collect();
-        folder_trusted(&root, &resolved, true)
+
+    pub(crate) fn hold(&self, folder: &Path) -> bool {
+        let Self(folders) = self;
+        let root = display(folder);
+        if !cfg!(windows) {
+            return folder_trusted(&root, folders, false);
+        }
+        folder_trusted(&root, folders, true) || {
+            let target = drive_target(&root);
+            let resolved: Vec<String> = folders
+                .iter()
+                .filter_map(|folder| behind_drive(folder, &target))
+                .collect();
+            folder_trusted(&root, &resolved, true)
+        }
     }
 }
 

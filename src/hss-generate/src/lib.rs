@@ -67,6 +67,12 @@ impl Stop {
     }
 }
 
+impl From<Arc<AtomicBool>> for Stop {
+    fn from(is_stopped: Arc<AtomicBool>) -> Self {
+        Self(is_stopped)
+    }
+}
+
 /// What the generators read besides the file.
 #[derive(Debug, Clone, Default)]
 pub struct Inputs {

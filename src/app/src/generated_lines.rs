@@ -292,25 +292,37 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
         .try_global::<Runs>()
         .and_then(|runs| runs.graph_caches.get(&document))
         .cloned();
-    let services = cx.try_global::<ServiceRegistryGlobal>();
+    let audio = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .zip(media.sound)
+        .map(|(services, identity)| AudioPeaks {
+            port: Arc::clone(services.0.audio_peaks()),
+            identity,
+        });
     Inputs {
         frame_times: media.frame_times,
         video_size: media.size,
         lua: hss_lua_permission(document, cx),
-        services: services
-            .map(|services| Services {
-                audio: media.sound.map(|identity| AudioPeaks {
-                    port: Arc::clone(services.0.audio_peaks()),
-                    identity,
-                }),
-                text: Some(Arc::clone(services.0.text_measure())),
-                glyphs: Some(Arc::clone(services.0.glyph_outlines())),
-                lua_nodes: Some(Arc::clone(services.0.lua_node_executor())),
-                templater: Some(crate::template_helper()),
-                graph_cache,
-            })
-            .unwrap_or_default(),
+        services: Services {
+            audio,
+            graph_cache,
+            ..services(cx)
+        },
         stop: Stop::default(),
+    }
+}
+
+/// What the app gives every file's blocks.
+pub(crate) fn services(cx: &App) -> Services {
+    let Some(ServiceRegistryGlobal(services)) = cx.try_global() else {
+        return Services::default();
+    };
+    Services {
+        text: Some(Arc::clone(services.text_measure())),
+        glyphs: Some(Arc::clone(services.glyph_outlines())),
+        lua_nodes: Some(Arc::clone(services.lua_node_executor())),
+        templater: Some(crate::template_helper()),
+        ..Services::default()
     }
 }
 
