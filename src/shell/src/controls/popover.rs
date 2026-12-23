@@ -185,6 +185,7 @@ impl RenderOnce for Popover {
                 .id(self.id.clone())
                 .role(accesskit::Role::Dialog)
                 .aria_label(self.title.clone())
+                .key_context(crate::TAKES_ESCAPE_KEY_CONTEXT)
                 .track_focus(&focus)
                 .when(!measuring, |panel| panel.occlude())
                 .p(px(self.padding - 1.0))

@@ -23,7 +23,7 @@ use hikari_shell::qt_controls::{
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
     I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle,
+    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu,
     ToastHandle, ToastLevel, active_theme, colour_to_rgba,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
@@ -1023,7 +1023,8 @@ impl Render for AgentPanelView {
         }
 
         let composer_focus = self.composer.read(cx).focus_handle(cx);
-        let composer_focused = composer_focus.is_focused(window);
+        let composer_menu = TextMenu::new(&self.composer, window, cx);
+        let composer_focused = composer_focus.is_focused(window) && !composer_menu.is_open(cx);
         let composer_border = if composer_focused {
             colour_to_rgba(roles.accent())
         } else {
@@ -1150,6 +1151,15 @@ impl Render for AgentPanelView {
             .child(div().flex_1())
             .child(send);
 
+        let mut composer = div()
+            .id("agentComposer")
+            .when(running, |d| {
+                d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
+            })
+            .child(composer_field);
+        if ready {
+            composer = composer_menu.attach(composer, cx);
+        }
         let composer_box = div()
             .id("agentComposerBox")
             .relative()
@@ -1163,12 +1173,13 @@ impl Render for AgentPanelView {
             .bg(colour_to_rgba(roles.field()))
             .border_1()
             .border_color(composer_border)
-            .when(tab_focused(&composer_focus, window, cx), |d| {
-                d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours))
-            })
+            .when(
+                composer_focused && tab_focused(&composer_focus, window, cx),
+                |d| d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours)),
+            )
             .child(track_bounds(&self.anchors, |a| &a.composer))
             .when(show_chips, |d| d.child(chips_row))
-            .child(div().id("agentComposer").child(composer_field))
+            .child(composer)
             .child(button_row);
 
         let full_access_prompt = self.full_access_prompt;

@@ -7,6 +7,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod agent_host;
 mod ai_channel;
 mod ai_ports;
+mod ai_review;
 #[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
 mod ai_updates;
@@ -76,6 +77,7 @@ use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
+use hikari_ai::review_controller::ReviewController;
 use hikari_ai_ui::{
     AgentPanelRegistration, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsPageRegistration,
     AiSettingsTargets, new_ai_settings_store, register_ai_commands,
@@ -473,7 +475,9 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
-    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new(api_host);
+    let review = Arc::new(ReviewController::new());
+    let (agent_host, agent_urls) =
+        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review));
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
@@ -481,7 +485,14 @@ fn install_ai_runtime(
         user_folder.map(Path::to_path_buf),
     );
     agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_urls, cx);
-    secondary_panels::register_agent_commands(agent_controller.clone(), cx);
+    api_host::watch_proposals(agent_controller.clone(), cx);
+    let ai_review = ai_review::install_ai_review(
+        features.clone(),
+        Arc::clone(&settings),
+        review,
+        agent_controller.clone(),
+        cx,
+    );
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),
@@ -489,7 +500,7 @@ fn install_ai_runtime(
             features: features.clone(),
             mcp: Some(Arc::clone(&mcp)),
             agent: Some(agent_controller.clone()),
-            inline: None,
+            inline: Some(ai_review.inline().clone()),
         },
         cx,
     );
@@ -504,7 +515,7 @@ fn install_ai_runtime(
         ));
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
-        panels.register(AgentPanelRegistration::new(agent_controller));
+        panels.register(AgentPanelRegistration::new(agent_controller.clone()));
     });
     project_key_providers::install(&features, cx);
     let features_on = features;
@@ -512,7 +523,8 @@ fn install_ai_runtime(
         register_ai_commands(
             commands,
             Arc::new(move || features_on.on()),
-            Arc::new(|| false),
+            ai_review.has_last_inline(),
+            agent_controller,
         );
     });
 }
@@ -1310,6 +1322,8 @@ impl Render for ShellWindow {
         .child(self.chrome.read(cx).quick_open())
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
+        .children(hikari_ai_ui::InlineAiLayer::global(cx))
+        .children(lifecycle::ai_files_question(cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }
