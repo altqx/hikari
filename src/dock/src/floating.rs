@@ -98,8 +98,7 @@ pub(crate) fn places_windows(cx: &App) -> bool {
     cx.compositor_name() != "Wayland"
 }
 
-/// Whether what is behind a see-through `window` shows. On X11 only with a compositor, which is also
-/// when windows have shadows.
+/// On X11 windows have shadows when, and only when, a compositor runs.
 fn composites(window: &Window) -> bool {
     cfg!(target_os = "windows") || window_paddings(window) != Edges::default()
 }
@@ -931,8 +930,6 @@ impl FloatingHost {
             .or_insert_with(|| SavedWindowBounds::from_gpui(WindowBounds::Windowed(bounds)));
     }
 
-    /// Makes the next window `panel_name` floats in open at `frame`, at its last size when `frame`
-    /// has none.
     pub(crate) fn float_next_at(&mut self, panel_name: &str, mut frame: Bounds<Pixels>) {
         if frame.size.width <= px(0.0) || frame.size.height <= px(0.0) {
             let last = self.remembered_bounds.get(panel_name).cloned();
@@ -945,7 +942,6 @@ impl FloatingHost {
         );
     }
 
-    /// The dock area of the main window or of a floating one.
     pub(crate) fn area_in(&self, window: WindowId) -> Option<Entity<DockArea>> {
         if window == self.main_window.window_id() {
             return Some(self.dock_area.clone());
@@ -953,7 +949,6 @@ impl FloatingHost {
         self.windows.get(&window).map(|record| record.area.clone())
     }
 
-    /// The host's windows, the active one first and the main window last.
     pub(crate) fn windows_from_front(&self, cx: &App) -> Vec<AnyWindowHandle> {
         let mut floats: Vec<_> = self.windows.values().map(|record| record.window).collect();
         let active = cx.active_window().map(|window| window.window_id());
@@ -965,7 +960,6 @@ impl FloatingHost {
         floats
     }
 
-    /// Records panels that were docked into the floating `window`.
     pub(crate) fn adopt(
         &mut self,
         panels: Vec<FloatingEntry>,
@@ -1051,7 +1045,6 @@ impl FloatingHost {
         Self::tear_out_group(host, &[panel_name.to_owned()], 0, window, cx)
     }
 
-    /// Moves docked panels into one floating window, as tabs with `shown` in front.
     pub(crate) fn tear_out_group(
         host: Entity<Self>,
         panel_names: &[String],
@@ -1137,7 +1130,6 @@ impl FloatingHost {
         Self::detach_group(host, &[panel_name.to_owned()], 0, cx)
     }
 
-    /// Moves panels out of the floating window they share with others into one of their own.
     pub(crate) fn detach_group(
         host: &Entity<Self>,
         panel_names: &[String],
@@ -1376,7 +1368,6 @@ impl FloatingHost {
                 view.sync_os_title(window, cx);
                 view
             });
-            // The view fills the window, so the kit's background only shows while it is dragged.
             cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
         });
 

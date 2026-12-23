@@ -780,7 +780,6 @@ impl DockWorkspace {
         Self::tear_out_group(ws, &[panel_name.to_owned()], 0, window, cx)
     }
 
-    /// Floats panels in one window, as tabs with `shown` in front.
     pub(crate) fn tear_out_group(
         ws: &Entity<Self>,
         panel_names: &[String],
@@ -813,7 +812,6 @@ impl DockWorkspace {
             .is_some_and(|meta| meta.floatable)
     }
 
-    /// Docked panels no longer return to the side bar they floated from.
     pub(crate) fn forget_side_bar_slots(&mut self, panel_names: &[String]) {
         for name in panel_names {
             self.sidebar_origins.remove(name);
@@ -3364,16 +3362,23 @@ mod tests {
         );
         vcx.simulate_resize(gpui::size(px(1500.0), px(800.0)));
         vcx.run_until_parked();
-        let drag = |vcx: &mut gpui::VisualTestContext, from: (f32, f32), to: (f32, f32)| {
-            let none = gpui::Modifiers::default();
-            let [from, to] = [from, to].map(|(x, y)| point(px(x), px(y)));
-            vcx.simulate_mouse_down(from, MouseButton::Left, none);
-            vcx.simulate_mouse_move(from + point(px(6.0), px(0.0)), MouseButton::Left, none);
-            for _ in 0..2 {
-                vcx.simulate_mouse_move(to, MouseButton::Left, none);
-            }
-            vcx.simulate_mouse_up(to, MouseButton::Left, none);
+        let none = gpui::Modifiers::default();
+        let grab = |vcx: &mut gpui::VisualTestContext, x: f32| {
+            let title = point(px(x), px(15.0));
+            vcx.simulate_mouse_down(title, MouseButton::Left, none);
+            let started = title + point(px(6.0), px(0.0));
+            vcx.simulate_mouse_move(started, MouseButton::Left, none);
+        };
+        let release = |vcx: &mut gpui::VisualTestContext, at: Point<Pixels>| {
+            vcx.simulate_mouse_move(at, MouseButton::Left, none);
+            vcx.simulate_mouse_up(at, MouseButton::Left, none);
             vcx.run_until_parked();
+        };
+        let place = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            ws.read_with(vcx, |ws, cx| {
+                let area = ws.dock_area.read(cx);
+                docked_rect(&area.dump(cx), middle_bounds(area), name).expect("docked")
+            })
         };
         let groups = |vcx: &mut gpui::VisualTestContext| {
             ws.read_with(vcx, |ws, cx| {
@@ -3395,7 +3400,8 @@ mod tests {
             })
         };
 
-        drag(vcx, (540.0, 15.0), (4000.0, 300.0));
+        grab(vcx, 540.0);
+        release(vcx, point(px(4000.0), px(300.0)));
         assert_eq!(groups(vcx), "video | Grid");
         let float = ws.read_with(vcx, |ws, cx| {
             ws.floating_host().read(cx).floating_window("Editor")
@@ -3407,12 +3413,16 @@ mod tests {
                 .update(cx, |_, window, _| window.bounds().origin)
                 .unwrap()
         });
-        let over_left_half = (100.0 - f32::from(origin.x), 400.0 - f32::from(origin.y));
+        let left_half = place(vcx, "video").origin + point(px(50.0), px(400.0));
         let mut float_cx = gpui::VisualTestContext::from_window(float, vcx);
-        drag(&mut float_cx, (40.0, 15.0), over_left_half);
+        grab(&mut float_cx, 40.0);
+        release(&mut float_cx, left_half - origin);
         assert_eq!(groups(vcx), "Editor | video | Grid");
 
-        drag(vcx, (1300.0, 15.0), (1125.0, 400.0));
+        let grid = f32::from(place(vcx, "Grid").origin.x);
+        grab(vcx, grid + 40.0);
+        let over_video = place(vcx, "video").center();
+        release(vcx, over_video);
         assert_eq!(groups(vcx), "Editor | video+Grid");
         assert_eq!(
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_count()),

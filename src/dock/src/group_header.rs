@@ -65,7 +65,6 @@ pub(crate) struct HeaderState {
     pub(crate) rtl: Cell<bool>,
     /// Whether the header moves its window, as the only header of a floating window does.
     pub(crate) moves_window: Cell<bool>,
-    /// Whether dragging that header can also dock the window.
     pub(crate) docks_by_drag: Cell<bool>,
     pub(crate) move_press: MovePress,
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
@@ -292,8 +291,8 @@ const MOVE_THRESHOLD: f64 = 4.0;
 /// Where the button went down on a strip that moves its window.
 pub(crate) type MovePress = Rc<Cell<Option<Point<Pixels>>>>;
 
-/// A strip of header, from `start` to `end`, that moves the window. When the move can't dock it, the
-/// system does the moving; Windows then maximises on a double-click unless the header stops that event.
+/// A strip of header, from `start` to `end`, that moves the window. When the system does the moving,
+/// Windows maximises on a double-click unless the header stops that event.
 pub(crate) fn window_move_strip(
     id: impl Into<ElementId>,
     (start, end): (f32, f32),

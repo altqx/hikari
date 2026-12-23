@@ -18,7 +18,6 @@ use crate::panel::{DockArea, DockPanelEntry, DockPlacement, InsertTarget};
 use crate::place::docked_rect;
 use crate::workspace::{DockWorkspace, middle_bounds};
 
-/// How much of a dragged window shows, so the place it would dock at is seen through it.
 pub(crate) const DRAGGED_OPACITY: f32 = 0.7;
 
 const NOWHERE: Point<Pixels> = Point {
@@ -26,12 +25,9 @@ const NOWHERE: Point<Pixels> = Point {
     y: px(-100_000.0),
 };
 
-/// What a header drags.
 #[derive(Clone)]
 pub(crate) enum Dragged {
-    /// Panels of one group, and which of them is shown.
     Panels { names: Vec<String>, shown: usize },
-    /// The floating window the header is in.
     Window,
 }
 
@@ -50,10 +46,8 @@ pub(crate) struct PanelDrag {
     panels: Vec<String>,
     shown: usize,
     source: WindowId,
-    /// Whether the panels follow the pointer in a floating window of their own.
     floats: bool,
     window: Option<AnyWindowHandle>,
-    /// The pointer inside the frame of the dragged window.
     grab: Point<Pixels>,
     at: ScreenPoint,
     over: Option<AnyWindowHandle>,
@@ -69,7 +63,6 @@ impl PanelDrag {
     }
 }
 
-/// Where dragged panels were released.
 #[derive(Clone, Copy)]
 pub(crate) struct PanelDrop {
     pub(crate) window: AnyWindowHandle,
@@ -95,7 +88,6 @@ pub(crate) enum DropSpot {
     Beside(Placement),
 }
 
-/// A point of the screen in device pixels, the same for windows of any scale.
 #[derive(Clone, Copy, Default)]
 struct ScreenPoint {
     x: f32,
@@ -126,8 +118,7 @@ impl ScreenPoint {
     }
 }
 
-/// A move of the window that also reports the pointer. Until it is done, pointer positions may
-/// still count from the old place.
+/// On X11, pointer positions count from the old place until the window has moved.
 #[derive(Clone, Copy)]
 struct AskedMove {
     from: Point<Pixels>,
@@ -142,7 +133,6 @@ impl AskedMove {
     }
 }
 
-/// Makes `handle` drag `dragged`. Where windows can't place themselves, `title` follows the pointer.
 pub(crate) fn drag_handle<E: StatefulInteractiveElement>(
     handle: E,
     dragged: Dragged,
@@ -171,8 +161,7 @@ impl Render for DragPreview {
     }
 }
 
-/// Follows a drag that started in this window. Goes before the dock area, so it hears the pointer
-/// first.
+// MUST KILL: has to be painted before the dock area, to hear the pointer first.
 pub(crate) fn drag_tracker(host: Entity<FloatingHost>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -194,7 +183,6 @@ pub(crate) fn drag_tracker(host: Entity<FloatingHost>) -> impl IntoElement {
     .size_0()
 }
 
-/// Notes where the dock area of `window` says a drag was released.
 pub(crate) fn dropped_on_area(
     host: &Entity<FloatingHost>,
     item: &AnyDrag,
@@ -316,7 +304,6 @@ fn begin(source: AnyWindowHandle, dragged: Dragged, cx: &mut App) {
     .detach();
 }
 
-/// Where the pointer holds a window whose panel has no measured place.
 const DEFAULT_GRAB: Point<Pixels> = Point {
     x: px(40.0),
     y: px(15.0),
@@ -390,7 +377,6 @@ fn pointer_moved(
     cx.stop_propagation();
 }
 
-/// Ends a drag whose release went elsewhere. The panels stay where they are.
 fn abandon(host: &Entity<FloatingHost>, window: &mut Window, cx: &mut App) {
     cx.stop_active_drag(window);
     let host = host.clone();
@@ -437,7 +423,7 @@ fn pointer_released(
         }
         cx.stop_active_drag(window);
     }
-    // The dock areas report the drop in events, which are handled before this.
+    // MUST KILL: the dock areas report the drop in events that are handled before the task below.
     let Some(ws) = workspace_for_window(id, cx) else {
         return;
     };
@@ -457,8 +443,6 @@ fn pointer_released(
     .detach();
 }
 
-/// Moves the dragged window with the pointer. Returns the window the pointer was over, or nothing
-/// when this event isn't part of a drag from `window`.
 fn follow_pointer(
     host: &Entity<FloatingHost>,
     position: Point<Pixels>,
@@ -518,7 +502,6 @@ fn follow(host: &Entity<FloatingHost>, current: Option<&mut Window>, cx: &mut Ap
     }
 }
 
-/// The window whose dock area would take the panels at `position` of `window`.
 fn target_at(
     host: &Entity<FloatingHost>,
     position: Point<Pixels>,
@@ -575,7 +558,6 @@ impl PassedOn for MouseUpEvent {
     }
 }
 
-/// Gives the window under the pointer an event that the window system sent to the drag's source.
 fn pass_on(
     host: &Entity<FloatingHost>,
     window: AnyWindowHandle,
@@ -593,7 +575,6 @@ fn pass_on(
     set_passing_on(host, false, cx);
 }
 
-/// Clears the drop place shown in `window`, which may be the one handling an event now.
 fn leave(host: &Entity<FloatingHost>, window: AnyWindowHandle, cx: &mut App) {
     let host = host.clone();
     cx.defer(move |cx| {
@@ -648,14 +629,12 @@ fn finish(ws: &Entity<DockWorkspace>, cx: &mut App) {
     }
 }
 
-/// How a panel goes next to one that is already in place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Beside {
     Tab,
     Split(Placement, Option<Pixels>),
 }
 
-/// The panels under `node` after its first, each with the one it goes next to.
 fn arrangement(node: &PaneNode, steps: &mut Vec<(PanelId, PanelId, Beside)>) {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => {
@@ -821,7 +800,6 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
     }
 }
 
-/// Whether the group the panels were released on would lose its last panel, or already holds them.
 fn stays_put(area: &DockArea, target: PanelDrop, dragged: &[PanelId]) -> bool {
     let group = REGIONS
         .into_iter()
@@ -835,7 +813,6 @@ fn stays_put(area: &DockArea, target: PanelDrop, dragged: &[PanelId]) -> bool {
     !keeps_one || (holds_all && target.spot == DropSpot::Tab(None))
 }
 
-/// How many panels the group of `names` holds.
 fn group_size(area: &DockArea, names: &[String], cx: &App) -> Option<usize> {
     let mut found = None;
     for tree in REGIONS.into_iter().filter_map(|region| area.layout(region)) {
@@ -860,8 +837,7 @@ fn group_of(area: &DockArea, panel: PanelId) -> Option<NodeId> {
         .find_map(|tree| tree.find_panel_node(panel))
 }
 
-/// Puts `entry` at `insert`. The kit only adds panels to a region's first group, so a new one goes
-/// there first, and that group shows its old tab again.
+// The kit only adds panels to a region's first group.
 fn put(
     area: &mut DockArea,
     entry: &DockPanelEntry,
