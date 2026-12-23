@@ -106,7 +106,9 @@ use hikari_ai_ui::{
 };
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
-use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
+use hikari_automation_ui::{
+    AutomationCommandsGlobal, install_video_template_cover, register_automation_commands,
+};
 use hikari_dock::{DockLabels, DockWorkspace};
 use hikari_editor::{ScreenSamplerFactoryGlobal, bind_ass_input_keys, register_editor_panel};
 use hikari_ffms2::Ffms2DecoderFactory;
@@ -804,6 +806,7 @@ fn install_standard_globals(
     register_video_panel(cx);
     register_video_commands(cx);
     node_mode::install_node_effects(cx, user_folder);
+    install_video_template_cover(cx);
     let credentials = Arc::clone(services.credential_store());
     let subtitle_factory = Arc::clone(services.subtitle_renderer());
 
