@@ -6,11 +6,12 @@ pub mod engine;
 pub mod ring;
 pub mod simulated;
 
-pub use cpal_output::{CpalOptions, CpalOutput, ResamplerPipe};
+pub use cpal_output::{CpalOptions, CpalOutput, ResamplerPipe, connected_outputs};
 pub use devices::{
     AudioDevicesPort, AudioOutputRouting, ChangedCallback, ChosenIdFn, FirstListFn,
-    FirstListingInBackground, OutputDeviceChoice, OutputDeviceChoiceKind, OutputRoute,
-    RouteMovedCallback, RunWorkFn, SystemOutputDevice, output_device_choices, resolve_output_route,
+    FirstListingInBackground, OutputDeviceChoice, OutputDeviceChoiceKind, OutputRoute, RouteChange,
+    RouteMovedCallback, RunWorkFn, SystemOutputDevice, is_same_device, output_device_choices,
+    resolve_output_route, route_change,
 };
 pub use engine::{
     AudioOutputPort, CallbackTiming, ClockDomain, ClockEstimate, OutputDevice, OutputEngine,

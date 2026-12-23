@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, Host, HostId, SampleFormat, Stream, StreamConfig};
+use cpal::{Device, ErrorKind, Host, HostId, SampleFormat, Stream, StreamConfig};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 
@@ -192,9 +192,15 @@ impl CpalOutput {
         let host = cpal::host_from_id(host_id).map_err(|_| OutputError::DeviceUnavailable)?;
         let devices = playable_devices(&host).map_err(|_| OutputError::DeviceUnavailable)?;
         let target_key = scoped_device_key(&target.id);
-        let dev = devices
-            .into_iter()
-            .find(|d| device_key(d).as_deref() == target_key)
+        let is_target = |d: &Device| device_key(d).as_deref() == target_key;
+        // WASAPI only tells a stream about a new default device when it was opened through this one.
+        let default = device_id
+            .is_empty()
+            .then(|| host.default_output_device())
+            .flatten()
+            .filter(is_target);
+        let dev = default
+            .or_else(|| devices.into_iter().find(is_target))
             .ok_or(OutputError::DeviceUnavailable)?;
         Ok((dev, target))
     }
@@ -242,6 +248,8 @@ impl AudioOutputPort for CpalOutput {
         let cb_active = Arc::clone(&active);
         let err_engine = Arc::clone(&engine);
         let err_active = Arc::clone(&active);
+        let underflow = Arc::new(AtomicBool::new(false));
+        let err_underflow = Arc::clone(&underflow);
 
         let stream = dev
             .build_output_stream(
@@ -261,7 +269,7 @@ impl AudioOutputPort for CpalOutput {
                             dac_time: if dac_s > stream_s { dac_s } else { 0.0 },
                             stream_time: stream_s,
                             monotonic: mono,
-                            output_underflow: false,
+                            output_underflow: underflow.swap(false, Ordering::AcqRel),
                         },
                     );
                     if !ok {
@@ -269,9 +277,13 @@ impl AudioOutputPort for CpalOutput {
                         cb_engine.stream_finished();
                     }
                 },
-                move |_err| {
-                    err_active.store(false, Ordering::Release);
-                    err_engine.stream_finished();
+                move |err| match err.kind() {
+                    ErrorKind::Xrun => err_underflow.store(true, Ordering::Release),
+                    ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {}
+                    _ => {
+                        err_active.store(false, Ordering::Release);
+                        err_engine.stream_finished();
+                    }
                 },
                 None,
             )
@@ -448,6 +460,19 @@ fn playable_devices(host: &Host) -> Result<Vec<Device>, cpal::Error> {
         devices.push(default);
     }
     Ok(devices)
+}
+
+/// The connected outputs and each host's default, read without opening a device.
+pub fn connected_outputs() -> Vec<String> {
+    cpal::available_hosts()
+        .into_iter()
+        .filter_map(|id| cpal::host_from_id(id).ok())
+        .flat_map(|host| {
+            let listed = playable_devices(&host).unwrap_or_default();
+            listed.into_iter().chain(host.default_output_device())
+        })
+        .filter_map(|device| device_key(&device))
+        .collect()
 }
 
 fn device_key(dev: &Device) -> Option<String> {
