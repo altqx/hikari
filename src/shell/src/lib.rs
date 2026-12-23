@@ -182,8 +182,8 @@ pub use i18n_layout::{
     program_direction, text_direction,
 };
 pub use inline_ai::{
-    EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
-    InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
+    AiSteps, AiStepsHandle, EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU,
+    GRID_AI_SUBMENU, InlineAi, InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
 };
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
