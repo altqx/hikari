@@ -7,6 +7,7 @@ use hikari_hss::{
 };
 use hikari_hss_compile::{CompileJob, LiveLines, compile_document};
 use hikari_hss_session::{BlockFailure, SourceState, open_hss_file, with_generated_lines};
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 const FILE: &str = "HikariSub Source 1
@@ -131,7 +132,7 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
         .expect("it compiles")
         .expect("nothing stopped it");
     let view = &live.view;
-    let shown: Vec<String> = with_generated_lines(&document, view)
+    let shown: Vec<String> = with_generated_lines(&document, view, &BTreeSet::new())
         .lines()
         .map(|line| String::from_utf8_lossy(&line.text).into_owned())
         .collect();
