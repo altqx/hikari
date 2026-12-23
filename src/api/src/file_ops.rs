@@ -64,8 +64,10 @@ fn inside(folder: &GrantedFolder, path: &str) -> Result<PathBuf, Box<ApiError>> 
     })
 }
 
+type ReadList<'a> = Box<dyn Fn(&Path) -> ProjectList + 'a>;
+
 struct KeptInFolder<'a> {
-    kept: KeptFiles<Box<dyn Fn(&Path) -> ProjectList + 'a>>,
+    kept: KeptFiles<ReadList<'a>>,
     project: Option<&'a dyn ProjectHost>,
     root: PathBuf,
 }
