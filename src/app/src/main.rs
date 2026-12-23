@@ -25,6 +25,7 @@ mod background_open;
 mod background_save;
 mod banners;
 mod bundled_files;
+mod chapters_panel;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
@@ -958,6 +959,7 @@ fn install_standard_globals(
     });
     hikari_panel_workspace::app_log(cx);
     secondary_panels::install(cx);
+    chapters_panel::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     if !cx.has_global::<PluginRuntimeGlobal>() {

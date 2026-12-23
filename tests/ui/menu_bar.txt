@@ -263,6 +263,7 @@ View > Panels > Problems >
 View > Panels > Template editor >
 View > Panels > Automation >
 View > Panels > Explorer >
+View > Panels > Chapters >
 View > Panels > Log >
 View > Panels > -
 View > Panels > Agent >

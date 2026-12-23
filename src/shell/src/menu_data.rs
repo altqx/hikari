@@ -631,6 +631,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                             vec![],
                         ),
                         MenuItem::submenu("view-panels-explorer", "explorer-explorer", vec![]),
+                        MenuItem::submenu(
+                            "view-panels-chapters",
+                            "matroska-mux-chapters-title",
+                            vec![],
+                        ),
                         MenuItem::submenu("view-panels-log", "main-window-log", vec![]),
                         MenuItem::Separator,
                         MenuItem::submenu("view-panels-review", "review-review", vec![]),
