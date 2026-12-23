@@ -247,7 +247,7 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
         ),
         ToolNotice::BadRange => translate(cx, "visual-tools-bad-range").to_string(),
         ToolNotice::GradientProblem(p) => {
-            translate(cx, hikari_visual_tools::gradient_problem_id(p)).to_string()
+            translate(cx, hikari_visual_tools::gradient_problem_id(*p)).to_string()
         }
         ToolNotice::TextOnPathProblem(p) => {
             let id = match p {

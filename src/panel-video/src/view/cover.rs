@@ -1,4 +1,5 @@
 use gpui::{AnyView, WindowId};
+use hikari_document::DocumentId;
 use hikari_shell::{CompareKey, HeldKey, VideoCover, VideoCoverHandle, after_blur};
 
 use super::*;
