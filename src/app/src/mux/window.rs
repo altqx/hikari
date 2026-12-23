@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
     IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::input::InputState;
+use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
@@ -167,10 +167,20 @@ pub(crate) fn language_box(
     let picks = field.clone();
     EditableComboBox::new(id, field, languages.collect::<Vec<_>>())
         .aria_label(tr(cx, "matroska-mux-field-language"))
-        .on_select(move |picked, window, cx| {
-            let tag = COMMON_LANGUAGES[picked].0;
-            picks.update(cx, |field, cx| field.set_value(tag, window, cx));
-        })
+        .on_select(move |picked, window, cx| pick_language(&picks, picked, window, cx))
+}
+
+pub(crate) fn pick_language(
+    field: &Entity<InputState>,
+    picked: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    field.update(cx, |field, cx| {
+        field.set_value(COMMON_LANGUAGES[picked].0, window, cx);
+        // gpui-component's `set_value` emits no `Change`.
+        cx.emit(InputEvent::Change);
+    });
 }
 
 impl MuxWindow {

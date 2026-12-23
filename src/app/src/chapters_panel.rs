@@ -109,9 +109,9 @@ fn delete_lines(
         let command = Command::new(name, revision, lines.clone(), false, |document| {
             document.remove_lines_if(|line| lines.contains(&line.id)) > 0
         });
-        if let Err(why) = session.run(command, cx) {
+        if session.run(command, cx).is_err() {
             let title = tr("matroska-lines-not-deleted", cx);
-            log_notice(cx, LogSeverity::Warning, title, format!("{why:?}"));
+            log_notice(cx, LogSeverity::Warning, title, "");
         }
     });
 }

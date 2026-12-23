@@ -149,8 +149,11 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                         }
                     }
                     "ChapterTimeEnd" => {
+                        let end = parse_timestamp_ns(text).ok_or_else(|| {
+                            bad_chapters(format!("Invalid ChapterTimeEnd: {text}"))
+                        })?;
                         if let Some(atom) = atom_stack.last_mut() {
-                            atom.end_ns = parse_timestamp_ns(text);
+                            atom.end_ns = Some(end);
                         }
                     }
                     "ChapterFlagHidden" => {
