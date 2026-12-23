@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_plugin_protocol::registry::Source;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::Installer;
@@ -17,7 +18,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::commands::refresh_plugin_commands;
-use crate::dev_reload::watch_dev_plugins;
+use crate::dev_reload::{asks_for_more, waits_for_review, watch_dev_plugins};
 use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
 use crate::files::serve_files;
@@ -223,9 +224,11 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
     let previous_runs = installer
         .previous_manifest(id)
         .is_ok_and(|previous| !previous.has_only_old_code());
+    let is_held = installed.source == Source::Dev && asks_for_more(installer, id, &manifest);
     let mut snapshot =
         PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
     snapshot.take_choices(installed);
+    snapshot.enabled &= !is_held;
     snapshot.last_error = old_code;
     snapshot.rollback_version = snapshot.rollback_version.filter(|_| previous_runs);
     rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
@@ -239,12 +242,17 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
     if rt.with_state(|st| st.plugins.contains_key(plugin_id)) {
         let installer = plugin_installer(cx)
             .ok_or_else(|| tr(cx, "plugins-plugins-need-a-user-folder", &[]))?;
-        let revoked = installer
-            .registry()?
-            .get(plugin_id)
-            .is_some_and(|plugin| plugin.revoked.is_some());
-        if enabled && revoked {
-            return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+        if enabled {
+            let registry = installer.registry()?;
+            let installed = registry.get(plugin_id);
+            if installed.is_some_and(|plugin| plugin.revoked.is_some()) {
+                return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+            }
+            if installed.is_some_and(|plugin| plugin.source == Source::Dev)
+                && waits_for_review(&installer, plugin_id)
+            {
+                return Err(tr(cx, "plugins-it-asks-for-more-than-f7459256", &[]));
+            }
         }
         installer.set_enabled(plugin_id, enabled)?;
     }
