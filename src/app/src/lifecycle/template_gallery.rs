@@ -189,7 +189,7 @@ struct Gallery {
     _subscriptions: Vec<Subscription>,
 }
 
-fn open_gallery(open: Open, line: LineId, window: WindowId, cx: &mut App) -> Option<()> {
+fn recipe_for(open: &Open, line: LineId, cx: &App) -> Option<(Recipe, (i64, i64))> {
     let document = open.session.read(cx).document().clone();
     let (source, style) = {
         let binding = HssBinding::of(&document)?;
@@ -215,6 +215,11 @@ fn open_gallery(open: Open, line: LineId, window: WindowId, cx: &mut App) -> Opt
         document,
         style,
     };
+    Some((recipe, span_ms))
+}
+
+fn open_gallery(open: Open, line: LineId, window: WindowId, cx: &mut App) -> Option<()> {
+    let (recipe, span_ms) = recipe_for(&open, line, cx)?;
     let is_trusted = recipe.may_run_all();
     let sources = CardSources::of(&recipe.document, &recipe.style, is_trusted, cx);
     cx.spawn(async move |cx| {
@@ -244,35 +249,8 @@ fn show(
         let mut spec = DialogWindowSpec::titled(ID, "hss-gallery-title");
         spec.modality = Modality::Window;
         let view = cx.new(|cx| {
-            let mut gallery = Gallery {
-                effect: templates_of_style(&recipe.document, &recipe.style),
-                open,
-                recipe,
-                span_ms,
-                cards: BTreeMap::new(),
-                next_key: 0,
-                picture_height,
-                chosen: 0,
-                shown: 0,
-                hovered: None,
-                on_video: None,
-                resting: None,
-                scroll: ScrollHandle::new(),
-                line_loop: LineLoop::new(window),
-                name: None,
-                problem: None,
-                is_applied: false,
-                _subscriptions: Vec::new(),
-                pictures: pictures.clone(),
-            };
-            let drawn = cx.observe(&pictures, |gallery: &mut Gallery, _, cx| {
-                gallery.show_on_video(cx);
-                cx.notify();
-            });
-            gallery._subscriptions.push(drawn);
-            let looping = gallery.line_loop.redraw_on_change(cx);
-            gallery._subscriptions.extend(looping);
-            gallery._subscriptions.push(cx.on_release(Gallery::closed));
+            let mut gallery = Gallery::new(open, recipe, span_ms, window, pictures, cx);
+            gallery.picture_height = picture_height;
             for card in cards {
                 gallery.add(card, cx);
             }
@@ -301,6 +279,44 @@ fn show(
 }
 
 impl Gallery {
+    fn new(
+        open: Open,
+        recipe: Recipe,
+        span_ms: (i64, i64),
+        window: WindowId,
+        pictures: Entity<LinePictures>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let line_loop = LineLoop::new(window);
+        let drawn = cx.observe(&pictures, |gallery: &mut Self, _, cx| {
+            gallery.show_on_video(cx);
+            cx.notify();
+        });
+        let mut subscriptions = vec![drawn, cx.on_release(Self::closed)];
+        subscriptions.extend(line_loop.redraw_on_change(cx));
+        Self {
+            effect: templates_of_style(&recipe.document, &recipe.style),
+            open,
+            recipe,
+            span_ms,
+            cards: BTreeMap::new(),
+            next_key: 0,
+            pictures,
+            picture_height: 0.0,
+            chosen: 0,
+            shown: 0,
+            hovered: None,
+            on_video: None,
+            resting: None,
+            scroll: ScrollHandle::new(),
+            line_loop,
+            name: None,
+            problem: None,
+            is_applied: false,
+            _subscriptions: subscriptions,
+        }
+    }
+
     fn add(&mut self, card: Card, cx: &mut Context<Self>) -> usize {
         let key = self.next_key;
         self.next_key += 1;
@@ -982,4 +998,75 @@ pub(super) fn register(cx: &mut App) {
             )
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::background_save::tests::Desk;
+    use gpui::TestAppContext;
+    use hikari_shell::{tried_lines, waiting_hss_lua};
+    use std::fs;
+
+    const SONG: &str = "HikariSub Source 1
+
+[style Song]
+font: 40 Arial
+
+[karaoke kkkkkkkk] 0:01 0:03
+style: Song
+~ 0 hi
+";
+
+    #[gpui::test]
+    fn cards_change_only_the_picture_until_one_that_may_run_is_applied(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("template-gallery", cx);
+            let file = desk.folder.join("song.hss");
+            fs::write(&file, SONG).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            let open = Open::of(id, cx).unwrap();
+            let session = open.session.clone();
+            let templates = |cx: &App| {
+                let binding = HssBinding::of(session.read(cx).document()).unwrap();
+                binding.blocks().count()
+            };
+            let before = templates(cx);
+
+            let line = karaoke_line(&open, None, cx).unwrap();
+            let (recipe, span) = recipe_for(&open, line, cx).unwrap();
+            let sources = CardSources::of(&recipe.document, &recipe.style, true, cx);
+            let shipped = sources.cards().remove(0);
+            assert!(code_of(&shipped.set, "Song").is_some());
+            let others = Card {
+                is_trusted: false,
+                ..shipped.clone()
+            };
+            let stage = Stage::of_window(WindowId(0), (1280, 720), cx);
+            let pictures = LinePictures::stills(stage, 240, cx);
+            let gallery = cx.new(|cx| Gallery::new(open, recipe, span, WindowId(0), pictures, cx));
+            gallery.update(cx, |gallery, cx| {
+                let others = gallery.add(others, cx);
+                let shipped = gallery.add(shipped, cx);
+                gallery.choose(others, cx);
+                gallery.apply(cx);
+                assert_eq!((templates(cx), tried_lines(id, cx)), (before, None));
+
+                let view = GeneratedView::default();
+                *gallery.cards[&shipped].made.lock().unwrap() = Some(view.clone());
+                gallery.choose(shipped, cx);
+                assert_eq!(tried_lines(id, cx), Some(view));
+                assert_eq!(templates(cx), before);
+
+                gallery.apply(cx);
+                assert!(templates(cx) > before);
+                assert_eq!(waiting_hss_lua(id, cx), None);
+            });
+            session.update(cx, |session, cx| session.undo(cx));
+            assert_eq!(templates(cx), before);
+            assert!(!session.read(cx).session().can_undo());
+        });
+    }
 }

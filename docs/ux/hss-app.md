@@ -102,6 +102,17 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **Progress:** they are made in the background. The fold says "Making 79 lines…"; after a second a task toast shows with **Cancel**. The earlier result stays in the picture until the new one is ready.
 - **An error** shows on the fold, "Couldn't make lines · gradient needs two points", and in Problems. Enter or a click on it opens Problems.
 
+### Template gallery
+
+**Karaoke templates…** in the Grid's context menu on a karaoke block, and in the Template editor, opens a window of cards. Each card is a set of templates that together give karaoke one look.
+
+- **Where they come from:** the file's own templates, one card for each style that has some, with **In use** on the ones the line has now; the user's saved ones; HikariSub's; and those of plugins.
+- **Every card shows the user's own line**, drawn by the picture's renderer on the video's current frame, with the whole song in the run so that turn-taking effects look as they will. The one under the pointer, else the chosen one, moves and also shows on the video in its place. A picture that isn't ready leaves the video as it is.
+- **Nothing in the file changes until Apply.** Apply, Enter or a double click makes the set the templates of the line's style, in one undo step. Templates and graphs for that style alone go, ones for more styles leave it, and ones for every style or from an included file stay. The window says how many of each, and how many karaoke lines change. The random numbers are the ones the card showed.
+- **Keys:** the arrows, Home and End move between cards, Enter applies, Escape closes the window and the video goes back. **Loop the line** plays the line over and over.
+- **Lua:** HikariSub's own templates run at once. A card with Lua from a plugin, or from a saved file that the user didn't make here, shows no picture and has **Run and show…**, which asks first. The same goes for the file's own cards while its Lua waits for a yes; HikariSub's cards then run without the file's other templates.
+- **Save to your templates…** keeps the chosen card for other files, as a small `.hss` in `karaoke-templates` in the settings folder. **Delete…** takes one out again.
+
 ## Export (8)
 
 - **Versions:** ☑ Everything, ☐ Forced lines only (`ep04.forced.ass`), ☐ Without sound descriptions (`ep04.no-sdh.ass`), each with its number of Lines. Export needs at least one.

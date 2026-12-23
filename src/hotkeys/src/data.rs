@@ -1736,12 +1736,12 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 4526,
     },
     HotkeyActionDef {
-        symbol: "GRID_TRANSLATION_DIALOG",
-        id: 4549,
-    },
-    HotkeyActionDef {
         symbol: "GRID_TEMPLATE_GALLERY",
         id: 5411,
+    },
+    HotkeyActionDef {
+        symbol: "GRID_TRANSLATION_DIALOG",
+        id: 4549,
     },
     HotkeyActionDef {
         symbol: "GRID_TREE_MAKE",
