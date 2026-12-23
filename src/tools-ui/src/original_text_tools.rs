@@ -253,7 +253,7 @@ impl OriginalTextTools {
             .child(
                 canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
             )
             .into_any_element()
     }
