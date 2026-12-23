@@ -27,6 +27,8 @@ pub trait SourceControlApp {
     /// Whether the document is on disk now. A failure was already shown.
     fn save_document(&self, id: DocumentId, cx: &mut App) -> bool;
 
+    /// Git removed the documents' files, so what they show isn't unsaved work.
+    fn note_removed(&self, documents: Vec<DocumentId>, cx: &mut App);
     /// Reads the documents without unsaved changes again if their files are different now.
     fn reload_changed(&self, documents: Vec<DocumentId>, cx: &mut App);
 

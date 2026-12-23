@@ -27,7 +27,7 @@ use hikari_shell::{
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::{
     ChangedFile, CommitAction, CommitBlocked, FileState, LocalBranch, MIN_GIT_VERSION,
-    RepoOperation, SideBarNotice, UpstreamDistance,
+    RepoOperation, SideBarNotice, UpstreamDistance, in_repo,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 
@@ -219,7 +219,7 @@ impl SourceControlPanelView {
     fn open_file(&self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let source_control = self.source_control.read(cx);
         if let Some(repo) = source_control.current(self.shell) {
-            let (app, path) = (source_control.app(), repo.root.join(path));
+            let (app, path) = (source_control.app(), in_repo(&repo.root, path));
             app.open_file(&path, window, cx);
         }
     }
@@ -266,10 +266,10 @@ impl SourceControlPanelView {
         let Some(Row::File { section, file }) = self.rows.get(index).cloned() else {
             return;
         };
-        if section == Section::Staged {
-            self.actions().unstage(vec![file.path], window, cx);
-        } else {
-            self.actions().stage(vec![file.path], window, cx);
+        match section {
+            Section::Staged => self.actions().unstage(vec![file.path], window, cx),
+            Section::Conflicts => self.actions().mark_resolved(file.path, window, cx),
+            _ => self.actions().stage(vec![file.path], window, cx),
         }
     }
 
@@ -425,6 +425,7 @@ impl Render for SourceControlPanelView {
             .gap(px(GAP))
             .p(panel_padding_px())
             .child(self.header(window, cx))
+            .children(self.old_list_bar(window, cx))
             .children(self.notice_bar(window, cx))
             .child(self.commit_box(cx))
             .children(self.job_row(cx));
@@ -500,12 +501,7 @@ impl SourceControlPanelView {
     }
 
     fn cannot_read_card(&self, reason: String, cx: &mut Context<Self>) -> Div {
-        let again = Button::new("read-again", tr(cx, "source-control-check-again")).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.source_control
-                    .update(cx, |it, cx| it.update_engines(cx));
-            }),
-        );
+        let again = self.read_again(cx);
         let title = tr(cx, "source-control-cannot-read");
         card(title, Some(reason.into()), cx).child(buttons(cx).child(again))
     }
@@ -595,7 +591,7 @@ impl SourceControlPanelView {
         let (icon, text, button) = match notice {
             SideBarNotice::Untrusted => (
                 "untrusted",
-                tr(cx, "source-control-untrusted-banner"),
+                tr_name(cx, "source-control-untrusted-banner", &repo.name()),
                 Button::new("trust-folder", tr(cx, "source-control-trust-folder")).on_click(
                     cx.listener(move |this, _, window, cx| {
                         this.source_control
@@ -641,6 +637,25 @@ impl SourceControlPanelView {
             }
         };
         Some(bar(icon, text, button, window, cx))
+    }
+
+    /// The list is from before Git stopped answering.
+    fn old_list_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let repo = self.source_control.read(cx).current(self.shell)?;
+        let failure = repo.cannot_read.as_ref()?;
+        let title = tr(cx, "source-control-cannot-read");
+        let reason = failure.message.lines().next().unwrap_or_default();
+        let text = format!("{title}. {reason}").into();
+        Some(bar("notice-error", text, self.read_again(cx), window, cx))
+    }
+
+    fn read_again(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("read-again", tr(cx, "source-control-check-again")).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.source_control
+                    .update(cx, |it, cx| it.update_engines(cx));
+            },
+        ))
     }
 
     fn cannot_watch_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

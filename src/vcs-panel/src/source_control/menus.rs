@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gpui::{App, Bounds, ClipboardItem, Entity, Pixels, Point, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{ContextMenuSpec, MenuItem, show_context_menu};
+use hikari_vcs::{FileState, in_repo};
 
 use super::actions::{Actions, PickedRef};
 use super::rows::{Row, Section, can_change};
@@ -92,7 +93,7 @@ pub(super) fn show_row_menu(
         Row::Heading { section, .. } => heading_rows(&mut menu, *section),
         Row::File { section, file } => {
             let path = file.path.clone();
-            let full = root.join(&path);
+            let full = in_repo(&root, &path);
             let one = vec![path.clone()];
             let app = source_control.app();
             let opened = full.clone();
@@ -126,7 +127,7 @@ pub(super) fn show_row_menu(
                 Section::Conflicts => menu.change(
                     "source-control-mark-resolved",
                     "check-passed",
-                    move |it, window, cx| it.stage(one.clone(), window, cx),
+                    move |it, window, cx| it.mark_resolved(path.clone(), window, cx),
                 ),
                 _ => {
                     let discarded = one.clone();
@@ -138,7 +139,7 @@ pub(super) fn show_row_menu(
                         "discard",
                         move |it, window, cx| it.discard(discarded.clone(), window, cx),
                     );
-                    if file.change == hikari_vcs::FileState::New {
+                    if file.change == FileState::New {
                         menu.change(
                             "source-control-add-to-gitignore",
                             "hide",

@@ -33,6 +33,7 @@ impl SourceControlApp for TestApp {
         false
     }
     fn finish_edits(&self, _: &mut App) {}
+    fn note_removed(&self, _: Vec<DocumentId>, _: &mut App) {}
     fn reload_changed(&self, _: Vec<DocumentId>, _: &mut App) {}
     fn save_document(&self, _: DocumentId, _: &mut App) -> bool {
         false

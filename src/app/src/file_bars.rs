@@ -40,6 +40,8 @@ struct FileBars {
     read_at: HashMap<DocumentId, Option<SystemTime>>,
     changed: BTreeSet<DocumentId>,
     removed: BTreeSet<DocumentId>,
+    /// Tabs whose file Git removed, with the revision that was saved in it.
+    removed_by_git: HashMap<DocumentId, u64>,
     encodings: HashMap<DocumentId, String>,
 }
 
@@ -112,6 +114,7 @@ fn record_file_time(id: DocumentId, path: &Path, cx: &mut App) {
         bars.read_at.insert(id, mtime);
         bars.changed.remove(&id);
         bars.removed.remove(&id);
+        bars.removed_by_git.remove(&id);
     });
 }
 
@@ -145,6 +148,7 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             bars.read_at.remove(id);
             bars.changed.remove(id);
             bars.removed.remove(id);
+            bars.removed_by_git.remove(id);
             bars.encodings.remove(id);
         }),
         WorkspaceChanged::Reference(Some(id)) => {
@@ -183,6 +187,10 @@ pub fn check_external_change(cx: &mut App) {
         return;
     }
     update_bars(cx, |bars| bars.removed.remove(&id));
+    if is_only_removed_by_git(id, cx) {
+        reload_changed(vec![id], cx);
+        return;
+    }
     if mtime(&path) == known {
         return;
     }
@@ -346,8 +354,38 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
     Ok(Value::Null)
 }
 
-fn has_unsaved_work(id: DocumentId, cx: &App) -> bool {
-    is_dirty(id, cx) || has_unapplied_work(id, cx)
+/// Whether the tab has changes that are nowhere else. A tab whose file Git removed has none.
+pub fn has_unsaved_work(id: DocumentId, cx: &App) -> bool {
+    has_unapplied_work(id, cx) || (is_dirty(id, cx) && !is_only_removed_by_git(id, cx))
+}
+
+fn is_only_removed_by_git(id: DocumentId, cx: &App) -> bool {
+    let bars = cx.try_global::<FileBars>();
+    let Some(saved) = bars.and_then(|bars| bars.removed_by_git.get(&id)) else {
+        return false;
+    };
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    ws.session(id, cx)
+        .is_some_and(|session| session.revision() == *saved && session.draft_line().is_none())
+}
+
+/// Takes note that Git removed the files of `documents`, for example because another branch
+/// doesn't have them.
+pub fn note_removed_by_git(documents: Vec<DocumentId>, cx: &mut App) {
+    for id in documents {
+        let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+        let Some(revision) = ws.session(id, cx).map(|session| session.revision()) else {
+            continue;
+        };
+        if has_unsaved_work(id, cx) {
+            continue;
+        }
+        update_bars(cx, |bars| {
+            bars.removed.insert(id);
+            bars.removed_by_git.insert(id, revision);
+        });
+        mark_unsaved(id, cx);
+    }
 }
 
 /// Reads `documents` again in the background if their files changed, without asking. One with
@@ -356,19 +394,22 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let reads: Vec<(PathBuf, Vec<u8>, ReloadTarget)> = documents
-        .into_iter()
+    let reads: Vec<(PathBuf, Option<Vec<u8>>, ReloadTarget)> = documents
+        .iter()
+        .copied()
         .filter(|&id| !has_unsaved_work(id, cx))
         .filter_map(|id| {
             let read = ws.read(cx);
             let path = read.destination(id)?.to_path_buf();
-            Some((path, read.known_bytes(id)?.to_vec(), reload_target(id, cx)?))
+            let known = read.known_bytes(id)?.to_vec();
+            let known = (!is_only_removed_by_git(id, cx)).then_some(known);
+            Some((path, known, reload_target(id, cx)?))
         })
         .collect();
     let load = cx.background_spawn(async move {
-        let changed = reads
-            .into_iter()
-            .filter(|(path, known, _)| fs::read(path).is_ok_and(|now| now != *known));
+        let changed = reads.into_iter().filter(|(path, known, _)| {
+            fs::read(path).is_ok_and(|now| known.as_ref() != Some(&now))
+        });
         let load = |(path, _, target): (PathBuf, _, _)| {
             load_subtitle_file_sync(&path, Some(target), &load_options()).ok()
         };
@@ -386,10 +427,21 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
                     remember(id, false, cx);
                 }
             }
+            for id in documents {
+                forget_what_came_back(id, cx);
+            }
             check_external_change(cx);
         });
     })
     .detach();
+}
+
+/// Leaves a tab unsaved whose file is there again but couldn't be read.
+fn forget_what_came_back(id: DocumentId, cx: &mut App) {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    if ws.destination(id).is_some_and(Path::exists) {
+        update_bars(cx, |bars| bars.removed_by_git.remove(&id));
+    }
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
@@ -765,6 +817,19 @@ mod tests {
         assert_eq!(text(clean, cx), "signs");
         assert_eq!([text(edited, cx), text(edited_late, cx)], ["main", "main"]);
         assert_eq!(ws.read_with(cx, |ws, _| ws.active_document()), Some(shown));
+
+        let is_unsaved = |cx: &mut TestAppContext| cx.update(|cx| has_unsaved_work(clean, cx));
+        fs::remove_file(folder.join("clean.srt")).expect("deletes");
+        cx.update(|cx| {
+            note_removed_by_git(vec![clean], cx);
+            reload_changed(vec![clean], cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| is_dirty(clean, cx)) && !is_unsaved(cx));
+        write("clean.srt", "signs");
+        cx.update(|cx| reload_changed(vec![clean], cx));
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| is_dirty(clean, cx)));
         let _ = fs::remove_dir_all(&folder);
     }
 

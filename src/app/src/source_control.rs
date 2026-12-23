@@ -17,7 +17,7 @@ use hikari_shell::{
     LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
     ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle, SettingsPageRegistry,
     StatusBarHandle, WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits,
-    has_unapplied_work, post_notice, register_setting_row_extra, window_project,
+    post_notice, register_setting_row_extra, window_project,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
@@ -74,11 +74,7 @@ impl SourceControlApp for AppAround {
     }
 
     fn is_unsaved(&self, id: DocumentId, cx: &App) -> bool {
-        let is_dirty = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|workspace| workspace.0.read(cx).session(id, cx))
-            .is_some_and(|session| session.is_dirty());
-        is_dirty || has_unapplied_work(id, cx)
+        file_bars::has_unsaved_work(id, cx)
     }
 
     fn finish_edits(&self, cx: &mut App) {
@@ -100,6 +96,10 @@ impl SourceControlApp for AppAround {
                 false
             }
         }
+    }
+
+    fn note_removed(&self, documents: Vec<DocumentId>, cx: &mut App) {
+        file_bars::note_removed_by_git(documents, cx);
     }
 
     fn reload_changed(&self, documents: Vec<DocumentId>, cx: &mut App) {

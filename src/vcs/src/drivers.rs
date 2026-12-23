@@ -12,10 +12,12 @@ use crate::attributes::LineEndsKept;
 use crate::engine::{GitEngine, check_output};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hss_changes::HssChanges;
+use crate::snapshot::read_small_text;
 use crate::text_diff::{TextHunk, diff_text, text_lines};
 
 pub(crate) const ATTRIBUTES_FILE: &str = ".gitattributes";
 
+const LONGEST_ATTRIBUTES: u64 = 1 << 20;
 const MERGE_DRIVER: &str = "--git-merge-driver";
 const DIFF_DRIVER: &str = "--git-diff-driver";
 const MARKER_SIZE: usize = 7;
@@ -352,15 +354,17 @@ pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<
     }
 }
 
+/// The text of `.gitattributes`, when it is a plain file of a sensible size.
+pub(crate) fn attributes_text(repo: &Path) -> Option<String> {
+    read_small_text(&repo.join(ATTRIBUTES_FILE), LONGEST_ATTRIBUTES)
+}
+
 /// Inspects `.gitattributes` and `.git/config` in `repo` to decide whether the driver banner shows.
 pub fn check_driver_setup(
     engine: &GitEngine,
     repo: &Path,
 ) -> Result<DriverSetupStatus, VcsFailure> {
-    let attrs_path = repo.join(ATTRIBUTES_FILE);
-    let has_attrs = fs::read_to_string(&attrs_path)
-        .map(|s| s.contains("merge=hikarisub"))
-        .unwrap_or(false);
+    let has_attrs = attributes_text(repo).is_some_and(|text| text.contains("merge=hikarisub"));
     if !has_attrs {
         return Ok(DriverSetupStatus::NotConfigured);
     }

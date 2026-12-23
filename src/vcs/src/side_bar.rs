@@ -186,7 +186,7 @@ impl SideBar<'_> {
     pub fn can_stash(&self) -> bool {
         self.can_write()
             && self.groups.conflicts.is_empty()
-            && (self.can_stash_staged()
+            && (!self.groups.staged.is_empty()
                 || self
                     .groups
                     .changes
@@ -195,7 +195,10 @@ impl SideBar<'_> {
     }
 
     pub fn can_stash_staged(&self) -> bool {
-        self.can_write() && self.groups.conflicts.is_empty() && !self.groups.staged.is_empty()
+        self.snapshot.can_stash_staged
+            && self.can_write()
+            && self.groups.conflicts.is_empty()
+            && !self.groups.staged.is_empty()
     }
 
     pub fn latest_stash(&self) -> Option<&StashEntry> {
@@ -306,6 +309,7 @@ mod tests {
             remotes: Vec::new(),
             operation: None,
             drivers: DriverSetupStatus::NotConfigured,
+            can_stash_staged: true,
         }
     }
 
