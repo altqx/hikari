@@ -272,7 +272,10 @@ const BIBLIOGRAPHIC_CODES: [(&str, &str); 20] = [
 ];
 
 /// Flags absent from the file have Matroska's default: on for default and enabled, else off.
-fn flag_pairs(wanted: &TrackFlags, found: &TrackFlags) -> [(TrackFlag, Option<bool>, bool); 8] {
+pub(super) fn flag_pairs(
+    wanted: &TrackFlags,
+    found: &TrackFlags,
+) -> [(TrackFlag, Option<bool>, bool); 8] {
     let off = |flag: Option<bool>| flag.unwrap_or(false);
     let on = |flag: Option<bool>| flag.unwrap_or(true);
     [

@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use hikari_matroska::mux::in_place::{InPlaceEdit, VideoChange};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxMismatch,
-    MuxPlan, MuxTrackPlan, TrackFlags, TrackType,
+    ChapterSourceChoice, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan,
+    MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, TrackFlags, TrackType, read_source,
 };
 
 const FAKE_MKVMERGE: &str = r##"#!/bin/sh
@@ -26,6 +27,16 @@ exit 1
 const FAKE_MKVEXTRACT: &str = r##"#!/bin/sh
 if [ -f "$1.$2.xml" ]; then exec cat "$1.$2.xml"; fi
 exec cat "$(dirname "$0")/$2.xml"
+"##;
+
+const FAKE_MKVPROPEDIT: &str = r##"#!/bin/sh
+here=$(dirname "$0")
+[ $# = 1 ] || exit 3
+cp "${1#@}" "$here/propedit.json"
+video=$(sed -n '4s/^ *"\(.*\)",$/\1/p' "${1#@}")
+printf XXXX | dd of="$video" bs=1 seek=100 conv=notrunc 2> "$here/dd"
+printf more >> "$video"
+exit $(cat "$here/ends")
 "##;
 
 const IDENTIFY: &str = r#"{
@@ -63,7 +74,11 @@ impl Bench {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("hikari-mux-run-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        for (name, script) in [("mkvmerge", FAKE_MKVMERGE), ("mkvextract", FAKE_MKVEXTRACT)] {
+        for (name, script) in [
+            ("mkvmerge", FAKE_MKVMERGE),
+            ("mkvextract", FAKE_MKVEXTRACT),
+            ("mkvpropedit", FAKE_MKVPROPEDIT),
+        ] {
             // Linux doesn't run a file that a process started by another test inherited for writing.
             let written = dir.join(format!("{name}.sh"));
             fs::write(&written, script).unwrap();
@@ -89,7 +104,7 @@ impl Bench {
         let tools = MkvToolNixTools {
             mkvmerge: dir.join("mkvmerge"),
             mkvextract: dir.join("mkvextract"),
-            mkvpropedit: None,
+            mkvpropedit: Some(dir.join("mkvpropedit")),
             version: MkvToolNixVersion::new(104, 0),
             bundled: false,
         };
@@ -412,6 +427,54 @@ printf NEW2 > "${out%.mkv}-002.mkv"
         before[2],
         kept,
     ]);
+}
+
+#[test]
+fn a_video_is_as_it_was_after_an_edit_that_fails_midway() {
+    let bench = Bench::new();
+    let video = bench.dir.join("video.mkv");
+    let fixture = "../../tests/fixtures/playback/h264-open-gop.mkv";
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+    fs::write(&video, fs::read(fixture).unwrap()).unwrap();
+    let before = fs::read(&video).unwrap();
+    let link = bench.dir.join("link.mkv");
+    symlink("video.mkv", &link).unwrap();
+    let source = read_source(&bench.tools, &link, None).unwrap();
+    let title = VideoChange::Title("@title.json".to_owned());
+    let attachment = VideoChange::AddAttachment(MuxAttachmentPlan {
+        path: bench.dir.join("identify.json"),
+        name: "@name.json".to_owned(),
+        mime_type: "text/plain".to_owned(),
+        description: None,
+        keep: true,
+        is_font: false,
+    });
+    let files = || fs::read_dir(&bench.dir).unwrap().count();
+    for name in ["ends", "dd", "propedit.json"] {
+        fs::write(bench.dir.join(name), "").unwrap();
+    }
+    let files_before = files();
+    for (change, name) in [(title, "=@title.json"), (attachment, "@name.json")] {
+        for (ends, fails_check) in [("2", false), ("0", true)] {
+            fs::write(bench.dir.join("ends"), ends).unwrap();
+            let edit = InPlaceEdit {
+                tools: &bench.tools,
+                video: &link,
+                source: &source,
+                changes: std::slice::from_ref(&change),
+            };
+            let mut has_copied = false;
+            let edited = edit.run(|_| has_copied = true, &AtomicBool::new(false));
+            match edited {
+                Ok(outcome) => assert!(fails_check && outcome.state() == MuxJobState::Failed),
+                Err(why) => assert!(!fails_check && matches!(why, MuxError::ToolFailed { .. })),
+            }
+            assert!(fs::read(&video).unwrap() == before, "{name}, {ends}");
+            assert_eq!((has_copied, files()), (true, files_before));
+            let options = bench.read("propedit.json").unwrap();
+            assert!(options.contains(&format!("{name}\"")), "{options}");
+        }
+    }
 }
 
 #[test]
