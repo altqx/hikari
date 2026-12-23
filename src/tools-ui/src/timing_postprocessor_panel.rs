@@ -17,16 +17,17 @@ use hikari_shell::controls::{
     number_format, rgba,
 };
 use hikari_shell::{
-    I18nEntity, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, UiFont, WorkspaceHandle, active_settings_window, shell_window_of,
+    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, UiFont, WorkspaceHandle,
+    active_settings_window, program_direction, shell_window_of,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings, shift_rule};
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
 use serde_json::json;
 
 use crate::shift_parts::{
-    ShiftLines, ShiftPresetBar, count_text, measure_width, rule_line, shift_need, shift_preview,
-    text, text_with,
+    ShiftLines, ShiftPresetBar, beside_scrolled, count_text, measure_width, rule_line, shift_need,
+    shift_preview, text, text_with,
 };
 use crate::shift_times_panel::{SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, focus_grid};
 use crate::shift_times_state::{
@@ -417,13 +418,20 @@ impl TimingPostprocessorPanel {
     }
 
     fn page_header(&self, title: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let dir = program_direction(cx);
+        let (left, right) = if dir.is_rtl() {
+            (MARGIN, 8.0)
+        } else {
+            (8.0, MARGIN)
+        };
         div()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .pt(px(8.0))
-            .pl(px(8.0))
-            .pr(px(MARGIN))
+            .pl(px(left))
+            .pr(px(right))
             .child(
                 ToolButton::new(
                     "postprocessor-back",
@@ -453,12 +461,13 @@ impl TimingPostprocessorPanel {
     ) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
         let bit = rule as i32;
+        let dir = program_direction(cx);
         div()
             .flex()
             .flex_col()
             .gap(px(6.0))
             .child(
-                div().flex().ml(px(-6.0)).child(
+                indented(div(), -6.0, dir).flex().flex_row_for(dir).child(
                     CheckBox::new(("postprocessor-rule", bit as usize), text(title, cx))
                         .checked(self.rule_on(rule, cx))
                         .on_toggle(move |on, _, cx| {
@@ -475,11 +484,10 @@ impl TimingPostprocessorPanel {
                 ),
             )
             .child(
-                div()
+                indented(div(), RULE_INDENT, dir)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .ml(px(RULE_INDENT))
                     .child(body),
             )
     }
@@ -499,8 +507,10 @@ impl TimingPostprocessorPanel {
         div()
             .flex_1()
             .min_w_0()
+            .flex()
+            .flex_row_for(program_direction(cx))
             .text_color(rgba(ink))
-            .child(div().min_w(widest_word).child(label))
+            .child(div().flex_1().min_w(widest_word.ceil()).child(label))
     }
 
     fn ms_box(&self, index: usize) -> gpui::Div {
@@ -522,6 +532,7 @@ impl TimingPostprocessorPanel {
             .children(rows.map(|(index, field)| {
                 div()
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .child(self.sentence(rule, field.label, window, cx))
@@ -557,6 +568,7 @@ impl TimingPostprocessorPanel {
         let row = |label: &str, before: usize| {
             div()
                 .flex()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(8.0))
                 .child(self.sentence(Rule::SnapToKeyframes, label, window, cx))
@@ -570,6 +582,7 @@ impl TimingPostprocessorPanel {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .gap(px(8.0))
                     .child(div().flex_1())
                     .child(heading("time-shift-before"))
@@ -601,6 +614,7 @@ impl TimingPostprocessorPanel {
         });
         div()
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .child(
@@ -620,6 +634,7 @@ impl TimingPostprocessorPanel {
             .take(FIRST_CHANGES)
             .map(|row| {
                 div()
+                    .text_left()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -631,6 +646,7 @@ impl TimingPostprocessorPanel {
 
     fn form(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let need_video = (!self.exact).then(|| {
             shift_need(
                 "postprocessor-open-video",
@@ -643,7 +659,7 @@ impl TimingPostprocessorPanel {
         });
         let snap_on = self.rule_on(Rule::SnapToKeyframes, cx);
         let need_keyframes = (snap_on && self.exact && !self.keyframes).then(|| {
-            div().ml(px(RULE_INDENT)).child(shift_need(
+            indented(div(), RULE_INDENT, dir).child(shift_need(
                 "postprocessor-open-keyframes",
                 "time-shift-needs-keyframes",
                 "time-shift-open-keyframes",
@@ -654,6 +670,7 @@ impl TimingPostprocessorPanel {
         });
         let lines = div()
             .flex()
+            .flex_row_for(dir)
             .items_start()
             .gap(px(8.0))
             .child(
@@ -703,17 +720,10 @@ impl TimingPostprocessorPanel {
                     .track_scroll(&self.form_scroll)
                     .child(content),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical(
-                        "postprocessor-form-bar",
-                        &self.form_scroll,
-                    )),
-            )
+            .child(beside_scrolled(
+                ScrollBar::vertical("postprocessor-form-bar", &self.form_scroll),
+                dir,
+            ))
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -736,6 +746,7 @@ impl TimingPostprocessorPanel {
                 div()
                     .m(px(MARGIN))
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -754,6 +765,14 @@ impl TimingPostprocessorPanel {
                             })),
                     ),
             )
+    }
+}
+
+fn indented(block: gpui::Div, by: f32, dir: LayoutDirection) -> gpui::Div {
+    if dir.is_rtl() {
+        block.mr(px(by))
+    } else {
+        block.ml(px(by))
     }
 }
 
@@ -852,6 +871,7 @@ impl Render for TimingPostprocessorPanel {
             .size_full()
             .flex()
             .flex_col()
+            .text_align_for(program_direction(cx))
             .text_color(rgba(c.text))
             .relative()
             .child(measure_width(&self.width, cx))
