@@ -48,6 +48,7 @@ pub struct NodeModeBarView {
     fields: FieldInputs<BarField>,
     menu: Option<Menu>,
     popover: Option<Popover>,
+    keyboard_before: Option<FocusHandle>,
     messages: Entity<MessageHost>,
     anchors: std::collections::HashMap<&'static str, Point<Pixels>>,
     _subscriptions: Vec<Subscription>,
@@ -71,6 +72,7 @@ impl NodeModeBarView {
             fields: FieldInputs::default(),
             menu: None,
             popover: None,
+            keyboard_before: None,
             messages: message_host(cx),
             anchors: std::collections::HashMap::new(),
             _subscriptions: subscriptions,
@@ -421,11 +423,31 @@ impl NodeModeBarView {
         key: &'static str,
         entries: Vec<MenuEntry>,
         at: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.popover = None;
         self.menu = Some(Menu::new(key, entries, at));
+        self.take_keyboard(window, cx);
+    }
+
+    fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keyboard_before.is_none() {
+            self.keyboard_before = window.focused(cx);
+        }
+        window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    fn give_keyboard_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() || self.popover.is_some() {
+            return;
+        }
+        if let Some(before) = self.keyboard_before.take()
+            && self.focus.contains_focused(window, cx)
+        {
+            cx.defer_in(window, move |_, window, cx| window.focus(&before, cx));
+        }
     }
 
     fn menu_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -789,6 +811,7 @@ impl Focusable for NodeModeBarView {
 impl Render for NodeModeBarView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.give_keyboard_back(window, cx);
         let pal = Pal::of(cx);
         let editable = self.editable(cx);
         let e = self.effects.read(cx);
@@ -864,13 +887,13 @@ impl Render for NodeModeBarView {
                         window,
                         cx,
                     ),
-                    cx.listener(|this, _: &(), _, cx| {
+                    cx.listener(|this, _: &(), window, cx| {
                         if !this.effects.read(cx).has_document() {
                             return;
                         }
                         let entries = this.graph_menu_entries(cx);
                         let at = this.anchors.get("graph-menu").copied().unwrap_or_default();
-                        this.open_menu("graph-menu", entries, at, cx);
+                        this.open_menu("graph-menu", entries, at, window, cx);
                     }),
                 ))
                 .child(self.anchor_probe("graph-menu", Anchor::BottomLeft, cx)),
@@ -1068,14 +1091,14 @@ impl Render for NodeModeBarView {
                     tab_stop(pill, &pal)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover)),
-                    cx.listener(|this, _: &(), _, cx| {
+                    cx.listener(|this, _: &(), window, cx| {
                         this.menu = None;
                         this.popover = if this.popover == Some(Popover::Problems) {
                             None
                         } else {
                             Some(Popover::Problems)
                         };
-                        cx.notify();
+                        this.take_keyboard(window, cx);
                     }),
                 );
             }
@@ -1140,7 +1163,7 @@ impl Render for NodeModeBarView {
                         .when(arrow_enabled, |d| {
                             on_press(
                                 d,
-                                cx.listener(|this, _: &(), _, cx| {
+                                cx.listener(|this, _: &(), window, cx| {
                                     let entries = this.apply_menu_entries(cx);
                                     let at = this.anchors.get("apply").copied().unwrap_or_default();
                                     this.popover = None;
@@ -1148,7 +1171,7 @@ impl Render for NodeModeBarView {
                                         Menu::new("apply-menu", entries, at)
                                             .hung_from(gpui::Anchor::TopRight),
                                     );
-                                    cx.notify();
+                                    this.take_keyboard(window, cx);
                                 }),
                             )
                         }),

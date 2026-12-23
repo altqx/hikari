@@ -71,8 +71,8 @@ pub use hotkeys::{
 };
 pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
 pub use karaoke_preview_runner::{
-    KaraokePreviewRunner, PreviewDone, ProgressHandler, ReadyChangedHandler, TemplaterDone,
-    TemplaterRun,
+    KaraokePreviewRunner, LogHandler, PreviewDone, ProgressHandler, ReadyChangedHandler,
+    TemplaterDone, TemplaterRun,
 };
 pub use karaoke_report::{KaraokeReport, KaraokeReportTemplate, read_karaoke_report};
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
