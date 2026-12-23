@@ -86,7 +86,14 @@ pub struct ScriptCommandEntry {
     pub display_shortcut: String,
     pub allows_window_choice: bool,
     pub missing: bool,
-    pub taken_default_note: Option<String>,
+    pub taken_default: Option<TakenDefault>,
+}
+
+/// The keys a plugin command asks for, which `owner` already uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenDefault {
+    pub keys: String,
+    pub owner: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -114,7 +121,7 @@ pub struct ScriptShortcutRegistry {
     unusable: BTreeMap<String, UnusableMacro>,
     saved: BTreeMap<String, SavedScriptBinding>,
     active: BTreeMap<String, (HotkeyWindow, String)>,
-    taken_defaults: BTreeMap<String, String>,
+    taken_defaults: BTreeMap<String, TakenDefault>,
 }
 
 impl ScriptShortcutRegistry {
@@ -298,14 +305,16 @@ impl ScriptShortcutRegistry {
                 .iter()
                 .find(|(accel, _)| same_chord(accel, &default_accel))
             {
-                let shown_key = display_shortcut(&default_accel);
-                self.taken_defaults
-                    .insert(id.clone(), format!("{shown_key} is taken by {owner}"));
+                let taken = TakenDefault {
+                    keys: display_shortcut(&default_accel),
+                    owner: owner.clone(),
+                };
+                self.taken_defaults.insert(id.clone(), taken);
                 continue;
             }
             self.active
                 .insert(id.clone(), (HotkeyWindow::Global, default_accel.clone()));
-            taken.push((default_accel, plugin.title.clone()));
+            taken.push((default_accel, plugin.plugin_name.clone()));
         }
     }
 
@@ -317,7 +326,7 @@ impl ScriptShortcutRegistry {
         &self.active
     }
 
-    pub fn taken_defaults(&self) -> &BTreeMap<String, String> {
+    pub fn taken_defaults(&self) -> &BTreeMap<String, TakenDefault> {
         &self.taken_defaults
     }
 
@@ -344,7 +353,7 @@ impl ScriptShortcutRegistry {
                 display_shortcut: display,
                 allows_window_choice: true,
                 missing: false,
-                taken_default_note: None,
+                taken_default: None,
             });
         }
 
@@ -366,7 +375,7 @@ impl ScriptShortcutRegistry {
                 display_shortcut: display,
                 allows_window_choice: false,
                 missing: false,
-                taken_default_note: self.taken_defaults.get(id).cloned(),
+                taken_default: self.taken_defaults.get(id).cloned(),
             });
         }
 
@@ -386,7 +395,7 @@ impl ScriptShortcutRegistry {
                 display_shortcut: display,
                 allows_window_choice: false,
                 missing: true,
-                taken_default_note: None,
+                taken_default: None,
             });
         }
 
