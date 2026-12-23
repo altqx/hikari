@@ -18,7 +18,8 @@ use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
 use hikari_document::{Loaded, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
-    IncludeLimits, IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
+    IncludeLimits, IncludeResolver, ReadOnlyReason, StyleBlock, encode_block, parse_hss,
+    resolve_includes,
 };
 use hikari_subtitle::{
     DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy, NativeFormat,
