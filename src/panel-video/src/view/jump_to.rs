@@ -176,10 +176,11 @@ impl VideoPanelView {
             .appearance(false)
             .px(px(0.0))
             .py(px(0.0))
-            .h(px(TIME_LINE_HEIGHT))
-            .line_height(px(TIME_LINE_HEIGHT))
+            .size_full()
             .font_family("monospace")
             .text_size(px(TIME_TEXT_SIZE))
+            .h(px(TIME_LINE_HEIGHT))
+            .line_height(px(TIME_LINE_HEIGHT))
             .selection_colors(
                 colour_to_rgba(roles.accent()),
                 colour_to_rgba(roles.on_accent()),
