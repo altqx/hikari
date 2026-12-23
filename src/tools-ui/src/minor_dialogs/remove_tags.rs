@@ -4,8 +4,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::{DocumentId, LineId};
 use hikari_editor_core::tag_cleanup::{
@@ -14,7 +14,9 @@ use hikari_editor_core::tag_cleanup::{
 use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::ComboBox;
-use hikari_shell::{DialogContent, DocumentSessionChanged};
+use hikari_shell::{
+    DialogContent, DocumentSessionChanged, LocaleDirectionExt as _, program_direction,
+};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::tag_removal::{
     TagRemovalChange, TagRemovalLines, remove_tags_with, tag_removal_changes_with,
@@ -23,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::kit::{
     self, DialogBody, Palette, body_column, button, checkbox, combo, flat_button, heading, label,
-    list_frame, tr, tr_args,
+    list_bar, list_frame, mirrored_row, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -115,6 +117,7 @@ struct Preview {
 struct RemoveTagsDialog {
     shell: WindowId,
     focus: FocusHandle,
+    preview_scroll: ScrollHandle,
     lines_focus: FocusHandle,
     document: Option<DocumentId>,
     families: BTreeSet<usize>,
@@ -167,6 +170,7 @@ impl RemoveTagsDialog {
         let mut this = Self {
             shell,
             focus: cx.focus_handle(),
+            preview_scroll: ScrollHandle::new(),
             lines_focus: cx.focus_handle().tab_stop(true),
             document: active.map(|(id, _)| id),
             families,
@@ -344,9 +348,7 @@ impl RemoveTagsDialog {
             .tooltip(tags);
             columns[i % 4].push(box_.into_any_element());
         }
-        div()
-            .flex()
-            .flex_row()
+        mirrored_row(cx)
             .gap(px(12.0))
             .children(
                 columns
@@ -401,9 +403,7 @@ impl RemoveTagsDialog {
             .when_some(help, |d, help| d.tooltip(help));
             columns[i % 3].push(box_.into_any_element());
         }
-        div()
-            .flex()
-            .flex_row()
+        mirrored_row(cx)
             .gap(px(12.0))
             .children(
                 columns
@@ -416,6 +416,7 @@ impl RemoveTagsDialog {
     fn preview_list(&self, cx: &App) -> AnyElement {
         let p = Palette::of(cx);
         let rows = self.preview.rows.iter().enumerate().map(|(i, change)| {
+            let before = String::from_utf8_lossy(&change.before).into_owned();
             let after: SharedString = if change.deleted {
                 tr(cx, "tags-line-deleted")
             } else {
@@ -439,7 +440,7 @@ impl RemoveTagsDialog {
                 .role(Role::ListItem)
                 .aria_label(name)
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .px(px(8.0))
                 .py(px(4.0))
                 .gap(px(10.0))
@@ -447,7 +448,7 @@ impl RemoveTagsDialog {
                     div()
                         .w(px(44.0))
                         .flex_none()
-                        .text_right()
+                        .text_align_for(program_direction(cx).flipped())
                         .text_color(p.muted)
                         .type_role(TypeRole::SMALL, cx)
                         .child(change.row.to_string()),
@@ -468,7 +469,8 @@ impl RemoveTagsDialog {
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .child(String::from_utf8_lossy(&change.before).into_owned()),
+                                .text_align_by(&before)
+                                .child(before),
                         )
                         .child(
                             div()
@@ -477,6 +479,7 @@ impl RemoveTagsDialog {
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis()
+                                .text_align_by(&after)
                                 .child(after),
                         ),
                 )
@@ -491,9 +494,11 @@ impl RemoveTagsDialog {
                     .role(Role::List)
                     .aria_label(tr(cx, "tags-preview"))
                     .size_full()
+                    .track_scroll(&self.preview_scroll)
                     .overflow_y_scroll()
                     .children(rows),
             )
+            .child(list_bar("removeTagsPreviewBar", &self.preview_scroll, cx))
             .when(self.preview.rows.is_empty(), |d| {
                 d.child(
                     div()
@@ -587,9 +592,7 @@ impl Render for RemoveTagsDialog {
         ];
         let all_on = self.families.len() == FAMILIES.len();
         let lines_dialog = cx.entity().downgrade();
-        let selectors = div()
-            .flex()
-            .flex_row()
+        let selectors = mirrored_row(cx)
             .items_center()
             .gap(px(8.0))
             .child(label(tr(cx, "tags-lines")))
@@ -623,9 +626,7 @@ impl Render for RemoveTagsDialog {
                     this.refresh(cx);
                 }),
             ));
-        let tags_heading = div()
-            .flex()
-            .flex_row()
+        let tags_heading = mirrored_row(cx)
             .items_center()
             .gap(px(8.0))
             .child(heading(tr(cx, "tags-tags")))
@@ -646,7 +647,7 @@ impl Render for RemoveTagsDialog {
                     this.refresh(cx);
                 }),
             ));
-        let body = body_column()
+        let body = body_column(cx)
             .child(selectors)
             .child(tags_heading)
             .child(self.family_grid(cx))

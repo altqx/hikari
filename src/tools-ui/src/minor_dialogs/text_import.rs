@@ -16,7 +16,8 @@ use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DialogContent, FileDialogOutcome, FileDialogRole, FileDialogService, LastDirMemory,
-    OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle, text_filters,
+    LocaleDirectionExt as _, OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle,
+    program_direction, text_filters,
 };
 use hikari_subtitle::decode_styles;
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
@@ -24,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::kit::{
     self, DialogBody, Palette, body_column, button, checkbox, combo, field_error, input_text,
-    label, menu_heading, new_input, radio, text_field, tr, tr_args,
+    label, menu_heading, mirrored_row, new_input, radio, text_field, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -463,10 +464,8 @@ impl DialogContent for TextImportDialog {
     }
 }
 
-pub(super) fn form_row(caption: SharedString, field: impl IntoElement) -> gpui::Div {
-    div()
-        .flex()
-        .flex_row()
+pub(super) fn form_row(caption: SharedString, field: impl IntoElement, cx: &App) -> gpui::Div {
+    mirrored_row(cx)
         .items_center()
         .gap(px(12.0))
         .child(label(caption).min_w(px(120.0)))
@@ -491,7 +490,9 @@ impl Render for TextImportDialog {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
+                    .text_align_by(&self.file_name)
                     .child(self.file_name.clone()),
+                cx,
             ))
             .child(form_row(
                 tr(cx, "documents-encoding"),
@@ -509,6 +510,7 @@ impl Render for TextImportDialog {
                         }
                     }),
                 ),
+                cx,
             ))
             .child(form_row(
                 tr(cx, "documents-actor-separator"),
@@ -520,6 +522,7 @@ impl Render for TextImportDialog {
                     true,
                     cx,
                 ),
+                cx,
             ))
             .child(form_row(
                 tr(cx, "documents-comment-starter"),
@@ -531,6 +534,7 @@ impl Render for TextImportDialog {
                     true,
                     cx,
                 ),
+                cx,
             ));
         let keep_blank = checkbox(
             "textImportKeepBlank",
@@ -564,9 +568,7 @@ impl Render for TextImportDialog {
             } else {
                 line.text.clone().into()
             };
-            div()
-                .flex()
-                .flex_row()
+            mirrored_row(cx)
                 .gap(px(12.0))
                 .child(
                     div()
@@ -576,6 +578,7 @@ impl Render for TextImportDialog {
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
+                        .text_align_by(&line.actor)
                         .child(line.actor.clone()),
                 )
                 .child(
@@ -586,12 +589,13 @@ impl Render for TextImportDialog {
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
+                        .text_align_by(&text)
                         .child(text),
                 )
         });
         let more = self.lines.len().saturating_sub(PREVIEW_ROWS);
         let styles = self.target.styles.clone();
-        let body = body_column()
+        let body = body_column(cx)
             .child(grid)
             .child(keep_blank)
             .child(carry)
@@ -636,12 +640,10 @@ impl Render for TextImportDialog {
             ))
             .when(self.into_open_file, |d| {
                 d.child(
-                    div()
-                        .flex()
-                        .flex_row()
+                    mirrored_row(cx)
                         .items_center()
                         .gap(px(8.0))
-                        .ml(px(24.0))
+                        .ms_for(program_direction(cx), px(24.0))
                         .child(label(tr(cx, "documents-style")))
                         .child(combo(
                             "textImportStyle",
