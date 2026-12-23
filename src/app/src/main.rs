@@ -478,7 +478,7 @@ fn install_ai_runtime(
         agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
-    agent_host::bind_agent_host(agent_host, agent_urls, cx);
+    agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_urls, cx);
     secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
