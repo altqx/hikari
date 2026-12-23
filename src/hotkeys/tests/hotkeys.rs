@@ -6,8 +6,8 @@ use hikari_hotkeys::{
     HotkeyKey, HotkeyList, HotkeyListOrder, HotkeyMap, HotkeyPress, HotkeyWindow,
     LEGACY_HOTKEY_ACTIONS, RawHotkeyKey, RegisteredMacroCommand, RegisteredPluginCommand,
     SavedScriptBinding, ScriptShortcutRegistry, accel_of_qt_keys, capture_press, default_hotkey,
-    default_hotkeys, hotkey_actions, hotkey_id_of, hotkey_lines, hotkey_name, hotkey_symbol,
-    hotkey_window_name, hotkey_window_of, qt_keys_of_accel, read_hotkey_lines,
+    default_hotkeys, display_shortcut, hotkey_actions, hotkey_id_of, hotkey_lines, hotkey_name,
+    hotkey_symbol, hotkey_window_name, hotkey_window_of, qt_keys_of_accel, read_hotkey_lines,
     read_hotkey_lines_raw, text_field_owns_accel, wxk,
 };
 
@@ -709,5 +709,43 @@ fn script_shortcut_registry_handles_defaults_conflicts_tombstones_and_disabled_p
     assert_eq!(
         grouped.plugin_commands,
         vec!["plugin.hello.clashes_save", "plugin.hello.greet"]
+    );
+}
+
+#[test]
+fn legacy_script_shortcuts_never_replace_or_share_the_users_keys() {
+    let saved = |id: &str, shortcut: &str| SavedScriptBinding {
+        id: id.to_owned(),
+        window: HotkeyWindow::Global,
+        shortcut: shortcut.to_owned(),
+    };
+    let mut reg = ScriptShortcutRegistry::new();
+    reg.load_saved(&[
+        saved("Script mine.lua-0", "Ctrl-Shift-M"),
+        saved("Script cleared.lua-0", ""),
+    ]);
+    let done = reg.import_legacy(
+        "[HikariSub v0.0.1]\r\n\
+         Script mine.lua-0=Ctrl-1\r\n\
+         Script cleared.lua-0=Ctrl-Shift-K\r\n\
+         Script free.lua-1=Alt-F5\r\n\
+         Script same.lua-0=Shift-Ctrl-M\r\n\
+         GLOBAL_SAVE_SUBS G=Ctrl-S\r\n",
+    );
+    assert_eq!((done.added, done.kept, done.skipped.len()), (2, 1, 1));
+    assert!(done.skipped[0].starts_with("Script same.lua-0 ("));
+    let kept: Vec<_> = reg
+        .saved_bindings()
+        .into_iter()
+        .map(|s| (s.id, display_shortcut(&s.shortcut)))
+        .collect();
+    let named = |id: &str, keys: &str| (id.to_owned(), display_shortcut(keys));
+    assert_eq!(
+        kept,
+        [
+            named("Script cleared.lua-0", "Ctrl-Shift-K"),
+            named("Script free.lua-1", "Alt-F5"),
+            named("Script mine.lua-0", "Ctrl-Shift-M"),
+        ]
     );
 }
