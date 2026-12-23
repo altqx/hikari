@@ -684,6 +684,7 @@ dependencies = [
  "hikari-settings",
  "hikari-subtitle",
  "hikari-tools",
+ "jiff",
  "serde_json",
  "sha2",
  "unicode-segmentation",
@@ -751,6 +752,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-line-measures",
  "hikari-override-tags",
  "hikari-subtitle",
