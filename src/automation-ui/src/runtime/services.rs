@@ -17,8 +17,8 @@ use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle, LineSpan,
-    LineText, OpenFileRequest, SaveFileRequest, SettingsHandle, StatusAlignment, StatusBarHandle,
-    line_selection, select_in_line,
+    LineText, OpenFileRequest, SaveFileRequest, SettingsHandle, StatusAlignment,
+    active_shell_window, line_selection, select_in_line, status_bar_in, status_bars,
 };
 
 use super::media::{Media, MediaPlace, path_text};
@@ -253,23 +253,24 @@ fn pick_files(request: FilePickerRequest, reply: PickReply, cx: &mut App) {
 }
 
 pub(super) fn show_status(text: &str, cx: &mut App) {
-    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|bar| bar.0.clone()) else {
+    for bar in status_bars(cx) {
+        bar.update(cx, |bar, cx| bar.remove_segment(STATUS_SEGMENT, cx));
+    }
+    let Some(bar) = status_bar_in(active_shell_window(cx), cx).filter(|_| !text.is_empty()) else {
         return;
     };
     let text = SharedString::from(text.to_owned());
     bar.update(cx, |bar, cx| {
-        if text.is_empty() {
-            bar.remove_segment(STATUS_SEGMENT, cx);
-        } else {
-            bar.set_segment(STATUS_SEGMENT, text, None, StatusAlignment::Left, cx);
-        }
+        bar.set_segment(STATUS_SEGMENT, text, None, StatusAlignment::Left, cx);
     });
 }
 
 pub(super) fn status_shown(cx: &App) -> Option<SharedString> {
-    let bar = cx.try_global::<StatusBarHandle>()?.0.read(cx);
-    let segment = bar.segments().iter().find(|s| s.id == STATUS_SEGMENT)?;
-    Some(segment.text.clone())
+    status_bars(cx).iter().find_map(|bar| {
+        let segments = bar.read(cx).segments();
+        let shown = segments.iter().find(|s| s.id == STATUS_SEGMENT)?;
+        Some(shown.text.clone())
+    })
 }
 
 impl AutomationRuntime {

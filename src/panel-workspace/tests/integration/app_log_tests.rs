@@ -9,7 +9,7 @@ use hikari_shell::{
 };
 
 #[test]
-fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
+fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts() {
     hikari_test_support::run_headless_no_gpu(|session| async move {
         session.update(|cx| {
             let i18n = cx.new(|_| I18nEntity::bundled());
@@ -96,17 +96,39 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                 .map(|t| {
                     (
                         t.level,
-                        format!("{} / {}", t.message, t.text),
-                        t.expires_at.is_some(),
+                        t.message.to_string(),
+                        t.text.to_string(),
+                        t.details,
                     )
                 })
                 .collect();
             assert_eq!(
                 popped,
                 vec![
-                    (ToastLevel::Warning, "Fonts / first".into(), false),
-                    (ToastLevel::Error, "Open / second".into(), false),
-                    (ToastLevel::Info, "Save / third s3cret".into(), true),
+                    (ToastLevel::Warning, "Fonts".into(), "first".into(), None),
+                    (ToastLevel::Error, "Open".into(), "second".into(), Some(3)),
+                    (ToastLevel::Info, "Save".into(), "third s3cret".into(), None),
+                ]
+            );
+
+            toasts.update(cx, |toasts, cx| {
+                toasts.push(ToastLevel::Error, "Not saved", None, cx);
+                toasts.push_progress(ToastLevel::Info, "Opening", None, None, None, cx);
+                toasts.set_enabled(false, cx);
+                toasts.push_notice(ToastLevel::Info, "Settings", "unseen", cx);
+            });
+            let log = log.lock();
+            let direct: Vec<_> = log
+                .shown_entries()
+                .iter()
+                .skip(4)
+                .map(|e| (e.severity, e.title.clone(), e.text.clone()))
+                .collect();
+            assert_eq!(
+                direct,
+                vec![
+                    (LogSeverity::Error, String::new(), "Not saved".into()),
+                    (LogSeverity::Info, "Settings".into(), "unseen".into()),
                 ]
             );
         });

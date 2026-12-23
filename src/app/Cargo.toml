@@ -35,6 +35,7 @@ hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
+hikari-base64.workspace = true
 hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
 hikari-audio-output.workspace = true

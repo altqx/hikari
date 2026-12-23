@@ -40,9 +40,9 @@ use hikari_shell::{
     MediaSessionEntity, MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration,
     ProblemsChanged, ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
     SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
-    StatusBarHandle, WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
+    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{TextField, tooltip_body},
-    note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
+    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
     window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
@@ -4112,10 +4112,7 @@ impl GridPanelView {
     }
 
     fn publish_selection_counts(&self, cx: &mut Context<Self>) {
-        if !self.in_active_window(cx) {
-            return;
-        }
-        let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        let Some(status_bar) = status_bar_in(self.window, cx) else {
             return;
         };
         let (selected, hidden) = {

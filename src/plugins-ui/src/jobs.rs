@@ -10,7 +10,7 @@ use hikari_shell::controls::{
     Button, ControlColours, ICON, ProgressBar, icon_element, popover_surface, rgba,
 };
 use hikari_shell::{
-    LocaleDirectionExt as _, StatusBarHandle, ToastHandle, WorkingPlugin, program_direction,
+    LocaleDirectionExt as _, ToastHandle, WorkingPlugin, program_direction, set_working_plugins,
 };
 
 use crate::formats::format_title;
@@ -202,10 +202,8 @@ pub(crate) fn work_changed(cx: &mut App) {
             what: at.what.clone().into(),
         })
         .collect();
-    if let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) {
-        let stop = Rc::new(|plugin: &str, cx: &mut App| force_stop_plugin(plugin, cx));
-        bar.update(cx, |bar, cx| bar.set_working_plugins(in_bar, stop, cx));
-    }
+    let stop = Rc::new(|plugin: &str, cx: &mut App| force_stop_plugin(plugin, cx));
+    set_working_plugins(in_bar, stop, cx);
     change(cx, |cards, _| cards.working = working);
 }
 

@@ -159,7 +159,10 @@ fn run_in_audio_panel(
     let Some(panel) = panel else {
         return false;
     };
-    let timing_layout = current_preset(cx).as_deref() == Some(PRESET_TIMING);
+    let timing_layout = shell_window_of(window.window_handle().window_id(), cx)
+        .and_then(|shell| current_preset(shell, cx))
+        .as_deref()
+        == Some(PRESET_TIMING);
     let action = panel
         .read(cx)
         .timing_key_action(&event.keystroke, typing, timing_layout, cx);
