@@ -57,6 +57,8 @@ pub enum GeneratorFailure {
     /// It runs Lua that the user has not allowed.
     LuaNotAllowed,
     Stopped,
+    /// This version has no tool for the block.
+    NotSupported,
     /// It needs frame times, and neither a video nor the block gives them.
     NoFrameTimes,
     /// A field of the block that is missing or holds something the tool can't use.
@@ -275,6 +277,8 @@ pub struct LineSource {
     pub block: HssId,
     /// Whether the Line holds the block's own source for Aegisub, not what the block shows.
     pub is_for_aegisub: bool,
+    /// Whether a template, graph, effect or motion block made the Line.
+    pub is_generated: bool,
 }
 
 /// Output of [`compile_to_ass`].
@@ -575,7 +579,7 @@ pub fn compile_to_ass(
                 let matching_templates: Vec<&TemplateBlock> = templates
                     .iter()
                     .copied()
-                    .filter(|t| t.is_for_style(&kara.style))
+                    .filter(|t| t.selects(&kara.style))
                     .collect();
 
                 let mut generated_from_templates = false;
@@ -686,6 +690,7 @@ pub fn compile_to_ass(
     let sources = events.iter().map(|ev| LineSource {
         block: ev.source.clone(),
         is_for_aegisub: ev.is_for_aegisub,
+        is_generated: ev.generated,
     });
     let sources = sources.collect();
     sections.push(events_section(events));
@@ -1412,12 +1417,6 @@ fn append_matching_graphs<'a>(
     events.extend(own);
     events.extend(made);
     Ok(())
-}
-
-impl TemplateBlock {
-    pub fn is_for_style(&self, style: &str) -> bool {
-        self.all || self.styles.is_empty() || self.styles.iter().any(|s| s == style)
-    }
 }
 
 impl KaraokeBlock {
