@@ -780,8 +780,8 @@ fn match_raw_html_drop(s: &str) -> Option<usize> {
 fn match_dropped_container(s: &str) -> Option<&'static str> {
     for tag in ["script", "style"] {
         let len = 1 + tag.len();
-        if s.len() >= len
-            && s[1..len].eq_ignore_ascii_case(tag)
+        let named = s.as_bytes().get(1..len);
+        if named.is_some_and(|name| name.eq_ignore_ascii_case(tag.as_bytes()))
             && s.as_bytes()
                 .get(len)
                 .is_none_or(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/')
@@ -1057,5 +1057,22 @@ mod tests {
         let bold = format!("{}inner{}", "**".repeat(200), "**".repeat(200));
         let rendered_bold = render_markdown(&bold, "#888", "#0af", "#222");
         assert!(rendered_bold.contains("inner"));
+    }
+
+    #[test]
+    fn an_opening_mark_before_any_script_is_text() {
+        for text in [
+            "<日本語>",
+            "<ありがとう>",
+            "<привет>",
+            "<مرحبا>",
+            "<3 ありがとう",
+            "a < b → c",
+        ] {
+            let shown = render_markdown(text, "#000", "#000", "#000");
+            let rest = text.split('<').next_back().unwrap().trim_end_matches('>');
+            assert!(shown.contains(rest), "{text}: {shown}");
+        }
+        assert!(!render_markdown("<script>x</script>", "#000", "#000", "#000").contains("script"));
     }
 }

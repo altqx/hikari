@@ -34,8 +34,9 @@ use hikari_updates::{ShellRun, WindowsHost};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon, icon_text_button,
-    open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
+    DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, footer_button_height,
+    grow_window, icon, icon_text_button, open_dialog, palette, plain_button, retitle_with_language,
+    row, tr, tr_args,
 };
 use crate::background_save::{Awaited, after_saves, quit_after_saves};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
@@ -1466,6 +1467,17 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
     hikari_updates::apply(&request, &mut env)
 }
 
+const NOTES_HEIGHT: f32 = 400.0;
+
+fn whats_new_height(intro: bool, cx: &App) -> f32 {
+    let intro = if intro {
+        f32::from(UiFont::label_height(cx)) + 8.0 + 12.0
+    } else {
+        0.0
+    };
+    24.0 + intro + NOTES_HEIGHT + 24.0 + footer_button_height(cx) + 24.0
+}
+
 pub(crate) struct WhatsNewDialog {
     focus: FocusHandle,
     default: FocusHandle,
@@ -1486,7 +1498,7 @@ impl WhatsNewDialog {
             id: "whatsNew",
             title: title(cx),
             width: 620.0,
-            height: 530.0,
+            height: whats_new_height(false, cx),
             resizable: true,
             activate: true,
         };
@@ -1525,7 +1537,9 @@ impl Render for WhatsNewDialog {
         let p = palette(cx);
         let snapshot = self.updates.read(cx).whats_new.clone();
         let mut body: Vec<gpui::AnyElement> = Vec::new();
-        if !snapshot.releases.is_empty() && !snapshot.since.is_empty() {
+        let intro = !snapshot.releases.is_empty() && !snapshot.since.is_empty();
+        grow_window(whats_new_height(intro, cx), window);
+        if intro {
             body.push(
                 div()
                     .pb(px(8.0))
@@ -1609,6 +1623,7 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
         .flex_col()
         .items_center()
         .gap(px(10.0))
+        .w_full()
         .px(px(24.0));
     if snapshot.state != WhatsNewState::Fetching {
         let (role, colour, accent) = if failed {
@@ -1622,6 +1637,7 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
     }
     column = column.child(
         div()
+            .w_full()
             .font_weight(FontWeight::SEMIBOLD)
             .text_center()
             .child(title),
@@ -1630,7 +1646,7 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
         column = column.child(div().w(px(200.0)).child(progress_bar(0.35, cx)));
     }
     if let Some(text) = text {
-        column = column.child(div().text_color(p.muted).text_center().child(text));
+        column = column.child(div().w_full().text_color(p.muted).text_center().child(text));
     }
     column.into_any_element()
 }

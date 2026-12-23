@@ -333,6 +333,7 @@ impl VisualSubBar {
                 current: usize::from(batch_count > 0),
                 enabled,
                 fill: true,
+                height: ThemeMetrics::CONTROL_HEIGHT,
             };
             let mut apply = div()
                 .w_full()

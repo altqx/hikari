@@ -23,8 +23,8 @@ mod tooltip;
 
 pub use busy_ring::busy_ring;
 pub use button::{
-    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
-    theme_icon, tinted_icon,
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, drawn_button,
+    icon_element, theme_icon, tinted_icon,
 };
 pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{

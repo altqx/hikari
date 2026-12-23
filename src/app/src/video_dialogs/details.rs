@@ -322,7 +322,8 @@ impl Render for VideoDetailsWindow {
             names = names.child(line().child(name));
             let value = line()
                 .id(("video-detail", ix))
-                .max_w_full()
+                .w_full()
+                .text_align_by(&value)
                 .overflow_hidden()
                 .text_ellipsis_start()
                 .child(SharedString::from(value));

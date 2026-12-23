@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    ClipboardItem, Context, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
-    accesskit, div, point, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent,
+    ScrollHandle, SharedString, accesskit, div, point, prelude::*, px,
 };
 use hikari_document::LineId;
 use hikari_i18n::FluentValue;
@@ -194,41 +194,14 @@ impl ExportDialogView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let roles = active_theme(cx).roles;
-        let dir = program_direction(cx);
         let copy_label = crate::with_app_i18n(cx, |i| i.get("export-copy-list").into_owned());
         let copy = Button::new("exportCopyList", copy_label)
             .flat()
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.report.as_text()));
             }));
-        div()
-            .rounded(px(POPUP_RADIUS))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(HEADER_HEIGHT))
-                    .ps_for(dir, px(12.0))
-                    .pe_for(dir, px(4.0))
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded_t(px(POPUP_RADIUS - 1.0))
-                    .bg(colour_to_rgba(roles.raised()))
-                    .child(icon("notice-warning", 16.0, roles.warning()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.report.summary.clone()),
-                    )
-                    .child(copy),
-            )
+        let warning = icon("notice-warning", 16.0, roles.warning());
+        titled_panel(warning, self.report.summary.clone(), copy, cx)
             .child(self.lost_list(window, cx))
             .child(div().h(px(4.0)))
     }
@@ -403,6 +376,44 @@ impl ExportDialogView {
         let wanted = top.clamp(line + LINE_HEIGHT - shown, line);
         scroll.set_offset(point(px(0.0), px(-wanted as f32)));
     }
+}
+
+pub(super) fn titled_panel(
+    icon: AnyElement,
+    title: impl Into<SharedString>,
+    action: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let roles = active_theme(cx).roles;
+    let dir = program_direction(cx);
+    div()
+        .rounded(px(POPUP_RADIUS))
+        .border_1()
+        .border_color(colour_to_rgba(roles.line()))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h(px(HEADER_HEIGHT))
+                .ps_for(dir, px(12.0))
+                .pe_for(dir, px(4.0))
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(8.0))
+                .rounded_t(px(POPUP_RADIUS - 1.0))
+                .bg(colour_to_rgba(roles.raised()))
+                .child(icon)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.into()),
+                )
+                .child(action),
+        )
 }
 
 #[cfg(test)]

@@ -579,7 +579,7 @@ impl RenderOnce for SegmentedButtons {
                 .flex_basis(px(0.0))
                 .min_w_0()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .justify_center()
                 .gap(px(6.0 * zoom))
@@ -635,7 +635,10 @@ impl RenderOnce for SegmentedButtons {
                         .child(segment.text.clone()),
                 )
             } else {
-                cell.child(div().min_w_0().truncate().child(segment.text.clone()))
+                let fits = matches!(self.width, SegmentsWidth::AtLeastLabels);
+                // GPUI elides by the letters' widths without kerning, so it would cut a label that fits.
+                let label = div().min_w_0().when(!fits, |label| label.truncate());
+                cell.child(label.child(segment.text.clone()))
             };
             if let Some(focus) = &focus {
                 cell = cell.track_focus(focus);

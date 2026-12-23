@@ -105,7 +105,7 @@ pub(super) enum ExportOutcome {
 pub(super) struct WrittenExport {
     pub document: SubtitleDocument,
     pub result: ExportResult,
-    pub ran_before: Vec<String>,
+    pub ran_before: Vec<ExportStepOutcome>,
 }
 
 impl ExportJob {
@@ -160,7 +160,6 @@ impl ExportJob {
                 .steps
                 .into_iter()
                 .filter(|step| step.state == ExportStepState::Done)
-                .map(|step| step.name)
                 .collect();
             keep_step_lines(&mut options.lines, &before, &ran.document);
             document = ran.document;

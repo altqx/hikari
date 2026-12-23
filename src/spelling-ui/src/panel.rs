@@ -4,31 +4,35 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context,
-    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement,
-    IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, accesskit,
-    canvas, div, prelude::FluentBuilder as _, px, relative, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div,
+    Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global,
+    InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Render, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity,
+    Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt as _;
-use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent, PanelState,
+};
 use hikari_grammar::project;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{Tier, WindowId, ids};
 use hikari_shell::controls::{
-    Button, ComboPopupList, ControlColours, FieldLook, TextField, TierSaveArrow, field_frame, over,
-    paint_chevron, rgba, with_tooltip,
+    Button, ButtonKind, CONTROL_HEIGHT, ComboPopupList, ControlColours, FieldLook, Segment,
+    SegmentedButtons, TextField, TierSaveArrow, field_frame, over, paint_chevron, rgba,
+    with_tooltip,
 };
+use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
+    CommandRegistry, CurrentMisspell, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, register_panel_menu,
-    remember_dictionary_tier, set_current_misspell, shell_window_of, show_line_in_grid,
+    WorkspaceHandle, active_theme, dictionary_tier, register_panel_menu, remember_dictionary_tier,
+    set_current_misspell, shell_window_of, show_line_in_grid, type_role_size,
 };
 use hikari_spelling::WordTier;
-use hikari_theme::Colour;
+use hikari_theme::{Colour, UiFont};
 use serde_json::json;
 
 use crate::controller::{
@@ -44,8 +48,57 @@ use crate::windows::window_spelling_service;
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
-// MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
-pub(crate) const BODY_TEXT_PX: f32 = 13.33;
+const LANGUAGE_WIDTH: f32 = 140.0;
+
+pub(crate) fn program_text(element: Div, cx: &App) -> Div {
+    let font = UiFont::current(cx);
+    element
+        .font_family(font.family)
+        .text_size(font.size)
+        .line_height(relative(font.line_height / font.size))
+}
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
+
+fn text_width(
+    text: &SharedString,
+    size: Pixels,
+    weight: FontWeight,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    let mut font = gpui::font(UiFont::current(cx).family);
+    font.weight = weight;
+    font.features = tabular_figures();
+    let run = TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    let shaped = window
+        .text_system()
+        .shape_line(text.clone(), size, &[run], None);
+    f32::from(shaped.width).ceil()
+}
+
+/// What the header has room for beside the Spelling and Grammar switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToolbarFit {
+    language: bool,
+    status: bool,
+}
+
+impl ToolbarFit {
+    fn new(least: f32, language: Option<f32>, status: f32, room: f32) -> Self {
+        let with_language = least + language.unwrap_or(0.0);
+        Self {
+            language: language.is_some() && room >= with_language,
+            status: room >= with_language + status,
+        }
+    }
+}
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -66,6 +119,7 @@ pub struct SpellCheckerPanel {
     selected_suggestion: Option<usize>,
     focus_handle: FocusHandle,
     checking: bool,
+    details_shown: bool,
     walk: Option<SpellingWalkViewState>,
     context: (String, String),
     replacement: Option<Entity<InputState>>,
@@ -120,6 +174,7 @@ impl SpellCheckerPanel {
             selected_suggestion: None,
             focus_handle: cx.focus_handle(),
             checking: false,
+            details_shown: false,
             walk: None,
             context: (String::new(), String::new()),
             replacement: None,
@@ -151,7 +206,12 @@ impl SpellCheckerPanel {
         cx.notify();
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    /// Ends the check, as when the panel closes.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if !self.checking {
+            return;
+        }
+        cx.notify();
         self.checking = false;
         self.walk = None;
         self.grammar_walk = GrammarWalkViewState::default();
@@ -234,6 +294,7 @@ impl SpellCheckerPanel {
     /// Starts (or restarts) the check of the shown kind from the active line.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.checking = true;
+        self.details_shown = false;
         self.focus_replacement = true;
         match self.mode {
             CheckPanelMode::Spelling => self.run(WalkOp::Start, cx),
@@ -527,56 +588,51 @@ impl SpellCheckerPanel {
     fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let i18n = self.i18n.read(cx).runtime();
-        let labels = [
-            i18n.get("spelling-spelling").into_owned(),
-            i18n.get("spelling-grammar-e289ba5f").into_owned(),
-        ];
-        let cancel = i18n.get("spelling-cancel").into_owned();
+        let labels = ["spelling-spelling", "spelling-grammar-e289ba5f"]
+            .map(|id| SharedString::from(i18n.get(id).into_owned()));
+        let check = i18n.get("spelling-check").into_owned();
+        let cancel = SharedString::from(i18n.get("spelling-cancel").into_owned());
         let status = self.status_text(cx);
         let walking = self.grammar_walk.walking;
-        let mut seg = div()
-            .flex()
-            .flex_row()
-            .h(px(24.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(rgba(c.control))
-            .overflow_hidden();
-        for (i, label) in labels.into_iter().enumerate() {
-            let mode = if i == 0 {
-                CheckPanelMode::Spelling
-            } else {
-                CheckPanelMode::Grammar
-            };
-            let on = self.mode == mode;
-            seg = seg.child(
-                div()
-                    .id(("spell-mode", i))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .px(px(12.0))
-                    .when(i > 0, |el| el.border_l_1().border_color(rgba(c.control)))
-                    .when(on, |el| {
-                        el.bg(rgba(c.select))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(2.0))
-                                    .bg(rgba(c.accent)),
-                            )
-                    })
-                    .when(!on, |el| {
-                        el.cursor_pointer().hover(move |s| s.bg(rgba(c.hover)))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
-                    .child(label),
-            );
-        }
+        let (small, body) = (type_role_size(12.0, cx), UiFont::current(cx).size);
+        let label_width = |text: &SharedString, weight| text_width(text, body, weight, window, cx);
+        let cell = labels
+            .iter()
+            .flat_map(|text| {
+                [FontWeight::NORMAL, FontWeight::SEMIBOLD].map(|w| label_width(text, w))
+            })
+            .fold(0.0, f32::max)
+            + 20.0;
+        let cancel_width = if walking {
+            8.0 + (label_width(&cancel, FontWeight::NORMAL) + 24.0).max(80.0)
+        } else {
+            0.0
+        };
+        let status_width = text_width(
+            &self.longest_status(cx),
+            small,
+            FontWeight::NORMAL,
+            window,
+            cx,
+        );
+        let fits = ToolbarFit::new(
+            cell * labels.len() as f32 + 2.0 + cancel_width,
+            (self.mode == CheckPanelMode::Spelling).then_some(8.0 + LANGUAGE_WIDTH),
+            8.0 + status_width,
+            cx.try_global::<DockToolbarRoom>()
+                .map_or(f32::INFINITY, |room| room.0),
+        );
+        let view = cx.entity().downgrade();
+        let current = usize::from(self.mode == CheckPanelMode::Grammar);
+        let modes = SegmentedButtons::new("spell-mode", labels.map(Segment::new).to_vec(), current)
+            .aria_label(check)
+            .on_activate(move |index, _, cx| {
+                let mode = match index {
+                    0 => CheckPanelMode::Spelling,
+                    _ => CheckPanelMode::Grammar,
+                };
+                let _ = view.update(cx, |this, cx| this.set_mode(mode, cx));
+            });
         let language = self.spelling.read(cx).dictionary_language().to_owned();
         let shown = self.dictionary_label(&language, cx);
         let symbols = self.spelling.read(cx).available_languages();
@@ -587,8 +643,8 @@ impl SpellCheckerPanel {
         let current = symbols.iter().position(|s| *s == language);
         let mut combo = div()
             .relative()
-            .w(px(140.0))
-            .text_size(px(12.0))
+            .w(px(LANGUAGE_WIDTH))
+            .text_size(small)
             .child(self.language_face(shown, &c, cx));
         if self.language_open
             && let Some(anchor) = self.language_anchor.get()
@@ -609,23 +665,25 @@ impl SpellCheckerPanel {
                     }),
             );
         }
-        let _ = window;
-        div()
+        program_text(div(), cx)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .h(px(30.0))
-            .text_size(px(BODY_TEXT_PX))
-            .child(seg)
-            .when(self.mode == CheckPanelMode::Spelling, |el| el.child(combo))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(rgba(c.muted))
-                    .truncate()
-                    .child(status),
-            )
+            .child(div().flex_none().child(modes))
+            .when(fits.language, |el| el.child(combo))
+            .when(fits.status, |el| {
+                el.child(
+                    div()
+                        .w(px(status_width))
+                        .text_size(small)
+                        .font_features(tabular_figures())
+                        .text_color(rgba(c.muted))
+                        .truncate()
+                        .child(status),
+                )
+            })
             .when(walking, |el| {
                 el.child(
                     Button::new("grammar-cancel", cancel)
@@ -634,6 +692,15 @@ impl SpellCheckerPanel {
                 )
             })
             .into_any_element()
+    }
+
+    fn longest_status(&self, cx: &App) -> SharedString {
+        let mut args = FluentArgs::new();
+        args.set("arg1", 8888);
+        args.set("arg2", 8888);
+        args.set("count", 888);
+        let i18n = self.i18n.read(cx).runtime();
+        i18n.format("spelling-line-of-found-so-far", &args).into()
     }
 
     fn status_text(&self, cx: &App) -> String {
@@ -736,27 +803,42 @@ impl SpellCheckerPanel {
             (true, false, true) => Some(ids::EDITOR_DICTIONARY_LANGUAGE),
             _ => None,
         };
-        let panel = cx.entity().downgrade();
-        let mut empty = EmptyStateView::new(walk.empty_heading.clone());
-        if finished && !walk.empty_detail.is_empty() {
-            empty = empty.with_detail(walk.empty_detail.clone());
-        }
-        if checking && walk.show_no_dictionary_mark {
-            empty = empty.with_icon("notice-warning");
-        }
-        let empty = empty.with_action(walk.empty_action.clone(), move |cx| match setting {
-            Some(setting) => open_setting(setting, cx),
-            None => {
-                let _ = panel.update(cx, |this, cx| this.start(cx));
-            }
+        let no_dictionary = checking && walk.show_no_dictionary_mark;
+        let action = Button::new("spell-empty-action", walk.empty_action.clone())
+            .kind(if finished {
+                ButtonKind::Flat
+            } else {
+                ButtonKind::Normal
+            })
+            .on_click(cx.listener(move |this, _, _, cx| match setting {
+                Some(setting) => open_setting(setting, cx),
+                None => this.start(cx),
+            }));
+        let details = no_dictionary.then(|| {
+            let label = self.i18n.read(cx).get("spelling-details").into_owned();
+            Button::new("spell-empty-details", label)
+                .flat()
+                .checked(self.details_shown)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.details_shown = !this.details_shown;
+                    cx.notify();
+                }))
         });
+        let empty = EmptyState {
+            heading: walk.empty_heading.into(),
+            result: checking,
+            warns: no_dictionary,
+            detail: (finished || (no_dictionary && self.details_shown))
+                .then(|| walk.empty_detail.into()),
+            actions: [Some(action), details].into_iter().flatten().collect(),
+        };
         div()
             .id("spell-empty")
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .p(panel_padding_px())
+            .px(px(8.0))
             .child(Self::holds_actions(div(), cx).child(empty))
             .into_any_element()
     }
@@ -861,6 +943,8 @@ impl SpellCheckerPanel {
             Some(Tier::Project) => to_project.clone(),
             Some(Tier::Mine) => to_mine.clone(),
         };
+        let word_size = type_role_size(20.0, cx);
+        let small = type_role_size(12.0, cx);
         let word_column = div()
             .flex()
             .flex_col()
@@ -877,8 +961,8 @@ impl SpellCheckerPanel {
                         div()
                             .id("spell-found-text")
                             .a11y_static_text(word_name)
-                            .text_size(px(20.0))
-                            .line_height(relative(1.4))
+                            .text_size(word_size)
+                            .line_height(UiFont::current(cx).text_line_height(word_size, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(found.text.clone()),
@@ -886,7 +970,8 @@ impl SpellCheckerPanel {
                     .children(found.line_label.map(|line| {
                         div()
                             .flex_shrink_0()
-                            .text_size(px(12.0))
+                            .text_size(small)
+                            .font_features(tabular_figures())
                             .text_color(rgba(c.muted))
                             .child(line)
                     })),
@@ -918,13 +1003,17 @@ impl SpellCheckerPanel {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(small)
                             .text_color(rgba(c.muted))
                             .child(replace_with.clone()),
                     )
-                    .child(div().flex_1().child(
-                        TextField::new("spell-replacement", &replacement).aria_label(replace_with),
-                    )),
+                    .child(
+                        div().flex_1().child(
+                            TextField::new("spell-replacement", &replacement)
+                                .height(CONTROL_HEIGHT)
+                                .aria_label(replace_with),
+                        ),
+                    ),
             );
         let mut list = div()
             .id("spell-suggestions")
@@ -937,7 +1026,7 @@ impl SpellCheckerPanel {
         if found.suggestions.is_empty() {
             list = list.items_center().justify_center().child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(small)
                     .text_color(rgba(c.muted))
                     .child(no_suggestions),
             );
@@ -1049,6 +1138,7 @@ impl SpellCheckerPanel {
                     .child(action(
                         Button::new("spell-add-word", add)
                             .icon("dictionary-add")
+                            .height(CONTROL_HEIGHT)
                             .disabled(!found.word)
                             .on_click(cx.listener(|this, _, _, cx| this.add_word(cx))),
                     ))
@@ -1064,7 +1154,7 @@ impl SpellCheckerPanel {
             .flex()
             .flex_row()
             .gap(px(24.0))
-            .p(panel_padding_px())
+            .p(px(8.0))
             .child(word_column)
             .child(suggestions)
             .child(actions)
@@ -1090,7 +1180,7 @@ impl Render for SpellCheckerPanel {
             (None, CheckPanelMode::Grammar) => self.render_grammar_empty(window, cx),
         };
         let progress = self.grammar_walk.checked as f32 / self.grammar_walk.total.max(1) as f32;
-        div()
+        program_text(div(), cx)
             .id("spellchecker-panel")
             .track_focus(&self.focus_handle)
             .size_full()
@@ -1098,8 +1188,6 @@ impl Render for SpellCheckerPanel {
             .flex_col()
             .bg(rgba(c.field))
             .text_color(rgba(c.text))
-            .font_family(gpui_component::Theme::global(cx).font_family.clone())
-            .text_size(px(BODY_TEXT_PX))
             .text_align_for(dir)
             .relative()
             .when(walking, |el| {
@@ -1130,7 +1218,7 @@ impl SpellCheckerPanel {
             .flex()
             .items_center()
             .justify_center()
-            .p(panel_padding_px());
+            .px(px(8.0));
         if self.grammar_walk.walking {
             return holder.into_any_element();
         }
@@ -1147,24 +1235,85 @@ impl SpellCheckerPanel {
             }
             (true, true) => ("spelling-no-more-grammar-findings", "spelling-check-again"),
         };
-        let mut empty = EmptyStateView::new(i18n.get(heading).into_owned());
-        if !on {
-            let detail = i18n.get("spelling-choose-an-english-in-settings");
-            empty = empty.with_detail(detail.into_owned());
-        } else if self.grammar_walk.done {
+        let detail = if !on {
+            Some(
+                i18n.get("spelling-choose-an-english-in-settings")
+                    .into_owned(),
+            )
+        } else if self.checking && self.grammar_walk.done {
             let mut args = FluentArgs::new();
             args.set("count", self.grammar_walk.checked as i64);
-            empty = empty.with_detail(i18n.format("spelling-lines-checked-a4605f2d", &args));
-        }
-        let panel = cx.entity().downgrade();
-        let empty = empty.with_action(i18n.get(action).into_owned(), move |cx| {
-            if on {
-                let _ = panel.update(cx, |this, cx| this.start(cx));
+            Some(i18n.format("spelling-lines-checked-a4605f2d", &args))
+        } else {
+            None
+        };
+        let action = Button::new("grammar-empty-action", i18n.get(action).into_owned())
+            .kind(if on && self.checking {
+                ButtonKind::Flat
             } else {
-                open_setting(ids::GRAMMAR_LANGUAGE, cx);
-            }
-        });
+                ButtonKind::Normal
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if on {
+                    this.start(cx);
+                } else {
+                    open_setting(ids::GRAMMAR_LANGUAGE, cx);
+                }
+            }));
+        let empty = EmptyState {
+            heading: i18n.get(heading).into_owned().into(),
+            result: self.checking || !on,
+            warns: false,
+            detail: detail.map(SharedString::from),
+            actions: vec![action],
+        };
         holder.child(empty).into_any_element()
+    }
+}
+
+#[derive(IntoElement)]
+struct EmptyState {
+    heading: SharedString,
+    result: bool,
+    warns: bool,
+    detail: Option<SharedString>,
+    actions: Vec<Button>,
+}
+
+impl RenderOnce for EmptyState {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mark = self
+            .warns
+            .then(|| icon("notice-warning", 16.0, c.danger, c.danger, window, cx))
+            .flatten();
+        let heading = div()
+            .min_w_0()
+            .map(|heading| {
+                if self.result {
+                    heading.font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    heading.text_color(rgba(c.muted))
+                }
+            })
+            .child(self.heading);
+        let row = || div().flex().max_w_full().justify_center().gap(px(8.0));
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .gap(px(8.0))
+            .child(row().items_center().children(mark).child(heading))
+            .children(self.detail.filter(|text| !text.is_empty()).map(|text| {
+                div()
+                    .max_w_full()
+                    .text_size(type_role_size(12.0, cx))
+                    .font_features(tabular_figures())
+                    .text_color(rgba(c.muted))
+                    .child(text)
+            }))
+            .child(row().children(self.actions))
     }
 }
 
@@ -1284,11 +1433,21 @@ struct OpenSpellchecker {
 
 impl Global for OpenSpellchecker {}
 
+/// Starts the check when the panel is shown, unless one is under way.
+pub fn check_shown_panel(panel: &Entity<SpellCheckerPanel>, cx: &mut App) {
+    panel.update(cx, |panel, cx| {
+        if !panel.checking {
+            panel.start(cx);
+        }
+    });
+}
+
 /// Shows the Spellchecker panel (`GLOBAL_OPEN_SPELLCHECKER`); a check already under way restarts
 /// from the active line.
 pub fn open_spellchecker(cx: &mut App) {
+    let checking = checking_panel(cx);
     hikari_shell::show_panel(SPELLCHECKER_PANEL_NAME, cx);
-    if let Some(panel) = checking_panel(cx) {
+    if let Some(panel) = checking {
         panel.update(cx, |panel, cx| panel.start(cx));
     }
 }

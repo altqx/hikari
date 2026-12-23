@@ -1323,6 +1323,9 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
+        cx.set_global(hikari_tools_ui::ExportScripts(
+            automation_plugins::export_scripts,
+        ));
         cx.set_global(hikari_tools_ui::ExportFrameTimes(
             media_commands::active_frame_times,
         ));
@@ -1712,6 +1715,9 @@ fn run() -> ExitCode {
                 .detach();
             }
 
+            if cfg!(windows) {
+                hikari_dock::set_front_window_finder(hikari_os_hooks::front_window_at, cx);
+            }
             let bounds =
                 lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();

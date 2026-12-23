@@ -737,7 +737,9 @@ fn subscribe(
             *window,
             cx,
         ),
-        DockWorkspaceEvent::SideBarsChanged => schedule_save(shell, cx),
+        DockWorkspaceEvent::SideBarsChanged | DockWorkspaceEvent::PanelsDropped => {
+            schedule_save(shell, cx)
+        }
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(shell, cx),
         DockWorkspaceEvent::DraggedOutOfSideBar { panel_name } => {
             let name = panel_name.clone();
@@ -852,6 +854,13 @@ pub(crate) fn show_panel(
     window: &mut Window,
     cx: &mut App,
 ) {
+    place_panel(dock, name, window, cx);
+    if let Some(panel) = guide::spellchecker(dock.read(cx), name) {
+        hikari_spelling_ui::check_shown_panel(&panel, cx);
+    }
+}
+
+fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx: &mut App) {
     let Ok(entry) = dock.update(cx, |dock, cx| dock.ensure_entry(name, window, cx)) else {
         return;
     };
@@ -1174,6 +1183,7 @@ pub(crate) fn hide_panel(
         let _ = dock.hide_panel(name, window, cx);
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
     });
+    stop_closed_check(dock, name, cx);
 }
 
 pub(crate) fn close_panel(
@@ -1190,6 +1200,13 @@ pub(crate) fn close_panel(
         let _ = dock.close_panel(name, window, cx);
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
     });
+    stop_closed_check(dock, name, cx);
+}
+
+fn stop_closed_check(dock: &Entity<DockWorkspace>, name: &str, cx: &mut App) {
+    if let Some(panel) = guide::spellchecker(dock.read(cx), name) {
+        panel.update(cx, |panel, cx| panel.stop(cx));
+    }
 }
 
 fn clear_edge_docks(area: &mut DockArea, window: &mut Window, cx: &mut gpui::Context<DockArea>) {

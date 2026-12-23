@@ -39,7 +39,7 @@ const GLOBAL_OFF_MENU_GROUPS: &[StaticGroupSpec] = &[
     },
     StaticGroupSpec {
         title_ftl: "hotkeys-group-view-panels-and-layouts",
-        ids: &[5029],
+        ids: &[5029, 5398],
     },
     StaticGroupSpec {
         title_ftl: "hotkeys-group-tools-and-automation",
@@ -146,7 +146,7 @@ const VIDEO_GROUPS: &[StaticGroupSpec] = &[
     StaticGroupSpec {
         title_ftl: "options-playback",
         ids: &[
-            2000, 2001, 2003, 2002, 2004, 2005, 2010, 2011, 2008, 2009, 2007, 2006, 2013,
+            2000, 2001, 2003, 2002, 2004, 2005, 2010, 2011, 2008, 2009, 2007, 2006, 2013, 2047,
         ],
     },
     StaticGroupSpec {

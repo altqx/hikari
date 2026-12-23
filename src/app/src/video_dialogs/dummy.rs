@@ -3,17 +3,16 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity,
     FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Subscription, Window,
     canvas, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
-use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    CheckBox, ComboBox, ControlColours, EditableComboBox, SpinBox, SpinBoxEvent, control_focus,
-    rgba, tab_focused, with_tooltip,
+    CheckBox, ComboBox, ControlColours, EditableComboBox, SpinBox, SpinBoxEvent, drawn_button,
+    rgba, with_tooltip,
 };
 use hikari_shell::{
     AppDialog, ColourPickerOptions, ColourPopover, ColourPopoverEvent, DialogContent,
@@ -305,20 +304,17 @@ impl DummyVideoWindow {
 
     fn swatch(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colours = ControlColours::active(cx);
-        let id = ElementId::from("dummy-colour-swatch");
-        let focus = control_focus(&id, None, true, window, cx);
-        let outline = if tab_focused(&focus, window, cx) {
+        let name = tr(cx, "video-choose-the-colour");
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_picker(window, cx));
+        let (button, focused) = drawn_button("dummy-colour-swatch", name.clone(), open, window, cx);
+        let outline = if focused {
             colours.focus
         } else {
             colours.control
         };
         let shown = ass_rgb(&self.colour.read(cx).value());
         let bounds = Rc::clone(&self.swatch);
-        let name = tr(cx, "video-choose-the-colour");
-        let swatch = div()
-            .id(id)
-            .track_focus(&focus)
-            .a11y_button(name.clone())
+        let swatch = button
             .relative()
             .child(
                 canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
@@ -332,8 +328,7 @@ impl DummyVideoWindow {
             .border_color(rgba(outline))
             .when_some(shown, |swatch, (r, g, b)| {
                 swatch.bg(rgba(hikari_theme::Colour::from_rgba(r, g, b, 255)))
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx)));
+            });
         with_tooltip(swatch, Some(name))
     }
 
