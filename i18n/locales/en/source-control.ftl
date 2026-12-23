@@ -73,15 +73,15 @@ source-control-merge-edit = Edit…
 source-control-merge-edit-label = Merged text
 source-control-merge-use-text = Use this text
 source-control-merge-stop-editing = Cancel
-source-control-merge-bad-text = This doesn't fit here. Keep the form of the text you started from.
+source-control-merge-bad-text = This doesn’t fit here. Keep the form of the text you started from.
 source-control-merge-open-as-text = Open as text
 source-control-merge-stashed = Stashed changes
 source-control-merge-no-conflicts = Everything merged on its own. Finish writes the file and stages it.
-source-control-merge-same-as-yours = The result is the same as yours
+source-control-merge-same-as-yours = Same result as yours
 source-control-merge-file-rewritten = The file changed after this tab opened. Finish replaces it.
 source-control-merge-file-deleted = One side deleted this file. Mark it as resolved to keep it deleted.
-source-control-merge-cannot-open = Couldn't open the merge
-source-control-merge-finish-failed = Couldn't finish the merge
+source-control-merge-cannot-open = Couldn’t open the merge
+source-control-merge-finish-failed = Couldn’t finish the merge
 source-control-merge-unsaved = This file has unsaved changes in another tab. Save or undo them first.
 source-control-leave-merge-title = Close the merge
 source-control-leave-merge-question = Close this tab? Your answers to the conflicts are lost.
@@ -94,16 +94,16 @@ source-control-merge-resolved-both = Resolved: both
 source-control-merge-resolved-edited = Resolved: edited
 source-control-merge-unresolved = Unresolved
 source-control-no-repository = Open a folder or a file in a Git repository to see its changes
-source-control-folder-has-no-repository = This folder isn't in a Git repository yet
+source-control-folder-has-no-repository = This folder isn’t in a Git repository yet
 source-control-open-folder = Open folder…
-source-control-wide-repository = The files here are in the repository { $name }
-source-control-wide-repository-detail = It holds your whole home folder or a whole drive, so HikariSub doesn't open it on its own.
+source-control-wide-repository = Files here are in the repository { $name }
+source-control-wide-repository-detail = It holds your whole home folder or a whole drive, so HikariSub doesn’t open it on its own.
 source-control-open-repository = Open this repository
 source-control-repository = Repository
-source-control-cannot-read = Git couldn't read this repository
-source-control-cannot-watch = Changes made by other programs don't show here by themselves
+source-control-cannot-read = Git couldn’t read this repository
+source-control-cannot-watch = Changes made by other programs don’t show here by themselves
 source-control-refresh = Refresh
-source-control-git-missing = Git isn't installed
+source-control-git-missing = Git isn’t installed
 source-control-git-missing-detail = Source control needs Git { $name } or newer.
 source-control-git-too-old = Git { $version } is too old: HikariSub needs { $needed } or newer
 source-control-install-git = How to install Git
@@ -215,40 +215,40 @@ source-control-aborting = Aborting…
 source-control-stashing = Stashing…
 source-control-applying-stash = Applying the stash…
 
-source-control-fetch-failed = Couldn't fetch
-source-control-pull-failed = The pull stopped
-source-control-push-failed = Couldn't push
-source-control-clone-failed = Couldn't clone the repository
-source-control-stage-failed = Couldn't stage
-source-control-unstage-failed = Couldn't unstage
-source-control-ignore-failed = Couldn't add to .gitignore
-source-control-discard-failed = Couldn't discard the changes
-source-control-commit-failed = Couldn't commit
-source-control-undo-commit-failed = Couldn't undo the last commit
-source-control-rebase-failed = The rebase stopped
-source-control-switch-failed = Couldn't switch branch
-source-control-create-branch-failed = Couldn't create the branch
-source-control-rename-branch-failed = Couldn't rename the branch
-source-control-delete-branch-failed = Couldn't delete the branch
-source-control-merge-failed = The merge stopped
-source-control-abort-failed = Couldn't abort
-source-control-stash-failed = Couldn't stash the changes
-source-control-apply-stash-failed = Couldn't apply the whole stash
-source-control-drop-stash-failed = Couldn't drop the stash
-source-control-save-failed = Couldn't save a document
-source-control-start-failed = Couldn't start the repository
+source-control-fetch-failed = Couldn’t fetch
+source-control-pull-failed = Pull stopped
+source-control-push-failed = Couldn’t push
+source-control-clone-failed = Couldn’t clone the repository
+source-control-stage-failed = Couldn’t stage
+source-control-unstage-failed = Couldn’t unstage
+source-control-ignore-failed = Couldn’t add to .gitignore
+source-control-discard-failed = Couldn’t discard the changes
+source-control-commit-failed = Couldn’t commit
+source-control-undo-commit-failed = Couldn’t undo the last commit
+source-control-rebase-failed = Rebase stopped
+source-control-switch-failed = Couldn’t switch branch
+source-control-create-branch-failed = Couldn’t create the branch
+source-control-rename-branch-failed = Couldn’t rename the branch
+source-control-delete-branch-failed = Couldn’t delete the branch
+source-control-merge-failed = Merge stopped
+source-control-abort-failed = Couldn’t abort
+source-control-stash-failed = Couldn’t stash the changes
+source-control-apply-stash-failed = Couldn’t apply the whole stash
+source-control-drop-stash-failed = Couldn’t drop the stash
+source-control-save-failed = Couldn’t save a document
+source-control-start-failed = Couldn’t start the repository
 source-control-has-conflicts = Some files have conflicts. Resolve them under Merge conflicts.
 source-control-took-too-long = Git took too long and was stopped
 source-control-git-was-busy = Another Git command was using this repository. Try again.
-source-control-still-stashed = Your changes couldn't be put back on this branch. They are safe in the newest stash.
+source-control-still-stashed = Your changes couldn’t be put back on this branch. They are safe in the newest stash.
 source-control-stash-message = HikariSub: changes put aside
 
 source-control-discard-title = Discard changes
 source-control-discard = Discard
 source-control-discard-question =
     { $count ->
-        [one] Discard changes to { $count } file? This can't be undone. A new file goes to the trash.
-       *[other] Discard changes to { $count } files? This can't be undone. New files go to the trash.
+        [one] Discard changes to { $count } file? This can’t be undone. A new file goes to the trash.
+       *[other] Discard changes to { $count } files? This can’t be undone. New files go to the trash.
     }
 source-control-abort-merge-title = Abort the merge
 source-control-abort-merge-question = Abort the merge? The files go back to how they were before it, and conflicts you resolved are lost.
@@ -262,7 +262,7 @@ source-control-drop-stash-now = Drop
 source-control-delete-branch-title = Delete the branch
 source-control-delete-branch-question = Delete the local branch { $name }?
 source-control-delete-branch-now = Delete
-source-control-delete-unmerged-question = { $name } has commits that aren't merged. Delete it anyway? You could lose them.
+source-control-delete-unmerged-question = { $name } has commits that aren’t merged. Delete it anyway? You could lose them.
 source-control-delete-anyway = Delete anyway
 source-control-undo-commit-title = Undo the last commit
 source-control-undo-commit-question = Undo the last commit? Its changes stay staged.
@@ -273,11 +273,11 @@ source-control-commit-is-published = The last commit is already on { $name }. If
 source-control-merge-title = Merge
 source-control-merge-question = Merge { $name } into { $into }?
 source-control-merge-now = Merge
-source-control-lock-title = The repository is locked
-source-control-lock-question = Git left a lock in { $name }, most likely because it was stopped before it finished. HikariSub isn't running Git there now. If Git is working in a terminal or another app, let it finish. Otherwise remove the lock to go on. Your files aren't touched.
+source-control-lock-title = Repository locked
+source-control-lock-question = Git left a lock in { $name }, most likely because it was stopped before it finished. HikariSub isn’t running Git there now. If Git is working in a terminal or another app, let it finish. Otherwise remove the lock to go on. Your files aren’t touched.
 source-control-lock-remove = Remove the lock
 source-control-lock-removed = The lock is gone. Try again.
-source-control-lock-not-removed = The lock couldn't be removed. Something may still be using it.
+source-control-lock-not-removed = The lock couldn’t be removed. Something may still be using it.
 source-control-large-files-title = Large files
 source-control-large-file = { $name } is { $size }
 source-control-large-files-why = Large files slow the repository down for everyone.
@@ -286,8 +286,8 @@ source-control-commit-anyway = Commit anyway
 source-control-unsaved-title = Unsaved changes
 source-control-unsaved-question =
     { $count ->
-        [one] { $count } open document has changes that aren't saved. Git only sees what is saved.
-       *[other] { $count } open documents have changes that aren't saved. Git only sees what is saved.
+        [one] { $count } open document has changes that aren’t saved. Git only sees what is saved.
+       *[other] { $count } open documents have changes that aren’t saved. Git only sees what is saved.
     }
 source-control-save-and-continue = Save and continue
 source-control-stash-and-continue = Stash and continue
@@ -300,25 +300,25 @@ source-control-new-branch-now = Create and switch
 source-control-rename-branch-title = Rename the branch
 source-control-rename-branch-now = Rename
 source-control-branch-name = Branch name
-source-control-branch-name-not-allowed = Git doesn't allow this name. Leave out spaces and characters such as ~ ^ : ? * [
+source-control-branch-name-not-allowed = Git doesn’t allow this name. Leave out spaces and characters such as ~ ^ : ? * [
 source-control-branch-name-taken = There is already a branch named { $name }
 
 source-control-fetch = Fetch
 source-control-pull-rebase = Pull (rebase)
 source-control-publish-branch = Publish branch
-source-control-pull-first = The remote branch has commits that you don't have. Pull first.
-source-control-no-push-remote = Git doesn't know which remote to push to. Push this branch once in a terminal with: git push -u <remote> <branch>
-source-control-rejected-title = The push was refused
-source-control-rejected-question = { $name } has commits that you don't have. Pull them first, then push again.
+source-control-pull-first = The remote branch has commits that you don’t have. Pull first.
+source-control-no-push-remote = Git doesn’t know which remote to push to. Push this branch once in a terminal with: git push -u <remote> <branch>
+source-control-rejected-title = Push refused
+source-control-rejected-question = { $name } has commits that you don’t have. Pull them first, then push again.
 source-control-pull-and-push = Pull, then push
 source-control-force-push = Force push (with lease)…
 source-control-force-push-title = Force push
-source-control-force-push-question = Replace { $name } with your branch? Commits that only the remote has are lost there. If somebody pushed something you haven't seen, nothing is replaced.
+source-control-force-push-question = Replace { $name } with your branch? Commits that only the remote has are lost there. If somebody pushed something you haven’t seen, nothing is replaced.
 source-control-force-push-now = Force push
 
 source-control-sign-in-to = Git needs to sign in to { $name }
 source-control-sign-in-as = Git needs the password or token of { $user } on { $name }
-source-control-sign-in-not-encrypted = This address isn't encrypted. Others on the network could read the password.
+source-control-sign-in-not-encrypted = This address isn’t encrypted. Others on the network could read the password.
 source-control-user-name = User name
 source-control-password-or-token = Password or token
 source-control-password = Password
@@ -327,10 +327,10 @@ source-control-passphrase-for = SSH needs the passphrase of the key { $name }
 source-control-git-asks = Git asks: { $name }
 source-control-touch-key = Touch your security key to go on
 source-control-new-host-title = Unknown server
-source-control-new-host-question = SSH connects to { $name } for the first time. Trust it only if this is the key the server's owner gives:
+source-control-new-host-question = SSH connects to { $name } for the first time. Trust it only if this is the key the server’s owner gives:
 source-control-trust-host = Trust this host
 source-control-not-signed-in = The sign-in is missing, or the site refused it
-source-control-server-not-trusted = SSH doesn't trust the server's key. The details say why.
+source-control-server-not-trusted = SSH doesn’t trust the server’s key. The details say why.
 
 source-control-clone-title = Clone repository
 source-control-clone-now = Clone
@@ -339,7 +339,7 @@ source-control-clone-parent = Folder to put it in
 source-control-clone-choose = Choose…
 source-control-clone-name = Name of the new folder
 source-control-clone-trust = Trust this folder
-source-control-clone-name-not-allowed = This can't be a folder name
+source-control-clone-name-not-allowed = This can’t be a folder name
 source-control-clone-name-taken = There is already something with this name in the folder
 source-control-clone-connecting = Connecting…
 source-control-clone-downloading = Downloading…
@@ -355,9 +355,9 @@ source-control-options-fetching = Fetching
 source-control-options-fetch = Fetch automatically
 source-control-options-fetch-help = Looks for new commits every 5 minutes and when you come back to HikariSub. It never asks you to sign in.
 
-source-control-disk-and-staged = On disk ↔ Staged
-source-control-staged-and-commit = Staged ↔ Last commit
-source-control-commit-and-parent = Commit { $name } ↔ Its parent
+source-control-disk-and-staged = On disk ↔ staged
+source-control-staged-and-commit = Staged ↔ last commit
+source-control-commit-and-parent = Commit { $name } ↔ its parent
 source-control-previous-change = Previous change
 source-control-next-change = Next change
 source-control-changes-mode = Show the changes as
@@ -366,8 +366,8 @@ source-control-inline = Inline
 source-control-side-by-side = Side by side
 source-control-unchanged-lines =
     { $count ->
-        [one] { $count } unchanged Line
-       *[other] { $count } unchanged Lines
+        [one] { $count } unchanged line
+       *[other] { $count } unchanged lines
     }
 source-control-unchanged-text-lines =
     { $count ->
@@ -384,21 +384,21 @@ source-control-column-margins = Margins
 source-control-column-text = Text
 source-control-became-comment = Now a comment
 source-control-became-dialogue = No longer a comment
-source-control-no-differences = The two sides are the same
+source-control-no-differences = Both sides are the same
 source-control-no-file = no file
 source-control-megabytes = { $size } MB
 source-control-binary-file = Binary file · { $old } → { $new }
 source-control-file-too-large = This file is too large to compare · { $old } → { $new }
-source-control-stage-line = Stage this Line
+source-control-stage-line = Stage this line
 source-control-stage-change = Stage this change
-source-control-unstage-line = Unstage this Line
+source-control-unstage-line = Unstage this line
 source-control-unstage-change = Unstage this change
-source-control-discard-line = Discard this Line…
+source-control-discard-line = Discard this line…
 source-control-discard-change = Discard this change…
-source-control-discard-line-title = Discard this Line's change
-source-control-discard-line-question = Put this Line back as it was? This can't be undone.
+source-control-discard-line-title = Discard this line’s change
+source-control-discard-line-question = Put this line back as it was? This can’t be undone.
 source-control-discard-change-title = Discard this change
-source-control-discard-change-question = Put this part of the file back as it was? This can't be undone.
+source-control-discard-change-question = Put this part of the file back as it was? This can’t be undone.
 source-control-changed-meanwhile = The file changed after it was shown, so nothing was done. Look at it again first.
 
 source-control-compare-rows-with = Compare rows with…
@@ -408,25 +408,25 @@ source-control-added-since = Added since { $name }
 source-control-changed-since = Changed since { $name }: { $fields }
 source-control-removed-since =
     { $count ->
-        [one] { $count } Line removed since { $name }
-       *[other] { $count } Lines removed since { $name }
+        [one] { $count } line removed since { $name }
+       *[other] { $count } lines removed since { $name }
     }
 source-control-field-comment = Comment
 
 source-control-line-history = Line history…
-source-control-line-history-failed = Couldn't read the Line's history
+source-control-line-history-failed = Couldn’t read the line’s history
 source-control-not-committed-yet = Not committed yet
 source-control-line-added = Added
 source-control-line-changed-text = { $fields } · “{ $old }” → “{ $new }”
 source-control-line-converted-from = Converted from { $name }
-source-control-line-not-found-before = The Line can't be matched in any earlier version
+source-control-line-not-found-before = The line can’t be matched in any earlier version
 source-control-line-more-before = There may be older changes
 source-control-line-shallow-clone = This clone has no older commits
 
 source-control-set-up-drivers = Merge subtitles with HikariSub…
 source-control-drivers-title = Merge subtitles with HikariSub
 source-control-drivers-question =
-    Git will merge and compare the .ass and .hss files of this repository by Line, also in a terminal. For that, this clone's .git/config tells Git where HikariSub is.
+    Git will merge and compare the .ass and .hss files of this repository by line, also in a terminal. For that, this clone’s .git/config tells Git where HikariSub is.
 
     Git also stops converting the line endings of these files. Unchanged files it had converted are checked out again.
 source-control-drivers-lines =
@@ -437,11 +437,11 @@ source-control-drivers-now = Set up
 source-control-drivers-missing = This repository merges subtitles with HikariSub. Set it up for this clone.
 source-control-define-drivers = Set up
 source-control-setting-up-drivers = Setting up…
-source-control-drivers-failed = Couldn't set up merging with HikariSub
-source-control-drivers-unavailable = Git can't start HikariSub from this kind of package
+source-control-drivers-failed = Couldn’t set up merging with HikariSub
+source-control-drivers-unavailable = Git can’t start HikariSub from this kind of package
 source-control-drivers-done = Git now merges and compares subtitles here with HikariSub.
-source-control-attributes-not-committed = .gitattributes already had changes, so it isn't committed yet.
-source-control-attributes-commit-failed = .gitattributes couldn't be committed: { $reason }
+source-control-attributes-not-committed = .gitattributes already had changes, so it isn’t committed yet.
+source-control-attributes-commit-failed = .gitattributes couldn’t be committed: { $reason }
 source-control-attributes-kept =
     These lines of .gitattributes say otherwise and stay as they are:
     { $name }
@@ -451,4 +451,4 @@ source-control-line-ends-left =
 source-control-line-ends-failed = Not every file could be checked out again: { $reason }
 source-control-left-has-changes = it has changes
 source-control-left-has-unsaved-edits = it has unsaved edits
-source-control-left-failed = it couldn't be replaced
+source-control-left-failed = it couldn’t be replaced
