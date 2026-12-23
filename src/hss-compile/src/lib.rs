@@ -5,15 +5,16 @@ mod live;
 mod problem;
 mod source_lines;
 
-pub use live::{generator_sources, live_lines};
+pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
-    CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssSeverity, IncludeError,
-    IncludeResolver, StyleBlock, TextDirection, compile_to_ass, parse_hss,
+    CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssDiagnostic, HssDocument,
+    HssSeverity, IncludeError, IncludeResolver, StyleBlock, TextDirection, compile_to_ass,
+    parse_hss,
 };
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
@@ -211,11 +212,11 @@ fn compile_ass(
     })
 }
 
-fn compile_what_runs(
+/// The file and its warnings, unless it has errors.
+fn parse_source(
     job: &CompileJob<'_>,
     source: &[u8],
-    files: &SourceFiles<'_>,
-) -> Result<Made, CompileFailure> {
+) -> Result<(HssDocument, Vec<HssDiagnostic>), CompileFailure> {
     let parsed = parse_hss(source);
     let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
         .diagnostics
@@ -232,8 +233,11 @@ fn compile_what_runs(
         });
     }
     warnings.retain(|d| d.severity == HssSeverity::Warning);
+    Ok((parsed.document, warnings))
+}
 
-    let document = parsed.document;
+/// The options of `job` without the files that go into the ASS.
+fn compile_options<'a>(job: &CompileJob<'a>) -> CompileOptions<'a> {
     let (include_sources, embed_fonts) = match job.target {
         Target::Ass {
             include_sources,
@@ -241,12 +245,34 @@ fn compile_what_runs(
         } => (include_sources, embed_fonts),
         Target::Export(_) => (false, false),
     };
+    CompileOptions {
+        include_sources_for_aegisub: include_sources,
+        embed_fonts,
+        forced_only: job.forced_only,
+        no_sdh: job.no_sdh,
+        app_version: job.app_version,
+        root_path: job
+            .file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default(),
+        ..CompileOptions::default()
+    }
+}
+
+fn compile_what_runs(
+    job: &CompileJob<'_>,
+    source: &[u8],
+    files: &SourceFiles<'_>,
+) -> Result<Made, CompileFailure> {
+    let (document, warnings) = parse_source(job, source)?;
+    let options = compile_options(job);
     let refused = |problems| CompileFailure::Refused {
         problems,
         reasons: Vec::new(),
     };
     let load = |wanted: &[_], key| {
-        if embed_fonts {
+        if options.embed_fonts {
             fonts::load(job.file, source, key, wanted, files).map_err(refused)
         } else {
             Ok(Vec::new())
@@ -254,22 +280,11 @@ fn compile_what_runs(
     };
     let embedded_fonts = load(&document.header.font_files, "font-file")?;
     let embedded_graphics = load(&document.header.graphic_files, "graphic-file")?;
-    let root_path = job
-        .file
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let options = CompileOptions {
-        include_sources_for_aegisub: include_sources,
-        embed_fonts,
-        forced_only: job.forced_only,
-        no_sdh: job.no_sdh,
-        app_version: job.app_version,
-        root_path: &root_path,
         source_folder: &source_folder(job.file, job.output),
         embedded_fonts: &embedded_fonts,
         embedded_graphics: &embedded_graphics,
-        ..CompileOptions::default()
+        ..options
     };
     let mut ass = compile_to_ass(&document, Some(files), job.generators, &options)
         .map_err(|error| Problem::of_compile_error(job.file, source, error, files))

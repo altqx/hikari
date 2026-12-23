@@ -5,8 +5,9 @@ use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorFailure,
     GeneratorProvider, GraphBlock, HssBlock, HssId, LineBlock,
 };
-use hikari_hss_compile::{CompileJob, compile_document, live_lines};
+use hikari_hss_compile::{CompileJob, LiveLines, compile_document};
 use hikari_hss_session::{BlockFailure, SourceState, open_hss_file, with_generated_lines};
+use std::sync::Mutex;
 
 const FILE: &str = "HikariSub Source 1
 
@@ -52,7 +53,8 @@ source: cccccccc
 ";
 
 /// Makes two Lines, unless the source says it fails.
-struct Two;
+#[derive(Default)]
+struct Two(Mutex<Vec<String>>);
 
 fn made(source: &LineBlock, nth: i64) -> GeneratedAssLine {
     GeneratedAssLine {
@@ -81,6 +83,7 @@ impl GeneratorProvider for Two {
         let HssBlock::Line(line) = source else {
             return Ok(None);
         };
+        self.0.lock().unwrap().push(line.id.to_string());
         if line.id.as_str() == "cccccccc" {
             return Err(CompileError::Generator {
                 block: effect.id.clone(),
@@ -106,6 +109,7 @@ impl GeneratorProvider for Two {
 
 #[test]
 fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own_away() {
+    let two = Two::default();
     let project = Project::new("live", &[("ep.hss", FILE)]);
     let file = project.0.join("ep.hss");
     let opened = open_hss_file(FILE.as_bytes(), &file, Some(&project.0));
@@ -119,13 +123,15 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
         no_sdh: false,
         app_version: "test",
         export: ExportOptions::default(),
-        generators: &Two,
+        generators: &two,
     };
 
-    let view = live_lines(&document, &job)
+    let live = LiveLines::default()
+        .next(&document, &job, &[], &mut |_| {})
         .expect("it compiles")
         .expect("nothing stopped it");
-    let shown: Vec<String> = with_generated_lines(&document, &view)
+    let view = &live.view;
+    let shown: Vec<String> = with_generated_lines(&document, view)
         .lines()
         .map(|line| String::from_utf8_lossy(&line.text).into_owned())
         .collect();
@@ -161,4 +167,51 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
         5,
         "the file's own Lines are as they were"
     );
+}
+
+#[test]
+fn an_edit_makes_only_what_it_changed() {
+    let two = Two::default();
+    let project = Project::new("live-edit", &[("ep.hss", FILE)]);
+    let file = project.0.join("ep.hss");
+    let job = CompileJob {
+        file: &file,
+        project: Some(&project.0),
+        output: &file,
+        target: ASS,
+        forced_only: false,
+        no_sdh: false,
+        app_version: "test",
+        export: ExportOptions::default(),
+        generators: &two,
+    };
+    let next = |before: &LiveLines, text: &str, first: &[HssId]| {
+        two.0.lock().unwrap().clear();
+        let opened = open_hss_file(text.as_bytes(), &file, Some(&project.0));
+        let document = SubtitleDocument::new(opened.document);
+        let made = before.next(&document, &job, first, &mut |_| {});
+        let made = made.expect("it compiles").expect("nothing stopped it");
+        (made, two.0.lock().unwrap().clone())
+    };
+    let id = |id| HssId::parse(id).expect("an id");
+    let without_graph = FILE.replace("style: Drawn\nbody", "style: Nothing\nbody");
+    let looked_at = [id("bbbbbbbb")];
+    let (made, ran) = next(&LiveLines::default(), &without_graph, &looked_at);
+    assert_eq!(ran, ["bbbbbbbb", "aaaaaaaa", "cccccccc"]);
+
+    let ordinary = format!("# moved\n{without_graph}").replace("> plain", "> typed");
+    let ordinary = ordinary.replace(
+        "# moved\nHikariSub Source 1\n",
+        "HikariSub Source 1\n# moved\n",
+    );
+    let (made, ran) = next(&made, &ordinary, &[]);
+    assert_eq!(ran, [""; 0], "an ordinary Line and a comment");
+
+    let (made, ran) = next(&made, &ordinary.replace("> layers", "> other"), &[]);
+    assert_eq!(ran, ["bbbbbbbb"]);
+    assert_eq!(made.view.lines[&id("aaaaaaaa")].len(), 2);
+
+    let restyled = ordinary.replace("50 Arial", "60 Arial");
+    let (_, ran) = next(&made, &restyled, &[]);
+    assert_eq!(ran, ["aaaaaaaa", "bbbbbbbb", "cccccccc"]);
 }
