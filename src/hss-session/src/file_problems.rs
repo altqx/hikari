@@ -194,8 +194,10 @@ fn lines_in_file_order(binding: &HssBinding) -> Vec<(Range<usize>, LineId)> {
     let mut lines: Vec<_> = binding
         .origins()
         .filter_map(|(line, origin)| match origin.kind {
-            OriginKind::Own { block } => Some((span_of(block)?, line)),
-            OriginKind::Karaoke { block } => Some((span_of(block?)?, line)),
+            OriginKind::Own { block } | OriginKind::Karaoke { block: Some(block) } => {
+                Some((span_of(block)?, line))
+            }
+            OriginKind::Karaoke { block: None } => None,
             OriginKind::Group { .. } | OriginKind::KaraokePart(_) | OriginKind::Included { .. } => {
                 None
             }
