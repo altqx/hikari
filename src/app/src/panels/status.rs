@@ -6,9 +6,10 @@ use hikari_document::SubtitleFormat;
 use hikari_panel_video::{ActiveVideoPanelHandle, VideoPanelView};
 use hikari_seams::Timecodes;
 use hikari_shell::{
-    CommandDescriptor, CommandRegistry, HotkeyWindow, MediaSessionChanged, MediaSessionHandle,
-    STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionHandle, SourceGeometry, StatusBarHandle,
-    StatusBarInputs, WorkspaceHandle, source_aspect, toggle_status_bar_item_visibility,
+    CommandDescriptor, CommandRegistry, DocumentSessionChanged, HotkeyWindow, MediaSessionChanged,
+    MediaSessionHandle, STATUS_BAR_TOGGLE_ITEM, SettingsHandle, SharedSessionHandle,
+    SourceGeometry, StatusBarHandle, StatusBarInputs, WorkspaceHandle, source_aspect,
+    toggle_status_bar_item_visibility,
 };
 use hikari_visual_tools::script_resolution;
 
@@ -75,6 +76,7 @@ struct Feed {
     last: Option<StatusBarInputs>,
     video_panel: Option<Entity<VideoPanelView>>,
     video_sub: Option<Subscription>,
+    document_sub: Option<Subscription>,
 }
 
 fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
@@ -89,6 +91,31 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     status_bar.update(cx, |bar, cx| {
         bar.set_document_and_video_status(&input, "", cx)
     });
+}
+
+fn show_save_status(cx: &mut App) {
+    let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let status = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
+        let workspace = workspace.0.read(cx);
+        workspace.save_status_ftl(workspace.active_document()?, cx)
+    });
+    status_bar.update(cx, |bar, cx| bar.set_save_status(status, cx));
+}
+
+fn follow_document(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
+    let session = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_session_entity());
+    feed.borrow_mut().document_sub = session.map(|session| {
+        cx.subscribe(&session, |_, event: &DocumentSessionChanged, cx| {
+            if event.diff.document || event.diff.draft {
+                show_save_status(cx);
+            }
+        })
+    });
+    show_save_status(cx);
 }
 
 fn register_toggle_item(cx: &mut App) {
@@ -136,6 +163,7 @@ pub(crate) fn install(cx: &mut App) {
         last: None,
         video_panel: None,
         video_sub: None,
+        document_sub: None,
     }));
     if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
         let feed = feed.clone();
@@ -157,11 +185,14 @@ pub(crate) fn install(cx: &mut App) {
         .detach();
     }
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        cx.observe(&workspace, |_, cx| show_save_status(cx))
+            .detach();
         let feed = feed.clone();
         cx.subscribe(
             &workspace,
             move |_, _: &hikari_shell::ActiveDocumentChanged, cx| {
                 refresh(&feed, cx);
+                follow_document(&feed, cx);
             },
         )
         .detach();
@@ -176,5 +207,85 @@ pub(crate) fn install(cx: &mut App) {
     }
     follow_video_panel(&feed, cx);
     refresh(&feed, cx);
+    follow_document(&feed, cx);
     register_toggle_item(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_document::{DocumentId, SubtitleDocument};
+    use hikari_shell::{
+        I18nEntity, I18nHandle, StatusBarHost, WorkspaceEntity, install_shell_globals,
+    };
+
+    use super::*;
+    use crate::document_commands::save_document;
+
+    #[gpui::test]
+    fn the_save_text_goes_with_the_first_typed_letter_and_says_when_a_save_failed(
+        cx: &mut TestAppContext,
+    ) {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-save-text-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let (workspace, bar) = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n.clone()));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let bar = cx.new(|_| StatusBarHost::new(i18n));
+            cx.set_global(StatusBarHandle(bar.clone()));
+            install(cx);
+            (workspace, bar)
+        });
+        let text = |cx: &TestAppContext| {
+            bar.read_with(cx, |bar, _| {
+                let segments = bar.visible_segments();
+                let save = segments.iter().find(|segment| segment.id == "save");
+                save.map(|segment| segment.text.to_string())
+            })
+        };
+        let open = |cx: &mut TestAppContext| -> DocumentId {
+            let script = b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, \
+                MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n";
+            let document = SubtitleDocument::new(load_ass(script).document);
+            workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx))
+        };
+        let document = open(cx);
+        assert_eq!(text(cx), None);
+
+        let saved = cx.update(|cx| save_document(document, Some(folder.join("a.ass")), cx));
+        saved.expect("saved");
+        assert_eq!(text(cx).as_deref(), Some("Saved"));
+
+        workspace.update(cx, |workspace, cx| {
+            let session = workspace.active_session_entity().expect("a document");
+            session.update(cx, |session, cx| {
+                let line = session
+                    .session()
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("a line")
+                    .id;
+                session.edit_draft_text(line, b"One more".to_vec(), cx);
+            });
+        });
+        assert_eq!(text(cx), None);
+
+        let unwritable = folder.join(format!("{}.ass", "a".repeat(300)));
+        let failed = cx.update(|cx| save_document(document, Some(unwritable), cx));
+        assert!(failed.is_err());
+        assert_eq!(
+            text(cx).as_deref(),
+            Some("Save failed; the file on disk is unchanged")
+        );
+
+        open(cx);
+        assert_eq!(text(cx), None);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }
