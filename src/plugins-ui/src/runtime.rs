@@ -24,7 +24,7 @@ use hikari_plugin_runtime::marketplace::OfficialAuthor;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
-use hikari_seams::{EditorCompletionProvider, NodePluginProvider, SandboxLauncher};
+use hikari_seams::{NodePluginProvider, SandboxLauncher};
 use hikari_settings::WindowId;
 use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
@@ -635,8 +635,8 @@ impl PluginRuntimeState {
 
 /// Process-wide GPUI global hosting the plugin state, `PluginRegistryBridge` and `ScriptShortcutRegistry`.
 ///
-/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider` and
-/// `EditorCompletionProvider` with zero L3↔L3 coupling.
+/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider`
+/// with zero L3↔L3 coupling.
 #[derive(Clone)]
 pub struct PluginRuntimeGlobal {
     sandbox: Option<Arc<dyn SandboxLauncher>>,
@@ -670,18 +670,14 @@ impl PluginRuntimeGlobal {
         self.sandbox.clone()
     }
 
-    /// Returns the shared L0 bridge implementing `NodePluginProvider` and
-    /// `EditorCompletionProvider` for L4 `hikari-app` service injection.
+    /// Returns the shared L0 bridge implementing `NodePluginProvider`
+    /// for L4 `hikari-app` service injection.
     pub fn registry_bridge(&self) -> Arc<PluginRegistryBridge> {
         Arc::clone(&self.bridge)
     }
 
     pub fn node_plugin_provider(&self) -> Arc<dyn NodePluginProvider> {
         Arc::clone(&self.bridge) as Arc<dyn NodePluginProvider>
-    }
-
-    pub fn editor_completion_provider(&self) -> Arc<dyn EditorCompletionProvider> {
-        Arc::clone(&self.bridge) as Arc<dyn EditorCompletionProvider>
     }
 
     /// Marks the first desktop frame as painted (Q1151), allowing lazy plugin activation.
