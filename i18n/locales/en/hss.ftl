@@ -237,3 +237,35 @@ hss-problem-chapters-dropped = The chapters of this included file aren’t used.
 hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
 
 hss-problem-script-found = The script { $file } was found beside the file.
+
+hss-bar-no-include = { $file } can’t be found, so its lines and styles are missing here.
+
+hss-bar-include-unused = { $file } can’t be used, so its lines and styles are missing here. { $why }
+
+hss-bar-find-file = Find file…
+
+hss-bar-remove-include = Remove from this file
+
+hss-include-not-changed = Nothing was changed. { $why }
+
+hss-include-must-be-inside = Included files must be in the project folder.
+
+hss-include-stale = The document changed meanwhile. Try again.
+
+hss-step-find-include = Find an included file
+
+hss-step-remove-include = Remove an included file
+
+hss-problem-unreadable = This file can’t be read.
+
+hss-problem-no-file = There is no file { $file }.
+
+hss-problem-full-path = { $file } is a full path. A .hss names its files from its own folder.
+
+hss-problem-outside = { $file } is outside the project folder, so it isn’t read.
+
+hss-problem-not-a-file = { $file } isn’t a file.
+
+hss-problem-includes-too-large = The included files are too many or too large.
+
+hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
