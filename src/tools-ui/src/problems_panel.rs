@@ -43,7 +43,7 @@ use hikari_shell::{
     panel_statuses, post_notice, show_context_menu, show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
-use hikari_theme::{TypeRole, UiFontStyled as _};
+use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
 use hikari_tools::problems::{
     HeldProblem, MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, ProblemFix, ProblemSeverity,
     Problems, QC_SOURCE, problem_field_text,
