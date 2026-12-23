@@ -581,10 +581,17 @@ mod tests {
         });
         let before = shown_stage(&video, vcx);
         for _ in 0..3 {
-            video.update(vcx, |video, cx| {
+            video.update_in(vcx, |video, window, cx| {
                 let over = video.viewport().image_rect;
                 let at = Point2D::new(over.x + 20.0, over.y + 20.0);
-                assert!(video.handle_wheel_notches(at, Modifiers::default(), 0.0, -1.0, cx));
+                assert!(video.handle_wheel_notches(
+                    at,
+                    Modifiers::default(),
+                    0.0,
+                    -1.0,
+                    window,
+                    cx
+                ));
             });
         }
         let after = shown_stage(&video, vcx);

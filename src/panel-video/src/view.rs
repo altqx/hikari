@@ -2278,6 +2278,7 @@ impl VideoPanelView {
         modifiers: Modifiers,
         notches_x: f64,
         notches_y: f64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let viewport = self.viewport();
@@ -2532,14 +2533,19 @@ impl VideoPanelView {
         }
     }
 
-    fn handle_scroll_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn handle_scroll_wheel(
+        &mut self,
+        ev: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
             self.zoom_frame_wheel(ny, cx);
             return;
         }
-        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, cx);
+        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
     }
 
     /// The wheel over the controls below the picture, docked or in the full screen strip.
