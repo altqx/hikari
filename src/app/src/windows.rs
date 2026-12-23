@@ -401,14 +401,6 @@ struct ShellWindows {
 
 impl Global for ShellWindows {}
 
-/// Set in debug builds to let more than one shell window open.
-const MULTIPLE_WINDOWS_ENV: &str = "HIKARI_MULTIPLE_WINDOWS";
-
-// MUST KILL: without it only window 0 opens, because every window shows and saves the one active document (#2340).
-struct MultipleWindows;
-
-impl Global for MultipleWindows {}
-
 fn with_windows<R>(cx: &mut App, f: impl FnOnce(&mut ShellWindows) -> R) -> Option<R> {
     cx.has_global::<ShellWindows>()
         .then(|| f(cx.global_mut::<ShellWindows>()))
@@ -437,9 +429,6 @@ fn install(cx: &mut App) {
     }
     cx.set_app_identity(APP_ID, APP_NAME);
     cx.set_global(ShellWindows::default());
-    if cfg!(debug_assertions) && std::env::var_os(MULTIPLE_WINDOWS_ENV).is_some() {
-        cx.set_global(MultipleWindows);
-    }
     video_fullscreen::install(cx);
     cx.on_window_closed(on_window_closed).detach();
     cx.observe_displays(|event, cx| {
@@ -768,27 +757,18 @@ pub(crate) fn open_placed(
     cx: &mut App,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
     install(cx);
-    if !cx.has_global::<MultipleWindows>() {
-        return Task::ready(Err(gpui::private::anyhow::anyhow!(
-            "only one shell window opens"
-        )));
-    }
     open_at(place, cx, |window, cx| {
         cx.new(|cx| ShellWindow::new(window, cx))
     })
 }
 
-/// Opens another shell window that takes `request`; `false` while only one can open.
-pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) -> bool {
-    if !cx.has_global::<MultipleWindows>() {
-        return false;
-    }
+/// Opens another shell window that takes `request`.
+pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) {
     open_at(WindowPlace::default(), cx, |window, cx| {
         cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
         cx.new(|cx| ShellWindow::new(window, cx))
     })
     .detach();
-    true
 }
 
 /// Every shell window's place in Qt's `sessionWindows` order: window 0 first, then by opening.
@@ -836,16 +816,13 @@ pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
         if request.files.is_empty() && (quitting || crate::lifecycle::is_quit_review_open(cx)) {
             crate::launch_handover::asked_while_quitting(cx);
         }
-        if !quitting
-            && cx.has_global::<MultipleWindows>()
-            && request.window == WindowRequest::New
-            && names_only_files(&request)
-        {
+        if !quitting && request.window == WindowRequest::New && names_only_files(&request) {
             if into_active {
                 open_into_active(cx);
                 into_active = false;
             }
-            into_new = open_for(request, cx);
+            open_for(request, cx);
+            into_new = true;
         } else {
             cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
             into_active = true;
@@ -880,37 +857,6 @@ pub(crate) mod tests {
     use hikari_document::Document;
     use hikari_settings::WindowId as SettingsWindowId;
     use hikari_shell::{I18nEntity, WorkspaceEntity, register_shell_window};
-
-    #[gpui::test]
-    async fn launches_and_restored_places_share_the_one_window(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            cx.set_global(ForwardedLaunchQueue::default());
-            install(cx);
-        });
-        let first = cx.add_window(|_, _| Empty).into();
-
-        let restored = cx.update(|cx| open_placed(WindowPlace::default(), cx));
-        assert!(restored.await.is_err());
-        cx.update(|cx| {
-            take_forwarded(
-                vec![ForwardedRequest {
-                    files: vec!["/subs/beta.ass".into()],
-                    window: WindowRequest::New,
-                    ..ForwardedRequest::default()
-                }],
-                cx,
-            );
-        });
-        cx.run_until_parked();
-
-        assert_eq!(cx.windows(), [first]);
-        let files = cx.update(|cx| cx.global_mut::<ForwardedLaunchQueue>().drain().files);
-        assert_eq!(
-            files,
-            ["/subs/beta.ass"],
-            "the file waits for the open window"
-        );
-    }
 
     pub(crate) fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();

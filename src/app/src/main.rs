@@ -1638,7 +1638,7 @@ fn run() -> ExitCode {
             crash_monitor_log::log_failure(monitor_failure, cx);
             bundled_files::log_seeded(seeded_automation, seeded_dictionaries, cx);
             comparison::install(cx);
-            projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
+            projects::install(user_folder_for_app.as_deref(), cx);
             source_control::install(cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {

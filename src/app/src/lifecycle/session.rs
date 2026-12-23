@@ -1953,7 +1953,7 @@ mod tests {
         cx.update(|cx| {
             let projects = cx.new(|_| ProjectsEntity::new());
             cx.set_global(ProjectsHandle(projects));
-            crate::projects::install(None, None, cx);
+            crate::projects::install(None, cx);
             install(Some(&folder), "test", false, cx);
             load_last_session(cx).expect("load");
         });

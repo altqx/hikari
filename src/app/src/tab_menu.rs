@@ -485,7 +485,7 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             register_tab_menu_commands(cx);
-            crate::projects::install(None, None, cx);
+            crate::projects::install(None, cx);
             workspace
         });
         let notices = Rc::new(RefCell::new(Vec::new()));
