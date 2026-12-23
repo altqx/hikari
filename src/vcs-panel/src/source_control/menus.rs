@@ -280,7 +280,7 @@ pub(super) fn show_commit_menu(
     let Some(repo) = within.0.read(cx).current(within.1) else {
         return;
     };
-    let Some(bar) = repo.side_bar().filter(|_| !repo.is_busy) else {
+    let Some(bar) = repo.side_bar().filter(|_| !repo.is_busy()) else {
         return;
     };
     let can_commit = bar.commit_button(&repo.message).blocked.is_none();

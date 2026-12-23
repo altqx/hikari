@@ -7,9 +7,10 @@ use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution
 use crate::ass_diff::AssLineSnapshot;
 use crate::ass_merge::{AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way};
 use crate::drivers::{EMPTY_HSS, HSS_START};
-use crate::engine::{GitEngine, TimeLimit, check_output, svec};
+use crate::engine::{GitEngine, TimeLimit, check_output, in_repo, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::FileVersion;
+use crate::guards::{ToTrash, move_to_trash};
 use crate::history::hss_lines;
 use crate::types::{IndexStages, RepoOperation};
 
@@ -310,16 +311,15 @@ impl GitEngine {
         merge: &FileMerge,
         result: &[u8],
     ) -> Result<(), VcsFailure> {
-        self.finish_merge_after(repo, merge, result, || Ok(()))
+        self.finish_merge_keeping(repo, merge, result, None)
     }
 
-    /// [`Self::finish_merge`], with `keep` called on the file before it is replaced.
-    pub(crate) fn finish_merge_after(
+    pub(crate) fn finish_merge_keeping(
         &self,
         repo: &Path,
         merge: &FileMerge,
         result: &[u8],
-        keep: impl FnOnce() -> Result<(), VcsFailure>,
+        trash: Option<ToTrash<'_>>,
     ) -> Result<(), VcsFailure> {
         self.require_trust()?;
         let path = &merge.path;
@@ -332,17 +332,36 @@ impl GitEngine {
         let mode = self.staged_mode(repo, path)?;
         let id = self.store(repo, &["--no-filters"], result)?;
         let conflict = self.conflict_entries(repo, path)?;
-        keep()?;
         let git = self.not_cancelled();
         git.set_staged(repo, path, &mode, &id)?;
-        let written = git.write(repo, &svec(&["checkout-index", "-f", "--", path]));
+        let kept = match trash.filter(|_| merge.is_only_on_disk()) {
+            Some(trash) => move_to_trash(&in_repo(repo, path), trash),
+            None => Ok(()),
+        };
+        let written =
+            kept.and_then(|()| git.write(repo, &svec(&["checkout-index", "-f", "--", path])));
         if written.is_err() {
+            git.put_back(repo, merge)?;
             let entries = [format!("0 {}\t{path}\0", "0".repeat(id.len())), conflict].concat();
             let args = svec(&["update-index", "-z", "--index-info"]);
             let back = git.run_trusted(repo, &args, entries.as_bytes(), TimeLimit::Write)?;
             check_output(&back, repo)?;
         }
         written
+    }
+
+    fn put_back(&self, repo: &Path, merge: &FileMerge) -> Result<(), VcsFailure> {
+        let is_there = matches!(self.on_disk(repo, &merge.path), Ok(now) if now == merge.on_disk);
+        let FileVersion::Text(text) = &merge.on_disk else {
+            return Ok(());
+        };
+        if is_there {
+            return Ok(());
+        }
+        fs::write(in_repo(repo, &merge.path), text).map_err(|e| {
+            let message = format!("{} couldn't be put back: {e}", merge.path);
+            VcsFailure::new(VcsProblem::Failed, message)
+        })
     }
 
     fn conflict_entries(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {

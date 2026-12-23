@@ -58,7 +58,7 @@ plugins-change-git-repositories = Change the git repositories you have open: sta
 
 plugins-use-git-sites = Read pull requests with your account at the Git site, and comment, review, create and merge once you agree each time. It never gets your token: { $arg1 }
 
-plugins-git-question = { $plugin } asks to do this in Git. Plugins write what is below “Message”, “Title” and “Text” themselves.
+plugins-git-question = { $plugin } asks to do this in Git. What is below “Message”, “Title”, “Text”, “Stash” and “Thread” was written by the plugin or by other people.
 
 plugins-git-allow = Allow once
 

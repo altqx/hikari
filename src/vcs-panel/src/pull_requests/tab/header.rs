@@ -170,7 +170,7 @@ impl PullRequestView {
         };
         let repo = self.source_control.read(cx).repository(&self.root);
         let can_check_out = repo
-            .and_then(|repo| Some((repo.is_busy, repo.side_bar()?.can_fetch())))
+            .and_then(|repo| Some((repo.is_busy(), repo.side_bar()?.can_fetch())))
             .is_some_and(|(is_busy, can_fetch)| !is_busy && can_fetch);
         let check_out = Button::new("check-out", tr(cx, check_out))
             .checked(is_checked_out)

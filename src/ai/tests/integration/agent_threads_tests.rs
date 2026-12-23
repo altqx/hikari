@@ -146,7 +146,6 @@ struct FakeApi {
     state: Arc<Mutex<FakeApiState>>,
     /// The slow calls, which never get an answer.
     slow: Mutex<Vec<StillWaiting>>,
-    /// What the next push waits for before Git has told what it would do.
     slow_git: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
