@@ -308,6 +308,13 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
         ],
     ),
     (
+        "grid.scrollBar",
+        &[
+            ChoiceLabel::Ftl("options-minimap"),
+            ChoiceLabel::Ftl("options-scroll-bar"),
+        ],
+    ),
+    (
         "video.scrollAction",
         &[
             ChoiceLabel::Ftl("options-zooms-the-video"),
