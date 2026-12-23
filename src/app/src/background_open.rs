@@ -1171,6 +1171,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     pub(crate) fn load_in_background(threads: usize, cx: &mut App) {
+        cx.background_executor().allow_parking();
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(threads))));
         install_background_open(cx);
     }
