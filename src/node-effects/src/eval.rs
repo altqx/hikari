@@ -99,7 +99,7 @@ pub struct TextureLook {
 pub struct NodeEffectProgress {
     pub total: AtomicUsize,
     pub done: AtomicUsize,
-    pub stop: AtomicBool,
+    pub stop: Arc<AtomicBool>,
 }
 
 type CachedEmitLines = Vec<(Vec<i32>, Line)>;
@@ -144,6 +144,8 @@ pub struct NodeEffectOptions<'a> {
     pub glyphs: Option<&'a dyn GlyphOutlinePort>,
     pub video: Option<Resolution>,
     pub sources: Option<BTreeSet<LineId>>,
+    /// Further seeds for single source Lines.
+    pub line_seeds: BTreeMap<LineId, u64>,
     pub trust_lua: bool,
     pub new_document: bool,
     pub threads: usize,
@@ -161,6 +163,7 @@ impl Default for NodeEffectOptions<'_> {
             glyphs: None,
             video: None,
             sources: None,
+            line_seeds: BTreeMap::new(),
             trust_lua: false,
             new_document: false,
             threads: 1,
@@ -1487,6 +1490,7 @@ struct Evaluator<'a, 'b> {
     line: &'a LaidLine,
     name: &'a str,
     seed: i64,
+    line_seed: Option<u64>,
     seed_offset: u64,
     seed_scope: Option<RandomScope>,
     seed_per: String,
@@ -1535,6 +1539,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             line,
             name,
             seed,
+            line_seed: None,
             seed_offset: 0,
             seed_scope: None,
             seed_per: String::new(),
@@ -2486,6 +2491,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             ch: e.ch,
             furi: e.furi,
             loops: &loops,
+            line_seed: self.line_seed,
         };
         random::seed(
             scope,
@@ -4077,10 +4083,12 @@ fn cache_key(
     name: &str,
     audio: &str,
     typesetting: bool,
+    line_seed: Option<u64>,
 ) -> String {
     let suffix = if typesetting { "\x1eL" } else { "" };
+    let line_seed = line_seed.map_or_else(String::new, |seed| format!("\x1eS{seed}"));
     format!(
-        "{name}\x1e{}\x1e{}\x1e{}\x1e{audio}{suffix}",
+        "{name}\x1e{}\x1e{}\x1e{}\x1e{audio}{suffix}{line_seed}",
         c.flat.seed, c.emit_signature[emit_rank], line.signature
     )
 }
@@ -4280,7 +4288,7 @@ pub fn run_node_effect(
         p.total.store(lines.len(), Ordering::Relaxed);
     }
 
-    let stop_flag = options.progress.map(|p| &p.stop);
+    let stop_flag = options.progress.map(|p| &*p.stop);
     let is_stopped = || {
         lua_stopped.load(Ordering::SeqCst) || stop_flag.is_some_and(|s| s.load(Ordering::Relaxed))
     };
@@ -4325,6 +4333,8 @@ pub fn run_node_effect(
             init_probs,
             line_trace.as_deref_mut(),
         );
+        let line_seed = options.line_seeds.get(&lines[i].macro_line.id).copied();
+        eval.line_seed = line_seed;
         let mut generated = Vec::new();
         for k in 0..compiled.emits.len() {
             if lua_stopped.load(Ordering::SeqCst) {
@@ -4332,9 +4342,17 @@ pub fn run_node_effect(
             }
             let t0 = Instant::now();
             let mut out = Vec::new();
-            let key = options
-                .cache
-                .map(|_| cache_key(&compiled, k, &lines[i], name, &audio_sig, typesetting));
+            let key = options.cache.map(|_| {
+                cache_key(
+                    &compiled,
+                    k,
+                    &lines[i],
+                    name,
+                    &audio_sig,
+                    typesetting,
+                    line_seed,
+                )
+            });
             let mut cached = false;
             if let (Some(cache), Some(kstr)) = (options.cache, &key)
                 && let Ok(guard) = cache.lines.lock()
