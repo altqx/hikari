@@ -104,6 +104,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         last_note: Rc::default(),
         attachments,
     });
+    super::report_log::install(&reports, cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(record) = rx.next().await {
             cx.update(|cx| freeze_recovered(record, cx));
