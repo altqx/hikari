@@ -153,6 +153,30 @@ fn srt_save_edited_cue_keeps_its_number_newlines_and_separator() {
 }
 
 #[test]
+fn an_edited_cue_keeps_the_lines_that_could_not_be_read() {
+    type Bytes = &'static [u8];
+    const TIMES: Bytes = b"1\r\n00:00:01,000 --> 00:00:02,000\r\n";
+    const NEXT: Bytes = b"\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nplain\r\n";
+    let cases: [(Bytes, Option<Bytes>, Bytes); 5] = [
+        (b"\x82\xb1\x82\xf1", None, b"\x82\xb1\x82\xf1"),
+        (b"\x82\xb1\r\n\x82\xf1", None, b"\x82\xb1\r\n\x82\xf1"),
+        (b"one\r\n\x82\xb1\r\ntwo", None, b"one\r\n\x82\xb1\r\ntwo"),
+        (b"\x82\xb1", Some(b"abc"), b"abc\r\n\x82\xb1"),
+        (b"one\r\n\x82\xb1", Some(b"new"), b"new\r\n\x82\xb1"),
+    ];
+    for (body, text, saved) in cases {
+        let mut doc = Document::new(load_srt(&[TIMES, body, NEXT].concat()).document);
+        let mut line = (**doc.lines().next().expect("first cue")).clone();
+        if let Some(text) = text {
+            line.text = text.to_vec();
+        }
+        line.edited = true;
+        assert!(doc.replace_line(SharedLine::new(line)));
+        assert_eq!(encode_srt(doc.parts()), [TIMES, saved, NEXT].concat());
+    }
+}
+
+#[test]
 fn srt_save_inserted_cue_gets_the_next_number() {
     let mut doc = Document::new(load_srt(LF_SRT).document);
     let second = doc.lines().nth(1).expect("second cue").clone();
