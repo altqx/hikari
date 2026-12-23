@@ -61,9 +61,10 @@ pub(super) fn compile(
         return Err(why);
     }
     let compiled = generators.run(file, |generators| {
+        let project = nearest_project_root(file);
         let job = CompileJob {
             file,
-            project: nearest_project_root(file).as_deref(),
+            project: project.as_deref(),
             output: file,
             target: Target::Ass {
                 include_sources: false,

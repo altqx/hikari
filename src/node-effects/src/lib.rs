@@ -6,6 +6,7 @@ pub mod editing;
 pub mod eval;
 pub mod export;
 pub mod graph;
+mod graph_blocks;
 pub mod karaoke_layout;
 pub mod library;
 pub mod math_ops;
@@ -33,10 +34,11 @@ pub use editing::{
     without_frame, without_node, without_reroute,
 };
 pub use eval::{
-    AudioPeaksInput, GraphChoice, NodeEffectCache, NodeEffectOptions, NodeEffectProblem,
-    NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace, ProblemSeverity,
-    TextureLook, apply_node_effect, apply_node_effect_session, chosen_sources, graph_candidates,
-    is_typesetting_source, run_document_graph, run_node_effect, stored_choice,
+    AudioPeaksInput, GeneratedPlace, GraphChoice, NodeEffectCache, NodeEffectOptions,
+    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace,
+    ProblemSeverity, TextureLook, apply_node_effect, apply_node_effect_session, chosen_sources,
+    chosen_sources_with, graph_candidates, is_typesetting_source, run_document_graph,
+    run_node_effect, stored_choice,
 };
 pub use export::{
     TemplateExportResult, TemplateFormat, TemplateLine, export_template_lines,
@@ -48,6 +50,11 @@ pub use graph::{
     bypass_passes, bypassed_nodes, document_graphs, flatten_graph, generated_effect,
     graph_from_json, graph_json, graph_line, graph_name_of, graph_text, is_generated_by,
     is_graph_name, is_node_id, line_ref, node_field, node_ports, parse_graph, resolve_line_refs,
+    resolve_line_refs_with,
+};
+pub use graph_blocks::{
+    BlockSeeds, FileRun, file_run, graph_block_line, graph_source, is_same_source, line_ref_in,
+    runs_its_own_graphs,
 };
 pub use library::{
     InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem,

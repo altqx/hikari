@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_node_effects::{
-    NodeGraph, flatten_graph, graph_name_of, is_lua_node, node_field, parse_graph,
+    NodeGraph, document_graphs, flatten_graph, graph_name_of, is_lua_node, node_field, parse_graph,
+    runs_its_own_graphs,
 };
 use hikari_subtitle::{Line, Record, SectionKind};
 
@@ -230,6 +231,13 @@ fn state_of(session: &DocumentSession, with_draft: bool) -> TrustState {
             add_graph_lua(line, &mut out.graph_lua);
         }
     });
+    if runs_its_own_graphs(session.document()) {
+        for graph in document_graphs(session.document()) {
+            if let Ok(graph) = graph.graph {
+                add_lua_of(&graph, &mut out.graph_lua);
+            }
+        }
+    }
     if !out.templates.is_empty() {
         for_each_run_line(session, with_draft, |line| {
             if is_karaoke_line(line) {

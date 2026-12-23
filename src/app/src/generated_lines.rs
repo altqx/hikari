@@ -11,6 +11,7 @@ use hikari_hss_compile::{CompileJob, LiveLines, Target};
 use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
+use hikari_node_effects::NodeEffectCache;
 use hikari_panel_video::VideoFrameSource;
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -59,6 +60,7 @@ struct Run {
 
 #[derive(Default)]
 struct Runs {
+    graph_caches: HashMap<DocumentId, Arc<NodeEffectCache>>,
     last: u64,
     running: HashMap<DocumentId, Run>,
     made: HashMap<DocumentId, LiveLines>,
@@ -160,6 +162,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.sessions.remove(&id);
         runs.made.remove(&id);
         runs.media.remove(&id);
+        runs.graph_caches.remove(&id);
         runs.looked_for_finished.remove(&id);
         forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
@@ -173,7 +176,9 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
                 make_again(id, cx);
             }
         });
-        cx.default_global::<Runs>().sessions.insert(id, edits);
+        let runs = cx.default_global::<Runs>();
+        runs.sessions.insert(id, edits);
+        runs.graph_caches.insert(id, Arc::default());
         make_again(id, cx);
     }
 }
@@ -190,6 +195,10 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
         .and_then(|runs| runs.media.get(&document))
         .cloned()
         .unwrap_or_default();
+    let graph_cache = cx
+        .try_global::<Runs>()
+        .and_then(|runs| runs.graph_caches.get(&document))
+        .cloned();
     let services = cx.try_global::<ServiceRegistryGlobal>();
     Inputs {
         frame_times: media.frame_times,
@@ -205,6 +214,7 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
                 glyphs: Some(Arc::clone(services.0.glyph_outlines())),
                 lua_nodes: Some(Arc::clone(services.0.lua_node_executor())),
                 templater: Some(crate::template_helper()),
+                graph_cache,
             })
             .unwrap_or_default(),
         stop: Stop::default(),

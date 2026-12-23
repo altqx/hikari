@@ -1,7 +1,12 @@
 use crate::binding::{HssBinding, document_styles};
+use crate::project::effective_styles;
 use crate::rows::GeneratedLines;
+use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{GeneratedAssLine, GeneratedOrigin, GeneratorFailure, HssBlock, HssId};
+use hikari_hss::{
+    CompileOptions, GeneratedAssLine, GeneratedOrigin, GeneratorFailure, HssBlock, HssDocument,
+    HssId, NoopGeneratorProvider, compile_to_ass,
+};
 use hikari_subtitle::{
     Chunked, DocumentParts, IntField, Line, LineId, Record, SectionKind, SharedLine, StyleRecord,
     TimeField,
@@ -129,8 +134,40 @@ pub(crate) fn add_used_styles<'a>(
     }
 }
 
+impl HssBinding {
+    /// What the file's `.ass` holds before its first Line: Script Info, styles, and the Comment Lines of its
+    /// templates and graphs.
+    pub fn before_lines(&self) -> Option<SubtitleDocument> {
+        let comes_first = |block: &&HssBlock| {
+            matches!(
+                block,
+                HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Ass(_)
+            )
+        };
+        let included = self.included.iter().flat_map(|included| &included.blocks);
+        let blocks = included.map(|(block, _)| block).chain(&self.hss.blocks);
+        let styles = effective_styles(&self.hss, self.included.as_deref());
+        let styles = styles.into_iter().map(HssBlock::Style);
+        let mut header = self.hss.header.clone();
+        header.includes.clear();
+        let head = HssDocument {
+            header,
+            blocks: styles.chain(blocks.filter(comes_first).cloned()).collect(),
+            ..HssDocument::new(self.hss.header.seed.clone()?)
+        };
+        let options = CompileOptions {
+            include_sources_for_aegisub: true,
+            ..CompileOptions::default()
+        };
+        let compiled = compile_to_ass(&head, None, &NoopGeneratorProvider, &options).ok()?;
+        Some(SubtitleDocument::new(
+            load_ass(&compiled.ass_bytes).document,
+        ))
+    }
+}
+
 /// `document` as the picture shows it: with its generated Lines where a compile puts them, except
-/// those of the `unseen` sources, which show as themselves. For showing only, never to edit or save.
+/// those of the `unseen` sources, which show as themselves. A generated Line has a Line of its source in `generated_from`. For showing only, never to edit or save.
 pub fn with_generated_lines(
     document: &SubtitleDocument,
     view: &GeneratedView,
@@ -151,7 +188,7 @@ pub fn with_generated_lines(
         if parts.sections[section].kind == SectionKind::Events {
             parts.sections.update_records(section, |records| {
                 let all: Vec<_> = records.iter().collect();
-                *records = Chunked::from(composer.shown(&all, None, None, &mut next));
+                *records = Chunked::from(composer.shown(&all, &mut next));
                 records.len()
             });
         }
@@ -209,22 +246,21 @@ impl Composer<'_> {
 
     /// `records` with their generated Lines. `before` and `after` are the sources of the records
     /// around them: a karaoke block shows in several.
-    pub fn shown(
-        &self,
-        records: &[&LineRecord],
+    pub fn pieces<'r>(
+        &'r self,
+        records: &[&'r LineRecord],
         before: Option<&HssId>,
         after: Option<&HssId>,
-        next: &mut u64,
-    ) -> Vec<LineRecord> {
+    ) -> Vec<Piece<'r>> {
         let sources: Vec<_> = records.iter().map(|r| self.source_of(Some(r))).collect();
-        let mut shown = Vec::with_capacity(records.len());
+        let mut pieces = Vec::with_capacity(records.len());
         for (at, record) in records.iter().enumerate() {
             let source = sources[at].as_ref();
             let made = source
                 .filter(|source| !self.unseen.contains(*source))
-                .and_then(|source| Some((source, self.view.lines.get(source)?.as_slice())));
+                .and_then(|source| self.view.lines.get_key_value(source));
             let Some((source, made)) = made else {
-                shown.push((*record).clone());
+                pieces.push(Piece::Own(record));
                 continue;
             };
             let own = self.view.before_own.get(source).copied();
@@ -234,23 +270,64 @@ impl Composer<'_> {
                 None => before,
             };
             let following = sources.get(at + 1).map_or(after, Option::as_ref);
-            if previous != Some(source) {
-                push_generated(&mut shown, first, next);
+            if previous != Some(source) && !first.is_empty() {
+                pieces.push(Piece::Made(source, Side::Before, first, record));
             }
             if own.is_some() {
-                shown.push((*record).clone());
+                pieces.push(Piece::Own(record));
             }
-            if following != Some(source) {
-                push_generated(&mut shown, rest, next);
+            if following != Some(source) && !rest.is_empty() {
+                pieces.push(Piece::Made(source, Side::After, rest, record));
+            }
+        }
+        pieces
+    }
+
+    pub fn shown(&self, records: &[&LineRecord], next: &mut u64) -> Vec<LineRecord> {
+        let mut shown = Vec::with_capacity(records.len());
+        for piece in self.pieces(records, None, None) {
+            match piece {
+                Piece::Own(record) => shown.push(record.clone()),
+                Piece::Made(_, _, lines, of) => {
+                    push_generated(&mut shown, lines, line_id(of), next);
+                }
             }
         }
         shown
     }
 }
 
-fn push_generated(shown: &mut Vec<LineRecord>, lines: &[GeneratedAssLine], next: &mut u64) {
+fn line_id(record: &LineRecord) -> LineId {
+    match record {
+        Record::Line(line) => line.id,
+        _ => LineId(0),
+    }
+}
+
+/// Which side of a source's own Line generated Lines are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Side {
+    Before,
+    After,
+}
+
+pub(crate) enum Piece<'a> {
+    Own(&'a LineRecord),
+    /// With one of the source's own records beside them.
+    Made(&'a HssId, Side, &'a [GeneratedAssLine], &'a LineRecord),
+}
+
+pub(crate) fn push_generated(
+    shown: &mut Vec<LineRecord>,
+    lines: &[GeneratedAssLine],
+    source: LineId,
+    next: &mut u64,
+) {
     shown.extend(lines.iter().map(|made| {
-        let line = shown_line(made, LineId(*next));
+        let line = Line {
+            generated_from: source,
+            ..shown_line(made, LineId(*next))
+        };
         *next += 1;
         Record::Line(SharedLine::new(line))
     }));

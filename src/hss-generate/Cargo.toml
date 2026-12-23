@@ -27,5 +27,8 @@ hikari-visual-tools.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+hikari-hss-session = { path = "../hss-session" }
+
 [lints]
 workspace = true

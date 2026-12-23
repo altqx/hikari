@@ -382,7 +382,8 @@ pub use video_overlay::{
     VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
-    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
+    PreviewSource, VideoChange, document_on_video, graph_is_on_video, hide_from_video,
+    show_on_video,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
