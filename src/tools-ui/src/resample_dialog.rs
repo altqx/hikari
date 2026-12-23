@@ -807,7 +807,7 @@ impl Render for ResampleDialogView {
                 .child(edge_row((top, Spin::Top), (bottom, Spin::Bottom), self, cx))
                 .child(
                     div()
-                        .h(px(24.0))
+                        .h(px(28.0))
                         .flex()
                         .flex_row_for(dir)
                         .items_center()
