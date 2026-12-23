@@ -4303,6 +4303,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-hss-generate"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-hss",
+ "hikari-motion-data",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-hss-mux"
 version = "0.1.0"
 dependencies = [

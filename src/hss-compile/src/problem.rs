@@ -1,4 +1,6 @@
-use hikari_hss::{CompileError, HssDiagnostic, HssDiagnosticKind, IncludeError, ReadOnlyReason};
+use hikari_hss::{
+    CompileError, GeneratorFailure, HssDiagnostic, HssDiagnosticKind, IncludeError, ReadOnlyReason,
+};
 use hikari_hss_session::HssSaveRefusal;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +20,10 @@ pub enum ProblemKind {
     File(IncludeError),
     /// A font or graphic whose SHA-256 isn't the one written beside it.
     FileChanged(String),
-    Generator(String),
+    /// A block's Lines can't be made. The place is the block's.
+    Generator(GeneratorFailure),
+    IncludesNotLoaded,
+    CannotCompile(Vec<ReadOnlyReason>),
 }
 
 /// Why nothing was compiled.
@@ -84,10 +89,12 @@ impl Problem {
                     ProblemKind::File(error),
                 )
             }
-            CompileError::Generator(message) => in_root(1, ProblemKind::Generator(message)),
-            CompileError::CannotCompile(_) | CompileError::IncludeResolverRequired => {
-                in_root(1, ProblemKind::Generator(error.to_string()))
-            }
+            CompileError::Generator { block, failure, .. } => in_root(
+                block_line(source, block.as_str()),
+                ProblemKind::Generator(failure),
+            ),
+            CompileError::CannotCompile(reasons) => in_root(1, ProblemKind::CannotCompile(reasons)),
+            CompileError::IncludeResolverRequired => in_root(1, ProblemKind::IncludesNotLoaded),
         }
     }
 }
@@ -105,4 +112,15 @@ pub(crate) fn field_line(source: &[u8], key: &str, path: &str) -> usize {
         .find(|(_, value)| value.starts_with(path))
         .or_else(|| fields().next())
         .map_or(1, |(line, _)| line)
+}
+
+/// The text line of the header of the block with this id.
+fn block_line(source: &[u8], id: &str) -> usize {
+    String::from_utf8_lossy(source)
+        .lines()
+        .position(|line| {
+            let header = line.strip_prefix('[').and_then(|rest| rest.split_once(']'));
+            header.is_some_and(|(header, _)| header.split(' ').nth(1) == Some(id))
+        })
+        .map_or(1, |at| at + 1)
 }

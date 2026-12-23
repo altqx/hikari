@@ -42,7 +42,28 @@ pub enum CompileError {
     CannotCompile(Vec<ReadOnlyReason>),
     IncludeResolverRequired,
     Include(IncludeError),
-    Generator(String),
+    /// `block` could not make the Lines of `source`.
+    Generator {
+        block: HssId,
+        source: HssId,
+        failure: GeneratorFailure,
+    },
+}
+
+/// Why a template, graph, effect or motion block made no Lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GeneratorFailure {
+    /// It runs Lua that the user has not allowed.
+    LuaNotAllowed,
+    Stopped,
+    /// It needs frame times, and neither a video nor the block gives them.
+    NoFrameTimes,
+    /// A field of the block that is missing or holds something the tool can't use.
+    Field(String),
+    /// The Fluent message id of the tool's own reason.
+    Tool(&'static str),
+    /// The script's own words.
+    Script(String),
 }
 
 impl fmt::Display for CompileError {
@@ -53,7 +74,14 @@ impl fmt::Display for CompileError {
                 f.write_str("document has includes but no IncludeResolver was provided")
             }
             Self::Include(err) => write!(f, "include error: {err}"),
-            Self::Generator(msg) => write!(f, "generator error: {msg}"),
+            Self::Generator {
+                block,
+                source,
+                failure,
+            } => write!(
+                f,
+                "[{block}] can't make the lines of [{source}]: {failure:?}"
+            ),
         }
     }
 }
