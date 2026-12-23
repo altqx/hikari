@@ -33,7 +33,7 @@ use crate::market_view::{
 };
 use crate::marketplace::Offer;
 use crate::processes::{plugin_process_state, start_plugin};
-use crate::runtime::{ManagedPluginSnapshot, RetiredBuiltInPlugin};
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, RetiredBuiltInPlugin};
 use crate::wiring::{PluginMarks, PluginsUnsandboxed, clear_plugin_marks, plugin_marks, tr};
 
 const ICON_SIDE: f32 = 32.0;
@@ -124,11 +124,8 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
     }
     let authors = plugin.manifest.authors.join(", ");
     let id = plugin.id.clone();
-    let state = if plugin.enabled {
-        "plugins-on"
-    } else {
-        "plugins-off"
-    };
+    let is_on = plugin.is_switched_on();
+    let state = if is_on { "plugins-on" } else { "plugins-off" };
     row(cx)
         .gap(px(10.0))
         .when(revoked, |header| header.opacity(FADED))
@@ -145,7 +142,7 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
         .child(
             CheckBox::switch("plugins-detail-toggle", t(cx, state, &[]))
                 .aria_label(plugin.name.clone())
-                .checked(plugin.enabled)
+                .checked(is_on)
                 .disabled(revoked)
                 .on_toggle(move |on, _, cx| set_enabled(&id, on, cx)),
         )
@@ -186,7 +183,10 @@ pub(super) fn copy_button(id: impl Into<SharedString>, text: String, cx: &App) -
 fn failures(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyElement> {
     let mut shown = Vec::new();
     let process = plugin_process_state(&plugin.id, cx);
-    if let Some(failure) = failure(plugin, process) {
+    let runs = cx
+        .try_global::<PluginRuntimeGlobal>()
+        .is_some_and(|rt| rt.with_state(|st| st.runs(plugin)));
+    if let Some(failure) = failure(plugin, runs, process) {
         let heading = match failure {
             Failure::DidNotStart => "plugins-it-didn-t-start",
             Failure::Stopped => "plugins-it-stopped",
@@ -203,7 +203,7 @@ fn failures(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyElement> {
             .child(row(cx).flex_wrap().child(again).child(copy));
         shown.push(failed.into_any_element());
     }
-    if let Some(reason) = plugin.program_error.clone().filter(|_| plugin.enabled) {
+    if let Some(reason) = plugin.program_error.clone().filter(|_| runs) {
         let heading = t(cx, "plugins-a-program-didn-t-start", &[&plugin.name]);
         let copy = copy_button("pluginCopyProgramError", reason.clone(), cx);
         let failed = error_box(heading, reason, cx).child(row(cx).child(copy));

@@ -39,7 +39,7 @@ impl ProjectPluginSettings for AppProjectPluginSettings {
         let Some(manifest) = manifest(plugin, cx) else {
             return Some(Map::new());
         };
-        let table = ProjectFile::open(project_root).plugins();
+        let table = ProjectFile::read_plugins(project_root);
         let Some(json) = table.settings_json.get(plugin) else {
             return Some(Map::new());
         };
@@ -98,7 +98,7 @@ impl ProjectPluginSettings for AppProjectPluginSettings {
 }
 
 pub(super) fn load_project_plugins(root: &Path) -> ProjectPlugins {
-    let table = ProjectFile::open(root).plugins();
+    let table = ProjectFile::read_plugins(root);
     let settings = table
         .settings_json
         .into_iter()
