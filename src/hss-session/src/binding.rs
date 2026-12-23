@@ -1,4 +1,4 @@
-use crate::attachments::{AddedFile, Attachments, MissingFile, lost_files};
+use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_files};
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
@@ -15,13 +15,14 @@ use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
 use crate::styles::{lost_styles, reconcile_styles};
 use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
-use hikari_document::{ImportHookFn, Loaded, SubtitleDocument};
+use hikari_document::{Loaded, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
     IncludeLimits, IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{
-    DocumentParts, GroupMarker, Line, LineId, NativeSource, Record, SectionKind, StyleRecord,
+    DocumentParts, GroupMarker, Line, LineId, NativeCopy, NativeFormat, NativeSource, Record,
+    SectionKind, SharedLine, StyleRecord,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -32,6 +33,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub struct IncludeSource<'a> {
     pub root_path: &'a str,
     pub resolver: &'a dyn IncludeResolver,
+    /// The bytes aren't those of a file at `root_path`, so its fonts and graphics may not be on disk.
+    pub unsaved: bool,
 }
 
 /// Why a file's included Lines aren't in the Document.
@@ -108,11 +111,15 @@ pub struct HssSave {
 
 /// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
 pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
-    let parsed = parse_hss(bytes);
+    let mut parsed = parse_hss(bytes);
     let (included, include_problem) = resolve(&parsed.document, includes.as_ref());
     let projection = project(&parsed.document, included.as_ref());
     let mut document = SubtitleDocument::new(projection.parts);
-    let attachments = Attachments::load(&parsed.document.header, includes.as_ref(), &mut document);
+    let attachments = Attachments::load(
+        &mut parsed.document.header,
+        includes.as_ref(),
+        &mut document,
+    );
     let media = Media::of(&document);
     let binding = HssBinding::new(
         parsed.document,
@@ -176,25 +183,20 @@ fn resolve(
     )
 }
 
-/// A loader hook that opens `path` as `.hss`, with includes from inside `project` only.
-pub fn hss_import_hook(path: &Path, project: Option<&Path>) -> ImportHookFn {
-    let resolver = FsIncludeResolver::new(path, project);
+/// As [`open_hss`], for the bytes of the file at `path`, with includes from inside `project` only.
+pub fn open_hss_file(bytes: &[u8], path: &Path, project: Option<&Path>) -> Loaded {
     let root = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Arc::new(move |bytes: &[u8], ext: &str| {
-        if !ext.eq_ignore_ascii_case(HSS_EXTENSION) {
-            return None;
-        }
-        Some(Ok(open_hss(
-            bytes,
-            Some(IncludeSource {
-                root_path: &root,
-                resolver: &resolver,
-            }),
-        )))
-    })
+    open_hss(
+        bytes,
+        Some(IncludeSource {
+            root_path: &root,
+            resolver: &FsIncludeResolver::new(path, project),
+            unsaved: false,
+        }),
+    )
 }
 
 fn document_info(document: &SubtitleDocument) -> Vec<InfoPair> {
@@ -223,6 +225,21 @@ fn document_styles(document: &SubtitleDocument) -> Vec<&StyleRecord> {
             _ => None,
         })
         .collect()
+}
+
+impl NativeFormat for HssBinding {
+    fn extension(&self) -> &'static str {
+        HSS_EXTENSION
+    }
+
+    fn copy_of(&self, parts: &DocumentParts<SharedLine>) -> Option<NativeCopy> {
+        let save = self.encode(&SubtitleDocument::new(parts.clone())).ok()?;
+        let files = save.added_files.into_iter();
+        Some(NativeCopy {
+            bytes: save.bytes,
+            files: files.map(|file| (file.path, file.bytes)).collect(),
+        })
+    }
 }
 
 impl HssBinding {
@@ -376,6 +393,16 @@ impl HssBinding {
 
     /// Lays out again only the blocks `document` changed; an unchanged Document gives the bytes that were read.
     pub fn encode(&self, document: &SubtitleDocument) -> Result<HssSave, HssSaveRefusal> {
+        self.encode_beside(document, &|_, _| NameOnDisk::Free)
+    }
+
+    /// As [`encode`](Self::encode), with added files named apart from what `on_disk` finds at a path. The last name
+    /// tried is given even when it is taken too, so check again before writing.
+    pub fn encode_beside(
+        &self,
+        document: &SubtitleDocument,
+        on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
+    ) -> Result<HssSave, HssSaveRefusal> {
         if self.hss.is_read_only() {
             return Err(HssSaveRefusal::ReadOnly(self.hss.read_only.clone()));
         }
@@ -554,7 +581,7 @@ impl HssBinding {
         reconcile_srv3(&mut hss, &tools.srv3);
         let (media, local_paths) = Media::of(document).split_local();
         media.apply(&self.baseline_media, &mut hss.header);
-        let added_files = self.attachments.reconcile(&mut hss, document);
+        let added_files = self.attachments.reconcile(&mut hss, document, on_disk);
         problems.extend(unheld_sections(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));

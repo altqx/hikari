@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+pub mod added_words;
 pub mod controller;
 pub mod grammar;
 mod grammar_walk;
 pub mod panel;
+pub mod panel_menu;
 pub mod settings_page;
 pub mod windows;
 
@@ -18,8 +20,8 @@ pub use grammar::{
 };
 pub use grammar_walk::GrammarWalkFinding;
 pub use panel::{
-    AddedWordsDialogState, CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel,
-    SpellCheckerPanelRegistration, open_spellchecker, register_spellchecker_panel,
+    CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel, SpellCheckerPanelRegistration,
+    open_spellchecker, register_spellchecker_panel,
 };
 pub use settings_page::{
     GettingStartedGrammarControl, HARPER_VERSION, SPELLING_SETTINGS_PAGE_ID,

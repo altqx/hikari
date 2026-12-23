@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 mod ass_conversion;
 mod autosave;
 mod crash_window;
-mod dialog_window;
+pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
+pub(crate) mod hss;
 mod local_time;
 mod message_box;
 mod open_video_question;
@@ -25,6 +26,7 @@ mod saving;
 pub(crate) mod session;
 pub(crate) mod telemetry;
 mod updates_ui;
+mod view_close;
 
 pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
@@ -32,7 +34,7 @@ pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{
-    Wording, admit_window_close, after_review, is_quit_review_open, review_then,
+    Wording, admit_window_close, after_review, is_quit_review_open, review_tabs_then, review_then,
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
