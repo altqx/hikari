@@ -713,6 +713,8 @@ pub struct DialogWindowSpec {
     /// The guide page the title bar's Help button opens, when there is one; `dialog_id` if unset.
     pub guide_id: Option<String>,
     pub title: SharedString,
+    /// The Fluent id of a title that follows the language; shown instead of `title`.
+    pub title_ftl: Option<&'static str>,
     pub modality: Modality,
     pub resizable: bool,
     pub closable: bool,
@@ -746,6 +748,7 @@ impl DialogWindowSpec {
             dialog_id: dialog_id.into(),
             guide_id: None,
             title: title.into(),
+            title_ftl: None,
             modality: Modality::None,
             resizable: false,
             closable: true,
@@ -762,6 +765,14 @@ impl DialogWindowSpec {
             on_accept: None,
             on_reject: None,
             admit_close: None,
+        }
+    }
+
+    /// A dialog whose title follows a language switch while it is open.
+    pub fn titled(dialog_id: impl Into<String>, title_ftl: &'static str) -> Self {
+        Self {
+            title_ftl: Some(title_ftl),
+            ..Self::new(dialog_id, "")
         }
     }
 }
@@ -972,6 +983,7 @@ impl DialogWindowHandle {
             };
             if let DialogBody::View { spec, .. } = &mut host.stack[index].body {
                 spec.title = title.into();
+                spec.title_ftl = None;
                 cx.notify();
             }
         });
@@ -1224,12 +1236,14 @@ impl DialogHost {
     }
 
     fn title(&self, index: usize, cx: &gpui::App) -> SharedString {
-        match &self.stack[index].body {
-            DialogBody::Spec { spec, .. } => {
-                SharedString::from(self.i18n.read(cx).get(spec.title_ftl.as_ref()).into_owned())
-            }
-            DialogBody::View { spec, .. } => spec.title.clone(),
-        }
+        let title_ftl = match &self.stack[index].body {
+            DialogBody::Spec { spec, .. } => spec.title_ftl.as_ref(),
+            DialogBody::View { spec, .. } => match spec.title_ftl {
+                Some(title_ftl) => title_ftl,
+                None => return spec.title.clone(),
+            },
+        };
+        SharedString::from(self.i18n.read(cx).get(title_ftl).into_owned())
     }
 
     fn card(
