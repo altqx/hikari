@@ -985,7 +985,7 @@ mod tests {
             panel.update(cx, |panel, cx| panel.set_karaoke_mode(true, cx));
             (panel, session, lines)
         });
-        let mut run = |id: &str| {
+        let run = |id: &str| {
             cx.update(|cx| {
                 CommandRegistry::dispatch_global(id, &json!({}), None, cx).expect("runs");
             });

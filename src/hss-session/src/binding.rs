@@ -270,6 +270,10 @@ impl NativeFormat for HssBinding {
         })
     }
 
+    fn is_read_only(&self) -> bool {
+        self.hss.is_read_only()
+    }
+
     fn lock_of(&self, line: LineId) -> Option<LockReason> {
         self.origins.get(&line).and_then(Self::lock_of_origin)
     }
