@@ -59,6 +59,7 @@ impl NoticeSeverity {
 pub enum MessageChoiceRole {
     #[default]
     Accept,
+    Action,
     Reject,
     Destructive,
 }
@@ -329,6 +330,7 @@ impl MessageChoiceRole {
     pub const fn footer_role(self) -> FooterRole {
         match self {
             Self::Accept => FooterRole::Accept,
+            Self::Action => FooterRole::Action,
             Self::Destructive => FooterRole::Destructive,
             Self::Reject => FooterRole::Reject,
         }
