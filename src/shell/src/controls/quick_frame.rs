@@ -12,7 +12,7 @@ use hikari_i18n::FluentArgs;
 use hikari_theme::Colour;
 
 use super::button::{ClickHandler, ToolButton};
-use super::style::{BODY_TEXT, CONTROL_HEIGHT, ControlColours, RADIUS, rgba, with_opacity};
+use super::style::{CONTROL_HEIGHT, ControlColours, RADIUS, body_text, rgba, with_opacity};
 use super::surface::list_surface;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::seams_adapters::I18nHandle;
@@ -114,7 +114,12 @@ impl QuickPlace {
     }
 }
 
-pub(super) fn quick_panel(id: &'static str, width: f32, c: &ControlColours) -> Stateful<Div> {
+pub(super) fn quick_panel(
+    id: &'static str,
+    width: f32,
+    c: &ControlColours,
+    cx: &App,
+) -> Stateful<Div> {
     list_surface(c)
         .id(id)
         .occlude()
@@ -122,7 +127,7 @@ pub(super) fn quick_panel(id: &'static str, width: f32, c: &ControlColours) -> S
         .p(px(PADDING - 1.0))
         .flex()
         .flex_col()
-        .text_size(px(BODY_TEXT))
+        .text_size(body_text(cx))
         .text_color(rgba(c.text))
         .child(crate::covers_web_views())
         .when(!c.high_contrast, |panel| {
@@ -265,7 +270,7 @@ impl QuickField<'_> {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .text_size(px(BODY_TEXT))
+                    .text_size(body_text(cx))
                     .text_color(rgba(c.text))
                     .aria_label(self.label)
                     .aria_description(self.description),

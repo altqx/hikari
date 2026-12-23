@@ -8,7 +8,7 @@ use gpui::{
 use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
-use crate::controls::{BODY_TEXT, ControlColours, FieldLook, field_frame, rgba};
+use crate::controls::{ControlColours, FieldLook, field_frame, rgba};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -646,7 +646,6 @@ impl Render for PopupDropdownWindow {
             .border_1()
             .border_color(border)
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .text_size(px(BODY_TEXT))
             .flex()
             .flex_col()
             .overflow_hidden()

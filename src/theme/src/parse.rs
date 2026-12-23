@@ -7,6 +7,7 @@ use crate::tokens::{
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 const DARK_JSON: &str = include_str!("../../../assets/themes/dark.json");
 const LIGHT_JSON: &str = include_str!("../../../assets/themes/light.json");
@@ -727,7 +728,13 @@ pub fn builtin_json(theme: BuiltinTheme) -> &'static str {
 
 /// Parses and validates a built-in theme from `assets/themes/*.json`.
 pub fn builtin_file(theme: BuiltinTheme) -> ThemeFile {
-    load(builtin_json(theme)).expect("built-in theme asset must pass schema and contrast")
+    static FILES: [OnceLock<ThemeFile>; BuiltinTheme::ALL.len()] =
+        [const { OnceLock::new() }; BuiltinTheme::ALL.len()];
+    FILES[theme as usize]
+        .get_or_init(|| {
+            load(builtin_json(theme)).expect("built-in theme asset must pass schema and contrast")
+        })
+        .clone()
 }
 
 /// Resolves a built-in theme with optional `picks`.
@@ -767,6 +774,28 @@ pub fn user_colours_from_setting_list(
         }
     }
     out
+}
+
+/// `list` with its `key=…` rows replaced by one `key=value` row, or only removed for an empty `value`.
+pub fn with_setting_entry(list: &[String], key: &str, value: &str) -> Vec<String> {
+    let mut out: Vec<String> = list
+        .iter()
+        .filter(|item| item.split('=').next() != Some(key))
+        .cloned()
+        .collect();
+    if !value.is_empty() {
+        out.push(format!("{key}={value}"));
+    }
+    out
+}
+
+/// `appearance.colours` without any colour picked for `theme_id`.
+pub fn without_user_colours(list: &[String], theme_id: &str) -> Vec<String> {
+    let prefix = format!("{theme_id}/");
+    list.iter()
+        .filter(|item| !item.starts_with(&prefix))
+        .cloned()
+        .collect()
 }
 
 /// Builds [`ThemePicks`] for `theme_id` from the `appearance.accents` and `appearance.colours`

@@ -26,6 +26,7 @@ mod report_issue;
 mod resolution_question;
 mod saving;
 pub(crate) mod session;
+mod star_prompt;
 pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
@@ -263,6 +264,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     if config.interactive {
         UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
+        star_prompt::install(cx);
         cx.on_app_quit(|cx| {
             prepare_to_install(cx);
             let exit = updates(cx).map(|u| Exit {

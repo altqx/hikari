@@ -175,7 +175,7 @@ pub fn read_owned_file(path: &Path) -> Option<String> {
     read_bounded_utf8(path).ok()
 }
 
-fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         // Defender and the search indexer briefly hold new files without FILE_SHARE_DELETE.
