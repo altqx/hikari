@@ -117,7 +117,7 @@ fn ignored_signals(status: &str) -> u64 {
 }
 
 /// Answers a settings file that couldn't be read. It stays as it is.
-fn install(cx: &mut App) -> Option<FileProblem> {
+pub(crate) fn install(cx: &mut App) -> Option<FileProblem> {
     let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&crate::app_version()));
     let store = FileStore::read_only(UserFolder::current().root(), defaults);
     let unread = store.files().problems().first().cloned();

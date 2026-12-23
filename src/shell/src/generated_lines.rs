@@ -1,7 +1,9 @@
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global};
 use hikari_document::DocumentId;
-use hikari_hss_session::GeneratedView;
+use hikari_hss_session::{GeneratedLines, GeneratedView, SourceState};
 use std::collections::HashMap;
+
+use crate::adapters::WorkspaceHandle;
 
 /// `document` has other generated Lines, or their state changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +15,7 @@ pub struct GeneratedLinesChanged {
 #[derive(Default)]
 pub struct GeneratedLinesStore {
     views: HashMap<DocumentId, GeneratedView>,
+    made_from: HashMap<DocumentId, u64>,
 }
 
 struct GeneratedLinesGlobal(Entity<GeneratedLinesStore>);
@@ -31,6 +34,11 @@ impl GeneratedLinesStore {
         store
     }
 
+    /// The run that made the document's view read it at `revision`. Goes before [`Self::set`].
+    pub fn set_made_from(&mut self, document: DocumentId, revision: u64) {
+        self.made_from.insert(document, revision);
+    }
+
     /// `None` takes the document's generated Lines away.
     pub fn set(
         &mut self,
@@ -43,7 +51,10 @@ impl GeneratedLinesStore {
         }
         match view {
             Some(view) => self.views.insert(document, view),
-            None => self.views.remove(&document),
+            None => {
+                self.made_from.remove(&document);
+                self.views.remove(&document)
+            }
         };
         cx.emit(GeneratedLinesChanged { document });
         cx.notify();
@@ -54,4 +65,23 @@ impl GeneratedLinesStore {
 pub fn generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> {
     let store = cx.try_global::<GeneratedLinesGlobal>()?;
     store.0.read(cx).views.get(&document).cloned()
+}
+
+/// The Lines of every source that are ready for the document as it is now, also of a source that
+/// made none. A source that is being made or that failed isn't in it.
+pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
+    let ready = || {
+        let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let revision = workspace.session(document, cx)?.revision();
+        if store.made_from.get(&document) != Some(&revision) {
+            return None;
+        }
+        let view = store.views.get(&document)?;
+        let ready = view.sources.iter();
+        let ready = ready.filter(|(_, state)| **state == SourceState::Ready);
+        let lines = ready.filter_map(|(id, _)| Some((id.clone(), view.lines.get(id)?.clone())));
+        Some(lines.collect())
+    };
+    ready().unwrap_or_default()
 }

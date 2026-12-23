@@ -24,6 +24,7 @@ hikari-export = { path = "../export" }
 hikari-grid-core.workspace = true
 hikari-hss.workspace = true
 hikari-hss-compile = { path = "../hss-compile" }
+hikari-hss-generate = { path = "../hss-generate" }
 hikari-hss-session = { path = "../hss-session" }
 hikari-i18n.workspace = true
 hikari-line-measures.workspace = true

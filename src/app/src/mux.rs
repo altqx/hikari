@@ -10,6 +10,7 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
 use hikari_fonts_ui::FontCatalogsHandle;
+use hikari_hss_generate::Inputs;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, PicksPlace, apply_picks};
@@ -57,7 +58,7 @@ use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
 use window::{MuxWindow, Start};
 
-pub(crate) use cli::run as run_cli;
+pub(crate) use cli::{install as install_for_command, run as run_cli};
 pub(crate) use queue::install as install_queue;
 pub(crate) use window::language_box;
 #[cfg(test)]
@@ -173,7 +174,8 @@ impl Script {
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
         let copied = if hss::is_hss(&open) {
-            Self::of_hss(&open, title.clone(), document)
+            let inputs = crate::generated_lines::inputs(id, cx);
+            Self::of_hss(&open, title.clone(), document, inputs)
         } else {
             let subtitles = Document::new(open.parts().clone());
             Self::write(subtitles, title.clone(), document).map_err(NotCopied::Io)
@@ -193,10 +195,11 @@ impl Script {
         open: &SubtitleDocument,
         title: String,
         document: Option<PathBuf>,
+        inputs: Inputs,
     ) -> Result<Self, NotCopied> {
         let unsaved = || std::env::temp_dir().join("untitled.hss");
         let file = document.clone().unwrap_or_else(unsaved);
-        let (ass, from_hss) = hss::compile(open, &file).map_err(NotCopied::Hss)?;
+        let (ass, from_hss) = hss::compile(open, &file, inputs).map_err(NotCopied::Hss)?;
         let compiled = Document::new(load_ass(&ass).document);
         let mut script = Self::write(compiled, title, document).map_err(NotCopied::Io)?;
         script.hss = Some(from_hss);
@@ -230,14 +233,13 @@ impl Script {
             language: None,
         };
         let mut fonts = Vec::new();
-        let mut effects_left_out = 0;
         let is_apart_already = file.starts_with(&self.folder);
         if !is_apart_already && (is_hss || ending == "ass" || ending == "ssa") {
             let mut bytes = fs::read(file).map_err(unreadable(file))?;
             if is_hss {
                 let (ass, from_hss) =
-                    hss::compile(&open_saved_hss(&bytes, file), file).map_err(NotAdded::Hss)?;
-                effects_left_out = from_hss.effects_left_out;
+                    hss::compile(&open_saved_hss(&bytes, file), file, Inputs::default())
+                        .map_err(NotAdded::Hss)?;
                 added.language = Some(from_hss.language).filter(|language| !language.is_empty());
                 bytes = ass;
             }
@@ -248,11 +250,7 @@ impl Script {
         }
         added.source = read_source(tools, &added.muxed, None)?;
         fonts.extend(fonts::fonts_in(tools, file, &added.source, &folder)?);
-        Ok(Added {
-            file: added,
-            fonts,
-            effects_left_out,
-        })
+        Ok(Added { file: added, fonts })
     }
 
     fn write(
@@ -331,7 +329,6 @@ impl Drop for Script {
 struct Added {
     file: AddedFile,
     fonts: Vec<FontAttachment>,
-    effects_left_out: usize,
 }
 
 enum NotCopied {
@@ -470,7 +467,6 @@ struct Video {
     added: Vec<AddedFile>,
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
-    effects_left_out: Vec<(PathBuf, usize)>,
     attached: Vec<AttachedFile>,
 }
 
@@ -489,15 +485,7 @@ fn attached_file(file: PathBuf) -> Result<AttachedFile, MuxError> {
 
 impl Video {
     fn push(&mut self, added: Added) {
-        let Added {
-            file,
-            fonts,
-            effects_left_out,
-        } = added;
-        if effects_left_out > 0 {
-            let effects = (file.file.clone(), effects_left_out);
-            self.effects_left_out.push(effects);
-        }
+        let Added { file, fonts } = added;
         self.added_fonts.push((file.muxed.clone(), fonts));
         self.added.push(file);
     }
@@ -542,7 +530,6 @@ fn read_video(
         added: Vec::new(),
         added_fonts: Vec::new(),
         not_added: Vec::new(),
-        effects_left_out: Vec::new(),
         attached: attached.filter_map(Result::ok).collect(),
         hss_chapters: script.write_chapters(tools.version)?,
     };
@@ -732,7 +719,12 @@ mod tests {
             [chapter dddddddd] 3:00\nname: Part A\n\n[chapter gggggggg] 1:30\nname: Opening\n\
             name.ja: オープニング\n\n[chapter hhhhhhhh] 1:40\nname: Verse\nparent: gggggggg\n";
         let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
-        let script = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        let script = Script::of_hss(
+            &Document::new(open),
+            "ep04.hss".into(),
+            Some(file.clone()),
+            Inputs::default(),
+        );
         let script = script.ok().unwrap();
         let ass = String::from_utf8(fs::read(&script.ass).unwrap()).unwrap();
         assert!(ass.contains("0:00:01.00,0:00:02.00,Default") && ass.contains(",Own"));
@@ -769,7 +761,12 @@ mod tests {
         let mistaken = source.replace("language: pl", "playres: 640x360");
         assert_ne!(mistaken, source);
         let open = open_hss_file(mistaken.as_bytes(), &file, Some(&folder)).document;
-        let refused = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        let refused = Script::of_hss(
+            &Document::new(open),
+            "ep04.hss".into(),
+            Some(file.clone()),
+            Inputs::default(),
+        );
         assert!(matches!(
             refused,
             Err(NotCopied::Hss(hss::NotCompiled::Error { line: 5, .. }))
@@ -777,7 +774,12 @@ mod tests {
 
         fs::remove_file(folder.join("signs.hss")).unwrap();
         let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
-        let refused = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        let refused = Script::of_hss(
+            &Document::new(open),
+            "ep04.hss".into(),
+            Some(file.clone()),
+            Inputs::default(),
+        );
         assert!(matches!(
             refused,
             Err(NotCopied::Hss(hss::NotCompiled::NamedFile { line: 6, .. }))
@@ -805,7 +807,6 @@ mod tests {
             added: Vec::new(),
             added_fonts: Vec::new(),
             not_added: Vec::new(),
-            effects_left_out: Vec::new(),
             attached: Vec::new(),
         };
         let project = OpenProject {
@@ -962,7 +963,6 @@ mod tests {
             added: Vec::new(),
             added_fonts: Vec::new(),
             not_added: Vec::new(),
-            effects_left_out: Vec::new(),
             attached: Vec::new(),
         };
         let document = Some(folder.join("subs/ep04.ass"));

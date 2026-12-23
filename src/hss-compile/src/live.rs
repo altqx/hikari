@@ -1,4 +1,4 @@
-use crate::{CompileFailure, CompileJob, compile_ass, saved_as};
+use crate::{CompileFailure, CompileJob, SourceFiles, compile_what_runs, saved_as};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorFailure,
@@ -19,14 +19,14 @@ pub fn live_lines(
 ) -> Result<Option<GeneratedView>, CompileFailure> {
     let save = saved_as(document, job.file)?;
     let run = EachAlone::new(job.generators);
-    let made = compile_ass(
+    let made = compile_what_runs(
         &CompileJob {
             generators: &run,
             export: job.export.clone(),
             ..*job
         },
         &save.bytes,
-        &save.added_files,
+        &SourceFiles::new(job, &save.added_files),
     );
     let seen = run
         .seen
@@ -72,14 +72,14 @@ pub fn generator_sources(
 ) -> Result<BTreeMap<HssId, Option<usize>>, CompileFailure> {
     let save = saved_as(document, job.file)?;
     let run = Counted::default();
-    compile_ass(
+    compile_what_runs(
         &CompileJob {
             generators: &run,
             export: job.export.clone(),
             ..*job
         },
         &save.bytes,
-        &save.added_files,
+        &SourceFiles::new(job, &save.added_files),
     )?;
     Ok(run.0.into_inner().unwrap_or_else(PoisonError::into_inner))
 }

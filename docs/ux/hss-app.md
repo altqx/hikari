@@ -61,6 +61,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 - **Why this order.** 1 to 3 explain why typing does nothing, and a newer version or an unknown feature often causes the errors. 4 comes before 5 to 7 because Lines that are missing change what those say. 5 comes before 6 because running the templates would replace the edits.
 - **1 to 3 have no ×.** They stay as long as the file is read-only, and until then no edit is taken. **Save a copy…**, and Save as, write the file as it was read under another name, and the tab stays as it is.
+- **4: Find file…** makes the file name the one that is chosen, **Remove from this file** takes the entry out, each in one undo step. The other included files stay in the Grid. While one is missing, Export and the `.ass` beside the file are refused with its name, so no Line is left out unnoticed.
 - **5: Make them again…** asks first: "Make the lines again? The changes in ep04.ass are lost." **Make them again** · **Cancel**.
 - **7** names what differs: the frames, the frame rate or the length. **Use this video** is one undo step.
 - **8** shows once for each path and file.

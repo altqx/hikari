@@ -30,6 +30,7 @@ mod chapters_panel;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
+mod compile_command;
 mod crash_monitor_log;
 mod crash_test;
 mod document_commands;
@@ -280,6 +281,7 @@ enum AppMode {
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Mcp(McpSwitch),
     Mux(Vec<String>),
+    Compile(Vec<String>),
     TestPlugin(Vec<String>),
     Desktop(Config),
 }
@@ -325,6 +327,9 @@ impl Config {
 
         if collected.first().map(String::as_str) == Some("mux") {
             return AppMode::Mux(collected.split_off(1));
+        }
+        if collected.first().map(String::as_str) == Some("compile") {
+            return AppMode::Compile(collected.split_off(1));
         }
 
         let mut quit_after_first_frame = quit_after_env.as_deref() == Some("first_frame");
@@ -876,6 +881,9 @@ fn install_standard_globals(
     window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     generated_lines::install(cx);
+    cx.set_global(hikari_tools_ui::hss_export::GeneratorInputs(
+        generated_lines::inputs,
+    ));
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
     typeset_wiring::install(cx);
@@ -1600,6 +1608,10 @@ fn run() -> ExitCode {
             print_to_callers_terminal();
             return mux::run_cli(&args);
         }
+        AppMode::Compile(args) => {
+            print_to_callers_terminal();
+            return compile_command::run(&args);
+        }
         AppMode::TestPlugin(args) => {
             print_to_callers_terminal();
             return test_plugin(&args);
@@ -2281,6 +2293,11 @@ mod tests {
             None,
         );
         assert!(matches!(after_dd, AppMode::Desktop(_)));
+        let compile = ["compile", "in.hss", "-o", "out.ass"];
+        let compile =
+            Config::from_args_and_env(compile, Path::new("/tmp"), None, None, None, None, None);
+        let args = ["in.hss", "-o", "out.ass"].map(String::from);
+        assert_eq!(compile, AppMode::Compile(args.to_vec()));
     }
 
     #[test]

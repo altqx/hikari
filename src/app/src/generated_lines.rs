@@ -103,8 +103,8 @@ pub(crate) fn lua_permission(_document: DocumentId, _cx: &App) -> LuaPermission 
     LuaPermission::Denied
 }
 
-/// What the generators need besides the document, for a run that `stop` ends.
-pub(crate) fn inputs(document: DocumentId, stop: Stop, cx: &App) -> Inputs {
+/// What the document's blocks need besides the document.
+pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
     let video = cx
         .try_global::<Runs>()
         .and_then(|runs| runs.videos.get(&document))
@@ -114,7 +114,7 @@ pub(crate) fn inputs(document: DocumentId, stop: Stop, cx: &App) -> Inputs {
         frame_times: video.frame_times,
         video_size: video.size,
         lua: lua_permission(document, cx),
-        stop,
+        stop: Stop::default(),
     }
 }
 
@@ -204,6 +204,7 @@ fn end_run(id: DocumentId, cx: &mut App) {
 }
 
 struct Work {
+    revision: u64,
     document: SubtitleDocument,
     file: PathBuf,
     generators: Generators,
@@ -213,15 +214,20 @@ impl Work {
     fn of(id: DocumentId, stop: Stop, cx: &App) -> Option<Self> {
         let document = shown_document(id, cx)?;
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let revision = workspace.session(id, cx)?.revision();
         let file = workspace.destination(id).map_or_else(
             || std::env::temp_dir().join("untitled.hss"),
             std::path::Path::to_path_buf,
         );
         Some(Self {
+            revision,
             document,
             file,
             generators: Generators {
-                inputs: inputs(id, stop, cx),
+                inputs: Inputs {
+                    stop,
+                    ..inputs(id, cx)
+                },
             },
         })
     }
@@ -281,6 +287,7 @@ fn work(id: DocumentId, number: u64, stop: Stop, cx: &mut App) -> Task<()> {
         let Some(work) = cx.update(|cx| Work::of(id, stop, cx)) else {
             return;
         };
+        let revision = work.revision;
         let made = cx
             .background_spawn(async move { work.with_job(live_lines) })
             .await;
@@ -289,7 +296,11 @@ fn work(id: DocumentId, number: u64, stop: Stop, cx: &mut App) -> Task<()> {
                 return;
             }
             match made {
-                Ok(Some(view)) => show(id, Some(view), cx),
+                Ok(Some(view)) => {
+                    GeneratedLinesStore::global(cx)
+                        .update(cx, |store, _| store.set_made_from(id, revision));
+                    show(id, Some(view), cx);
+                }
                 Ok(None) | Err(_) => show_as_stopped(id, cx),
             }
             end_run(id, cx);
@@ -374,4 +385,71 @@ fn tell_making(id: DocumentId, lines: usize, cx: &mut App) {
 fn cancel(id: DocumentId, cx: &mut App) {
     end_run(id, cx);
     show_as_stopped(id, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::background_save::tests::Desk;
+    use gpui::TestAppContext;
+    use hikari_hss::HssId;
+    use hikari_shell::{CommandRegistry, ready_generated_lines};
+    use serde_json::json;
+    use std::fs;
+
+    const FILE: &str = "HikariSub Source 1
+
+[style Sign]
+font: 50 Arial
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Sign
+> Sign
+
+[effect eeeeeeee] sparks
+source: aaaaaaaa
+";
+
+    #[gpui::test]
+    fn an_open_file_tells_how_its_blocks_went_and_an_edit_runs_them_again(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let desk = Desk::new("generated", cx);
+            install(cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, FILE).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            (desk, id)
+        });
+        let source = HssId::parse("aaaaaaaa").unwrap();
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = generated_lines(id, cx).expect("a block makes lines");
+            assert!(matches!(view.sources[&source], SourceState::Failed(_)));
+            let mut made = view.clone();
+            made.sources = Arc::new([(source.clone(), SourceState::Ready)].into());
+            made.lines = Arc::new([(source.clone(), Vec::new())].into());
+            show(id, Some(made), cx);
+            assert_eq!(ready_generated_lines(id, cx).len(), 1);
+
+            desk.type_text(id, "Changed", cx);
+            assert_eq!(
+                ready_generated_lines(id, cx).len(),
+                0,
+                "made before the edit"
+            );
+            assert!(generated_lines(id, cx).unwrap().lines.contains_key(&source));
+        });
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = generated_lines(id, cx).unwrap();
+            assert!(matches!(view.sources[&source], SourceState::Failed(_)));
+            desk.workspace.update(cx, |ws, cx| ws.close(id, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(generated_lines(id, cx), None));
+    }
 }
