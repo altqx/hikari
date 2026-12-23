@@ -27,6 +27,8 @@ use serde_json::Value;
 
 use crate::ShellWindow;
 
+pub(crate) use plugin_programs::PluginMcpUser;
+
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);
 }

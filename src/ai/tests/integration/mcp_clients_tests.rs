@@ -1,18 +1,20 @@
 #![forbid(unsafe_code)]
 
-use hikari_ai::ApiCaller;
+use hikari_ai::broker::{AGENT_OUTPUT, AGENT_START, AgentBroker};
 use hikari_ai::http_relay::{HTTP_DATA, HttpRelay, RelayExchange, RelayTargets};
 use hikari_ai::mcp_clients::*;
 use hikari_ai::providers::{AiError, ErrorKind, KeyError, KeyStore};
-use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
+use hikari_ai::sandbox::{ProcessStart, start_unconfined};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct MemKeys(HashMap<String, String>);
@@ -34,110 +36,99 @@ fn fake_bin() -> String {
     env!("CARGO_BIN_EXE_fake_ai_sidecar").to_owned()
 }
 
-#[test]
-fn mcp_clients_starts_stdio_server_with_secrets_and_own_args() {
-    let keys = Arc::new(Mutex::new(MemKeys::default()));
-    let mut secrets = McpSecrets::default();
-    secrets
-        .environment
-        .insert("MCP_SECRET_TOKEN".to_owned(), "tok-42".to_owned());
-    keys.lock()
-        .unwrap()
-        .write(&mcp_secret_entry("s1"), &secrets.to_json())
-        .unwrap();
-
-    let dir = std::env::temp_dir();
-    let clients = McpClients::new(keys, dir);
-    clients.set_servers(vec![McpServerEntry {
-        id: "s1".to_owned(),
-        name: "S1".to_owned(),
-        transport: McpTransport::Stdio,
-        command: fake_bin(),
-        arguments: vec!["--build-id".to_owned(), "own-arg-only".to_owned()],
-        ..McpServerEntry::default()
-    }]);
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    let sess = clients
-        .start_stdio(
-            "s1",
-            Box::new(move |msg| {
-                let _ = tx.send(msg);
-            }),
-        )
-        .expect("start stdio");
-    sess.send_from_sidecar(
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+/// Starts a stdio server as the sidecar does, with what the server then prints.
+fn start(
+    broker: &AgentBroker,
+    server: &str,
+    arguments: &[&str],
+) -> (Result<Value, (i32, String)>, Receiver<Value>) {
+    let (print, printed) = channel();
+    broker.set_notify(Arc::new(move |method, params| {
+        if method == AGENT_OUTPUT && params["stream"] == "stdout" {
+            let data = hikari_base64::decode(params["data"].as_str().unwrap().as_bytes()).unwrap();
+            for line in data.split_inclusive(|&byte| byte == b'\n') {
+                let _ = print.send(serde_json::from_slice(line).unwrap());
+            }
+        }
+    }));
+    let (answer, answers) = channel();
+    broker.call(
+        AGENT_START,
+        &json!({ "process": 1, "agent": format!("mcp:{server}"), "args": arguments }),
+        Box::new(move |result| {
+            let _ = answer.send(result);
+        }),
     );
-    let init = rx.recv_timeout(Duration::from_secs(5)).expect("init reply");
-    assert_eq!(init["result"]["versions"]["buildId"], json!("own-arg-only"));
-    sess.stop();
+    (answers.recv_timeout(PATIENCE).unwrap(), printed)
 }
 
 #[test]
-fn mcp_clients_plugin_server_that_cant_start_says_why() {
+fn a_stdio_server_starts_with_its_secrets_and_only_its_own_arguments() {
+    let secrets = McpSecrets {
+        environment: BTreeMap::from([("HIKARI_TEST_SECRET".to_owned(), "tok-42".to_owned())]),
+        ..McpSecrets::default()
+    };
+    let mut keys = MemKeys::default();
+    keys.write(&mcp_secret_entry("s1"), &secrets.to_json())
+        .unwrap();
+    let clients = McpClients::new(Arc::new(Mutex::new(keys)), std::env::temp_dir());
+    let broker = Arc::new(AgentBroker::new(None));
+    clients.use_broker(&broker);
+    clients.set_servers(vec![McpServerEntry {
+        id: "s1".to_owned(),
+        name: "S1".to_owned(),
+        command: fake_bin(),
+        arguments: vec!["agent".to_owned(), "own".to_owned()],
+        ..McpServerEntry::default()
+    }]);
+
+    let (refused, _) = start(&broker, "s1", &["--more"]);
+    assert!(refused.is_err());
+
+    let (started, printed) = start(&broker, "s1", &[]);
+    started.unwrap();
+    let told = printed.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(told["started"]["args"], json!(["own"]));
+    assert_eq!(told["started"]["secret"], "tok-42");
+
+    clients.set_servers(Vec::new());
+    let (removed, _) = start(&broker, "s1", &[]);
+    assert!(removed.is_err());
+}
+
+#[test]
+fn a_plugin_starts_its_own_server_or_says_why_not() {
     let keys = Arc::new(Mutex::new(MemKeys::default()));
     let clients = McpClients::new(keys, std::env::temp_dir());
-    clients.set_plugin_start(Arc::new(
-        |_, _| Err("missing runtime permission".to_owned()),
-    ));
-    let pid = plugin_mcp_server_id("bad-plugin", "srv");
+    let broker = Arc::new(AgentBroker::new(None));
+    clients.use_broker(&broker);
+    clients.set_plugin_start(Arc::new(|plugin, server| {
+        let own = ProcessStart {
+            program: fake_bin().into(),
+            arguments: vec!["agent".to_owned(), format!("{plugin}/{server}")],
+            ..ProcessStart::default()
+        };
+        start_unconfined(&own).map_err(|why| why.to_string())
+    }));
+    let id = plugin_mcp_server_id("tools", "srv");
     clients.set_servers(vec![McpServerEntry {
-        id: pid.clone(),
-        name: "Bad".to_owned(),
-        transport: McpTransport::Stdio,
-        command: "ignored".to_owned(),
-        plugin: "bad-plugin".to_owned(),
+        id: id.clone(),
+        name: "Tools".to_owned(),
+        plugin: "tools".to_owned(),
         plugin_server: "srv".to_owned(),
         ..McpServerEntry::default()
     }]);
-    let err = clients
-        .start_stdio(&pid, Box::new(|_| {}))
-        .err()
-        .expect("must fail");
-    assert!(err.contains("missing runtime permission"));
+    let (started, printed) = start(&broker, &id, &[]);
+    started.unwrap();
+    let told = printed.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(told["started"]["args"], json!(["tools/srv"]));
 
-    clients.set_plugin_start(Arc::new(|_, _| {
-        Ok(PluginServerLaunch {
-            program: PathBuf::from(fake_bin()),
-            arguments: Vec::new(),
-            environment: BTreeMap::new(),
-            working_directory: None,
-            sandboxed: true,
-        })
+    broker.kill_all();
+    clients.set_plugin_start(Arc::new(|plugin, server| {
+        Err(format!("{plugin}/{server} needs a sandbox"))
     }));
-    let err = clients
-        .start_stdio(&pid, Box::new(|_| {}))
-        .err()
-        .expect("a sandboxed server must not run unconfined");
-    assert!(err.contains("needs a sandbox"), "{err}");
-}
-
-#[test]
-fn mcp_clients_servers_end_with_sidecar_and_removed_cant_start() {
-    let keys = Arc::new(Mutex::new(MemKeys::default()));
-    let dir = std::env::temp_dir().join(format!("hikari-mcp-life-{}", std::process::id()));
-    let clients = McpClients::new(keys, dir.clone());
-    let opts = SidecarOptions {
-        program: PathBuf::from(fake_bin()),
-        working_directory: Some(dir.clone()),
-        ..SidecarOptions::default()
-    };
-    let host = AiSidecarHost::new(opts, None, ApiCaller::new("ai", "AI", false));
-    clients.attach(&host);
-    clients.set_servers(vec![McpServerEntry {
-        id: "s1".to_owned(),
-        name: "S1".to_owned(),
-        transport: McpTransport::Stdio,
-        command: fake_bin(),
-        ..McpServerEntry::default()
-    }]);
-    let _sess = clients.start_stdio("s1", Box::new(|_| {})).unwrap();
-    let _ = host.request_sync("crash", Value::Null, Duration::from_secs(5));
-    clients.set_servers(vec![]);
-    assert!(clients.start_stdio("s1", Box::new(|_| {})).is_err());
-    host.shutdown();
-    let _ = std::fs::remove_dir_all(&dir);
+    let (_, why) = start(&broker, &id, &[]).0.unwrap_err();
+    assert!(why.contains("tools/srv needs a sandbox"), "{why}");
 }
 
 #[test]

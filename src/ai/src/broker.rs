@@ -76,6 +76,8 @@ impl ChannelAddress {
     }
 }
 
+/// Starts a process that is already in its own sandbox, or says why it can't.
+pub type ConfinedStart = Arc<dyn Fn() -> Result<StartedProcess, String> + Send + Sync>;
 pub type ArgValidator = Arc<dyn Fn(&[String]) -> Result<(), String> + Send + Sync>;
 pub type BeforeHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 pub type AfterHook = Arc<dyn Fn() + Send + Sync>;
@@ -99,6 +101,8 @@ pub struct AgentSpec {
     pub sandbox: Option<SandboxProfile>,
     /// Starts only where the whole of `sandbox` applies, with `environment` as its whole environment.
     pub confined: bool,
+    /// Starts the process in place of `program` and everything above that describes it.
+    pub start: Option<ConfinedStart>,
     /// Why the sidecar's arguments are refused.
     pub validate_arguments: Option<ArgValidator>,
     pub guard: Option<GuardFactory>,
@@ -238,6 +242,7 @@ impl RunningAgent {
 
 /// What one start needs once it has been allowed.
 struct Launch {
+    start: Option<ConfinedStart>,
     process: ProcessStart,
     sandbox: Option<Sandbox>,
     before: Option<BeforeHook>,
@@ -499,6 +504,7 @@ impl Shared {
         Ok((
             agent,
             Launch {
+                start: spec.start,
                 process: ProcessStart {
                     program: spec.program,
                     arguments,
@@ -585,9 +591,18 @@ impl Shared {
             self.end(agent, None);
             return answer(Err(invalid(why)));
         }
-        let started = match &launch.sandbox {
-            Some(sandbox) => sandbox.launcher.start(&sandbox.profile, &launch.process),
-            None => start_unconfined(&launch.process),
+        let started = match (&launch.start, &launch.sandbox) {
+            (Some(start), _) => match start() {
+                Ok(started) => Ok(started),
+                Err(why) => {
+                    drop(stage);
+                    finish(after);
+                    self.end(agent, None);
+                    return answer(Err(busy(why)));
+                }
+            },
+            (None, Some(sandbox)) => sandbox.launcher.start(&sandbox.profile, &launch.process),
+            (None, None) => start_unconfined(&launch.process),
         };
         let StartedProcess {
             handle,

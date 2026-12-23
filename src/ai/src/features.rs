@@ -1478,6 +1478,7 @@ impl AiFeatures {
         {
             relay.attach(h);
             mcp.attach(h);
+            mcp.use_broker(&broker);
             broker.attach(h);
             self.watch_host(h, install.version);
         }
