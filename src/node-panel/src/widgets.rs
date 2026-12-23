@@ -7,7 +7,10 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use hikari_shell::controls::with_tooltip;
-use hikari_shell::{TextMenu, active_theme, program_direction, show_menu_help};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, TextMenu, active_theme, program_direction,
+    show_menu_help,
+};
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_theme::{Colour, IconBridge, PortKind, ResolvedTheme};
 
@@ -52,6 +55,7 @@ pub struct Pal {
     pub warning: Rgba,
     pub success: Rgba,
     pub high_contrast: bool,
+    pub dir: LayoutDirection,
 }
 
 impl Pal {
@@ -79,6 +83,7 @@ impl Pal {
             warning: r.warning().to_gpui_rgba(),
             success: r.success().to_gpui_rgba(),
             high_contrast: theme.theme_type.is_high_contrast(),
+            dir: program_direction(cx),
         }
     }
 
@@ -272,7 +277,7 @@ fn icon_button(
         .border_color(alpha(pal.line, 0.0))
         .px(px(3.0))
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .items_center()
         .justify_center()
         .gap(px(6.0))
@@ -345,7 +350,7 @@ fn button_frame(id: impl Into<ElementId>, enabled: bool, pal: &Pal) -> Stateful<
         .min_w(px(80.0))
         .px(px(11.0))
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .items_center()
         .justify_center()
         .gap(px(6.0))
@@ -684,21 +689,26 @@ impl Menu {
         }
     }
 
-    pub fn handle_key(&mut self, ks: &Keystroke) -> MenuKey {
+    pub fn handle_key(&mut self, ks: &Keystroke, dir: LayoutDirection) -> MenuKey {
         let level = self.active_level();
         let current = self.levels[level];
-        match ks.key.as_str() {
+        let key = match ks.key.as_str() {
+            "left" if dir.is_rtl() => "right",
+            "right" if dir.is_rtl() => "left",
+            key => key,
+        };
+        match key {
             "escape" if level == 0 => return MenuKey::Close,
             "escape" => self.levels.truncate(level),
             "down" | "up" => {
-                let next = Self::step(self.entries_at(level), current, ks.key == "down");
+                let next = Self::step(self.entries_at(level), current, key == "down");
                 self.levels.truncate(level);
                 self.levels.push(next);
             }
             "left" => self.levels.truncate(level.max(1)),
             "right" | "enter" | "space" => {
                 match current.and_then(|i| self.entries_at(level).get(i)) {
-                    Some(MenuEntry::Item(item)) if item.enabled && ks.key != "right" => {
+                    Some(MenuEntry::Item(item)) if item.enabled && key != "right" => {
                         return MenuKey::Pick(item.id.clone());
                     }
                     Some(MenuEntry::Submenu {
@@ -812,15 +822,27 @@ pub fn menu_popup<V: 'static>(
         if let Some(at) = row
             && level + 1 < menu.levels.len()
         {
+            let near = if pal.dir.is_rtl() {
+                gpui::Anchor::TopRight
+            } else {
+                gpui::Anchor::TopLeft
+            };
             let beside = gpui::anchored()
+                .anchor(near)
                 .snap_to_window_with_margin(px(4.0))
                 .child(container);
             shown = shown.child(
                 div()
                     .absolute()
                     .top(px(rows_height(&entries[..at], cx)))
-                    .left(gpui::relative(1.0))
-                    .ml(px(-1.0))
+                    .map(|d| {
+                        if pal.dir.is_rtl() {
+                            d.right(gpui::relative(1.0))
+                        } else {
+                            d.left(gpui::relative(1.0))
+                        }
+                    })
+                    .ms_for(pal.dir, px(-1.0))
                     .child(gpui::deferred(beside).with_priority(3 + level)),
             );
         }
@@ -944,6 +966,7 @@ pub fn render_menu_rows(
             }]
         })
         .min_w(px(MENU_MIN_WIDTH))
+        .text_align_for(pal.dir)
         .flex()
         .flex_col();
     for (i, entry) in entries.iter().enumerate() {
@@ -1000,8 +1023,8 @@ pub fn render_menu_rows(
                 if !item.keys.is_empty() {
                     row = row.child(
                         div()
-                            .pl(px(24.0))
-                            .pr(px(5.0))
+                            .ps_for(pal.dir, px(24.0))
+                            .pe_for(pal.dir, px(5.0))
                             .text_color(if lit { pal.on_accent } else { pal.muted })
                             .whitespace_nowrap()
                             .child(SharedString::from(item.keys.clone())),
@@ -1043,7 +1066,7 @@ pub fn render_menu_rows(
                             .whitespace_nowrap()
                             .child(SharedString::from(text.clone())),
                     )
-                    .child(menu_arrow(fg));
+                    .child(menu_arrow(fg, pal.dir));
                 let hover = on_hover.clone();
                 row = row.on_mouse_move(move |_, window, cx| hover(i, window, cx));
                 if *enabled {
@@ -1064,9 +1087,9 @@ fn menu_row(id: String, lit: bool, enabled: bool, pal: &Pal) -> Stateful<Div> {
     let mut row = div()
         .id(SharedString::from(id))
         .h(px(MENU_ROW_HEIGHT))
-        .pl(px(6.0))
+        .ps_for(pal.dir, px(6.0))
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .items_center();
     if lit {
         row = row.bg(pal.accent);
@@ -1146,7 +1169,7 @@ fn menu_lead(
     };
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .items_center()
         .flex_shrink_0()
         .child(check)
@@ -1155,7 +1178,7 @@ fn menu_lead(
 }
 
 /// Fusion's submenu arrow: a filled 3 × 6 triangle, 15 px in from the menu's right edge.
-fn menu_arrow(colour: Rgba) -> AnyElement {
+fn menu_arrow(colour: Rgba, dir: LayoutDirection) -> AnyElement {
     let colour = hsla(colour);
     div()
         .w(px(3.0))
@@ -1169,9 +1192,10 @@ fn menu_arrow(colour: Rgba) -> AnyElement {
                 move |bounds, _, window, _| {
                     let o = bounds.origin;
                     let mut path = gpui::PathBuilder::fill();
-                    path.move_to(o);
-                    path.line_to(o + gpui::point(px(3.0), px(3.0)));
-                    path.line_to(o + gpui::point(px(0.0), px(6.0)));
+                    let (back, tip) = if dir.is_rtl() { (3.0, 0.0) } else { (0.0, 3.0) };
+                    path.move_to(o + gpui::point(px(back), px(0.0)));
+                    path.line_to(o + gpui::point(px(tip), px(3.0)));
+                    path.line_to(o + gpui::point(px(back), px(6.0)));
                     path.close();
                     if let Ok(path) = path.build() {
                         window.paint_path(path, colour);
@@ -1199,7 +1223,9 @@ mod tests {
         let library = vec![MenuEntry::Separator, submenu("Pack", graphs)];
         let entries = vec![submenu("From the library", library)];
         let mut menu = Menu::new("graph", entries, gpui::Point::default());
-        let mut press = |key: &'static str| menu.handle_key(&Keystroke::parse(key).unwrap());
+        let mut press = |key: &'static str| {
+            menu.handle_key(&Keystroke::parse(key).unwrap(), LayoutDirection::Ltr)
+        };
 
         for key in ["down", "right", "enter"] {
             assert_eq!(press(key), MenuKey::Handled);

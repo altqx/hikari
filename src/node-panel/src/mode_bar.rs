@@ -8,7 +8,8 @@ use gpui::{
 use gpui_component::input::InputEvent;
 use hikari_shell::controls::{ComboBox, TextField, control_scope, int_input};
 use hikari_shell::{
-    CommandRegistry, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
+    CommandRegistry, LocaleDirectionExt as _, MessageBoxSpec, MessageChoice, MessageChoiceRole,
+    MessageHost, NoticeSeverity, program_direction,
 };
 
 use crate::controller::ProblemItem;
@@ -431,7 +432,7 @@ impl NodeModeBarView {
         let Some(m) = self.menu.as_mut() else {
             return;
         };
-        match m.handle_key(&ev.keystroke) {
+        match m.handle_key(&ev.keystroke, program_direction(cx)) {
             MenuKey::Close => self.menu = None,
             MenuKey::Pick(id) => {
                 self.menu = None;
@@ -477,12 +478,13 @@ impl NodeModeBarView {
             .occlude()
             .w(px(420.0))
             .p(px(8.0))
+            .text_align_for(pal.dir)
             .flex()
             .flex_col()
             .gap(px(2.0))
             .child(
                 div()
-                    .ml(px(8.0))
+                    .ms_for(pal.dir, px(8.0))
                     .mb(px(4.0))
                     .text_color(pal.muted)
                     .child(SharedString::from(heading)),
@@ -512,7 +514,7 @@ impl NodeModeBarView {
                     .py(px(6.0))
                     .rounded(px(4.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .items_start()
                     .gap(px(8.0))
                     .cursor_pointer()
@@ -590,6 +592,7 @@ impl NodeModeBarView {
                     .occlude()
                     .w(px(420.0))
                     .p(px(8.0))
+                    .text_align_for(pal.dir)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -612,7 +615,7 @@ impl NodeModeBarView {
                             .py(px(6.0))
                             .rounded(px(4.0))
                             .flex()
-                            .flex_row()
+                            .flex_row_for(pal.dir)
                             .flex_wrap()
                             .gap(px(4.0))
                             .cursor_pointer()
@@ -665,6 +668,7 @@ impl NodeModeBarView {
                     div()
                         .w(px(width))
                         .p(px(5.0))
+                        .text_align_for(pal.dir)
                         .flex()
                         .flex_col()
                         .bg(pal.panel)
@@ -686,6 +690,7 @@ impl NodeModeBarView {
                                 .h(px(30.0))
                                 .px(px(6.0))
                                 .flex()
+                                .flex_row_for(pal.dir)
                                 .items_center()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(SharedString::from(tr(cx, "node-effects-rename-6e69cb43"))),
@@ -698,9 +703,9 @@ impl NodeModeBarView {
                         .child(
                             div()
                                 .py(px(4.0))
-                                .pl(px(6.0))
-                                .pr(px(6.0))
+                                .px(px(6.0))
                                 .flex()
+                                .flex_row_for(pal.dir)
                                 .items_center()
                                 .gap(px(6.0))
                                 .text_size(px(12.0))
@@ -810,7 +815,7 @@ impl Render for NodeModeBarView {
             .h(px(36.0))
             .px(px(8.0))
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(6.0))
             .child(icon("node-editor", 16.0, pal.text, pal.accent, window, cx))
@@ -1047,7 +1052,7 @@ impl Render for NodeModeBarView {
                 .h(px(CONTROL_HEIGHT))
                 .px(px(10.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(5.0))
                 .rounded(px(CONTROL_HEIGHT / 2.0))
@@ -1081,7 +1086,7 @@ impl Render for NodeModeBarView {
             div()
                 .relative()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .child(
                     primary_button(
                         "node-apply",
@@ -1090,7 +1095,13 @@ impl Render for NodeModeBarView {
                         false,
                         &pal,
                     )
-                    .rounded_r(px(0.0))
+                    .map(|d| {
+                        if pal.dir.is_rtl() {
+                            d.rounded_l(px(0.0))
+                        } else {
+                            d.rounded_r(px(0.0))
+                        }
+                    })
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.effects.update(cx, |e, cx| {
                             e.edit(cx, |c, s| c.apply(false, s));
@@ -1104,12 +1115,18 @@ impl Render for NodeModeBarView {
                         .w(px(24.0))
                         .min_w(px(24.0))
                         .px(px(4.0))
-                        .rounded_l(px(0.0))
+                        .map(|d| {
+                            if pal.dir.is_rtl() {
+                                d.rounded_r(px(0.0))
+                            } else {
+                                d.rounded_l(px(0.0))
+                            }
+                        })
                         .when(arrow_enabled && can_apply, |d| {
                             d.child(
                                 div()
                                     .absolute()
-                                    .left_0()
+                                    .end_for(pal.dir.flipped(), px(0.0))
                                     .top(px(5.0))
                                     .bottom(px(5.0))
                                     .w(px(1.0))
@@ -1166,6 +1183,7 @@ impl Render for NodeModeBarView {
             .flex_col()
             .bg(pal.panel)
             .text_color(pal.text)
+            .text_align_for(pal.dir)
             .track_focus(&self.focus)
             .child(self.anchor_probe("bar", Anchor::TopLeft, cx))
             .capture_key_down(cx.listener(Self::menu_key))
@@ -1177,7 +1195,7 @@ impl Render for NodeModeBarView {
                 .w_full()
                 .p(px(8.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(8.0))
                 .child(icon(

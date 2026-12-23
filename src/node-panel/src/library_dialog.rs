@@ -9,8 +9,9 @@ use std::rc::Rc;
 use gpui_component::input::InputEvent;
 use hikari_shell::controls::TextField;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nEntity, I18nHandle, MessageBoxSpec,
-    MessageChoice, MessageChoiceRole, MessageHost, Modality, NoticeSeverity, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nEntity, I18nHandle,
+    LocaleDirectionExt as _, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost,
+    Modality, NoticeSeverity, open_dialog_window,
 };
 use hikari_theme::ui_font::{TypeRole, UiFontStyled as _};
 
@@ -385,7 +386,7 @@ impl Render for NodeLibraryDialog {
                 .h(px(32.0))
                 .px(px(6.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(4.0))
                 // MUST KILL: qt-final pins a highlighted row's 24 px buttons or field to the top padding, 2 px below centre.
@@ -512,6 +513,7 @@ impl Render for NodeLibraryDialog {
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .text_align_for(pal.dir)
             .child(
                 div()
                     .w(px(360.0))
@@ -525,7 +527,7 @@ impl Render for NodeLibraryDialog {
             let mut r = div()
                 .w(px(360.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(8.0))
                 .child(
