@@ -11,7 +11,9 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement,
     Render, SharedString, Styled, Window, accesskit, div, prelude::*, px,
 };
-use hikari_document::document_files::{apply_project_garbage_edits, edited_keys};
+use hikari_document::document_files::{
+    ProjectGarbageEdit, apply_project_garbage_edits, edited_keys,
+};
 use hikari_document::{DocumentId, SubtitleDocument, WriteOutcome};
 use hikari_hss::SOURCE_STAMP_KEY;
 use hikari_hss_session::{
@@ -40,7 +42,9 @@ use super::hss::{NotSaved, tell_not_saved};
 use super::message_box::{DefaultButton, Message, Severity, ask_or};
 use super::saving::{ask_for_encoding, confirm_script_info, either, save_to_within};
 use crate::automation_plugins::formats::document_format;
-use crate::background_save::{Awaited, SaveLimits, after_saves, target_of_now};
+use crate::background_save::{
+    Awaited, SaveLimits, after_saves, change_format, target_of_now, version_of,
+};
 use crate::document_commands::{document_to_save, mixes_encodings, window_of};
 use crate::drive::ask_drive;
 
@@ -99,6 +103,18 @@ fn availability(cx: &App) -> CommandAvailability {
 ///
 /// `done` gets whether the `.hss` was written. The user has already agreed to replace a `target`.
 pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer, cx: &mut App) {
+    let may_replace = target.as_ref().is_some_and(|target| is_there(target, cx));
+    try_out(id, target, may_replace, done, cx);
+}
+
+/// Asks once a conversion of the text as it is now has been tried, away from the window's thread.
+fn try_out(
+    id: DocumentId,
+    asked_target: Option<PathBuf>,
+    may_replace: bool,
+    done: SaveAnswer,
+    cx: &mut App,
+) {
     if mixes_encodings(id, cx) {
         ask_for_encoding(id, done, cx);
         return;
@@ -110,25 +126,71 @@ pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer,
         done(false, cx);
         return;
     };
-    let may_replace = target.as_ref().is_some_and(|target| is_there(target, cx));
-    let target = target.unwrap_or_else(|| source.with_extension(HSS_EXTENSION));
-    let document = session.update(cx, |session, cx| session.prepare_save_with_flush(cx));
-    let converted = document.ok().and_then(|it| {
-        let mut document = SubtitleDocument::new(it.parts);
-        let conversion = convert_to_hss(&document, &source).ok()?;
-        document.set_native(Some(conversion.native.clone()));
-        Some((document, conversion))
-    });
-    let Some((mut document, conversion)) = converted else {
-        let text = tr(cx, "hss-not-converted");
-        tell(id, &source, LogSeverity::Error, text, cx);
+    let target = asked_target
+        .clone()
+        .unwrap_or_else(|| source.with_extension(HSS_EXTENSION));
+    let prepared = session.update(cx, |session, cx| session.prepare_save_with_flush(cx));
+    let Ok(prepared) = prepared else {
+        tell_not_converted(id, &source, cx);
         done(false, cx);
         return;
     };
-    let left_paths = match try_save(id, &mut document, &source, &target, cx) {
+    let version = version_of(id, cx);
+    let document = SubtitleDocument::new(prepared.parts);
+    let trial = Trial::new(id, document, &source, &target, cx);
+    let tried = cx.background_executor().spawn(async move { trial.run() });
+    cx.spawn(async move |cx| {
+        let tried = tried.await;
+        cx.update(|cx| {
+            if version_of(id, cx) != version {
+                try_out(id, asked_target, may_replace, done, cx);
+                return;
+            }
+            let files = Files {
+                source,
+                target,
+                may_replace,
+            };
+            tried_to_convert(id, files, tried, done, cx);
+        });
+    })
+    .detach();
+}
+
+struct Files {
+    source: PathBuf,
+    target: PathBuf,
+    may_replace: bool,
+}
+
+fn tell_not_converted(id: DocumentId, source: &Path, cx: &mut App) {
+    let text = tr(cx, "hss-not-converted");
+    tell(id, source, LogSeverity::Error, text, cx);
+}
+
+fn tried_to_convert(
+    id: DocumentId,
+    files: Files,
+    tried: Option<Tried>,
+    done: SaveAnswer,
+    cx: &mut App,
+) {
+    let Files {
+        source,
+        target,
+        may_replace,
+    } = files;
+    let Some(tried) = tried else {
+        tell_not_converted(id, &source, cx);
+        done(false, cx);
+        return;
+    };
+    let conversion = tried.conversion;
+    let left_paths = match tried.save {
         Ok(save) => left_paths(save),
         Err(refusal) => {
-            tell_not_saved(id, &document, &source, &NotSaved::Refused(refusal), cx);
+            let why = NotSaved::Refused(refusal);
+            tell_not_saved(id, &tried.document, &source, &why, cx);
             done(false, cx);
             return;
         }
@@ -164,31 +226,61 @@ fn is_there(file: &Path, cx: &mut App) -> bool {
     ask_drive(file, is_there, cx).unwrap_or(true)
 }
 
-/// What a save of the converted `document` as `target` would write.
-fn try_save(
-    id: DocumentId,
-    document: &mut SubtitleDocument,
-    source: &Path,
-    target: &Path,
-    cx: &mut App,
-) -> Result<HssSave, HssSaveRefusal> {
-    let folder_answers = target.parent() == source.parent()
-        || ask_drive(target, |file| file.symlink_metadata().is_ok(), cx).is_some();
-    let file = if folder_answers { target } else { source };
-    let edits = cx.try_global::<WorkspaceHandle>().map(|ws| {
-        let workspace = ws.0.read(cx);
-        workspace.project_garbage_to_save(id, file, cx)
-    });
-    let edits = edits.unwrap_or_default();
-    let placed_media = edited_keys(&edits);
-    apply_project_garbage_edits(document, edits);
-    let place = SavePlace {
-        file,
-        placed_media: &placed_media,
-    };
-    let binding =
-        HssBinding::of(document).ok_or_else(|| HssSaveRefusal::Unsupported(Vec::new()))?;
-    binding.encode_at(document, place, &|_, _| NameOnDisk::Free)
+/// A conversion with the save after it, which writes nothing.
+struct Trial {
+    document: SubtitleDocument,
+    source: PathBuf,
+    /// Where the paths in the `.hss` start from.
+    file: PathBuf,
+    edits: Vec<ProjectGarbageEdit>,
+}
+
+struct Tried {
+    document: SubtitleDocument,
+    conversion: Conversion,
+    save: Result<HssSave, HssSaveRefusal>,
+}
+
+impl Trial {
+    fn new(
+        id: DocumentId,
+        document: SubtitleDocument,
+        source: &Path,
+        target: &Path,
+        cx: &mut App,
+    ) -> Self {
+        let folder_answers = target.parent() == source.parent()
+            || ask_drive(target, |file| file.symlink_metadata().is_ok(), cx).is_some();
+        let file = if folder_answers { target } else { source };
+        let edits = cx.try_global::<WorkspaceHandle>().map(|ws| {
+            let workspace = ws.0.read(cx);
+            workspace.project_garbage_to_save(id, file, cx)
+        });
+        Self {
+            document,
+            source: source.to_path_buf(),
+            file: file.to_path_buf(),
+            edits: edits.unwrap_or_default(),
+        }
+    }
+
+    fn run(self) -> Option<Tried> {
+        let mut document = self.document;
+        let conversion = convert_to_hss(&document, &self.source).ok()?;
+        document.set_native(Some(conversion.native.clone()));
+        let placed_media = edited_keys(&self.edits);
+        apply_project_garbage_edits(&mut document, self.edits);
+        let place = SavePlace {
+            file: &self.file,
+            placed_media: &placed_media,
+        };
+        let save = HssBinding::of(&document)?.encode_at(&document, place, &|_, _| NameOnDisk::Free);
+        Some(Tried {
+            document,
+            conversion,
+            save,
+        })
+    }
 }
 
 /// The paths that `save` leaves out or that lead nowhere from its folder, each with the text that says so.
@@ -578,8 +670,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
     let Some((workspace, session)) =
         found.filter(|_| ass_file(id, cx) == Some(plan.source.clone()))
     else {
-        let text = tr(cx, "hss-not-converted");
-        tell(id, &plan.source, LogSeverity::Error, text, cx);
+        tell_not_converted(id, &plan.source, cx);
         done(false, cx);
         return;
     };
@@ -626,7 +717,10 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
             let undo = move |cx: &mut App| {
                 let file = workspace.read(cx).destination(id);
                 if file.is_some_and(|file| !has_extension(file, HSS_EXTENSION)) {
-                    session.update(cx, |session, cx| session.set_native(None, cx));
+                    let take_away = |cx: &mut App| {
+                        session.update(cx, |session, cx| session.set_native(None, cx))
+                    };
+                    change_format(id, take_away, cx);
                 }
             };
             after_saves(Awaited::Of(vec![id]), undo, cx);
@@ -798,7 +892,9 @@ pub(super) fn register(cx: &mut App) {
 mod tests {
     use super::*;
     use crate::background_save::drain;
-    use crate::background_save::tests::{Desk, hold_saves};
+    use crate::background_save::tests::{
+        Desk, close_tab, give_up_and_wait, hang_next_save, hold_saves,
+    };
     use gpui::TestAppContext;
 
     const ASS: &str = "[Script Info]\n; signs by Mika\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n";
@@ -895,6 +991,33 @@ mod tests {
             desk.save(id, "after", None, cx);
             drain(cx);
             assert!(desk.text("ep04.hss").contains("> Three"));
+        });
+    }
+
+    #[gpui::test]
+    fn a_tab_whose_conversion_hangs_closes_without_asking_again(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let mut desk = Desk::new("convert-hangs", cx);
+            hang_next_save(&mut desk, cx);
+            crate::lifecycle::install_autosave(&desk.folder.join("user"), cx);
+            let ass = desk.folder.join("ep04.ass");
+            fs::write(&ass, ASS).unwrap();
+            let args = json!({ "file": ass });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            desk.type_text(id, "Two", cx);
+            let hangs = plan(id, desk.folder.join("ep04.hss"), cx);
+            write(hangs, Box::new(|saved, _| assert!(!saved)), cx);
+            assert_eq!(close_tab(cx)["unsaved"], 0);
+            (desk, id)
+        });
+        give_up_and_wait(&[id], cx);
+        cx.update(|cx| {
+            assert!(desk.workspace.read(cx).session(id, cx).is_none());
+            let kept = crate::lifecycle::autosaved_texts(cx);
+            assert_eq!(kept.len(), 1);
+            assert!(kept[0].contains("Two"));
+            desk.start.send(()).unwrap();
         });
     }
 
