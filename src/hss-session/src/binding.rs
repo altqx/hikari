@@ -283,12 +283,24 @@ impl NativeFormat for HssBinding {
         before: &SubtitleDocument,
         after: &SubtitleDocument,
     ) -> Vec<LockedLine> {
+        let changed = Self::of(after);
+        let is_shown_by_its_block = |line: LineId| {
+            let origin = changed.and_then(|binding| binding.origins.get(&line));
+            match (after.line(line), origin) {
+                (Some(now), Some(origin)) => same_locked_line(&origin.shown, now),
+                (None, None) => changed.is_some(),
+                _ => false,
+            }
+        };
         let mut locked: Vec<LockedLine> = after
             .touched()
             .iter()
             .filter_map(|&line| {
                 let lock = NativeFormat::lock_of(self, line)?;
                 let was = before.line(line)?;
+                if lock != LockReason::Included && is_shown_by_its_block(line) {
+                    return None;
+                }
                 let kept = after.line(line).is_some_and(|now| {
                     let included = lock == LockReason::Included;
                     same_locked_line(was, now)

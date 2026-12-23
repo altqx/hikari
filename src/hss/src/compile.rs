@@ -498,7 +498,7 @@ pub fn compile_to_ass(
                 let matching_templates: Vec<&TemplateBlock> = templates
                     .iter()
                     .copied()
-                    .filter(|t| template_matches_style(t, &kara.style))
+                    .filter(|t| t.selects(&kara.style))
                     .collect();
 
                 let mut generated_from_templates = false;
@@ -1188,9 +1188,7 @@ fn append_matching_graphs(
     not_run: &mut HashSet<HssId>,
 ) -> Result<(), CompileError> {
     for g in graphs {
-        if let Some(target_style) = &g.style
-            && target_style != source_style
-        {
+        if !g.selects(source_style) {
             continue;
         }
         let seed_ref = g.seed.as_ref().unwrap_or(doc_seed);
@@ -1214,10 +1212,6 @@ fn append_matching_graphs(
         }
     }
     Ok(())
-}
-
-fn template_matches_style(t: &TemplateBlock, style: &str) -> bool {
-    t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style)
 }
 
 impl KaraokeBlock {
