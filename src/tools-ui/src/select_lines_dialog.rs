@@ -914,6 +914,7 @@ impl Render for SelectLinesDialogView {
             ],
             mode_index,
         )
+        .fills_row()
         .on_activate({
             let weak = weak.clone();
             move |i, _, cx| {
@@ -934,11 +935,7 @@ impl Render for SelectLinesDialogView {
                 cx,
             ))
             .child(grid_row(Some(t("select-lines-lines", cx)), lines_row, cx))
-            .child(grid_row(
-                Some(t("select-lines-selection", cx)),
-                div().flex_1().child(modes),
-                cx,
-            ))
+            .child(grid_row(Some(t("select-lines-selection", cx)), modes, cx))
             .child(grid_row(
                 Some(t("select-lines-then", cx)),
                 div().w(px(214.0)).child(actions_box),
