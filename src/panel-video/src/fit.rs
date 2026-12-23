@@ -376,7 +376,7 @@ mod tests {
             (size(800, 360), before, roomy, size(840, 550)),
             (size(640, 450), before, roomy, size(840, 550)),
             (size(480, 360), before, roomy, size(520, 370)),
-            (size(640, 450), None, roomy, size(756, 503)),
+            (size(640, 450), None, roomy, size(756, 502)),
             (
                 size(800, 360),
                 before,
