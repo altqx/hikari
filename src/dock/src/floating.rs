@@ -35,7 +35,9 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
-use crate::panel_drag::{DRAGGED_OPACITY, PanelDrag, PanelDrop, drag_tracker, dropped_on_area};
+use crate::panel_drag::{
+    DRAGGED_OPACITY, DragPress, PanelDrag, PanelDrop, drag_tracker, dropped_on_area,
+};
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
 
@@ -738,6 +740,7 @@ pub struct FloatingHost {
     pub(crate) open_window_menu: Option<WindowId>,
     pub(crate) panel_headers: HashMap<String, PanelHeaderDescriptor>,
     pub(crate) drag: Option<PanelDrag>,
+    pub(crate) drag_press: Option<DragPress>,
 }
 
 impl FloatingHost {
@@ -768,6 +771,7 @@ impl FloatingHost {
             open_window_menu: None,
             panel_headers: HashMap::new(),
             drag: None,
+            drag_press: None,
         }
     }
 

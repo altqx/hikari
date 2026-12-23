@@ -70,6 +70,7 @@ pub use panel::{
     find_panel_placement, panel_handle, register_catalog_panels, register_panel,
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
+pub use panel_drag::{FrontWindowFinder, set_front_window_finder};
 pub use place::PanelPlace;
 pub use room::{PanelRoom, Reach, shown_sizes};
 pub use sidebars::{

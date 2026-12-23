@@ -7,6 +7,7 @@ pub mod crash;
 pub mod credentials;
 pub mod drives;
 pub mod freed_memory;
+mod front_window;
 pub mod hang_watchdog;
 pub mod high_contrast;
 mod loaded;
@@ -38,6 +39,7 @@ pub use credentials::{
 };
 pub use drives::is_remote_drive;
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
+pub use front_window::front_window_at;
 pub use hang_watchdog::{
     HangWatchdog, HangWatchdogConfig, RecoveryCallback, c_abort_for_test, disable_core_dumps,
     fault_for_test,

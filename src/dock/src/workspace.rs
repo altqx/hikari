@@ -61,6 +61,8 @@ pub enum DockWorkspaceEvent {
         can_move_right: bool,
     },
     SideBarsChanged,
+    /// Dragged panels were docked, maybe into a floating window.
+    PanelsDropped,
     LayoutChangeRefused {
         panel_name: Option<String>,
     },
@@ -2372,7 +2374,7 @@ fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
 
     use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext, point};
@@ -2932,7 +2934,7 @@ mod tests {
         assert!(field_focused(vcx, "grid"));
     }
 
-    fn video_and_editor(
+    pub(crate) fn video_and_editor(
         arrange: impl Fn(&mut DockArea, &PanelCatalog, &mut Window, &mut Context<DockArea>) + 'static,
         cx: &mut TestAppContext,
     ) -> (Entity<DockWorkspace>, &mut gpui::VisualTestContext) {
@@ -3343,91 +3345,6 @@ mod tests {
         double_click(vcx, "grid");
         assert_eq!(shares_float_with(vcx, "grid"), ["grid"]);
         assert_eq!(shares_float_with(vcx, "video"), ["video"]);
-    }
-
-    #[gpui::test]
-    fn dragged_panels_float_and_dock_where_they_are_released(cx: &mut TestAppContext) {
-        let (ws, vcx) = video_and_editor(
-            |area, panels, window, cx| {
-                let split = ["video", "Editor", "Grid"].into_iter().fold(
-                    crate::DockLayout::h_split(),
-                    |split, name| {
-                        let view = panels.get(name).unwrap().panel_view();
-                        split.child(crate::DockLayout::tabs().panel_view(view, cx), None)
-                    },
-                );
-                area.set_center(split, window, cx);
-            },
-            cx,
-        );
-        vcx.simulate_resize(gpui::size(px(1500.0), px(800.0)));
-        vcx.run_until_parked();
-        let none = gpui::Modifiers::default();
-        let grab = |vcx: &mut gpui::VisualTestContext, x: f32| {
-            let title = point(px(x), px(15.0));
-            vcx.simulate_mouse_down(title, MouseButton::Left, none);
-            let started = title + point(px(6.0), px(0.0));
-            vcx.simulate_mouse_move(started, MouseButton::Left, none);
-        };
-        let release = |vcx: &mut gpui::VisualTestContext, at: Point<Pixels>| {
-            vcx.simulate_mouse_move(at, MouseButton::Left, none);
-            vcx.simulate_mouse_up(at, MouseButton::Left, none);
-            vcx.run_until_parked();
-        };
-        let place = |vcx: &mut gpui::VisualTestContext, name: &str| {
-            ws.read_with(vcx, |ws, cx| {
-                let area = ws.dock_area.read(cx);
-                docked_rect(&area.dump(cx), middle_bounds(area), name).expect("docked")
-            })
-        };
-        let groups = |vcx: &mut gpui::VisualTestContext| {
-            ws.read_with(vcx, |ws, cx| {
-                fn walk(state: &PanelState, out: &mut Vec<String>) {
-                    if matches!(state.info, PanelInfo::Tabs { .. }) {
-                        let names: Vec<_> = state
-                            .children
-                            .iter()
-                            .map(|c| c.panel_name.clone())
-                            .collect();
-                        out.push(names.join("+"));
-                    } else {
-                        state.children.iter().for_each(|child| walk(child, out));
-                    }
-                }
-                let mut out = Vec::new();
-                walk(&ws.dock_area.read(cx).dump(cx).center, &mut out);
-                out.join(" | ")
-            })
-        };
-
-        grab(vcx, 540.0);
-        release(vcx, point(px(4000.0), px(300.0)));
-        assert_eq!(groups(vcx), "video | Grid");
-        let float = ws.read_with(vcx, |ws, cx| {
-            ws.floating_host().read(cx).floating_window("Editor")
-        });
-        let float = float.expect("a panel released outside the windows floats");
-
-        let origin = vcx.update(|_, cx| {
-            float
-                .update(cx, |_, window, _| window.bounds().origin)
-                .unwrap()
-        });
-        let left_half = place(vcx, "video").origin + point(px(50.0), px(400.0));
-        let mut float_cx = gpui::VisualTestContext::from_window(float, vcx);
-        grab(&mut float_cx, 40.0);
-        release(&mut float_cx, left_half - origin);
-        assert_eq!(groups(vcx), "Editor | video | Grid");
-
-        let grid = f32::from(place(vcx, "Grid").origin.x);
-        grab(vcx, grid + 40.0);
-        let over_video = place(vcx, "video").center();
-        release(vcx, over_video);
-        assert_eq!(groups(vcx), "Editor | video+Grid");
-        assert_eq!(
-            ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_count()),
-            0
-        );
     }
 
     #[test]
