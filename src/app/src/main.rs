@@ -753,6 +753,9 @@ fn install_standard_globals(
     cx.set_global(ScreenSamplerFactoryGlobal(Box::new(|| {
         Box::new(NativeScreenSampler::from_env())
     })));
+    cx.set_global(hikari_editor::WritesWhileTyping(Box::new(
+        panels::in_karaoke_layout,
+    )));
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(GridPanelRegistration);
         panels.register(EditorPanelRegistration);

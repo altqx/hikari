@@ -217,6 +217,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("cps"),
             message_ftl: Cow::Borrowed("problems-cps"),
             fallback_text: "high CPS".to_owned(),
+            source_name: None,
             fixes: Vec::new(),
         }],
         1,
@@ -231,6 +232,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("spell"),
             message_ftl: Cow::Borrowed("grammar-typo"),
             fallback_text: "typo".to_owned(),
+            source_name: None,
             fixes: vec![ProblemFix {
                 label: "Fix".to_owned(),
                 replacement: "test".to_owned(),
@@ -286,6 +288,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("hint"),
             message_ftl: Cow::Borrowed("problems-hint"),
             fallback_text: "suggestion".to_owned(),
+            source_name: None,
             fixes: Vec::new(),
         }],
         3,

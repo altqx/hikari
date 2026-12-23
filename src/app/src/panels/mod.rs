@@ -444,6 +444,7 @@ pub(crate) fn build_dock(
                     cx.update(startup_restore_rejected);
                 }
                 cx.update(crate::reference_wiring::follow_layout);
+                cx.update(arrangement_swapped);
             })
             .detach();
         }
@@ -474,6 +475,7 @@ fn follow_restored_layout(restore: Task<Result<RestoreOutcome, DockError>>, cx: 
     cx.spawn(async move |cx| {
         let _ = restore.await;
         cx.update(crate::reference_wiring::follow_layout);
+        cx.update(arrangement_swapped);
     })
     .detach();
 }
@@ -570,6 +572,10 @@ pub(crate) fn is_locked(cx: &App) -> bool {
 
 pub(crate) fn current_preset(cx: &App) -> Option<String> {
     cx.try_global::<Panels>().map(|p| p.preset.clone())
+}
+
+pub(crate) fn in_karaoke_layout(cx: &App) -> bool {
+    current_preset(cx).as_deref() == Some(layout::PRESET_KARAOKE)
 }
 
 pub(crate) fn in_node_effects(cx: &App) -> bool {

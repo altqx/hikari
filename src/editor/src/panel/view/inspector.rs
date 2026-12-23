@@ -45,6 +45,7 @@ impl EditorPanel {
             && (role == TimeFieldRole::Start || self.state.has_end());
         let input = self.time_inputs[role as usize].clone();
         let focused = input.read(cx).is_focused(window);
+        let tabbed = tab_focused(input.read(cx).focus_handle_ref(), window, cx);
         let pending = self.field_pending(field);
         let warning = match role {
             TimeFieldRole::Start => self.state.start_warning(),
@@ -61,6 +62,7 @@ impl EditorPanel {
         let look = FieldLook {
             enabled,
             focused,
+            tabbed,
             open: false,
             pending,
             hover_fill: false,
@@ -90,27 +92,48 @@ impl EditorPanel {
                     this.time_inputs[role as usize].update(cx, |i, cx| i.focus(window, cx));
                     cx.stop_propagation();
                 }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Right) {
-                        this.right_move_time_field(
-                            role,
-                            f32::from(event.position.x) as i32,
-                            f32::from(event.position.y) as i32,
-                            cx,
-                        );
-                        this.mirror_field_inputs(window, cx);
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
-                    this.right_release_time_field(role, cx);
-                }),
             );
         with_tip(el, tip)
+    }
+
+    fn right_drag_listeners(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (moving, releasing) = (cx.entity(), cx.entity());
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    let Some(field) = captured_drag(&moving, phase, cx) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let (x, y) = (event.position.x, event.position.y);
+                    moving.update(cx, |this, cx| {
+                        if event.pressed_button != Some(MouseButton::Right) {
+                            this.cancel_field_drag(field);
+                            return;
+                        }
+                        this.drag_field_to(
+                            field,
+                            f32::from(x) as i32,
+                            f32::from(y) as i32,
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if event.button != MouseButton::Right {
+                        return;
+                    }
+                    if let Some(field) = captured_drag(&releasing, phase, cx) {
+                        releasing.update(cx, |this, cx| this.release_field(field, cx));
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn wheel_on_time(
@@ -120,7 +143,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let notches = wheel_notches(event, &mut self.wheel_rest);
+        let notches = wheel_notches(event.delta, &mut self.wheel_rest);
         if notches == 0 {
             return;
         }
@@ -144,6 +167,7 @@ impl EditorPanel {
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let input = self.number_inputs[n].clone();
         let focused = input.read(cx).is_focused(window);
+        let tabbed = tab_focused(input.read(cx).focus_handle_ref(), window, cx);
         let pending = self.field_pending(field);
         let slot = match field {
             EditorFocusField::MarginLeft => Some(MarginSlot::Left),
@@ -152,7 +176,7 @@ impl EditorPanel {
             _ => None,
         };
         let hint = slot
-            .filter(|s| self.margin_hint_visible(*s))
+            .filter(|s| !focused && self.margin_hint_visible(*s))
             .map(|s| SharedString::from(self.margin_hint(s).to_owned()));
         let ink = if !enabled {
             roles.disabled()
@@ -166,6 +190,7 @@ impl EditorPanel {
         let look = FieldLook {
             enabled,
             focused,
+            tabbed,
             open: false,
             pending,
             hover_fill: false,
@@ -201,7 +226,7 @@ impl EditorPanel {
                     .child(h)
             }))
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                let notches = wheel_notches(event, &mut this.wheel_rest);
+                let notches = wheel_notches(event.delta, &mut this.wheel_rest);
                 if notches != 0 {
                     this.wheel_number_field(n, notches, cx);
                     this.mirror_field_inputs(window, cx);
@@ -220,25 +245,6 @@ impl EditorPanel {
                     this.number_inputs[n].update(cx, |i, cx| i.focus(window, cx));
                     cx.stop_propagation();
                 }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Right) {
-                        this.right_move_number_field(
-                            n,
-                            f32::from(event.position.x) as i32,
-                            f32::from(event.position.y) as i32,
-                            cx,
-                        );
-                        this.mirror_field_inputs(window, cx);
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
-                    this.right_release_number_field(n, cx);
-                }),
             );
         with_tip(el, tip)
     }
@@ -246,11 +252,11 @@ impl EditorPanel {
     fn style_combo(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
-        let focused = self.focused_field == EditorFocusField::StyleChoice
-            && tab_focused(&self.controls_focus, window, cx);
+        let tabbed = self.is_tabbed_to(EditorFocusField::StyleChoice, window, cx);
         let look = FieldLook {
             enabled,
             focused: false,
+            tabbed,
             open: self.open_dropdown == Some(EditorFocusField::StyleChoice),
             pending: false,
             hover_fill: true,
@@ -282,13 +288,6 @@ impl EditorPanel {
                 roles.disabled()
             }))
             .a11y_combobox(label, value.clone(), false)
-            .when(focused, |el| {
-                el.child(focus_outline(
-                    ThemeMetrics::RADIUS,
-                    1.0,
-                    &ControlColours::active(cx),
-                ))
-            })
             .child(div().truncate().child(value))
             .child(
                 div()
@@ -344,10 +343,12 @@ impl EditorPanel {
             ),
         };
         let focused = input.read(cx).is_focused(window);
+        let tabbed = tab_focused(input.read(cx).focus_handle_ref(), window, cx);
         let open = self.open_dropdown == Some(field);
         let look = FieldLook {
             enabled,
             focused,
+            tabbed,
             open,
             pending: false,
             hover_fill: false,
@@ -408,8 +409,7 @@ impl EditorPanel {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let on = self.state.comment();
-        let focused = self.focused_field == EditorFocusField::Comment
-            && tab_focused(&self.controls_focus, window, cx);
+        let focused = self.is_tabbed_to(EditorFocusField::Comment, window, cx);
         let fill = if on && enabled {
             roles.accent()
         } else {
@@ -533,6 +533,10 @@ impl EditorPanel {
                             cx,
                         ),
                     )
+                    .when(
+                        self.is_tabbed_to(EditorFocusField::StyleEdit, window, cx),
+                        |el| el.child(tool_focus_outline(cx)),
+                    )
                     .on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {
                             this.request_edit_style(Some(window), cx);
@@ -595,7 +599,8 @@ impl EditorPanel {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(6.0));
+            .gap(px(6.0))
+            .child(self.right_drag_listeners(cx));
         for row in 0..=max_row {
             let mut placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
             placed.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -626,6 +631,16 @@ impl EditorPanel {
         }
         column
     }
+}
+
+fn captured_drag(
+    panel: &Entity<EditorPanel>,
+    phase: DispatchPhase,
+    cx: &App,
+) -> Option<DraggedField> {
+    (phase == DispatchPhase::Capture)
+        .then(|| panel.read(cx).dragged_field())
+        .flatten()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
