@@ -377,7 +377,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn read(editor: &TemplateEditor, session: &DocumentSession) -> Self {
+    fn read(editor: &TemplateEditor, session: &DocumentSession, cx: &App) -> Self {
         let c = editor.controller();
         let effect = c.effect(session);
         Self {
@@ -402,7 +402,7 @@ impl Shown {
             outcome_range: c.outcome_range(session),
             source: c.source(),
             source_unknown: c.source_unknown(),
-            source_number: c.source_number(session),
+            source_number: editor.source_number(cx),
             source_style: c.source_style(session),
             source_text: c.source_text(session),
             has_preview: c.has_preview(),
@@ -2214,13 +2214,14 @@ impl TemplateEditorView {
             .into_any_element()
     }
 
-    fn header_tools(&self, cx: &mut Context<Self>) -> [HeaderTool; 3] {
+    fn header_tools(&self, cx: &mut Context<Self>) -> Vec<HeaderTool> {
         let editor = self.editor.read(cx);
         let c = editor.controller();
         let on_video = c.preview_on_video();
         let (can_apply, has_source) = editor.session(cx).map_or((false, false), |session| {
             (c.can_apply(session), c.source().is_some())
         });
+        let lines_come_live = editor.makes_lines_live();
         let looping = self.line_loop.is_looping(cx);
         let view = cx.weak_entity();
         let does = |act: fn(&mut Self, &mut Context<Self>)| {
@@ -2229,7 +2230,7 @@ impl TemplateEditorView {
                 let _ = view.update(cx, act);
             }
         };
-        [
+        let mut tools = vec![
             HeaderTool::new(
                 "template-on-video",
                 tr(cx, "template-editor-preview-on-the-video"),
@@ -2262,12 +2263,19 @@ impl TemplateEditorView {
                 }),
             )
             .enabled(can_apply),
-        ]
+        ];
+        if lines_come_live {
+            tools.pop();
+        }
+        tools
     }
 
-    fn render_toolbar(&self, tools: &[HeaderTool; 3], cx: &App) -> AnyElement {
+    fn render_toolbar(&self, tools: &[HeaderTool], cx: &App) -> AnyElement {
+        let row = header_row(cx).children(tools.iter().take(2).map(HeaderTool::button));
+        let Some(apply) = tools.get(2) else {
+            return row.into_any_element();
+        };
         let dir = program_direction(cx);
-        let [on_video, looping, apply] = tools;
         let run = Rc::clone(&apply.run);
         let button = Button::new(apply.id.clone(), apply.text.clone())
             .primary()
@@ -2284,11 +2292,7 @@ impl TemplateEditorView {
         } else {
             hint
         };
-        header_row(cx)
-            .child(on_video.button())
-            .child(looping.button())
-            .child(hint)
-            .into_any_element()
+        row.child(hint).into_any_element()
     }
 }
 
@@ -2493,7 +2497,7 @@ impl Panel for TemplateEditorView {
         let tools = self.header_tools(cx);
         let row = self.render_toolbar(&tools, cx);
         self.header
-            .fit(PANEL_TEMPLATE_EDITOR, tools.into(), row, window, cx)
+            .fit(PANEL_TEMPLATE_EDITOR, tools, row, window, cx)
     }
 }
 
@@ -2507,7 +2511,7 @@ impl Render for TemplateEditorView {
             let editor = self.editor.read(cx);
             editor
                 .session(cx)
-                .map(|session| Shown::read(editor, session))
+                .map(|session| Shown::read(editor, session, cx))
         };
         let mut root = control_scope(div())
             .id("template-editor")

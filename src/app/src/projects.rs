@@ -143,7 +143,7 @@ fn workspace(cx: &App) -> Option<Entity<WorkspaceEntity>> {
     cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())
 }
 
-fn display(path: &Path) -> String {
+pub(crate) fn display(path: &Path) -> String {
     path.display().to_string()
 }
 

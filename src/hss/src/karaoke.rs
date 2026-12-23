@@ -81,6 +81,21 @@ impl KaraokeBlock {
         out
     }
 
+    /// [`Self::source_text`] without the pause after the last syllable, which no template takes for a syllable.
+    pub fn sung_text(&self) -> String {
+        let mut text = self.source_text();
+        let is_pause = |last: &KaraokeSyllable| {
+            last.text.is_empty() && last.fx.is_none() && last.highlights.is_empty()
+        };
+        if self.syllables.len() > 1
+            && self.syllables.last().is_some_and(is_pause)
+            && let Some(tag) = text.rfind('{')
+        {
+            text.truncate(tag);
+        }
+        text
+    }
+
     /// The kanji line's karaoke text, with one `\k` tag for each group. A group over no syllables has no tag.
     pub fn kanji_source_text(&self) -> String {
         let mut out = String::new();

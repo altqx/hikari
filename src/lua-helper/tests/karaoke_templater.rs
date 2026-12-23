@@ -492,3 +492,61 @@ fn a_hss_line_keeps_its_random_effect_when_another_line_changes() {
     let turn = |line: &GeneratedAssLine| line.text.split('}').next().unwrap().to_owned();
     assert_ne!(turn(&last(&one)[0]), turn(&last(&one)[1]));
 }
+
+#[test]
+fn a_change_finds_its_template_line_by_unit_and_loop_pass() {
+    let changed = |templater: &str, class: &str, change: &str| {
+        let (fields, was) = change.split_once('|').unwrap();
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Romaji]\nfont: 40 Arial\n\n\
+             [style Kanji]\nfont: 40 Arial\n\n\
+             [karaoke k7d4n2cf] 0:04 0:06\nstyle: Romaji\n~ 0 hi\n~ 50 kano\n  + 80\n  + 90\n\
+             kanji-style: Kanji\nkanji:\n  1 日\n  1 本\n\n\
+             [template t5k2m7qa]\n{class}\ntemplater: {templater}\nstyle: Romaji\nstyle: Kanji\nbody:\n  {{\\an5}}\n\n\
+             [change c3p6m2qa]\nsource: k7d4n2cf\nby: t5k2m7qa\n{fields}was-text: {was}\n> found\n"
+        );
+        let parsed = parse_hss(text.as_bytes());
+        assert!(!parsed.document.is_read_only(), "{:?}", parsed.diagnostics);
+        let lines = effect_lines(&compiled_hss(&parsed.document, LuaPermission::Allowed).unwrap());
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|at| lines[*at].text == "found")
+            .collect();
+        found
+    };
+    for (templater, class, change, at) in [
+        ("karaok", "class: line", "|{\\an5}hikano", 0),
+        (
+            "aegisub",
+            "class: syl\nloop: 2",
+            "at: syl 2 loop 2\nunit: kano\n|{\\an5}kano",
+            5,
+        ),
+        (
+            "karaok",
+            "class: syl\nloop: 2",
+            "at: syl 2 loop 2\nunit: kano\n|{\\an5}kano",
+            3,
+        ),
+        (
+            "aegisub",
+            "class: syl\nchar",
+            "at: syl 2 char 3\nunit: kano\n|{\\an5}n",
+            4,
+        ),
+        (
+            "aegisub",
+            "class: syl\nmulti",
+            "at: highlight 3\nunit: kano\n|{\\an5}kano",
+            3,
+        ),
+        ("karaok", "class: char", "at: char 4\nunit: a\n|{\\an5}a", 3),
+        (
+            "aegisub",
+            "class: syl",
+            "at: kanji syl 2\nunit: 本\n|{\\an5}本",
+            5,
+        ),
+    ] {
+        assert_eq!(changed(templater, class, change), [at], "{class} {change}");
+    }
+}

@@ -26,6 +26,7 @@ mod save_as;
 mod shown_script;
 mod slow;
 mod styles;
+mod templates;
 mod tool_info;
 mod under_pointer;
 
@@ -64,4 +65,5 @@ pub use rows::{
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
+pub use templates::templates_to_blocks;
 pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};

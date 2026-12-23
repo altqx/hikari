@@ -212,6 +212,17 @@ impl DocumentSession {
         copy
     }
 
+    /// Holds `document` from now on, as its only step, for a session that shows another one's content.
+    pub fn follow(&mut self, document: SubtitleDocument) {
+        self.draft = None;
+        self.history = History::new(document, b"Open".to_vec());
+        self.saved = Some(self.content_id());
+        self.revision += 1;
+        self.version += 1;
+        self.shared.bump_document();
+        self.shared.bump_history();
+    }
+
     pub fn with_history_budget(mut self, bytes: usize) -> Self {
         self.history = self.history.with_budget(bytes);
         self

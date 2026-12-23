@@ -14,7 +14,7 @@ use hikari_hss_compile::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel, document_settings_window, post_notice,
+    ToastLevel, document_settings_window, hss_lua_saved, post_notice,
 };
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
@@ -33,6 +33,7 @@ pub(crate) fn after_save(
     ass: Option<Result<(), NoAss>>,
     cx: &mut App,
 ) {
+    hss_lua_saved(id, cx);
     if let Some(written) = ass {
         tell_ass(id, file, written, cx);
     } else if first_save && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {

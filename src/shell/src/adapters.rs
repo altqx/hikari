@@ -1326,6 +1326,18 @@ impl DocumentSessionEntity {
         out
     }
 
+    /// [`Self::update_session`] for an `f` that needs the app too.
+    pub fn update_session_with<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut DocumentSession, &mut App) -> R,
+    ) -> R {
+        let before = self.session.generations();
+        let out = f(&mut self.session, cx);
+        self.finish_mutation(before, cx);
+        out
+    }
+
     /// Takes the underlying [`DocumentSession`] and its generations without emitting change events.
     pub fn take_session(&mut self) -> (DocumentSession, SessionGenerations) {
         let before = self.session.generations();
