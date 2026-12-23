@@ -81,7 +81,7 @@ pub use sidebars::{
     compute_sidebar_strip_layout,
 };
 pub use tooltip::set_dock_tooltip;
-pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent, layout_least, shown_sizes};
+pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent, layout_least};
 
 /// Initializes `gpui-component` docking infrastructure and the global panel registry.
 pub fn init(cx: &mut App) {
