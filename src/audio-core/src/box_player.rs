@@ -396,6 +396,7 @@ impl PlayerState {
             channels: audio.channels(),
         };
         let status = self.output_mut().status();
+        self.rescan |= !self.device_name.is_empty() && self.chosen_device != ChosenDevice::Open;
         if status.open && !status.device_lost && want == self.src_format && !self.rescan {
             return true;
         }
@@ -581,6 +582,15 @@ impl PlayerState {
         self.fill(playing_flag);
     }
 
+    fn next_is_unread(&self) -> bool {
+        let count = (self.end - self.next).clamp(0, CHUNK_FRAMES);
+        count > 0
+            && self
+                .playing_audio
+                .as_deref()
+                .is_some_and(|audio| !audio.is_decoded(self.next, count))
+    }
+
     fn fill(&mut self, playing_flag: &AtomicBool) {
         if self.src_format.sample_rate <= 0
             || self.out_format.sample_rate <= 0
@@ -621,6 +631,9 @@ impl PlayerState {
             let n = CHUNK_FRAMES;
             self.frames.clear();
             self.frames.resize(n as usize * src_channels, 0);
+            if self.next_is_unread() {
+                break;
+            }
             let in_range = (self.end - self.next).clamp(0, n);
             if in_range > 0
                 && let Some(audio) = self.playing_audio.as_deref()
@@ -810,6 +823,10 @@ impl AudioBoxPlayer {
         self.inner.lock.lock().unwrap().chosen_device == ChosenDevice::Lost
     }
 
+    pub fn uses_chosen_device(&self) -> bool {
+        self.inner.lock.lock().unwrap().chosen_device == ChosenDevice::Open
+    }
+
     pub fn switch_output(&self) {
         let mut s = self.inner.lock.lock().unwrap();
         s.rescan = true;
@@ -964,6 +981,12 @@ impl AudioBoxPlayer {
         clock
             .valid
             .then(|| s.base + s.source_frames(s.clock_frames(&clock)))
+    }
+
+    /// Nothing is heard yet because the sound to play is still being read.
+    pub fn waits_for_audio(&self) -> bool {
+        let s = self.inner.lock.lock().unwrap();
+        self.inner.playing.load(Ordering::Acquire) && !s.started && s.next_is_unread()
     }
 
     pub fn start_position(&self) -> i64 {
@@ -1334,7 +1357,30 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_chosen_device_only_when_it_goes_away_after_playing() {
+    fn playback_waits_for_sound_that_is_not_decoded_yet() {
+        let f = BoxFixture::new();
+        let samples: Vec<i16> = (0..48_000).map(|i| (i % 1_000) as i16 + 1).collect();
+        let audio = Arc::new(DisplayAudio::new(48_000, 48_000, None));
+        assert!(audio.append_frames(&samples[..4_800], 4_800, 1));
+        *f.audio.lock().unwrap() = Some(Arc::clone(&audio));
+
+        f.player.play(9_600, 4_800);
+        f.player.pump();
+        assert!(f.player.playing());
+        assert!(f.player.waits_for_audio());
+        assert_eq!(f.device.lock().unwrap().starts, 0);
+
+        assert!(audio.append_frames(&samples[4_800..], 43_200, 1));
+        f.player.pump();
+        assert!(!f.player.waits_for_audio());
+        let mut device = f.device.lock().unwrap();
+        assert_eq!(device.starts, 1);
+        device.render(256);
+        assert_eq!(device.rendered[0], f32::from(samples[9_600]) / 32_768.0);
+    }
+
+    #[test]
+    fn a_chosen_device_that_goes_away_is_reported_and_used_again_when_it_is_back() {
         let device = |name: &str, is_default| OutputDevice {
             id: format!("Test/0/{name}"),
             name: name.to_owned(),
@@ -1354,10 +1400,14 @@ mod tests {
         f.player.switch_output();
         assert!(!f.player.chosen_device_lost());
 
-        f.device.lock().unwrap().list.pop();
+        let headset = f.device.lock().unwrap().list.pop().unwrap();
         f.player.switch_output();
         assert!(f.player.chosen_device_lost());
         assert!(f.player.playing());
+
+        f.device.lock().unwrap().list.push(headset);
+        f.player.play(0, 48_000);
+        assert!(!f.player.chosen_device_lost());
     }
 
     #[test]

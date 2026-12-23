@@ -31,6 +31,8 @@ pub struct PickRequest {
     pub items: Vec<QuickPickItem>,
     /// The id of the row selected at first; `None` is the first row.
     pub selected: Option<String>,
+    /// The main window that asks; `None` is the active one.
+    pub window: Option<WindowId>,
 }
 
 /// A line of text for the user to type, asked for by [`ask_for`].
@@ -44,7 +46,7 @@ pub struct InputRequest {
     pub check: Option<InputCheck>,
 }
 
-/// Opens a searchable list in the active main window, like qt-final's `pickFrom`.
+/// Opens a searchable list in a main window, like qt-final's `pickFrom`.
 ///
 /// `done` gets the id of the chosen item, or `None` when the user cancels, another question
 /// takes its place, or the main window closes. It runs once, outside any window or view update.
@@ -67,22 +69,25 @@ pub fn ask_for(
     ask(Request::Input(request), Box::new(done), cx);
 }
 
-/// Closes the open question if `asker` asked it, without an answer to it.
-pub fn dismiss_from(asker: &'static str, cx: &mut App) {
+/// Closes the question that `asker` asked in `window`, without an answer to it.
+pub fn dismiss_from(asker: &'static str, window: WindowId, cx: &mut App) {
     cx.defer(move |cx| {
         let waiting = &mut cx.default_global::<QuickInputHosts>().waiting;
-        waiting.take_if(|(request, _)| request.asker() == asker);
-        for (window, host) in hosts(cx) {
-            let asked = host.update(cx, |host, _| {
-                host.question
-                    .take_if(|question| question.asker == asker)
-                    .is_some()
+        waiting.take_if(|(request, _)| {
+            request.asker() == asker && request.window().is_none_or(|asked| asked == window)
+        });
+        let Some((window, host)) = host_in(window, cx) else {
+            return;
+        };
+        let asked = host.update(cx, |host, _| {
+            host.question
+                .take_if(|question| question.asker == asker)
+                .is_some()
+        });
+        if asked {
+            let _ = window.update(cx, |_, window, cx| {
+                host.update(cx, |host, cx| host.close(window, cx));
             });
-            if asked {
-                let _ = window.update(cx, |_, window, cx| {
-                    host.update(cx, |host, cx| host.close(window, cx));
-                });
-            }
         }
     });
 }
@@ -97,6 +102,13 @@ impl Request {
         match self {
             Self::Pick(request) => request.asker,
             Self::Input(request) => request.asker,
+        }
+    }
+
+    fn window(&self) -> Option<WindowId> {
+        match self {
+            Self::Pick(request) => request.window,
+            Self::Input(_) => None,
         }
     }
 }
@@ -115,13 +127,10 @@ struct QuickInputHosts {
 
 impl Global for QuickInputHosts {}
 
-fn hosts(cx: &App) -> Vec<(AnyWindowHandle, Entity<QuickInputHost>)> {
-    let Some(hosts) = cx.try_global::<QuickInputHosts>() else {
-        return Vec::new();
-    };
-    let open = hosts.by_window.values();
-    open.filter_map(|(window, host)| Some((*window, host.upgrade()?)))
-        .collect()
+fn host_in(window: WindowId, cx: &App) -> Option<(AnyWindowHandle, Entity<QuickInputHost>)> {
+    let hosts = cx.try_global::<QuickInputHosts>()?;
+    let (window, host) = hosts.by_window.get(&window)?;
+    Some((*window, host.upgrade()?))
 }
 
 fn ask(request: Request, reply: Reply, cx: &mut App) {
@@ -133,11 +142,10 @@ fn ask(request: Request, reply: Reply, cx: &mut App) {
             }
             return;
         }
-        let host = command_window(None, cx).and_then(|active| {
-            let hosts = cx.try_global::<QuickInputHosts>()?;
-            let (window, host) = hosts.by_window.get(&active)?;
-            Some((*window, host.upgrade()?))
-        });
+        let host = request
+            .window()
+            .or_else(|| command_window(None, cx))
+            .and_then(|window| host_in(window, cx));
         let Some((window, host)) = host else {
             reply(None, cx);
             return;
@@ -311,7 +319,7 @@ impl Render for QuickInputHost {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::{TestAppContext, VisualTestContext};
 
@@ -347,10 +355,13 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(answers.take(), [("replaced early", None)]);
 
+        let shell = Rc::new(Cell::new(WindowId(0)));
+        let shown_in = Rc::clone(&shell);
         let window = cx.add_window(|window, cx| {
-            let shell = register_shell_window(window, cx);
-            QuickInputHost::new(shell, |_, _| 0.0, window, cx)
+            shown_in.set(register_shell_window(window, cx));
+            QuickInputHost::new(shown_in.get(), |_, _| 0.0, window, cx)
         });
+        let shell = shell.get();
         let cx = &mut VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         cx.simulate_keystrokes("down enter");
@@ -383,9 +394,10 @@ mod tests {
 
         cx.update(|_, cx| {
             pick_from(tracks("audio", None), reply("dismissed"), cx);
-            dismiss_from("audio", cx);
+            dismiss_from("audio", shell, cx);
             pick_from(tracks("mkv", None), reply("cancelled"), cx);
-            dismiss_from("audio", cx);
+            dismiss_from("audio", shell, cx);
+            dismiss_from("mkv", WindowId(shell.0 + 1), cx);
         });
         cx.run_until_parked();
         cx.simulate_keystrokes("escape");
