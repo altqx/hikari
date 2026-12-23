@@ -189,7 +189,7 @@ pub fn panel_in<V: 'static>(window: WindowId, cx: &App) -> Option<Entity<V>> {
 }
 
 /// The shell window `panel` was built for.
-pub fn panel_window<V: 'static>(panel: &Entity<V>, cx: &App) -> Option<WindowId> {
+pub fn window_of_panel<V: 'static>(panel: &Entity<V>, cx: &App) -> Option<WindowId> {
     let panels = &cx.try_global::<WindowPanels<V>>()?.0;
     let (built_for, _) = panels
         .iter()
