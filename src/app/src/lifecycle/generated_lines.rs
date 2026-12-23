@@ -319,12 +319,13 @@ fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     }]
 }
 
-fn then_of(args: &Value) -> Then {
-    let named = |key| args.get(key).and_then(Value::as_str);
+fn then_of(args: &Value, cx: &App) -> Then {
+    let named = |key: &str| args.get(key).and_then(Value::as_str);
     if let Some(command) = named("then") {
         return Then::Run(command.to_owned());
     }
-    match named("key").map(Keystroke::parse) {
+    let system = cx.platform_info().os;
+    match named("key").map(|key| Keystroke::parse_with_os(key, system)) {
         Some(Ok(key)) => Then::Press(Keystroke {
             key_char: named("text").map(str::to_owned),
             ..key
@@ -386,7 +387,7 @@ fn ask_bake(
             .get("index")
             .and_then(Value::as_u64)
             .and_then(|index| usize::try_from(index).ok()),
-        then: then_of(args),
+        then: then_of(args, cx),
         args: args.clone(),
         focus: window.and_then(|window| window.focused(cx)),
     };

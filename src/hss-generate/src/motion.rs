@@ -120,7 +120,7 @@ pub(crate) fn track_of(
     })
 }
 
-fn frames_of(track: &Track) -> Vec<MotionFrame> {
+pub(crate) fn frames_of(track: &Track) -> Vec<MotionFrame> {
     (0..track.x.len())
         .map(|i| MotionFrame {
             x: track.x[i],
@@ -173,7 +173,10 @@ pub(crate) fn motion_block(
     }
 }
 
-fn frame_times(motion: &MotionBlock, inputs: &Inputs) -> Result<FrameTimes, GeneratorFailure> {
+pub(crate) fn frame_times(
+    motion: &MotionBlock,
+    inputs: &Inputs,
+) -> Result<FrameTimes, GeneratorFailure> {
     match motion.frame_times.as_deref() {
         None | Some("video" | "timecodes") => inputs
             .frame_times

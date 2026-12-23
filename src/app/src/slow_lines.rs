@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,6 +57,7 @@ struct Try {
 struct SlowLines {
     searches: HashMap<DocumentId, Search>,
     tries: HashMap<DocumentId, Try>,
+    quiet: BTreeSet<(DocumentId, HssId)>,
     remembered: Remembered,
     _subscriptions: Vec<Subscription>,
 }
@@ -130,8 +131,10 @@ fn end_search(document: DocumentId, cx: &mut App) {
 
 fn show(document: DocumentId, slow: Vec<(HssId, SlowSource)>, cx: &mut App) {
     let quiet = quiet_sources(document, cx);
+    let lines = cx.default_global::<SlowLines>();
     let slow: BTreeMap<HssId, SlowSource> = slow
         .into_iter()
+        .filter(|(source, _)| !lines.quiet.contains(&(document, source.clone())))
         .filter(|(source, _)| !quiet.contains(&source.to_string()))
         .collect();
     SlowLinesStore::global(cx).update(cx, |store, cx| store.set(document, slow, cx));
@@ -470,6 +473,8 @@ fn ignore(document: DocumentId, line: LineId, cx: &mut App) {
     let Some(source) = source() else {
         return;
     };
+    let lines = cx.default_global::<SlowLines>();
+    lines.quiet.insert((document, source.clone()));
     let mut slow = (*slow_sources(document, cx)).clone();
     slow.remove(&source);
     SlowLinesStore::global(cx).update(cx, |store, cx| store.set(document, slow, cx));
@@ -500,7 +505,8 @@ mod tests {
     use gpui::TestAppContext;
     use hikari_hss::GeneratedAssLine;
     use hikari_hss_session::QuickerChange;
-    use hikari_shell::tried_lines;
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, tried_lines};
     use std::fs;
 
     const FILE: &str = "HikariSub Source 1
@@ -522,6 +528,8 @@ glow: 12 6 - &HA0
     fn trying_a_quicker_way_changes_nothing_and_using_it_is_one_undo_step(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let desk = Desk::new("slow-lines", cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings.clone()));
             install(cx);
             let file = desk.folder.join("ep.hss");
             fs::write(&file, FILE).unwrap();
@@ -587,11 +595,21 @@ glow: 12 6 - &HA0
 
             run(IGNORE_SLOW_LINES, json!({ "line": line.0 }), cx);
             assert_eq!(slow_line(id, line, cx), None);
-            show(id, vec![(source.clone(), slow)], cx);
+            let after_a_search = |cx: &mut App| {
+                show(id, vec![(source.clone(), slow.clone())], cx);
+                slow_line(id, line, cx)
+            };
+            cx.default_global::<SlowLines>().quiet.clear();
+            assert_eq!(after_a_search(cx), None, "stays quiet after a restart");
+            run(IGNORE_SLOW_LINES, json!({ "line": line.0 }), cx);
+            settings.update(cx, |settings, cx| {
+                let rows = SettingValue::List(Vec::new());
+                let _ = settings.set(ids::WORKSPACE_QUIET_SLOW_LINES, rows, cx);
+            });
             assert_eq!(
-                slow_line(id, line, cx),
+                after_a_search(cx),
                 None,
-                "stays quiet after a new search"
+                "stays quiet in a file not saved yet"
             );
         });
     }

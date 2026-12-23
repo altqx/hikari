@@ -232,7 +232,7 @@ pub struct CacheSetup<'a> {
     /// The `.hss` the Lines are for, saved or not.
     pub file: &'a Path,
     pub app_version: &'a str,
-    /// LuaJIT's `jit.version`.
+    /// Which LuaJIT runs the scripts, the same text on every system.
     pub lua_version: &'a str,
     pub fonts: Option<&'a InstalledFonts>,
     /// `None` makes every Line again.
