@@ -21,8 +21,12 @@ style: Sign
 > gradient
 
 @bbbbbbbb 0:02.000 0:03.000
-style: Drawn
+style: Sign
 > layers
+
+@hhhhhhhh 0:02.000 0:03.000
+style: Drawn
+> graph
 
 @cccccccc 0:03.000 0:04.000
 style: Sign
@@ -32,7 +36,7 @@ style: Sign
 style: Sign
 > plain
 
-[graph hhhhhhhh] Dots
+[graph jjjjjjjj] Dots
 style: Drawn
 body:
   {\"nodes\": []}
@@ -148,6 +152,7 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
     let compiled = SubtitleDocument::new(hikari_ass::load_ass(&compiled.bytes).document);
     let compiled: Vec<String> = compiled
         .lines()
+        .filter(|line| !line.comment)
         .map(|line| String::from_utf8_lossy(&line.text).into_owned())
         .collect();
     assert_eq!(shown, compiled);
