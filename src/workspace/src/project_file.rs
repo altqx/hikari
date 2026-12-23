@@ -532,7 +532,6 @@ impl ProjectFile {
             .is_some_and(|edited| self.write_text(kind, &edited))
     }
 
-    /// What the file holds now, or a new one without settings; `None` while it can't be read.
     fn text_of(&self, kind: ProjectFileKind) -> Option<String> {
         let mut text = format_toml_file(&toml::Table::new(), Self::VERSION);
         let loaded = load_owned_file_in_place(&self.path(kind), |found| {

@@ -151,7 +151,7 @@ pub fn about_name(what: &str) -> Option<&'static str> {
         "address" => "agent-git-about-address",
         "already_on" => "agent-git-about-already-on",
         "to_trash" => "agent-git-about-to-trash",
-        "trusted_like" => "agent-git-about-trusted-like",
+        "trusted" => "agent-git-about-trusted",
         "draft_target" => "agent-git-about-draft-target",
         "stash" => "agent-git-about-stash",
         "target" => "agent-git-about-target",

@@ -28,6 +28,7 @@ use crate::overlays::{
 use crate::theme_bridge::active_theme;
 use crate::window_frame::{frame_mode, granted_frame};
 
+const MESSAGE_BOX_ROWS_MAX_HEIGHT_PX: f32 = 280.0;
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
 const MESSAGE_PREFERRED_WIDTH: f32 = 420.0;
@@ -101,6 +102,8 @@ pub struct MessageBoxSpec {
     pub title: String,
     pub text: String,
     pub detail: Option<String>,
+    /// Names with their texts, below the detail. They scroll when there are many.
+    pub rows: Vec<(String, String)>,
     pub severity: NoticeSeverity,
     pub dont_ask: bool,
     /// The check box's own words; "Don't ask again" when unset.
@@ -401,6 +404,7 @@ fn prompt_spec(
         dont_ask_text: None,
         dont_ask_checked: false,
         details: None,
+        rows: Vec::new(),
         choices,
     }
 }
@@ -557,11 +561,14 @@ impl MessageBoxView {
                 )
                 .into_any_element()
         });
+        let rows = (!spec.rows.is_empty()).then(|| message_rows(&spec.rows, dir, &c));
+        let has_below = rows.is_some() || dont_ask.is_some();
+        let below = div().children(rows).children(dont_ask);
         let message = message_body(
             spec.severity,
             spec.text.clone().into(),
             spec.detail.clone().map(SharedString::from),
-            dont_ask,
+            has_below.then(|| below.into_any_element()),
             dir,
             window,
             cx,
@@ -823,6 +830,28 @@ fn message_icon_role(
     };
     let rtl = program_direction(cx).is_rtl();
     bridge.icon_element(role, px(size), ink, accent, rtl, window)
+}
+
+fn message_rows(
+    rows: &[(String, String)],
+    dir: LayoutDirection,
+    c: &ControlColours,
+) -> impl IntoElement + use<> {
+    let rows = rows.iter().cloned().map(|(name, text)| {
+        let text = div().text_align_by(&text).child(text);
+        div()
+            .pb(px(6.0))
+            .child(div().text_color(rgba(c.muted)).child(name))
+            .child(match dir {
+                LayoutDirection::Ltr => text.pl(px(16.0)),
+                LayoutDirection::Rtl => text.pr(px(16.0)),
+            })
+    });
+    div()
+        .id("hikari-message-box-rows")
+        .max_h(px(MESSAGE_BOX_ROWS_MAX_HEIGHT_PX))
+        .overflow_y_scroll()
+        .children(rows.collect::<Vec<_>>())
 }
 
 /// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
