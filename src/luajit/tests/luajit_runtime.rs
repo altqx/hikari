@@ -1,3 +1,4 @@
+use hikari_cmath_sys as cmath;
 use hikari_luajit::mlua::{Error, HookTriggers, Table, VmState};
 use hikari_luajit::{new_lua, new_sandboxed_lua};
 use std::sync::Arc;
@@ -181,4 +182,90 @@ fn sandboxed_lua_locks_string_metatable_and_excludes_unsafe_libs() {
         .eval()
         .expect("sandbox check");
     assert!(ok);
+}
+
+type Exact<'a> = &'a dyn Fn(f64, f64) -> f64;
+
+#[test]
+fn maths_gives_the_exact_library_bits_interpreted_folded_and_compiled() {
+    let exact_log = |x: f64, base: f64| cmath::log2(x) * (1.0 / cmath::log2(base));
+    let cases: [(&str, Exact); 17] = [
+        ("math.sin(x)", &|x, _| cmath::sin(x)),
+        ("math.cos(x)", &|x, _| cmath::cos(x)),
+        ("math.tan(x)", &|x, _| cmath::tan(x)),
+        ("math.asin(x / 1000)", &|x, _| cmath::asin(x / 1000.0)),
+        ("math.acos(x / 1000)", &|x, _| cmath::acos(x / 1000.0)),
+        ("math.atan(x)", &|x, _| cmath::atan(x)),
+        ("math.sinh(x)", &|x, _| cmath::sinh(x)),
+        ("math.cosh(x)", &|x, _| cmath::cosh(x)),
+        ("math.tanh(x)", &|x, _| cmath::tanh(x)),
+        ("math.exp(x)", &|x, _| cmath::exp(x)),
+        ("math.log(x)", &|x, _| cmath::log(x)),
+        ("math.log(x, y)", &exact_log),
+        ("math.log10(x)", &|x, _| cmath::log10(x)),
+        ("math.atan2(y, x)", &|x, y| cmath::atan2(y, x)),
+        ("math.pow(x, y)", &|x, y| cmath::pow(x, y)),
+        ("x ^ y", &|x, y| cmath::pow(x, y)),
+        ("x ^ 0.5", &|x, _| cmath::pow(x, 0.5)),
+    ];
+    let lua = new_lua().expect("new_lua");
+    for (expression, exact) in cases {
+        for compiled in [false, true] {
+            let results: Vec<f64> = lua
+                .load(format!(
+                    "jit.flush() jit[{compiled} and 'on' or 'off']()
+                    local results = {{}}
+                    for i = 1, 20000 do
+                        local x, y = i * 0.0371, i * 0.00013 + 0.7
+                        results[i] = {expression}
+                    end
+                    for _ = 1, 200 do
+                        local x, y = 0.7331, 1.7
+                        results[20001] = {expression}
+                    end
+                    local traced = require('jit.util').traceinfo(1) ~= nil
+                    assert(traced == {compiled}, 'compiled: ' .. tostring(traced))
+                    return results"
+                ))
+                .eval()
+                .expect(expression);
+            for (i, found) in results.into_iter().enumerate() {
+                let i = (i + 1) as f64;
+                let (x, y) = if i > 20000.0 {
+                    (0.7331, 1.7)
+                } else {
+                    (i * 0.0371, i * 0.00013 + 0.7)
+                };
+                let expected = exact(x, y);
+                assert!(
+                    found.to_bits() == expected.to_bits(),
+                    "{expression}, x = {x:?}, y = {y:?}, compiled {compiled}: {found:?}, not {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pairs_visits_string_keys_in_one_order_in_every_process() {
+    for other_strings in [0, 3, 1000] {
+        let lua = new_lua().expect("new_lua");
+        let order: String = lua
+            .load(format!(
+                "local other = {{}} for i = 1, {other_strings} do other[i] = 'other' .. i end
+                local line = {{
+                    style = 1, text = 1, start_time = 1, end_time = 1, layer = 1, effect = 1,
+                    actor = 1, class = 1, comment = 1, margin_l = 1, margin_r = 1, margin_t = 1,
+                    ['a key long enough for the second half of the hash'] = 1,
+                }}
+                local order = {{}} for key in pairs(line) do order[#order + 1] = key end
+                return table.concat(order, ' ')"
+            ))
+            .eval()
+            .expect("order");
+        assert_eq!(
+            order,
+            "start_time end_time comment actor margin_r text margin_t margin_l a key long enough for the second half of the hash effect layer style class"
+        );
+    }
 }
