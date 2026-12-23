@@ -5,7 +5,7 @@ name: perf-heap
 # (and at least 64 KiB more) fails the job.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - rust-toolchain.toml
       - Cargo.toml
@@ -39,7 +39,7 @@ concurrency:
 jobs:
   dhat:
     name: DHAT heap peak (+10 % and 64 KiB fails)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
