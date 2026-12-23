@@ -1,13 +1,15 @@
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, KeyDownEvent, ListAlignment, ListState, Render, SharedString,
-    Subscription, Window, accesskit, div, list, prelude::*, px,
+    Subscription, Window, accesskit, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{Button, ScrollBar, follow_rows, reveal_row, theme_icon, tinted_icon};
+use hikari_shell::controls::{
+    Button, LazyRows, ScrollBar, follow_rows, reveal_row, theme_icon, tinted_icon,
+};
 use hikari_shell::{
     AiStepsHandle, DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WindowDocumentChanged,
@@ -348,6 +350,7 @@ impl HistoryPanelView {
                 current,
                 cx,
             ))
+            .aria_position_in_set(index)
             .aria_selected(highlighted)
             .when(highlighted, |row| row.aria_active_descendant())
             .relative()
@@ -497,16 +500,15 @@ impl Render for HistoryPanelView {
                                     .get("main-window-history-ad218f7e")
                                     .into_owned(),
                             )
+                            .aria_size_of_set(self.steps.len())
                             .size_full()
-                            .child(
-                                list(
-                                    self.rows.clone(),
-                                    cx.processor(|this, index: usize, window, cx| {
-                                        this.render_step(index, window, cx)
-                                    }),
-                                )
-                                .size_full(),
-                            ),
+                            .child(LazyRows::new(
+                                &self.rows,
+                                px(ROW_HEIGHT),
+                                cx.processor(|this, index: usize, window, cx| {
+                                    this.render_step(index, window, cx)
+                                }),
+                            )),
                     )
                     .child(ScrollBar::vertical("historyScrollBar", &self.rows).at_edge()),
             )

@@ -1,8 +1,6 @@
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
@@ -11,7 +9,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, ListAlignment, ListState,
     MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Task,
-    WeakEntity, Window, accesskit, canvas, div, list, prelude::*, px, size,
+    WeakEntity, Window, accesskit, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
@@ -19,8 +17,8 @@ use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
 use hikari_shell::controls::{
-    Button, CONTROL_HEIGHT, ScrollBar, TextField, ToolButton, follow_rows, reveal_row, scroll_area,
-    theme_icon,
+    Button, CONTROL_HEIGHT, LazyRows, ScrollBar, TextField, ToolButton, draw_while_focused,
+    follow_rows, reveal_row, scroll_area, theme_icon, when_in_view,
 };
 use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
@@ -1134,7 +1132,6 @@ pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
     window: SettingsWindowId,
     focus_handle: FocusHandle,
-    current_row_bounds: Rc<Cell<Bounds<Pixels>>>,
     name_field: Option<NameField>,
     rows: ListState,
     drawn_rows: Vec<ExplorerRow>,
@@ -1200,7 +1197,6 @@ impl ExplorerPanelView {
             controller,
             window,
             focus_handle: cx.focus_handle(),
-            current_row_bounds: Rc::default(),
             name_field: None,
             rows: ListState::new(0, ListAlignment::Top, px(200.0)),
             drawn_rows: Vec::new(),
@@ -1449,6 +1445,14 @@ impl ExplorerPanelView {
             input.focus(window, cx);
             input
         });
+        if let ExplorerInlineEditKind::Rename { target } = &edit.kind {
+            let row = self.drawn_rows.iter().position(|row| row.path == *target);
+            if let Some(row) = row {
+                let focus = input.read(cx).focus_handle(cx);
+                draw_while_focused(&self.rows, row, focus, px(ROW_MIN_HEIGHT));
+                reveal_row(&self.rows, row);
+            }
+        }
         let sub = cx.subscribe_in(&input, window, Self::on_name_event);
         self.name_field = Some(NameField { input, _sub: sub });
         cx.notify();
@@ -1695,6 +1699,7 @@ impl ExplorerPanelView {
             .role(accesskit::Role::TreeItem)
             .aria_label(label)
             .aria_level(row.depth + 1)
+            .aria_position_in_set(idx)
             .aria_selected(current)
             .when(current, |d| d.aria_active_descendant())
             .when(row.expandable, |d| {
@@ -1713,14 +1718,6 @@ impl ExplorerPanelView {
             .when(!dir.is_rtl(), |d| d.pl(indent).pr(px(4.0)))
             .when(current, |d| d.bg(colour_to_rgba(roles.select())))
             .when(!current, |d| d.hover(move |s| s.bg(raised)))
-            .when(current, |d| {
-                let bounds = self.current_row_bounds.clone();
-                d.relative().child(
-                    canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
-                        .absolute()
-                        .size_full(),
-                )
-            })
             .child(chevron)
             .child(theme_icon(kind_icon(row.kind), 16.0, true, window, cx))
             .child(body)
@@ -1748,10 +1745,17 @@ impl ExplorerPanelView {
     }
 
     fn open_current_row_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(row) = self.controller.model().current_row() {
-            let bounds = self.current_row_bounds.get();
-            self.open_row_menu(row, bounds.origin, Some(bounds), window, cx);
-        }
+        let Some(row) = self.controller.model().current_row() else {
+            return;
+        };
+        let explorer = cx.entity().downgrade();
+        when_in_view(&self.rows, row, window, cx, move |place, window, cx| {
+            let _ = explorer.update(cx, |view, cx| {
+                if view.controller.model().current_row() == Some(row) {
+                    view.open_row_menu(row, place.origin, Some(place), window, cx);
+                }
+            });
+        });
     }
 
     fn open_row_menu(
@@ -2030,16 +2034,15 @@ impl Render for ExplorerPanelView {
                     .id("explorer-list")
                     .role(accesskit::Role::Tree)
                     .aria_label(self.tr("explorer-explorer"))
+                    .aria_size_of_set(self.drawn_rows.len())
                     .size_full()
-                    .child(
-                        list(
-                            self.rows.clone(),
-                            cx.processor(move |this, idx: usize, window, cx| {
-                                this.render_row(idx, dir, window, cx)
-                            }),
-                        )
-                        .size_full(),
-                    ),
+                    .child(LazyRows::new(
+                        &self.rows,
+                        px(ROW_MIN_HEIGHT),
+                        cx.processor(move |this, idx: usize, window, cx| {
+                            this.render_row(idx, dir, window, cx)
+                        }),
+                    )),
                 ScrollBar::vertical("explorerScrollBar", &self.rows),
             ));
         }
