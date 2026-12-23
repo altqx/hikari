@@ -1,11 +1,11 @@
 use crate::abi::{
     ADDON_LIBRARY_FILENAME, AbiEntryFn, AddonLoadError, HIKARI_WEBVIEW_ABI_SYMBOL,
     HikariCallbacksV1, HikariCreateConfigV1, HikariErrSink, HikariRect, HikariSlice,
-    HikariSnapshotSink, HikariWebViewAbiV1, ValidatedVTable, validate_abi_v1,
+    HikariSnapshotSink, HikariTextMenu, HikariWebViewAbiV1, ValidatedVTable, validate_abi_v1,
 };
 use hikari_webview_core::{
-    DisabledWebViewBackend, LimitsProof, LogicalRect, SnapshotDone, WebViewBackend,
-    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
+    DisabledWebViewBackend, LimitsProof, LogicalRect, PageTextCommand, PageTextMenu, SnapshotDone,
+    WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
 };
 use libloading::Library;
 use raw_window_handle::RawWindowHandle;
@@ -112,6 +112,23 @@ extern "C" fn on_blocked_popup_trampoline(ctx: *mut c_void, ptr: *const u8, len:
             String::from_utf8_lossy(bytes).into_owned()
         };
         (host.callbacks.on_blocked_popup)(text);
+    }));
+}
+
+extern "C" fn on_text_menu_trampoline(ctx: *mut c_void, menu: HikariTextMenu) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `ctx` is a live `HostCallbackBox` owned by the add-on until `drop_callbacks_trampoline`.
+        let host = unsafe { &*ctx.cast::<HostCallbackBox>() };
+        (host.callbacks.on_text_menu)(PageTextMenu {
+            at: (menu.at_x, menu.at_y),
+            can_undo: menu.can_undo != 0,
+            can_redo: menu.can_redo != 0,
+            can_copy: menu.can_copy != 0,
+            can_paste: menu.can_paste != 0,
+        });
     }));
 }
 
@@ -384,6 +401,18 @@ impl WebViewHandle for DynamicWebViewHandle {
         self.check_op(ok, err)
     }
 
+    fn finish_text_menu(&self, chosen: Option<PageTextCommand>) -> Result<(), String> {
+        let chosen = PageTextCommand::ALL
+            .iter()
+            .position(|command| Some(*command) == chosen)
+            .map_or(0, |place| place as u32 + 1);
+        let mut err = String::new();
+        // SAFETY: `self.raw` is a live handle and `self.addon` keeps the vtable mapped.
+        let ok =
+            unsafe { (self.addon.vtable.finish_text_menu)(self.raw, chosen, error_sink(&mut err)) };
+        self.check_op(ok, err)
+    }
+
     fn capture_snapshot(&self, scale_factor: f32, done: SnapshotDone) {
         let ctx = Box::into_raw(Box::new(HostSnapshotBox {
             done: Some(done),
@@ -489,6 +518,7 @@ impl WebViewBackend for DynamicWebViewBackend {
             on_blocked_navigation: Some(on_blocked_nav_trampoline),
             on_blocked_popup: Some(on_blocked_popup_trampoline),
             drop_ctx: Some(drop_callbacks_trampoline),
+            on_text_menu: Some(on_text_menu_trampoline),
         };
 
         let mut err = String::new();
