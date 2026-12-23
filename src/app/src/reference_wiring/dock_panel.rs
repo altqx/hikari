@@ -2,7 +2,8 @@ use std::borrow::Cow;
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px, size,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    px, size,
 };
 use hikari_dock::{BasePanel, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_panel_reference::{
@@ -11,7 +12,7 @@ use hikari_panel_reference::{
 };
 use hikari_shell::{
     CommandRegistry, DockPanelEntry, I18nEntity, I18nHandle, MenuItem, PanelDescriptor,
-    PanelRegistration, register_panel_menu,
+    PanelRegistration, panel_window, register_panel_menu,
 };
 use serde_json::Value;
 
@@ -93,7 +94,10 @@ impl PanelRegistration for ReferenceRegistration {
             handle_action(*action, &action_i18n, host, cx);
         })
         .detach();
-        cx.global_mut::<ReferenceState>().toolbar = Some(toolbar.downgrade());
+        let shell_window = panel_window(window, cx);
+        cx.global_mut::<ReferenceState>()
+            .toolbars
+            .insert(shell_window, toolbar.downgrade());
         publish_navigation(cx);
         cx.defer(publish_title);
         let panel = cx.new(|_| ReferenceDockPanel {
@@ -106,10 +110,11 @@ impl PanelRegistration for ReferenceRegistration {
     }
 }
 
-fn reference_toolbar(cx: &App) -> Option<Entity<ReferenceToolbar>> {
+fn active_toolbar(cx: &App) -> Option<Entity<ReferenceToolbar>> {
+    let window = workspace_entity(cx)?.read(cx).active_window();
     cx.try_global::<ReferenceState>()?
-        .toolbar
-        .as_ref()?
+        .toolbars
+        .get(&window)?
         .upgrade()
 }
 
@@ -117,19 +122,19 @@ pub(super) fn install_menu(cx: &mut App) {
     let registry = cx.global_mut::<CommandRegistry>();
     for (command, action) in TOOLBAR_COMMANDS {
         registry.register_handler(command, move |_, _, cx| {
-            if let Some(toolbar) = reference_toolbar(cx) {
+            if let Some(toolbar) = active_toolbar(cx) {
                 toolbar.update(cx, |_, cx| cx.emit(action));
             }
             Ok(Value::Null)
         });
         if let ReferenceAction::SetLinked(linked) = action {
             registry.set_checked(command, move |cx| {
-                reference_toolbar(cx).is_some_and(|toolbar| toolbar.read(cx).linked() == linked)
+                active_toolbar(cx).is_some_and(|toolbar| toolbar.read(cx).linked() == linked)
             });
         }
     }
     register_panel_menu(cx, PANEL_REFERENCE, |cx| {
-        let mut rows = reference_toolbar(cx)
+        let mut rows = active_toolbar(cx)
             .map(|toolbar| toolbar.read(cx).hidden_buttons(cx))
             .unwrap_or_default();
         if cx
@@ -152,17 +157,19 @@ pub(super) fn install_menu(cx: &mut App) {
     });
 }
 
-/// Shows the current link state and match in the header toolbar.
 pub(super) fn publish_navigation(cx: &mut App) {
-    let Some((toolbar, state)) = cx.try_global::<ReferenceState>().and_then(|reference| {
-        Some((
-            reference.toolbar.as_ref()?.upgrade()?,
-            ToolbarState::of(&reference.navigation),
-        ))
-    }) else {
+    let Some(reference) = cx.try_global::<ReferenceState>() else {
         return;
     };
-    toolbar.update(cx, |toolbar, cx| toolbar.set_state(state, cx));
+    let toolbars: Vec<_> = reference
+        .toolbars
+        .values()
+        .filter_map(WeakEntity::upgrade)
+        .collect();
+    let state = ToolbarState::of(&reference.navigation);
+    for toolbar in toolbars {
+        toolbar.update(cx, |toolbar, cx| toolbar.set_state(state, cx));
+    }
 }
 
 /// Names the reference file in the dock title and for screen readers.

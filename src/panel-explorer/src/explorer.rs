@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,8 +10,8 @@ use futures::channel::mpsc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, Window, accesskit,
-    canvas, div, prelude::*, px, size,
+    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
+    accesskit, canvas, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
@@ -24,8 +24,8 @@ use hikari_shell::{
     DialogButtonRole, DialogSpec, EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
     PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, register_panel_menu,
-    show_context_menu, show_dialog, window_project,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, panel_window,
+    register_panel_menu, show_context_menu, show_dialog, window_project,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -43,7 +43,6 @@ pub const EXPLORER_MIN_WIDTH_PX: f32 = 180.0;
 pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
 
 const RESCAN_DELAY: Duration = Duration::from_millis(100);
-const MAIN_WINDOW: SettingsWindowId = SettingsWindowId(0);
 const PANEL_ACTION_COMMAND: &str = "explorer.panel_action";
 const GROUP_BY_NAME_COMMAND: &str = "explorer.group_by_name";
 const ALL_FILES_COMMAND: &str = "explorer.all_files";
@@ -481,6 +480,15 @@ impl ExplorerPanelController {
     /// Updates the explorer exclude patterns live from `explorer.exclude`.
     pub fn sync_excludes_from_settings(&mut self, excludes: Vec<String>) {
         self.model.set_excludes(excludes);
+    }
+
+    fn sync_toggles_from_settings(&mut self, all_files: bool, group_by_name: bool) {
+        let _ = self.settings.set(ids::EXPLORER_ALL_FILES, all_files);
+        let _ = self
+            .settings
+            .set(ids::EXPLORER_GROUP_BY_NAME, group_by_name);
+        self.model.set_all_files(all_files);
+        self.model.set_group_by_name(group_by_name);
     }
 
     /// Returns visible row index matching a relative file or folder name.
@@ -1115,6 +1123,7 @@ struct NameField {
 
 pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
+    window: SettingsWindowId,
     focus_handle: FocusHandle,
     current_row_bounds: Rc<Cell<Bounds<Pixels>>>,
     name_field: Option<NameField>,
@@ -1131,7 +1140,11 @@ pub struct ExplorerPanelView {
 impl EventEmitter<PanelEvent> for ExplorerPanelView {}
 
 impl ExplorerPanelView {
-    pub fn new(mut controller: ExplorerPanelController, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        mut controller: ExplorerPanelController,
+        window: SettingsWindowId,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
@@ -1145,16 +1158,16 @@ impl ExplorerPanelView {
             cx.try_global::<SettingsHandle>()
                 .map(|h| h.0.clone())
                 .map(|settings| {
-                    let initial = settings
-                        .read(cx)
-                        .list(ids::EXPLORER_EXCLUDE, SettingsWindowId(0));
-                    controller.sync_excludes_from_settings(initial);
-                    cx.subscribe(&settings, |this, settings, event: &SettingsChanged, cx| {
-                        if event.full_reload || event.changed_ids.contains(&ids::EXPLORER_EXCLUDE) {
-                            let excludes = settings
-                                .read(cx)
-                                .list(ids::EXPLORER_EXCLUDE, SettingsWindowId(0));
-                            this.controller.sync_excludes_from_settings(excludes);
+                    cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+                        let followed = [
+                            ids::EXPLORER_EXCLUDE,
+                            ids::EXPLORER_ALL_FILES,
+                            ids::EXPLORER_GROUP_BY_NAME,
+                        ];
+                        if event.full_reload
+                            || followed.iter().any(|id| event.changed_ids.contains(id))
+                        {
+                            this.follow_settings(cx);
                             cx.notify();
                         }
                     })
@@ -1163,17 +1176,18 @@ impl ExplorerPanelView {
             .try_global::<ProjectsHandle>()
             .map(|h| h.0.clone())
             .map(|projects| {
-                cx.subscribe(&projects, |this, _, event: &ProjectChanged, cx| {
-                    if event.window == MAIN_WINDOW {
+                cx.subscribe(&projects, move |this, _, event: &ProjectChanged, cx| {
+                    if event.window == window {
                         this.follow_project(cx);
                     }
                 })
             });
-        if let Some(project) = window_project(MAIN_WINDOW, cx) {
+        if let Some(project) = window_project(window, cx) {
             controller.open_project(&project.root);
         }
-        Self {
+        let mut view = Self {
             controller,
+            window,
             focus_handle: cx.focus_handle(),
             current_row_bounds: Rc::default(),
             name_field: None,
@@ -1188,7 +1202,22 @@ impl ExplorerPanelView {
             _i18n_sub,
             _settings_sub,
             _project_sub,
-        }
+        };
+        view.follow_settings(cx);
+        view
+    }
+
+    fn follow_settings(&mut self, cx: &App) {
+        let Some(settings) = cx.try_global::<SettingsHandle>() else {
+            return;
+        };
+        let settings = settings.0.read(cx);
+        self.controller
+            .sync_excludes_from_settings(settings.list(ids::EXPLORER_EXCLUDE, self.window));
+        self.controller.sync_toggles_from_settings(
+            settings.boolean(ids::EXPLORER_ALL_FILES, self.window),
+            settings.boolean(ids::EXPLORER_GROUP_BY_NAME, self.window),
+        );
     }
 
     pub fn controller(&self) -> &ExplorerPanelController {
@@ -1204,7 +1233,7 @@ impl ExplorerPanelView {
     }
 
     fn follow_project(&mut self, cx: &mut Context<Self>) {
-        let root = window_project(MAIN_WINDOW, cx).map(|project| project.root);
+        let root = window_project(self.window, cx).map(|project| project.root);
         if root.as_deref().unwrap_or(Path::new("")) == self.controller.model().folder() {
             return;
         }
@@ -1212,6 +1241,7 @@ impl ExplorerPanelView {
         match root {
             Some(root) => {
                 self.controller.open_project(&root);
+                self.follow_settings(cx);
             }
             None => self.controller.close_project(),
         }
@@ -1766,17 +1796,12 @@ fn dispatch(command: &str, args: serde_json::Value, window: &mut Window, cx: &mu
 fn open_subtitles(path: &Path, tab: &str, window: &mut Window, cx: &mut App) {
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
         let wanted = clean_compare_path(path);
-        let open = workspace
-            .read(cx)
-            .open_documents()
-            .iter()
-            .copied()
-            .find(|id| {
-                workspace
-                    .read(cx)
-                    .destination(*id)
-                    .is_some_and(|dest| clean_compare_path(dest) == wanted)
-            });
+        let shell_window = panel_window(window, cx);
+        let tabs = workspace.read(cx);
+        let open = tabs.documents_in(shell_window).find(|&id| {
+            tabs.destination(id)
+                .is_some_and(|dest| clean_compare_path(dest) == wanted)
+        });
         if let Some(id) = open {
             workspace.update(cx, |ws, cx| ws.set_active(id, cx));
             return;
@@ -1943,9 +1968,19 @@ impl Render for ExplorerPanelView {
     }
 }
 
-pub struct ExplorerPanelHandle(pub Entity<ExplorerPanelView>);
+#[derive(Default)]
+struct ExplorerPanels(HashMap<SettingsWindowId, WeakEntity<ExplorerPanelView>>);
 
-impl Global for ExplorerPanelHandle {}
+impl Global for ExplorerPanels {}
+
+fn explorer_in(window: SettingsWindowId, cx: &App) -> Option<Entity<ExplorerPanelView>> {
+    cx.try_global::<ExplorerPanels>()?.0.get(&window)?.upgrade()
+}
+
+fn active_explorer(cx: &App) -> Option<Entity<ExplorerPanelView>> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?;
+    explorer_in(workspace.0.read(cx).active_window(), cx)
+}
 
 pub fn register_explorer_menu(cx: &mut App) {
     cx.global_mut::<CommandRegistry>()
@@ -1959,7 +1994,7 @@ pub fn register_explorer_menu(cx: &mut App) {
             let (Some(action), Some(window)) = (action.as_str(), window) else {
                 return Err(CommandError::InvalidArgs("an Explorer action".into()));
             };
-            if let Some(explorer) = cx.try_global::<ExplorerPanelHandle>().map(|h| h.0.clone()) {
+            if let Some(explorer) = explorer_in(panel_window(window, cx), cx) {
                 explorer.update(cx, |view, cx| view.run_panel_action(action, window, cx));
             }
             Ok(serde_json::Value::Null)
@@ -1979,21 +2014,21 @@ pub fn register_explorer_menu(cx: &mut App) {
     ] {
         let registry = cx.global_mut::<CommandRegistry>();
         registry.register_handler(command, move |_, _, cx| {
-            if let Some(explorer) = cx.try_global::<ExplorerPanelHandle>().map(|h| h.0.clone()) {
+            if let Some(explorer) = active_explorer(cx) {
                 explorer.update(cx, |view, cx| view.panel_action(action, cx));
             }
             Ok(serde_json::Value::Null)
         });
         registry.set_checked(command, move |cx| {
-            cx.try_global::<ExplorerPanelHandle>()
-                .is_some_and(|explorer| checked(explorer.0.read(cx).controller.model()))
+            active_explorer(cx)
+                .is_some_and(|explorer| checked(explorer.read(cx).controller.model()))
         });
     }
     register_panel_menu(cx, EXPLORER_PANEL_NAME, |cx| {
-        let Some(explorer) = cx.try_global::<ExplorerPanelHandle>() else {
+        let Some(explorer) = active_explorer(cx) else {
             return Vec::new();
         };
-        let explorer = explorer.0.read(cx);
+        let explorer = explorer.read(cx);
         let has_project = explorer.has_project();
         let items = explorer.controller.panel_options_menu();
         items
@@ -2040,27 +2075,24 @@ impl PanelRegistration for ExplorerPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let language = i18n.read(cx).runtime().language().to_owned();
         let mut runtime = I18n::bundled();
         runtime.set_language(&language);
-        let mut settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
-        if let Some(live) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            let live = live.read(cx);
-            for id in [ids::EXPLORER_ALL_FILES, ids::EXPLORER_GROUP_BY_NAME] {
-                let _ = settings.set(id, live.boolean(id, SettingsWindowId(0)));
-            }
-        }
+        let window = panel_window(window, cx);
+        let settings = Settings::with_defaults(MemoryStorage::default(), Defaults::default());
         let controller = ExplorerPanelController::new(settings, runtime);
         let entity = cx.new(|cx| {
-            let mut view = ExplorerPanelView::new(controller, cx);
+            let mut view = ExplorerPanelView::new(controller, window, cx);
             view.watch_folders(cx);
             view
         });
-        cx.set_global(ExplorerPanelHandle(entity.clone()));
+        cx.default_global::<ExplorerPanels>()
+            .0
+            .insert(window, entity.downgrade());
         DockPanelEntry::new(meta, entity)
     }
 }
@@ -2072,7 +2104,7 @@ mod tests {
 
     use gpui::AppContext as _;
     use hikari_i18n::I18n;
-    use hikari_settings::{Defaults, MemoryStorage, SettingValue, Settings, ids};
+    use hikari_settings::{Defaults, MemoryStorage, SettingValue, Settings, WindowId, ids};
     use hikari_shell::{
         I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
     };
@@ -2107,7 +2139,7 @@ mod tests {
                     I18n::bundled(),
                 );
                 assert!(controller.open_project(&folder));
-                let view = cx.new(|cx| ExplorerPanelView::new(controller, cx));
+                let view = cx.new(|cx| ExplorerPanelView::new(controller, WindowId(0), cx));
                 (settings, view)
             });
 
@@ -2179,7 +2211,7 @@ mod tests {
                 );
                 assert!(controller.open_project(&folder));
                 assert!(controller.begin_rename(0));
-                let view = cx.new(|cx| ExplorerPanelView::new(controller, cx));
+                let view = cx.new(|cx| ExplorerPanelView::new(controller, WindowId(0), cx));
 
                 fs::write(folder.join("ep01.ass"), b"").unwrap();
                 view.update(cx, |view, cx| {

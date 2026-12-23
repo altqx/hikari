@@ -1,12 +1,17 @@
+use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::channel::mpsc::unbounded;
+use futures::future::{Either, select};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{Context, Focusable as _, Task, Window};
 use hikari_ai::agent_controller::AgentController;
 
 use super::AgentPanelView;
 use super::timeline::str_of;
+
+const DOWNLOAD_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 enum ControllerEvent {
     Changed,
@@ -37,20 +42,39 @@ pub(super) fn follow(
             }),
         );
     }
+    let features = controller.features().clone();
+    let components = events.clone();
+    features.on_components_changed(Arc::new(move || {
+        let _ = components.unbounded_send(ControllerEvent::Changed);
+    }));
     controller.on_asked(Arc::new(move |_: &str| {
         let _ = events.unbounded_send(ControllerEvent::Asked);
     }));
     cx.spawn_in(window, async move |panel, cx| {
-        while let Some(first) = received.next().await {
+        loop {
+            let first = if features.installing() {
+                let progress = pin!(cx.background_executor().timer(DOWNLOAD_PROGRESS_INTERVAL));
+                match select(received.next(), progress).await {
+                    Either::Left((event, _)) => event,
+                    Either::Right(_) => Some(ControllerEvent::Changed),
+                }
+            } else {
+                received.next().await
+            };
+            let Some(first) = first else {
+                return;
+            };
             let mut asked = matches!(first, ControllerEvent::Asked);
             while let Some(Some(event)) = received.next().now_or_never() {
                 asked |= matches!(event, ControllerEvent::Asked);
             }
             let shown = panel.update_in(cx, |panel, window, cx| {
+                panel.download.follow(panel.controller.features());
                 if asked {
                     panel.proposal_wants_focus = !panel.composer_focused(window, cx)
                         && panel.focus_handle.contains_focused(window, cx);
                 }
+                panel.refresh_model_picker(cx);
                 panel.focus_new_proposal(window, cx);
                 cx.notify();
             });
