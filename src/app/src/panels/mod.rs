@@ -736,7 +736,9 @@ fn subscribe(
             *window,
             cx,
         ),
-        DockWorkspaceEvent::SideBarsChanged => schedule_save(shell, cx),
+        DockWorkspaceEvent::SideBarsChanged | DockWorkspaceEvent::PanelsDropped => {
+            schedule_save(shell, cx)
+        }
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(shell, cx),
         DockWorkspaceEvent::DraggedOutOfSideBar { panel_name } => {
             let name = panel_name.clone();
