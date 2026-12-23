@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{App, Global};
 use hikari_document::{DocumentId, SaveTicket};
-use hikari_shell::show_status_message;
+use hikari_shell::{active_shell_window, show_status_message_in};
 
 use super::dialog_window::{close, is_open, tr, tr_args};
 use super::message_box::{DefaultButton, Message, Severity, ask};
@@ -10,6 +10,7 @@ use super::saving::tab_title;
 use crate::background_save::{
     Awaited, after_saves, give_up, is_held_back, leave_running_save, saving,
 };
+use crate::document_commands::window_of;
 
 const STILL_SAVING: &str = "stillSaving";
 const SAVE_ELSEWHERE: &str = "saveElsewhere";
@@ -30,7 +31,12 @@ impl Global for Offered {}
 /// Says that a close waits for saves, and after a while offers to close without them.
 pub(super) fn offer_to_close_anyway(awaited: Awaited, cx: &mut App) {
     let text = tr(cx, "documents-closes-after-saving");
-    show_status_message(text, STATUS_TIME, cx);
+    let closing = match &awaited {
+        Awaited::Of(documents) => documents.first().and_then(|&id| window_of(id, cx)),
+        Awaited::All | Awaited::Files(_) => None,
+    };
+    let window = closing.unwrap_or_else(|| active_shell_window(cx));
+    show_status_message_in(window, text, STATUS_TIME, cx);
     let waited_for = &mut cx.default_global::<WaitedFor>().0;
     let is_first = waited_for.is_empty();
     if !waited_for.contains(&awaited) {

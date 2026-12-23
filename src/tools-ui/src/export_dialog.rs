@@ -23,6 +23,7 @@ use hikari_export::{
     ExportFormat, ExportLoss, ExportOptions, ExportResult, Srv3StyleOptions, TtmlProfile,
     set_srv3_style_options, srv3_style_options,
 };
+use hikari_hss_session::HSS_EXTENSION;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::{SettingValue, SettingsStorage as _, WindowId, find_setting, ids};
@@ -1861,6 +1862,9 @@ impl ExportDialogView {
         {
             return Err(own_file_text(&destination, cx));
         }
+        if is_source_file(&destination) {
+            return Err(text("export-is-named-hss", cx));
+        }
         let with_steps = self.before_export.steps.iter().any(|step| step.on);
         if with_steps {
             commit_pending_edits(cx);
@@ -2087,6 +2091,11 @@ pub(crate) fn is_own_file(
     own == destination
         || fs::canonicalize(own)
             .is_ok_and(|own| fs::canonicalize(destination).is_ok_and(|other| own == other))
+}
+
+pub(crate) fn is_source_file(destination: &Path) -> bool {
+    let extension = destination.extension();
+    extension.is_some_and(|e| e.eq_ignore_ascii_case(HSS_EXTENSION))
 }
 
 pub(crate) fn own_file_text(destination: &Path, cx: &App) -> String {

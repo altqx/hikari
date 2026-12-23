@@ -20,18 +20,22 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 pub struct SaveTarget(PathBuf);
 
 impl SaveTarget {
+    /// As [`SaveTarget::of`], but without asking the drive, so links aren't followed.
+    pub fn as_named(path: &Path) -> Self {
+        if cfg!(windows) {
+            Self(path.to_string_lossy().to_lowercase().into())
+        } else {
+            Self(path.to_path_buf())
+        }
+    }
+
     pub fn of(path: &Path) -> Self {
         let found = fs::canonicalize(path).ok().or_else(|| {
             let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
             let folder = fs::canonicalize(parent.unwrap_or(Path::new("."))).ok()?;
             Some(folder.join(path.file_name()?))
         });
-        let path = found.unwrap_or_else(|| path.to_path_buf());
-        if cfg!(windows) {
-            Self(path.to_string_lossy().to_lowercase().into())
-        } else {
-            Self(path)
-        }
+        Self::as_named(found.as_deref().unwrap_or(path))
     }
 }
 

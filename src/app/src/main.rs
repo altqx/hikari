@@ -31,6 +31,7 @@ mod comparison;
 mod crash_monitor_log;
 mod crash_test;
 mod document_commands;
+mod drive;
 mod earlier_folders;
 mod file_bars;
 mod file_io;
@@ -795,6 +796,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     background_save::install_threads(cx);
+    drive::install(cx);
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
         let settings = match user_folder {
