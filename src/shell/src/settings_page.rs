@@ -248,13 +248,15 @@ impl SettingsPageRegistry {
     }
 }
 
+pub type SettingRowClick = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What a feature adds to the row of its setting: a line that says what the value does now, and a
 /// button beside the control.
 #[derive(Clone)]
 pub struct SettingRowExtra {
     pub note: SharedString,
     pub button: SharedString,
-    pub on_click: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_click: SettingRowClick,
 }
 
 type SettingRowExtraFn = Rc<dyn Fn(&App) -> SettingRowExtra>;
