@@ -296,9 +296,17 @@ fn log_missing_sandbox(cx: &mut App) {
     let mut missing = FluentArgs::new();
     missing.set("arg1", coverage.missing);
     let i18n = i18n.read(cx).runtime();
-    let title = i18n.get("plugins-plugins").into_owned();
-    let text = i18n.format("plugins-plugins-run-without-a-complete", &missing);
-    log_line(cx, LogSeverity::Warning, title, text);
+    let lines = [
+        ("plugins-plugins", "plugins-plugins-run-without-a-complete"),
+        (
+            "node-effects-node-effects",
+            "node-effects-lua-nodes-run-without-a-complete",
+        ),
+    ]
+    .map(|(title, text)| (i18n.get(title).into_owned(), i18n.format(text, &missing)));
+    for (title, text) in lines {
+        log_line(cx, LogSeverity::Warning, title, text);
+    }
 }
 
 fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {

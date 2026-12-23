@@ -14,7 +14,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
-    active_theme, colour_to_rgba, open_button_shortcut_gesture,
+    active_theme, colour_to_rgba, open_button_shortcut_gesture, program_direction,
 };
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
@@ -143,9 +143,10 @@ pub(super) fn icon(role: &str, size: f32, enabled: bool, window: &Window, cx: &A
     } else {
         (colours.disabled, colours.disabled)
     };
-    if let Some(img) = IconBridge::try_global(cx)
-        .and_then(|bridge| bridge.icon_element(role, px(size), ink, accent, false, window))
-    {
+    if let Some(img) = IconBridge::try_global(cx).and_then(|bridge| {
+        let rtl = program_direction(cx).is_rtl();
+        bridge.icon_element(role, px(size), ink, accent, rtl, window)
+    }) {
         return img.into_any_element();
     }
     svg()
