@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use hikari_ass::load_ass;
 use hikari_document::{
-    Command, DocumentSession, DraftProblem, LineId, Selection, SubtitleDocument,
+    Command, DocumentSession, DraftChange, DraftProblem, LineId, Selection, SubtitleDocument,
 };
 use hikari_editor_core::{
     EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, TYPING_BURST_GAP_MS,
@@ -164,6 +164,26 @@ fn metadata_time_and_revert_updates_round_trip() {
     assert!(editor.revert_line(&mut session));
     assert_eq!(editor.text(), "{\\i1}hello{\\i0} world");
     assert_eq!(to_utf8(&to_utf16(editor.text())), "{\\i1}hello{\\i0} world");
+}
+
+#[test]
+fn a_layer_past_the_limit_shows_the_limit_and_stays_in_the_file() {
+    let mut session = sample_session();
+    let line = session.selection().active.unwrap();
+    let far = DraftChange {
+        layer: Some(12_345_678),
+        ..Default::default()
+    };
+    assert!(session.edit_draft(line, &far));
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+    assert!(editor.commit(&mut session));
+    assert_eq!(editor.layer_text(), "10000000");
+
+    assert!(editor.set_margin(&mut session, MarginSlot::Left, "25"));
+    assert!(editor.commit(&mut session));
+    let kept = session.document().lines().find(|it| it.id == line).unwrap();
+    assert_eq!(kept.layer.value, 12_345_678);
 }
 
 #[test]

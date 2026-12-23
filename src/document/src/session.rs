@@ -293,7 +293,12 @@ impl DocumentSession {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.draft.is_some() || self.saved != Some(self.content_id())
+        self.draft.is_some() || self.has_unsaved_steps()
+    }
+
+    /// [`is_dirty`](Self::is_dirty) without the line that is being edited.
+    pub fn has_unsaved_steps(&self) -> bool {
+        self.saved != Some(self.content_id())
     }
 
     pub fn set_read_only(&mut self, read_only: bool) {
