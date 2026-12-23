@@ -514,6 +514,10 @@ impl SectionToggle {
     }
 }
 
+pub(crate) fn section_toggle_height(cx: &App) -> f32 {
+    (f32::from(UiFont::label_height(cx)) + 2.0).max(20.0)
+}
+
 impl RenderOnce for SectionToggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
@@ -536,7 +540,7 @@ impl RenderOnce for SectionToggle {
             .relative()
             .items_center()
             .gap(px(4.0))
-            .min_h(px(20.0))
+            .h(px(section_toggle_height(cx)))
             .min_w_0()
             .cursor_pointer()
             .children(glyph.map(|glyph| div().flex_none().child(glyph)))
@@ -673,6 +677,17 @@ impl RenderOnce for LabelLines {
             .font_family(font.family)
             .text_size(font.size)
             .line_height(gpui::relative(font.line_height / font.size))
+    }
+}
+
+pub(crate) fn footer_button_height(cx: &App) -> f32 {
+    controls::CONTROL_HEIGHT.max(f32::from(UiFont::label_height(cx)) + 6.0)
+}
+
+pub(crate) fn grow_window(height: f32, window: &mut Window) {
+    let bounds = window.bounds().size;
+    if bounds.height < px(height) {
+        window.resize(size(bounds.width, px(height)));
     }
 }
 
