@@ -3576,7 +3576,9 @@ impl Render for NodeInspectorView {
                 ));
             }
         }
-        if let Some(i) = insp.as_ref().filter(|_| one) {
+        let only_texture =
+            |i: &InspectorModel| i.values.is_empty() && i.texture.is_some() && !i.texture_kept;
+        if let Some(i) = insp.as_ref().filter(|i| one && !only_texture(i)) {
             let c = self.effects.read(cx).controller();
             let detail = match (i.emitted_lines, i.emitted_ms) {
                 (Some(lines), Some(ms)) => tr_count(
