@@ -680,6 +680,10 @@ async fn settle(
     mut params: Value,
     cx: &mut AsyncApp,
 ) -> Result<SettledCall, Box<HikariApiError>> {
+    let registry = Registry::global();
+    if let Some(op) = registry.find(operation) {
+        registry.check_params(op, &params)?;
+    }
     let asked =
         cx.update(|cx| with_api_host(cx, |_, host| asked_git(host, caller, operation, &params)))?;
     let settled = settle_thread_work(asked, cx).await.map_err(git_failure)?;
@@ -737,7 +741,7 @@ async fn do_wanted(wanted: Wanted, waiting: &StillWaiting, cx: &mut AsyncApp) ->
         Wanted::Macro { request, wait } => {
             Some(Done::Macro(automation::run_macro(request, wait, cx).await))
         }
-        Wanted::Git(asked) => Some(Done::Git(do_thread_work(*asked, cx).await)),
+        Wanted::Git(asked) => Some(Done::Git(do_thread_work(*asked, waiting.clone(), cx).await)),
         Wanted::Script(script) => Some(Done::Script(automation::run_script(script, cx).await)),
         wanted => {
             let done = cx.update(studio)?.run(wanted, waiting).await.ok()?;

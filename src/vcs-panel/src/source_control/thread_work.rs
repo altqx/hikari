@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use futures::channel::mpsc;
 use gpui::{App, AppContext as _, AsyncApp, Entity};
@@ -8,7 +9,7 @@ use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::{CheckItem, CreatePullRequest, GitHostClient as _, parse_remote_url};
 use hikari_vcs::{
     AskedGit, AskedLine, GitEngine, GitWork, SettledWork, TrustMode, UpstreamDistance, VcsFailure,
-    VcsProblem, WorkAround, names_for_ai,
+    VcsProblem, WorkAround, names_for_ai, target_of_request,
 };
 use serde_json::{Value, json};
 
@@ -22,6 +23,9 @@ use crate::pull_requests::{Hosted, Whereabouts, pull_requests};
 
 const CHANGING: &str = "source-control-thread-changes";
 
+/// Whether the one who asked still waits for the work. It isn't begun otherwise.
+pub type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
+
 struct Found {
     source_control: Entity<SourceControl>,
     root: PathBuf,
@@ -31,6 +35,14 @@ struct Found {
 
 fn failed(problem: VcsProblem, message: &str) -> VcsFailure {
     VcsFailure::new(problem, message)
+}
+
+pub(super) fn require_wanted(still_wanted: &StillWanted) -> Result<(), VcsFailure> {
+    if still_wanted() {
+        return Ok(());
+    }
+    let message = "The one who asked stopped waiting for it.";
+    Err(failed(VcsProblem::Cancelled, message))
 }
 
 /// Reads what `asked` would do now, before the user is asked.
@@ -62,15 +74,16 @@ pub async fn settle_thread_work(
     let Some((at, hosts)) = at else {
         return Ok(settled);
     };
-    if matches!(work, GitWork::CreatePullRequest { .. }) {
+    if let GitWork::CreatePullRequest { draft, .. } = &work {
+        let into = target_of_request(*draft);
         settled.pin("to", place_of(&at));
         settled.tell("to", place_of(&at));
         match default_target {
             Some(DefaultTarget::Known(target)) => {
                 settled.pin("target", &*target);
-                settled.tell("target", target);
+                settled.tell(into, target);
             }
-            Some(DefaultTarget::Unread(text)) => settled.tell("target", text),
+            Some(DefaultTarget::Unread(text)) => settled.tell(into, text),
             None => {}
         }
     } else {
@@ -114,8 +127,12 @@ fn open_repositories(cx: &App) -> Value {
 }
 
 /// Does `asked` in the repository it is about, one after the user's own jobs there.
-pub async fn do_thread_work(asked: AskedGit, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
-    if let Some(made) = make_new_repository(&asked, cx).await {
+pub async fn do_thread_work(
+    asked: AskedGit,
+    still_wanted: StillWanted,
+    cx: &mut AsyncApp,
+) -> Result<Value, VcsFailure> {
+    if let Some(made) = make_new_repository(&asked, &still_wanted, cx).await {
         return made;
     }
     let work = asked.work.clone();
@@ -151,12 +168,14 @@ pub async fn do_thread_work(asked: AskedGit, cx: &mut AsyncApp) -> Result<Value,
             tell_why(&mut told, &found.is_kept_back, cx);
             Ok(told)
         }
-        GitWork::CreatePullRequest { .. } => create_pull_request(&found, work, cx).await,
+        GitWork::CreatePullRequest { .. } => {
+            create_pull_request(&found, work, still_wanted, cx).await
+        }
         _ if work.is_at_site() => {
             let at = cx.update(|cx| site(&found, cx))?;
-            do_site_work(work, at, found.root, cx).await
+            do_site_work((work, still_wanted), at, found.root, cx).await
         }
-        _ => run(found, work, cx).await,
+        _ => run(found, (work, still_wanted), cx).await,
     }
 }
 
@@ -197,10 +216,14 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
             .or(of_file.map(|(repo, _)| repo))
             .ok_or_else(none)?
     };
-    let changes_site = asked.work.is_at_site() && !asked.work.only_reads();
-    if changes_site && root.trust != TrustMode::Trusted {
+    let is_change = !asked.work.only_reads();
+    if is_change && root.trust != TrustMode::Trusted {
         let message = "This folder isn't trusted. Only the user can trust it.";
         return Err(failed(VcsProblem::Untrusted, message));
+    }
+    if is_change && !asked.work.is_at_site() && root.is_busy {
+        let message = "The user is changing the repository now. Try again when that is done.";
+        return Err(failed(VcsProblem::Locked, message));
     }
     let root = root.root.clone();
     let is_kept_back = it.app().kept_from_ai(&root, project.as_deref(), cx);
@@ -222,7 +245,11 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
     })
 }
 
-async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
+async fn run(
+    found: Found,
+    (work, still_wanted): (GitWork, StillWanted),
+    cx: &mut AsyncApp,
+) -> Result<Value, VcsFailure> {
     let Found {
         source_control,
         root,
@@ -252,6 +279,7 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
         failure
     };
     let job = move |git: &GitEngine, root: &Path| {
+        require_wanted(&still_wanted)?;
         let around = WorkAround {
             line,
             is_kept_back: &|path| is_kept_back.keeps(path),
@@ -322,6 +350,7 @@ Settings › Accounts.";
 async fn create_pull_request(
     found: &Found,
     work: GitWork,
+    still_wanted: StillWanted,
     cx: &mut AsyncApp,
 ) -> Result<Value, VcsFailure> {
     let GitWork::CreatePullRequest {
@@ -384,6 +413,7 @@ async fn create_pull_request(
             base_branch,
             draft,
         };
+        require_wanted(&still_wanted)?;
         client.create_pull_request(&at.repo, &request)
     });
     let made = sent.await?;

@@ -16,7 +16,7 @@ use hikari_plugins_ui::PluginMarks;
 use hikari_shell::WorkspaceHandle;
 use serde_json::{Value, json};
 
-use super::plugin_git::is_git_operation;
+use super::plugin_git::{is_git_operation, withdraw_plugin_question};
 use super::ports::DocumentsPort;
 use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 
@@ -207,6 +207,7 @@ pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
 
 /// Takes back all a stopped plugin held: its events, file handles, open group, marks and problems.
 pub(crate) fn forget_caller(caller: &str, cx: &mut App) {
+    withdraw_plugin_question(caller, cx);
     with_api_host(cx, |api, host| {
         api.end_group(caller, host);
         api.revoke_files(caller);

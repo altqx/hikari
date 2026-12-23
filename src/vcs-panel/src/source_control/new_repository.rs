@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures::channel::mpsc;
 use gpui::{App, AsyncApp};
@@ -10,8 +11,11 @@ use hikari_vcs::{
 };
 use serde_json::{Value, json};
 
-use super::places::{real_path, repository_around};
+use super::places::{is_too_wide, real_path, repository_around};
 use super::service::SourceControlHandle;
+use super::thread_work::{StillWanted, require_wanted};
+
+const LOOKS_WHETHER_WANTED: Duration = Duration::from_millis(250);
 
 fn refused(message: impl Into<String>) -> VcsFailure {
     VcsFailure::new(VcsProblem::Conflict, message)
@@ -27,7 +31,18 @@ fn project_to_start_in(asked: &AskedGit, cx: &App) -> Result<PathBuf, VcsFailure
     if repository_around(&folder).is_some() {
         return Err(refused("The Project is in a Git repository already."));
     }
+    if is_too_wide(&folder) {
+        return Err(refused(
+            "The Project's folder holds a home folder or a whole drive.",
+        ));
+    }
     let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
+    let mut known = source_control.0.read(cx).repositories().iter();
+    if known.any(|repo| repo.root.starts_with(&folder)) {
+        return Err(refused(
+            "The Project's folder holds Git repositories already.",
+        ));
+    }
     if !source_control.0.read(cx).app().is_trusted(&folder, cx) {
         let message = "This folder isn't trusted. Only the user can trust it.";
         return Err(VcsFailure::new(VcsProblem::Untrusted, message));
@@ -66,13 +81,25 @@ pub(super) fn settle_new_repository(
             let mut settled = SettledWork::default();
             settled.tell("from", without_credentials(address));
             settled.tell("to", folder.to_string_lossy());
+            let around = folder.parent().filter(|around| {
+                let source_control = cx.try_global::<SourceControlHandle>();
+                source_control.is_some_and(|it| it.0.read(cx).app().is_trusted(around, cx))
+            });
+            let around = around.map(Path::to_string_lossy);
+            settled.tell("trusted_like", around.unwrap_or_default());
             Some(require_new_folder(folder).map(|()| settled))
         }
         _ => None,
     }
 }
 
-async fn start(asked: &AskedGit, gitignore: bool, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
+async fn start(
+    asked: &AskedGit,
+    gitignore: bool,
+    still_wanted: &StillWanted,
+    cx: &mut AsyncApp,
+) -> Result<Value, VcsFailure> {
+    require_wanted(still_wanted)?;
     let folder = cx.update(|cx| project_to_start_in(asked, cx))?;
     let started = cx.update(|cx| -> Result<_, VcsFailure> {
         let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
@@ -85,14 +112,27 @@ async fn start(asked: &AskedGit, gitignore: bool, cx: &mut AsyncApp) -> Result<V
     Ok(json!({ "repository": folder.to_string_lossy() }))
 }
 
-async fn clone(address: String, folder: PathBuf, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
+async fn clone(
+    address: String,
+    folder: PathBuf,
+    still_wanted: StillWanted,
+    cx: &mut AsyncApp,
+) -> Result<Value, VcsFailure> {
+    require_wanted(&still_wanted)?;
     require_new_folder(&folder)?;
     let (nobody, _) = mpsc::unbounded();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancels = Arc::clone(&cancel);
+    let _watching = cx.spawn(async move |cx| {
+        while still_wanted() {
+            cx.background_executor().timer(LOOKS_WHETHER_WANTED).await;
+        }
+        cancels.store(true, Ordering::Relaxed);
+    });
     let cloned = cx.update(|cx| -> Result<_, VcsFailure> {
         let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
-        let never = Arc::new(AtomicBool::new(false));
         let it = source_control.0.read(cx);
-        Ok(it.clone_repository(address, folder, nobody, never, |_| {}, cx))
+        Ok(it.clone_repository(address, folder, nobody, cancel, |_| {}, cx))
     });
     let folder = cloned?.await?;
     Ok(json!({ "repository": folder.to_string_lossy() }))
@@ -101,12 +141,14 @@ async fn clone(address: String, folder: PathBuf, cx: &mut AsyncApp) -> Result<Va
 /// `None` when `asked` is about a repository that is there.
 pub(super) async fn make_new_repository(
     asked: &AskedGit,
+    still_wanted: &StillWanted,
     cx: &mut AsyncApp,
 ) -> Option<Result<Value, VcsFailure>> {
     match &asked.work {
-        GitWork::Init { gitignore } => Some(start(asked, *gitignore, cx).await),
+        GitWork::Init { gitignore } => Some(start(asked, *gitignore, still_wanted, cx).await),
         GitWork::Clone { address, folder } => {
-            Some(clone(address.clone(), folder.clone(), cx).await)
+            let still_wanted = Arc::clone(still_wanted);
+            Some(clone(address.clone(), folder.clone(), still_wanted, cx).await)
         }
         _ => None,
     }

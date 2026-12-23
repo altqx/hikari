@@ -53,4 +53,4 @@ pub use service::{
     GitState, Repository, RepositoryChanged, RunningJob, SourceControl, SourceControlHandle,
 };
 pub use status::status_actions;
-pub use thread_work::{do_thread_work, settle_thread_work};
+pub use thread_work::{StillWanted, do_thread_work, settle_thread_work};

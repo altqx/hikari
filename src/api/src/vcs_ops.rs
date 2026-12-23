@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_subtitle::LineId;
-use hikari_vcs::{AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs};
+use hikari_vcs::{
+    AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs, without_credentials,
+};
 use serde_json::{Value, json};
 
 use crate::host::{ApiHost, ProjectHost, ProjectState};
@@ -49,7 +51,7 @@ pub fn git_failure(failure: VcsFailure) -> Box<ApiError> {
     };
     Box::new(ApiError::with_data(
         code,
-        failure.message,
+        without_credentials(&failure.message),
         json!({ "reason": reason }),
     ))
 }

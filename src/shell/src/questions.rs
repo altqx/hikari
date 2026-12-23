@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Global, Window};
@@ -14,13 +15,13 @@ const PROFILE: WindowId = WindowId(0);
 type Answered = Box<dyn FnOnce(MessageBoxOutcome, &mut App)>;
 
 struct Question {
-    id: Option<&'static str>,
+    id: Option<Cow<'static, str>>,
     spec: MessageBoxSpec,
     answered: Answered,
 }
 
 struct Shown {
-    id: Option<&'static str>,
+    id: Option<Cow<'static, str>>,
     answered: Answered,
 }
 
@@ -77,6 +78,16 @@ pub fn ask_question(
     ask(None, window, spec, Box::new(answered), cx)
 }
 
+/// Asks as [`ask_question`] does, until [`withdraw_question`] with `id`.
+pub fn ask_until_withdrawn(
+    id: String,
+    spec: MessageBoxSpec,
+    cx: &mut App,
+    answered: impl FnOnce(MessageBoxOutcome, &mut App) + 'static,
+) -> bool {
+    ask(Some(id.into()), None, spec, Box::new(answered), cx)
+}
+
 /// Asks a question that "Don't ask again" turns off for good, as [`ask_question`] does. A question
 /// that was turned off is answered with its default choice at once.
 pub fn ask_hidable(
@@ -104,7 +115,7 @@ pub fn ask_hidable(
         }
         answer(&outcome.choice_id, cx);
     };
-    ask(Some(id), window, spec, Box::new(answered), cx)
+    ask(Some(id.into()), window, spec, Box::new(answered), cx)
 }
 
 /// Answers the question `id` with its reject choice, whether it is shown or still waiting.
@@ -115,12 +126,12 @@ pub fn withdraw_question(id: &str, cx: &mut App) {
     let mut shown = Vec::new();
     let mut waiting = Vec::new();
     for questions in cx.global_mut::<Questions>().0.values_mut() {
-        if questions.shown.as_ref().is_some_and(|q| q.id == Some(id)) {
+        if { questions.shown.as_ref() }.is_some_and(|q| q.id.as_deref() == Some(id)) {
             shown.push(questions.layer.clone());
         }
         let (withdrawn, kept): (VecDeque<_>, _) = std::mem::take(&mut questions.waiting)
             .into_iter()
-            .partition(|question| question.id == Some(id));
+            .partition(|question| question.id.as_deref() == Some(id));
         questions.waiting = kept;
         waiting.extend(withdrawn);
     }
@@ -142,7 +153,7 @@ pub fn withdraw_question(id: &str, cx: &mut App) {
 }
 
 fn ask(
-    id: Option<&'static str>,
+    id: Option<Cow<'static, str>>,
     window: Option<AnyWindowHandle>,
     spec: MessageBoxSpec,
     answered: Answered,

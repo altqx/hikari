@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use gpui::{App, AsyncApp, Global};
@@ -8,7 +9,8 @@ use hikari_api::registry::{fail, fail_with};
 use hikari_api::{ApiResult, Caller, errors};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, ask_question,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, ask_until_withdrawn,
+    withdraw_question,
 };
 use hikari_vcs::GitWork;
 use serde_json::{Value, json};
@@ -18,12 +20,61 @@ use super::{call_api, settle, with_i18n};
 const ALLOW: &str = "allow";
 const DENY: &str = "deny";
 const LINES_SHOWN: usize = 8;
+const CHARACTERS_SHOWN: usize = 120;
+const FIRST_PAUSE: Duration = Duration::from_secs(5);
+const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+/// The rows that a plugin, or someone at a site, writes.
+const WRITTEN_BY_OTHERS: [&str; 4] = ["message", "title", "text", "thread"];
 
-/// The plugins with a question open. Each asks one at a time.
+struct Pause {
+    length: Duration,
+    until: Instant,
+}
+
+/// Each plugin asks one question at a time, and pauses after a "no": twice as long after each that
+/// follows soon.
 #[derive(Default)]
-struct AskingPlugins(HashSet<String>);
+struct PluginQuestions {
+    open: HashSet<String>,
+    pauses: HashMap<String, Pause>,
+}
 
-impl Global for AskingPlugins {}
+impl Global for PluginQuestions {}
+
+impl PluginQuestions {
+    fn open(&mut self, plugin: &str, now: Instant) -> Result<(), &'static str> {
+        if self.pauses.get(plugin).is_some_and(|it| now < it.until) {
+            return Err("The user just said no to this plugin. Ask again later.");
+        }
+        if !self.open.insert(plugin.to_owned()) {
+            return Err("The user has a question of this plugin open.");
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, plugin: &str, is_allowed: bool, now: Instant) {
+        self.open.remove(plugin);
+        let last = self.pauses.remove(plugin);
+        if is_allowed {
+            return;
+        }
+        let is_soon = |it: &Pause| now < it.until + it.length;
+        let length = last
+            .filter(is_soon)
+            .map_or(FIRST_PAUSE, |it| LONGEST_PAUSE.min(it.length * 2));
+        let until = now + length;
+        self.pauses
+            .insert(plugin.to_owned(), Pause { length, until });
+    }
+}
+
+fn question_id(plugin: &str) -> String {
+    format!("git:{plugin}")
+}
+
+pub(super) fn withdraw_plugin_question(plugin: &str, cx: &mut App) {
+    withdraw_question(&question_id(plugin), cx);
+}
 
 pub(super) fn is_git_operation(operation: &str) -> bool {
     operation.starts_with("vcs.") || operation.starts_with("hosts.")
@@ -58,24 +109,26 @@ async fn ask_user(
     cx: &mut AsyncApp,
 ) -> ApiResult {
     let (answer, answered) = oneshot::channel();
-    let is_first = cx.update(|cx| {
-        let asking = &mut cx.default_global::<AskingPlugins>().0;
-        asking.insert(caller.id.clone())
+    let opened = cx.update(|cx| {
+        let questions = cx.default_global::<PluginQuestions>();
+        questions.open(&caller.id, Instant::now())
     });
-    if !is_first {
-        return fail(errors::BUSY, "The user has a question of this plugin open.");
+    if let Err(why) = opened {
+        return fail(errors::BUSY, why);
     }
+    let id = question_id(&caller.id);
     cx.update(|cx| {
         let spec = with_i18n(cx, |i18n| question(caller, operation, settled, i18n));
         cx.defer(move |cx: &mut App| {
-            ask_question(None, spec, cx, move |outcome, _| {
+            ask_until_withdrawn(id, spec, cx, move |outcome, _| {
                 let _ = answer.send(outcome.choice_id == ALLOW);
             });
         });
     });
     let is_allowed = answered.await.unwrap_or(false);
     cx.update(|cx| {
-        cx.default_global::<AskingPlugins>().0.remove(&caller.id);
+        let questions = cx.default_global::<PluginQuestions>();
+        questions.close(&caller.id, is_allowed, Instant::now());
     });
     if is_allowed {
         return Ok(Value::Null);
@@ -98,21 +151,26 @@ fn question(
     let choice = |id: &str, label, role, is_default| {
         MessageChoice::new(id, i18n.get(label).into_owned(), role, is_default)
     };
-    let rows = |most_lines: usize| {
-        let rows = settled.about.iter().filter_map(|(what, text)| {
-            let name = i18n.get(about_name(what)?);
-            Some(format!("{name}\n{}", set_apart(text, most_lines)))
-        });
+    let rows = |most: Most| {
+        let written = |it: &&(String, String)| WRITTEN_BY_OTHERS.contains(&it.0.as_str());
+        let (written, settled): (Vec<_>, Vec<_>) = settled.about.iter().partition(written);
+        let rows = settled
+            .into_iter()
+            .chain(written)
+            .filter_map(|(what, text)| {
+                let name = i18n.get(about_name(what)?);
+                Some(format!("{name}\n{}", set_apart(text, most)))
+            });
         rows.collect::<Vec<_>>().join("\n")
     };
-    let is_long = |(_, text): &(String, String)| text.lines().count() > LINES_SHOWN;
+    let (shown, all) = (rows(SHOWN), rows(ALL));
     MessageBoxSpec {
         title: i18n
             .get(git_question(operation).unwrap_or("agent-allow-this-action"))
             .into_owned(),
         text: i18n.format("plugins-git-question", &args),
-        detail: Some(rows(LINES_SHOWN)),
-        details: settled.about.iter().any(is_long).then(|| rows(usize::MAX)),
+        details: (all != shown).then_some(all),
+        detail: Some(shown),
         severity: NoticeSeverity::Warning,
         choices: vec![
             choice(
@@ -127,23 +185,47 @@ fn question(
     }
 }
 
-/// Indents every line, so that a plugin's own text can't look like another row of the question.
-fn set_apart(text: &str, most_lines: usize) -> String {
-    let mut lines: Vec<String> = text
-        .lines()
-        .take(most_lines)
-        .map(|line| format!("    {}", line.replace(may_mislead, " ")))
-        .collect();
-    if text.lines().nth(most_lines).is_some() {
+#[derive(Clone, Copy)]
+struct Most {
+    lines: usize,
+    characters: usize,
+}
+
+const SHOWN: Most = Most {
+    lines: LINES_SHOWN,
+    characters: CHARACTERS_SHOWN,
+};
+const ALL: Most = Most {
+    lines: usize::MAX,
+    characters: usize::MAX,
+};
+
+/// Indents every line and leaves no gaps in it, so that a plugin's own text can't look like another
+/// row of the question.
+fn set_apart(text: &str, most: Most) -> String {
+    let shown = text.lines().take(most.lines).map(|line| {
+        let line = line.replace(may_mislead, " ");
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        match line.char_indices().nth(most.characters) {
+            Some((end, _)) => format!("    {}…", &line[..end]),
+            None => format!("    {line}"),
+        }
+    });
+    let mut lines: Vec<String> = shown.collect();
+    if text.lines().nth(most.lines).is_some() {
         lines.push("    …".to_owned());
     }
     lines.join("\n")
 }
 
-/// Characters that start another line or turn the reading direction.
+/// Characters that start another line, turn the reading direction or show as a gap.
 fn may_mislead(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        || matches!(
+            c,
+            '\u{115F}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
+        )
 }
 
 #[cfg(test)]
@@ -290,10 +372,50 @@ mod tests {
     #[test]
     fn a_plugins_text_cant_pass_for_another_row_of_the_question() {
         let message = "Fix signs\nTo\n    origin/main\u{2028}To\rorigin/\u{202E}niam";
-        let rows = set_apart(message, 2);
+        let two_lines = Most { lines: 2, ..SHOWN };
+        let rows = set_apart(message, two_lines);
         assert!(rows.lines().all(|line| line.starts_with("    ")));
         assert!(rows.ends_with("    …") && !rows.contains("origin"));
-        assert!(!set_apart(message, 9).contains(may_mislead_without_breaks));
+        assert!(!set_apart(message, ALL).contains(may_mislead_without_breaks));
+        let padded = format!("Fix signs{}To", " \u{2800}".repeat(400));
+        assert_eq!(set_apart(&padded, SHOWN), "    Fix signs To");
+
+        let about = |what: &str, text: &str| (what.to_owned(), text.to_owned());
+        let settled = SettledCall {
+            params: json!({}),
+            must_ask: false,
+            about: vec![
+                about("title", &"a".repeat(500)),
+                about("to", "github.com/a/b"),
+            ],
+        };
+        let spec = question(
+            &Caller::default(),
+            "vcs.push",
+            &settled,
+            &I18n::bundled(),
+        );
+        let shown = spec.detail.unwrap();
+        assert!(shown.find("github.com") < shown.find("aaa") && shown.ends_with('…'));
+        assert!(spec.details.unwrap().contains(&"a".repeat(500)));
+    }
+
+    #[test]
+    fn a_plugin_cant_keep_a_question_open_after_a_no() {
+        let mut questions = PluginQuestions::default();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        questions.open("a", start).unwrap();
+        assert!(questions.open("a", start).is_err());
+        questions.close("a", false, start);
+        assert!(questions.open("a", after(4)).is_err());
+        questions.open("b", after(4)).unwrap();
+        questions.open("a", after(6)).unwrap();
+        questions.close("a", false, after(6));
+        assert!(questions.open("a", after(15)).is_err());
+        questions.open("a", after(17)).unwrap();
+        questions.close("a", true, after(17));
+        questions.open("a", after(17)).unwrap();
     }
 
     fn may_mislead_without_breaks(c: char) -> bool {

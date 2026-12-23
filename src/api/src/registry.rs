@@ -656,6 +656,28 @@ impl Registry {
         find_builtin_index(name).and_then(|i| self.operations.get(i))
     }
 
+    /// Fails with what is wrong with the parameters of a call.
+    pub fn check_params(&self, op: &OperationSpec, params: &Value) -> Result<(), Box<ApiError>> {
+        let empty = Value::Object(Map::new());
+        let given = if params.is_null() { &empty } else { params };
+        if op.fast_empty_params && given.as_object().is_some_and(Map::is_empty) {
+            return Ok(());
+        }
+        let Some(failure) = validate(&op.params, given, &self.defs) else {
+            return Ok(());
+        };
+        let place = if failure.path.is_empty() {
+            "object"
+        } else {
+            &failure.path
+        };
+        Err(Box::new(ApiError::with_data(
+            errors::INVALID_PARAMS,
+            format!("Parameter {place}: {}.", failure.message),
+            serde_json::json!({ "pointer": failure.path }),
+        )))
+    }
+
     #[inline]
     pub fn find_event(&self, name: &str) -> Option<&EventSpec> {
         self.event_index.get(name).map(|&i| &self.events[i])
@@ -833,25 +855,7 @@ impl Api {
             );
         };
 
-        let is_empty_obj = params.as_object().is_some_and(Map::is_empty);
-        if !(is_empty_obj && op.fast_empty_params) {
-            let empty = Value::Object(Map::new());
-            let given = if params.is_null() { &empty } else { params };
-            if !(given.as_object().is_some_and(Map::is_empty) && op.fast_empty_params)
-                && let Some(failure) = validate(&op.params, given, self.registry.defs())
-            {
-                let place = if failure.path.is_empty() {
-                    "object"
-                } else {
-                    &failure.path
-                };
-                return fail_with(
-                    errors::INVALID_PARAMS,
-                    format!("Parameter {place}: {}.", failure.message),
-                    serde_json::json!({ "pointer": failure.path }),
-                );
-            }
-        }
+        self.registry.check_params(op, params)?;
 
         if op.access == Access::Read {
             return dispatch_operation(self, host, caller, op.kind, operation_name, params);

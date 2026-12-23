@@ -8,6 +8,7 @@ use hikari_vcs::hosts::{CheckItem, GitHostClient, MergeMethod, ReviewEvent};
 use hikari_vcs::{GitWork, SettledWork, VcsFailure, VcsProblem};
 use serde_json::{Value, json};
 
+use super::thread_work::{StillWanted, require_wanted};
 use crate::accounts::accounts;
 use crate::pull_requests::{Hosted, pull_requests};
 
@@ -173,6 +174,7 @@ fn settle_about(
             settled.pin("method", name);
             settled.pin("head", &*request.head_commit);
             settled.tell(what, shown);
+            settled.pin("target", &*request.base_branch);
             settled.tell("target", &*request.base_branch);
         }
         _ => {}
@@ -222,8 +224,13 @@ fn require_same_request(work: &GitWork, about: &Discussion) -> Result<(), VcsFai
     else {
         return Ok(());
     };
-    let now = &about.request.head_commit;
-    if head.as_ref().is_some_and(|asked| asked != now) {
+    let target = match work {
+        GitWork::MergePullRequest { target, .. } => target.as_ref(),
+        _ => None,
+    };
+    let is_other = |asked: Option<&String>, now: &String| asked.is_some_and(|asked| asked != now);
+    let now = &about.request;
+    if is_other(head.as_ref(), &now.head_commit) || is_other(target, &now.base_branch) {
         return Err(changed_meanwhile());
     }
     Ok(())
@@ -305,7 +312,7 @@ fn do_at_site(
 
 /// Does `work` at the site of the repository at `root`.
 pub(super) async fn do_site_work(
-    work: GitWork,
+    (work, still_wanted): (GitWork, StillWanted),
     (at, hosts): (Hosted, Hosts),
     root: PathBuf,
     cx: &mut AsyncApp,
@@ -326,6 +333,7 @@ pub(super) async fn do_site_work(
         return Err(changed_meanwhile());
     }
     let sent = cx.background_spawn(async move {
+        require_wanted(&still_wanted)?;
         let client = hosts.client(at.instance.clone());
         do_at_site(&work, &at, &client)
     });
@@ -352,9 +360,10 @@ mod tests {
 
     use super::*;
 
-    /// A pull request whose branch can get another commit. It keeps what is sent to it.
+    /// A pull request that can get another commit or target. It keeps what is sent to it.
     struct Site {
         head: Mutex<&'static str>,
+        target: Mutex<&'static str>,
         sent: Mutex<Vec<String>>,
     }
 
@@ -373,7 +382,8 @@ mod tests {
                 "viewerPermission": "WRITE",
                 "squashMergeAllowed": true,
                 "pullRequest": {
-                    "number": 7, "title": "Signs", "state": "OPEN", "baseRefName": "main",
+                    "number": 7, "title": "Signs", "state": "OPEN",
+                    "baseRefName": *self.target.lock().unwrap(),
                     "headRefOid": *self.head.lock().unwrap(),
                 },
             }}});
@@ -386,9 +396,10 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_request_with_a_commit_the_user_never_saw_isnt_merged_or_approved() {
+    fn a_pull_request_that_changed_since_the_question_isnt_merged_or_approved() {
         let site = Arc::new(Site {
             head: Mutex::new("seen"),
+            target: Mutex::new("main"),
             sent: Mutex::default(),
         });
         let locks = env::temp_dir().join(format!("hikari-site-work-{}", process::id()));
@@ -424,9 +435,13 @@ mod tests {
             let refused = do_at_site(work, &at, &client).unwrap_err();
             assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
         }
+        *site.head.lock().unwrap() = "seen";
+        *site.target.lock().unwrap() = "release";
+        let refused = do_at_site(&merge, &at, &client).unwrap_err();
+        assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
         assert_eq!(*site.sent.lock().unwrap(), Vec::<String>::new());
 
-        *site.head.lock().unwrap() = "seen";
+        *site.target.lock().unwrap() = "main";
         do_at_site(&merge, &at, &client).unwrap();
         let sent = "PUT https://api.github.com/repos/fansub/show/pulls/7/merge";
         assert_eq!(*site.sent.lock().unwrap(), [sent]);
