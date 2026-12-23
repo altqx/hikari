@@ -1059,27 +1059,32 @@ mod tests {
             cx.run_until_parked();
         };
 
+        let shown = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ShownPrompts>().0.len());
+
         let mut save = ask_to_save(cx);
         cx.update(|cx| {
-            world.open_project(false, cx);
+            world.runtime.update(cx, |rt, cx| rt.autoload(cx));
+            world.open_project(true, cx);
             world.projects_changed(cx);
+            assert_eq!(world.asked(cx), std::slice::from_ref(&script));
             show_question(&world.runtime, cx);
         });
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
-        assert_eq!(save.try_recv(), Ok(None));
+        assert_eq!((save.try_recv(), shown(cx)), (Ok(None), 1));
         press_first(cx);
-        assert_eq!(save.try_recv(), Ok(Some(0)));
+        assert_eq!((save.try_recv(), shown(cx)), (Ok(Some(0)), 2));
 
         let mut save = ask_to_save(cx);
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
-        assert_eq!(save.try_recv(), Ok(None));
+        assert_eq!((save.try_recv(), shown(cx)), (Ok(None), 3));
         assert_eq!(
             cx.update(|cx| world.asked(cx)),
             std::slice::from_ref(&script)
         );
         press_first(cx);
+        assert_eq!(shown(cx), 4);
         press_first(cx);
         cx.update(|cx| {
             assert!(world.asked(cx).is_empty());
