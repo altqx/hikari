@@ -16,6 +16,7 @@ hikari-document.workspace = true
 hikari-hss.workspace = true
 hikari-motion-data = { path = "../motion-data" }
 hikari-subtitle.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

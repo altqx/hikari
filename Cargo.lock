@@ -4311,6 +4311,7 @@ dependencies = [
  "hikari-hss",
  "hikari-motion-data",
  "hikari-subtitle",
+ "sha2 0.11.3",
 ]
 
 [[package]]

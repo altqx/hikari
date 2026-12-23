@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cache;
 mod frames;
 mod gradient;
 mod graph;
@@ -16,6 +17,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use cache::{
+    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
+};
 pub use scratch::{generated_line, source_document};
 
 /// `None` when this version can't run the block at all.

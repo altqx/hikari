@@ -392,7 +392,7 @@ track:
         }));
     }
 
-    let readback = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &opts).unwrap();
+    let readback = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &provider, &opts).unwrap();
     match readback {
         CompiledAssReadBack::Valid {
             input_hash,
@@ -408,7 +408,8 @@ track:
     }
 
     let edited_ass = ass_str.replace("Generated karaoke", "Hand edited karaoke");
-    let edited_rb = verify_compiled_ass(&doc, None, edited_ass.as_bytes(), &opts).unwrap();
+    let edited_rb =
+        verify_compiled_ass(&doc, None, edited_ass.as_bytes(), &provider, &opts).unwrap();
     assert!(matches!(
         edited_rb,
         CompiledAssReadBack::OutputEdited { .. }
@@ -418,7 +419,8 @@ track:
         app_version: "2.0.0-test",
         ..opts.clone()
     };
-    let mismatch_rb = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &other_ver).unwrap();
+    let mismatch_rb =
+        verify_compiled_ass(&doc, None, &compiled.ass_bytes, &provider, &other_ver).unwrap();
     assert!(matches!(
         mismatch_rb,
         CompiledAssReadBack::InputMismatch { .. }
@@ -429,7 +431,8 @@ track:
         .filter(|l| !l.starts_with(SOURCE_STAMP_KEY))
         .collect::<Vec<_>>()
         .join("\n");
-    let missing_rb = verify_compiled_ass(&doc, None, stripped.as_bytes(), &opts).unwrap();
+    let missing_rb =
+        verify_compiled_ass(&doc, None, stripped.as_bytes(), &provider, &opts).unwrap();
     assert_eq!(missing_rb, CompiledAssReadBack::MissingStamp);
 
     let aegi_opts = CompileOptions {
