@@ -783,3 +783,29 @@ fn mcp_server_saved_without_secrets_which_go_to_keychain() {
         Some("super-secret")
     );
 }
+
+#[test]
+fn a_profile_that_never_chose_has_ai_on_only_with_a_provider_or_the_component() {
+    let settled = |e: &Env| {
+        let settings = new_settings();
+        let mut settings = settings.lock().unwrap();
+        let turned_on = AiFeatures::settle_off_default(&mut settings, e.ai.ports());
+        assert_eq!(settings.is_set(setting_ids::AI_OFF), turned_on);
+        !settings.boolean(setting_ids::AI_OFF)
+    };
+    let e = Env::new("settle-off", false);
+    assert!(!settled(&e));
+    e.ctrl.save_draft(&gemini_form("sk-gem")).unwrap();
+    assert!(settled(&e));
+
+    let with_component = Env::new("settle-off-component", false);
+    with_component.channel.publish("1.0.0");
+    with_component.ctrl.install_component().unwrap();
+    assert!(settled(&with_component));
+
+    let settings = new_settings();
+    let mut settings = settings.lock().unwrap();
+    settings.set(setting_ids::AI_OFF, true).unwrap();
+    assert!(!AiFeatures::settle_off_default(&mut settings, e.ai.ports()));
+    assert!(settings.boolean(setting_ids::AI_OFF));
+}

@@ -152,17 +152,22 @@ impl ResampleDialogView {
             }));
         }
         let spins = [
-            (Spin::SubsW, 100, 13_000),
-            (Spin::SubsH, 100, 10_000),
-            (Spin::TargetW, 100, 13_000),
-            (Spin::TargetH, 100, 10_000),
-            (Spin::Left, -10_000, 10_000),
-            (Spin::Right, -10_000, 10_000),
-            (Spin::Top, -10_000, 10_000),
-            (Spin::Bottom, -10_000, 10_000),
+            (Spin::SubsW, "conversion-subtitles-width", 100, 13_000),
+            (Spin::SubsH, "conversion-subtitles-height", 100, 10_000),
+            (Spin::TargetW, "conversion-target-width", 100, 13_000),
+            (Spin::TargetH, "conversion-target-height", 100, 10_000),
+            (Spin::Left, "conversion-left-edge", -10_000, 10_000),
+            (Spin::Right, "conversion-right-edge", -10_000, 10_000),
+            (Spin::Top, "conversion-top-edge", -10_000, 10_000),
+            (Spin::Bottom, "conversion-bottom-edge", -10_000, 10_000),
         ]
-        .map(|(which, min, max)| {
-            let spin = cx.new(|cx| SpinBox::new(min.max(0), min, max, window, cx));
+        .map(|(which, name, min, max)| {
+            let name = with_app_i18n(cx, |i| i.get(name).into_owned());
+            let spin = cx.new(|cx| {
+                let mut spin = SpinBox::new(min.max(0), min, max, window, cx);
+                spin.set_aria_label(name, cx);
+                spin
+            });
             subscriptions.push(cx.subscribe_in(
                 &spin,
                 window,

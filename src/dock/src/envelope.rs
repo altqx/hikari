@@ -12,7 +12,7 @@ use crate::place::PanelPlace;
 pub const ENVELOPE_SCHEMA_VERSION: usize = 1;
 pub const DEFAULT_MAX_PANELS: usize = 64;
 const MIN_WINDOW_WIDTH: f32 = 240.0;
-const MIN_WINDOW_HEIGHT: f32 = 160.0;
+const MIN_WINDOW_HEIGHT: f32 = 100.0;
 
 /// Serializable window geometry preserving restore size across windowed, maximized, and fullscreen states.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

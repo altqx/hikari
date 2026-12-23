@@ -224,3 +224,46 @@ fn files_without_events_or_with_other_field_orders_are_merged_as_text() {
     assert!(marked.contains("<<<<<<< main") && marked.contains(">>>>>>> signs"));
     fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn the_driver_merges_hss_files_by_block() {
+    let block =
+        |id: &str, text: &str| format!("\n@{id} 0:01.00 0:02.00\nstyle: Default\n> {text}\n");
+    let file = |first: &str, second: &str| {
+        let (first, second) = (block("k3m5x2qa", first), block("p7d4n2ce", second));
+        format!("HikariSub Source 1\ntitle: One\n{first}{second}")
+    };
+    let name = format!("hss-merge-{}", std::process::id());
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir_all(&folder).unwrap();
+    let files = ["base", "ours", "theirs"].map(|name| folder.join(name));
+    let run = |sides: [&str; 3]| {
+        for (file, text) in files.iter().zip(sides) {
+            fs::write(file, text).unwrap();
+        }
+        let is_clean = run_git_merge_driver(&files[0], &files[1], &files[2], 7, "main", "signs");
+        (is_clean.unwrap(), fs::read_to_string(&files[1]).unwrap())
+    };
+    let base = file("First", "Second");
+    let (ours, theirs) = (file("Mine", "Second"), file("First", "Theirs"));
+    assert_eq!(run([&base, &ours, &theirs]), (true, file("Mine", "Theirs")));
+    assert_eq!(run(["", &ours, &ours]), (true, ours.clone()));
+
+    let (is_clean, marked) = run([&base, &ours, &file("Other", "Theirs")]);
+    assert!(!is_clean);
+    let conflict = marked.split_once("<<<<<<< main\n").unwrap().1;
+    let (conflict, after) = conflict.split_once(">>>>>>> signs\n").unwrap();
+    assert!(conflict.contains("> Mine\n") && conflict.contains("> Other\n"));
+    assert!(
+        !conflict.contains("Theirs") && after.contains("> Theirs\n"),
+        "{marked}"
+    );
+
+    let repeated = format!("{ours}{}", block("k3m5x2qa", "Again"));
+    let (_, as_text) = run([&base, &repeated, &theirs]);
+    assert!(
+        as_text.contains("> Again\n") && as_text.contains("> Theirs\n"),
+        "{as_text}"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}

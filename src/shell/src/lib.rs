@@ -55,6 +55,7 @@ pub mod popup_window;
 pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
+pub mod quick_input;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -67,6 +68,7 @@ pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
+pub mod window_grammar;
 pub mod window_spelling;
 
 pub use adapters::{
@@ -245,6 +247,10 @@ pub use projects::{
     document_settings_window, load_project_tier, project_overrides, project_values,
     put_project_setting, set_project_trusted, window_project,
 };
+pub use quick_input::{
+    InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
+    pick_from,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -300,6 +306,10 @@ pub use window_frame::{
     TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
     classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
     system_title_bar_by_default, uses_system_title_bar,
+};
+pub use window_grammar::{
+    GrammarMark, IgnoreGrammarGroupFn, LineGrammarFn, WindowGrammar, grammar_changed,
+    ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,

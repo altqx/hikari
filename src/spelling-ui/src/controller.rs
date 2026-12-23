@@ -9,7 +9,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use hikari_document::{CommandRefusal, DocumentSession, LineId};
-use hikari_grammar::{byte_to_utf16, display_offset, project, raw_offset};
+use hikari_grammar::{byte_to_utf16, display_offset, project};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::{
     ServiceError, SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
@@ -21,10 +21,9 @@ use hikari_shell::{
     I18nHandle, LogSeverity, SettingsChanged, SettingsEntity, log_line, project_overrides,
 };
 use hikari_spelling::{
-    FoundMisspell, LoadedDictionaries, Misspell, SharedSpellChecker, SpellCheckWalk, SpellChecker,
-    SpellMark, SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingBackendLoader,
-    SpellingText, WalkOptions, WalkResult, WordTier, editor_marks, legacy_spelling_text,
-    line_words, replace_in_editor, spells_translation,
+    FoundMisspell, LoadedDictionaries, SharedSpellChecker, SpellCheckWalk, SpellChecker,
+    SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingBackendLoader, SpellingText,
+    WalkOptions, WalkResult, WordTier, legacy_spelling_text, spells_translation,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_task_pool::TaskPool;
@@ -46,78 +45,6 @@ pub enum SpellingUiEvent {
 pub struct SpellingServiceHandle(pub Entity<SpellingServiceEntity>);
 
 impl Global for SpellingServiceHandle {}
-
-/// Editor text role checked by spelling and grammar controllers (`0` = text, `1` = translation).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum EditorRole {
-    Text = 0,
-    Translation = 1,
-}
-
-/// Snapshot of an editor text field for spelling mark and context-menu evaluation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EditorSpellContext {
-    pub raw_text: String,
-    pub format: SubtitleFormat,
-    pub show_tags: bool,
-    pub is_comment: bool,
-    pub effect: String,
-}
-
-impl EditorSpellContext {
-    pub fn is_template_or_code(&self) -> bool {
-        if !self.is_comment {
-            return false;
-        }
-        let eff = self.effect.trim();
-        eff.eq_ignore_ascii_case("code")
-            || eff.starts_with("code ")
-            || eff.eq_ignore_ascii_case("template")
-            || eff.starts_with("template ")
-    }
-
-    pub fn text_state(&self) -> u8 {
-        if !self.is_comment {
-            0
-        } else if self.is_template_or_code() {
-            3
-        } else {
-            1
-        }
-    }
-
-    pub fn shown_text(&self) -> String {
-        if self.show_tags || self.format != SubtitleFormat::Ass {
-            self.raw_text.clone()
-        } else {
-            project(&self.raw_text).text
-        }
-    }
-}
-
-/// Action entry shown when adding an unknown word from the editor context menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddedWordAction {
-    pub label: String,
-    pub tier: WordTier,
-    pub icon_role: &'static str,
-}
-
-/// Context-menu model built for a right-click or double-click at a UTF-16 offset in the editor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EditorCheckMenuSpec {
-    pub word: String,
-    pub shown_range_utf16: Range<usize>,
-    pub raw_range_bytes: Range<usize>,
-    pub suggestions: Vec<String>,
-    pub add_actions: Vec<AddedWordAction>,
-    pub is_grammar: bool,
-    pub grammar_message: Option<String>,
-    pub grammar_rule: Option<String>,
-    pub grammar_group_index: Option<usize>,
-    pub grammar_group_name: Option<String>,
-    pub ignore_rule_detail: Option<String>,
-}
 
 /// Snapshot of the interactive spellchecker walk shown in the Spellchecker dock panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -416,6 +343,11 @@ impl SpellingServiceEntity {
         }
     }
 
+    /// The shell window it checks for.
+    pub fn window(&self) -> WindowId {
+        self.window
+    }
+
     pub fn service_adapter(&self) -> Arc<dyn SeamsSpellChecker> {
         Arc::new(SpellingServiceAdapter::new(
             self.shared.clone(),
@@ -696,141 +628,14 @@ impl SpellingServiceEntity {
         }
     }
 
-    /// Computes UTF-16 underline spans for the editor field, respecting `show_tags` and comment/template suppression.
-    pub fn editor_marks_utf16(&self, ctx: &EditorSpellContext) -> Vec<Range<usize>> {
-        if !self.last_enabled || ctx.is_comment {
-            return Vec::new();
-        }
-        let marks = self.raw_marks(&ctx.raw_text, ctx.format);
-        if marks.is_empty() {
-            return Vec::new();
-        }
-        if ctx.show_tags || ctx.format != SubtitleFormat::Ass {
-            marks
-                .into_iter()
-                .map(|m| {
-                    byte_to_utf16(&ctx.raw_text, m.range.start)
-                        ..byte_to_utf16(&ctx.raw_text, m.range.end)
-                })
-                .collect()
-        } else {
-            let proj = project(&ctx.raw_text);
-            marks
-                .into_iter()
-                .filter_map(|m| {
-                    let s = display_offset(&proj, m.range.start);
-                    let e = display_offset(&proj, m.range.end);
-                    (s < e).then_some(s..e)
-                })
-                .collect()
-        }
-    }
-
-    /// Computes raw byte marks (misspellings + unmatched brackets) for grid rows and editor highlighters.
-    pub fn raw_marks(&self, raw_text: &str, format: SubtitleFormat) -> Vec<SpellMark> {
-        if !self.last_enabled {
-            return Vec::new();
-        }
-        self.shared
-            .with_lock(|c| editor_marks(raw_text, format, c, &self.spelling_text, false).marks)
-    }
-
-    /// Returns inclusive `[start_u16, end_u16 - 1]` grid mark pairs matching legacy `SpellMarksRole`.
-    pub fn grid_mark_pairs(&self, raw_text: &str, format: SubtitleFormat) -> Vec<(usize, usize)> {
-        self.raw_marks(raw_text, format)
-            .into_iter()
-            .filter_map(|m| {
-                let s = byte_to_utf16(raw_text, m.range.start);
-                let e = byte_to_utf16(raw_text, m.range.end);
-                (e > s).then_some((s, e - 1))
-            })
-            .collect()
-    }
-
-    /// Looks up a misspelled word at UTF-16 `shown_pos` in the editor and returns its menu specification.
-    pub fn editor_misspell_at(
-        &self,
-        ctx: &EditorSpellContext,
-        shown_pos_utf16: usize,
-        i18n: &I18n,
-    ) -> Option<EditorCheckMenuSpec> {
-        if !self.last_enabled || !self.has_backend || ctx.is_comment {
-            return None;
-        }
-        let (raw_pos_utf16, proj) = if ctx.show_tags || ctx.format != SubtitleFormat::Ass {
-            (shown_pos_utf16, None)
-        } else {
-            let p = project(&ctx.raw_text);
-            let raw_byte = raw_offset(&p, shown_pos_utf16, false);
-            (byte_to_utf16(&ctx.raw_text, raw_byte), Some(p))
-        };
-        let found = self
-            .raw_marks(&ctx.raw_text, ctx.format)
-            .into_iter()
-            .find_map(|mark| match mark.kind {
-                SpellMarkKind::Misspell(misspell) => {
-                    let s = byte_to_utf16(&ctx.raw_text, misspell.range.start);
-                    let e = byte_to_utf16(&ctx.raw_text, misspell.range.end);
-                    (raw_pos_utf16 >= s && raw_pos_utf16 <= e).then_some(misspell)
-                }
-                SpellMarkKind::Bracket => None,
-            })?;
-        let neighbours = line_words(&ctx.raw_text, ctx.format, &self.spelling_text);
-        let suggestions = self
-            .shared
-            .with_lock(|c| c.suggestions(&found.word, &neighbours));
-        let shown_range_utf16 = if let Some(p) = &proj {
-            display_offset(p, found.range.start)..display_offset(p, found.range.end)
-        } else {
-            byte_to_utf16(&ctx.raw_text, found.range.start)
-                ..byte_to_utf16(&ctx.raw_text, found.range.end)
-        };
-        let add_actions = self.add_word_actions(&found.word, i18n);
-        Some(EditorCheckMenuSpec {
-            word: found.word,
-            shown_range_utf16,
-            raw_range_bytes: found.range,
-            suggestions,
-            add_actions,
-            is_grammar: false,
-            grammar_message: None,
-            grammar_rule: None,
-            grammar_group_index: None,
-            grammar_group_name: None,
-            ignore_rule_detail: None,
-        })
-    }
-
-    pub fn add_word_actions(&self, word: &str, i18n: &I18n) -> Vec<AddedWordAction> {
-        let mut args = FluentArgs::new();
-        args.set("arg1", word.to_owned());
-        if self.project_root.is_some() {
-            vec![
-                AddedWordAction {
-                    label: i18n.format("spelling-add-to-project-dictionary-e8d39f52", &args),
-                    tier: WordTier::Project,
-                    icon_role: "dictionary-add",
-                },
-                AddedWordAction {
-                    label: i18n.format("spelling-add-to-my-dictionary-47a1594c", &args),
-                    tier: WordTier::Mine,
-                    icon_role: "dictionary-add",
-                },
-            ]
-        } else {
-            vec![AddedWordAction {
-                label: i18n.format("spelling-add-to-dictionary-9899acc9", &args),
-                tier: WordTier::Mine,
-                icon_role: "dictionary-add",
-            }]
-        }
-    }
-
     pub fn add_word(&mut self, word: &str, tier: WordTier, cx: &mut Context<Self>) -> bool {
         if !self.parts.files_ready.get() {
             return false;
         }
-        let added = self.shared.with_lock(|c| c.add_word(word, tier));
+        let added = self.shared.with_lock(|c| match tier {
+            WordTier::Project => c.add_project_word(word),
+            WordTier::Mine => c.add_user_word(word),
+        });
         if added {
             cx.emit(SpellingUiEvent::WordsChanged(tier));
             cx.emit(SpellingUiEvent::SpellingChanged);
@@ -850,32 +655,6 @@ impl SpellingServiceEntity {
             cx.notify();
         }
         removed
-    }
-
-    pub fn replace_in_editor_session(
-        &self,
-        session: &mut DocumentSession,
-        range_bytes: Range<usize>,
-        replacement: &str,
-    ) -> Result<bool, CommandRefusal> {
-        let Some(line_id) = session.selection().active else {
-            return Ok(false);
-        };
-        let translation = spells_translation(session.document());
-        let Some(line) = session.document().line(line_id) else {
-            return Ok(false);
-        };
-        let raw = if translation {
-            String::from_utf8_lossy(&line.translation)
-        } else {
-            String::from_utf8_lossy(&line.text)
-        };
-        let word = raw.get(range_bytes.clone()).unwrap_or_default().to_owned();
-        let misspell = Misspell {
-            word,
-            range: range_bytes,
-        };
-        replace_in_editor(session, line_id, translation, &misspell, replacement).map(|_| true)
     }
 
     pub fn start_walk(

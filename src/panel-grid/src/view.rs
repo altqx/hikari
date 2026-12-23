@@ -2878,7 +2878,7 @@ impl Element for SubtitleGridElement {
                 Bounds::new(point(px(ox), px(track_y)), size(px(vw), px(SCROLLBAR_ROOM)));
             window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
             let cw = prepaint.content_width.max(1.0);
-            let thumb_w = ((vw / cw) * vw).clamp(24.0, vw);
+            let thumb_w = ((vw / cw) * vw).clamp(vw.min(24.0), vw);
             let max_x = (cw - vw).max(1.0);
             let thumb_x = ox + (prepaint.content_x / max_x).clamp(0.0, 1.0) * (vw - thumb_w);
             window.paint_quad(fill(
