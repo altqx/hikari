@@ -36,12 +36,6 @@ fn installed_family(family: &str, cx: &App) -> Option<String> {
         .map(|face| face.family)
 }
 
-/// Returns the installed family that stands in for `requested`, or `None` when `requested` is installed.
-pub fn substitute_family(requested: &str, cx: &mut App) -> Option<SharedString> {
-    let family = resolve_font_family(requested, cx);
-    (!family.eq_ignore_ascii_case(requested)).then_some(family)
-}
-
 // MUST KILL: GPUI skips fontconfig aliases and the FontResolver seam exact-matches, so substitutes are guessed here
 pub fn resolve_font_family(requested: &str, cx: &mut App) -> SharedString {
     if let Some(found) = cx
