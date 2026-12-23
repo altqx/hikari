@@ -84,7 +84,6 @@ enum AttachmentField {
     Description,
 }
 
-/// By their places in [`SPLIT_MODES`].
 const SPLIT_NAMES: [&str; SPLIT_MODES.len()] = [
     "matroska-mux-split-size",
     "matroska-mux-split-duration",
@@ -983,6 +982,7 @@ impl MuxWindow {
                     if let Some(track) = this.plan.tracks.get_mut(index) {
                         *flag(&mut track.flags) = Some(!on);
                     }
+                    this.flag_was_clicked(index, flag);
                     cx.notify();
                 });
             });
@@ -1128,7 +1128,7 @@ impl MuxWindow {
             .child(div().flex_1().min_w_0().child(places))
     }
 
-    fn output_page(&self, cx: &mut Context<Self>) -> Div {
+    fn output_page(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
         let column = || div().flex_1().min_w_0().flex().flex_col().gap(px(8.0));
         let mut more = column();
         for output in &self.advanced.outputs {
@@ -1174,7 +1174,11 @@ impl MuxWindow {
         row(cx)
             .items_start()
             .gap(px(24.0))
-            .child(column().child(self.output_step(cx)))
+            .child(
+                column()
+                    .child(self.output_step(cx))
+                    .child(self.in_place_row(plan, cx)),
+            )
             .child(more)
     }
 
@@ -1206,7 +1210,7 @@ impl MuxWindow {
                 });
             });
         let page = match self.advanced.page {
-            Page::Output => self.output_page(cx),
+            Page::Output => self.output_page(plan, cx),
             Page::Attachments => self.attachments_page(plan, window, cx),
             Page::Chapters => self.chapters_step(plan, cx),
         };

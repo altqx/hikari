@@ -1265,7 +1265,7 @@ fn problem_text(problem: UpdateProblem, cx: &App) -> SharedString {
 }
 
 pub(crate) fn quit(cx: &mut App) {
-    after_saves(Awaited::All, quit_now, cx);
+    crate::mux::after_edits(|cx| after_saves(Awaited::All, quit_now, cx), cx);
 }
 
 fn quit_now(cx: &mut App) {

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,6 +42,7 @@ use super::fonts::{
 };
 use super::hashes::input_hash;
 use super::hss::chapter_count;
+use super::in_place_view::EditQuestion;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
@@ -128,6 +130,12 @@ pub(super) enum Stage {
         asking_to_stop: bool,
     },
     Finished(Box<MuxRunOutcome>),
+    AskingToEditInPlace(Box<EditQuestion>),
+    EditingInPlace {
+        percent: Option<u8>,
+        cancel: Arc<AtomicBool>,
+    },
+    EditedInPlace(Box<MuxRunOutcome>),
 }
 
 enum Fonts {
@@ -214,12 +222,14 @@ pub(super) struct MuxWindow {
     as_kept: MuxPlan,
     template_failure: Option<SharedString>,
     pub(super) plan: MuxPlan,
+    pub(super) start: MuxPlan,
     pub(super) fields: Vec<TrackFields>,
     pub(super) advanced: Advanced,
     fonts: Fonts,
     font_inputs: Option<Arc<FontInputs>>,
     font_ticks: FontTicks,
     seen_output: RefCell<Option<(PathBuf, Option<PathBuf>)>>,
+    pub(super) clicked_fonts: HashSet<FontPlace>,
     /// The plan of the job the window took back, until its video is read.
     taken: Option<Box<MuxPlan>>,
     ticks_from: Option<Box<MuxPlan>>,
@@ -330,6 +340,7 @@ impl MuxWindow {
                 as_kept: MuxPlan::default(),
                 template_failure: None,
                 plan: MuxPlan::default(),
+                start: MuxPlan::default(),
                 fields: Vec::new(),
                 advanced: Advanced::new(cx),
                 fonts: Fonts::NotChecked {
@@ -339,6 +350,7 @@ impl MuxWindow {
                 font_inputs: None,
                 font_ticks: FontTicks::new(),
                 seen_output: RefCell::new(None),
+                clicked_fonts: HashSet::new(),
                 taken,
                 ticks_from: None,
                 fonts_shown: false,
@@ -357,10 +369,11 @@ impl MuxWindow {
     }
 
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let Stage::Running { asking_to_stop, .. } = &mut self.stage else {
-            return true;
-        };
-        *asking_to_stop = true;
+        match &mut self.stage {
+            Stage::Running { asking_to_stop, .. } => *asking_to_stop = true,
+            Stage::EditingInPlace { .. } => {}
+            _ => return true,
+        }
         cx.notify();
         false
     }
@@ -522,7 +535,10 @@ impl MuxWindow {
                 self.preset = preset;
                 self.ticks_from = None;
                 self.problem = None;
+                let start = mem::take(&mut self.start);
                 self.use_plan(planned, window, cx);
+                self.start.attachments = start.attachments;
+                self.start.source_attachments = start.source_attachments;
             }
             None => self.preset = preset,
         }
@@ -543,9 +559,14 @@ impl MuxWindow {
         };
         self.title = field(plan.title.as_deref().unwrap_or_default());
         self.output = field(&plan.output_path.to_string_lossy());
+        self.start = tidied(plan.clone());
+        if let Stage::AskingToEditInPlace(_) = self.stage {
+            self.stage = Stage::Editing;
+        }
         self.plan = plan;
         self.show_plan_in_fields(window, cx);
         self.font_ticks.clear();
+        self.clicked_fonts.clear();
         self.check_the_fonts(cx);
     }
 
@@ -603,7 +624,6 @@ impl MuxWindow {
         cx.notify();
     }
 
-    /// Lets `files` go on where the video ends.
     pub(super) fn append_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
         let video = self.video.as_ref().map(|video| &video.file);
         for file in files {
@@ -951,7 +971,7 @@ impl MuxWindow {
         }
     }
 
-    fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
+    pub(super) fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
         self.tools.is_some()
             && self.reading.is_none()
             && self.advanced.is_read(plan)
@@ -1218,16 +1238,19 @@ impl MuxWindow {
 
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.stage {
-            Stage::Editing | Stage::Finished(_) => close_window(window),
+            Stage::Editing | Stage::Finished(_) | Stage::EditedInPlace(_) => close_window(window),
             Stage::AskingToReplace { .. }
             | Stage::SavingTemplate(_)
             | Stage::Exporting(_)
             | Stage::AskingToReplaceExport { .. }
+            | Stage::AskingToEditInPlace(_)
             | Stage::Exported(_) => {
                 self.problem = None;
                 self.stage = Stage::Editing;
             }
-            Stage::WritingExport { cancel } => cancel.store(true, Ordering::SeqCst),
+            Stage::WritingExport { cancel } | Stage::EditingInPlace { cancel, .. } => {
+                cancel.store(true, Ordering::SeqCst);
+            }
             Stage::Queuing => {}
             Stage::Running { asking_to_stop, .. } => *asking_to_stop = !*asking_to_stop,
         }
@@ -1684,6 +1707,7 @@ impl MuxWindow {
             let tick = check_box(("mux-font", index), ticked, name, move |_, cx| {
                 let place = place.clone();
                 let _ = weak.update(cx, |this, cx| {
+                    this.clicked_fonts.insert(place.clone());
                     this.font_ticks.insert(place, !ticked);
                     cx.notify();
                 });
@@ -1813,6 +1837,7 @@ impl MuxWindow {
                 .on_toggle(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.plan.chapters_choice = choice;
+                        this.start.chapters_choice = ChapterSourceChoice::Video;
                         cx.notify();
                     });
                 });
@@ -2067,6 +2092,38 @@ impl MuxWindow {
                 Vec::new(),
             ),
             (Stage::Finished(outcome), _) => finished(outcome, cx),
+            (Stage::AskingToEditInPlace(question), _) => {
+                let args = [("file", text::name(&question.video))];
+                let heading = tr_args(cx, "matroska-mux-edit-in-place-question", &args);
+                ("notice-warning", p.raw_warning, heading, question.lines(cx))
+            }
+            (Stage::EditingInPlace { .. }, _) => {
+                let args = [("file", text::name(&self.video.as_ref()?.file))];
+                let heading = tr_args(cx, "matroska-mux-editing-in-place", &args);
+                ("mux", p.raw_accent, heading, Vec::new())
+            }
+            (Stage::EditedInPlace(outcome), _) => {
+                let args = [("file", text::name(&outcome.final_output))];
+                let (role, colour, heading) = match outcome.state() {
+                    MuxJobState::Failed => (
+                        "notice-error",
+                        p.raw_danger,
+                        "matroska-mux-edited-in-place-failed",
+                    ),
+                    MuxJobState::DoneWithWarnings => (
+                        "notice-warning",
+                        p.raw_warning,
+                        "matroska-mux-edited-in-place-with-warnings",
+                    ),
+                    _ => (
+                        "karaoke-check",
+                        p.raw_accent,
+                        "matroska-mux-edited-in-place",
+                    ),
+                };
+                let heading = tr_args(cx, heading, &args);
+                (role, colour, heading, text::notes_of(outcome, cx))
+            }
             (Stage::Exported(exported), _) => (
                 "karaoke-check",
                 p.raw_accent,
@@ -2202,7 +2259,34 @@ impl MuxWindow {
                     (FooterRole::Reject, close(cx)),
                 ]);
             }
-            Stage::Queuing => return Vec::new(),
+            Stage::Queuing | Stage::EditingInPlace { percent: None, .. } => return Vec::new(),
+            Stage::AskingToEditInPlace(_) => (
+                primary_button(
+                    "mux-edit",
+                    tr(cx, "matroska-mux-edit-in-place-yes"),
+                    true,
+                    cx,
+                    act(|this, _, cx| this.edit_in_place(cx)),
+                ),
+                plain_button(
+                    "mux-keep-video",
+                    tr(cx, "matroska-cancel"),
+                    true,
+                    cx,
+                    act(Self::escape),
+                )
+                .into_any_element(),
+            ),
+            Stage::EditedInPlace(_) => (
+                primary_button(
+                    "mux-edit-back",
+                    tr(cx, "matroska-mux-back"),
+                    true,
+                    cx,
+                    act(Self::back_from_edit),
+                ),
+                close(cx),
+            ),
             Stage::SavingTemplate(form) => (
                 primary_button(
                     "mux-template-save",
@@ -2289,7 +2373,7 @@ impl MuxWindow {
                 )
                 .into_any_element(),
             ),
-            Stage::Running { .. } | Stage::WritingExport { .. } => {
+            Stage::Running { .. } | Stage::WritingExport { .. } | Stage::EditingInPlace { .. } => {
                 return vec![
                     plain_button(
                         "mux-cancel",
@@ -2341,6 +2425,7 @@ impl MuxWindow {
     fn leading(&self, can_mux: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let percent = match &self.stage {
             Stage::Running { percent, .. } => percent,
+            Stage::EditingInPlace { percent, .. } if percent.is_some() => percent,
             Stage::Editing if self.is_read() => {
                 return vec![self.export_button(can_mux, cx), self.template_button(cx)];
             }
@@ -2441,7 +2526,10 @@ impl Drop for MuxWindow {
     fn drop(&mut self) {
         self.fonts.stop();
         self.importing.store(true, Ordering::SeqCst);
-        if let Stage::Running { cancel, .. } | Stage::WritingExport { cancel } = &self.stage {
+        if let Stage::Running { cancel, .. }
+        | Stage::WritingExport { cancel }
+        | Stage::EditingInPlace { cancel, .. } = &self.stage
+        {
             cancel.store(true, Ordering::SeqCst);
         }
     }

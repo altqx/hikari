@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crc32fast::Hasher as Crc32Hasher;
 
 use crate::mux::check::check_against_plan;
-use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
+use crate::mux::error::{not_writable, unreadable};
 use crate::mux::input_hash::tags_xml;
 use crate::mux::output::{
     CRC_TOKEN, FileStamp, Move, OldParts, OutputLock, follow_links, likely_parts, move_all,
@@ -15,12 +15,9 @@ use crate::mux::output::{
 use crate::mux::queue::MuxJobState;
 use crate::mux::recipes::build_mkvmerge_options;
 use crate::mux::split::keeps_only_some;
-use crate::mux::tool::{
-    DONE_WITH_WARNINGS, TempFile, path_argument, run_for_lines, run_to_its_end, tool_name,
-};
+use crate::mux::tool::{DONE_WITH_WARNINGS, TempFile, path_argument, run_for_lines};
 use crate::mux::{
-    MayReplace, MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, TrackFlags,
-    is_same_file,
+    MayReplace, MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, is_same_file,
 };
 
 /// Parsed line from `mkvmerge --gui-mode` stdout/stderr.
@@ -505,7 +502,7 @@ pub(super) fn read_in_chunks(
 }
 
 /// Two outputs that differ only in their ending have an unfinished file each.
-fn partial_output_path(output: &Path) -> PathBuf {
+pub(super) fn partial_output_path(output: &Path) -> PathBuf {
     let raw = output.to_string_lossy().replace(CRC_TOKEN, "PENDING");
     let raw = Path::new(&raw);
     let is_mkv = raw.extension().is_some_and(|ending| ending == "mkv");
@@ -520,175 +517,4 @@ fn partial_output_path(output: &Path) -> PathBuf {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
         _ => PathBuf::from(file_name),
     }
-}
-
-/// One attachment mutation executed in place via `mkvpropedit` (used by B9 Edit-in-place and B7 #1660).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttachmentEdit {
-    Add {
-        file_path: PathBuf,
-        name: String,
-        mime_type: String,
-        description: Option<String>,
-    },
-    Replace {
-        uid: u64,
-        file_path: PathBuf,
-        name: String,
-        mime_type: String,
-        description: Option<String>,
-    },
-    Delete {
-        uid: u64,
-    },
-}
-
-/// Builds the `mkvpropedit` argument list for [`AttachmentEdit`] mutations.
-pub fn build_attachment_propedit_args(mkv_path: &Path, edits: &[AttachmentEdit]) -> Vec<String> {
-    let mut args = vec![path_argument(mkv_path)];
-    for edit in edits {
-        match edit {
-            AttachmentEdit::Add {
-                file_path,
-                name,
-                mime_type,
-                description,
-            } => {
-                args.push("--attachment-name".to_owned());
-                args.push(name.clone());
-                args.push("--attachment-mime-type".to_owned());
-                args.push(mime_type.clone());
-                if let Some(desc) = description {
-                    args.push("--attachment-description".to_owned());
-                    args.push(desc.clone());
-                }
-                args.push("--add-attachment".to_owned());
-                args.push(file_path.to_string_lossy().into_owned());
-            }
-            AttachmentEdit::Replace {
-                uid,
-                file_path,
-                name,
-                mime_type,
-                description,
-            } => {
-                args.push("--attachment-name".to_owned());
-                args.push(name.clone());
-                args.push("--attachment-mime-type".to_owned());
-                args.push(mime_type.clone());
-                if let Some(desc) = description {
-                    args.push("--attachment-description".to_owned());
-                    args.push(desc.clone());
-                }
-                args.push("--replace-attachment".to_owned());
-                args.push(format!("={uid}:{}", file_path.to_string_lossy()));
-            }
-            AttachmentEdit::Delete { uid } => {
-                args.push("--delete-attachment".to_owned());
-                args.push(format!("={uid}"));
-            }
-        }
-    }
-    args
-}
-
-/// Applies attachment additions, replacements, or deletions in place via `mkvpropedit`.
-pub fn edit_attachments_in_place(
-    tools: &MkvToolNixTools,
-    mkv_path: &Path,
-    edits: &[AttachmentEdit],
-) -> Result<(), MuxError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    let args = build_attachment_propedit_args(mkv_path, edits);
-    run_propedit(tools, &args)
-}
-
-/// Track header edits applied in place via `mkvpropedit` (Q943).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InPlaceTrackEdit {
-    pub track_number_1based: u64,
-    pub name: Option<String>,
-    pub language_bcp47: Option<String>,
-    pub flags: TrackFlags,
-}
-
-/// Builds `mkvpropedit` arguments for header-only in-place edits (sets explicit `flag-default` per Q943).
-pub fn build_header_propedit_args(
-    mkv_path: &Path,
-    title: Option<&str>,
-    tracks: &[InPlaceTrackEdit],
-    chapters_file: Option<&Path>,
-    attachments: &[AttachmentEdit],
-) -> Vec<String> {
-    let mut args = vec![path_argument(mkv_path)];
-    if let Some(t) = title {
-        args.push("--edit".to_owned());
-        args.push("info".to_owned());
-        args.push("--set".to_owned());
-        args.push(format!("title={t}"));
-    }
-    for tr in tracks {
-        args.push("--edit".to_owned());
-        args.push(format!("track:{}", tr.track_number_1based));
-        if let Some(name) = &tr.name {
-            args.push("--set".to_owned());
-            args.push(format!("name={name}"));
-        }
-        if let Some(lang) = &tr.language_bcp47 {
-            args.push("--set".to_owned());
-            args.push(format!("language={lang}"));
-        }
-        let def = if tr.flags.default.unwrap_or(false) {
-            "1"
-        } else {
-            "0"
-        };
-        args.push("--set".to_owned());
-        args.push(format!("flag-default={def}"));
-        if let Some(e) = tr.flags.enabled {
-            args.push("--set".to_owned());
-            args.push(format!("flag-enabled={}", if e { "1" } else { "0" }));
-        }
-        if let Some(f) = tr.flags.forced {
-            args.push("--set".to_owned());
-            args.push(format!("flag-forced={}", if f { "1" } else { "0" }));
-        }
-    }
-    if let Some(ch) = chapters_file {
-        args.push("--chapters".to_owned());
-        args.push(ch.to_string_lossy().into_owned());
-    }
-    if !attachments.is_empty() {
-        let att_args = build_attachment_propedit_args(mkv_path, attachments);
-        args.extend(att_args.into_iter().skip(1));
-    }
-    args
-}
-
-/// Runs `mkvpropedit` with header, chapter, and attachment mutations in place.
-pub fn run_mkvpropedit_in_place(
-    tools: &MkvToolNixTools,
-    mkv_path: &Path,
-    title: Option<&str>,
-    tracks: &[InPlaceTrackEdit],
-    chapters_file: Option<&Path>,
-    attachments: &[AttachmentEdit],
-) -> Result<(), MuxError> {
-    let args = build_header_propedit_args(mkv_path, title, tracks, chapters_file, attachments);
-    run_propedit(tools, &args)
-}
-
-fn run_propedit(tools: &MkvToolNixTools, args: &[String]) -> Result<(), MuxError> {
-    let program = tools.mkvpropedit.as_deref().ok_or(MuxError::ToolMissing)?;
-    refuse_redirected_messages(args)?;
-    let out = run_to_its_end(program, args)?;
-    if out.exit_code > DONE_WITH_WARNINGS {
-        return Err(MuxError::ToolFailed {
-            tool: tool_name(program),
-            said: out.text(),
-        });
-    }
-    Ok(())
 }
