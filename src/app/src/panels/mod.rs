@@ -347,7 +347,7 @@ fn add_panel_notice(window: WindowId, notice: LayoutNotice, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn startup_restore_rejected(window: WindowId, refused: &Value, cx: &mut App) {
+fn startup_restore_rejected(window: WindowId, refused: &serde_json::Value, cx: &mut App) {
     let Some(folder) = folder(cx) else {
         return;
     };
@@ -1490,8 +1490,6 @@ fn enter_node_effects_tree(
     let restore = dock.update(cx, |dock, cx| {
         dock.restore_layout_json(&raw, false, None, window, cx)
     });
-    let shell = shell_of(window, cx);
-    let dock = dock.downgrade();
     cx.spawn(async move |cx| {
         if !matches!(restore.await, Ok(RestoreOutcome::Restored(_))) {
             cx.update(|cx| {
