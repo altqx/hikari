@@ -637,6 +637,47 @@ fn session_commit_to_selected_with_one_line_is_an_ordinary_commit() {
 }
 
 #[test]
+fn session_restored_draft_texts_leave_out_what_the_draft_did_not_change_then() {
+    let (mut session, l1, l2, _) = session_three();
+    session.set_selection(Selection {
+        active: Some(l1),
+        selected: BTreeSet::from([l1, l2]),
+        anchor: Some(l1),
+        extent: Some(l2),
+    });
+    let own_text = session.document().line(l2).unwrap().text.clone();
+    let untouched = session.draft_texts();
+    let translated = DraftChange {
+        translation: Some(b"nowy".to_vec()),
+        ..DraftChange::default()
+    };
+    assert!(session.edit_draft(l1, &translated));
+    let with_translation = session.draft_texts();
+    assert!(session.edit_draft_text(l1, b"typed".to_vec()));
+
+    assert!(session.restore_draft_texts(l1, &with_translation));
+    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    let other = session.document().line(l2).unwrap();
+    assert_eq!(
+        (&other.text, other.translation.as_slice()),
+        (&own_text, &b"nowy"[..])
+    );
+
+    let actor = DraftChange {
+        actor: Some(b"Ann".to_vec()),
+        ..DraftChange::default()
+    };
+    assert!(session.edit_draft_text(l1, b"typed".to_vec()));
+    assert!(session.edit_draft(l1, &actor));
+    assert!(session.restore_draft_texts(l1, &untouched));
+    assert_eq!(session.draft_record().unwrap().actor, b"Ann");
+    session.discard_draft();
+    assert!(session.edit_draft_text(l1, b"typed".to_vec()));
+    assert!(session.restore_draft_texts(l1, &untouched));
+    assert!(session.draft_line().is_none());
+}
+
+#[test]
 fn session_amending_a_step_that_is_no_longer_newest_adds_one() {
     let (mut session, l1, l2, _) = session_three();
     assert!(session.edit_draft_text(l1, b"one!".to_vec()));
