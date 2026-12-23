@@ -13,8 +13,8 @@ use hikari_settings::WindowId;
 use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{
-    ChangeGroups, ChangedFile, Compared, GitEngine, GitProgress, GitVersion, JobId, RepoEvent,
-    RepoLocation, RepoSession, RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
+    ChangeGroups, ChangedFile, Compared, GitEngine, GitPlace, GitProgress, GitVersion, JobId,
+    RepoEvent, RepoLocation, RepoSession, RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
     watch_for_repository,
 };
 
@@ -154,6 +154,7 @@ pub struct SourceControl {
     app: Rc<dyn SourceControlApp>,
     engine: GitEngine,
     git: GitState,
+    git_place: Option<GitPlace>,
     repositories: Vec<Repository>,
     places: BTreeMap<WindowId, Place>,
     /// `None` while a folder is being looked up.
@@ -191,6 +192,7 @@ impl SourceControl {
             app,
             engine,
             git: GitState::Checking,
+            git_place: None,
             repositories: Vec::new(),
             places: BTreeMap::new(),
             folders: HashMap::new(),
@@ -234,6 +236,11 @@ impl SourceControl {
         &self.git
     }
 
+    /// Where the Git is that [`Self::git`] tells about.
+    pub fn git_place(&self) -> Option<&GitPlace> {
+        self.git_place.as_ref()
+    }
+
     pub fn windows(&self) -> impl Iterator<Item = WindowId> {
         self.places.keys().copied()
     }
@@ -250,6 +257,13 @@ impl SourceControl {
     pub(super) fn folder(&self, window: WindowId) -> Option<&Path> {
         let found = self.places.get(&window)?.found.as_ref()?;
         Some(&found.folder)
+    }
+
+    /// `path`, a real path, as the Project of `window` names it.
+    pub(super) fn in_project(&self, window: WindowId, path: &Path) -> Option<PathBuf> {
+        let place = self.places.get(&window)?;
+        let inside = path.strip_prefix(&place.found.as_ref()?.folder).ok()?;
+        Some(place.project.as_ref()?.join(inside))
     }
 
     pub fn repositories_in(&self, window: WindowId) -> impl Iterator<Item = &Repository> {
@@ -389,13 +403,15 @@ impl SourceControl {
                 }
                 Err(_) => GitState::Missing,
             };
-            (engine, git)
+            let place = engine.git_place();
+            (engine, git, place)
         });
         self._check = cx.spawn(async move |this, cx| {
-            let (engine, git) = checked.await;
+            let (engine, git, place) = checked.await;
             let _ = this.update(cx, |this, cx| {
                 this.engine = engine;
                 this.git = git;
+                this.git_place = place;
                 this.update_engines(cx);
                 this.search_all(cx);
                 this.answer_finders();

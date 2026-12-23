@@ -15,6 +15,8 @@ pub(crate) struct ShownFile {
     pub path: String,
     pub old_path: Option<String>,
     pub compared: Compared,
+    /// The commit is a stash.
+    pub is_stashed: bool,
 }
 
 pub(in super::super) enum LineChanges {
@@ -60,6 +62,7 @@ impl ShownFile {
             path: path.to_owned(),
             old_path: was_at.map(str::to_owned),
             compared,
+            is_stashed: false,
         }
     }
 

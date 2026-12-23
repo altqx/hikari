@@ -8,5 +8,6 @@ pub use explorer::{
     ExplorerKey, ExplorerMenuItem, ExplorerOpenOutcome, ExplorerPanelController,
     ExplorerPanelRegistration, ExplorerPanelView, ExplorerTabRecord, ExplorerTrashPrompt,
     ExplorerVideoState, ProjectFileSearch, explorer_panel_descriptor, file_kind_icon,
-    open_project_file, parse_keyframes_v1, register_explorer_menu, tab_of_file, to_native_path,
+    open_project_file, parse_keyframes_v1, register_explorer_menu, reveal_in_explorer, tab_of_file,
+    to_native_path,
 };

@@ -397,6 +397,45 @@ impl ExplorerModel {
         }
     }
 
+    /// Opens the folders and the group that hold `path` and makes it the current row. For a file
+    /// that isn't shown, that is the nearest folder.
+    pub fn reveal(&mut self, path: &Path) {
+        let path = absolute_clean(path);
+        if !path.starts_with(&self.root) {
+            return;
+        }
+        let folders = path.ancestors().skip(1);
+        let folders: Vec<&Path> = folders.take_while(|it| *it != self.root).collect();
+        let keys = folders.iter().map(|it| ExpandKey::Folder(it.to_path_buf()));
+        self.expanded.extend(keys);
+        self.rebuild();
+        if self.row_of(&path).is_none() {
+            self.open_group_of(&path);
+        }
+        let mut places = std::iter::once(&*path).chain(folders);
+        self.set_current_row(places.find_map(|place| self.row_of(place)));
+    }
+
+    fn open_group_of(&mut self, file: &Path) {
+        let leads = self.rows.iter().filter(|row| {
+            let is_group = row.expandable && row.kind != ExplorerRowKind::Folder;
+            is_group && row.path.parent() == file.parent()
+        });
+        let leads: Vec<PathBuf> = leads.map(|row| row.path.clone()).collect();
+        for lead in leads {
+            let key = ExpandKey::Group(lead);
+            let is_new = self.expanded.insert(key.clone());
+            self.rebuild();
+            if self.row_of(file).is_some() {
+                return;
+            }
+            if is_new {
+                self.expanded.remove(&key);
+            }
+        }
+        self.rebuild();
+    }
+
     /// Returns the destination folder for creating a file at `row`.
     pub fn folder_at(&self, row: Option<usize>) -> PathBuf {
         let Some(entry) = row.and_then(|r| self.rows.get(r)) else {

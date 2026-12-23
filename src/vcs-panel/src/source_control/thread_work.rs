@@ -509,9 +509,9 @@ fn request_told(
         let (kind, verdict, text) = match &event.kind {
             EventKind::Comment(text) => ("comment", None, text.clone()),
             EventKind::Review { verdict, body } => ("review", Some(verdict), body.clone()),
-            EventKind::Commit { commit, summary } => {
-                ("commit", None, format!("{commit} {summary}"))
-            }
+            EventKind::Commit {
+                commit, summary, ..
+            } => ("commit", None, format!("{commit} {summary}")),
             EventKind::Note(text) => ("note", None, text.clone()),
         };
         let mut told =

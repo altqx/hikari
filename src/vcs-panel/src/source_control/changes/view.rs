@@ -533,6 +533,9 @@ impl ChangesView {
         match &self.file.compared {
             Compared::WorkingTree => tr(cx, "source-control-disk-and-staged"),
             Compared::Staged => tr(cx, "source-control-staged-and-commit"),
+            Compared::Commit(_) if self.file.is_stashed => {
+                tr(cx, "source-control-stashed-and-before")
+            }
             Compared::Commit(commit) => {
                 let short: String = commit.chars().take(7).collect();
                 tr_name(cx, "source-control-commit-and-parent", &short)

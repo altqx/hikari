@@ -134,6 +134,7 @@ fn pick_version(
             path: entry.path.clone(),
             old_path: entry.path_before.clone(),
             compared: Compared::Commit(entry.commit.commit.clone()),
+            is_stashed: false,
         };
         show_changes_at(&source_control, file, Some(entry.line), window, cx);
     };

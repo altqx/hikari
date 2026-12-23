@@ -10,20 +10,22 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{PackageKind, detect_current_package_kind};
+use hikari_panel_explorer::{EXPLORER_PANEL_NAME, reveal_in_explorer};
 use hikari_panel_grid::{RowNotes, grid_action_lines};
 use hikari_seams::CredentialStore;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
-    LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore,
-    ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle,
-    SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
-    commit_pending_edits, post_notice, register_setting_row_extra, status_bar_in, window_project,
+    LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, PanelAction,
+    PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged,
+    SettingsHandle, SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
+    commit_pending_edits, post_notice, register_setting_row_extra, request_panel_in, status_bar_in,
+    window_project,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
 use hikari_vcs::hosts::transport::HttpsTransport;
-use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
+use hikari_vcs::{GitEngine, GitPlace, GitVersion, MIN_GIT_VERSION};
 use hikari_vcs_panel::accounts::{
     Accounts, AccountsHandle, AccountsPageRegistration, saved_instances,
 };
@@ -147,6 +149,16 @@ impl SourceControlApp for AppAround {
 
     fn show_in_folder(&self, path: &Path, cx: &mut App) {
         cx.reveal_path(path);
+    }
+
+    fn show_in_explorer(&self, path: &Path, window: &mut Window, cx: &mut App) {
+        let Some(shell) = command_window(Some(&*window), cx) else {
+            return;
+        };
+        if request_panel_in(shell, EXPLORER_PANEL_NAME, PanelAction::Show, cx) {
+            let path = path.to_path_buf();
+            cx.defer(move |cx| reveal_in_explorer(shell, &path, cx));
+        }
     }
 
     fn open_folder(&self, window: &mut Window, cx: &mut App) {
@@ -361,9 +373,19 @@ fn git_row(source_control: &Entity<SourceControl>, cx: &App) -> SettingRowExtra 
         args.set("needed", MIN_GIT_VERSION.to_string());
         i18n.runtime().format(id, &args)
     };
-    let note = match source_control.read(cx).git() {
+    let source_control = source_control.read(cx);
+    let note = match source_control.git() {
         GitState::Checking => String::new(),
-        GitState::Ready(version) => with_version("source-control-options-git-found", version),
+        GitState::Ready(version) => match source_control.git_place() {
+            Some(GitPlace::At(program)) => {
+                let mut args = FluentArgs::new();
+                args.set("version", version.to_string());
+                args.set("path", program.to_string_lossy().into_owned());
+                i18n.runtime()
+                    .format("source-control-options-git-at", &args)
+            }
+            _ => with_version("source-control-options-git-bundled", version),
+        },
         GitState::TooOld(version) => with_version("source-control-git-too-old", version),
         GitState::Missing => i18n.get("source-control-git-missing").into_owned(),
     };

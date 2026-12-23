@@ -1,13 +1,13 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, AsyncWindowContext, Entity, Window};
+use gpui::{App, AppContext as _, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
     ChangedPart, CommitAction, Compared, FileChange, FileMerge, GitEngine, HssDiffRow,
-    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, StagedAgain, StashEntry, StashedWork,
-    TextHunk, VcsFailure, VcsProblem, starter_gitignore,
+    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, RequestedFile, StagedAgain, StashEntry,
+    StashedWork, TextHunk, VcsFailure, VcsProblem, starter_gitignore,
 };
 
 use super::app::UnsavedDocument;
@@ -20,7 +20,7 @@ use super::rows::Section;
 use super::service::{Repository, SourceControl};
 use super::sync::{PUSH, push};
 use super::text::tr;
-use crate::pull_requests::{open_pull_request, pull_requests};
+use crate::pull_requests::{main_remote, open_pull_request, pull_requests};
 
 const GITIGNORE: &str = ".gitignore";
 
@@ -113,6 +113,49 @@ const DROP_STASH: Action = Action {
     failed: "source-control-drop-stash-failed",
     reaches_server: false,
 };
+
+fn pick_stashed(
+    files: Vec<(String, RequestedFile)>,
+    title: String,
+    (source_control, shell): (Entity<SourceControl>, WindowId),
+    root: PathBuf,
+    cx: &mut App,
+) {
+    let items = files.iter().enumerate().map(|(index, (_, file))| {
+        let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+        QuickPickItem {
+            icon: "changes".to_owned(),
+            description: folder.to_owned(),
+            ..QuickPickItem::new(index.to_string(), name)
+        }
+    });
+    let request = PickRequest {
+        asker: "stashed-file",
+        title,
+        items: items.collect(),
+        ..PickRequest::default()
+    };
+    let is_one = files.len() == 1;
+    let chosen = move |picked: Option<String>, cx: &mut App| {
+        let index = picked.and_then(|index| index.parse::<usize>().ok());
+        let Some((commit, file)) = index.and_then(|index| files.into_iter().nth(index)) else {
+            return;
+        };
+        let file = ShownFile {
+            root,
+            path: file.path,
+            old_path: file.old_path,
+            compared: Compared::Commit(commit),
+            is_stashed: true,
+        };
+        show_changes(&source_control, file, shell, cx);
+    };
+    if is_one {
+        chosen(Some("0".to_owned()), cx);
+    } else {
+        pick_from(request, chosen, cx);
+    }
+}
 
 /// A branch or tag picked in the side bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,6 +469,33 @@ impl<'a> Actions<'a> {
         if let Some(file) = file {
             show_changes(self.source_control, file, self.shell, cx);
         }
+    }
+
+    pub(super) fn show_stash(&self, stash: &StashEntry, cx: &mut App) {
+        let Some(root) = self.current(cx).map(|repo| repo.root.clone()) else {
+            return;
+        };
+        let git = self.source_control.read(cx).engine_for(&root, cx);
+        let (at, commit) = (root.clone(), stash.commit.clone());
+        let listed = cx.background_spawn(async move { git.files_in_stash(&at, &commit) });
+        let (source_control, shell) = (self.source_control.clone(), self.shell);
+        let title = stash.message.clone();
+        cx.spawn(async move |cx| {
+            let files = listed.await;
+            cx.update(|cx| match files {
+                Ok(files) => pick_stashed(files, title, (source_control, shell), root, cx),
+                Err(failure) => show_failure("source-control-stash-show-failed", &failure, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The current repository's page at the Git site it came from.
+    pub(super) fn site_page(&self, cx: &App) -> Option<String> {
+        let remote = main_remote(self.current(cx)?.snapshot.as_ref()?)?;
+        let hosts = self.source_control.read(cx).hosts()?;
+        let (repository, site) = hosts.find(&remote.fetch_url)?;
+        Some(site?.repository_page(&repository))
     }
 
     pub(super) fn stage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {

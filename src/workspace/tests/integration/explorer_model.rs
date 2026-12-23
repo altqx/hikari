@@ -245,6 +245,27 @@ fn group_by_name_gathers_the_episode_files() {
 }
 
 #[test]
+fn a_file_shows_in_its_closed_folders_and_group_or_else_its_folder_does() {
+    let fx = ExplorerFixture::new("reveal");
+    fx.touch("raws/bd/ep02.ass");
+    fx.touch("raws/bd/ep02.mkv");
+    fx.touch("raws/bd/notes.txt");
+    let mut model = ExplorerModel::new();
+    model.set_folder(fx.root());
+    model.set_group_by_name(true);
+    for (asked, shown) in [
+        ("raws/bd/ep02.mkv", "raws/bd/ep02.mkv"),
+        ("raws/bd/.hidden.ass", "raws/bd"),
+        ("ep01.mkv", "ep01.mkv"),
+    ] {
+        model.reveal(&fx.at(asked));
+        assert_eq!(model.current_path(), Some(&*fx.at(shown)), "{asked}");
+    }
+    model.reveal(&fx.root().with_extension("elsewhere"));
+    assert_eq!(model.current_path(), Some(&*fx.at("ep01.mkv")));
+}
+
+#[test]
 fn names_are_checked() {
     let fx = ExplorerFixture::new("names");
     let mut model = ExplorerModel::new();

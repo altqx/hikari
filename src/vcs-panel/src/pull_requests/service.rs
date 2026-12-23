@@ -45,7 +45,7 @@ pub enum Whereabouts {
     At(Box<Hosted>),
 }
 
-fn main_remote(snapshot: &RepoSnapshot) -> Option<&RemoteInfo> {
+pub(crate) fn main_remote(snapshot: &RepoSnapshot) -> Option<&RemoteInfo> {
     let named = |name: &str| snapshot.remotes.iter().find(|remote| remote.name == name);
     named("upstream")
         .or_else(|| named("origin"))

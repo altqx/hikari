@@ -12,6 +12,7 @@ use hikari_vcs::hosts::{HostInstance, HostKind};
 use crate::source_control::show_failure;
 
 pub use connect::connect_host;
+use connect::edit_host;
 pub use dialog::sign_in_to;
 pub use page::{ACCOUNTS_PAGE, AccountsPageRegistration};
 
@@ -141,23 +142,32 @@ impl Accounts {
         })
     }
 
-    fn save(&mut self, instance: &HostInstance, cx: &mut Context<Self>) {
-        let replaced = self.site(&instance.host);
-        if replaced.is_some_and(|site| site.instance.api_url != instance.api_url) {
-            self.sign_out(&instance.host, cx).detach();
+    /// Saves `instance` in place of the site that it was `made_from`.
+    fn save(&mut self, instance: &HostInstance, made_from: Option<&str>, cx: &mut Context<Self>) {
+        let replaced = [
+            Some(&*instance.host),
+            made_from.filter(|it| *it != instance.host),
+        ];
+        let replaced: Vec<String> = replaced.into_iter().flatten().map(str::to_owned).collect();
+        for host in &replaced {
+            let before = self.site(host).map(|site| &site.instance);
+            let loses_it = |before| *host != instance.host || !instance.keeps_sign_in_of(before);
+            if before.is_some_and(loses_it) {
+                self.sign_out(host, cx).detach();
+            }
         }
-        let mut saved = self.saved_except(&instance.host);
+        let mut saved = self.saved_except(&replaced);
         saved.push(instance.saved());
         write_saved(saved, cx);
     }
 
     fn forget(&self, host: &str, cx: &mut App) {
-        write_saved(self.saved_except(host), cx);
+        write_saved(self.saved_except(&[host.to_owned()]), cx);
     }
 
-    fn saved_except(&self, host: &str) -> Vec<String> {
+    fn saved_except(&self, hosts: &[String]) -> Vec<String> {
         let saved = self.sites.iter().filter(|site| !site.is_built_in());
-        let others = saved.filter(|site| site.instance.host != host);
+        let others = saved.filter(|site| !hosts.contains(&site.instance.host));
         others.map(|site| site.instance.saved()).collect()
     }
 }
