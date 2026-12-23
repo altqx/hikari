@@ -288,10 +288,12 @@ impl ColumnScroll {
                 .bounds_for_item(index)
                 .is_some_and(|item| item.top() <= top);
             match &drawn.anchor {
-                Some(Anchor::Section(section)) if above => {
+                Some(Anchor::Section(section)) if above || at.is_none() => {
                     at = Some((parent_page_of(section).to_owned(), Some(section.clone())));
                 }
-                Some(Anchor::Page(page)) if above && !self.has_sections(index) => {
+                Some(Anchor::Page(page))
+                    if (above || at.is_none()) && !self.has_sections(index) =>
+                {
                     at = Some((page.clone(), None));
                 }
                 _ => {}
@@ -782,6 +784,15 @@ mod tests {
                 .read(cx)
                 .text(ids::WORKSPACE_SETTINGS_PAGE, WindowId::YOURS);
             assert_eq!(saved, "audio");
+        });
+
+        panel.update(cx, |panel, cx| {
+            panel.column.handle.set_offset(point(px(0.0), px(0.0)));
+            cx.notify();
+        });
+        draw_all_frames(cx);
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.active_section(), Some("general.language"));
         });
     }
 }
