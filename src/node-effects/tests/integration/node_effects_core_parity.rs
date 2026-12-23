@@ -1,15 +1,19 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::{
-    NodeEffectOptions, NodeEffectProgress, NodeEffectRun, NodeGraph, NodeValueTrace,
-    apply_node_effect, document_graphs, graph_text, grouped_nodes, is_generated_by,
+    NodeEffectCache, NodeEffectOptions, NodeEffectProgress, NodeEffectRun, NodeGraph,
+    NodeValueTrace, apply_node_effect, document_graphs, graph_text, grouped_nodes, is_generated_by,
     node_graph_presets, parse_graph, run_document_graph, validate_graph,
 };
-use hikari_seams::{NodeValue, TextExtents, TextMeasurePort, TextMeasureStyle};
+use hikari_seams::{
+    LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, TextExtents, TextMeasurePort,
+    TextMeasureStyle,
+};
 use hikari_subtitle::{Line, LineFields, LineId, SharedLine};
 use serde_json::json;
 
@@ -339,6 +343,79 @@ fn a_run_counts_the_lines_it_finished() {
     assert!(run.ran);
     assert_eq!(progress.total.load(Ordering::Relaxed), run.sources.len());
     assert_eq!(progress.done.load(Ordering::Relaxed), run.sources.len());
+}
+
+struct EchoNode {
+    stops: Option<Arc<NodeEffectProgress>>,
+}
+
+impl LuaNodeExecutor for EchoNode {
+    fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+        if let Some(progress) = &self.stops {
+            progress.stop.store(true, Ordering::Relaxed);
+        }
+        Ok(call.rows.clone())
+    }
+}
+
+const LUA_GRAPH: &str = r#"{"format": 1, "nodes": [
+    {"id": "syl", "type": "units.for_each"},
+    {"id": "echo", "type": "lua.code", "fields": {"code": "out = i",
+        "inputs": [{"name": "i", "type": "Number"}], "outputs": [{"name": "out", "type": "Number"}]}},
+    {"id": "emit", "type": "output.emit"}],
+  "wires": [
+    {"from": "syl.index", "to": "echo.i"}, {"from": "syl.units", "to": "emit.units"},
+    {"from": "echo.out", "to": "emit.layer"}]}"#;
+
+#[test]
+fn a_stopped_run_leaves_nothing_for_the_next_one_to_reuse() {
+    let doc = fixture_with(&comment_line("graph lua", LUA_GRAPH));
+    let cache = NodeEffectCache::new();
+    let progress = Arc::new(NodeEffectProgress::default());
+    let stopping = EchoNode {
+        stops: Some(Arc::clone(&progress)),
+    };
+    let stopped = run_graph(
+        &doc,
+        "lua",
+        NodeEffectOptions {
+            lua: Some(&stopping),
+            cache: Some(&cache),
+            progress: Some(&progress),
+            trust_lua: true,
+            ..NodeEffectOptions::default()
+        },
+    );
+    assert!(!stopped.ran);
+
+    let echo = EchoNode { stops: None };
+    let mut trace = NodeValueTrace::default();
+    let full = run_graph(
+        &doc,
+        "lua",
+        NodeEffectOptions {
+            lua: Some(&echo),
+            trust_lua: true,
+            trace: Some(&mut trace),
+            ..NodeEffectOptions::default()
+        },
+    );
+    let next = run_graph(
+        &doc,
+        "lua",
+        NodeEffectOptions {
+            lua: Some(&echo),
+            trust_lua: true,
+            cache: Some(&cache),
+            ..NodeEffectOptions::default()
+        },
+    );
+    assert!(!full.lines.is_empty());
+    assert_eq!(lines_of(&next), lines_of(&full));
+    assert!(matches!(
+        trace.values["echo"].get("out"),
+        Some(NodeValue::Number(_))
+    ));
 }
 
 const RANDOM_GRAPH: &str = r#"{"format": 1, "seed": 7, "nodes": [

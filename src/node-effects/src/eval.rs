@@ -1635,20 +1635,23 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 self.line_memo[slot] = Some(v.clone());
             }
         }
+        self.trace_value(node, port, &v);
+        v
+    }
+
+    fn trace_value(&mut self, node: usize, port: usize, v: &NodeValue) {
+        let n = &self.c.nodes[node];
         if let Some(trace) = self.trace.as_deref_mut()
             && port < n.ports.outputs.len()
+            && !matches!(v, NodeValue::Tags(t) if t.text.contains(MOVE_SENTINEL))
         {
-            let skip = matches!(&v, NodeValue::Tags(t) if t.text.contains(MOVE_SENTINEL));
-            if !skip {
-                trace
-                    .values
-                    .entry(n.graph.id.clone())
-                    .or_default()
-                    .entry(n.ports.outputs[port].name.clone())
-                    .or_insert_with(|| v.clone());
-            }
+            trace
+                .values
+                .entry(n.graph.id.clone())
+                .or_default()
+                .entry(n.ports.outputs[port].name.clone())
+                .or_insert_with(|| v.clone());
         }
-        v
     }
 
     fn check_expansion_budget(&mut self, node: usize, current: usize, adding: usize) -> bool {
@@ -3678,6 +3681,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 return false;
             }
             for (k, val) in row.into_iter().enumerate() {
+                self.trace_value(node, k, &val);
                 memos[i][first_slot + k] = Some(val);
             }
         }
@@ -4266,6 +4270,7 @@ pub fn run_node_effect(
                 eval.emit(k, &mut out);
                 if let (Some(cache), Some(kstr)) = (options.cache, &key)
                     && eval.problems.out.len() == before_probs
+                    && !is_stopped()
                     && let Ok(mut guard) = cache.lines.lock()
                 {
                     guard.insert(
