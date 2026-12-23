@@ -1,5 +1,6 @@
 mod plugin_api;
 mod plugin_files;
+mod plugin_mcp;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,6 +60,7 @@ use hikari_webview_panel::follow_page_plugins;
 use serde_json::{Map, Value, json};
 
 use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project_plugins};
+pub(crate) use plugin_mcp::PluginMcpUser;
 
 const TICK: Duration = Duration::from_millis(250);
 const PLUGIN_API_VERSION: i64 = 1;
@@ -90,6 +92,14 @@ struct PluginEntry {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     settings: Map<String, Value>,
+}
+
+impl PluginEntry {
+    fn runs_like(&self, other: &Self) -> bool {
+        self.package_dir == other.package_dir
+            && self.manifest.version == other.manifest.version
+            && self.settings == other.settings
+    }
 }
 
 #[derive(Default)]
@@ -208,6 +218,7 @@ struct Tracked {
     painted: BTreeSet<String>,
     listed: BTreeMap<ExternalSetKey, Vec<Problem>>,
     started: BTreeSet<String>,
+    mcp: plugin_mcp::PluginMcpServers,
 }
 
 pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: &mut App) {
@@ -273,6 +284,7 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
         },
     );
     let programs = Arc::new(programs.with_secret_mask(secret_mask));
+    plugin_mcp::start_through(&programs, &shared, cx);
 
     let servers_shared = shared.clone();
     let start_programs = programs.clone();
@@ -555,16 +567,22 @@ fn start_server(
     plugin: &str,
     server: &str,
 ) -> Result<StartedProcess, String> {
-    let program = lock(&shared.plugins)
-        .get(plugin)
-        .and_then(|p| {
-            p.manifest
-                .language_servers
-                .iter()
-                .find(|s| s.id == server)
-                .map(|s| s.program.clone())
-        })
-        .ok_or_else(|| "The plugin isn’t on.".to_owned())?;
+    let program = lock(&shared.plugins).get(plugin).and_then(|p| {
+        p.manifest
+            .language_servers
+            .iter()
+            .find(|s| s.id == server)
+            .map(|s| s.program.clone())
+    });
+    launch_program(programs, plugin, program)
+}
+
+fn launch_program(
+    programs: &PluginPrograms,
+    plugin: &str,
+    program: Option<String>,
+) -> Result<StartedProcess, String> {
+    let program = program.ok_or_else(|| "The plugin isn’t on.".to_owned())?;
     programs
         .launch(plugin, &program)
         .map_err(|err| program_error_text(&err))
@@ -792,7 +810,15 @@ fn sync_plugins(
             (!changed.is_empty()).then(|| (id.clone(), changed))
         })
         .collect();
+    for (id, entry) in &plugins {
+        let same = |(was, old): &(String, PluginEntry)| was == id && old.runs_like(entry);
+        if !tracked.plugins.iter().any(same) {
+            tracked.mcp.restarted(id);
+        }
+    }
     tracked.plugins = plugins;
+    plugin_mcp::forget_uninstalled(installer, cx);
+    tracked.mcp.offer(&tracked.plugins, cx);
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
     let _ = global.servers.send(ServersNews::Plugins);
 
@@ -814,7 +840,10 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
     for (id, problem) in done {
         lock(&global.shared.fetching).remove(&id);
         global.shared.details_dirty.store(true, Ordering::SeqCst);
-        has_new_programs |= problem.is_none();
+        if problem.is_none() {
+            has_new_programs = true;
+            tracked.mcp.restarted(&id);
+        }
         if let Some(problem) = problem {
             lock(&global.shared.download_problems).insert(id.clone(), problem.clone());
             let name = tracked
@@ -835,6 +864,7 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
         }
     }
     if has_new_programs {
+        tracked.mcp.offer(&tracked.plugins, cx);
         global.shared.revision.fetch_add(1, Ordering::SeqCst);
         let _ = global.servers.send(ServersNews::Plugins);
     }

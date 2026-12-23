@@ -39,6 +39,8 @@ pub(crate) use web_pages::panel_log;
 use crate::audio_wiring::has_audio;
 use crate::video_wiring::live_video;
 
+pub(crate) use plugin_programs::PluginMcpUser;
+
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);
 }
