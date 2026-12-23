@@ -20,7 +20,7 @@ mod line_groups;
 mod local_time;
 mod message_box;
 mod open_video_question;
-mod recent;
+pub(crate) mod recent;
 mod release_notes;
 mod report_issue;
 mod resolution_question;
