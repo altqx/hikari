@@ -4384,15 +4384,14 @@ impl Render for EditorPanel {
         let inspector = self.render_inspector(window, cx);
         let weak = cx.entity().downgrade();
         let measure = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let width = f32::from(bounds.size.width);
-                cx.defer(move |cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if (this.panel_width - width).abs() > 0.5 {
-                            this.panel_width = width;
-                            cx.notify();
-                        }
-                    });
+                let _ = weak.update(cx, |this, cx| {
+                    if (this.panel_width - width).abs() > 0.5 {
+                        this.panel_width = width;
+                        window.redraw_before_present();
+                        cx.notify();
+                    }
                 });
             },
             |_, _, _, _| {},

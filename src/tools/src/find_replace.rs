@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -1693,20 +1694,23 @@ impl FindReplace {
         );
     }
 
-    fn next_in(
+    fn next_in(&self, host: &mut dyn FindReplaceHost, text: &[u16], from: usize) -> Option<Span> {
+        let (folded, find) = (self.folded(text), self.folded(&self.find_string));
+        self.next_in_folded(host, text, (&folded, &find), from)
+    }
+
+    fn next_in_folded(
         &self,
         host: &mut dyn FindReplaceHost,
         text: &[u16],
+        (folded, find): (&[u16], &[u16]),
         mut from: usize,
     ) -> Option<Span> {
-        if !(self.start_line || self.end_line) && (self.find_string.is_empty() || text.is_empty()) {
-            if text.is_empty() && self.find_string.is_empty() {
-                return Some(Span {
-                    position: 0,
-                    length: 0,
-                });
-            }
-            return None;
+        if !(self.start_line || self.end_line) && (find.is_empty() || text.is_empty()) {
+            return (find.is_empty() && text.is_empty()).then_some(Span {
+                position: 0,
+                length: 0,
+            });
         }
         if self.reg_ex {
             let span = self.search(host, mid_u16(text, from, None))?;
@@ -1715,33 +1719,28 @@ impl FindReplace {
                 length: span.length,
             });
         }
-        let ltext = if self.match_case {
-            text.to_vec()
-        } else {
-            fold_case_utf16(text)
-        };
-        let lfind = if self.match_case {
-            self.find_string.clone()
-        } else {
-            fold_case_utf16(&self.find_string)
-        };
-        if self.start_line && (ltext.starts_with(&lfind) || lfind.is_empty()) {
+        if self.start_line && folded.starts_with(find) {
             from = 0;
         }
         // MUST KILL: with Beginning of text the plain search below runs too
         let position = if self.end_line {
-            if ltext.ends_with(&lfind) || lfind.is_empty() {
-                Some(text.len() - lfind.len())
-            } else {
-                None
-            }
+            folded.ends_with(find).then(|| folded.len() - find.len())
         } else {
-            find_u16(&ltext, &lfind, from)
+            find_u16(folded, find, from)
         }?;
         Some(Span {
             position,
-            length: lfind.len(),
+            length: find.len(),
         })
+    }
+
+    /// What plain search compares; expressions see the text as it is.
+    fn folded<'t>(&self, text: &'t [u16]) -> Cow<'t, [u16]> {
+        if self.match_case || self.reg_ex {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(fold_case_utf16(text))
+        }
     }
 
     fn eligible(&self, session: &DocumentSession, line: &Line) -> bool {
@@ -1783,9 +1782,11 @@ impl FindReplace {
             .filter(|(_, line)| self.eligible(session, line))
             .map(|(row, line)| (row, self.element(line, tl)))
             .collect();
+        let find = self.folded(&self.find_string);
         for (row, text) in eligible_texts {
+            let folded = self.folded(&text);
             let mut from = 0_usize;
-            while let Some(span) = self.next_in(host, &text, from) {
+            while let Some(span) = self.next_in_folded(host, &text, (&folded, &find), from) {
                 if self.only_option && !self.keep_finding(&text, span.position) {
                     break;
                 }
@@ -2040,10 +2041,10 @@ impl FindReplace {
         let all = probe.places(host, id);
         out.total = all.len();
         if let Some(session) = host.session(id) {
-            let rows: HashSet<usize> = all.iter().map(|place| place.row).collect();
+            let mut rows = all.iter().map(|place| place.row).peekable();
             let lines = session.document().lines().enumerate();
             out.lines = lines
-                .filter(|(row, _)| rows.contains(row))
+                .filter(|(row, _)| std::iter::from_fn(|| rows.next_if_eq(row)).count() > 0)
                 .map(|(_, line)| line.id)
                 .collect();
         }
