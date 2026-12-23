@@ -144,7 +144,7 @@ impl AssCopy {
         set_known(&self.written.ours, &target, digest(&compiled.bytes));
         let settled = self.written.settled.lock();
         let mut settled = settled.unwrap_or_else(PoisonError::into_inner);
-        settled.remove(&target);
+        settled.remove(&SaveTarget::of(&target));
         Ok(())
     }
 }

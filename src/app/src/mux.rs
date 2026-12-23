@@ -124,8 +124,8 @@ pub(crate) fn register(cx: &mut App) {
 
 /// Whether the user is asked about the Lua of the active `.hss` first. A yes opens the window.
 fn asks_about_lua(args: &Value, window: Option<&Window>, cx: &mut App) -> bool {
-    let workspace = cx.try_global::<WorkspaceHandle>();
     let shell = command_window(window, cx);
+    let workspace = cx.try_global::<WorkspaceHandle>();
     let document = workspace
         .zip(shell)
         .and_then(|(workspace, shell)| workspace.0.read(cx).active_in(shell));
