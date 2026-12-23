@@ -2,6 +2,7 @@
 
 mod compile;
 mod diagnostics;
+mod fields;
 mod id;
 mod import;
 mod includes;
@@ -19,6 +20,7 @@ pub use compile::{
     ass_uu_decode, ass_uu_encode, compile_to_ass, verify_compiled_ass,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
+pub use fields::BlockField;
 pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{

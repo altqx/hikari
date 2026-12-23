@@ -61,6 +61,7 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "lines.list": { group: "core" },
     "lines.get": { group: "core" },
     "lines.find": { group: "core" },
+    "blocks.list": { group: "core" },
     "styles.list": { group: "core" },
     "info.list": { group: "core" },
     "selection.get": { group: "core" },
