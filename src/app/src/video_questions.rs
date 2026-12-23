@@ -8,9 +8,9 @@ use hikari_panel_video::{VideoSnapshotMode, video_open_policy_from_settings, vid
 use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
-    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, active_shell_window,
-    ask_question,
+    MediaSessionHandle, MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole,
+    NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle,
+    active_shell_window, ask_question,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::perspective;
@@ -224,6 +224,17 @@ fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut Ap
         .map(|services| Arc::clone(services.0.text_measure()))
         .filter(|port| !port.is_noop())
         .map(Measure);
+    let fonts = cx
+        .try_global::<MediaSessionHandle>()
+        .map(|media| media.0.read(cx).font_environment().clone())
+        .unwrap_or_default();
+    let installed = measure.as_ref().map(|measure| Arc::clone(&measure.0));
+    let leased = |name: &str| fonts.has_face_named(name);
+    let falls_back = |font: &str, bold: bool, italic: bool, text: &str| {
+        installed
+            .as_deref()
+            .is_some_and(|measure| fonts.may_fill_in(measure, font, bold, italic, text))
+    };
     let (mut unscaled, mut unadjusted) = (0_i64, 0_i64);
     let done = session.update(cx, |entity, cx| {
         entity.update_session(cx, |s| {
@@ -240,7 +251,8 @@ fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut Ap
                     port: measure
                         .as_mut()
                         .map(|port| port as &mut dyn perspective::TextMeasurePort),
-                    ..Default::default()
+                    leased: Some(&leased),
+                    falls_back_to_leased: Some(&falls_back),
                 },
                 unscaled: Some(&mut count_unscaled),
                 unadjusted: Some(&mut count_unadjusted),

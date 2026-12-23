@@ -5,6 +5,7 @@ use hikari_seams::{FontEnvironment, MemoryFont, MemoryFontSource};
 use sha2::{Digest, Sha256};
 
 use crate::service::{FontAttachment, FontServiceEnvironment};
+use crate::sfnt::font_names;
 
 /// Computes the raw SHA-256 digest of `bytes`.
 pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
@@ -36,6 +37,7 @@ pub fn memory_fonts(
         .filter(|f| !f.bytes.is_empty())
         .map(|f| MemoryFont {
             sha256: sha256_bytes(&f.bytes),
+            face_names: font_names(&f.bytes).into(),
             name: f.name,
             source,
             bytes: f.bytes,

@@ -7,7 +7,9 @@ use hikari_seams::{
     GlyphOutlinePort, GlyphStyle, TextExtents, TextMeasurePort, TextMeasureStyle, TextOutline,
 };
 
-use crate::sfnt::{has_glyph, has_symbol_cmap, measure_face_extents, outline_face_text};
+use crate::sfnt::{
+    face_covers_all, has_glyph, has_symbol_cmap, measure_face_extents, outline_face_text,
+};
 
 /// Preview descriptor for displaying a family in the font list in its own face.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -297,6 +299,8 @@ impl GlyphOutlinePort for SfntGlyphOutlinePort {
 /// Unscaled text shaping callback backing [`CachedTextMeasurePort`].
 pub type TextShaper = Arc<dyn Fn(&TextMeasureStyle, &str) -> Option<TextExtents> + Send + Sync>;
 
+type TextCoverage = Arc<dyn Fn(&TextMeasureStyle, &str) -> bool + Send + Sync>;
+
 /// Shared cross-port text measurement cache implementing [`hikari_seams::TextMeasurePort`].
 ///
 /// Caches unscaled metrics keyed by `(subtitle_fonts_generation, font properties, spacing, text)`
@@ -304,6 +308,7 @@ pub type TextShaper = Arc<dyn Fn(&TextMeasureStyle, &str) -> Option<TextExtents>
 /// [`reload_subtitle_fonts`] invalidates all ports immediately.
 pub struct CachedTextMeasurePort {
     shaper: TextShaper,
+    coverage: Option<TextCoverage>,
     cache: Arc<Mutex<MeasureCacheState>>,
 }
 
@@ -379,13 +384,20 @@ impl CachedTextMeasurePort {
     pub fn shared_with_faces(
         lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
     ) -> Self {
-        Self::with_cache(
+        let lookup = Arc::new(lookup);
+        let covered = Arc::clone(&lookup);
+        let mut port = Self::with_cache(
             Arc::clone(global_measure_cache()),
             Arc::new(move |style, text| {
                 let (bytes, index) = lookup(style)?;
                 measure_face_extents(&bytes, index, style, text)
             }),
-        )
+        );
+        port.coverage = Some(Arc::new(move |style, text| {
+            let characters: Vec<char> = text.chars().collect();
+            covered(style).is_some_and(|(bytes, index)| face_covers_all(&bytes, index, &characters))
+        }));
+        port
     }
 
     /// Creates a port backed by a custom unscaled shaper and an explicit cache instance.
@@ -402,7 +414,11 @@ impl CachedTextMeasurePort {
     }
 
     fn with_cache(cache: Arc<Mutex<MeasureCacheState>>, shaper: TextShaper) -> Self {
-        Self { shaper, cache }
+        Self {
+            shaper,
+            coverage: None,
+            cache,
+        }
     }
 
     /// Clears the process-wide shared measurement cache and resets its shaped-call counter.
@@ -467,6 +483,12 @@ impl TextMeasurePort for CachedTextMeasurePort {
         let sx = (style.scale_x / 100.0) as f32;
         let sy = (style.scale_y / 100.0) as f32;
         Some(scale_extents(base, sx, sy))
+    }
+
+    fn covers(&self, style: &TextMeasureStyle, text: &str) -> bool {
+        self.coverage
+            .as_ref()
+            .is_none_or(|coverage| coverage(style, text))
     }
 
     fn measure_many(

@@ -34,6 +34,7 @@ use crate::dialog_kit::{
 };
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
+use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, column, icon, row, tip_builder};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
@@ -1557,4 +1558,10 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         toast(ok, text.clone(), cx);
         Ok(json!({ "ok": ok, "text": text }))
     });
+    for id in [
+        "GLOBAL_BLUR_AND_GLOW_LAYERS",
+        "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT",
+    ] {
+        reg.set_availability(id, when_editing);
+    }
 }

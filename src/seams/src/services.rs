@@ -648,6 +648,8 @@ pub struct MemoryFont {
     pub sha256: [u8; 32],
     pub source: MemoryFontSource,
     pub bytes: Arc<[u8]>,
+    /// The family, full and PostScript names of its faces.
+    pub face_names: Arc<[String]>,
 }
 
 /// Immutable snapshot of session-scoped non-system fonts (`#1660`, OVERLAY-9 once-per-drag caching).
@@ -655,6 +657,35 @@ pub struct MemoryFont {
 pub struct FontEnvironment {
     pub generation: u64,
     pub memory_fonts: Arc<[MemoryFont]>,
+}
+
+impl FontEnvironment {
+    /// Whether `name` is one of these fonts, which only the subtitle renderer is given.
+    pub fn has_face_named(&self, name: &str) -> bool {
+        self.memory_fonts
+            .iter()
+            .flat_map(|font| font.face_names.iter())
+            .any(|face| face.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether the renderer may draw some of `text` with one of these fonts where `measure` uses an
+    /// installed one, because the installed `family` lacks a character.
+    pub fn may_fill_in(
+        &self,
+        measure: &dyn TextMeasurePort,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        text: &str,
+    ) -> bool {
+        let style = TextMeasureStyle {
+            font_family: family.to_owned(),
+            bold,
+            italic,
+            ..TextMeasureStyle::default()
+        };
+        !self.memory_fonts.is_empty() && !text.is_empty() && !measure.covers(&style, text)
+    }
 }
 
 /// System font enumeration and lookup implemented by B7 (fontconfig / DirectWrite).
@@ -775,6 +806,11 @@ pub trait TextMeasurePort: Send + Sync + 'static {
     }
 
     fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents>;
+
+    /// Whether the font measured for `style` has every character of `text`.
+    fn covers(&self, _style: &TextMeasureStyle, _text: &str) -> bool {
+        true
+    }
 
     fn measure_many(
         &self,

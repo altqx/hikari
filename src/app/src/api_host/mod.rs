@@ -291,7 +291,11 @@ fn with_plugin_reach<R>(
         lua_trust(cx),
         slow,
     );
-    let effects_port = EffectsPort { services, audio };
+    let fonts = cx
+        .try_global::<MediaSessionHandle>()
+        .map(|media| media.0.read(cx).font_environment().clone())
+        .unwrap_or_default();
+    let effects_port = EffectsPort::new(services, audio, fonts);
     let has_settings = cx.has_global::<SettingsHandle>();
     let has_automation = cx.has_global::<AutomationRuntimeHandle>();
     let has_presence = crate::presence::is_installed(cx);
