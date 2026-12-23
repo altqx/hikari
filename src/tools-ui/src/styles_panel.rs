@@ -173,16 +173,22 @@ impl StylesPanelView {
                 }
                 let rev = session.revision();
                 let target_ids = ids.clone();
-                let _ = session.run(Command::new("Apply style", rev, ids, false, move |doc| {
-                    doc.update_lines(|line| {
-                        if !target_ids.contains(&line.id) {
-                            return None;
-                        }
-                        let mut next = (**line).clone();
-                        next.style = style_bytes.clone();
-                        Some(next.into())
-                    }) > 0
-                }));
+                let _ = session.run_on_unlocked(Command::new(
+                    "Apply style",
+                    rev,
+                    ids,
+                    false,
+                    move |doc| {
+                        doc.update_lines(|line| {
+                            if !target_ids.contains(&line.id) {
+                                return None;
+                            }
+                            let mut next = (**line).clone();
+                            next.style = style_bytes.clone();
+                            Some(next.into())
+                        }) > 0
+                    },
+                ));
             });
         });
         self.reload(false, cx);

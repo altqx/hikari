@@ -16,6 +16,7 @@ use crate::host::ApiHost;
 use crate::nodes::problems_json;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
+use crate::write_ops::locked_lines_error;
 
 fn format_ass_line(line: &Line) -> String {
     let mut out = Vec::new();
@@ -250,6 +251,7 @@ fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResul
                 json!({ "reason": "group_break", "lines": lines }),
             )
         }
+        CommandRefusal::LockedLines => locked_lines_error(session.last_locked_lines()),
         CommandRefusal::UnknownLine => fail(
             errors::NOT_FOUND,
             "An edit names a Line that no longer exists.",

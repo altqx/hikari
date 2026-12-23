@@ -1,5 +1,5 @@
 use hikari_ass::lyrics_import::LyricsProblem;
-use hikari_subtitle::{DocumentTime, LineId, StepSelection};
+use hikari_subtitle::{DocumentTime, LineId, LockedLine, StepSelection};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -339,6 +339,10 @@ pub struct AutosaveResult {
 /// Events emitted by a document session for thin GPUI `Entity` adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
+    /// Lines an edit left as they were, because their file format locks them.
+    LinesLocked {
+        lines: Vec<LockedLine>,
+    },
     DocumentChanged {
         revision: u64,
         content_id: ContentId,

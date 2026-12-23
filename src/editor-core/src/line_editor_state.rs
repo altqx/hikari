@@ -10,7 +10,7 @@ use hikari_grid_core::split::{SplitTimes, split_at_cursor, split_text_at};
 use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
 use hikari_settings::{Settings, SettingsStorage, ids};
 use hikari_subtitle::{
-    DocumentTime, Line, LineId, LineVisibility, SharedLine, SubtitleFormat, TimeField,
+    DocumentTime, Line, LineId, LineVisibility, LockReason, SharedLine, SubtitleFormat, TimeField,
 };
 
 use crate::colour::TagColour;
@@ -180,6 +180,7 @@ pub enum EditorProblem {
     None,
     ReadOnly,
     Protected,
+    LineLocked(LockReason),
     InvalidDraft(DraftProblem),
     InvalidTime(TimeFieldRole),
     ProtectedSpanEdit(MapRefusal),
@@ -329,6 +330,7 @@ struct DialogSession {
 /// GPUI-free line editor controller driving [`DocumentSession`] with O(1) keystroke updates.
 pub struct LineEditorState {
     editable: bool,
+    line_lock: Option<LockReason>,
     options: EditorOptions,
     show_tags: bool,
     show_frames: bool,
@@ -404,6 +406,7 @@ impl LineEditorState {
     pub fn new() -> Self {
         Self {
             editable: true,
+            line_lock: None,
             options: EditorOptions::default(),
             show_tags: true,
             show_frames: false,
@@ -608,7 +611,11 @@ impl LineEditorState {
     }
 
     pub fn editable(&self) -> bool {
-        self.editable && self.has_line
+        self.can_edit() && self.has_line
+    }
+
+    fn can_edit(&self) -> bool {
+        self.editable && self.line_lock.is_none()
     }
 
     pub fn ass_fields(&self) -> bool {
@@ -904,7 +911,10 @@ impl LineEditorState {
     }
 
     pub fn problem(&self) -> EditorProblem {
-        self.problem
+        match (self.problem, self.line_lock) {
+            (EditorProblem::None, Some(lock)) => EditorProblem::LineLocked(lock),
+            (problem, _) => problem,
+        }
     }
 
     pub fn take_selection_request(&mut self) -> Option<SelectionRequest> {
@@ -1360,6 +1370,8 @@ impl LineEditorState {
     }
 
     fn sync_active_line_fields(&mut self, session: &DocumentSession) {
+        let active = session.selection().active;
+        self.line_lock = active.and_then(|line| session.line_lock(line));
         let Some(line) = self.active_record(session) else {
             self.has_line = false;
             self.shown_text[0].clear();
@@ -1538,6 +1550,8 @@ impl LineEditorState {
         if !self.editable() {
             self.problem = if session.is_read_only() {
                 EditorProblem::ReadOnly
+            } else if self.line_lock.is_some() {
+                EditorProblem::None
             } else {
                 EditorProblem::Protected
             };
@@ -2329,7 +2343,7 @@ impl LineEditorState {
         role: TimeFieldRole,
         text: &str,
     ) -> bool {
-        if !self.options.live_editing || !self.editable || !self.has_line {
+        if !self.options.live_editing || !self.can_edit() || !self.has_line {
             return false;
         }
         self.stepped_time[role as usize] = None;
@@ -2378,7 +2392,7 @@ impl LineEditorState {
         text: String,
         focused: Option<TimeFieldRole>,
     ) {
-        if !self.editable || (role != TimeFieldRole::Start && !self.has_end()) {
+        if !self.can_edit() || (role != TimeFieldRole::Start && !self.has_end()) {
             return;
         }
         self.stepped_time[role as usize] = Some(text);
@@ -2400,7 +2414,7 @@ impl LineEditorState {
 
     /// Records a mouse-wheel step on a numeric field (`0=Layer, 1=MarginL, 2=MarginR, 3=MarginV`).
     pub fn number_stepped(&mut self, role: usize, text: String) {
-        if !self.editable || !self.ass_fields() || role >= 4 {
+        if !self.can_edit() || !self.ass_fields() || role >= 4 {
             return;
         }
         self.stepped_number[role] = Some(text);
@@ -2600,7 +2614,7 @@ impl LineEditorState {
                 .collect();
             let show_tags = self.show_tags;
             let rev = session.revision();
-            let res = session.run(Command::new(
+            let res = session.run_on_unlocked(Command::new(
                 b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),
@@ -2853,7 +2867,7 @@ impl LineEditorState {
             let translation_mode = self.translation_mode;
             let move_tags = self.move_tags;
             let rev = session.revision();
-            let res = session.run(Command::new(
+            let res = session.run_on_unlocked(Command::new(
                 b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),
@@ -2952,7 +2966,7 @@ impl LineEditorState {
 
     /// Toggles the `unconfirmed` flag on all selected lines as one `"Mark unconfirmed"` undo step.
     pub fn toggle_unconfirmed(&mut self, session: &mut DocumentSession) -> bool {
-        if !self.editable || !self.has_line {
+        if !self.can_edit() || !self.has_line {
             return false;
         }
         if !self.translation_mode {
@@ -2967,7 +2981,7 @@ impl LineEditorState {
             return false;
         }
         let rev = session.revision();
-        let res = session.run(Command::new(
+        let res = session.run_on_unlocked(Command::new(
             b"Mark unconfirmed".to_vec(),
             rev,
             selected.clone(),
@@ -3003,7 +3017,7 @@ impl LineEditorState {
 
     /// Toggles `unconfirmed` on the active line and advances to the next line (appending one at EOF).
     pub fn toggle_unconfirmed_and_advance(&mut self, session: &mut DocumentSession) -> bool {
-        if !self.editable || !self.has_line {
+        if !self.can_edit() || !self.has_line {
             return false;
         }
         if !self.translation_mode {
@@ -3086,7 +3100,7 @@ impl LineEditorState {
 
     /// Copies the original text into the translation field (in draft, preserving tag transfer runs when enabled).
     pub fn paste_all_to_translation(&mut self, session: &mut DocumentSession) -> bool {
-        if !self.translation_mode || !self.editable {
+        if !self.translation_mode || !self.can_edit() {
             return false;
         }
         let Some(active) = session.selection().active else {
@@ -3129,7 +3143,7 @@ impl LineEditorState {
         original_end: usize,
         translation_caret: usize,
     ) -> bool {
-        if !self.translation_mode || !self.editable || original_start == original_end {
+        if !self.translation_mode || !self.can_edit() || original_start == original_end {
             return false;
         }
         let orig_u16 = to_utf16(&self.shown_text[0]);
@@ -3157,7 +3171,7 @@ impl LineEditorState {
 
     /// Wraps the active line's original text in `{...}` comments in draft.
     pub fn comment_out_original(&mut self, session: &mut DocumentSession) -> bool {
-        if !self.translation_mode || !self.editable {
+        if !self.translation_mode || !self.can_edit() {
             return false;
         }
         let Some(active) = session.selection().active else {
@@ -3179,7 +3193,7 @@ impl LineEditorState {
         selection_start: usize,
         selection_end: usize,
     ) -> bool {
-        if !self.editable {
+        if !self.can_edit() {
             return false;
         }
         let Some(active) = session.selection().active else {
@@ -3267,7 +3281,7 @@ impl LineEditorState {
 
     /// Accepts all whole-word suggested tag placements on the translation draft (stays in draft).
     pub fn accept_suggested_runs(&mut self, session: &mut DocumentSession) -> bool {
-        if !self.editable {
+        if !self.can_edit() {
             return false;
         }
         let Some(active) = session.selection().active else {
@@ -3573,7 +3587,7 @@ impl LineEditorState {
             let selected = session.selection().selected.clone();
             let rev = session.revision();
             let fmt = d.format;
-            let res = session.run(Command::new(
+            let res = session.run_on_unlocked(Command::new(
                 b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),

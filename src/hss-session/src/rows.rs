@@ -6,7 +6,7 @@ use hikari_grid_core::RowKind;
 use hikari_hss::{
     EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, HssBlock, HssId, TemplateClass, has_karaoke_tags,
 };
-use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId};
+use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
 use std::collections::{BTreeMap, HashSet};
 
 /// Generated Lines by the id of the block that made them, as a compile or a read-back gives them.
@@ -46,15 +46,6 @@ impl HssRowKind {
         };
         GridRowKind { kind, is_part }
     }
-}
-
-/// Why a row can't be edited in place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LockReason {
-    Included,
-    Karaoke,
-    KaraokePart,
-    Generated,
 }
 
 /// What made a generated run, for the run row's "template syl · Romaji".
@@ -162,7 +153,7 @@ impl HssBinding {
     }
 
     fn origin_row(&self, line: &Line, origin: Option<&Origin>, depth: usize) -> RowFacts {
-        let lock = origin.and_then(Self::lock_of);
+        let lock = origin.and_then(Self::lock_of_origin);
         match origin.map(|origin| &origin.kind) {
             _ if line.group == GroupMarker::Description => {
                 RowFacts::line(line.id, HssRowKind::GroupHeader, None, depth)
