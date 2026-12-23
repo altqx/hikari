@@ -18,6 +18,15 @@ pub struct AddedFile {
     pub bytes: Vec<u8>,
 }
 
+/// What is on disk where an added file would go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameOnDisk {
+    Free,
+    SameBytes,
+    /// Something else, or something that can't be read.
+    Taken,
+}
+
 /// Why a `font-file:` or `graphic-file:` isn't in the Document. The entry stays in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingFile {
@@ -38,6 +47,7 @@ struct Loaded {
 pub(crate) struct Attachments {
     loaded: Vec<Loaded>,
     pub missing: Vec<MissingFile>,
+    unsaved: bool,
     sections: Vec<Arc<Section<SharedLine>>>,
 }
 
@@ -62,15 +72,20 @@ fn sections(document: &SubtitleDocument) -> impl Iterator<Item = &Arc<Section<Sh
 
 impl Attachments {
     /// Reads the files the header names, from where includes may come, and attaches them to `document`.
+    ///
+    /// When `source` is unsaved, their entries leave the header, so that a save writes them like any added file.
     pub(crate) fn load(
-        header: &HssHeader,
+        header: &mut HssHeader,
         source: Option<&IncludeSource<'_>>,
         document: &mut SubtitleDocument,
     ) -> Self {
-        let mut out = Self::default();
+        let mut out = Self {
+            unsaved: source.is_some_and(|source| source.unsaved),
+            ..Self::default()
+        };
         let mut room = MAX_TOTAL_INCLUDED_BYTES;
         for kind in KINDS {
-            for entry in entries(header, kind) {
+            for entry in entries(header, kind).clone() {
                 let bytes = match source {
                     Some(source) => source.resolver.load(&entry.path),
                     None => Err(IncludeError::NotFound(entry.path.clone())),
@@ -88,9 +103,14 @@ impl Attachments {
                     Ok(bytes) => {
                         let name = file_name(&entry.path).to_owned();
                         document.add_attachment(kind, name.as_bytes(), &bytes);
+                        if out.unsaved {
+                            entries_mut(header, kind).retain(|held| *held != entry);
+                            header.meta.edited = true;
+                            continue;
+                        }
                         out.loaded.push(Loaded {
                             kind,
-                            entry: entry.clone(),
+                            entry,
                             name,
                             sha256: attachment_file(kind, "", &bytes).sha256,
                         });
@@ -115,8 +135,13 @@ impl Attachments {
     }
 
     /// Writes the header's entries for the files `document` holds and gives the ones to add. Missing files keep theirs.
-    pub(crate) fn reconcile(&self, hss: &mut Draft, document: &SubtitleDocument) -> Vec<AddedFile> {
-        if self.unchanged(document) {
+    pub(crate) fn reconcile(
+        &self,
+        hss: &mut Draft,
+        document: &SubtitleDocument,
+        on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
+    ) -> Vec<AddedFile> {
+        if !self.unsaved && self.unchanged(document) {
             return Vec::new();
         }
         let mut kept = vec![false; self.loaded.len()];
@@ -142,24 +167,32 @@ impl Attachments {
                 entries.remove(at);
             }
         }
-        let mut files = Vec::new();
+        let mut files: Vec<AddedFile> = Vec::new();
         for (kind, mut file, bytes) in added {
             let entries = entries_mut(&mut header, kind);
-            if entries.contains(&file) {
-                continue;
-            }
-            let path = file.path.to_lowercase();
-            if entries
-                .iter()
-                .any(|entry| entry.path.to_lowercase() == path)
-            {
-                file.path = with_suffix(&file.path, &file.sha256[..8]);
-            }
-            entries.push(file.clone());
-            files.push(AddedFile {
-                path: file.path,
-                bytes,
+            let names = [
+                file.path.clone(),
+                with_suffix(&file.path, &file.sha256[..8]),
+                with_suffix(&file.path, &file.sha256),
+            ];
+            let usable = names.iter().find(|name| {
+                let lower = name.to_lowercase();
+                let named_for_another = entries.iter().any(|entry| {
+                    entry.path.to_lowercase() == lower
+                        && (entry.path != **name || entry.sha256 != file.sha256)
+                });
+                !named_for_another && on_disk(name, &bytes) != NameOnDisk::Taken
             });
+            file.path = usable.unwrap_or(&names[2]).clone();
+            if !entries.contains(&file) {
+                entries.push(file.clone());
+            }
+            if !files.iter().any(|added| added.path == file.path) {
+                files.push(AddedFile {
+                    path: file.path,
+                    bytes,
+                });
+            }
         }
         if header != hss.header {
             header.meta.edited = true;

@@ -10,7 +10,8 @@ pub const VIDEO_EXTENSIONS: [&str; 18] = [
     "rmvb", "rm", "3gp", "mpg", "mpeg",
 ];
 
-const SUBTITLE_EXTENSIONS: [&str; 5] = ["ass", "txt", "sub", "srt", "ssa"];
+const SOURCE_EXTENSION: &str = "hss";
+const SUBTITLE_EXTENSIONS: [&str; 6] = [SOURCE_EXTENSION, "ass", "txt", "sub", "srt", "ssa"];
 
 pub fn is_video_extension(extension: &str) -> bool {
     VIDEO_EXTENSIONS.contains(&extension)
@@ -18,6 +19,7 @@ pub fn is_video_extension(extension: &str) -> bool {
 
 /// Searches beside `file` for `<stem>.*` (no subfolders, no hidden files), returning the first matching
 /// video or subtitle file in OS directory order, or `None` when fewer than two entries match.
+/// `<stem>.hss` comes before the subtitles exported from it.
 pub fn find_same_named_file(file: &Path, video: bool) -> Option<PathBuf> {
     let parent = file.parent()?;
     let file_name = file.file_name()?.to_str()?;
@@ -47,19 +49,21 @@ pub fn find_same_named_file(file: &Path, video: bool) -> Option<PathBuf> {
     if matches.len() < 2 {
         return None;
     }
-    for found in matches {
+    if !video {
+        let source = parent.join(format!("{prefix}{SOURCE_EXTENSION}"));
+        if matches.contains(&source) {
+            return Some(source);
+        }
+    }
+    matches.into_iter().find(|found| {
         let name = found.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let ext = name.rfind('.').map_or(name, |dot| &name[dot + 1..]);
-        let is_match = if video {
+        if video {
             is_video_extension(ext)
         } else {
             SUBTITLE_EXTENSIONS.contains(&ext)
-        };
-        if is_match {
-            return Some(found);
         }
-    }
-    None
+    })
 }
 
 /// Authored media property and its resolved filesystem path (when found).

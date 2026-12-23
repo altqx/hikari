@@ -7,7 +7,7 @@ use hikari_subtitle::{
 };
 use std::collections::BTreeSet;
 
-fn translation_mode_on(document: &SubtitleDocument) -> bool {
+pub fn translation_mode_on(document: &SubtitleDocument) -> bool {
     document.script_info(b"TLMode") == Some(b"Yes")
 }
 

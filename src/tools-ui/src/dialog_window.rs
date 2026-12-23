@@ -198,6 +198,7 @@ pub struct DialogLayout {
     footer_rule: bool,
     flush: bool,
     fill: bool,
+    fit_width: bool,
 }
 
 impl DialogLayout {
@@ -210,6 +211,7 @@ impl DialogLayout {
             footer_rule: false,
             flush: false,
             fill: false,
+            fit_width: false,
         }
     }
 
@@ -249,6 +251,13 @@ impl DialogLayout {
         self
     }
 
+    /// Makes the window as wide as its widest row, like a qt-final dialog's `naturalWidth`; the
+    /// width given to [`Self::new`] is then not used. Text that wraps must ask for a width of its own.
+    pub fn fit_width(mut self) -> Self {
+        self.fit_width = true;
+        self
+    }
+
     pub fn render<V: 'static>(
         self,
         title: SharedString,
@@ -263,7 +272,7 @@ impl DialogLayout {
         let margin = if self.flush { 0.0 } else { BODY_MARGIN };
         let width = self.width;
         let viewport = window.viewport_size();
-        let fill = self.fill;
+        let (fill, fit_width) = (self.fill, self.fit_width);
         let mut column = div()
             .id("dialog-column")
             .a11y_dialog(title, false, false)
@@ -272,9 +281,19 @@ impl DialogLayout {
         if fill {
             column = column.size_full();
         } else {
-            column = column.w(width).child(
+            column = if fit_width {
+                column.flex_none()
+            } else {
+                column.w(width)
+            };
+            column = column.child(
                 canvas(
                     move |bounds, window, _| {
+                        let width = if fit_width {
+                            bounds.size.width.ceil()
+                        } else {
+                            width
+                        };
                         let wanted = size(width, bounds.size.height.ceil());
                         if (wanted.height - viewport.height).abs() > px(0.5)
                             || (wanted.width - viewport.width).abs() > px(0.5)
@@ -332,6 +351,7 @@ impl DialogLayout {
         div()
             .relative()
             .size_full()
+            .when(fit_width, |d| d.flex().items_start())
             .ui_font(cx)
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))

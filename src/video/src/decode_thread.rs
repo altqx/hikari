@@ -1,6 +1,7 @@
 use crate::frame::{FramePool, VideoDecodeError, VideoDecoder, VideoFrame};
 use hikari_seams::{Timecodes, VideoMetadata};
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -10,6 +11,38 @@ pub(crate) type Decoded = Result<VideoFrame, VideoDecodeError>;
 pub(crate) enum Order {
     Seek,
     Ahead(u64),
+}
+
+/// A whole picture in the video's own size, for whoever asked for it and not for the screen.
+pub(crate) struct BgraPicture {
+    pub width: u32,
+    pub height: u32,
+    pub stride: usize,
+    pub bgra: Vec<u8>,
+}
+
+fn decode_picture(
+    decoder: &mut dyn VideoDecoder,
+    frame: i64,
+) -> Result<BgraPicture, VideoDecodeError> {
+    let mut bgra = Vec::new();
+    let (width, height, stride) = decoder.decode_bgra(frame, &mut bgra)?;
+    Ok(BgraPicture {
+        width,
+        height,
+        stride,
+        bgra,
+    })
+}
+
+struct PictureOrder {
+    frame: i64,
+    answer: Sender<Result<BgraPicture, VideoDecodeError>>,
+}
+
+enum Job {
+    Decode(Order, i64),
+    Picture(PictureOrder),
 }
 
 pub(crate) struct Finished {
@@ -28,19 +61,24 @@ struct Ahead {
 #[derive(Default)]
 struct Desk {
     seek: Option<i64>,
+    pictures: VecDeque<PictureOrder>,
     ahead: Option<Ahead>,
     last_run: u64,
     room: usize,
     finished: VecDeque<Finished>,
     returned: Vec<Vec<u8>>,
     unused: Vec<VideoFrame>,
+    fallback_reason: Option<String>,
     closing: bool,
 }
 
 impl Desk {
-    fn next_order(&mut self) -> Option<(Order, i64)> {
+    fn next_job(&mut self) -> Option<Job> {
         if let Some(frame) = self.seek.take() {
-            return Some((Order::Seek, frame));
+            return Some(Job::Decode(Order::Seek, frame));
+        }
+        if let Some(picture) = self.pictures.pop_front() {
+            return Some(Job::Picture(picture));
         }
         if self.finished.len() >= self.room {
             return None;
@@ -48,7 +86,7 @@ impl Desk {
         let ahead = self.ahead.as_mut().filter(|a| a.next < a.end)?;
         let frame = ahead.next;
         ahead.next += 1;
-        Some((Order::Ahead(ahead.run), frame))
+        Some(Job::Decode(Order::Ahead(ahead.run), frame))
     }
 
     fn still_wanted(&self, order: Order) -> bool {
@@ -102,6 +140,18 @@ impl DecodeThread {
         &self.keyframes
     }
 
+    /// Decodes `frame` after a waiting seek and before more reading ahead, also when the video closes
+    /// meanwhile.
+    pub fn picture(&self, frame: i64) -> Receiver<Result<BgraPicture, VideoDecodeError>> {
+        let (answer, picture) = channel();
+        let mut desk = lock(&self.shared);
+        if !desk.closing {
+            desk.pictures.push_back(PictureOrder { frame, answer });
+            self.shared.1.notify_all();
+        }
+        picture
+    }
+
     /// From here on [`Self::collect`] returns nothing ordered earlier.
     pub fn seek(&self, frame: i64) {
         let mut desk = lock(&self.shared);
@@ -142,6 +192,10 @@ impl DecodeThread {
         }
     }
 
+    pub fn take_fallback_reason(&self) -> Option<String> {
+        lock(&self.shared).fallback_reason.take()
+    }
+
     /// Everything decoded since the last call, waiting up to `patience` for the first of it.
     pub fn collect(&self, patience: Duration) -> VecDeque<Finished> {
         let mut desk = lock(&self.shared);
@@ -165,14 +219,29 @@ impl Drop for DecodeThread {
     }
 }
 
+struct ClosesDesk<'a>(&'a Shared);
+
+impl Drop for ClosesDesk<'_> {
+    fn drop(&mut self) {
+        let mut desk = lock(self.0);
+        desk.closing = true;
+        desk.pictures.clear();
+    }
+}
+
 fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
+    let _closes = ClosesDesk(shared);
     let mut pool = FramePool::default();
+    let mut playing = false;
     loop {
-        let (order, frame) = {
+        let job = {
             let mut desk = lock(shared);
             loop {
                 if desk.closing {
-                    return;
+                    let Some(picture) = desk.pictures.pop_front() else {
+                        return;
+                    };
+                    break Job::Picture(picture);
                 }
                 for buffer in desk.returned.drain(..) {
                     pool.recycle_vec(buffer);
@@ -180,14 +249,31 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
                 for frame in desk.unused.drain(..) {
                     pool.recycle_frame(frame);
                 }
-                if let Some(next) = desk.next_order() {
+                if let Some(next) = desk.next_job() {
                     break next;
                 }
                 desk = shared.1.wait(desk).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let decoded = decoder.decode_frame(frame, &mut pool);
+        let (order, frame) = match job {
+            Job::Decode(order, frame) => (order, frame),
+            Job::Picture(PictureOrder { frame, answer }) => {
+                let _ = answer.send(decode_picture(decoder.as_mut(), frame));
+                continue;
+            }
+        };
+        let was_playing = std::mem::replace(&mut playing, matches!(order, Order::Ahead(_)));
+        if was_playing && !playing {
+            decoder.playback_paused();
+        }
+        let decoded = if playing {
+            decoder.decode_playing_frame(frame, &mut pool)
+        } else {
+            decoder.decode_frame(frame, &mut pool)
+        };
+        let fallback_reason = decoder.take_fallback_reason();
         let mut desk = lock(shared);
+        desk.fallback_reason = fallback_reason.or(desk.fallback_reason.take());
         if desk.still_wanted(order) {
             if decoded.is_err() && matches!(order, Order::Ahead(_)) {
                 desk.ahead = None;
@@ -222,6 +308,17 @@ impl DecoderSeat {
         match self {
             Self::Here(decoder) => decoder.timecodes(),
             Self::Thread(thread) => &thread.timecodes,
+        }
+    }
+
+    pub fn picture(&mut self, frame: i64) -> Receiver<Result<BgraPicture, VideoDecodeError>> {
+        match self {
+            Self::Here(decoder) => {
+                let (answer, picture) = channel();
+                let _ = answer.send(decode_picture(decoder.as_mut(), frame));
+                picture
+            }
+            Self::Thread(thread) => thread.picture(frame),
         }
     }
 

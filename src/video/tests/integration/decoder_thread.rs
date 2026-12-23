@@ -61,7 +61,9 @@ impl VideoDecoder for GatedDecoder {
         frame: i64,
         out: &mut Vec<u8>,
     ) -> Result<(u32, u32, usize), VideoDecodeError> {
-        self.inner.decode_bgra(frame, out)
+        let size = self.inner.decode_bgra(frame, out)?;
+        out[0] = frame as u8;
+        Ok(size)
     }
 }
 
@@ -189,6 +191,21 @@ fn playback_that_loops_reads_ahead_from_the_start_of_the_loop() {
 }
 
 #[test]
+fn a_picture_of_any_frame_leaves_playback_and_the_screen_alone() {
+    let t0 = Instant::now();
+    let (mut video, gate) = opened(None, t0);
+    assert!(video.play(t0));
+    let ordered = video.order_picture(20, false).expect("order");
+    let _starts = gate.open();
+    play_until_shown(&mut video, 2, t0 + frame_time(2));
+    let taken = ordered.wait().expect("picture");
+    assert_eq!((taken.width, taken.height, taken.bgra[0]), (64, 48, 20));
+    assert!(video.is_playing() && !video.is_seeking());
+    assert_eq!((video.current_frame(), on_screen(&video)), (2, Some(2)));
+    play_until_shown(&mut video, 5, t0 + frame_time(5));
+}
+
+#[test]
 fn a_damaged_frame_fails_only_once_playback_reaches_it() {
     let t0 = Instant::now();
     let (mut video, gate) = opened(Some(3), t0);
@@ -205,11 +222,12 @@ fn a_damaged_frame_fails_only_once_playback_reaches_it() {
 }
 
 #[test]
-fn closing_does_not_wait_for_a_running_decode_or_show_it_later() {
+fn closing_does_not_wait_for_a_running_decode_or_lose_an_ordered_picture() {
     let t0 = Instant::now();
     let (mut video, stuck) = opened(None, t0);
     video.seek_frame(20, t0).expect("seek");
     assert_eq!(stuck.started.recv(), Ok(20));
+    let ordered = video.order_picture(5, false).expect("order");
 
     let (decoder, gate) = gated(None);
     let _starts = gate.open();
@@ -217,6 +235,7 @@ fn closing_does_not_wait_for_a_running_decode_or_show_it_later() {
     finish_seek(&mut video);
     let released = stuck.open();
     assert!(released.recv().is_err(), "the old decoder is dropped");
+    assert_eq!(ordered.wait().expect("picture").bgra[0], 5);
     video.receive().expect("nothing to show");
     assert_eq!(on_screen(&video), Some(0));
 }

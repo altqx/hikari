@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, DispatchPhase,
-    Div, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div, px,
-    size,
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, ClickEvent,
+    ClipboardItem, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Image, ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    Render, ScrollDelta, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, canvas, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -21,15 +21,18 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::controls::ProgressBar;
+use hikari_shell::controls::{
+    Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
+};
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
-    LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, HotkeyWindow, I18nEntity, Keymap,
+    KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, SharedSessionHandle, ShellPreferences,
     ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest,
     VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
-    note_window_panel, open_shortcut_gesture, run_timing_key,
+    note_window_panel, open_shortcut_gesture, program_direction, run_timing_key,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -43,28 +46,24 @@ use hikari_video::properties::{
 use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::timing::VideoFollow;
-use hikari_video::view_model::{
-    video_volume_gain, video_volume_key_step, video_volume_wheel_step, wheel_zoom_percent,
-};
-use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
-use hikari_visual_tools::{ScrollAction, ZoomModel};
+use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
+use hikari_video_panel_fit::{Size as FitSize, SnapAxis, has_no_bars};
+use hikari_visual_tools::ScrollAction;
+use hikari_workspace::RecentFiles;
 use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
-    CapturedRgbaSnapshot, FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR,
-    FULLSCREEN_SETTINGS, VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry,
-    VideoSnapshotClipboardHandle, VideoSnapshotMode, build_video_context_menu,
-    capture_video_snapshot, video_panel_menu,
+    FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
+    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, build_video_context_menu,
+    video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size,
 };
-use crate::hud::{
-    RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
-    format_video_timecode,
-};
+use crate::hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
+use crate::snapshot::{UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode};
 use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
     VideoSourceMeta,
@@ -75,11 +74,16 @@ use crate::transport::{
     VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
 };
 
+mod cover;
+mod fullscreen_overlays;
 mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
+mod readouts;
 mod slider_values;
+mod zoom;
 
+use fullscreen_overlays::FullscreenHint;
 use jump_to::JumpToField;
 
 pub use fullscreen_window::{
@@ -93,53 +97,22 @@ pub const PANEL_VIDEO: &str = "video";
 /// gpui reports three lines for one notch of a mouse wheel.
 const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 
-const MIN_ZOOM: f64 = 0.125;
-const MAX_ZOOM: f64 = 10.0;
+const PAN_THRESHOLD: f64 = 3.0;
 const RECENT_FILES_SHOWN: usize = 20;
 const PICTURE_POLL_INTERVAL: Duration = Duration::from_millis(8);
+const SLOW_SEEK: Duration = Duration::from_millis(250);
 
-/// Selectable zoom presets exposed in the Video panel chrome.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum ZoomPreset {
-    #[default]
-    Fit,
-    Percent50,
-    Percent100,
-    Percent200,
-    Custom(f64),
-}
-
-impl ZoomPreset {
-    pub fn zoom_factor(self) -> f64 {
-        match self {
-            Self::Fit | Self::Percent100 => 1.0,
-            Self::Percent50 => 0.5,
-            Self::Percent200 => 2.0,
-            Self::Custom(z) => z.clamp(MIN_ZOOM, MAX_ZOOM),
-        }
-    }
-
-    pub const fn cycle_next(self) -> Self {
-        match self {
-            Self::Fit => Self::Percent50,
-            Self::Percent50 => Self::Percent100,
-            Self::Percent100 => Self::Percent200,
-            Self::Percent200 | Self::Custom(_) => Self::Fit,
-        }
-    }
-
-    pub fn from_start_percent(percent: i64) -> Self {
-        match percent {
-            p if p <= 0 => Self::Fit,
-            50 => Self::Percent50,
-            100 => Self::Percent100,
-            200 => Self::Percent200,
-            p => Self::Custom((p as f64 / 100.0).clamp(MIN_ZOOM, MAX_ZOOM)),
-        }
+fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
+    match ev.delta {
+        ScrollDelta::Lines(delta) => (
+            f64::from(delta.x) / WHEEL_LINES_PER_NOTCH,
+            f64::from(delta.y) / WHEEL_LINES_PER_NOTCH,
+        ),
+        ScrollDelta::Pixels(delta) => (f64::from(delta.x) / 40.0, f64::from(delta.y) / 40.0),
     }
 }
 
-fn set_integer(id: &'static str, value: i64, cx: &mut App) {
+pub(crate) fn set_integer(id: &'static str, value: i64, cx: &mut App) {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |settings, cx| {
             let _ = settings.set(id, SettingValue::Int(value), cx);
@@ -345,10 +318,14 @@ impl AspectChoice {
 /// `#1672` wheel resize/snap, and transport chrome.
 pub struct VideoPanelView {
     focus_handle: FocusHandle,
+    seek_focus: FocusHandle,
     fullscreen_focus_handle: FocusHandle,
+    copying_snapshot: Option<Task<()>>,
     main_window: Option<AnyWindowHandle>,
     fullscreen_window: Option<AnyWindowHandle>,
     fullscreen_idle_task: Option<Task<()>>,
+    fullscreen_hint: FullscreenHint,
+    fullscreen_hint_task: Option<Task<()>>,
     fullscreen_last_pointer: Option<Point<Pixels>>,
     i18n: Entity<I18nEntity>,
     stage: Rc<RefCell<StageShared>>,
@@ -368,17 +345,13 @@ pub struct VideoPanelView {
     left_press_is_click: bool,
     pause_on_click: bool,
     show_progress_bar: bool,
-    start_zoom_percent: i64,
-    using_start_zoom: bool,
     stopped: bool,
     last_video_open_plan: VideoOpenPlan,
     logged_directshow_fallback: bool,
     last_missing_subtitle_provider: String,
     backend_fallback_logs: Vec<String>,
-    zoom_preset: ZoomPreset,
-    zoom: f64,
-    pan: Point2D,
     aspect_choice: AspectChoice,
+    fitted_shape: Option<f64>,
     matrix_choice: VideoMatrixChoice,
     fullscreen: bool,
     playing: bool,
@@ -387,6 +360,7 @@ pub struct VideoPanelView {
     media_playing_seen: Option<bool>,
     seek_settle: Option<Task<()>>,
     picture_wait: Option<Task<()>>,
+    seek_is_slow: bool,
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
@@ -395,16 +369,17 @@ pub struct VideoPanelView {
     stage_grab: bool,
     stage_hovered: bool,
     middle_drag_moved: bool,
-    render_cost: RenderCostOverlayState,
+    render_cost_shown: bool,
     jump_to: JumpToField,
-    zoom_menu_open: bool,
-    zoom_mode: bool,
-    zoom_menu_dismissed_at: Option<Point<Pixels>>,
+    zoom_menu: Option<Subscription>,
+    zoom_readout_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pinch_scale: f64,
     context_menu_open: bool,
     seek_bounds: SliderBounds,
     volume_bounds: SliderBounds,
     slider_drag: Option<SliderDrag>,
     play_until_ms: Option<i64>,
+    loop_span_ms: Option<(i64, i64)>,
     undecodable_video: Option<String>,
     filters: Vec<VideoFilterEntry>,
     keyframes: Vec<i64>,
@@ -412,6 +387,7 @@ pub struct VideoPanelView {
     vsync_driver: Option<gpui::WindowId>,
     released: bool,
     tool_chrome: Option<VideoToolChrome>,
+    cover: cover::CoverState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -423,7 +399,7 @@ impl Focusable for VideoPanelView {
     }
 }
 
-fn top_bar(id: &'static str, pal: &TransportPalette) -> Stateful<Div> {
+fn top_bar(id: &'static str, dir: LayoutDirection, pal: &TransportPalette) -> Stateful<Div> {
     div()
         .id(id)
         .absolute()
@@ -435,28 +411,10 @@ fn top_bar(id: &'static str, pal: &TransportPalette) -> Stateful<Div> {
         .border_1()
         .border_color(pal.line)
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-}
-
-fn bar_button(id: &'static str, label: SharedString, pal: &TransportPalette) -> Stateful<Div> {
-    let (hover, pressed) = (pal.hover, pal.pressed);
-    div()
-        .id(id)
-        .h(px(26.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(pal.line)
-        .bg(pal.control)
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .child(label.clone())
-        .a11y_button(label)
 }
 
 impl VideoPanelView {
@@ -475,7 +433,6 @@ impl VideoPanelView {
             show_progress_bar,
             initial_render_cost_visible,
             initial_volume_steps,
-            start_zoom_percent,
         ) = if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
                 &settings_handle,
@@ -494,7 +451,6 @@ impl VideoPanelView {
                 s.boolean(ids::VIDEO_PROGRESS_BAR, win),
                 s.boolean(ids::VIDEO_RENDER_COST, win),
                 volume_steps_from_setting(s.integer(ids::VIDEO_VOLUME, win)),
-                s.integer(ids::VIDEO_ZOOM_PERCENT, win),
             )
         } else {
             (
@@ -504,15 +460,16 @@ impl VideoPanelView {
                 true,
                 false,
                 0,
-                0,
             )
         };
-        let initial_zoom_preset = ZoomPreset::from_start_percent(start_zoom_percent);
-        let initial_zoom = initial_zoom_preset.zoom_factor();
-        let mut render_cost = RenderCostOverlayState::default();
-        render_cost.set_visible(initial_render_cost_visible);
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe(
+                &media_handle,
+                |this, _, request: &VideoRequest, cx| {
+                    this.carry_out(*request, cx);
+                },
+            ));
             subscriptions.push(cx.subscribe(
                 &media_handle,
                 |this, entity, event: &MediaSessionChanged, cx| {
@@ -579,10 +536,14 @@ impl VideoPanelView {
 
         Self {
             focus_handle: cx.focus_handle(),
+            seek_focus: cx.focus_handle().tab_stop(true),
             fullscreen_focus_handle: cx.focus_handle(),
+            copying_snapshot: None,
             main_window: None,
             fullscreen_window: None,
             fullscreen_idle_task: None,
+            fullscreen_hint: FullscreenHint::Hidden,
+            fullscreen_hint_task: None,
             fullscreen_last_pointer: None,
             i18n,
             stage: Rc::new(RefCell::new(StageShared::default())),
@@ -602,17 +563,13 @@ impl VideoPanelView {
             left_press_is_click: false,
             pause_on_click,
             show_progress_bar,
-            start_zoom_percent,
-            using_start_zoom: true,
             stopped: false,
             last_video_open_plan: VideoOpenPlan::default(),
             logged_directshow_fallback: false,
             last_missing_subtitle_provider: String::new(),
             backend_fallback_logs: Vec::new(),
-            zoom_preset: initial_zoom_preset,
-            zoom: initial_zoom,
-            pan: Point2D::default(),
             aspect_choice: AspectChoice::Auto,
+            fitted_shape: None,
             matrix_choice: VideoMatrixChoice::Auto,
             fullscreen: false,
             playing: false,
@@ -621,6 +578,7 @@ impl VideoPanelView {
             media_playing_seen: None,
             seek_settle: None,
             picture_wait: None,
+            seek_is_slow: false,
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
             volume_steps: initial_volume_steps,
@@ -629,16 +587,17 @@ impl VideoPanelView {
             stage_grab: false,
             stage_hovered: false,
             middle_drag_moved: false,
-            render_cost,
+            render_cost_shown: initial_render_cost_visible,
             jump_to: JumpToField::default(),
-            zoom_menu_open: false,
-            zoom_mode: false,
-            zoom_menu_dismissed_at: None,
+            zoom_menu: None,
+            zoom_readout_bounds: Rc::default(),
+            pinch_scale: 1.0,
             context_menu_open: false,
             seek_bounds: SliderBounds::default(),
             volume_bounds: SliderBounds::default(),
             slider_drag: None,
             play_until_ms: None,
+            loop_span_ms: None,
             undecodable_video: None,
             filters: Vec::new(),
             keyframes: Vec::new(),
@@ -646,6 +605,7 @@ impl VideoPanelView {
             vsync_driver: None,
             released: false,
             tool_chrome: None,
+            cover: cover::CoverState::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -672,8 +632,7 @@ impl VideoPanelView {
         self.fullscreen_settings = FullscreenSettings::from_settings(settings);
         self.pause_on_click = settings.boolean(ids::VIDEO_PAUSE_ON_CLICK, win);
         self.show_progress_bar = settings.boolean(ids::VIDEO_PROGRESS_BAR, win);
-        self.render_cost
-            .set_visible(settings.boolean(ids::VIDEO_RENDER_COST, win));
+        self.render_cost_shown = settings.boolean(ids::VIDEO_RENDER_COST, win);
         self.volume_steps = volume_steps_from_setting(settings.integer(ids::VIDEO_VOLUME, win));
         self.volume = video_volume_gain(self.volume_steps) as f32;
         if (self.volume - prev_volume).abs() > f32::EPSILON
@@ -681,21 +640,8 @@ impl VideoPanelView {
         {
             source.on_volume_changed(self.volume);
         }
-        let next_start_zoom = settings.integer(ids::VIDEO_ZOOM_PERCENT, win);
-        if next_start_zoom != self.start_zoom_percent {
-            self.start_zoom_percent = next_start_zoom;
-            if self.using_start_zoom {
-                let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
-                self.zoom_preset = preset;
-                self.zoom = preset.zoom_factor();
-                if matches!(preset, ZoomPreset::Fit) {
-                    self.pan = Point2D::default();
-                }
-            }
-        }
         if !prev_snap && self.scroll_settings.snap_enabled() {
-            let last = self.stage.borrow().last_stage_size;
-            self.stage.borrow_mut().pending_snap_stage = last;
+            self.stage.borrow_mut().fit_wanted = true;
         }
     }
 
@@ -710,17 +656,7 @@ impl VideoPanelView {
         self.local_source = source;
         if opening {
             let _ = self.resolve_active_backends(cx);
-            if self.using_start_zoom {
-                let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
-                self.zoom_preset = preset;
-                self.zoom = preset.zoom_factor();
-                self.pan = Point2D::default();
-            }
-        } else {
-            self.using_start_zoom = true;
         }
-        let last = self.stage.borrow().last_stage_size;
-        self.stage.borrow_mut().pending_snap_stage = last;
         cx.notify();
     }
 
@@ -753,8 +689,7 @@ impl VideoPanelView {
         let newly_snapping = !self.scroll_settings.snap_enabled() && settings.snap_enabled();
         self.scroll_settings = settings;
         if newly_snapping {
-            let last = self.stage.borrow().last_stage_size;
-            self.stage.borrow_mut().pending_snap_stage = last;
+            self.stage.borrow_mut().fit_wanted = true;
         }
         cx.notify();
     }
@@ -769,18 +704,6 @@ impl VideoPanelView {
 
     pub fn paint_stats(&self) -> StagePaintStats {
         self.stage.borrow().stats.clone()
-    }
-
-    pub fn zoom(&self) -> f64 {
-        self.zoom
-    }
-
-    pub fn zoom_preset(&self) -> ZoomPreset {
-        self.zoom_preset
-    }
-
-    pub fn pan(&self) -> Point2D {
-        self.pan
     }
 
     pub fn aspect_choice(&self) -> AspectChoice {
@@ -807,7 +730,7 @@ impl VideoPanelView {
         FullscreenBarState {
             awake: self.fullscreen_bar_awake,
             playing: self.playing,
-            menu_open: self.context_menu_open || self.zoom_menu_open || self.is_jump_to_open(),
+            menu_open: self.context_menu_open || self.zoom_menu.is_some() || self.is_jump_to_open(),
             pointer_over_bar: self.fullscreen_pointer_over_bar,
         }
     }
@@ -876,10 +799,6 @@ impl VideoPanelView {
             self.restart_fullscreen_idle_timer(cx);
         }
         cx.notify();
-    }
-
-    pub fn start_zoom_percent(&self) -> i64 {
-        self.start_zoom_percent
     }
 
     pub fn last_video_open_plan(&self) -> &VideoOpenPlan {
@@ -1013,56 +932,32 @@ impl VideoPanelView {
     }
 
     pub fn step_volume_key(&mut self, up: bool, cx: &mut Context<Self>) -> bool {
-        let Some(next) = video_volume_key_step(self.volume_steps, up) else {
+        if !self.has_video(cx) {
             return false;
-        };
-        self.volume_steps = next;
-        self.set_volume(video_volume_gain(next) as f32, cx);
-        true
+        }
+        let next = video_volume_key_step(self.volume_steps, up);
+        self.change_volume(next, cx)
     }
 
     pub fn step_volume_wheel(&mut self, steps: i32, cx: &mut Context<Self>) -> bool {
-        let Some(next) = video_volume_wheel_step(self.volume_steps, steps) else {
+        if steps == 0 || !self.has_video(cx) {
+            return false;
+        }
+        let next = video_volume_wheel_step(self.volume_steps, steps);
+        self.change_volume(next, cx)
+    }
+
+    fn change_volume(&mut self, steps: Option<i32>, cx: &mut Context<Self>) -> bool {
+        let Some(steps) = steps else {
             return false;
         };
-        self.volume_steps = next;
-        self.set_volume(video_volume_gain(next) as f32, cx);
+        self.set_volume_steps(steps, cx);
+        set_integer(ids::VIDEO_VOLUME, i64::from(steps), cx);
         true
-    }
-
-    pub fn is_zoomed_or_panned(&self) -> bool {
-        !matches!(self.zoom_preset, ZoomPreset::Fit)
-            || (self.zoom - 1.0).abs() > 1e-6
-            || self.pan.x.abs() > 1e-6
-            || self.pan.y.abs() > 1e-6
-    }
-
-    pub fn zoom_readout_percent(&self) -> i32 {
-        (self.zoom * 100.0).round() as i32
     }
 
     pub fn zoom_readout_text(&self, cx: &App) -> String {
         self.zoom_label(cx).to_string()
-    }
-
-    pub fn is_zoom_menu_open(&self) -> bool {
-        self.zoom_menu_open
-    }
-
-    pub fn toggle_zoom_menu(&mut self, cx: &mut Context<Self>) {
-        self.zoom_menu_open = !self.zoom_menu_open;
-        cx.notify();
-    }
-
-    pub fn close_zoom_menu(&mut self, cx: &mut Context<Self>) {
-        if self.zoom_menu_open {
-            self.zoom_menu_open = false;
-            if self.fullscreen {
-                self.fullscreen_bar_awake = true;
-                self.restart_fullscreen_idle_timer(cx);
-            }
-            cx.notify();
-        }
     }
 
     pub fn timecode_text(&self) -> String {
@@ -1080,12 +975,13 @@ impl VideoPanelView {
         .to_string()
     }
 
-    pub fn render_cost_overlay(&self) -> &RenderCostOverlayState {
-        &self.render_cost
+    pub fn render_cost_shown(&self) -> bool {
+        self.render_cost_shown
     }
 
     pub fn toggle_render_cost(&mut self, cx: &mut Context<Self>) -> bool {
-        let visible = self.render_cost.toggle();
+        let visible = !self.render_cost_shown;
+        self.render_cost_shown = visible;
         if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
             && handle.read(cx).boolean(ids::VIDEO_RENDER_COST, WindowId(0)) != visible
         {
@@ -1095,18 +991,6 @@ impl VideoPanelView {
         }
         cx.notify();
         visible
-    }
-
-    pub fn record_render_cost(&mut self, sample: RenderCostSample, cx: &mut Context<Self>) {
-        self.render_cost.record(sample);
-        if self.render_cost.is_visible() {
-            cx.notify();
-        }
-    }
-
-    pub fn render_cost_text(&self, cx: &App) -> String {
-        self.render_cost
-            .formatted_text(self.i18n.read(cx).runtime())
     }
 
     /// Returns the 5 transport button icons tinted with the live theme foreground colour.
@@ -1148,12 +1032,12 @@ impl VideoPanelView {
             &default_km
         };
         let recent = |id: &str| -> Vec<String> {
-            cx.try_global::<SettingsHandle>()
-                .map(|settings| settings.0.read(cx).list(id, WindowId(0)))
-                .unwrap_or_default()
-                .into_iter()
-                .take(RECENT_FILES_SHOWN)
-                .collect()
+            let mut files = RecentFiles::new();
+            if let Some(settings) = cx.try_global::<SettingsHandle>() {
+                files.set(settings.0.read(cx).list(id, WindowId(0)));
+            }
+            let shown = files.entries().iter().take(RECENT_FILES_SHOWN);
+            shown.cloned().collect()
         };
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
@@ -1164,7 +1048,7 @@ impl VideoPanelView {
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
-            render_cost_visible: self.render_cost.is_visible(),
+            render_cost_visible: self.render_cost_shown,
             monitor_count: cx
                 .try_global::<VideoMonitors>()
                 .map_or(1, |m| (m.count)(cx)),
@@ -1181,85 +1065,82 @@ impl VideoPanelView {
         })
     }
 
+    /// Copies a snapshot of the shown frame and returns its size.
+    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+        let snapshot = self.capture_snapshot(mode, cx)?;
+        let size = (snapshot.width, snapshot.height);
+        write_picture_to_clipboard(snapshot.encode_png()?, cx);
+        Ok(size)
+    }
+
+    /// Like [`Self::copy_snapshot`], but the picture reaches the clipboard a moment later unless
+    /// another one is copied first.
+    pub fn copy_snapshot_in_background(
+        &mut self,
+        mode: VideoSnapshotMode,
+        cx: &mut Context<Self>,
+    ) -> Result<(u32, u32), String> {
+        let snapshot = self.capture_snapshot(mode, cx)?;
+        let size = (snapshot.width, snapshot.height);
+        let png = cx.background_spawn(async move { snapshot.encode_png() });
+        self.copying_snapshot = Some(cx.spawn(async move |_, cx| match png.await {
+            Ok(png) => cx.update(|cx| write_picture_to_clipboard(png, cx)),
+            Err(err) => eprintln!("copying a snapshot failed: {err}"),
+        }));
+        Ok(size)
+    }
+
+    /// Takes a snapshot of the shown frame and creates its file beside the video.
+    pub fn new_snapshot_file(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<UnsavedSnapshot, String> {
+        let snapshot = self.capture_snapshot(mode, cx)?;
+        let path = self
+            .active_source(cx)
+            .and_then(|source| source.next_snapshot_path())
+            .ok_or("the video has no folder to save to")?;
+        UnsavedSnapshot::create(snapshot, path)
+    }
+
     /// The shown frame in `mode`.
     pub fn capture_snapshot(
         &self,
         mode: VideoSnapshotMode,
         cx: &App,
-    ) -> Result<CapturedRgbaSnapshot, String> {
-        let source = self
-            .active_source(cx)
-            .ok_or_else(|| "no active video source".to_owned())?;
-        let vf = source.current_video_frame();
-        let sf = source.current_subtitle_overlay();
-        capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())
+    ) -> Result<VideoSnapshot, String> {
+        self.active_source(cx)
+            .and_then(|source| source.snapshot(mode))
+            .ok_or_else(|| "no paused video frame to take".to_owned())
     }
 
-    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
-    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
-        let snap = self.capture_snapshot(mode, cx)?;
-        let dims = (snap.width, snap.height);
-        if let Some(cb) = cx.try_global::<VideoSnapshotClipboardHandle>() {
-            cb.0.write_snapshot(&snap)?;
+    fn seek_bar_key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.modifiers.modified() {
+            return;
         }
-        Ok(dims)
-    }
-
-    /// Captures a snapshot in `mode` and writes a PNG atomically to `path` (refusing symlinks).
-    pub fn save_snapshot_png(
-        &self,
-        mode: VideoSnapshotMode,
-        path: &Path,
-        cx: &App,
-    ) -> Result<(u32, u32), String> {
-        let snap = self.capture_snapshot(mode, cx)?;
-        snap.save_png_atomic(path)?;
-        Ok((snap.width, snap.height))
-    }
-
-    /// Handles keyboard navigation while the seek bar slider has focus (`Right`, `Left`, `Home`,
-    /// `End`, `PageDown` -> next keyframe, `PageUp` -> previous keyframe).
-    pub fn seek_bar_handle_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let max_frame = self
+        let last_frame = self
             .active_meta(cx)
             .map_or(0, |m| m.frame_count.saturating_sub(1).max(0));
-        match ev.keystroke.key.as_str() {
-            "right" => {
-                self.step_frame(1, cx);
-                true
-            }
+        let target = match ev.keystroke.key.as_str() {
             "left" => {
                 self.step_frame(-1, cx);
-                true
+                None
             }
-            "home" => {
-                self.seek_to_frame(0, cx);
-                true
+            "right" => {
+                self.step_frame(1, cx);
+                None
             }
-            "end" => {
-                self.seek_to_frame(max_frame, cx);
-                true
-            }
-            "pagedown" => {
-                if let Some(&next) = self.keyframes.iter().find(|&&k| k > self.current_frame) {
-                    self.seek_to_frame(next, cx);
-                }
-                true
-            }
-            "pageup" => {
-                if let Some(&prev) = self
-                    .keyframes
-                    .iter()
-                    .rev()
-                    .find(|&&k| k < self.current_frame)
-                {
-                    self.seek_to_frame(prev, cx);
-                }
-                true
-            }
-            _ => false,
+            "pageup" => self.adjacent_keyframe(false),
+            "pagedown" => self.adjacent_keyframe(true),
+            "home" => Some(0),
+            "end" => Some(last_frame),
+            _ => return,
+        };
+        if let Some(frame) = target {
+            self.seek_to_frame(frame, cx);
         }
+        cx.stop_propagation();
     }
 
     fn active_source(&self, cx: &App) -> Option<Arc<dyn VideoFrameSource>> {
@@ -1278,6 +1159,19 @@ impl VideoPanelView {
 
     fn active_meta(&self, cx: &App) -> Option<VideoSourceMeta> {
         self.active_source(cx).and_then(|s| s.metadata())
+    }
+
+    fn shown_height_over_width(&self, cx: &App) -> Option<f64> {
+        self.active_meta(cx)?
+            .fit_aspect_height_over_width(self.aspect_choice.override_ratio())
+    }
+
+    fn ask_fit_for_new_shape(&mut self, cx: &App) {
+        let shape = self.shown_height_over_width(cx);
+        if self.fitted_shape != shape {
+            self.fitted_shape = shape;
+            self.stage.borrow_mut().fit_wanted = true;
+        }
     }
 
     /// Overrides the panel keymap used when resolving Video / Global keystrokes; pass `None` to
@@ -1313,6 +1207,16 @@ impl VideoPanelView {
         }
     }
 
+    fn shortcut_text(&self, action: &str, cx: &App) -> Option<String> {
+        let window = Some(HotkeyWindow::Video);
+        let keys = match (&self.local_keymap, cx.try_global::<KeymapHandle>()) {
+            (Some(keymap), _) => keymap.display_shortcut_for(action, window),
+            (None, Some(keymap)) => keymap.0.read(cx).display_shortcut_for(action, window),
+            (None, None) => None,
+        };
+        keys.filter(|keys| !keys.is_empty())
+    }
+
     /// Returns the live tooltip for the Video Stop button (`VIDEO_STOP`).
     pub fn stop_button_tooltip(&self, cx: &App) -> String {
         self.button_tooltip("video-stop", "VIDEO_STOP", cx)
@@ -1330,62 +1234,6 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) -> bool {
         modifiers.shift && open_shortcut_gesture(action, window, cx)
-    }
-
-    pub fn set_zoom_preset(&mut self, preset: ZoomPreset, cx: &mut Context<Self>) {
-        self.using_start_zoom = false;
-        self.zoom_preset = preset;
-        self.zoom = match preset {
-            ZoomPreset::Percent50 | ZoomPreset::Percent100 | ZoomPreset::Percent200 => self
-                .zoom_for_source_scale(preset.zoom_factor())
-                .unwrap_or_else(|| preset.zoom_factor()),
-            ZoomPreset::Fit | ZoomPreset::Custom(_) => preset.zoom_factor(),
-        };
-        if matches!(preset, ZoomPreset::Fit) {
-            self.pan = Point2D::default();
-        }
-        cx.notify();
-    }
-
-    pub fn set_zoom(&mut self, zoom: f64, cx: &mut Context<Self>) {
-        self.using_start_zoom = false;
-        let clamped = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        self.zoom = clamped;
-        self.zoom_preset = ZoomPreset::Custom(clamped);
-        cx.notify();
-    }
-
-    pub fn apply_start_zoom(&mut self, cx: &mut Context<Self>) {
-        self.using_start_zoom = true;
-        let preset = ZoomPreset::from_start_percent(self.start_zoom_percent);
-        self.zoom_preset = preset;
-        self.zoom = preset.zoom_factor();
-        self.pan = Point2D::default();
-        cx.notify();
-    }
-
-    pub fn set_zoom_device_pixels(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
-        let scale = f64::from(scale_factor.max(0.25));
-        let zoom = self
-            .zoom_for_source_scale(1.0 / scale)
-            .unwrap_or(1.0 / scale);
-        self.set_zoom(zoom, cx);
-    }
-
-    /// The fit-relative zoom that shows `logical_per_source` logical pixels per video pixel.
-    fn zoom_for_source_scale(&self, logical_per_source: f64) -> Option<f64> {
-        let viewport = self.viewport();
-        if viewport.video_width <= 0 || !viewport.image_rect.is_valid() || viewport.zoom <= 0.0 {
-            return None;
-        }
-        let fit_width = viewport.image_rect.width / viewport.zoom;
-        let zoom = logical_per_source * f64::from(viewport.video_width) / fit_width;
-        Some(zoom.clamp(MIN_ZOOM, MAX_ZOOM))
-    }
-
-    pub fn zoom_by_step(&mut self, notches: f64, cx: &mut Context<Self>) {
-        let factor = (1.0 + 0.125 * notches).clamp(MIN_ZOOM, MAX_ZOOM);
-        self.set_zoom(self.zoom * factor, cx);
     }
 
     pub fn set_association_offer(
@@ -1425,7 +1273,7 @@ impl VideoPanelView {
         let indexing = self.indexing.as_ref()?;
         let title = self.t("video-indexing-video", cx);
         Some(
-            top_bar("video-indexing", pal)
+            top_bar("video-indexing", program_direction(cx), pal)
                 .child(title.clone())
                 .child(
                     div().flex_1().child(
@@ -1434,9 +1282,8 @@ impl VideoPanelView {
                     ),
                 )
                 .child(
-                    bar_button("video-cancel-indexing", self.t("video-cancel", cx), pal)
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            cx.stop_propagation();
+                    Button::new("video-cancel-indexing", self.t("video-cancel", cx)).on_click(
+                        |_, window, cx| {
                             window.defer(cx, |window, cx| {
                                 let _ = CommandRegistry::dispatch_global(
                                     CANCEL_VIDEO_OPEN_COMMAND,
@@ -1445,7 +1292,8 @@ impl VideoPanelView {
                                     cx,
                                 );
                             });
-                        }),
+                        },
+                    ),
                 ),
         )
     }
@@ -1485,40 +1333,24 @@ impl VideoPanelView {
         let report_only = prompt.associated_label.is_empty() && prompt.directory_label.is_empty();
         let mut actions = div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .flex_wrap()
             .items_center()
             .gap(px(6.0));
         if !report_only {
-            let checked = self.offer_apply_to_all;
+            let panel = cx.entity().downgrade();
             actions = actions.child(
-                div()
-                    .id("video-association-apply-to-all")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .size(px(16.0))
-                            .rounded(px(3.0))
-                            .border_1()
-                            .border_color(pal.line)
-                            .bg(if checked { pal.accent } else { pal.field })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(checked.then_some("✓")),
-                    )
-                    .child(self.t("documents-apply-to-all", cx))
-                    .a11y_checkbox(self.t("documents-apply-to-all", cx), checked)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            cx.stop_propagation();
-                            this.offer_apply_to_all = !this.offer_apply_to_all;
-                            cx.notify();
-                        }),
-                    ),
+                CheckBox::new(
+                    "video-association-apply-to-all",
+                    self.t("documents-apply-to-all", cx),
+                )
+                .checked(self.offer_apply_to_all)
+                .on_toggle(move |checked, _, cx| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.offer_apply_to_all = checked;
+                        cx.notify();
+                    });
+                }),
             );
         }
         let dismiss = if report_only {
@@ -1543,17 +1375,17 @@ impl VideoPanelView {
             if label.is_empty() {
                 continue;
             }
-            actions = actions.child(bar_button(id, label, pal).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
+            actions = actions.child(Button::new(id, label).on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
                     this.answer_association_offer(answer, window, cx);
-                }),
-            ));
+                },
+            )));
         }
         Some(
-            top_bar("video-association-offer", pal)
+            top_bar("video-association-offer", program_direction(cx), pal)
                 .flex_wrap()
+                .p(px(8.0))
+                .gap(px(5.0))
                 .child(
                     div()
                         .flex_1()
@@ -1590,62 +1422,10 @@ impl VideoPanelView {
         })
     }
 
-    pub fn is_zoom_mode(&self, cx: &App) -> bool {
-        self.zoom_mode && self.has_video(cx)
-    }
-
-    /// `GLOBAL_VIDEO_ZOOM`: with the Aegisub 3.5 model, zooms to `video.zoomPercent` or resets an
-    /// existing zoom; with the legacy model, enters or leaves zoom mode.
-    pub fn toggle_zoom_mode(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.has_video(cx) {
-            return false;
-        }
-        let option = cx.try_global::<SettingsHandle>().map_or(200, |h| {
-            h.0.read(cx).integer(ids::VIDEO_ZOOM_PERCENT, WindowId(0))
-        });
-        let percent = option as f64 / 100.0;
-        let zoom = if (1.0..=11.0).contains(&percent) {
-            percent
-        } else {
-            2.0
-        };
-        if self.scroll_settings.model == ZoomModel::Aegisub35 {
-            if self.is_zoomed_or_panned() {
-                self.reset_zoom_and_pan(cx);
-            } else {
-                self.set_zoom(zoom, cx);
-            }
-            return true;
-        }
-        self.zoom_mode = !self.zoom_mode;
-        if self.zoom_mode && !self.is_zoomed_or_panned() {
-            self.set_zoom(zoom, cx);
-        }
-        cx.notify();
-        true
-    }
-
-    pub fn reset_zoom_and_pan(&mut self, cx: &mut Context<Self>) {
-        self.using_start_zoom = false;
-        self.zoom_preset = ZoomPreset::Fit;
-        self.zoom = 1.0;
-        self.pan = Point2D::default();
-        cx.notify();
-    }
-
-    pub fn set_pan(&mut self, pan: Point2D, cx: &mut Context<Self>) {
-        self.pan = pan;
-        cx.notify();
-    }
-
     pub fn set_aspect_choice(&mut self, choice: AspectChoice, cx: &mut Context<Self>) {
         self.aspect_choice = choice;
         if let Some(source) = self.active_source(cx) {
             source.on_aspect_override_changed(choice.override_ratio());
-        }
-        if self.scroll_settings.snap_enabled() {
-            let last = self.stage.borrow().last_stage_size;
-            self.stage.borrow_mut().pending_snap_stage = last;
         }
         cx.notify();
     }
@@ -1683,6 +1463,9 @@ impl VideoPanelView {
         {
             self.main_window = Some(win.window_handle());
         }
+        if !self.fullscreen {
+            self.show_fullscreen_hint(cx);
+        }
         if !self.fullscreen
             && let Some(settings) = cx.try_global::<SettingsHandle>()
         {
@@ -1696,7 +1479,7 @@ impl VideoPanelView {
         self.fullscreen = true;
         self.fullscreen_bar_awake = true;
         self.fullscreen_last_pointer = None;
-        self.stage.borrow_mut().pending_snap_stage = None;
+        self.stage.borrow_mut().fit_wanted = false;
         self.restart_fullscreen_idle_timer(cx);
         let panel = cx.entity();
         let main_window = self.main_window;
@@ -1814,13 +1597,17 @@ impl VideoPanelView {
 
     /// Shows the last frame before `ms`, where a line that ends then is still shown.
     pub fn seek_to_end_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
+        self.seek_to_frame(self.last_frame_before_ms(ms, cx), cx);
+    }
+
+    fn last_frame_before_ms(&self, ms: i64, cx: &App) -> i64 {
         let frame = match self.active_meta(cx) {
             Some(meta) if self.frame_pts_ms(meta.frame_count - 1, cx) < Some(ms) => {
                 meta.frame_count - 1
             }
             _ => self.first_frame_at_ms(ms, cx) - 1,
         };
-        self.seek_to_frame(frame.max(0), cx);
+        frame.max(0)
     }
 
     pub fn exit_fullscreen_in_window(
@@ -1833,7 +1620,7 @@ impl VideoPanelView {
         }
         if self.playing {
             self.playing = false;
-            self.play_until_ms = None;
+            self.play_on_to_the_end();
             self.vsync_driver = None;
             self.adopt_presented_frame(cx);
             if let Some(source) = self.active_source(cx) {
@@ -1842,17 +1629,21 @@ impl VideoPanelView {
         }
         self.fullscreen = false;
         self.fullscreen_monitor = None;
+        self.hide_fullscreen_hint();
         self.fullscreen_idle_task = None;
         self.fullscreen_bar_awake = false;
         self.fullscreen_last_pointer = None;
         self.fullscreen_pointer_over_bar = false;
         self.context_menu_open = false;
-        self.zoom_menu_open = false;
+        self.zoom_menu = None;
         self.slider_drag = None;
+        let shape = self.shown_height_over_width(cx);
+        let same_shape = self.fitted_shape == shape;
+        self.fitted_shape = shape;
         {
             let mut stage = self.stage.borrow_mut();
-            stage.pending_snap_stage = None;
-            stage.suppress_next_snap = true;
+            stage.fit_wanted = false;
+            stage.suppress_next_snap = same_shape;
         }
         let fs_win = self.fullscreen_window.take();
         let main_win = self.main_window;
@@ -1964,6 +1755,7 @@ impl VideoPanelView {
     pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.playing = !self.playing;
         self.stopped &= !self.playing;
+        self.play_on_to_the_end();
         if !self.playing {
             self.adopt_presented_frame(cx);
         }
@@ -1978,10 +1770,26 @@ impl VideoPanelView {
         cx.notify();
     }
 
+    /// Back to the first frame: pauses a playing video there, and plays a paused one from there.
+    pub fn restart_toggled(&mut self, cx: &mut Context<Self>) {
+        if self.playing {
+            self.toggle_play_pause_opt(None, cx);
+            self.seek_to_frame(0, cx);
+        } else {
+            self.seek_to_frame(0, cx);
+            self.toggle_play_pause_opt(None, cx);
+        }
+    }
+
+    fn play_on_to_the_end(&mut self) {
+        self.play_until_ms = None;
+        self.loop_span_ms = None;
+    }
+
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         self.playing = false;
         self.stopped = true;
-        self.play_until_ms = None;
+        self.play_on_to_the_end();
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
@@ -2034,6 +1842,12 @@ impl VideoPanelView {
             "VIDEO_5_SECONDS_BACKWARD" => self.seek_delta_ms(-5_000, cx),
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
+            "VIDEO_VOLUME_PLUS" => {
+                self.step_volume_key(true, cx);
+            }
+            "VIDEO_VOLUME_MINUS" => {
+                self.step_volume_key(false, cx);
+            }
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
             "video.menu.openEditor" => {
                 self.leave_fullscreen_for(FullscreenLeave::OpenEditor, window, cx);
@@ -2050,16 +1864,13 @@ impl VideoPanelView {
                 let _ = self.cycle_fullscreen_bar_mode(cx);
             }
             "GLOBAL_RESET_VIDEO_ZOOM" => self.reset_zoom_and_pan(cx),
-            "GLOBAL_VIDEO_ZOOM_FIT" => self.set_zoom_preset(ZoomPreset::Fit, cx),
-            "GLOBAL_VIDEO_ZOOM_50" => self.set_zoom_preset(ZoomPreset::Percent50, cx),
-            "GLOBAL_VIDEO_ZOOM_100" => self.set_zoom_preset(ZoomPreset::Percent100, cx),
-            "GLOBAL_VIDEO_ZOOM_200" => self.set_zoom_preset(ZoomPreset::Percent200, cx),
-            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS" => {
-                let scale = window.map_or(1.0, |w| w.scale_factor());
-                self.set_zoom_device_pixels(scale, cx);
-            }
-            "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_by_step(1.0, cx),
-            "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_by_step(-1.0, cx),
+            "GLOBAL_VIDEO_ZOOM_FIT" => self.reset_zoom_and_pan(cx),
+            "GLOBAL_VIDEO_ZOOM_50" => self.zoom_to_percent(50.0, cx),
+            "GLOBAL_VIDEO_ZOOM_100" => self.zoom_to_percent(100.0, cx),
+            "GLOBAL_VIDEO_ZOOM_200" => self.zoom_to_percent(200.0, cx),
+            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS" => self.zoom_to_device_pixels(cx),
+            "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_step(1, cx),
+            "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_step(-1, cx),
             registered
                 if cx
                     .try_global::<CommandRegistry>()
@@ -2092,12 +1903,25 @@ impl VideoPanelView {
         if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
             return;
         }
+        let mut last_picture = self.active_source(cx).and_then(|s| s.presented_frame());
+        let mut last_picture_at = cx.background_executor().now();
         self.picture_wait = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PICTURE_POLL_INTERVAL).await;
+                let now = cx.background_executor().now();
                 let waiting = this.update(cx, |view, cx| {
                     view.poll_vsync_now(cx);
                     let waiting = !view.playing && view.is_seeking(cx);
+                    let picture = view.active_source(cx).and_then(|s| s.presented_frame());
+                    if last_picture != picture {
+                        last_picture = picture;
+                        last_picture_at = now;
+                    }
+                    let slow = waiting && now - last_picture_at >= SLOW_SEEK;
+                    if view.seek_is_slow != slow {
+                        view.seek_is_slow = slow;
+                        cx.notify();
+                    }
                     if !waiting {
                         view.picture_wait = None;
                     }
@@ -2136,6 +1960,9 @@ impl VideoPanelView {
             .as_ref()
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
+        if self.loop_span_ms.is_some() {
+            self.play_on_to_the_end();
+        }
         self.current_frame = clamped;
         if let Some(ms) = self.frame_pts_ms(clamped, cx) {
             self.pts_ms = ms;
@@ -2170,9 +1997,14 @@ impl VideoPanelView {
     }
 
     fn report_shown_frame(&mut self, cx: &mut Context<Self>) {
-        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id())
-            || self.is_seeking(cx)
-        {
+        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+            return;
+        }
+        let loops = self.playing && self.loop_span_ms.is_some();
+        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            media.update(cx, |media, cx| media.set_video_loops(loops, cx));
+        }
+        if self.is_seeking(cx) {
             return;
         }
         let Some(frame) = self.shown_frame(cx) else {
@@ -2247,6 +2079,14 @@ impl VideoPanelView {
         if playing && ready {
             self.adopt_presented_frame(cx);
         }
+        if let Some(reason) = self
+            .active_source(cx)
+            .and_then(|s| s.take_fallback_reason())
+        {
+            let title = self.t("video-play-video", cx);
+            let text = self.t1("video-plays-without-graphics-card", &reason, cx);
+            hikari_shell::log_line(cx, hikari_shell::LogSeverity::Info, title, text);
+        }
         if self.playing
             && let Some(frame) = self.active_source(cx).and_then(|s| s.failed_frame())
         {
@@ -2254,9 +2094,12 @@ impl VideoPanelView {
             self.play_until_ms = None;
             self.report_undecodable_frame(frame, cx);
         }
+        let loop_span = self.loop_span_ms;
+        let mut span_ended = false;
         if self.playing && self.active_source(cx).is_some_and(|s| s.ended()) {
+            span_ended = true;
             self.playing = false;
-            self.play_until_ms = None;
+            self.play_on_to_the_end();
             self.adopt_presented_frame(cx);
             cx.notify();
         }
@@ -2268,10 +2111,14 @@ impl VideoPanelView {
             && !self.is_seeking(cx)
             && next_frame_ms >= end_ms
         {
+            span_ended = true;
             self.play_until_ms = None;
             if self.playing {
                 self.toggle_play_pause_opt(None, cx);
             }
+        }
+        if span_ended && let Some((start_ms, end_ms)) = loop_span {
+            self.loop_span(start_ms, end_ms, None, cx);
         }
         if ready {
             cx.notify();
@@ -2279,13 +2126,18 @@ impl VideoPanelView {
         ready
     }
 
+    fn video_name(&self, cx: &App) -> String {
+        let label = self.active_meta(cx).map(|meta| meta.path_label);
+        let name = label.as_deref().map(Path::new).and_then(Path::file_name);
+        name.unwrap_or_default().to_string_lossy().into_owned()
+    }
+
     fn report_undecodable_frame(&mut self, frame: i64, cx: &mut Context<Self>) {
         let video = self.active_meta(cx).map(|meta| meta.path_label);
         if self.undecodable_video == video {
             return;
         }
-        let name = video.as_deref().map(Path::new).and_then(Path::file_name);
-        let name = name.unwrap_or_default().to_string_lossy();
+        let name = self.video_name(cx);
         let text = self.t2("video-can-t-decode-frame-of", &frame.to_string(), &name, cx);
         let title = self.t("video-play-video", cx);
         self.undecodable_video = video;
@@ -2322,6 +2174,58 @@ impl VideoPanelView {
         });
     }
 
+    pub(crate) fn resize_from_drawn_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The dock only stores the sizes of a border drag when it ends.
+        if self.fullscreen || cx.has_active_drag() {
+            return;
+        }
+        let (stage, fit_wanted, notches) = {
+            let mut shared = self.stage.borrow_mut();
+            (
+                shared.last_stage_size,
+                std::mem::take(&mut shared.fit_wanted),
+                std::mem::take(&mut shared.wanted_notches),
+            )
+        };
+        let Some(stage) = stage else { return };
+        let resized = notches != 0.0 && self.resize_by_notches(stage, notches, window, cx);
+        if fit_wanted && !resized {
+            self.apply_snap_if_enabled(stage, window, cx);
+        }
+    }
+
+    fn resize_by_notches(
+        &mut self,
+        stage: FitSize,
+        notches: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(aspect) = self.shown_height_over_width(cx) else {
+            return false;
+        };
+        let Some(sink) = self.active_resize_sink(cx) else {
+            return false;
+        };
+        let Some(ctx) = sink.resize_context(PANEL_VIDEO, stage, window, cx) else {
+            return false;
+        };
+        let shown = self.viewport().image_rect;
+        let displayed = if shown.is_valid() {
+            FitSize {
+                width: shown.width.round().max(1.0) as i32,
+                height: shown.height.round().max(1.0) as i32,
+            }
+        } else {
+            stage
+        };
+        let target_panel = compute_wheel_panel_size(displayed, aspect, notches, ctx);
+        let resizes = target_panel != ctx.panel_size_from_stage(stage);
+        self.stage.borrow_mut().suppress_next_snap = resizes && ctx.axis != SnapAxis::Both;
+        resize_after_update(sink, target_panel, window, cx);
+        resizes
+    }
+
     /// Snaps the Video panel to eliminate bars when `#1672` snap is enabled and a video is open.
     pub fn apply_snap_if_enabled(
         &mut self,
@@ -2332,24 +2236,22 @@ impl VideoPanelView {
         if !self.scroll_settings.snap_enabled() {
             return false;
         }
-        let Some(meta) = self.active_meta(cx) else {
+        let Some(aspect) = self.shown_height_over_width(cx) else {
             return false;
         };
-        let Some(aspect) = meta.fit_aspect_height_over_width(self.aspect_choice.override_ratio())
-        else {
-            return false;
-        };
+        let before = self.stage.borrow_mut().fitted_stage.replace(stage_size);
         if has_no_bars(stage_size, aspect) {
             return false;
         }
         let Some(sink) = self.active_resize_sink(cx) else {
             return false;
         };
-        let Some(ctx) = sink.resize_context(PANEL_VIDEO, window, cx) else {
+        let Some(ctx) = sink.resize_context(PANEL_VIDEO, stage_size, window, cx) else {
             return false;
         };
-        let target_panel = compute_snapped_panel_size(stage_size, aspect, ctx);
-        sink.apply_panel_size(PANEL_VIDEO, target_panel, window, cx)
+        let target_panel = compute_snapped_panel_size(stage_size, before, aspect, ctx);
+        resize_after_update(sink, target_panel, window, cx);
+        true
     }
 
     /// Injects a [`VideoPointerEvent`] into `VideoOverlayRegistry` against the current
@@ -2383,7 +2285,6 @@ impl VideoPanelView {
         modifiers: Modifiers,
         notches_x: f64,
         notches_y: f64,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let viewport = self.viewport();
@@ -2393,9 +2294,9 @@ impl VideoPanelView {
             return false;
         }
 
-        let Some(meta) = self.active_meta(cx) else {
+        if self.active_meta(cx).is_none() {
             return false;
-        };
+        }
 
         let action = self.scroll_settings.action_for_modifiers(modifiers);
         let notches = if notches_y != 0.0 {
@@ -2417,85 +2318,13 @@ impl VideoPanelView {
                 } else {
                     -notches
                 };
-                let Some(aspect) =
-                    meta.fit_aspect_height_over_width(self.aspect_choice.override_ratio())
-                else {
-                    return false;
-                };
-                let Some(sink) = self.active_resize_sink(cx) else {
-                    return false;
-                };
-                let Some(ctx) = sink.resize_context(PANEL_VIDEO, window, cx) else {
-                    return false;
-                };
-                let displayed = if viewport.image_rect.is_valid() {
-                    FitSize {
-                        width: viewport.image_rect.width.round().max(1.0) as i32,
-                        height: viewport.image_rect.height.round().max(1.0) as i32,
-                    }
-                } else {
-                    FitSize {
-                        width: meta.width.max(1),
-                        height: meta.height.max(1),
-                    }
-                };
-                let target_panel = compute_wheel_panel_size(displayed, aspect, signed, ctx);
-                let applied = sink.apply_panel_size(PANEL_VIDEO, target_panel, window, cx);
-                if applied {
-                    self.stage.borrow_mut().suppress_next_snap = !ctx.floating;
-                    cx.notify();
-                }
-                applied
-            }
-            ScrollAction::Zoom | ScrollAction::ZoomReversed => {
-                let signed = if action == ScrollAction::Zoom {
-                    notches
-                } else {
-                    -notches
-                };
-                let next_zoom = if self.scroll_settings.model == ZoomModel::Aegisub35 {
-                    self.zoom + 0.125 * signed
-                } else {
-                    f64::from(wheel_zoom_percent(self.zoom as f32, signed.round() as i32))
-                };
-                self.set_zoom(next_zoom, cx);
+                self.stage.borrow_mut().wanted_notches += signed;
+                cx.notify();
                 true
             }
-            ScrollAction::Pan => {
-                let step = if self.scroll_settings.model == ZoomModel::Aegisub35 {
-                    5.0
-                } else {
-                    20.0
-                };
-                self.set_pan(
-                    Point2D::new(self.pan.x + step * notches_x, self.pan.y + step * notches_y),
-                    cx,
-                );
-                true
-            }
-            ScrollAction::PanSwapped => {
-                let step = if self.scroll_settings.model == ZoomModel::Aegisub35 {
-                    5.0
-                } else {
-                    20.0
-                };
-                self.set_pan(
-                    Point2D::new(self.pan.x + step * notches_y, self.pan.y + step * notches_x),
-                    cx,
-                );
-                true
-            }
-            ScrollAction::Nothing => {
-                if self.scroll_settings.model == ZoomModel::Legacy
-                    && !modifiers.control
-                    && !modifiers.shift
-                {
-                    let next_zoom =
-                        f64::from(wheel_zoom_percent(self.zoom as f32, notches.round() as i32));
-                    self.set_zoom(next_zoom, cx);
-                    return true;
-                }
-                false
+            _ => {
+                let notches = (notches_x, notches_y);
+                self.wheel_zoom_or_pan(action, position, modifiers.control, notches, cx)
             }
         }
     }
@@ -2513,6 +2342,10 @@ impl VideoPanelView {
             &self.focus_handle
         };
         window.focus(focus, cx);
+        if self.is_zoom_mode(cx) {
+            self.press_zoom_frame(ev);
+            return;
+        }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let kind = if ev.click_count >= 2 {
             VideoPointerKind::DoubleClick
@@ -2563,15 +2396,19 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         self.fullscreen_pointer_moved(ev.position, cx);
+        if self.is_zoom_mode(cx) {
+            self.move_over_zoom_frame(ev, cx);
+            return;
+        }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         if let Some(anchor) = self.middle_drag_anchor {
             let dx = pos.x - anchor.x;
             let dy = pos.y - anchor.y;
-            if dx.abs() > 0.5 || dy.abs() > 0.5 {
+            if self.middle_drag_moved || dx.hypot(dy) >= PAN_THRESHOLD {
                 self.middle_drag_moved = true;
+                self.middle_drag_anchor = Some(pos);
+                self.drag_picture(dx, dy, cx);
             }
-            self.middle_drag_anchor = Some(pos);
-            self.set_pan(Point2D::new(self.pan.x + dx, self.pan.y + dy), cx);
             return;
         }
         let _ = self.inject_pointer(
@@ -2588,6 +2425,9 @@ impl VideoPanelView {
 
     fn handle_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.stage_grab = false;
+        if self.is_zoom_mode(cx) {
+            return;
+        }
         if ev.button == MouseButton::Middle
             && self.middle_drag_anchor.take().is_some()
             && self.middle_drag_moved
@@ -2700,25 +2540,27 @@ impl VideoPanelView {
         }
     }
 
-    fn handle_scroll_wheel(
-        &mut self,
-        ev: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_scroll_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
-        let (nx, ny) = match ev.delta {
-            ScrollDelta::Lines(delta) => (
-                f64::from(delta.x) / WHEEL_LINES_PER_NOTCH,
-                f64::from(delta.y) / WHEEL_LINES_PER_NOTCH,
-            ),
-            ScrollDelta::Pixels(delta) => (f64::from(delta.x) / 40.0, f64::from(delta.y) / 40.0),
-        };
+        let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
-            self.zoom_by_step(ny, cx);
+            self.zoom_frame_wheel(ny, cx);
             return;
         }
-        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
+        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, cx);
+    }
+
+    /// The wheel over the controls below the picture, docked or in the full screen strip.
+    fn handle_controls_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let notches = wheel_notches(ev).1.round();
+        if notches == 0.0 || !self.has_video(cx) {
+            return;
+        }
+        if self.is_zoom_mode(cx) {
+            self.zoom_frame_wheel(notches, cx);
+        } else if self.fullscreen || !ev.modifiers.control {
+            self.step_volume_wheel(notches as i32, cx);
+        }
     }
 
     pub(super) fn show_focused_context_menu(
@@ -2749,11 +2591,6 @@ impl VideoPanelView {
                 self.leave_jump_to(window, cx);
                 cx.stop_propagation();
             }
-            return;
-        }
-        if ev.keystroke.key == "escape" && self.zoom_menu_open {
-            self.close_zoom_menu(cx);
-            cx.stop_propagation();
             return;
         }
         if !self.fullscreen && ev.keystroke.key == "escape" && self.association_offer.is_some() {
@@ -2799,7 +2636,13 @@ impl VideoPanelView {
                 .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
                 .map(str::to_owned)
         };
+        let resolved =
+            resolved.filter(|id| id != FULLSCREEN_BAR_COMMAND || self.is_fullscreen_window(window));
         if let Some(action) = resolved {
+            if action == cover::COMPARE_ACTION && self.compare_key_down(ev, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if self.execute_video_action(&action, Some(window), cx) {
                 cx.stop_propagation();
                 return;
@@ -2831,6 +2674,10 @@ impl VideoPanelView {
     }
 
     pub fn handle_key_up(&mut self, ev: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compare_key_up(ev, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let viewport = self.viewport();
         if cx.has_global::<VideoOverlayRegistry>() {
             let outcome = cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
@@ -2868,19 +2715,6 @@ impl VideoPanelView {
             self.t(id, cx)
         }
     }
-
-    fn zoom_label(&self, cx: &App) -> SharedString {
-        match self.zoom_preset {
-            ZoomPreset::Fit => self.t("video-fit", cx),
-            ZoomPreset::Percent50 => self.t("video-50", cx),
-            ZoomPreset::Percent100 => self.t("video-100", cx),
-            ZoomPreset::Percent200 => self.t("video-200", cx),
-            ZoomPreset::Custom(z) => {
-                let pct = (z * 100.0).round() as i32;
-                self.t1("video-text-19116db0", &pct.to_string(), cx)
-            }
-        }
-    }
 }
 
 impl BasePanel for VideoPanelView {
@@ -2891,7 +2725,7 @@ impl BasePanel for VideoPanelView {
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(PANEL_VIDEO);
         state.info = PanelInfo::panel(json!({
-            "zoom": self.zoom,
+            "zoom": self.zoom(),
             "fullscreen": self.fullscreen,
             "fullscreen_mode": self.fullscreen_mode as i64,
             "matrix": self.matrix_choice.code(),
@@ -2926,6 +2760,17 @@ impl Panel for VideoPanelView {
     }
 }
 
+fn resize_after_update(
+    sink: Arc<dyn VideoResizeSink>,
+    panel: FitSize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.defer(cx, move |window, cx| {
+        sink.apply_panel_size(PANEL_VIDEO, panel, window, cx);
+    });
+}
+
 impl Render for VideoPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_fullscreen_window(window) {
@@ -2933,10 +2778,7 @@ impl Render for VideoPanelView {
         }
         self.show_asked_jump_to(window, cx);
         if !self.fullscreen {
-            let pending_stage = self.stage.borrow_mut().pending_snap_stage.take();
-            if let Some(pending_stage) = pending_stage {
-                let _ = self.apply_snap_if_enabled(pending_stage, window, cx);
-            }
+            self.ask_fit_for_new_shape(cx);
         }
 
         let tool_chrome = self.tool_chrome(cx);
@@ -2981,6 +2823,7 @@ impl Render for VideoPanelView {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -3009,15 +2852,17 @@ impl VideoPanelView {
         let video_frame = source.as_ref().and_then(|s| s.current_video_frame());
         let subtitle_frame = source.as_ref().and_then(|s| s.current_subtitle_overlay());
         let fs_hide_pointer = self.fullscreen_pointer_hidden();
-        let show_render_cost = self.render_cost.is_visible() && self.fullscreen_overlays_shown();
+        let show_render_cost =
+            has_video && self.render_cost_shown && self.fullscreen_overlays_shown();
 
         let stage_el = VideoStageElement::new(StagePaintInput {
+            view: cx.weak_entity(),
             shared: Rc::clone(&self.stage),
             matte,
             meta,
             aspect_override: self.aspect_choice.override_ratio(),
-            zoom: self.zoom,
-            pan: self.pan,
+            zoom_model: self.scroll_settings.model,
+            zoom_frame_ink: pal.accent,
             frame: has_video.then_some(self.current_frame),
             pts_ms: self.pts_ms,
             video_frame,
@@ -3044,6 +2889,7 @@ impl VideoPanelView {
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release_grab))
             .on_hover(cx.listener(Self::handle_hover))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
+            .on_pinch(cx.listener(Self::handle_pinch))
             .child(stage_el);
         if self.stage_grab {
             let view = cx.entity().downgrade();
@@ -3077,23 +2923,11 @@ impl VideoPanelView {
         if has_video && let Some(chrome) = self.tool_chrome(cx) {
             stage_wrap = stage_wrap.child(chrome.stage);
         }
+        if has_video && let Some(cover) = self.cover_view(cx) {
+            stage_wrap = stage_wrap.child(div().absolute().inset_0().child(cover));
+        }
         if show_render_cost {
-            let hud_text = SharedString::from(self.render_cost_text(cx));
-            stage_wrap = stage_wrap.child(
-                div()
-                    .id("video-render-cost-hud")
-                    .absolute()
-                    .top(px(8.0))
-                    .left(px(8.0))
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(pal.panel)
-                    .border_1()
-                    .border_color(pal.line)
-                    .text_color(colour_to_rgba(pal.text))
-                    .child(hud_text),
-            );
+            stage_wrap = stage_wrap.child(self.render_cost_overlay(cx));
         }
         if !self.fullscreen
             && let Some(offer) = self.render_association_offer(pal, cx)
@@ -3115,6 +2949,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let dir = program_direction(cx);
         let frame = self.current_frame;
         let seek_ratio = if frame_count > 1 {
             (frame as f32 / (frame_count - 1) as f32).clamp(0.0, 1.0)
@@ -3127,6 +2962,7 @@ impl VideoPanelView {
             has_video,
             self.slider_drag == Some(SliderDrag::Seek),
             &self.seek_bounds,
+            dir,
             pal,
         )
         .w_full()
@@ -3134,12 +2970,20 @@ impl VideoPanelView {
         .flex_shrink_0();
         seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video && self.show_progress_bar {
-            seek = seek.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    this.begin_slider_drag(SliderDrag::Seek, ev.position.x, cx);
-                }),
-            );
+            let ring = tab_focused(&self.seek_focus, window, cx)
+                .then(|| focus_outline(0.0, 0.0, &ControlColours::active(cx)));
+            seek = seek
+                .track_focus(&self.seek_focus)
+                .on_key_down(cx.listener(Self::seek_bar_key_down))
+                .children(ring)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        window.prevent_default();
+                        this.begin_slider_drag(SliderDrag::Seek, ev.position.x, cx);
+                    }),
+                );
         }
 
         let play_role = if self.playing {
@@ -3162,7 +3006,7 @@ impl VideoPanelView {
             .on_children_prepainted(self.min_body_reporter(cx))
             .id("video-transport")
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(CONTROLS_SPACING))
             .w_full()
@@ -3248,6 +3092,7 @@ impl VideoPanelView {
                 .min_w_0()
                 .h(px(TRANSPORT_MIN_HEIGHT))
                 .flex()
+                .flex_row_for(dir)
                 .flex_wrap()
                 .items_center()
                 .content_start()
@@ -3258,19 +3103,27 @@ impl VideoPanelView {
                         .min_w_0()
                         .h_full()
                         .flex()
+                        .flex_row_for(dir)
                         .items_center()
-                        .pl(px(8.0))
-                        .pr(px(4.0))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_color(pal.muted)
                         .font_family("monospace")
-                        .child(readout),
+                        .text_align_for(dir)
+                        .child(
+                            margin_before(div(), 4.0, dir)
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(4.0))
+                                .overflow_hidden()
+                                .text_ellipsis_start()
+                                .child(readout),
+                        ),
                 )
                 .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
         if has_video {
-            transport = transport.child(self.render_zoom_readout(pal, pal.text, cx));
+            transport = transport.child(self.render_zoom_readout(pal, pal.text, window, cx));
         }
         transport = transport.child(self.render_volume(pal, has_video, window, cx));
 
@@ -3281,6 +3134,7 @@ impl VideoPanelView {
             .gap(px(CONTROLS_SPACING))
             .w_full()
             .flex_shrink_0()
+            .on_scroll(cx.listener(Self::handle_controls_wheel))
             .children(tool_chrome.map(|chrome| chrome.bar))
             .child(seek)
             .child(transport)
@@ -3396,17 +3250,61 @@ impl VideoPanelView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.active_meta(cx).is_none() || end_ms <= start_ms {
+        let last_shown_ms = self
+            .active_meta(cx)
+            .and_then(|_| self.frame_pts_ms(self.last_frame_before_ms(end_ms, cx), cx));
+        if last_shown_ms.is_none_or(|last| start_ms >= last) {
             return false;
         }
-        self.seek_to_ms(start_ms, cx);
-        self.play_until_ms = Some(end_ms);
-        if !self.playing {
-            self.toggle_play_pause_opt(window, cx);
-        } else if let Some(window) = window {
-            self.schedule_vsync_tick(window, cx);
+        if self.playing {
+            self.toggle_play_pause_opt(None, cx);
         }
+        self.seek_to_ms(start_ms, cx);
+        self.toggle_play_pause_opt(window, cx);
+        self.play_until_ms = Some(end_ms);
         true
+    }
+
+    /// Plays that span over and over, until a pause or a seek.
+    pub fn loop_span(
+        &mut self,
+        start_ms: i64,
+        end_ms: i64,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let plays = self.play_span(start_ms, end_ms, window, cx);
+        if plays {
+            self.loop_span_ms = Some((start_ms, end_ms));
+        }
+        plays
+    }
+
+    fn carry_out(&mut self, request: VideoRequest, cx: &mut Context<Self>) {
+        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+            return;
+        }
+        match request {
+            VideoRequest::LoopSpan { start_ms, end_ms } => {
+                if self.loop_span(start_ms, end_ms, None, cx) {
+                    self.draw_frames_in_main_window(cx);
+                }
+            }
+            VideoRequest::Pause if self.playing => self.toggle_play_pause_opt(None, cx),
+            VideoRequest::Pause => {}
+        }
+    }
+
+    fn draw_frames_in_main_window(&self, cx: &mut Context<Self>) {
+        let Some(main_window) = self.main_window else {
+            return;
+        };
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = main_window.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |view, cx| view.schedule_vsync_tick(window, cx));
+            });
+        });
     }
 
     pub(super) fn render_time_field(
@@ -3420,13 +3318,13 @@ impl VideoPanelView {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
         let ink = if keyframe { pal.warning } else { props.ink };
         let (hover, control) = (pal.hover, pal.control);
-        let mut field = div()
+        let dir = program_direction(cx);
+        let mut field = margin_before(div(), 4.0, dir)
             .id(props.row_id)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .ml(px(4.0))
             .flex_shrink_0();
         if let Some(input) = self.render_jump_to(pal, props, window, cx) {
             field = field.child(input);
@@ -3442,19 +3340,16 @@ impl VideoPanelView {
                 .py(px(2.0))
                 .rounded(px(2.0))
                 .font_family("monospace")
-                .text_size(px(20.0))
+                .text_size(px(jump_to::TIME_TEXT_SIZE))
+                .line_height(px(jump_to::TIME_LINE_HEIGHT))
                 .text_color(colour_to_rgba(ink))
+                .a11y_button(self.time_accessible_name(&time, cx))
                 .child(SharedString::from(time));
             if has_video {
                 button = button
                     .hover(move |s| s.bg(hover).border_1().border_color(control))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            let _ = this.open_jump_to(cx);
-                        }),
-                    );
+                    .hk_tooltip(self.time_tooltip(cx));
+                button = self.readout_button(button, props.time_id, Self::ask_jump_to, window, cx);
             } else {
                 button = button.opacity(0.5);
             }
@@ -3473,114 +3368,6 @@ impl VideoPanelView {
         field
     }
 
-    fn render_zoom_readout(
-        &mut self,
-        pal: &TransportPalette,
-        ink: hikari_theme::Colour,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let label = self.zoom_label(cx);
-        let (hover, open) = (pal.hover, self.zoom_menu_open);
-        let mut readout = div()
-            .id("video-zoom-readout")
-            .relative()
-            .flex_shrink_0()
-            .h(px(24.0))
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .rounded(px(2.0))
-            .text_color(colour_to_rgba(ink))
-            .hover(move |s| s.bg(hover))
-            .a11y_button(label.clone())
-            .child(label)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    cx.stop_propagation();
-                    if this.zoom_menu_dismissed_at.take() == Some(ev.position) {
-                        return;
-                    }
-                    this.toggle_zoom_menu(cx);
-                }),
-            );
-        if open {
-            readout = readout.bg(pal.hover).child(self.render_zoom_menu(pal, cx));
-        }
-        readout
-    }
-
-    fn render_zoom_menu(&self, pal: &TransportPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let raised = colour_to_rgba(roles.raised());
-        let i18n = self.i18n.read(cx);
-        let items: [(Option<&'static str>, &'static str); 8] = [
-            (Some("GLOBAL_VIDEO_ZOOM_FIT"), "main-window-fit-to-panel"),
-            (Some("GLOBAL_VIDEO_ZOOM_50"), "video-50"),
-            (Some("GLOBAL_VIDEO_ZOOM_100"), "video-100"),
-            (Some("GLOBAL_VIDEO_ZOOM_200"), "video-200"),
-            (
-                Some("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS"),
-                "main-window-1-1-device-pixels",
-            ),
-            (None, ""),
-            (Some("GLOBAL_VIDEO_ZOOM_IN"), "main-window-zoom-in"),
-            (Some("GLOBAL_VIDEO_ZOOM_OUT"), "main-window-zoom-out"),
-        ];
-        let mut menu = div()
-            .id("video-zoom-menu")
-            .occlude()
-            .child(hikari_shell::covers_web_views())
-            .flex()
-            .flex_col()
-            .min_w(px(180.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .bg(raised)
-            .border_1()
-            .border_color(pal.line)
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                this.zoom_menu_dismissed_at = Some(ev.position);
-                this.close_zoom_menu(cx);
-            }));
-        for (idx, (command, ftl)) in items.into_iter().enumerate() {
-            let Some(command) = command else {
-                menu = menu.child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.line));
-                continue;
-            };
-            let hover = pal.hover;
-            menu = menu.child(
-                div()
-                    .id(("video-zoom-item", idx))
-                    .h(px(24.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .whitespace_nowrap()
-                    .hover(move |s| s.bg(hover))
-                    .child(SharedString::from(i18n.get(ftl).into_owned()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.close_zoom_menu(cx);
-                            this.execute_video_action(command, Some(window), cx);
-                        }),
-                    ),
-            );
-        }
-        div().absolute().top_0().left_0().child(
-            gpui::deferred(
-                gpui::anchored()
-                    .anchor(gpui::Anchor::TopLeft)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(div().mt(px(24.0)).child(menu)),
-            )
-            .with_priority(1),
-        )
-    }
-
     fn render_volume(
         &mut self,
         pal: &TransportPalette,
@@ -3592,7 +3379,7 @@ impl VideoPanelView {
         let track = self.volume_track(pal, has_video, VOLUME_SLIDER_WIDTH, cx);
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(2.0))
             .flex_shrink_0()
@@ -3625,6 +3412,7 @@ impl VideoPanelView {
             has_video,
             self.slider_drag == Some(SliderDrag::Volume),
             &self.volume_bounds,
+            program_direction(cx),
             pal,
         )
         .w(px(width))
@@ -3676,13 +3464,8 @@ impl VideoPanelView {
             return;
         }
         self.apply_slider_drag(x, cx);
-        if self.slider_drag.take() == Some(SliderDrag::Volume)
-            && let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
-        {
-            let steps = i64::from(self.volume_steps);
-            handle.update(cx, |settings, cx| {
-                let _ = settings.set(ids::VIDEO_VOLUME, SettingValue::Int(steps), cx);
-            });
+        if self.slider_drag.take() == Some(SliderDrag::Volume) {
+            set_integer(ids::VIDEO_VOLUME, i64::from(self.volume_steps), cx);
         }
         cx.notify();
     }
@@ -3711,6 +3494,11 @@ impl VideoPanelView {
         .absolute()
         .size_0()
     }
+}
+
+fn write_picture_to_clipboard(png: Vec<u8>, cx: &App) {
+    let picture = Image::from_bytes(ImageFormat::Png, png);
+    cx.write_to_clipboard(ClipboardItem::new_image(&picture));
 }
 
 fn active_line_span_ms(cx: &App) -> Option<(i64, i64)> {
@@ -3788,14 +3576,24 @@ const OFFER_MIN_TEXT_WIDTH: f32 = 16.0 * 13.0;
 const VISUAL_TOOL_BAR_LINE_HEIGHT: f32 = 32.0;
 const VIDEO_STAGE_MIN_HEIGHT: f32 = 72.0;
 
+fn margin_before(element: Div, width: f32, dir: LayoutDirection) -> Div {
+    if dir.is_rtl() {
+        element.mr(px(width))
+    } else {
+        element.ml(px(width))
+    }
+}
+
 fn transport_min_width(children: &[Bounds<Pixels>]) -> f32 {
-    let (Some(first), Some(last)) = (children.first(), children.last()) else {
+    let left = children.iter().map(|b| b.left()).reduce(Pixels::min);
+    let right = children.iter().map(|b| b.right()).reduce(Pixels::max);
+    let (Some(left), Some(right)) = (left, right) else {
         return 0.0;
     };
     let readout = children
         .get(TRANSPORT_READOUT_INDEX)
         .map_or(0.0, |b| f32::from(b.size.width));
-    f32::from(last.right() - first.left()) - readout
+    f32::from(right - left) - readout
 }
 
 fn video_min_body_height() -> f32 {
@@ -3832,18 +3630,22 @@ mod tests {
     use std::time::Instant;
 
     use gpui::{
-        AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-        PlatformInput, TestAppContext, VisualTestContext,
+        AnyView, App, AppContext as _, Context, EmptyView, Entity, IntoElement, Modifiers,
+        MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, Styled as _,
+        TestAppContext, VisualTestContext, Window, div, px,
     };
-    use hikari_settings::{Defaults, SettingValue, ids};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
-        I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-        SettingsEntity, SettingsHandle, install_shell_globals,
+        FullscreenTypesettingChrome, I18nEntity, I18nHandle, LineLoop, MediaSessionChanged,
+        MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle, VideoToolChrome,
+        VideoToolChromeFactory, install_shell_globals,
     };
     use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
+    use hikari_video_panel_fit::Size as FitSize;
     use hikari_visual_tools::ZoomModel;
 
-    use super::{VideoPanelView, ZoomPreset, video_volume_gain};
+    use super::{VideoPanelView, video_volume_gain};
+    use crate::fit::{ResizeContext, VideoResizeSink, install_video_resize_sink};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
 
     struct RecordingSource {
@@ -4009,6 +3811,66 @@ mod tests {
         });
     }
 
+    struct NoResize;
+
+    impl VideoResizeSink for NoResize {
+        fn resize_context(&self, _: &str, _: &Window, _: &App) -> Option<ResizeContext> {
+            None
+        }
+
+        fn apply_panel_size(&self, _: &str, _: FitSize, _: &mut Window, _: &mut App) -> bool {
+            false
+        }
+    }
+
+    struct Wide(f32);
+
+    impl Render for Wide {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex_shrink_0().w(px(self.0)).h(px(20.0))
+        }
+    }
+
+    #[gpui::test]
+    fn the_least_width_does_not_follow_what_the_tools_read_out(cx: &mut TestAppContext) {
+        let readout = cx.update(|cx| {
+            install_video_resize_sink(Arc::new(NoResize), cx);
+            let readout = cx.new(|_| Wide(0.0));
+            let shown = readout.clone();
+            cx.set_global(VideoToolChromeFactory(Rc::new(move |cx| {
+                let empty: AnyView = cx.new(|_| EmptyView).into();
+                VideoToolChrome {
+                    rail: empty.clone(),
+                    bar: empty.clone(),
+                    readout: shown.clone().into(),
+                    stage: empty.clone(),
+                    typesetting: FullscreenTypesettingChrome {
+                        top: empty.clone(),
+                        rail: empty.clone(),
+                        inspector: empty.clone(),
+                        line_box: empty.clone(),
+                        status: empty,
+                    },
+                }
+            })));
+            readout
+        });
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let mut least_width = |readout_width: f32| {
+            readout.update(vcx, |readout, cx| {
+                readout.0 = readout_width;
+                cx.notify();
+            });
+            view.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+            view.read_with(vcx, |v, _| v.reported_min_body_width.get())
+        };
+        let without = least_width(0.0);
+        assert!(without > 0.0);
+        assert_eq!(least_width(130.0), without);
+        assert_eq!(least_width(4_000.0), without);
+    }
+
     #[gpui::test]
     fn a_played_line_and_the_media_session_wait_for_the_picture_of_a_seek(cx: &mut TestAppContext) {
         let media = cx.update(|cx| {
@@ -4043,11 +3905,60 @@ mod tests {
         let session_frame =
             |vcx: &mut VisualTestContext| media.read_with(vcx, |media, _| media.current_frame());
         assert_eq!(session_frame(vcx), Some(104));
+        let wait = |vcx: &mut VisualTestContext, time| {
+            vcx.executor().advance_clock(time);
+            vcx.run_until_parked();
+            view.read_with(vcx, |v, _| (v.picture_wait.is_some(), v.seek_is_slow))
+        };
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (true, false));
+        assert_eq!(wait(vcx, super::SLOW_SEEK), (true, true));
+        source.show_slowly(50, true);
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (true, false));
         source.show_slowly(10, false);
-        vcx.executor().advance_clock(super::PICTURE_POLL_INTERVAL);
-        vcx.run_until_parked();
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (false, false));
         assert_eq!(session_frame(vcx), Some(10));
-        view.read_with(vcx, |v, _| assert!(v.picture_wait.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_loop_asked_for_by_another_panel_plays_until_a_pause_or_a_seek(cx: &mut TestAppContext) {
+        let media = cx.update(|cx| {
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media.clone()));
+            media
+        });
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let source = Arc::new(RecordingSource::new());
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source) as Arc<dyn VideoFrameSource>), cx);
+        });
+        let shows = |frame| source.show_slowly(frame, false);
+        let state = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            let plays = view.read_with(vcx, |v, _| v.is_playing());
+            (plays, media.read_with(vcx, |media, _| media.video_loops()))
+        };
+        let mut line = LineLoop::default();
+
+        vcx.update(|_, cx| line.start((1_000, 2_000), cx));
+        assert_eq!(state(vcx), (true, true));
+        view.update(vcx, |v, cx| {
+            shows(48);
+            v.poll_vsync_now(cx);
+            assert_eq!(*source.seeks.lock().expect("lock"), [25]);
+            shows(49);
+            v.poll_vsync_now(cx);
+            assert_eq!(*source.seeks.lock().expect("lock"), [25, 25]);
+            shows(25);
+        });
+        assert_eq!(state(vcx), (true, true));
+
+        view.update(vcx, |v, cx| v.seek_to_frame(300, cx));
+        assert_eq!(state(vcx), (true, false));
+
+        vcx.update(|_, cx| line.start((1_000, 2_000), cx));
+        assert_eq!(state(vcx), (true, true));
+        vcx.update(|_, cx| line.stop(cx));
+        assert_eq!(state(vcx), (false, false));
     }
 
     #[gpui::test]
@@ -4180,8 +4091,7 @@ mod tests {
         vcx.run_until_parked();
 
         view.read_with(vcx, |v, _| {
-            assert_eq!(v.zoom_preset(), ZoomPreset::Percent200);
-            assert!((v.zoom() - 2.0).abs() < 1e-6);
+            assert_eq!(v.zoom(), 1.0);
             assert!(v.pause_on_click());
             assert_eq!(v.volume_steps(), -40);
             assert!((f64::from(v.volume()) - video_volume_gain(-40)).abs() < 1e-6);
@@ -4195,6 +4105,17 @@ mod tests {
                 .as_slice(),
             &[video_volume_gain(-40) as f32]
         );
+        view.update(vcx, |v, cx| {
+            assert!(v.toggle_zoom_mode(cx));
+            assert!(v.is_zoom_mode(cx) && (v.zoom() - 2.0).abs() < 1e-3);
+            assert!(v.toggle_zoom_mode(cx) && !v.is_zoom_mode(cx));
+            v.toggle_mute(cx);
+            assert!(v.execute_video_action("VIDEO_VOLUME_PLUS", None, cx));
+            assert!(!v.is_muted());
+        });
+        settings.read_with(vcx, |s, _| {
+            assert_eq!(s.integer(ids::VIDEO_VOLUME, WindowId(0)), -38);
+        });
 
         view.update(vcx, |v, cx| {
             v.seek_to_ms(2_001, cx);
@@ -4269,7 +4190,7 @@ mod tests {
             );
 
             assert!(v.progress_bar_visible());
-            assert!(!v.render_cost_overlay().is_visible());
+            assert!(!v.render_cost_shown());
             assert_eq!(v.align_tolerance(cx), 20);
             assert_eq!(v.set_align_tolerance(140, cx), 100);
             assert_eq!(v.align_tolerance(cx), 100);
@@ -4298,7 +4219,7 @@ mod tests {
 
         view.read_with(vcx, |v, cx| {
             assert!(v.progress_bar_visible());
-            assert!(!v.render_cost_overlay().is_visible());
+            assert!(!v.render_cost_shown());
             assert_eq!(v.align_tolerance(cx), 12);
         });
     }

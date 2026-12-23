@@ -328,10 +328,10 @@ impl ChooseStylesPopover {
                 .top(inset)
                 .bottom(inset)
                 .right(inset)
-                .child(ScrollBar::vertical(
-                    "choose-styles-bar",
-                    &self.scroll.0.borrow().base_handle,
-                ))
+                .child(
+                    ScrollBar::vertical("choose-styles-bar", &self.scroll.0.borrow().base_handle)
+                        .always_on(),
+                )
         });
         div()
             .id("choose-styles-list")

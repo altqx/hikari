@@ -7,6 +7,7 @@ use hikari_settings::{
     SETTING_DEFINITIONS, SettingValue, SettingsStorage, WindowId, find_setting, project_may_set,
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
+use hikari_workspace::project_keys::KeyName;
 
 use crate::{SettingsHandle, WorkspaceHandle};
 
@@ -28,11 +29,11 @@ pub struct ProjectChanged {
 ///
 /// Windows are keyed by the settings [`WindowId`] the window's project tier is read with, so
 /// `settings.value(id, document_settings_window(doc, cx))` reads a document's effective setting.
-/// Unknown shell windows and documents belong to `WindowId(0)`, the first shell window.
+/// Unknown documents belong to `WindowId(0)`, the first shell window.
 #[derive(Debug, Default)]
 pub struct ProjectsEntity {
     projects: HashMap<WindowId, OpenProject>,
-    shell_windows: HashMap<gpui::WindowId, WindowId>,
+    key_names: HashMap<WindowId, BTreeMap<String, KeyName>>,
 }
 
 impl EventEmitter<ProjectChanged> for ProjectsEntity {}
@@ -61,6 +62,31 @@ impl ProjectsEntity {
         self.project(window).map(|p| p.root.as_path())
     }
 
+    pub fn open_projects(&self) -> impl Iterator<Item = (WindowId, &OpenProject)> {
+        self.projects
+            .iter()
+            .map(|(&window, project)| (window, project))
+    }
+
+    /// Where the Project of `window` keeps each AI provider's key, by provider id.
+    pub fn ai_key_names(&self, window: WindowId) -> Option<&BTreeMap<String, KeyName>> {
+        self.key_names.get(&window)
+    }
+
+    fn set_ai_key_names(
+        &mut self,
+        window: WindowId,
+        names: BTreeMap<String, KeyName>,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = self.key_names.entry(window).or_default();
+        if *kept != names {
+            *kept = names;
+            cx.emit(ProjectChanged { window });
+            cx.notify();
+        }
+    }
+
     /// The shell window that has `root` open.
     pub fn window_of(&self, root: &Path) -> Option<WindowId> {
         self.projects
@@ -69,23 +95,15 @@ impl ProjectsEntity {
             .map(|(&w, _)| w)
     }
 
-    pub fn settings_window(&self, shell: gpui::WindowId) -> WindowId {
-        self.shell_windows
-            .get(&shell)
-            .copied()
-            .unwrap_or(WindowId(0))
-    }
-
-    pub fn bind_shell_window(&mut self, shell: gpui::WindowId, window: WindowId) {
-        self.shell_windows.insert(shell, window);
-    }
-
     pub fn set_project(
         &mut self,
         window: WindowId,
         project: Option<OpenProject>,
         cx: &mut Context<Self>,
     ) {
+        if self.root(window) != project.as_ref().map(|p| p.root.as_path()) {
+            self.key_names.remove(&window);
+        }
         let changed = match project {
             Some(project) => self.projects.insert(window, project.clone()) != Some(project),
             None => self.projects.remove(&window).is_some(),
@@ -107,12 +125,10 @@ pub fn window_project(window: WindowId, cx: &App) -> Option<OpenProject> {
         .and_then(|h| h.0.read(cx).project(window).cloned())
 }
 
-/// The settings window id of the active shell window; `WindowId(0)` when no shell window is active.
+/// The shell window used last, whose settings and Project app-wide work goes by.
 pub fn active_settings_window(cx: &App) -> WindowId {
-    match (cx.active_window(), cx.try_global::<ProjectsHandle>()) {
-        (Some(handle), Some(p)) => p.0.read(cx).settings_window(handle.window_id()),
-        _ => WindowId(0),
-    }
+    cx.try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |ws| ws.0.read(cx).active_window())
 }
 
 /// qt-final `activeProject()`: the Project of the active shell window.
@@ -167,6 +183,10 @@ fn open_file(window: WindowId, cx: &App) -> Option<(OpenProject, ProjectFile)> {
 pub fn load_project_tier(window: WindowId, cx: &mut App) -> Option<ProjectFile> {
     let (project, file) = open_file(window, cx)?;
     let tier = file.settings_tier();
+    if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+        let names = file.ai_key_names().by_provider;
+        projects.update(cx, |p, cx| p.set_ai_key_names(window, names, cx));
+    }
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |s, cx| {
             s.open_window(window, Some(tier.clone()), project.trusted, cx);

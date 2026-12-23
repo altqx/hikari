@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -19,7 +19,7 @@ use hikari_plugin_protocol::surface::panel_tree_problem;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::supervisor::{
     HostLaunchConfig, HostProcessFactory, NoHostProcessFactory, PluginRegistryBridge,
-    PluginRunState, PluginSupervisor, SupervisorHandle,
+    PluginRunState, PluginSupervisor, SupervisorHandle, plugin_nodes_run,
 };
 use hikari_seams::{EditorCompletionProvider, NodePluginProvider};
 use hikari_shell::KeymapHandle;
@@ -196,6 +196,15 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
+    plugin_nodes_run(
+        &plugin.manifest,
+        plugin.enabled,
+        plugin.revoked_reason.is_some(),
+        plugin.pinned_key.as_deref(),
+    )
+}
+
 pub struct PluginRuntimeState {
     pub user_dir: Option<PathBuf>,
     pub supervisor: SupervisorHandle,
@@ -213,6 +222,7 @@ pub struct PluginRuntimeState {
     pub check_updates: bool,
     pub auto_update: bool,
     pub pending_settings_open: Option<String>,
+    being_replaced: BTreeSet<String>,
 }
 
 impl PluginRuntimeState {
@@ -237,6 +247,7 @@ impl PluginRuntimeState {
             check_updates: true,
             auto_update: false,
             pending_settings_open: None,
+            being_replaced: BTreeSet::new(),
         }
     }
 
@@ -301,6 +312,9 @@ impl PluginRuntimeState {
         launch: Option<HostLaunchConfig>,
     ) {
         let plugin_id = snapshot.id.clone();
+        if self.being_replaced.contains(&plugin_id) {
+            return;
+        }
         snapshot.package_root = package_root.clone();
         if snapshot.enabled {
             self.register_enabled_contributions(
@@ -317,6 +331,9 @@ impl PluginRuntimeState {
             }
         } else {
             self.unregister_plugin_contributions(bridge, &plugin_id);
+        }
+        if !nodes_run(&snapshot) {
+            bridge.turn_nodes_off(&snapshot.manifest);
         }
         self.plugins.insert(plugin_id, snapshot);
         self.shortcuts.resolve(&self.built_in_hotkeys);
@@ -339,6 +356,11 @@ impl PluginRuntimeState {
             self.register_enabled_contributions(bridge, plugin_id, &name, &manifest, &package_root);
         } else {
             self.unregister_plugin_contributions(bridge, plugin_id);
+        }
+        if let Some(plugin) = self.plugins.get(plugin_id)
+            && !nodes_run(plugin)
+        {
+            bridge.turn_nodes_off(&plugin.manifest);
         }
         self.shortcuts.resolve(&self.built_in_hotkeys);
     }
@@ -378,6 +400,23 @@ impl PluginRuntimeState {
         self.jobs.retain(|j| j.plugin_id != plugin_id);
         self.widget_panels.retain(|_, p| p.plugin_id != plugin_id);
         self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
+    }
+
+    /// Stops and forgets a plugin and keeps it out until [`Self::end_replacing`]; `false` if it already is.
+    pub fn begin_replacing(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) -> bool {
+        if !self.being_replaced.insert(plugin_id.to_owned()) {
+            return false;
+        }
+        self.unregister_plugin_contributions(bridge, plugin_id);
+        self.supervisor.lock().unregister(plugin_id);
+        self.plugins.remove(plugin_id);
+        self.shortcuts.resolve(&self.built_in_hotkeys);
+        true
+    }
+
+    /// Lets a plugin whose files have changed be registered again.
+    pub fn end_replacing(&mut self, plugin_id: &str) {
+        self.being_replaced.remove(plugin_id);
     }
 
     pub fn render_widget_panel(&mut self, dock_id: &str, tree: Value) -> Result<(), String> {

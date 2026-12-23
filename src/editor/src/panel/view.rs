@@ -13,7 +13,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
-    active_theme, colour_to_rgba,
+    active_theme, colour_to_rgba, program_direction,
 };
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
@@ -99,6 +99,7 @@ pub(super) struct Anchors {
     pub colours: [Rc<Cell<Option<Bounds<Pixels>>>>; 4],
     pub more: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub add: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub ai: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub tags: Rc<Cell<Vec<Bounds<Pixels>>>>,
 }
 
@@ -135,9 +136,10 @@ pub(super) fn icon(role: &str, size: f32, enabled: bool, window: &Window, cx: &A
     } else {
         (colours.disabled, colours.disabled)
     };
-    if let Some(img) = IconBridge::try_global(cx)
-        .and_then(|bridge| bridge.icon_element(role, px(size), ink, accent, false, window))
-    {
+    if let Some(img) = IconBridge::try_global(cx).and_then(|bridge| {
+        let rtl = program_direction(cx).is_rtl();
+        bridge.icon_element(role, px(size), ink, accent, rtl, window)
+    }) {
         return img.into_any_element();
     }
     svg()
@@ -583,7 +585,11 @@ impl EditorPanel {
             .zip(active)
             .map(|(w, on)| if on { *w } else { 0.0 })
             .collect();
-        let ai = 0.0;
+        let ai = if self.has_ai_actions(cx) {
+            TOOL + STRIP_SPACING
+        } else {
+            0.0
+        };
         let mut room = strip_width - tag_group - STRIP_GAP - self.counters_width(window, cx) - ai;
         if widths.iter().sum::<f32>() <= room {
             return (4, active);

@@ -1971,16 +1971,7 @@ impl NodeInspectorView {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let field = field.clone();
-                    this.effects.update(cx, |e, cx| {
-                        let c = e.controller_mut(cx);
-                        if c.picking_point() == field {
-                            c.cancel_pick();
-                        } else {
-                            c.pick_point(&field);
-                        }
-                        e.request(NodeEffectsEvent::Changed, cx);
-                    });
+                    this.effects.update(cx, |e, cx| e.toggle_pick(&field, cx));
                 })),
             )
             .into_any_element()
