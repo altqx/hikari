@@ -566,7 +566,7 @@ impl DocumentSession {
         self.commit_inner(false, name.into(), None)
     }
 
-    /// Commits the pending draft to every selected line in one step when multiple lines are selected.
+    /// Commits the pending draft to its own line and every selected line in one step.
     pub fn commit_draft_to_selected(
         &mut self,
         name: impl Into<Vec<u8>>,
@@ -600,7 +600,8 @@ impl DocumentSession {
             generation: draft_gen,
         });
 
-        let selected: Vec<LineId> = self.shared.selection().selected.iter().copied().collect();
+        let mut selected = self.shared.selection().selected.clone();
+        selected.insert(draft.line);
         let mut next = self.history.document_to_edit();
         let mut changed = false;
         let mut locked = Vec::new();

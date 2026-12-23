@@ -57,6 +57,7 @@ pub enum VideoFullscreenRequest {
 pub type VideoFullscreenRequestFn =
     dyn Fn(VideoFullscreenRequest, Option<&mut Window>, &mut App) -> Option<VideoFullscreenState>;
 pub type VideoFullscreenStateFn = dyn Fn(WindowId, &App) -> Option<VideoFullscreenState>;
+pub type VideoFullscreenTimeFieldFn = dyn Fn(WindowId, &App) -> Option<AnyView>;
 
 /// Installed by the Video panel; reads and changes the full-screen state of a shell window's panel,
 /// giving `None` when that window has no Video panel.
@@ -64,6 +65,7 @@ pub type VideoFullscreenStateFn = dyn Fn(WindowId, &App) -> Option<VideoFullscre
 pub struct VideoFullscreenControl {
     pub request: Rc<VideoFullscreenRequestFn>,
     pub state: Rc<VideoFullscreenStateFn>,
+    pub time_field: Rc<VideoFullscreenTimeFieldFn>,
 }
 
 impl Global for VideoFullscreenControl {}
@@ -80,6 +82,11 @@ impl VideoFullscreenControl {
 
     pub fn state(shell: WindowId, cx: &App) -> Option<VideoFullscreenState> {
         (cx.try_global::<Self>()?.state)(shell, cx)
+    }
+
+    /// The Video panel's editable time, for the status row of full-screen typesetting.
+    pub fn time_field(shell: WindowId, cx: &App) -> Option<AnyView> {
+        (cx.try_global::<Self>()?.time_field)(shell, cx)
     }
 }
 

@@ -193,7 +193,10 @@ impl VisualSubBar {
 
         let mut column = div()
             .min_h(relative(1.0))
-            .p(px(12.0))
+            .pt(px(3.0))
+            .pr(px(4.0))
+            .pb(px(3.0))
+            .pl(px(6.0))
             .flex()
             .flex_col()
             .text_align_for(dir)
