@@ -859,6 +859,7 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
+    crate::open_notices::note_removed_rules(cx);
     crate::file_notices::report_settings_files(cx);
     crate::output_devices::watch_output_devices(cx);
 

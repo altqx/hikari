@@ -7,6 +7,7 @@ pub mod dialog;
 mod file_notices;
 mod landing;
 mod menus;
+mod open_notices;
 mod output_devices;
 mod own_rows;
 mod page_tree;

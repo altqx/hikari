@@ -13,9 +13,10 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons,
 };
 use hikari_shell::{
-    CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, document_settings_window, shown_lines,
+    CommandError, I18nHandle, LocaleChanged, LogNoticeRequest, LogSeverity, MediaSessionEntity,
+    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    post_notice, shown_lines,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::case_fold::unicode_fold;
@@ -516,6 +517,9 @@ impl SelectLinesDialogView {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             self.last_clipboard = Some(text);
         }
+        for notice in crate::with_app_i18n(cx, |rt| expression_notices(&result, rt)) {
+            post_notice(cx, notice);
+        }
         let message = crate::with_app_i18n(cx, |rt| format_select_result(&opts, &result, rt));
         self.last_message = message.clone();
         if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
@@ -631,6 +635,26 @@ pub fn select_lines_visible_on_video(
         }
     });
     true
+}
+
+/// What the regular expression engine refused, each problem once.
+fn expression_notices(result: &SelectLinesResult, i18n: &I18n) -> Vec<LogNoticeRequest> {
+    let title = i18n.get("select-lines-select-lines");
+    let mut notices = Vec::new();
+    if let Some((expression, reason)) = &result.invalid_expression {
+        let mut args = FluentArgs::new();
+        args.set("arg1", expression.as_str());
+        args.set("arg2", reason.as_str());
+        let text = i18n.format("select-lines-invalid-regular-expression", &args);
+        notices.push(LogNoticeRequest::new(LogSeverity::Error, &*title, text));
+    }
+    for reason in result.match_errors.iter().collect::<BTreeSet<_>>() {
+        let mut args = FluentArgs::new();
+        args.set("arg1", reason.as_str());
+        let text = i18n.format("select-lines-failed-to-find-match-for", &args);
+        notices.push(LogNoticeRequest::new(LogSeverity::Warning, &*title, text));
+    }
+    notices
 }
 
 fn format_select_result(
