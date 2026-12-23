@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum YuvSpace {
@@ -332,10 +333,54 @@ impl CpuPlanes {
     }
 }
 
+/// Memory the window draws from without the picture being copied once more.
+pub trait LentMemory: Send + Sync + fmt::Debug + 'static {
+    /// Each plane's bytes and stride, in the order of the picture's format. The last row may end after its pixels.
+    fn planes_mut(&mut self) -> [Option<(&mut [u8], usize)>; 3];
+
+    fn as_any(&self) -> &(dyn Any + Send + Sync);
+}
+
+#[derive(Debug)]
+pub enum Loan {
+    Memory(Box<dyn LentMemory>),
+    /// Everything is lent, enough of it for pictures still waiting to be shown.
+    Soon,
+    None,
+}
+
+/// Lends [`LentMemory`] for pictures shown while playing.
+pub trait PictureLender: Send + Sync + 'static {
+    fn lend(&self, format: PixelFormat, width: u32, height: u32) -> Loan;
+}
+
+/// How long decoding ahead waits for lent memory before it uses its own.
+pub const LOAN_PATIENCE: Duration = Duration::from_millis(100);
+pub const LOAN_RETRY: Duration = Duration::from_millis(4);
+
+/// Asks `lender` until it lends or `wait` has nothing left to wait for.
+pub fn borrow_memory(
+    lender: Option<&Arc<dyn PictureLender>>,
+    format: PixelFormat,
+    (width, height): (u32, u32),
+    mut wait: impl FnMut(Duration) -> bool,
+) -> Option<Box<dyn LentMemory>> {
+    let lender = lender?;
+    let asked = Instant::now();
+    loop {
+        match lender.lend(format, width, height) {
+            Loan::Memory(memory) => return Some(memory),
+            Loan::Soon if asked.elapsed() < LOAN_PATIENCE && wait(LOAN_RETRY) => {}
+            Loan::Soon | Loan::None => return None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum FrameStorage {
     Cpu(CpuPlanes),
     Gpu(Arc<dyn GpuFrameLease>),
+    Lent(Arc<dyn LentMemory>),
 }
 
 impl FrameStorage {
@@ -346,13 +391,13 @@ impl FrameStorage {
     pub fn as_cpu(&self) -> Option<&CpuPlanes> {
         match self {
             Self::Cpu(cpu) => Some(cpu),
-            Self::Gpu(_) => None,
+            Self::Gpu(_) | Self::Lent(_) => None,
         }
     }
 
     pub fn as_gpu(&self) -> Option<&Arc<dyn GpuFrameLease>> {
         match self {
-            Self::Cpu(_) => None,
+            Self::Cpu(_) | Self::Lent(_) => None,
             Self::Gpu(lease) => Some(lease),
         }
     }
@@ -361,6 +406,7 @@ impl FrameStorage {
         match self {
             Self::Cpu(cpu) => cpu.pixel_bytes(),
             Self::Gpu(lease) => lease.info().byte_estimate,
+            Self::Lent(_) => 0,
         }
     }
 }
@@ -402,6 +448,9 @@ impl VideoFrame {
         match &self.storage {
             FrameStorage::Cpu(cpu) => Ok(cpu.clone()),
             FrameStorage::Gpu(lease) => lease.download_cpu_planes(pool),
+            FrameStorage::Lent(_) => Err(VideoDecodeError::UnsupportedFormat(
+                "lent memory can't be read".to_owned(),
+            )),
         }
     }
 
@@ -490,10 +539,7 @@ impl FramePool {
                 }
                 reclaimed
             }
-            FrameStorage::Gpu(lease) => {
-                drop(lease);
-                0
-            }
+            FrameStorage::Gpu(_) | FrameStorage::Lent(_) => 0,
         }
     }
 
@@ -576,16 +622,27 @@ pub trait VideoDecoder: Send {
         pool: &mut FramePool,
     ) -> Result<VideoFrame, VideoDecodeError>;
 
-    /// [`Self::decode_frame`] for frames shown while playing, possibly from a faster decoder with the same pictures.
+    /// [`Self::decode_frame`] for frames shown while playing, possibly from a faster decoder with the same pictures
+    /// and into lent memory. `wait` sleeps and says whether the frame is still wanted.
     fn decode_playing_frame(
         &mut self,
         frame: i64,
         pool: &mut FramePool,
+        wait: &mut dyn FnMut(Duration) -> bool,
     ) -> Result<VideoFrame, VideoDecodeError> {
+        let _ = wait;
         self.decode_frame(frame, pool)
     }
 
+    /// Where [`Self::decode_playing_frame`] may borrow memory from now on.
+    fn borrow_from(&mut self, lender: Arc<dyn PictureLender>) {
+        let _ = lender;
+    }
+
     fn playback_paused(&mut self) {}
+
+    /// Playback has been over for a while: frees everything only playing needs.
+    fn rest(&mut self) {}
 
     /// Why playing went back to the slower decoder, told once.
     fn take_fallback_reason(&mut self) -> Option<String> {

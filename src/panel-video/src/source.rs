@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use gpui::{
     App, Global, VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane,
-    VideoSurfaceId,
+    VideoSurfaceId, VideoUploads,
 };
 use hikari_seams::VideoViewport;
 use hikari_video::overlay::RenderCost;
@@ -156,6 +156,12 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         false
     }
 
+    /// Where the window that draws the next pictures wants them written. `None` for ordinary memory.
+    fn use_window_memory(&self, _uploads: Option<Arc<dyn VideoUploads>>) {}
+
+    /// Playback has been over for a while: what it keeps ready may go.
+    fn rest(&self) {}
+
     /// The frame that could not be decoded, until the next seek or Play.
     fn failed_frame(&self) -> Option<i64> {
         None
@@ -300,6 +306,7 @@ impl DummyVideoFrameSource {
                     stride: cw,
                 }),
             ],
+            upload: None,
             dirty_rect: None,
         });
         s.meta = Some(meta);
@@ -348,6 +355,7 @@ impl DummyVideoFrameSource {
                 None,
                 None,
             ],
+            upload: None,
             dirty_rect,
         }));
     }
