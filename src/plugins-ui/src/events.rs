@@ -3,9 +3,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, Global};
 use hikari_plugin_runtime::programs::ProgramEvent;
+use hikari_shell::active_shell_window;
 use serde_json::Value;
 
 use crate::processes::{deliver_program_event, deliver_to_plugin};
+use crate::runtime::PluginRuntimeGlobal;
 
 /// The events running plugins subscribed to.
 #[derive(Clone, Default)]
@@ -60,13 +62,23 @@ fn merge_key(name: &str, data: &Value) -> String {
     about.map_or_else(|| name.to_owned(), |about| format!("{name} {about}"))
 }
 
-/// Queues `name` for every running plugin subscribed to it, or only for `only` when given.
+/// Queues `name` for every plugin that is on in the window used last and subscribed to it, or only for `only` when
+/// given.
 pub fn emit_plugin_event(name: &str, data: &Value, only: Option<&str>, cx: &mut App) {
     let Some(events) = cx.try_global::<PluginEvents>().cloned() else {
         return;
     };
+    let window = active_shell_window(cx);
+    let is_on = |plugin: &str, cx: &App| {
+        cx.try_global::<PluginRuntimeGlobal>().is_none_or(|rt| {
+            rt.with_state(|st| {
+                let known = st.plugins.get(plugin);
+                known.is_some_and(|known| st.is_on_in(known, window))
+            })
+        })
+    };
     for plugin in events.subscribers(name) {
-        if only.is_none_or(|only| only == plugin) {
+        if only.is_none_or(|only| only == plugin) && is_on(&plugin, cx) {
             deliver_to_plugin(&plugin, name, data.clone(), Some(merge_key(name, data)), cx);
         }
     }

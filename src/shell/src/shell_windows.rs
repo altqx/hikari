@@ -207,6 +207,12 @@ pub fn next_shell_window(closing: WindowId, cx: &App) -> WindowId {
         .unwrap_or(closing)
 }
 
+/// Every open shell window, the first window first.
+pub fn open_shell_windows(cx: &App) -> Vec<WindowId> {
+    cx.try_global::<ShellWindows>()
+        .map_or_else(Vec::new, |windows| windows.open.iter().copied().collect())
+}
+
 /// The other open shell windows, the first window first: where a tab of `window` can move to.
 pub fn other_shell_windows(window: WindowId, cx: &App) -> Vec<WindowId> {
     cx.try_global::<ShellWindows>()

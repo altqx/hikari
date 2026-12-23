@@ -28,6 +28,7 @@ fn add_commands(cx: &mut App) {
 fn panel_submenus(cx: &mut App) -> Vec<MenuItem> {
     plugin_panels(cx)
         .into_iter()
+        .filter(|panel| panel.is_shown)
         .map(|panel| {
             MenuItem::submenu(
                 format!("view-panels-{}", panel.dock_id),

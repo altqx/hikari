@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,9 @@ use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
     DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
 };
+use hikari_plugin_protocol::project_plugins::{
+    ProjectPlugins, missing_plugins, plugin_on, plugin_runs_anywhere,
+};
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::{input_values, panel_tree_problem};
 use hikari_plugin_runtime::installer::keeps_its_key;
@@ -22,6 +25,7 @@ use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
 use hikari_seams::{EditorCompletionProvider, NodePluginProvider, SandboxLauncher};
+use hikari_settings::WindowId;
 use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
 use serde_json::{Map, Value};
@@ -73,15 +77,6 @@ pub struct DeclarativePanelState {
     pub values: Map<String, Value>,
 }
 
-/// Project-scoped plugin recommendations and trust cues.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectPluginCues {
-    pub project_root: Option<PathBuf>,
-    pub trusted: bool,
-    pub recommends_changes: bool,
-    pub missing_plugins: Vec<String>,
-}
-
 /// Per-plugin remembered folder grants shown in details and settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RememberedFolder {
@@ -100,7 +95,10 @@ pub struct ManagedPluginSnapshot {
     pub summary: String,
     pub icon_role: String,
     pub tier: TrustTier,
+    /// The user's own switch. A Project can say otherwise: see [`PluginRuntimeState::runs`].
     pub enabled: bool,
+    /// Whether it stays stopped until the user reviewed what its changed files ask for.
+    pub waits_for_review: bool,
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
@@ -127,9 +125,15 @@ pub struct ManagedPluginSnapshot {
 impl ManagedPluginSnapshot {
     /// Whether what the plugin brings shows in the app's own lists.
     pub fn shows_content(&self) -> bool {
-        self.enabled
-            && self.revoked_reason.is_none()
-            && keeps_its_key(self.pinned_key.as_deref(), &self.manifest)
+        self.enabled && self.may_run() && self.keeps_its_key()
+    }
+
+    fn may_run(&self) -> bool {
+        self.revoked_reason.is_none() && !self.waits_for_review
+    }
+
+    fn keeps_its_key(&self) -> bool {
+        keeps_its_key(self.pinned_key.as_deref(), &self.manifest)
     }
 }
 
@@ -183,13 +187,40 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
 fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
     plugin_nodes_run(
         &plugin.manifest,
-        plugin.enabled,
+        plugin.enabled && !plugin.waits_for_review,
         plugin.revoked_reason.is_some(),
         plugin.pinned_key.as_deref(),
     )
 }
 
+/// What the Project of a window says about plugins.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WindowProject {
+    /// Nothing of `plugins` applies without the user's trust.
+    pub is_trusted: bool,
+    pub plugins: ProjectPlugins,
+}
+
+impl WindowProject {
+    /// The plugins it turns on or off, or whose settings it changes.
+    pub(crate) fn names(&self, plugin: &str) -> bool {
+        let listed = self.plugins.enabled.iter().chain(&self.plugins.disabled);
+        listed
+            .chain(self.plugins.settings.keys())
+            .any(|id| id == plugin)
+    }
+
+    /// Whether it has something to say about plugins but isn't trusted.
+    pub(crate) fn is_locked(&self) -> bool {
+        let named = &self.plugins;
+        let names_none =
+            named.enabled.is_empty() && named.disabled.is_empty() && named.settings.is_empty();
+        !self.is_trusted && !names_none
+    }
+}
+
 pub struct PluginRuntimeState {
+    windows: BTreeMap<WindowId, Option<WindowProject>>,
     pub user_dir: Option<PathBuf>,
     pub launches: BTreeMap<String, HostLaunchConfig>,
     pub shortcuts: ScriptShortcutRegistry,
@@ -199,7 +230,6 @@ pub struct PluginRuntimeState {
     pub widget_panels: BTreeMap<String, DeclarativePanelState>,
     pub webview_panels: BTreeMap<String, WebViewPanelSpec>,
     pub popups: PopupController,
-    pub project_cues: ProjectPluginCues,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
     pub network_enabled: bool,
     being_replaced: BTreeMap<String, Option<ManagedPluginSnapshot>>,
@@ -208,6 +238,7 @@ pub struct PluginRuntimeState {
 impl PluginRuntimeState {
     fn new(user_dir: Option<PathBuf>) -> Self {
         Self {
+            windows: BTreeMap::new(),
             user_dir,
             launches: BTreeMap::new(),
             shortcuts: ScriptShortcutRegistry::new(),
@@ -217,11 +248,111 @@ impl PluginRuntimeState {
             widget_panels: BTreeMap::new(),
             webview_panels: BTreeMap::new(),
             popups: PopupController::new(),
-            project_cues: ProjectPluginCues::default(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
             network_enabled: false,
             being_replaced: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn window_project(&self, window: WindowId) -> Option<&WindowProject> {
+        self.windows.get(&window)?.as_ref()
+    }
+
+    fn applied_in(&self, window: WindowId) -> Option<&ProjectPlugins> {
+        self.window_project(window)
+            .filter(|project| project.is_trusted)
+            .map(|project| &project.plugins)
+    }
+
+    /// Whether the plugin is on in `window`, where its commands, panels and events show.
+    pub fn is_on_in(&self, plugin: &ManagedPluginSnapshot, window: WindowId) -> bool {
+        plugin.may_run() && plugin_on(&plugin.id, plugin.enabled, self.applied_in(window))
+    }
+
+    /// Whether the plugin is on in at least one window, so that its process runs.
+    pub fn runs(&self, plugin: &ManagedPluginSnapshot) -> bool {
+        let windows = self.windows.keys().map(|&window| self.applied_in(window));
+        plugin.may_run() && plugin_runs_anywhere(&plugin.id, plugin.enabled, windows)
+    }
+
+    pub(crate) fn offers_content(&self, plugin: &ManagedPluginSnapshot) -> bool {
+        self.runs(plugin) && plugin.keeps_its_key()
+    }
+
+    pub(crate) fn turned_off_by_project(&self, plugin: &str, window: WindowId) -> bool {
+        self.applied_in(window)
+            .is_some_and(|project| project.disabled.iter().any(|id| id == plugin))
+    }
+
+    pub(crate) fn missing_in(&self, window: WindowId) -> Vec<String> {
+        let installed = self.listed_plugins();
+        self.applied_in(window)
+            .map(|project| missing_plugins(project, |id| installed.contains_key(id)))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn absent_in(&self, plugin: &str) -> BTreeSet<WindowId> {
+        let Some(plugin) = self.plugins.get(plugin) else {
+            return BTreeSet::new();
+        };
+        let windows = self.windows.keys().copied();
+        windows
+            .filter(|&window| !self.is_on_in(plugin, window))
+            .collect()
+    }
+
+    /// Takes over what the Projects of all main windows say. Gives the plugins that start or stop by it, or `None` when
+    /// nothing changed.
+    pub(crate) fn set_windows(
+        &mut self,
+        bridge: &PluginRegistryBridge,
+        windows: BTreeMap<WindowId, Option<WindowProject>>,
+    ) -> Option<Vec<String>> {
+        if self.windows == windows {
+            return None;
+        }
+        let running = |state: &Self| {
+            let plugins = state.plugins.values();
+            plugins
+                .filter(|plugin| state.runs(plugin))
+                .map(|plugin| plugin.id.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let before = running(self);
+        self.windows = windows;
+        let changed: Vec<String> = before
+            .symmetric_difference(&running(self))
+            .cloned()
+            .collect();
+        for plugin in &changed {
+            self.follow_switch(bridge, plugin);
+        }
+        Some(changed)
+    }
+
+    /// Registers what a running plugin brings, and takes it away from one that is off.
+    fn follow_switch(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) {
+        let Some(plugin) = self.plugins.get(plugin_id) else {
+            return;
+        };
+        if self.runs(plugin) {
+            let plugin = plugin.clone();
+            self.register_enabled_contributions(
+                bridge,
+                plugin_id,
+                &plugin.name,
+                &plugin.manifest,
+                &plugin.package_root,
+            );
+        } else {
+            self.unregister_plugin_contributions(bridge, plugin_id);
+        }
+        if let Some(plugin) = self.plugins.get(plugin_id)
+            && !nodes_run(plugin)
+        {
+            bridge.turn_nodes_off(&plugin.manifest);
+        }
+        self.shortcuts.resolve(&self.built_in_hotkeys);
     }
 
     fn default_key_for(manifest: &Manifest, command_id: &str) -> Option<String> {
@@ -289,27 +420,13 @@ impl PluginRuntimeState {
         if self.being_replaced.contains_key(&plugin_id) {
             return;
         }
-        snapshot.package_root = package_root.clone();
-        if snapshot.enabled {
-            self.register_enabled_contributions(
-                bridge,
-                &plugin_id,
-                &snapshot.name,
-                &snapshot.manifest,
-                &package_root,
-            );
-        } else {
-            self.unregister_plugin_contributions(bridge, &plugin_id);
-        }
-        if !nodes_run(&snapshot) {
-            bridge.turn_nodes_off(&snapshot.manifest);
-        }
+        snapshot.package_root = package_root;
         match launch {
             Some(launch) => self.launches.insert(plugin_id.clone(), launch),
             None => self.launches.remove(&plugin_id),
         };
-        self.plugins.insert(plugin_id, snapshot);
-        self.shortcuts.resolve(&self.built_in_hotkeys);
+        self.plugins.insert(plugin_id.clone(), snapshot);
+        self.follow_switch(bridge, &plugin_id);
     }
 
     pub fn set_plugin_enabled(
@@ -322,27 +439,14 @@ impl PluginRuntimeState {
             return;
         };
         existing.enabled = enabled;
-        if enabled {
-            let manifest = existing.manifest.clone();
-            let name = existing.name.clone();
-            let package_root = existing.package_root.clone();
-            self.register_enabled_contributions(bridge, plugin_id, &name, &manifest, &package_root);
-        } else {
-            self.unregister_plugin_contributions(bridge, plugin_id);
-        }
-        if let Some(plugin) = self.plugins.get(plugin_id)
-            && !nodes_run(plugin)
-        {
-            bridge.turn_nodes_off(&plugin.manifest);
-        }
-        self.shortcuts.resolve(&self.built_in_hotkeys);
+        self.follow_switch(bridge, plugin_id);
     }
 
     /// Collects bounded, symlink-free SVG bytes for every enabled plugin's `contributes.icons`
     /// and SVG `manifest.icon` ready for `hikari_theme::IconBridge::set_own_icons` (#1666).
     pub fn collect_plugin_own_icons(&self) -> HashMap<String, Vec<u8>> {
         let mut out = HashMap::new();
-        for plugin in self.plugins.values().filter(|p| p.enabled) {
+        for plugin in self.plugins.values().filter(|p| p.enabled || self.runs(p)) {
             for icon in &plugin.manifest.icons {
                 if let Some(bytes) = read_bounded_svg(&plugin.package_root, &icon.path) {
                     let role = plugin_icon_role(&plugin.id, &format!("own:{}", icon.id));
@@ -376,7 +480,7 @@ impl PluginRuntimeState {
     pub fn wanted_processes(&self) -> BTreeMap<String, HostLaunchConfig> {
         self.launches
             .iter()
-            .filter(|(id, _)| self.plugins.get(*id).is_some_and(|p| p.enabled))
+            .filter(|(id, _)| self.plugins.get(*id).is_some_and(|p| self.runs(p)))
             .map(|(id, launch)| (id.clone(), launch.clone()))
             .collect()
     }
@@ -499,6 +603,7 @@ impl PluginRuntimeState {
             icon_role,
             tier: manifest.tier,
             enabled: installed.enabled,
+            waits_for_review: false,
             is_dev: installed.source == Source::Dev,
             official: OfficialAuthor::hikarisub().owns(
                 plugin_id,
@@ -644,7 +749,7 @@ impl PluginRuntimeGlobal {
         let commands = self.with_state(|st| {
             st.plugins
                 .get(plugin_id)
-                .filter(|p| p.enabled)
+                .filter(|p| st.runs(p))
                 .map(|p| {
                     p.manifest
                         .commands
@@ -675,5 +780,66 @@ impl PluginRuntimeGlobal {
         };
         let icons = self.with_state(|st| st.collect_plugin_own_icons());
         bridge.set_own_icons(icons);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLUGIN: &str = "com.example.checker";
+    const FIRST: WindowId = WindowId(0);
+    const SECOND: WindowId = WindowId(1);
+
+    fn project(is_trusted: bool, enabled: &[&str], disabled: &[&str]) -> Option<WindowProject> {
+        let ids = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect();
+        Some(WindowProject {
+            is_trusted,
+            plugins: ProjectPlugins {
+                enabled: ids(enabled),
+                disabled: ids(disabled),
+                settings: BTreeMap::new(),
+            },
+        })
+    }
+
+    #[test]
+    fn only_a_trusted_project_switches_plugins_and_only_in_its_window() {
+        let rt = PluginRuntimeGlobal::new(None);
+        let manifest = Manifest {
+            id: PLUGIN.into(),
+            ..Default::default()
+        };
+        let installed = InstalledPlugin::default();
+        let mut plugin =
+            PluginRuntimeState::snapshot_from_installed(PLUGIN, &installed, manifest, "/d".into());
+        plugin.enabled = false;
+        rt.with_state_mut(|st, bridge| {
+            st.register_plugin(bridge, plugin.clone(), "/p".into(), None);
+            let mut open = |first, second| {
+                st.set_windows(bridge, BTreeMap::from([(FIRST, first), (SECOND, second)]));
+                let known = &st.plugins[PLUGIN];
+                let on_in = |window| st.is_on_in(known, window);
+                (st.runs(known), on_in(FIRST), on_in(SECOND))
+            };
+            let on = || project(true, &[PLUGIN], &[]);
+            let off = || project(true, &[], &[PLUGIN]);
+            assert_eq!(
+                open(project(false, &[PLUGIN], &[]), None),
+                (false, false, false)
+            );
+            assert_eq!(open(on(), off()), (true, true, false));
+            assert_eq!(open(off(), None), (false, false, false));
+
+            open(on(), None);
+            assert_eq!(st.absent_in(PLUGIN), BTreeSet::from([SECOND]));
+            plugin.waits_for_review = true;
+            st.register_plugin(bridge, plugin.clone(), "/p".into(), None);
+            assert!(!st.runs(&st.plugins[PLUGIN]), "not reviewed yet");
+            plugin.waits_for_review = false;
+            plugin.revoked_reason = Some("harmful".into());
+            st.register_plugin(bridge, plugin, "/p".into(), None);
+            assert!(!st.runs(&st.plugins[PLUGIN]), "revoked");
+        });
     }
 }

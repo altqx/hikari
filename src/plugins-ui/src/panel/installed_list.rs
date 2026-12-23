@@ -22,7 +22,7 @@ use crate::installing::ask_uninstall;
 use crate::manifest_text::say;
 use crate::market_view::{Colours, badge, chosen_mark, icon, list_bar, plugin_picture, t};
 use crate::processes::plugin_process_state;
-use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState};
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState, WindowProject};
 
 const ROW_HEIGHT: f32 = 48.0;
 
@@ -43,6 +43,8 @@ pub(super) struct ListRow {
     enabled: bool,
     official: bool,
     is_dev: bool,
+    /// The untrusted Project of this window says something about it.
+    is_locked: bool,
 }
 
 pub(super) fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String {
@@ -93,6 +95,9 @@ fn state_text(
     } else if !plugin.held.is_empty() {
         let waits = say(i18n, "plugins-waits-for-you", &[&plugin.held]);
         return Some((waits, Tone::Accent));
+    } else if plugin.waits_for_review {
+        let waits = say(i18n, "plugins-waits-for-you", &[&plugin.manifest.version]);
+        return Some((waits, Tone::Accent));
     } else if !plugin.enabled {
         ("plugins-turned-off-206b6f8c", Tone::Muted)
     } else if let Some(failure) = failure(plugin, process) {
@@ -118,6 +123,7 @@ fn matches_filter(plugin: &ManagedPluginSnapshot, words: &str) -> bool {
 fn list_rows(
     state: &PluginRuntimeState,
     filter: &str,
+    locked: Option<&WindowProject>,
     process: impl Fn(&str) -> Option<ProcessState>,
     i18n: &I18n,
 ) -> Vec<ListRow> {
@@ -135,6 +141,7 @@ fn list_rows(
             enabled: plugin.enabled,
             official: plugin.official,
             is_dev: plugin.is_dev,
+            is_locked: locked.is_some_and(|project| project.names(&plugin.id)),
         });
     let built_in = state
         .retired_built_ins
@@ -149,6 +156,7 @@ fn list_rows(
             enabled: true,
             official: true,
             is_dev: false,
+            is_locked: false,
         });
     installed.chain(built_in).collect()
 }
@@ -189,9 +197,21 @@ impl InstalledList {
             .update(cx, |filter, cx| filter.set_value("", window, cx));
     }
 
-    pub(super) fn shown(&self, state: &PluginRuntimeState, i18n: &I18n, cx: &App) -> Vec<ListRow> {
+    pub(super) fn shown(
+        &self,
+        state: &PluginRuntimeState,
+        locked: Option<&WindowProject>,
+        i18n: &I18n,
+        cx: &App,
+    ) -> Vec<ListRow> {
         let filter = self.filter.read(cx).value();
-        list_rows(state, &filter, |id| plugin_process_state(id, cx), i18n)
+        list_rows(
+            state,
+            &filter,
+            locked,
+            |id| plugin_process_state(id, cx),
+            i18n,
+        )
     }
 
     pub(super) fn filter_field(&self, cx: &App) -> AnyElement {
@@ -368,6 +388,11 @@ impl PluginsPanelView {
             .gap(px(8.0))
             .when(chosen, |item| item.bg(c.select).child(chosen_mark(c, dir)))
             .child(plugin_picture(picture, 24.0, window, cx))
+            .children(
+                row.is_locked
+                    .then(|| icon("untrusted", 16.0, window, cx))
+                    .flatten(),
+            )
             .child(
                 div().flex_1().min_w_0().child(title).child(
                     div()
