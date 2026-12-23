@@ -335,8 +335,9 @@ impl SettingsPanelView {
             })
         {
             self.active_page = first_page;
-            self.active_section = None;
         }
+        self.column.go_to(Anchor::Page(self.active_page.clone()));
+        self.active_section = None;
         cx.notify();
     }
 
