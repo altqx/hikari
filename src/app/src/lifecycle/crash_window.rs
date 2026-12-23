@@ -21,8 +21,8 @@ use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, body_text, focus_as_tab};
 use hikari_shell::{
-    CommandRegistry, I18nHandle, LocaleChanged, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel, dialog_text_size,
+    CommandRegistry, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsHandle,
+    ToastButton, ToastHandle, ToastLevel, dialog_text_size,
 };
 use serde_json::Value;
 
@@ -829,6 +829,7 @@ impl Render for CrashReportWindow {
                                 .a11y_synthetic_children(|builder| {
                                     builder.parent_node().set_read_only();
                                 })
+                                .text_align_by(&report_text)
                                 .child(SharedString::from(report_text)),
                         )
                         .child(div().absolute().top(px(4.0)).right(px(4.0)).child(copy)),
