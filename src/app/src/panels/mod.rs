@@ -426,12 +426,15 @@ pub(crate) fn build_dock(
         notices: panel_notices,
         locked: layout_locked,
     } = read_layout(folder.as_deref().filter(|_| first));
-    let by_qt_final = first && !matches!(saved, Some((Arrangement::Envelope(_), _)));
+    let docked = |panel: &str| match &saved {
+        Some((Arrangement::Envelope(layout), _)) => layout.contains(&format!("\"{panel}\"")),
+        _ => false,
+    };
     let default_side_bars = default_side_bars(false, window_width, cx);
-    let mut sidebars = side_bars::read(default_side_bars, by_qt_final, cx);
+    let (mut sidebars, outdated) = side_bars::read(default_side_bars, docked, cx);
     sidebars.rtl = rtl;
     let area = middle_area(window, &sidebars, 0.0, cx);
-    let saved_side_bars = (!by_qt_final).then(|| sidebars.clone());
+    let saved_side_bars = (!first || !outdated).then(|| sidebars.clone());
     let preset = saved
         .as_ref()
         .and_then(|(arrangement, _)| arrangement.preset())
