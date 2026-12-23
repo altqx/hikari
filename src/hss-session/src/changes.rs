@@ -88,6 +88,7 @@ impl HssBinding {
 
 /// One generated Line of a source, ready to be changed.
 struct Target<'a> {
+    line: LineId,
     source: HssId,
     times: SourceTimes,
     made: &'a [GeneratedAssLine],
@@ -120,6 +121,7 @@ impl<'a> Target<'a> {
         let (made, at) = lines.made(origin.made).ok_or_else(not_made)?;
         let change = origin.change.as_ref();
         Ok(Self {
+            line: source,
             times: SourceTimes {
                 start: line.start.value,
                 end: line.end.value,
@@ -146,7 +148,13 @@ impl<'a> Target<'a> {
         change: LineChange,
     ) -> Result<ChangeBlock, GeneratedEditError> {
         let place = change_place(self.made, self.at, self.times);
-        let (by, place) = place.ok_or_else(|| GeneratedEditError::NotMade(self.source.clone()))?;
+        let (by, place) = place.ok_or_else(|| {
+            if self.made.iter().any(|line| line.place.is_some()) {
+                GeneratedEditError::NoPlace(self.line)
+            } else {
+                GeneratedEditError::NotMade(self.source.clone())
+            }
+        })?;
         let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
         Ok(match self.change {
             Some(block) => ChangeBlock {

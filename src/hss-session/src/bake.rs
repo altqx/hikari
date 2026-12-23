@@ -26,6 +26,8 @@ pub enum GeneratedEditError {
     NothingGenerated(LineId),
     /// The Lines of this source aren't made for the Document as it is now, so baking could lose some.
     NotMade(HssId),
+    /// The block can't say which of its Lines this is, so a change of it alone couldn't be kept.
+    NoPlace(LineId),
     Id(IdError),
 }
 

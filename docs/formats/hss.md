@@ -534,7 +534,7 @@ The others say what is different. Only what the user changed is written, after t
 | `[effect]` `gradient` | `along` and a point from 0 to 1 on the gradient's way: the strip that covers it. None when there is one Line, as with `mode: by-char` |
 | `[effect]` `layers` | `glow` and its number in the block, `second-border`, `border`, `shadow` and its step, the nearest first, or `text` for the source as the effect leaves it |
 | `[effect]` `frames` | `time` and a number of seconds from the source's start: the Line shown at that moment |
-| `[motion]` | `frame` and its number in the track, as `reference:` counts. None when the motion is linear |
+| `[motion]` | `frame` and its number in the track, as `reference:` counts: the first one the Line shows. A change goes to the Line that shows that frame. None when the motion is linear |
 
 - **`nth`** and a number is the last part, for Lines that are the same in all of this: `nth 2` is the second of them. The first has no `nth`.
 - **Points.** `along` and `time` name a point inside the Line, not its number. So a change stays where it is in the picture when strips get wider or a Line is trimmed. HikariSub writes the middle of the Line.

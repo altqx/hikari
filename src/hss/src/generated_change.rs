@@ -399,6 +399,8 @@ enum Covers {
     Nothing,
     Number(PlaceNumber),
     Stretch(PlaceNumber, PlaceNumber),
+    /// The first and the last number.
+    Run(PlaceNumber, PlaceNumber),
 }
 
 impl Covers {
@@ -407,6 +409,7 @@ impl Covers {
             (Self::Nothing, None) => true,
             (Self::Number(own), Some(number)) => own == number,
             (Self::Stretch(from, to), Some(point)) => from <= point && point < to,
+            (Self::Run(first, last), Some(number)) => first <= number && number <= last,
             _ => false,
         }
     }
@@ -414,7 +417,7 @@ impl Covers {
     fn number(self) -> Option<PlaceNumber> {
         match self {
             Self::Nothing => None,
-            Self::Number(number) => Some(number),
+            Self::Number(number) | Self::Run(number, _) => Some(number),
             Self::Stretch(from, to) => {
                 let middle = from.0 + (to.0 - from.0) / 2;
                 let rounded = [10_000, 1000, 100, 10]
@@ -481,6 +484,13 @@ impl MadePlace {
     pub fn stretch(self, word: &str, from: i64, to: i64) -> Self {
         let covers = Covers::Stretch(PlaceNumber(from), PlaceNumber(to));
         self.part(word, None, covers)
+    }
+
+    /// As [`number`](Self::number), for one Line that stands for all from `first` to `last`.
+    #[must_use]
+    pub fn run(self, word: &str, first: usize, last: usize) -> Self {
+        let (first, last) = (PlaceNumber::whole(first), PlaceNumber::whole(last));
+        self.part(word, None, Covers::Run(first, last))
     }
 
     /// The text of the first unit.
@@ -616,7 +626,8 @@ impl<'a> Sought<'a> {
                 if !has {
                     return None;
                 }
-                if matches!(own.covers, Covers::Stretch(..)) {
+                let is_first = own.covers.number() == part.number;
+                if matches!(own.covers, Covers::Stretch(..) | Covers::Run(..)) && !is_first {
                     fit = fit.max(Fit::Near(0, 0));
                 }
                 continue;
@@ -856,6 +867,23 @@ mod tests {
                 .map(|frame| made(&frame.to_string(), place(frame)))
                 .collect()
         };
+        let runs = |edges: &[usize]| -> Vec<_> {
+            let place =
+                |edge: &[usize]| MadePlace::new(id("m4m2c7qa")).run("frame", edge[0], edge[1] - 1);
+            let lines = edges
+                .windows(2)
+                .map(|edge| made(&edge[0].to_string(), place(edge)));
+            lines.collect()
+        };
+        let still = mark(&runs(&[1, 4, 6]), 0, source, "c3p6m2qa");
+        let third = mark(&runs(&[1, 2, 3, 4]), 2, source, "c3p6m2qb");
+        let laid = lay_changes(&runs(&[1, 2, 4, 6]), source, [&still, &third]);
+        assert_eq!(
+            texts(&laid),
+            ["1!", "3!", "4"],
+            "the Line that covers the frame"
+        );
+
         let change = mark(&frames(600, 604, 60_000), 2, source, "c3p6m2qa");
         let shown = |from: i64, to: i64| {
             let (start, end) = (from * 100, to * 100);

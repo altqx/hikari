@@ -4,6 +4,7 @@ use hikari_hss::{
     MotionFrame, parse_hss_number,
 };
 use hikari_motion_data::{FrameTimes, MotionFollow, MotionOptions, Track, follow_track};
+use hikari_subtitle::DocumentTime;
 
 const VERSION: u32 = 1;
 const NOT_COVERED: &str = "tracking-the-data-doesn-t-cover";
@@ -228,14 +229,19 @@ pub(crate) fn lines(
     let set = set_name(ctx.derived_seed);
     let followed = follow_track(&document, line, first, &times, &track, &options, &set)
         .ok_or(GeneratorFailure::Tool(NOT_COVERED))?;
-    let first_shown = times.frame_from_ms(line.start.value.microseconds() / 1000) - first;
+    let number_at = |time: DocumentTime| {
+        let number = times.frame_from_ms(time.microseconds() / 1000) - first + 1;
+        usize::try_from(number).unwrap_or_default()
+    };
     let is_one_line = options.linear && followed.len() == 1;
     let mut made: Vec<_> = followed.iter().map(generated_line).collect();
-    for (frame, line) in (first_shown + 1..).zip(&mut made) {
+    for line in &mut made {
         let place = MadePlace::new(motion.id.clone());
-        line.place = Some(match usize::try_from(frame) {
-            Ok(frame) if !is_one_line => place.number("frame", frame),
-            _ => place,
+        line.place = Some(if is_one_line {
+            place
+        } else {
+            let (from, to) = (number_at(line.start), number_at(line.end));
+            place.run("frame", from, to.saturating_sub(1).max(from))
         });
     }
     if !ctx.include_sources_for_aegisub {
