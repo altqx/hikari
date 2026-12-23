@@ -252,7 +252,7 @@ mod tests {
             (TrackField::Stretch, "25/23.976"),
             (TrackField::DefaultDuration, "24000/1001p"),
             (TrackField::DefaultDuration, "41.7ms"),
-            (TrackField::Options, "--no-track-tags 'a b'"),
+            (TrackField::Options, "--no-track-tags \"a b\""),
             (Property("display-dimensions"), "1920x1080"),
             (Property("cropping"), "0,8,0,8"),
             (Property("projection-pose-yaw"), "-12.5"),

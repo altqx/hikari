@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
+mod advanced;
 mod batch;
 mod cli;
 mod fonts;
@@ -423,6 +424,20 @@ struct Video {
 }
 
 impl Video {
+    fn push(&mut self, added: Added) {
+        let Added {
+            file,
+            fonts,
+            effects_left_out,
+        } = added;
+        if effects_left_out > 0 {
+            let effects = (file.file.clone(), effects_left_out);
+            self.effects_left_out.push(effects);
+        }
+        self.added_fonts.push((file.muxed.clone(), fonts));
+        self.added.push(file);
+    }
+
     /// The fonts that come with the subtitles.
     fn fonts_with(&self, script: &Script) -> Vec<FontAttachment> {
         script
@@ -455,30 +470,23 @@ fn read_video(
             .unwrap_or_default(),
         crc32: None,
     };
-    let (mut added, mut added_fonts, mut not_added) = (Vec::new(), Vec::new(), Vec::new());
-    let mut effects_left_out = Vec::new();
-    for file in other {
-        match script.add(tools, file) {
-            Ok(read) => {
-                if read.effects_left_out > 0 {
-                    effects_left_out.push((file.clone(), read.effects_left_out));
-                }
-                added_fonts.push((read.file.muxed.clone(), read.fonts));
-                added.push(read.file);
-            }
-            Err(why) => not_added.push((file.clone(), why)),
-        }
-    }
-    Ok(Video {
+    let mut video = Video {
         file,
         source,
         tokens,
-        added,
-        added_fonts,
-        not_added,
-        effects_left_out,
+        added: Vec::new(),
+        added_fonts: Vec::new(),
+        not_added: Vec::new(),
+        effects_left_out: Vec::new(),
         hss_chapters: script.write_chapters(tools.version)?,
-    })
+    };
+    for file in other {
+        match script.add(tools, file) {
+            Ok(added) => video.push(added),
+            Err(why) => video.not_added.push((file.clone(), why)),
+        }
+    }
+    Ok(video)
 }
 
 /// What an untrusted Project's preset asked for and didn't get.

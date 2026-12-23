@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +18,7 @@ use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType,
+    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, MuxTrackPlan, TrackType,
 };
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
@@ -30,6 +31,7 @@ use hikari_shell::{
 use hikari_tools_ui::is_valid_language_tag;
 use serde_json::Value;
 
+use super::advanced::{Advanced, View};
 use super::fonts::{
     FontCheck, FontCheckError, FontInputs, FontPlace, FontProof, FontTicks, MuxFont, check_fonts,
     is_ticked, unchecked,
@@ -41,8 +43,8 @@ use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
 use super::template::{TemplateForm, preset_name};
 use super::{
-    CountedMux, LeftOut, Planned, Script, Video, chosen_folder, find_tools, fonts_in_folders,
-    on_own_thread, plan_for_file, read_video, text, tidied, tools_row,
+    Added, CountedMux, LeftOut, Planned, Script, Video, chosen_folder, find_tools,
+    fonts_in_folders, on_own_thread, plan_for_file, read_video, text, tidied, tools_row,
 };
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
@@ -148,19 +150,32 @@ pub(super) enum Start {
     },
 }
 
-struct TrackFields {
-    name: Entity<InputState>,
-    language: Entity<InputState>,
+pub(super) struct TrackFields {
+    pub(super) name: Entity<InputState>,
+    pub(super) language: Entity<InputState>,
+}
+
+impl TrackFields {
+    pub(super) fn new(track: &MuxTrackPlan, window: &mut Window, cx: &mut App) -> Self {
+        let mut field = |text: &Option<String>| {
+            let text = text.clone().unwrap_or_default();
+            cx.new(|cx| InputState::new(window, cx).default_value(text))
+        };
+        Self {
+            name: field(&track.name),
+            language: field(&track.language),
+        }
+    }
 }
 
 pub(super) struct MuxWindow {
     focus: FocusHandle,
-    script: Arc<Script>,
-    tools: Option<MkvToolNixTools>,
-    /// The video being read, and which answer still counts.
+    pub(super) script: Arc<Script>,
+    pub(super) tools: Option<MkvToolNixTools>,
+    /// The file being read, and which answer still counts.
     reading: Option<PathBuf>,
     read_count: u64,
-    video: Option<Video>,
+    pub(super) video: Option<Video>,
     presets: PresetList,
     preset: Option<PresetId>,
     left_out: LeftOut,
@@ -175,8 +190,9 @@ pub(super) struct MuxWindow {
     without_own: MuxPlan,
     as_kept: MuxPlan,
     template_failure: Option<SharedString>,
-    plan: MuxPlan,
-    fields: Vec<TrackFields>,
+    pub(super) plan: MuxPlan,
+    pub(super) fields: Vec<TrackFields>,
+    pub(super) advanced: Advanced,
     fonts: Fonts,
     font_inputs: Option<Arc<FontInputs>>,
     font_ticks: FontTicks,
@@ -190,6 +206,7 @@ pub(super) struct MuxWindow {
     stage: Stage,
     problem: Option<MuxError>,
     chooser_failure: Option<String>,
+    not_added: Option<SharedString>,
 }
 
 /// A field for a language tag, with the common ones in a list.
@@ -282,6 +299,7 @@ impl MuxWindow {
                 template_failure: None,
                 plan: MuxPlan::default(),
                 fields: Vec::new(),
+                advanced: Advanced::new(cx),
                 fonts: Fonts::NotChecked {
                     why: None,
                     attach: FontCheck::default(),
@@ -297,7 +315,9 @@ impl MuxWindow {
                 stage: Stage::Editing,
                 problem: None,
                 chooser_failure: None,
+                not_added: None,
             };
+            this.make_room(window);
             this.look_for_tools(video, window, cx);
             this
         });
@@ -437,7 +457,17 @@ impl MuxWindow {
             .map(|video| self.plan_for(video, preset.as_ref()));
         match planned {
             Some(Err(problem)) => self.problem = Some(problem),
-            Some(Ok(planned)) => {
+            Some(Ok(mut planned)) => {
+                for track in &mut planned.plan.tracks {
+                    let is_same = |old: &&MuxTrackPlan| {
+                        old.source_file == track.source_file
+                            && old.source_track_id == track.source_track_id
+                    };
+                    let is_added = !track.from_source && track.source_file != self.script.ass;
+                    if let Some(old) = self.plan.tracks.iter().find(is_same).filter(|_| is_added) {
+                        track.keep = old.keep;
+                    }
+                }
                 self.preset = preset;
                 self.ticks_from = None;
                 self.problem = None;
@@ -452,26 +482,129 @@ impl MuxWindow {
         let plan = planned.plan;
         self.left_out = planned.preset_left_out;
         self.picks_left_out = planned.picks_left_out;
+        let tracks = plan.tracks.iter();
+        self.fields = tracks
+            .map(|track| TrackFields::new(track, window, cx))
+            .collect();
         let mut field = |text: &str| {
             let text = text.to_owned();
             cx.new(|cx| InputState::new(window, cx).default_value(text))
         };
-        self.fields = plan
-            .tracks
-            .iter()
-            .map(|track| TrackFields {
-                name: field(track.name.as_deref().unwrap_or_default()),
-                language: field(track.language.as_deref().unwrap_or_default()),
-            })
-            .collect();
         self.title = field(plan.title.as_deref().unwrap_or_default());
         self.output = field(&plan.output_path.to_string_lossy());
         self.plan = plan;
+        self.show_plan_in_fields(window, cx);
         self.font_ticks.clear();
         self.check_the_fonts(cx);
     }
 
-    fn check_the_fonts(&mut self, cx: &mut Context<Self>) {
+    /// Adds the tracks of `files` to the ones of the video.
+    pub(super) fn add_files(
+        &mut self,
+        files: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(tools), Some(video)) = (self.tools.clone(), &self.video) else {
+            return;
+        };
+        let is_new = |file: &PathBuf| {
+            *file != video.file && video.added.iter().all(|added| added.file != *file)
+        };
+        let files: Vec<PathBuf> = files.into_iter().filter(is_new).collect();
+        self.not_added = None;
+        let Some(first) = files.first() else {
+            return;
+        };
+        self.read_count += 1;
+        let read = self.read_count;
+        self.reading = Some(first.clone());
+        self.problem = None;
+        let script = Arc::clone(&self.script);
+        let added = on_own_thread(move || {
+            let read = files.into_iter().map(|file| {
+                let added = script.add(&tools, &file);
+                added.map_err(|why| (file, why))
+            });
+            read.collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let added = added.await.unwrap_or_default();
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.read_count != read {
+                    return;
+                }
+                this.reading = None;
+                for added in added {
+                    match added {
+                        Ok(added) => this.add_tracks(added, window, cx),
+                        Err((file, why)) => {
+                            let name = file.file_name().unwrap_or_default().to_string_lossy();
+                            this.not_added = Some(text::not_added(&why, &name, cx));
+                        }
+                    }
+                }
+                this.font_inputs = None;
+                this.check_the_fonts(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn add_tracks(&mut self, added: Added, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else {
+            return;
+        };
+        for mut track in added.file.tracks() {
+            track.keep = true;
+            self.fields.push(TrackFields::new(&track, window, cx));
+            self.plan.tracks.push(track);
+        }
+        let attachments = added.file.attachments();
+        self.plan.source_attachments.extend(attachments);
+        video.push(added);
+    }
+
+    /// Whether the window added this file, not the kept choices.
+    pub(super) fn may_remove(&self, muxed: &Path) -> bool {
+        let named = self.picks.as_ref().map(|picks| picks.other_files());
+        let named = named.unwrap_or_default();
+        let added = self.video.iter().flat_map(|video| &video.added);
+        let mut added = added.filter(|added| added.muxed == muxed);
+        added.any(|added| !named.contains(&added.file))
+    }
+
+    pub(super) fn remove_file(
+        &mut self,
+        muxed: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(video) = &mut self.video else {
+            return;
+        };
+        let removed = video.added.iter().filter(|added| added.muxed == muxed);
+        let removed: Vec<PathBuf> = removed.map(|added| added.file.clone()).collect();
+        let effects = &mut video.effects_left_out;
+        effects.retain(|(file, _)| !removed.contains(file));
+        video.added.retain(|added| added.muxed != muxed);
+        video.added_fonts.retain(|(file, _)| file != muxed);
+        let tracks = mem::take(&mut self.plan.tracks).into_iter();
+        let kept = tracks
+            .zip(mem::take(&mut self.fields))
+            .filter(|(track, _)| track.source_file != muxed);
+        (self.plan.tracks, self.fields) = kept.unzip();
+        let attachments = &mut self.plan.source_attachments;
+        attachments.retain(|attachment| attachment.source_file != muxed);
+        self.show_plan_in_fields(window, cx);
+        self.font_inputs = None;
+        self.check_the_fonts(cx);
+        cx.notify();
+    }
+
+    pub(super) fn check_the_fonts(&mut self, cx: &mut Context<Self>) {
         let (Some(tools), Some(source)) = (self.tools.clone(), self.source().cloned()) else {
             return;
         };
@@ -549,7 +682,21 @@ impl MuxWindow {
             .or_else(|| self.job_confined_to.clone())
     }
 
-    fn is_read(&self) -> bool {
+    /// The places of the plan's source attachments that the font check lists.
+    pub(super) fn attachments_in_font_check(&self) -> Vec<usize> {
+        let fonts = self
+            .fonts
+            .check()
+            .into_iter()
+            .flat_map(|check| &check.fonts);
+        let places = fonts.filter_map(|font| match font.place {
+            FontPlace::InVideo(index) => Some(index),
+            FontPlace::New(_) => None,
+        });
+        places.collect()
+    }
+
+    pub(super) fn is_read(&self) -> bool {
         self.video.is_some() && self.reading.is_none()
     }
 
@@ -579,7 +726,10 @@ impl MuxWindow {
         };
         let used = self.preset.as_ref().and_then(|id| self.presets.get(id));
         let used = used.cloned().unwrap_or_default();
-        let plan = self.current_plan(cx);
+        let mut plan = self.current_plan(cx);
+        let script = &self.script.ass;
+        plan.tracks
+            .retain(|track| track.from_source || track.source_file == *script);
         let folder = self.script.output_folder(&video.file);
         let output = plan.output_path.strip_prefix(&folder);
         let output = output.unwrap_or(&plan.output_path).to_string_lossy();
@@ -665,6 +815,7 @@ impl MuxWindow {
     fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
         self.tools.is_some()
             && self.reading.is_none()
+            && self.advanced.is_read()
             && self.fonts.check().is_some()
             && STEPS
                 .iter()
@@ -948,6 +1099,19 @@ impl MuxWindow {
         cx: &Context<Self>,
         then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
     ) -> FileDialogCallback {
+        self.on_all_picked(window, cx, |this, files, window, cx| {
+            if let Some(file) = files.into_iter().next() {
+                then(this, file, window, cx);
+            }
+        })
+    }
+
+    pub(super) fn on_all_picked(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Window, &mut Context<Self>) + 'static,
+    ) -> FileDialogCallback {
         let weak = cx.entity().downgrade();
         let handle = window.window_handle();
         Box::new(move |outcome, cx| {
@@ -962,12 +1126,9 @@ impl MuxWindow {
             let FileDialogOutcome::Selected(paths) = outcome else {
                 return;
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    then(this, path, window, cx);
+                    then(this, paths, window, cx);
                     cx.notify();
                 });
             });
@@ -1195,7 +1356,20 @@ impl MuxWindow {
     }
 
     fn subtitles_step(&self, plan: &MuxPlan, window: &Window, cx: &mut Context<Self>) -> Div {
+        let weak = cx.entity().downgrade();
+        let add = icon_text_button(
+            "mux-add-subtitles",
+            "add",
+            tr(cx, "matroska-mux-add-subtitles"),
+            self.is_read(),
+            window,
+            cx,
+            move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.browse_files(window, cx));
+            },
+        );
         self.tracks(plan, &|kind| kind == TrackType::Subtitles, cx)
+            .child(div().flex().child(add))
             .children(self.video.is_some().then(|| self.font_line(window, cx)))
             .children(self.fonts_shown.then(|| self.font_rows(cx)))
     }
@@ -1209,7 +1383,7 @@ impl MuxWindow {
         }
     }
 
-    fn font_line(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn font_line(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
         let (summary, is_warning) = self.font_summary(cx);
         let reason = match &self.fonts {
@@ -1254,7 +1428,7 @@ impl MuxWindow {
             .children(show)
     }
 
-    fn font_rows(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn font_rows(&self, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
         let mut rows = div().flex().flex_col().gap(px(4.0));
         let Some(check) = self.fonts.check() else {
@@ -1339,19 +1513,11 @@ impl MuxWindow {
     fn track_row(
         &self,
         index: usize,
-        track: &hikari_matroska::mux::MuxTrackPlan,
+        track: &MuxTrackPlan,
         fields: &TrackFields,
         cx: &mut Context<Self>,
     ) -> Div {
-        let label = if track.from_source {
-            SharedString::from(format!(
-                "{} · {}",
-                tr(cx, text::track_type(track.track_type)),
-                track.codec
-            ))
-        } else {
-            SharedString::from(self.script.title.clone())
-        };
+        let label = self.track_label(track, cx);
         let was_muxed_before = self
             .source()
             .and_then(|source| {
@@ -1359,7 +1525,7 @@ impl MuxWindow {
                 tracks.find(|from| from.id == track.source_track_id)
             })
             .is_some_and(|from| track.from_source && from.from_earlier_hikarisub_mux);
-        let note = if !track.from_source {
+        let note = if track.source_file == self.script.ass {
             Some("matroska-mux-from-this-file")
         } else if was_muxed_before {
             Some("matroska-mux-from-an-earlier-mux")
@@ -1368,16 +1534,7 @@ impl MuxWindow {
         };
         let weak = cx.entity().downgrade();
         let keep = check_box(("mux-keep", index), track.keep, label, move |_, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                let Some(track) = this.plan.tracks.get_mut(index) else {
-                    return;
-                };
-                track.keep = !track.keep;
-                if track.track_type == TrackType::Subtitles {
-                    this.check_the_fonts(cx);
-                }
-                cx.notify();
-            });
+            let _ = weak.update(cx, |this, cx| this.toggle_track(index, cx));
         });
         let picker =
             language_box(("mux-language", index), &fields.language, cx).disabled(!track.keep);
@@ -1404,7 +1561,7 @@ impl MuxWindow {
             )
     }
 
-    fn chapters_step(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
+    pub(super) fn chapters_step(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
         let muted = palette(cx).muted;
         let in_video = self.source().is_some_and(|source| source.chapter_count > 0);
         let why_no_hss = match &self.script.hss {
@@ -1476,7 +1633,7 @@ impl MuxWindow {
         Some(tick.into_any_element())
     }
 
-    fn output_step(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn output_step(&self, cx: &mut Context<Self>) -> Div {
         let label = |id: &str| div().w(px(90.0)).child(tr(cx, id));
         let weak = cx.entity().downgrade();
         let browse = plain_button(
@@ -1586,7 +1743,8 @@ impl MuxWindow {
             .as_ref()
             .map(|picks| picks.sets_more_than_shown());
         let is_left_out = self.picks_left_out.options || self.picks_left_out.files;
-        if sets_more == Some(true) && !is_left_out {
+        let is_simple = self.advanced.view == View::Simple;
+        if sets_more == Some(true) && !is_left_out && is_simple {
             notes.push(tr(cx, "matroska-mux-picks-set-more"));
         }
         let video = self.video.as_ref();
@@ -1677,6 +1835,12 @@ impl MuxWindow {
                 text::error(problem, cx),
                 Vec::new(),
             ),
+            _ if self.not_added.is_some() => (
+                "notice-error",
+                p.raw_danger,
+                self.not_added.clone()?,
+                Vec::new(),
+            ),
             _ => (
                 "notice-error",
                 p.raw_danger,
@@ -1720,7 +1884,10 @@ impl MuxWindow {
         let act = |act: Act| {
             let weak = cx.entity().downgrade();
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                let _ = weak.update(cx, |this, cx| act(this, window, cx));
+                let _ = weak.update(cx, |this, cx| {
+                    window.focus(&this.focus, cx);
+                    act(this, window, cx);
+                });
             }
         };
         let close = |cx: &App| {
@@ -1842,10 +2009,12 @@ impl MuxWindow {
                     Some(partial) => partial.clone(),
                     None => outcome.final_output.clone(),
                 };
+                let is_from_this_mux =
+                    outcome.partial_output.is_some() || outcome.state() != MuxJobState::Failed;
                 let reveal = primary_button(
                     "mux-show",
                     tr(cx, "matroska-mux-show-in-folder"),
-                    file.exists(),
+                    is_from_this_mux && file.exists(),
                     cx,
                     move |_, _, cx| cx.reveal_path(&file),
                 );
@@ -1972,14 +2141,24 @@ impl Render for MuxWindow {
             self.stage,
             Stage::Editing | Stage::Queuing | Stage::Running { .. }
         );
+        let is_editing = matches!(self.stage, Stage::Editing) && self.tools.is_some();
+        let is_advanced = is_editing && self.advanced.view == View::Advanced;
+        let advanced = is_advanced.then(|| self.advanced_view(&plan, window, cx));
         let mut steps = div().flex().flex_col().gap(px(8.0));
-        if shows_steps && self.tools.is_some() {
+        if shows_steps && !is_advanced && self.tools.is_some() {
             for (index, (step, heading)) in STEPS.into_iter().enumerate() {
                 steps = steps.child(self.card(index + 1, step, heading, &plan, window, cx));
             }
         }
-        let (presets, notes) = if matches!(self.stage, Stage::Editing) && self.tools.is_some() {
-            (self.preset_row(cx), self.notes(window, cx))
+        let (head, notes) = if is_editing {
+            let head = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .child(self.view_switch(cx))
+                .children(self.preset_row(cx));
+            (Some(head), self.notes(window, cx))
         } else {
             (None, Vec::new())
         };
@@ -1995,11 +2174,12 @@ impl Render for MuxWindow {
             .flex_col()
             .gap(px(12.0))
             .overflow_y_scroll()
-            .children(presets)
+            .children(head)
             .children(self.news(&plan, window, cx))
             .children(notes)
             .children(template)
-            .child(steps);
+            .children(advanced)
+            .when(!is_advanced, |body| body.child(steps));
         let chrome = DialogChrome {
             body: vec![body.into_any_element()],
             leading: self.leading(cx),
