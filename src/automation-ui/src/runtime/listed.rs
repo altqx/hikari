@@ -1126,7 +1126,7 @@ mod tests {
         for (way, open) in ways {
             cx.update(|cx| {
                 let world = World::new(way, cx);
-                let own = world.write("user/automation/autoload/own.lua", "own");
+                let own = world.write("user/automation/Autoload/own.lua", "own");
                 let first = world.write(PROJECT_SCRIPT, "1");
                 let second = world.write("proj/.hikari/automation/autoload/b.lua", "2");
                 let include = world.write("proj/.hikari/automation/include/c.lua", "3");
