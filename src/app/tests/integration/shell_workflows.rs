@@ -179,7 +179,7 @@ fn mount_workflow_window<'a>(cx: &'a mut TestAppContext, path: &Path) -> Mounted
         let i18n = cx.global::<I18nHandle>().0.clone();
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
-        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let editor = cx.new(|cx| EditorPanel::new(i18n.clone(), window, cx));
         let history = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));
         ShellWorkflowHost {

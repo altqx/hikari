@@ -307,7 +307,7 @@ mod tests {
     use hikari_ass::load_ass;
     use hikari_document::SubtitleDocument;
     use hikari_panel_grid::GridPanelView;
-    use hikari_settings::{Defaults, SettingValue};
+    use hikari_settings::{Defaults, SettingValue, WindowId};
     use hikari_shell::{
         CommandAvailability, CommandRegistry, I18nEntity, SettingsEntity, SettingsHandle,
         WorkspaceEntity, install_shell_globals,
@@ -409,7 +409,7 @@ mod tests {
                 s.set_selection(Selection::single(first), cx);
             });
             let i18n = cx.new(|_| I18nEntity::bundled());
-            let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+            let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
             let reference = cx.new(GridView::new);
             cx.global_mut::<ReferenceState>().grid = Some(reference.downgrade());
             (panel, reference)

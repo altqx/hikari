@@ -36,7 +36,7 @@ use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
-    capture_shortcut, command_id_of, literal_args, render_menu_popups, row_action,
+    capture_shortcut, command_id_of, flip_toggle, literal_args, render_menu_popups, row_action,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -2398,7 +2398,7 @@ impl ToastHost {
         self.trigger(id, 0, cx)
     }
 
-    /// Presses the notice's `index`th action: runs it and dismisses the notice.
+    /// Presses the notice's `index`th action: dismisses the notice, then runs the action, which may post notices itself.
     pub fn trigger(&mut self, id: u64, index: usize, cx: &mut Context<Self>) -> bool {
         let Some(pos) = self.toasts.iter().position(|t| t.id == id) else {
             return false;
@@ -2408,8 +2408,8 @@ impl ToastHost {
             .get(index)
             .and_then(|button| button.action.clone());
         self.close_at(pos, cx);
-        if let Some(cb) = action {
-            cb(cx);
+        if let Some(action) = action {
+            cx.defer(move |cx| action(cx));
         }
         true
     }
@@ -3002,6 +3002,9 @@ impl ContextMenuHost {
             }
             RowAction::Run { keep_open: true } => {
                 self.run(command_id, literal_args(&item), false, window, cx);
+                if let Some(active) = self.active.as_mut() {
+                    flip_toggle(&mut active.items, &item);
+                }
                 cx.notify();
             }
             _ => self.trigger(command_id, literal_args(&item), window, cx),

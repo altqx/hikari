@@ -66,6 +66,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -104,7 +105,9 @@ use hikari_os_hooks::{
     run_crash_monitor_server, show_error_box,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
-use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
+use hikari_panel_grid::{
+    GridPanelRegistration, PANEL_GRID, filter_opened_file, format_grid_panel_description,
+};
 use hikari_panel_video::{
     DockVideoResizeSink, VideoResizeSink, VideoResizeSinkHandle, install_video_resize_sink,
     register_video_commands, register_video_panel,
@@ -120,16 +123,15 @@ use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
-    EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
-    HotkeyCapturePopup, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
-    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
-    PanelRegistrationStore, ProblemsEntity, ProblemsHandle, QuickInputHost, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle,
-    SheetHost, StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost,
-    WindowRequest, WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts,
-    colour_to_rgba, default_menu_bar, install_shell_globals, launch_files, register_shell_window,
-    set_window_value,
+    CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity, EditorFocusHandle,
+    ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle, HotkeyCapturePopup, I18nEntity,
+    I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap, KeymapHandle, LocaleChanged,
+    MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelRegistrationStore, ProblemsEntity,
+    ProblemsHandle, QuickInputHost, ServiceRegistryGlobal, SettingsEntity, SettingsHandle,
+    SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHandle,
+    StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowDocumentChanged, WindowRequest,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window, set_window_value,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -794,6 +796,10 @@ fn install_standard_globals(
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.set_global(WorkspaceHandle(workspace));
     }
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    workspace.update(cx, |workspace, _| {
+        workspace.set_opened_file_hook(Rc::new(filter_opened_file));
+    });
     if !cx.has_global::<SharedSessionHandle>() {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let shared = cx.new(|cx| {
@@ -1183,10 +1189,14 @@ struct ShellWindow {
     node_mode: node_mode::NodeModeHost,
 }
 
-fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedString {
+fn grid_description(
+    i18n: &Entity<I18nEntity>,
+    shell_window: WindowId,
+    cx: &App,
+) -> gpui::SharedString {
     let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
         let ws = ws.0.read(cx);
-        let doc_id = ws.active_document()?;
+        let doc_id = ws.active_in(shell_window)?;
         ws.destination(doc_id)
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
@@ -1242,7 +1252,7 @@ impl ShellWindow {
         });
 
         let dock = panels::build_dock(&i18n, &context_menu, window, cx);
-        let initial_grid_desc = active_grid_description(&i18n, cx);
+        let initial_grid_desc = grid_description(&i18n, shell_window, cx);
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
@@ -1270,7 +1280,7 @@ impl ShellWindow {
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
-            let grid_desc = active_grid_description(&i18n, cx);
+            let grid_desc = grid_description(&i18n, shell_window, cx);
             let rtl = event.right_to_left;
             dock_for_i18n.update(cx, |dock, cx| {
                 dock.set_labels(labels, cx);
@@ -1286,12 +1296,18 @@ impl ShellWindow {
             .try_global::<WorkspaceHandle>()
             .map(|ws| ws.0.clone())
             .map(|ws_entity| {
-                cx.subscribe(&ws_entity, move |_, _, _: &ActiveDocumentChanged, cx| {
-                    let grid_desc = active_grid_description(&i18n_for_ws, cx);
-                    dock_for_ws.update(cx, |dock, cx| {
-                        dock.set_panel_description(PANEL_GRID, grid_desc, cx);
-                    });
-                })
+                cx.subscribe(
+                    &ws_entity,
+                    move |_, _, event: &WindowDocumentChanged, cx| {
+                        if event.window != shell_window {
+                            return;
+                        }
+                        let grid_desc = grid_description(&i18n_for_ws, shell_window, cx);
+                        dock_for_ws.update(cx, |dock, cx| {
+                            dock.set_panel_description(PANEL_GRID, grid_desc, cx);
+                        });
+                    },
+                )
             });
 
         let chrome = cx.new(|cx| {

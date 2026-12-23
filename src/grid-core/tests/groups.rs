@@ -78,7 +78,7 @@ fn commands_that_keep_groups_are_allowed() {
     duplicate_lines(&mut session, None, false).expect("dup");
     assert_eq!(shape(&session), "a G[D] m1[o] m1[o] m2[o] z ");
     select(&mut session, &[m2], m2);
-    insert_line(&mut session, InsertWhere::After, None, None).expect("ins");
+    insert_line(&mut session, InsertWhere::After, None).expect("ins");
     delete_lines(&mut session).expect("del");
     assert_eq!(shape(&session), "a G[D] m1[o] m1[o] m2[o] z ");
 }

@@ -253,6 +253,7 @@ pub struct LiteralMenuItem {
     /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
     pub gesture: Option<(HotkeyWindow, bool)>,
     pub closes_menu: bool,
+    pub toggles: bool,
 }
 
 impl LiteralMenuItem {
@@ -273,6 +274,7 @@ impl LiteralMenuItem {
             description: None,
             gesture: None,
             closes_menu: false,
+            toggles: false,
         }
     }
 
@@ -309,6 +311,13 @@ impl LiteralMenuItem {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// A check row whose own click turns it on or off while the context menu stays open.
+    pub fn toggle(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self.toggles = true;
         self
     }
 
