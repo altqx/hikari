@@ -49,7 +49,6 @@ matroska-mux-edit = Edit
 matroska-mux-show-log = Show log
 matroska-mux-chapters-empty = This file has no chapters
 matroska-mux-add-chapter-here = Add chapter here
-matroska-mux-edit-chapters = Edit chapters…
 matroska-mux-tab-output = Output
 matroska-mux-tab-attachments = Attachments
 matroska-mux-tab-chapters = Chapters
@@ -98,6 +97,17 @@ matroska-mux-fonts-substituted =
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
 matroska-mux-chapter-number = Chapter { $arg1 }
+matroska-add-chapter = Add chapter
+matroska-go-to-chapter = Go to chapter
+matroska-rename-chapter = Rename chapter
+matroska-hide-chapter = Hide chapter
+matroska-show-chapter = Show chapter
+matroska-delete-chapter = Delete chapter
+matroska-chapter-name = Chapter name
+matroska-chapter-starts-here-already = A chapter already starts at this frame.
+matroska-chapters-not-changed = Couldn’t change the chapters
+matroska-chapters-file-is-read-only = This file is read-only.
+matroska-chapters-cant-be-kept = A .hss file can’t hold this change.
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project

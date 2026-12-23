@@ -38,6 +38,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         STYLES => "styles",
         QC_NOTES => "qc-notes",
         EXPLORER => "explorer",
+        CHAPTERS => "chapters",
         SPELLCHECKER => "spellchecker",
         LOG => "log",
         TEMPLATE => "template-editor",

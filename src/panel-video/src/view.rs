@@ -76,6 +76,7 @@ use crate::transport::{
     VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
 };
 
+mod chapter_marks;
 mod cover;
 mod fullscreen_overlays;
 mod fullscreen_strip;
@@ -85,6 +86,7 @@ mod readouts;
 mod slider_values;
 mod zoom;
 
+pub use chapter_marks::{ChapterMark, mark_chapters};
 use fullscreen_overlays::FullscreenHint;
 use jump_to::JumpToField;
 
@@ -3008,7 +3010,8 @@ impl VideoPanelView {
         )
         .w_full()
         .h(px(SEEK_SLIDER_HEIGHT))
-        .flex_shrink_0();
+        .flex_shrink_0()
+        .children(self.chapter_marks(frame_count, dir, pal, cx));
         seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video && self.show_progress_bar {
             let ring = tab_focused(&self.seek_focus, window, cx)
