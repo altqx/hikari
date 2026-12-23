@@ -1,6 +1,6 @@
 use hikari_plugin_protocol::manifest::{DEFAULT_PANEL_ICON, TrustTier};
 
-use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState, RetiredBuiltInPlugin};
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PluginsTab {
@@ -13,22 +13,6 @@ pub enum PluginsTab {
 pub enum SelectedPluginTarget {
     Installed(String),
     RetiredBuiltIn(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InstalledRow {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub summary: String,
-    pub icon_role: String,
-    pub enabled: bool,
-    pub full_trust: bool,
-    pub official: bool,
-    pub is_dev: bool,
-    pub revoked: bool,
-    pub has_update: bool,
-    pub has_error: bool,
 }
 
 /// View model for the Plugins details pane (#1657: link-only `"Settings…"` to Settings › Plugins › <name>).
@@ -65,7 +49,6 @@ pub struct PluginDetailsViewModel {
 #[derive(Clone, Debug, Default)]
 pub struct PluginsPanelController {
     pub tab: PluginsTab,
-    pub filter_query: String,
     pub selected: Option<SelectedPluginTarget>,
 }
 
@@ -76,10 +59,6 @@ impl PluginsPanelController {
 
     pub fn set_tab(&mut self, tab: PluginsTab) {
         self.tab = tab;
-    }
-
-    pub fn set_filter(&mut self, query: impl Into<String>) {
-        self.filter_query = query.into();
     }
 
     pub fn select(&mut self, target: Option<SelectedPluginTarget>) {
@@ -96,53 +75,12 @@ impl PluginsPanelController {
             Some(_) => false,
         };
         if gone && self.tab == PluginsTab::Installed {
-            self.selected = self
-                .installed_rows(state)
-                .first()
-                .map(|row| SelectedPluginTarget::Installed(row.id.clone()));
+            self.selected = state
+                .listed_plugins()
+                .keys()
+                .next()
+                .map(|id| SelectedPluginTarget::Installed((*id).to_owned()));
         }
-    }
-
-    pub fn installed_rows(&self, state: &PluginRuntimeState) -> Vec<InstalledRow> {
-        let q = self.filter_query.trim().to_ascii_lowercase();
-        state
-            .listed_plugins()
-            .values()
-            .filter(|p| {
-                q.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&q)
-                    || p.id.to_ascii_lowercase().contains(&q)
-                    || p.summary.to_ascii_lowercase().contains(&q)
-            })
-            .map(|p| InstalledRow {
-                id: p.id.clone(),
-                name: p.name.clone(),
-                version: p.version.clone(),
-                summary: p.summary.clone(),
-                icon_role: p.icon_role.clone(),
-                enabled: p.enabled,
-                full_trust: p.tier == TrustTier::Unrestricted,
-                official: p.official,
-                is_dev: p.is_dev,
-                revoked: p.revoked_reason.is_some(),
-                has_update: !p.held.is_empty(),
-                has_error: p.last_error.is_some(),
-            })
-            .collect()
-    }
-
-    pub fn retired_rows(&self, state: &PluginRuntimeState) -> Vec<RetiredBuiltInPlugin> {
-        let q = self.filter_query.trim().to_ascii_lowercase();
-        state
-            .retired_built_ins
-            .iter()
-            .filter(|r| {
-                q.is_empty()
-                    || r.name.to_ascii_lowercase().contains(&q)
-                    || r.id.to_ascii_lowercase().contains(&q)
-            })
-            .cloned()
-            .collect()
     }
 
     pub fn details(&self, state: &PluginRuntimeState) -> Option<PluginDetailsViewModel> {

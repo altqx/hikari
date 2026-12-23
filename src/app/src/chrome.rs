@@ -24,7 +24,7 @@ use hikari_panel_home::{
     SAMPLE_FRAME_HEIGHT, SAMPLE_FRAME_WIDTH, open_getting_started,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
-use hikari_plugins_ui::{MarketplaceHandle, PluginRuntimeGlobal, PluginsPanelController};
+use hikari_plugins_ui::{MarketplaceHandle, PluginRuntimeGlobal};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
@@ -76,21 +76,25 @@ fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
     let Some(plugins) = cx.try_global::<PluginRuntimeGlobal>() else {
         return;
     };
-    let rows = plugins.with_state(|state| PluginsPanelController::new().installed_rows(state));
     let market = cx.try_global::<MarketplaceHandle>();
-    let mut asking = rows.iter().filter(|row| row.has_update);
-    let summary = HomePluginsSummary {
-        marketplace: market.is_some(),
-        turned_on: rows
-            .iter()
-            .filter(|row| row.enabled)
-            .map(|row| row.name.clone())
-            .collect(),
-        installed: rows.len(),
-        updates: market.map_or(0, |market| market.0.read(cx).updates()),
-        asking: asking.clone().count(),
-        asking_plugin: asking.next().map(|row| row.id.clone()),
-    };
+    let updates = market.map_or(0, |market| market.0.read(cx).updates());
+    let marketplace = market.is_some();
+    let summary = plugins.with_state(|state| {
+        let listed = state.listed_plugins();
+        let mut asking = listed.values().filter(|plugin| !plugin.held.is_empty());
+        HomePluginsSummary {
+            marketplace,
+            turned_on: listed
+                .values()
+                .filter(|plugin| plugin.enabled)
+                .map(|plugin| plugin.name.clone())
+                .collect(),
+            installed: listed.len(),
+            updates,
+            asking: asking.clone().count(),
+            asking_plugin: asking.next().map(|plugin| plugin.id.clone()),
+        }
+    });
     home.update(cx, |home, cx| home.set_plugins(summary, cx));
 }
 

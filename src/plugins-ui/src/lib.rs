@@ -3,6 +3,7 @@
 pub mod controller;
 pub mod coordination;
 pub mod events;
+mod installed_icon;
 pub mod installing;
 pub mod manager;
 mod manifest_text;
@@ -23,7 +24,7 @@ use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
 
 pub use controller::{
-    InstalledRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
+    PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use installing::{

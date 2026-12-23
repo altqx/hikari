@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, MouseButton, MouseDownEvent, Pixels, Render, SharedString, WeakEntity, Window,
-    canvas, div, prelude::*, px, relative, size,
+    Focusable, Pixels, Render, SharedString, WeakEntity, Window, canvas, div, prelude::*, px,
+    relative, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::{FluentArgs, I18n};
@@ -35,6 +35,10 @@ use crate::wiring::{
     COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, PluginsPanelRequest, PluginsUnsandboxed,
     report_error, set_plugin_enabled,
 };
+
+mod installed_list;
+
+use installed_list::InstalledList;
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 
@@ -69,6 +73,13 @@ fn tr_fmt(
     args: &FluentArgs<'_>,
 ) -> SharedString {
     with_i18n(i18n, cx, |r| SharedString::from(r.format(key, args)))
+}
+
+fn set_enabled(plugin: &str, enabled: bool, cx: &mut App) {
+    if let Err(err) = set_plugin_enabled(plugin, enabled, cx) {
+        report_error("plugins-plugin-not-changed", &err, cx);
+    }
+    cx.refresh_windows();
 }
 
 fn set_setting(id: &str, on: bool, cx: &mut App) {
@@ -132,6 +143,7 @@ pub struct PluginsPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: PluginsPanelController,
     market: Option<Entity<MarketView>>,
+    installed: Option<InstalledList>,
     not_now: BTreeSet<String>,
     updates_open: bool,
     updates_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -150,6 +162,7 @@ impl PluginsPanelView {
             i18n,
             controller: PluginsPanelController::new(),
             market: None,
+            installed: None,
             not_now: BTreeSet::new(),
             updates_open: false,
             updates_anchor: Rc::default(),
@@ -199,6 +212,9 @@ impl PluginsPanelView {
                 self.controller.set_tab(PluginsTab::Installed);
                 self.controller
                     .select(Some(SelectedPluginTarget::Installed(plugin)));
+                if let Some(list) = &self.installed {
+                    list.clear_filter(window, cx);
+                }
             }
             PluginsPanelRequest::Choose(plugin) => {
                 if self.controller.tab == PluginsTab::Installed {
@@ -493,12 +509,11 @@ impl PluginsPanelView {
         } else {
             button("plugins-detail-toggle", "plugins-on").primary()
         };
-        actions = actions.child(toggle.disabled(revoked).on_click(move |_, _, cx| {
-            if let Err(err) = set_plugin_enabled(&plugin, next_enabled, cx) {
-                report_error("plugins-plugin-not-changed", &err, cx);
-            }
-            cx.refresh_windows();
-        }));
+        actions = actions.child(
+            toggle
+                .disabled(revoked)
+                .on_click(move |_, _, cx| set_enabled(&plugin, next_enabled, cx)),
+        );
 
         if let Some(link) = details.settings_link.clone() {
             let settings = button("plugins-detail-settings-link", "plugins-settings-ellipsis");
@@ -615,9 +630,7 @@ impl Render for PluginsPanelView {
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
         let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
         let line = colour_to_rgba(roles.line());
-        let select = colour_to_rgba(roles.select());
         let pad = panel_padding_px();
 
         let updates = cx
@@ -677,6 +690,9 @@ impl Render for PluginsPanelView {
             .on_activate(cx.processor(|this, index, window, cx| {
                 if index == 0 {
                     this.controller.set_tab(PluginsTab::Installed);
+                    if let Some(list) = &this.installed {
+                        window.focus(&list.focus, cx);
+                    }
                 } else if let Some(market) = this.market_view(window, cx) {
                     this.controller.set_tab(PluginsTab::Marketplace);
                     market.update(cx, |market, cx| market.open(window, cx));
@@ -747,126 +763,28 @@ impl Render for PluginsPanelView {
                 .into_any_element();
         };
 
-        let (installed_rows, retired_rows, details) = rt.with_state(|st| {
-            self.controller.choose_a_plugin(st);
-            (
-                self.controller.installed_rows(st),
-                self.controller.retired_rows(st),
-                self.controller.details(st),
-            )
-        });
-
-        match self.controller.tab {
-            PluginsTab::Installed => {
-                if installed_rows.is_empty() && retired_rows.is_empty() {
-                    let empty_msg = tr(&self.i18n, cx, "plugins-no-plugins-installed-install-one");
-                    root = root.child(EmptyStateView::new(empty_msg));
-                } else {
-                    let mut list = div()
-                        .id("plugins-installed-list")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .gap(px(ThemeMetrics::SPACING[0]));
-                    for (ix, row) in installed_rows.iter().enumerate() {
-                        let selected = self.controller.selected
-                            == Some(SelectedPluginTarget::Installed(row.id.clone()));
-                        let target_id = row.id.clone();
-                        let icon_el = IconBridge::try_global(cx).and_then(|b| {
-                            b.icon_element(
-                                &row.icon_role,
-                                px(16.0),
-                                roles.text(),
-                                roles.accent(),
-                                false,
-                                window,
-                            )
-                            .or_else(|| {
-                                b.icon_element(
-                                    DEFAULT_PANEL_ICON,
-                                    px(16.0),
-                                    roles.text(),
-                                    roles.accent(),
-                                    false,
-                                    window,
-                                )
-                            })
-                        });
-                        let mut item = div()
-                            .id(("plugins-installed-row", ix))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                                    this.controller.select(Some(SelectedPluginTarget::Installed(
-                                        target_id.clone(),
-                                    )));
-                                    cx.notify();
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(ThemeMetrics::SPACING[1]))
-                                    .children(icon_el)
-                                    .child(row.name.clone()),
-                            )
-                            .child(div().text_xs().text_color(muted).child(row.version.clone()));
-                        if selected {
-                            item = item.bg(select);
-                        }
-                        list = list.child(item);
-                    }
-                    for (ix, retired) in retired_rows.iter().enumerate() {
-                        let selected = self.controller.selected
-                            == Some(SelectedPluginTarget::RetiredBuiltIn(retired.id.clone()));
-                        let target_id = retired.id.clone();
-                        let mut args = FluentArgs::new();
-                        args.set("version", retired.built_in_since.as_str());
-                        let built_in = tr_fmt(&self.i18n, cx, "plugins-built-in-since", &args);
-                        let mut item = div()
-                            .id(("plugins-retired-row", ix))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                                    this.controller.select(Some(
-                                        SelectedPluginTarget::RetiredBuiltIn(target_id.clone()),
-                                    ));
-                                    cx.notify();
-                                }),
-                            )
-                            .child(retired.name.clone())
-                            .child(div().text_xs().text_color(muted).child(built_in));
-                        if selected {
-                            item = item.bg(select);
-                        }
-                        list = list.child(item);
-                    }
-                    root = root.child(list);
-                }
-            }
-            PluginsTab::Marketplace => {
-                return root
-                    .children(self.market_view(window, cx))
-                    .into_any_element();
-            }
+        if self.controller.tab == PluginsTab::Marketplace {
+            return root
+                .children(self.market_view(window, cx))
+                .into_any_element();
         }
+
+        let list = self
+            .installed
+            .get_or_insert_with(|| InstalledList::new(window, cx));
+        let (shown, nothing_installed, details) = with_i18n(&self.i18n, cx, |i18n| {
+            rt.with_state(|st| {
+                self.controller.choose_a_plugin(st);
+                (
+                    Rc::new(list.shown(st, i18n, cx)),
+                    st.listed_plugins().is_empty() && st.retired_built_ins.is_empty(),
+                    self.controller.details(st),
+                )
+            })
+        });
+        root = root
+            .child(list.filter_field(cx))
+            .child(list.list(shown, nothing_installed, cx));
 
         if let Some(d) = details {
             root = root.child(self.render_details(&d, window, cx));

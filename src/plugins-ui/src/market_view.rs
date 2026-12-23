@@ -1,10 +1,12 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::accesskit::Role;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    ObjectFit, Render, Rgba, ScrollHandle, ScrollStrategy, SharedString, StyledImage as _,
-    Subscription, UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
+    ObjectFit, Render, RenderImage, Rgba, ScrollHandle, ScrollStrategy, SharedString,
+    StyledImage as _, Subscription, UniformListScrollHandle, Window, div, img, prelude::*, px,
+    uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, ComboBox, LinkButton, ScrollBar, TextField, with_tooltip};
@@ -30,14 +32,14 @@ pub(crate) fn t(cx: &App, id: &str, args: &[&str]) -> SharedString {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Colours {
-    text: Rgba,
-    muted: Rgba,
-    line: Rgba,
-    field: Rgba,
-    select: Rgba,
-    accent: Rgba,
-    warning: Rgba,
-    danger: Rgba,
+    pub(crate) text: Rgba,
+    pub(crate) muted: Rgba,
+    pub(crate) line: Rgba,
+    pub(crate) field: Rgba,
+    pub(crate) select: Rgba,
+    pub(crate) accent: Rgba,
+    pub(crate) warning: Rgba,
+    pub(crate) danger: Rgba,
 }
 
 impl Colours {
@@ -56,14 +58,40 @@ impl Colours {
     }
 }
 
-fn icon(role: &str, side: f32, window: &Window, cx: &App) -> Option<AnyElement> {
+pub(crate) fn icon(role: &str, side: f32, window: &Window, cx: &App) -> Option<AnyElement> {
     let roles = active_theme(cx).roles;
     let bridge = IconBridge::try_global(cx)?;
     let icon = bridge.icon_element(role, px(side), roles.text(), roles.accent(), false, window)?;
     Some(icon.into_any_element())
 }
 
-fn badge(role: &str, label: SharedString, colour: Rgba, window: &Window, cx: &App) -> AnyElement {
+/// A plugin's own icon, or the general one if it has none.
+pub(crate) fn plugin_picture(
+    picture: Option<Arc<RenderImage>>,
+    side: f32,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let frame = div()
+        .flex_none()
+        .size(px(side))
+        .flex()
+        .items_center()
+        .justify_center();
+    match picture {
+        Some(picture) => frame.child(img(picture).size(px(side)).object_fit(ObjectFit::Contain)),
+        None => frame.children(icon("plugins", side.min(24.0), window, cx)),
+    }
+    .into_any_element()
+}
+
+pub(crate) fn badge(
+    role: &str,
+    label: SharedString,
+    colour: Rgba,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     div()
         .flex_none()
         .flex()
@@ -227,19 +255,7 @@ impl MarketView {
         let picture = self.market.update(cx, |market, cx| {
             market.media(&listing.icon, MediaKind::Icon, cx)
         });
-        let frame = div()
-            .flex_none()
-            .size(px(side))
-            .flex()
-            .items_center()
-            .justify_center();
-        match picture {
-            Some(picture) => {
-                frame.child(img(picture).size(px(side)).object_fit(ObjectFit::Contain))
-            }
-            None => frame.children(icon("plugins", side.min(24.0), window, cx)),
-        }
-        .into_any_element()
+        plugin_picture(picture, side, window, cx)
     }
 
     fn row(

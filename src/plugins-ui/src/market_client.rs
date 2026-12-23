@@ -17,7 +17,7 @@ use image::Frame;
 use crate::coordination::parse_url_authority;
 
 const MARKETPLACE: &str = "https://marketplace.hikarisub.org/";
-const MAX_ICON_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_ICON_BYTES: usize = 256 * 1024;
 const MAX_SCREENSHOT_BYTES: usize = 2 * 1024 * 1024;
 const ICON_PIXELS: u32 = 96;
 const SCREENSHOT_PIXELS: (u32, u32) = (400, 224);
@@ -57,6 +57,37 @@ pub fn same_origin_url(base: &str, target: &str) -> bool {
         })
     };
     origin(base).is_some_and(|base| Some(base) == origin(target))
+}
+
+pub(crate) fn decode_media(
+    file: &PackageFile,
+    kind: MediaKind,
+    svg: &SvgRenderer,
+) -> Option<Arc<RenderImage>> {
+    let problem = match kind {
+        MediaKind::Icon => icon_problem(file),
+        MediaKind::Screenshot => screenshot_problem(file),
+    };
+    if problem.is_some() {
+        return None;
+    }
+    if file.path.ends_with(".svg") {
+        let parsed = svg.parse_svg(&file.data).ok()?;
+        let side = ICON_PIXELS.into();
+        return svg
+            .render_parsed(&parsed, SvgSize::Size(size(side, side)))
+            .ok();
+    }
+    let (width, height) = match kind {
+        MediaKind::Icon => (ICON_PIXELS, ICON_PIXELS),
+        MediaKind::Screenshot => SCREENSHOT_PIXELS,
+    };
+    let picture = image::load_from_memory(&file.data).ok()?;
+    let mut picture = picture.thumbnail(width, height).into_rgba8();
+    for pixel in picture.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
 }
 
 /// Fetches from one marketplace and lets nothing through that its signed index doesn't vouch for.
@@ -148,30 +179,7 @@ impl MarketClient {
             path: url.split(['?', '#']).next()?.to_owned(),
             data: self.get(url, limit).ok()?,
         };
-        let problem = match kind {
-            MediaKind::Icon => icon_problem(&file),
-            MediaKind::Screenshot => screenshot_problem(&file),
-        };
-        if problem.is_some() {
-            return None;
-        }
-        if file.path.ends_with(".svg") {
-            let parsed = svg.parse_svg(&file.data).ok()?;
-            let side = ICON_PIXELS.into();
-            return svg
-                .render_parsed(&parsed, SvgSize::Size(size(side, side)))
-                .ok();
-        }
-        let (width, height) = match kind {
-            MediaKind::Icon => (ICON_PIXELS, ICON_PIXELS),
-            MediaKind::Screenshot => SCREENSHOT_PIXELS,
-        };
-        let picture = image::load_from_memory(&file.data).ok()?;
-        let mut picture = picture.thumbnail(width, height).into_rgba8();
-        for pixel in picture.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
-        Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
+        decode_media(&file, kind, svg)
     }
 
     /// The files of a listed package that has the size and SHA-256 the index gives.
