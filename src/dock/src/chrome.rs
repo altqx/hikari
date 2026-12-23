@@ -282,6 +282,10 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         let tabs = header_tabs(
             group.panels(),
             |panel, cx| self.a11y.panel_title(panel, cx),
+            |panel, cx| {
+                let entry = self.a11y.catalog.get(panel.panel_name(cx))?;
+                entry.meta().tip.clone()
+            },
             cx,
         );
         let labels = self.a11y.labels.borrow().clone();
