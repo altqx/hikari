@@ -134,7 +134,7 @@ impl SubtitleRenderer for VsFilterModRenderer {
         Ok(())
     }
 
-    fn add_memory_font(&mut self, _name: &str, bytes: &[u8]) {
+    fn add_memory_font(&mut self, _name: &str, bytes: &Arc<[u8]>) {
         if self.library.add_memory_font(bytes) {
             self.reopen = true;
         }

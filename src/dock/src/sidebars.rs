@@ -646,6 +646,7 @@ impl SideBarFrameState {
             .id(("hikari-sb-tabs", edge_ix))
             .role(accesskit::Role::TabList)
             .aria_label(shown_title.clone().unwrap_or_else(|| sidebar_label.clone()))
+            .aria_size_of_set(slot.panels.len())
             .absolute()
             .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
             .gap(px(SIDEBAR_ICON_GAP))
@@ -655,7 +656,6 @@ impl SideBarFrameState {
         } else {
             icons.left(px(SIDEBAR_STRIP_MARGIN))
         };
-        let tab_count = slot.panels.len();
         for (ix, name) in slot.panels.iter().enumerate() {
             let meta = meta_of(name);
             let title = meta
@@ -695,7 +695,6 @@ impl SideBarFrameState {
                     .aria_label(title.clone())
                     .aria_selected(is_active)
                     .aria_position_in_set(ix)
-                    .aria_size_of_set(tab_count)
                     .track_focus(&icon_focus[ix])
                     .size(px(SIDEBAR_ICON_SIZE))
                     .flex()

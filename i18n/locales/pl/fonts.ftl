@@ -666,8 +666,6 @@ fonts-completed-copied-fonts-failed-to =
 
 fonts-completed-successfully-and-copied-fonts = Zakończono pomyślnie, skopiowano czcionki: { $arg1 }.
 
-fonts-added-1-font-to = Dodano 1 czcionkę do “{ $arg1 }”
-
 fonts-added-fonts-to =
     { $count ->
         [one] Dodano { $count } czcionkę do “{ $arg1 }”

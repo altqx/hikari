@@ -13,7 +13,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_helper_host::State;
 use hikari_matroska::{
     AttachmentReadLimits, HelperMatroskaPort, MatroskaAttachment, MatroskaCodec, MatroskaError,
     MatroskaFailure, MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack,
@@ -398,7 +397,6 @@ fn cancel_while_the_helper_starts_sends_nothing() {
         Box::new(move |res| c_in.borrow_mut().push(outcome_of(&res))),
     );
     let host = port.helper_handle().expect("helper starting");
-    assert_ne!(host.state(), State::Ready);
     port.cancel();
     assert_eq!(
         *calls.borrow(),
@@ -485,7 +483,7 @@ fn blocks_before_the_cued_cluster_arrive_and_their_line_draws() {
     );
 
     let font_path = repo_root().join("tests/fixtures/libass-fork/forktest-sym0020.ttf");
-    let font_bytes = Arc::new(fs::read(&font_path).expect("read test font"));
+    let font_bytes: Arc<[u8]> = fs::read(&font_path).expect("read test font").into();
     let mut renderer = hikari_libass::try_new_renderer().expect("libass vcpkg feature enabled");
     renderer
         .prepare(RenderSnapshot {

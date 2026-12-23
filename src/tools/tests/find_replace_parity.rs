@@ -399,6 +399,7 @@ fn count_follows_what_next_walks_and_places_the_last_match() {
     fr.find(&mut host, &window);
     assert_eq!(fr.count(&mut host, &window).total, 4);
     assert_eq!(fr.count(&mut host, &window).current, 2);
+    assert_eq!(fr.count(&mut host, &window).lines.len(), 3);
     window.include_comments = true;
     assert_eq!(fr.count(&mut host, &window).total, 5);
     window.include_comments = false;

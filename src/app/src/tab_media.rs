@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
 use hikari_document::DocumentId;
@@ -9,6 +9,7 @@ use hikari_workspace::TabMediaPaths;
 
 use crate::media_tabs::{audio_of_video, media_document, shown_document_replaced};
 use crate::video_wiring::LiveVideoHandle;
+use crate::window_media::window_state;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MediaFile {
@@ -119,6 +120,16 @@ pub(crate) fn tab_media(document: DocumentId, cx: &App) -> Option<&TabMedia> {
     cx.try_global::<TabMediaStore>()?.0.get(&document)
 }
 
+/// The video of every document that has one, whether its tab is shown or not.
+pub(crate) fn tab_videos(cx: &App) -> HashMap<DocumentId, PathBuf> {
+    let store = cx.try_global::<TabMediaStore>();
+    let media = store.into_iter().flat_map(|store| &store.0);
+    media
+        .filter(|(_, media)| !media.video.is_empty())
+        .map(|(&document, media)| (document, PathBuf::from(&media.video)))
+        .collect()
+}
+
 /// The files to show for a document; audio that comes from the video has the video's path.
 pub(crate) fn tab_media_paths(document: DocumentId, cx: &App) -> TabMediaPaths {
     tab_media(document, cx)
@@ -177,7 +188,7 @@ pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64
     if media_document(cx) != Some(document) {
         return None;
     }
-    let live = &cx.try_global::<LiveVideoHandle>()?.0;
+    let live = &window_state::<LiveVideoHandle>(cx)?.0;
     if live.path()? != Path::new(&tab_media(document, cx)?.video) {
         return None;
     }
@@ -188,7 +199,7 @@ pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_document::text_import_file;
+    use hikari_document::{SubtitleDocument, text_import_file};
     use hikari_shell::WorkspaceEntity;
 
     use super::*;
@@ -211,7 +222,11 @@ mod tests {
         cx.update(|cx| update_tab_media(old, cx, |media| *media = recorded.clone()));
 
         let new = workspace.update(cx, |ws, cx| {
-            ws.replace_with_unsaved(old, text_import_file(&[]).document, cx)
+            ws.replace_with_unsaved(
+                old,
+                SubtitleDocument::new(text_import_file(&[]).document),
+                cx,
+            )
         });
         cx.run_until_parked();
 

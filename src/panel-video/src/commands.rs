@@ -1,57 +1,37 @@
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Task, WeakEntity, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Task, Window};
 use hikari_settings::WindowId;
-use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, panel_in};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, active_shell_window, command_window,
+    panel_in,
+};
 use serde_json::{Value, json};
 
 use crate::snapshot::{UnsavedSnapshot, VideoSnapshotMode};
 use crate::view::{AspectChoice, VideoPanelView};
-
-/// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
-#[derive(Default)]
-pub struct ActiveVideoPanelHandle(pub Option<WeakEntity<VideoPanelView>>);
-
-impl Global for ActiveVideoPanelHandle {}
-
-/// Marks `view` as the active [`VideoPanelView`] targeted by video shell commands.
-pub fn set_active_video_panel(view: &Entity<VideoPanelView>, cx: &mut App) {
-    cx.set_global(ActiveVideoPanelHandle(Some(view.downgrade())));
-}
-
-/// Clears [`ActiveVideoPanelHandle`] if it still points to `entity_id`.
-pub(crate) fn clear_active_video_panel(entity_id: gpui::EntityId, cx: &mut App) {
-    if cx.has_global::<ActiveVideoPanelHandle>() {
-        cx.update_global::<ActiveVideoPanelHandle, _>(|handle, _| {
-            if handle
-                .0
-                .as_ref()
-                .is_some_and(|weak| weak.entity_id() == entity_id)
-            {
-                handle.0 = None;
-            }
-        });
-    }
-}
-
-/// Returns the active [`VideoPanelView`] if one is mounted and alive.
-pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
-    cx.try_global::<ActiveVideoPanelHandle>()
-        .and_then(|h| h.0.as_ref())
-        .and_then(WeakEntity::upgrade)
-}
 
 /// The Video panel of the shell window `window`, shown or not.
 pub fn video_panel_in(window: WindowId, cx: &App) -> Option<Entity<VideoPanelView>> {
     panel_in(window, cx)
 }
 
-fn with_active_video(
+/// The Video panel of the active shell window, if that window has one.
+pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
+    video_panel_in(active_shell_window(cx), cx)
+}
+
+fn panel_for(window: Option<&Window>, cx: &mut App) -> Option<Entity<VideoPanelView>> {
+    video_panel_in(command_window(window, cx)?, cx)
+}
+
+fn with_video(
     id: &str,
+    panel: Option<Entity<VideoPanelView>>,
     cx: &mut App,
     f: impl FnOnce(&Entity<VideoPanelView>, &mut App) -> Result<Value, CommandError>,
 ) -> Result<Value, CommandError> {
-    let Some(view) = active_video_panel(cx) else {
+    let Some(view) = panel else {
         return Err(CommandError::Execution(format!(
-            "command `{id}` requires an active video panel"
+            "command `{id}` requires a video panel"
         )));
     };
     f(&view, cx)
@@ -114,7 +94,8 @@ pub fn register_video_commands(cx: &mut App) {
     .detach();
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("VIDEO_PLAY_PAUSE", |_args, window, cx| {
-            with_active_video("VIDEO_PLAY_PAUSE", cx, |view, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("VIDEO_PLAY_PAUSE", panel, cx, |view, cx| {
                 let playing = view.update(cx, |v, cx| {
                     v.toggle_play_pause_opt(window, cx);
                     v.is_playing()
@@ -124,21 +105,24 @@ pub fn register_video_commands(cx: &mut App) {
         });
 
         reg.register_handler("GLOBAL_PLAY_ACTUAL_LINE", |_args, window, cx| {
-            with_active_video("GLOBAL_PLAY_ACTUAL_LINE", cx, |view, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_PLAY_ACTUAL_LINE", panel, cx, |view, cx| {
                 let played = view.update(cx, |v, cx| v.play_active_line(window, cx));
                 Ok(json!({ "playing": played }))
             })
         });
 
-        reg.register_handler("VIDEO_STOP", |_args, _window, cx| {
-            with_active_video("VIDEO_STOP", cx, |view, cx| {
+        reg.register_handler("VIDEO_STOP", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("VIDEO_STOP", panel, cx, |view, cx| {
                 view.update(cx, |v, cx| v.stop_playback(cx));
                 Ok(json!({ "playing": false }))
             })
         });
 
-        reg.register_handler("GLOBAL_NEXT_FRAME", |_args, _window, cx| {
-            with_active_video("GLOBAL_NEXT_FRAME", cx, |view, cx| {
+        reg.register_handler("GLOBAL_NEXT_FRAME", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_NEXT_FRAME", panel, cx, |view, cx| {
                 let frame = view.update(cx, |v, cx| {
                     v.step_frame(1, cx);
                     v.current_frame()
@@ -147,8 +131,9 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_PREVIOUS_FRAME", |_args, _window, cx| {
-            with_active_video("GLOBAL_PREVIOUS_FRAME", cx, |view, cx| {
+        reg.register_handler("GLOBAL_PREVIOUS_FRAME", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_PREVIOUS_FRAME", panel, cx, |view, cx| {
                 let frame = view.update(cx, |v, cx| {
                     v.step_frame(-1, cx);
                     v.current_frame()
@@ -163,8 +148,9 @@ pub fn register_video_commands(cx: &mut App) {
             ("VIDEO_MINUTE_FORWARD", 60_000i64),
             ("VIDEO_MINUTE_BACKWARD", -60_000i64),
         ] {
-            reg.register_handler(id, move |_args, _window, cx| {
-                with_active_video(id, cx, |view, cx| {
+            reg.register_handler(id, move |_args, window, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
                     let frame = view.update(cx, |v, cx| {
                         v.seek_delta_ms(delta_ms, cx);
                         v.current_frame()
@@ -175,8 +161,9 @@ pub fn register_video_commands(cx: &mut App) {
         }
 
         for (id, up) in [("VIDEO_VOLUME_PLUS", true), ("VIDEO_VOLUME_MINUS", false)] {
-            reg.register_handler(id, move |_args, _window, cx| {
-                with_active_video(id, cx, |view, cx| {
+            reg.register_handler(id, move |_args, window, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
                     let volume = view.update(cx, |v, cx| {
                         v.step_volume_key(up, cx);
                         v.volume_steps()
@@ -187,7 +174,8 @@ pub fn register_video_commands(cx: &mut App) {
         }
 
         reg.register_handler("VIDEO_FULL_SCREEN", |_args, window, cx| {
-            with_active_video("VIDEO_FULL_SCREEN", cx, |view, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("VIDEO_FULL_SCREEN", panel, cx, |view, cx| {
                 let fullscreen = view.update(cx, |v, cx| {
                     v.toggle_fullscreen_in_window(window, cx);
                     v.is_fullscreen()
@@ -199,15 +187,17 @@ pub fn register_video_commands(cx: &mut App) {
             active_video_panel(cx).is_some_and(|v| v.read(cx).is_fullscreen())
         });
 
-        reg.register_handler("VIDEO_FULLSCREEN_BAR", |_args, _window, cx| {
-            with_active_video("VIDEO_FULLSCREEN_BAR", cx, |view, cx| {
+        reg.register_handler("VIDEO_FULLSCREEN_BAR", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("VIDEO_FULLSCREEN_BAR", panel, cx, |view, cx| {
                 let mode = view.update(cx, |v, cx| v.cycle_fullscreen_bar_mode(cx));
                 Ok(json!({ "mode": mode as i64 }))
             })
         });
 
-        reg.register_handler("VIDEO_HIDE_PROGRESS_BAR", |_args, _window, cx| {
-            with_active_video("VIDEO_HIDE_PROGRESS_BAR", cx, |view, cx| {
+        reg.register_handler("VIDEO_HIDE_PROGRESS_BAR", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("VIDEO_HIDE_PROGRESS_BAR", panel, cx, |view, cx| {
                 let visible = view.update(cx, |v, cx| {
                     v.set_progress_bar_visible(!v.progress_bar_visible(), cx);
                     v.progress_bar_visible()
@@ -219,8 +209,9 @@ pub fn register_video_commands(cx: &mut App) {
             active_video_panel(cx).is_some_and(|v| v.read(cx).progress_bar_visible())
         });
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM", |_args, _window, cx| {
-            with_active_video("GLOBAL_VIDEO_ZOOM", cx, |view, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_VIDEO_ZOOM", panel, cx, |view, cx| {
                 let on = view.update(cx, |v, cx| {
                     v.toggle_zoom_mode(cx);
                     v.is_zoom_mode(cx)
@@ -233,7 +224,8 @@ pub fn register_video_commands(cx: &mut App) {
         });
 
         reg.register_handler("GLOBAL_PLAY_PAUSE", |_args, window, cx| {
-            with_active_video("GLOBAL_PLAY_PAUSE", cx, |view, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_PLAY_PAUSE", panel, cx, |view, cx| {
                 let playing = view.update(cx, |v, cx| {
                     v.toggle_play_pause_opt(window, cx);
                     v.is_playing()
@@ -243,6 +235,7 @@ pub fn register_video_commands(cx: &mut App) {
         });
 
         reg.register_handler("VIDEO_ASPECT_RATIO", |args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
             let Some(choice) = parse_aspect_arg(args) else {
                 return CommandRegistry::dispatch_global(
                     "video.aspect_ratio_dialog",
@@ -251,14 +244,15 @@ pub fn register_video_commands(cx: &mut App) {
                     cx,
                 );
             };
-            with_active_video("VIDEO_ASPECT_RATIO", cx, |view, cx| {
+            with_video("VIDEO_ASPECT_RATIO", panel, cx, |view, cx| {
                 view.update(cx, |v, cx| v.set_aspect_choice(choice, cx));
                 Ok(json!({ "aspect": choice.code() }))
             })
         });
 
-        reg.register_handler("GLOBAL_RESET_VIDEO_ZOOM", |_args, _window, cx| {
-            with_active_video("GLOBAL_RESET_VIDEO_ZOOM", cx, |view, cx| {
+        reg.register_handler("GLOBAL_RESET_VIDEO_ZOOM", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_RESET_VIDEO_ZOOM", panel, cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
                     v.reset_zoom_and_pan(cx);
                     v.zoom()
@@ -274,8 +268,9 @@ pub fn register_video_commands(cx: &mut App) {
             }
         });
 
-        reg.register_handler("GLOBAL_JUMP_TO", |_args, _window, cx| {
-            with_active_video("GLOBAL_JUMP_TO", cx, |view, cx| {
+        reg.register_handler("GLOBAL_JUMP_TO", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_JUMP_TO", panel, cx, |view, cx| {
                 let timecode = view.update(cx, |v, cx| {
                     let _ = v.open_jump_to(cx);
                     v.timecode_text()
@@ -284,8 +279,9 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_VIDEO_RENDER_COST", |_args, _window, cx| {
-            with_active_video("GLOBAL_VIDEO_RENDER_COST", cx, |view, cx| {
+        reg.register_handler("GLOBAL_VIDEO_RENDER_COST", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_VIDEO_RENDER_COST", panel, cx, |view, cx| {
                 let visible = view.update(cx, |v, cx| v.toggle_render_cost(cx));
                 Ok(json!({ "visible": visible }))
             })
@@ -306,7 +302,8 @@ pub fn register_video_commands(cx: &mut App) {
             ),
         ] {
             reg.register_handler(id, move |_args, window, cx| {
-                with_active_video(id, cx, |view, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
                     let dims = if waits_for_the_picture(window.as_deref()) {
                         view.read(cx).copy_snapshot(mode, cx)
                     } else {
@@ -330,7 +327,8 @@ pub fn register_video_commands(cx: &mut App) {
             ),
         ] {
             reg.register_handler(id, move |_args, window, cx| {
-                with_active_video(id, cx, |view, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
                     let file = view
                         .read(cx)
                         .new_snapshot_file(mode, cx)
@@ -346,19 +344,24 @@ pub fn register_video_commands(cx: &mut App) {
             });
         }
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_FIT", |_args, _window, cx| {
-            with_active_video("GLOBAL_VIDEO_ZOOM_FIT", cx, |view, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_FIT", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_VIDEO_ZOOM_FIT", panel, cx, |view, cx| {
                 view.update(cx, |v, cx| v.reset_zoom_and_pan(cx));
                 Ok(json!({ "zoom": 1.0 }))
             })
+        });
+        reg.set_checked("GLOBAL_VIDEO_ZOOM_FIT", |cx| {
+            active_video_panel(cx).is_none_or(|v| !v.read(cx).is_zoomed_or_panned())
         });
         for (id, percent) in [
             ("GLOBAL_VIDEO_ZOOM_50", 50),
             ("GLOBAL_VIDEO_ZOOM_100", 100),
             ("GLOBAL_VIDEO_ZOOM_200", 200),
         ] {
-            reg.register_handler(id, move |_args, _window, cx| {
-                with_active_video(id, cx, |view, cx| {
+            reg.register_handler(id, move |_args, window, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
                     let zoom = view.update(cx, |v, cx| {
                         v.zoom_to_percent(f64::from(percent), cx);
                         v.zoom()
@@ -371,8 +374,9 @@ pub fn register_video_commands(cx: &mut App) {
             });
         }
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, _window, cx| {
-            with_active_video("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", cx, |view, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", panel, cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
                     v.zoom_to_device_pixels(cx);
                     v.zoom()
@@ -381,8 +385,9 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_IN", |_args, _window, cx| {
-            with_active_video("GLOBAL_VIDEO_ZOOM_IN", cx, |view, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_IN", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_VIDEO_ZOOM_IN", panel, cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
                     v.zoom_step(1, cx);
                     v.zoom()
@@ -391,8 +396,9 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_OUT", |_args, _window, cx| {
-            with_active_video("GLOBAL_VIDEO_ZOOM_OUT", cx, |view, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_OUT", |_args, window, cx| {
+            let panel = panel_for(window.as_deref(), cx);
+            with_video("GLOBAL_VIDEO_ZOOM_OUT", panel, cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
                     v.zoom_step(-1, cx);
                     v.zoom()

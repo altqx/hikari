@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};
 use hikari_document::document_files::{
-    ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
+    NewFileStyles, ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
 };
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
@@ -1428,13 +1428,19 @@ pub struct WorkspaceEntity {
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
     project_garbage_source: Option<ProjectGarbageSource>,
+    opened_file_hook: Option<OpenedFileHook>,
     titles: HashMap<DocumentId, String>,
 }
 
-/// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination;
-/// the flag says whether the document is the shown tab. Runs while the workspace is being updated.
+/// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination. The
+/// window is the one that shows the document. Runs while the workspace is being updated, so it
+/// can't read the workspace.
 pub type ProjectGarbageSource =
-    Rc<dyn Fn(DocumentId, &Path, bool, &App) -> Vec<ProjectGarbageEdit>>;
+    Rc<dyn Fn(DocumentId, &Path, Option<WindowId>, &App) -> Vec<ProjectGarbageEdit>>;
+
+/// Prepares a file opened as a new tab in the given window, before the tab shows it.
+/// Reloads and references don't run it.
+pub type OpenedFileHook = Rc<dyn Fn(WindowId, &mut DocumentSession, &App)>;
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
@@ -1462,6 +1468,11 @@ fn new_documents_are_hss(window: WindowId, cx: &App) -> bool {
     })
 }
 
+/// The styles a file made in a window starts with; the built-in one without it.
+pub struct NewFileStylesSource(pub fn(WindowId, &App) -> Option<NewFileStyles>);
+
+impl Global for NewFileStylesSource {}
+
 impl WorkspaceEntity {
     pub fn new() -> Self {
         Self {
@@ -1482,6 +1493,7 @@ impl WorkspaceEntity {
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
             project_garbage_source: None,
+            opened_file_hook: None,
             titles: HashMap::new(),
         }
     }
@@ -1502,8 +1514,17 @@ impl WorkspaceEntity {
             .is_some_and(|s| s.parts().format == SubtitleFormat::Ass);
         let source = self.project_garbage_source.as_ref().filter(|_| ass);
         source
-            .map(|source| source(id, destination, self.active == Some(id), cx))
+            .map(|source| {
+                let shown_in = self
+                    .window_of(id)
+                    .filter(|&window| self.active_in(window) == Some(id));
+                source(id, destination, shown_in, cx)
+            })
             .unwrap_or_default()
+    }
+
+    pub fn set_opened_file_hook(&mut self, hook: OpenedFileHook) {
+        self.opened_file_hook = Some(hook);
     }
 
     pub fn tab_text_max_chars(&self) -> usize {
@@ -1708,7 +1729,11 @@ impl WorkspaceEntity {
     }
 
     pub fn create_new_in(&mut self, window: WindowId, cx: &mut Context<Self>) -> DocumentId {
-        let mut session = DocumentSession::new_empty_ass();
+        let styles = cx
+            .try_global::<NewFileStylesSource>()
+            .map(|source| source.0)
+            .and_then(|source| source(window, cx));
+        let mut session = DocumentSession::new_ass(styles.as_ref());
         if new_documents_are_hss(window, cx)
             && let Ok(native) = new_hss()
         {
@@ -1746,6 +1771,7 @@ impl WorkspaceEntity {
     ) {
         let mut session = DocumentSession::new(document, false);
         session.mark_unsaved();
+        select_saved_active_line(&mut session);
         let entity = cx.new(|_| DocumentSessionEntity::new(session));
         self.open_tab_as(id, window, entity, None, None, cx);
     }
@@ -1836,8 +1862,13 @@ impl WorkspaceEntity {
             return Ok(target.document);
         }
 
-        if staged.is_import() {
-            let mut session = opened_session(staged.loaded);
+        let imported = staged.is_import();
+        let mut session = opened_session(staged.loaded);
+        if let Some(hook) = self.opened_file_hook.clone() {
+            hook(window, &mut session, cx);
+        }
+
+        if imported {
             session.mark_unsaved();
             let entity = cx.new(|_| DocumentSessionEntity::new(session));
             let title = staged.path.with_extension("ass");
@@ -1851,7 +1882,7 @@ impl WorkspaceEntity {
             return Ok(id);
         }
 
-        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
+        let entity = cx.new(|_| DocumentSessionEntity::new(session));
         Ok(self.open_tab(
             window,
             entity,

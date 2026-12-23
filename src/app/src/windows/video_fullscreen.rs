@@ -1,10 +1,35 @@
+use std::rc::Rc;
+
 use gpui::{
     AnyWindowHandle, App, Bounds, Entity, Pixels, Render, Task, Window, WindowBounds,
     WindowDecorations, WindowHandle, WindowKind, WindowOptions,
 };
+use hikari_panel_video::{VideoPanelView, install_video_fullscreen_opener, video_fullscreen_root};
 use hikari_video::fullscreen::{MonitorRect, fullscreen_monitor};
 
 use super::{APP_ID, DEFAULT_SIZE, is_wayland, monitors, screen_rect};
+
+/// Opens the video panel's full-screen window on the monitor it asks for.
+pub(super) fn install(cx: &mut App) {
+    let opener = |monitor, panel: Entity<VideoPanelView>, main: &mut Window, cx: &mut App| {
+        let index = monitor_for(monitor, main, cx).unwrap_or(0);
+        if let Some(shown) = panel.read(cx).fullscreen_window() {
+            let _ = shown.update(cx, |_, window, cx| place(window, index, cx));
+            return;
+        }
+        let root = panel.clone();
+        let opening = open(index, main.window_handle(), cx, move |window, cx| {
+            video_fullscreen_root(root, window, cx)
+        });
+        cx.spawn(async move |cx| {
+            if opening.await.is_err() {
+                panel.update(cx, |panel, cx| panel.exit_fullscreen_in_window(None, cx));
+            }
+        })
+        .detach();
+    };
+    install_video_fullscreen_opener(Rc::new(opener), cx);
+}
 
 /// The monitors qt-final's full-screen context menu offers, primary first.
 pub(crate) fn monitor_count(cx: &App) -> usize {
@@ -39,7 +64,7 @@ pub(crate) fn monitor_for(monitor: i32, main: &Window, cx: &App) -> Option<usize
 
 /// Opens qt-final's frameless full-screen video window on monitor `index`, owned by `main` except
 /// on Wayland, where a parent would keep the keyboard on the main window's output.
-pub(crate) fn open<V: Render>(
+fn open<V: Render>(
     index: usize,
     main: AnyWindowHandle,
     cx: &mut App,
@@ -69,7 +94,7 @@ pub(crate) fn open<V: Render>(
 
 /// Qt's `place` for a shown full-screen video window: full screen on monitor `index`. False
 /// without that monitor.
-pub(crate) fn place(window: &mut Window, index: usize, cx: &App) -> bool {
+fn place(window: &mut Window, index: usize, cx: &App) -> bool {
     let Some(monitor) = monitors(cx).into_iter().nth(index).map(|m| m.id()) else {
         return false;
     };

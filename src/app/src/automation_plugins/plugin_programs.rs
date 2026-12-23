@@ -833,7 +833,7 @@ fn paint_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
             by_source
                 .entry(held.source.clone())
                 .or_default()
-                .push(marker(p));
+                .push(marker(p, global.shared.problems.name(&held.source)));
         }
         session.revision()
     };
@@ -854,7 +854,7 @@ fn paint_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
     });
 }
 
-fn marker(p: &LanguageProblem) -> ProblemMarker {
+fn marker(p: &LanguageProblem, source_name: String) -> ProblemMarker {
     let text = String::from_utf8_lossy(&p.against);
     ProblemMarker {
         line: p.line,
@@ -867,6 +867,7 @@ fn marker(p: &LanguageProblem) -> ProblemMarker {
         code: Cow::Owned(p.code.clone()),
         message_ftl: Cow::Borrowed(""),
         fallback_text: p.message.clone(),
+        source_name: Some(source_name),
         fixes: p
             .fixes
             .iter()

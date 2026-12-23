@@ -459,6 +459,7 @@ impl Problems {
                         code: Cow::Owned(p.code.clone()),
                         message_ftl: Cow::Borrowed("problems-external"),
                         fallback_text: p.message.clone(),
+                        source_name: None,
                         fixes,
                     });
                 }
@@ -488,6 +489,7 @@ impl Problems {
                         code: Cow::Borrowed(QC_SOURCE),
                         message_ftl: Cow::Borrowed("problems-qc-note"),
                         fallback_text: String::from_utf8_lossy(&note.text).into_owned(),
+                        source_name: None,
                         fixes: Vec::new(),
                     })
                 })

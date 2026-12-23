@@ -13,7 +13,7 @@ use super::focus::{control_focus, tab_focused};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
 };
-use crate::i18n_layout::program_direction;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
@@ -387,6 +387,9 @@ pub struct ProgressBar {
     look: ProgressLook,
 }
 
+const BUSY_TURN: f32 = 1.2;
+const BUSY_ARC_STEPS: usize = 16;
+
 impl ProgressBar {
     pub fn new(id: impl Into<ElementId>, fraction: Option<f32>) -> Self {
         Self {
@@ -437,6 +440,51 @@ impl RenderOnce for ProgressBar {
             ProgressLook::Flat => flat_progress(track, self.fraction, cx),
             ProgressLook::Fusion => fusion_progress(track, self.fraction, cx),
         }
+    }
+}
+
+/// qt-final's turning `run-busy` icon.
+#[derive(IntoElement)]
+pub struct BusyIcon {
+    size: f32,
+}
+
+impl BusyIcon {
+    pub fn new(size: f32) -> Self {
+        Self { size }
+    }
+}
+
+impl RenderOnce for BusyIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let colours = [(rgba(c.text), 0.75), (rgba(c.accent), 0.25)];
+        let turned = animation_phase(BUSY_TURN);
+        window.request_animation_frame();
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let unit = bounds.size.width / 16.0;
+                let at = |turn: f32| {
+                    let angle = turn * std::f32::consts::TAU;
+                    bounds.center() + point(unit * 6.5 * angle.cos(), unit * 6.5 * angle.sin())
+                };
+                let mut from = turned;
+                for (colour, share) in colours {
+                    let mut arc = PathBuilder::stroke(unit);
+                    arc.move_to(at(from));
+                    for step in 1..=BUSY_ARC_STEPS {
+                        arc.line_to(at(from + share * step as f32 / BUSY_ARC_STEPS as f32));
+                    }
+                    from += share;
+                    if let Ok(path) = arc.build() {
+                        window.paint_path(path, colour);
+                    }
+                }
+            },
+        )
+        .size(px(self.size))
+        .flex_shrink_0()
     }
 }
 
@@ -747,12 +795,42 @@ impl ScrollBar {
         self.style = style;
         self
     }
+
+    /// Lays the bar over the edge of the relative container it is put in.
+    pub fn at_edge(self) -> EdgeScrollBar {
+        EdgeScrollBar(self)
+    }
+
+    fn fades(&self) -> bool {
+        self.style == ScrollBarStyle::Fusion && !self.always_on
+    }
+}
+
+/// A [`ScrollBar`] over the edge where a line ends, as QML's attached `ScrollBar.vertical`.
+#[derive(IntoElement)]
+pub struct EdgeScrollBar(ScrollBar);
+
+impl RenderOnce for EdgeScrollBar {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .end_for(program_direction(cx), px(0.0))
+            .child(self.0)
+    }
+}
+
+/// Puts `list` into `area` with `bar` at its edge.
+pub fn scroll_area(area: gpui::Div, list: impl IntoElement, bar: ScrollBar) -> gpui::Div {
+    area.relative().child(list).child(bar.at_edge())
 }
 
 impl RenderOnce for ScrollBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let thickness = self.thickness;
+        let fades = self.fades();
         let drag = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollDrag::default());
         let pad = match self.style {
             ScrollBarStyle::Fusion => 2.0,
@@ -800,6 +878,9 @@ impl RenderOnce for ScrollBar {
                                 .corner_radii(gpui::Corners::all(px(thickness / 2.0))),
                         );
                     }
+                    if !fades {
+                        return;
+                    }
                     window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                         if phase != DispatchPhase::Capture {
                             return;
@@ -828,7 +909,11 @@ impl RenderOnce for ScrollBar {
                 let hovered = *hovered;
                 hover.update(cx, |d, cx| {
                     d.hovered = hovered;
-                    d.fade_later(cx);
+                    if fades {
+                        d.fade_later(cx);
+                    } else {
+                        cx.notify();
+                    }
                 });
             });
         if self.style == ScrollBarStyle::Grid {
@@ -880,7 +965,9 @@ impl RenderOnce for ScrollBar {
                 drag.update(cx, |d, cx| {
                     if d.grab.take().is_some() {
                         dropped.drag_ended();
-                        d.fade_later(cx);
+                        if fades {
+                            d.fade_later(cx);
+                        }
                         window.refresh();
                     }
                 });

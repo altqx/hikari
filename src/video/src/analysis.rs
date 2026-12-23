@@ -17,73 +17,16 @@ pub struct KeyColour {
     pub b: u8,
 }
 
-/// Frame time mapper matching Aegisub's `ms_from_frame` / `frame_from_ms` semantics.
-#[derive(Clone, Debug)]
-pub struct AegisubFrameTimes {
-    frame_starts_ms: Vec<i64>,
-    default_frame_ms: f64,
-}
-
-impl AegisubFrameTimes {
-    pub fn cfr(fps_num: i64, fps_den: i64) -> Self {
-        let default_frame_ms = if fps_num > 0 && fps_den > 0 {
-            1000.0 * (fps_den as f64) / (fps_num as f64)
-        } else {
-            1000.0 / 23.976
-        };
-        Self {
-            frame_starts_ms: Vec::new(),
-            default_frame_ms,
-        }
-    }
-
-    pub fn vfr(frame_starts_ms: Vec<i64>, default_frame_ms: f64) -> Self {
-        Self {
-            frame_starts_ms,
-            default_frame_ms,
-        }
-    }
-
-    pub fn ms_from_frame(&self, frame: i64) -> i64 {
-        if frame < 0 {
-            return (frame as f64 * self.default_frame_ms).round() as i64;
-        }
-        if let Some(&ms) = self.frame_starts_ms.get(frame as usize) {
-            return ms;
-        }
-        if let Some(&last) = self.frame_starts_ms.last() {
-            let extra = frame - (self.frame_starts_ms.len() as i64 - 1);
-            return last + (extra as f64 * self.default_frame_ms).round() as i64;
-        }
-        (frame as f64 * self.default_frame_ms).round() as i64
-    }
-
-    pub fn frame_from_ms(&self, ms: i64) -> i64 {
-        if ms <= 0 {
-            return 0;
-        }
-        if !self.frame_starts_ms.is_empty() {
-            let idx = self.frame_starts_ms.partition_point(|&t| t < ms);
-            if idx < self.frame_starts_ms.len() {
-                return idx as i64;
-            }
-            let last = *self.frame_starts_ms.last().expect("non-empty");
-            let extra = ((ms - last) as f64 / self.default_frame_ms).ceil() as i64;
-            return (self.frame_starts_ms.len() as i64 - 1) + extra.max(0);
-        }
-        ((ms as f64) / self.default_frame_ms).ceil() as i64
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LineFrames {
     pub first: i64,
     pub count: i64,
 }
 
-pub fn line_frames(times: &AegisubFrameTimes, start_ms: i64, end_ms: i64) -> LineFrames {
-    let first = times.frame_from_ms(start_ms);
-    let count = (times.frame_from_ms(end_ms) - first).max(0);
+/// `frame_from_ms` is Aegisub's.
+pub fn line_frames(frame_from_ms: impl Fn(i64) -> i64, start_ms: i64, end_ms: i64) -> LineFrames {
+    let first = frame_from_ms(start_ms);
+    let count = (frame_from_ms(end_ms) - first).max(0);
     LineFrames { first, count }
 }
 
@@ -374,8 +317,9 @@ pub struct FadeTimes {
     pub out_frame: Option<i64>,
 }
 
+/// `ms_from_frame` is Aegisub's: halfway between the frame's start and the one before.
 pub fn find_fade(
-    times: &AegisubFrameTimes,
+    ms_from_frame: impl Fn(i64) -> i64,
     distances: &[Option<f64>],
     first: i64,
     current: i64,
@@ -383,10 +327,9 @@ pub fn find_fade(
     end_ms: i64,
     options: FadeOptions,
 ) -> Result<FadeTimes, FadeProblem> {
-    let limit = (times.ms_from_frame(2) - times.ms_from_frame(1)) as f64 / 2.0;
-    let middle = |a: i64, b: i64| {
-        ((times.ms_from_frame(a) + times.ms_from_frame(b)) as f64 / 2.0).floor() as i64
-    };
+    let limit = (ms_from_frame(2) - ms_from_frame(1)) as f64 / 2.0;
+    let middle =
+        |a: i64, b: i64| ((ms_from_frame(a) + ms_from_frame(b)) as f64 / 2.0).floor() as i64;
     let distance = |frame: i64| -> Option<f64> {
         let idx = usize::try_from(frame - first).ok()?;
         distances.get(idx).copied().flatten()

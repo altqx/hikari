@@ -20,11 +20,16 @@ pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
 mod shift_times_state;
+mod style_catalogue_actions;
+mod style_catalogues;
+mod style_choice;
+mod style_edit_request;
+mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
-pub mod style_preview;
 pub(crate) mod style_row;
 pub mod styles_panel;
+mod styles_panel_actions;
 mod time_field;
 pub mod timing_assistant;
 mod timing_postprocessor_panel;
@@ -38,9 +43,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use gpui::{App, BorrowAppContext as _};
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{DocumentId, DocumentSession, LineId};
-use hikari_export::{ExportOptions, export_document};
+use hikari_export::{ExportFormat, ExportOptions, export_document};
 use hikari_i18n::I18n;
 use hikari_seams::{NoopRegexEngine, RegexEngine};
 use hikari_shell::{
@@ -48,6 +52,7 @@ use hikari_shell::{
     I18nHandle, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
     commit_pending_edits, needs_met,
 };
+use hikari_subtitle::SubtitleFormat;
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
 };
@@ -104,11 +109,10 @@ pub use problems_panel::{
     ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, READING_SOURCE, ReadingProblemsSettings,
-    ReadingProblemsSource, SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle,
-    apply_problem_fix, compute_graph_line_problems, compute_graph_line_problems_with,
-    compute_reading_problems, compute_reading_problems_with, line_editor_squiggles,
-    problem_markers, project_utf16_for_hidden_tags, qc_notes_menu_rows, quick_fixes_at_caret,
-    seam_severity, severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
+    ReadingProblemsSource, SeverityCountChip, SourceCountChip, apply_problem_fix,
+    compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
+    compute_reading_problems_with, problem_markers, qc_notes_menu_rows, quick_fixes_at_caret,
+    seam_severity, severity_from_id, severity_id,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
@@ -130,14 +134,14 @@ pub use shift_times_panel::{
     SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftTimesPanel, ShiftTimesPanelRegistration,
     TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
 };
-pub use shift_times_state::{AudioMark, apply_timing_layout_preset};
+pub use shift_times_state::{apply_timing_layout_preset, set_audio_mark};
+pub use style_list_actions::CLEAN_STYLES_COMMAND_ID;
 pub use style_manager_panel::{
-    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
-    STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
-    StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
-    StyleManagerView, TransferClashInfo,
+    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, STYLE_ENCODINGS, STYLE_MANAGER_COMMAND_ID,
+    STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot, StyleEditorLayoutReport,
+    StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration, StyleManagerView,
 };
-pub use style_manager_window::StyleStep;
+pub use style_manager_window::{CopyTarget, StyleStep};
 pub use styles_panel::StylesPanelView;
 pub use timing_assistant::{
     TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
@@ -513,13 +517,8 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     }
 
     let format_id = map.get("format").and_then(Value::as_str).unwrap_or("ass");
-    let export_target = if format_id.eq_ignore_ascii_case("ass") {
-        None
-    } else {
-        Some(format_meta_by_id(format_id).ok_or_else(|| {
-            CommandError::Execution(format!("unknown export format `{format_id}`"))
-        })?)
-    };
+    let target = format_meta_by_id(&format_id.to_ascii_lowercase())
+        .ok_or_else(|| CommandError::Execution(format!("unknown export format `{format_id}`")))?;
 
     let scope = match map.get("lines") {
         None => ExportLineScope::All,
@@ -530,11 +529,6 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 CommandError::Execution("`lines` must be `all`, `selected` or `shown`".into())
             })?,
     };
-    if export_target.is_none() && scope != ExportLineScope::All {
-        return Err(CommandError::Execution(
-            "`lines` needs an export `format` other than ass".into(),
-        ));
-    }
 
     let mut requested_filters = Vec::new();
     if let Some(filters_val) = map.get("filters") {
@@ -564,6 +558,18 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let Some(session_entity) = ws.active_session_entity() else {
             return Err(CommandError::Execution("no open document".into()));
         };
+        if target.format == ExportFormat::Ass {
+            if session_entity.read(cx).document().parts().format != SubtitleFormat::Ass {
+                let reason =
+                    with_app_i18n(cx, |i| i.get("export-only-an-ass-file-can").into_owned());
+                return Err(CommandError::Execution(reason));
+            }
+            if (ws.active_document()).is_some_and(|id| export_dialog::is_own_file(ws, id, &dest)) {
+                return Err(CommandError::Execution(export_dialog::own_file_text(
+                    &dest, cx,
+                )));
+            }
+        }
         (
             export_dialog::document_with_draft(session_entity.read(cx)),
             scope.lines(&session_entity, cx),
@@ -611,30 +617,22 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         working_doc = steps_result.document;
     }
 
-    let (bytes, resolved_format) = match export_target {
-        None => (
-            encode_ass(working_doc.parts(), SaveOptions::default()),
-            "ass",
-        ),
-        Some(meta) => {
-            let options = ExportOptions {
-                lines,
-                ..Default::default()
-            };
-            let exported = export_document(&working_doc, meta.format, &options);
-            if !exported.refusal.is_empty() {
-                let reason = export_dialog::refusal_text(&exported.refusal, cx);
-                return Err(CommandError::Execution(reason));
-            }
-            (exported.bytes, meta.id)
-        }
+    let options = ExportOptions {
+        lines,
+        ..Default::default()
     };
+    let exported = export_document(&working_doc, target.format, &options);
+    if !exported.refusal.is_empty() {
+        let reason = export_dialog::refusal_text(&exported.refusal, cx);
+        return Err(CommandError::Execution(reason));
+    }
+    let bytes = exported.bytes;
     export_dialog::write_export(&dest, &bytes)
         .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
         "path": path_str,
-        "format": resolved_format,
+        "format": target.id,
         "bytes": bytes.len(),
         "steps": ran_steps,
     }))
@@ -659,6 +657,9 @@ type QcMenuCommand = (
 /// `GLOBAL_EXPORT_SUBS_AS`) on `cx`.
 pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
+    cx.set_global(hikari_shell::NewFileStylesSource(
+        style_catalogues::new_file_styles,
+    ));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
@@ -851,6 +852,13 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 reg.set_needs(cmd, needs);
             }
+
+            style_edit_request::register(reg);
+            reg.register_handler(CLEAN_STYLES_COMMAND_ID, |_args, _window, cx| {
+                cx.defer(style_list_actions::run_clean_styles);
+                Ok(Value::Null)
+            });
+            reg.set_needs(CLEAN_STYLES_COMMAND_ID, &[Need::Document]);
         });
         attachments_window::register_attachments_command(cx);
     }

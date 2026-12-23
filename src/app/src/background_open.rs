@@ -36,7 +36,8 @@ use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
 use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
-use crate::video_wiring::{LiveVideoHandle, shown_script};
+use crate::video_wiring::{live_video, shown_script};
+use crate::window_media::for_window;
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -326,6 +327,7 @@ impl BackgroundOpenService {
             .collect::<Vec<_>>()
         {
             show_loaded(request, cx);
+            cx.defer(crate::launch_handover::kept_files_opened);
         }
 
         if self.coordinator.active_count() == 0 {
@@ -351,6 +353,12 @@ impl BackgroundOpenService {
         self.toast_sync
             .sync(&states, &self.i18n, &toasts, &on_cancel, cx);
     }
+}
+
+/// Whether subtitles that were asked for are still loading.
+pub(crate) fn is_loading(cx: &App) -> bool {
+    cx.try_global::<BackgroundOpenHandle>()
+        .is_some_and(|handle| !handle.0.read(cx).requests.is_empty())
 }
 
 fn task_pool(cx: &App) -> Arc<TaskPool> {
@@ -565,11 +573,10 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     if let Some(id) = last {
         ws.update(cx, |w, cx| w.set_active(id, cx));
     }
-    let shown = last.filter(|&id| ws.read(cx).active_document() == Some(id));
-    if let (Some(live), Some(id)) = (
-        cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)),
-        shown,
-    ) && let Some(session) = ws.read(cx).session(id, cx)
+    let shown = last.filter(|&id| ws.read(cx).active_in(staged.window) == Some(id));
+    if let Some(live) = for_window(staged.window, cx, |cx| live_video(cx)).flatten()
+        && let Some(id) = shown
+        && let Some(session) = ws.read(cx).session(id, cx)
     {
         let _ = live.set_subtitles(shown_script(id, session, cx));
     }

@@ -187,6 +187,15 @@ fn drive_target(root: &str) -> impl Fn(char) -> Option<String> + use<> {
     }
 }
 
+/// What `path` leads to behind its drive, if one of `folders` can be there.
+pub(crate) fn path_behind_drive(path: &str, folders: &[String]) -> Option<String> {
+    behind_drive(path, |drive| {
+        let remote = is_remote_drive(drive);
+        let near = folders.iter().find(|f| f.starts_with(r"\\") == remote)?;
+        drive_target(near)(drive)
+    })
+}
+
 /// `root` as saved by beta.6, which kept the letter of a mapped drive, or with the `\\?\` prefix.
 fn names_root(saved: &str, root: &str, target: impl Fn(char) -> Option<String>) -> bool {
     same_path(saved, root, true)
@@ -410,6 +419,20 @@ fn unbind(window: WindowId, cx: &mut App) {
     }
     if let Some(projects) = projects(cx) {
         projects.update(cx, |p, cx| p.set_project(window, None, cx));
+    }
+}
+
+/// qt-final `applySession`: the project a session saved for `window`, or none if its folder is gone.
+pub(crate) fn restore_project(window: WindowId, folder: &str, cx: &mut App) {
+    if !cx.has_global::<Projects>() {
+        return;
+    }
+    let root = (!folder.is_empty())
+        .then(|| canonical_folder(Path::new(folder)))
+        .flatten();
+    match root {
+        Some(root) => bind(window, &root, cx),
+        None => unbind(window, cx),
     }
 }
 

@@ -378,6 +378,11 @@ pub enum SessionEvent {
         result: AutosaveResult,
         generation: u64,
     },
+    /// An edit was refused because it would leave lines outside their line group.
+    GroupBreakRefused {
+        /// The description line of the group, when the lines are in one now.
+        description: Option<LineId>,
+    },
 }
 
 const _: () = assert!(

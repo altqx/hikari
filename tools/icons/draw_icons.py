@@ -1467,7 +1467,7 @@ NOT_REPLACED = {
         "HikariLargeIcon.ico", "HikariSmallIcon.ico", "HikariSmallIcon321.ico", "HikariSub_256x256_ass.png",
         "HikariSub_256x256_exe.ico", "HikariSub_256x256_exe.png", "HikariSub_256x256_srt.png",
         "HikariSub_256x256_sub.png", "HikariSub_256x256_txt.png", "HikariSub_ass.ico", "HikariSub_srt.ico",
-        "HikariSub_ssa.ico", "HikariSub_sub.ico", "HikariSub_txt.ico"],
+        "HikariSub_ssa.ico", "HikariSub_sub.ico", "HikariSub_txt.ico", "HikariSub_hss.ico"],
     "controls Qt draws (check boxes, radio buttons, menu marks, list arrows, sliders, grippers)": [
         "Check.png", "CheckBox.png", "CheckBoxInactive.png", "CheckBoxSelected.png", "CheckBoxSelectedInactive.png",
         "Radio.png", "RadioInactive.png", "RadioSelected.png", "RadioSelectedInactive.png", "arrow.png",

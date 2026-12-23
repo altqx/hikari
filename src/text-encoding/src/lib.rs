@@ -5,8 +5,8 @@ mod legacy;
 mod lyrics;
 
 pub use encoding::{
-    Encoded, TextEncoding, encode_utf8, encoding_label, reopen_encodings, suggested_encoding,
-    utf8_from,
+    Encoded, TextEncoding, encode_utf8, encoding_label, is_wide_text, reopen_encodings,
+    suggested_encoding, utf8_from,
 };
 pub use legacy::{
     CURRENT_LEGACY_TEXT_PLATFORM, LegacyTextPlatform, decode_legacy_text, legacy_detect_charset,

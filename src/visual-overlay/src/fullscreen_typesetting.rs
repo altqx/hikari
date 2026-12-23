@@ -2,17 +2,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div, Entity,
-    FocusHandle, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, Pixels, Point,
-    Render, SharedString, StyledText, Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, FontWeight,
+    HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Render, SharedString, StyledText,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_editor_core::editor_time_texts;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, FullscreenTypesettingChrome, I18nHandle,
-    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, WorkspaceHandle,
-    colour_to_rgba,
+    CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome, I18nHandle,
+    MenuItem, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
+    WorkspaceHandle, colour_to_rgba,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -22,15 +23,18 @@ use serde_json::{Value, json};
 
 use crate::all_tags_window::AllTagsWindow;
 use crate::bar::VisualSubBar;
-use crate::controller::{VisualToolsHandle, toggle_family};
+use crate::commands::shell_for;
+use crate::controller::VisualToolsController;
 use crate::dialogs::AllTagsEditorState;
-use crate::host::editable_session_entity;
+use crate::host::{editable_session_entity, session_entity};
 use crate::rail::{bound_keys, family_icon_role, family_name, observe_visual_sources};
 use crate::shapes_window::ShapesWindow;
 use crate::views::{family_short_ftl, translate};
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
+    BoundsCell, MenuButton, Palette, bounds_probe, click_menu_button, icon, tip_builder,
+    tool_button,
 };
+use crate::window_tools::{active_shell, set_view_in, view_in};
 
 const COMMAND: &str = "GLOBAL_FULL_SCREEN_TYPESETTING";
 const RAIL_GROUPS: [&[Family]; 5] = [
@@ -50,19 +54,18 @@ const RAIL_GROUPS: [&[Family]; 5] = [
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
     reg.register_handler(COMMAND, |_args, window, cx| {
+        let shell = shell_for(COMMAND, window.as_deref(), cx)?;
         let state =
             VideoFullscreenControl::request(VideoFullscreenRequest::ToggleTypesetting, window, cx)
                 .unwrap_or_default();
         if !state.typesetting {
-            clear_tool(cx);
+            clear_tool(shell, cx);
         }
         Ok(json!({ "typesetting": state.typesetting }))
     });
-    reg.set_checked(COMMAND, |cx| {
-        VideoFullscreenControl::state(cx).is_some_and(|s| s.typesetting)
-    });
+    reg.set_checked(COMMAND, |cx| is_active(active_shell(cx), cx));
     reg.set_availability(COMMAND, |cx| {
-        if VideoFullscreenControl::state(cx).is_some_and(|s| s.has_video) {
+        if video_state(active_shell(cx), cx).has_video {
             CommandAvailability::Enabled
         } else {
             CommandAvailability::Disabled(Some("main-window-open-a-video-first"))
@@ -76,16 +79,8 @@ pub(crate) enum FullscreenToolKind {
     Tags,
 }
 
-#[derive(Default)]
-struct FullscreenToolState {
-    pending: Option<FullscreenToolKind>,
-    hosts: Vec<WeakEntity<InspectorHost>>,
-}
-
-impl Global for FullscreenToolState {}
-
-pub(crate) fn is_active(cx: &App) -> bool {
-    VideoFullscreenControl::state(cx).is_some_and(|s| s.typesetting)
+pub(crate) fn is_active(shell: WindowId, cx: &App) -> bool {
+    VideoFullscreenControl::state(shell, cx).is_some_and(|s| s.typesetting)
 }
 
 pub(crate) fn inspector_width(window: &Window) -> f32 {
@@ -96,53 +91,30 @@ pub(crate) fn inspector_width(window: &Window) -> f32 {
     }
 }
 
-fn ensure_tool_state(cx: &mut App) {
-    if !cx.has_global::<FullscreenToolState>() {
-        cx.set_global(FullscreenToolState::default());
+pub(crate) fn open_tool(shell: WindowId, kind: FullscreenToolKind, cx: &mut App) -> bool {
+    let Some(host) = view_in::<InspectorHost>(shell, cx) else {
+        return false;
+    };
+    host.update(cx, |host, cx| {
+        host.pending = Some(kind);
+        cx.notify();
+    });
+    true
+}
+
+pub(crate) fn close_tool(shell: WindowId, window: &mut Window, cx: &mut App) {
+    if let Some(host) = view_in::<InspectorHost>(shell, cx) {
+        host.update(cx, |host, cx| {
+            host.pending = None;
+            host.close(window, cx);
+        });
     }
 }
 
-pub(crate) fn open_tool(kind: FullscreenToolKind, cx: &mut App) -> bool {
-    ensure_tool_state(cx);
-    let hosts = cx.update_global::<FullscreenToolState, _>(|state, _| {
-        state.pending = Some(kind);
-        state.hosts.retain(|h| h.upgrade().is_some());
-        state.hosts.clone()
-    });
-    let mut notified = false;
-    for weak in hosts {
-        if weak.update(cx, |_, cx| cx.notify()).is_ok() {
-            notified = true;
-        }
-    }
-    notified
-}
-
-pub(crate) fn close_tool(window: &mut Window, cx: &mut App) {
-    if !cx.has_global::<FullscreenToolState>() {
-        return;
-    }
-    let hosts = cx.update_global::<FullscreenToolState, _>(|state, _| {
-        state.pending = None;
-        state.hosts.retain(|h| h.upgrade().is_some());
-        state.hosts.clone()
-    });
-    for weak in hosts {
-        let _ = weak.update(cx, |host, cx| host.close(window, cx));
-    }
-}
-
-pub(crate) fn clear_tool(cx: &mut App) {
-    if !cx.has_global::<FullscreenToolState>() {
-        return;
-    }
-    let hosts = cx.update_global::<FullscreenToolState, _>(|state, _| {
-        state.pending = None;
-        state.hosts.retain(|h| h.upgrade().is_some());
-        state.hosts.clone()
-    });
-    for weak in hosts {
-        let _ = weak.update(cx, |host, cx| {
+pub(crate) fn clear_tool(shell: WindowId, cx: &mut App) {
+    if let Some(host) = view_in::<InspectorHost>(shell, cx) {
+        host.update(cx, |host, cx| {
+            host.pending = None;
             if host.active.take().is_some() {
                 cx.notify();
             }
@@ -156,6 +128,8 @@ enum ActiveTool {
 }
 
 struct InspectorHost {
+    tools: Entity<VisualToolsController>,
+    pending: Option<FullscreenToolKind>,
     bar: Entity<VisualSubBar>,
     active: Option<ActiveTool>,
     dialog_focus: FocusHandle,
@@ -163,9 +137,11 @@ struct InspectorHost {
 }
 
 impl InspectorHost {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(tools: Entity<VisualToolsController>, cx: &mut Context<Self>) -> Self {
         Self {
-            bar: cx.new(|_| VisualSubBar::inspector()),
+            bar: cx.new(|_| VisualSubBar::inspector(tools.clone())),
+            tools,
+            pending: None,
             active: None,
             dialog_focus: cx.focus_handle(),
             subs: None,
@@ -173,13 +149,10 @@ impl InspectorHost {
     }
 
     fn take_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cx.has_global::<FullscreenToolState>() {
-            return;
-        }
-        let pending = cx.update_global::<FullscreenToolState, _>(|state, _| state.pending.take());
-        let Some(kind) = pending else {
+        let Some(kind) = self.pending.take() else {
             return;
         };
+        let shell = self.tools.read(cx).shell();
         match kind {
             FullscreenToolKind::Shapes => {
                 if let Some(ActiveTool::Shapes(view)) = &self.active {
@@ -187,11 +160,10 @@ impl InspectorHost {
                     window.focus(&focus, cx);
                     return;
                 }
-                if let Some(view) = crate::shapes_window::new_inspector_shapes(window, cx) {
-                    let focus = view.read(cx).first_focus();
-                    self.active = Some(ActiveTool::Shapes(view));
-                    window.focus(&focus, cx);
-                }
+                let view = crate::shapes_window::new_inspector_shapes(shell, cx);
+                let focus = view.read(cx).first_focus();
+                self.active = Some(ActiveTool::Shapes(view));
+                window.focus(&focus, cx);
             }
             FullscreenToolKind::Tags => {
                 if let Some(ActiveTool::Tags(view)) = &self.active {
@@ -199,11 +171,10 @@ impl InspectorHost {
                     window.focus(&focus, cx);
                     return;
                 }
-                if let Some(view) = crate::all_tags_window::new_inspector_tags(cx) {
-                    let focus = view.read(cx).first_focus();
-                    self.active = Some(ActiveTool::Tags(view));
-                    window.focus(&focus, cx);
-                }
+                let view = crate::all_tags_window::new_inspector_tags(shell, cx);
+                let focus = view.read(cx).first_focus();
+                self.active = Some(ActiveTool::Tags(view));
+                window.focus(&focus, cx);
             }
         }
     }
@@ -235,7 +206,7 @@ impl InspectorHost {
 impl Render for InspectorHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            self.subs = Some(observe_visual_sources(cx));
+            self.subs = Some(observe_visual_sources(&self.tools, cx));
         }
         self.take_pending(window, cx);
         let Some(active) = &self.active else {
@@ -315,20 +286,18 @@ impl Render for InspectorHost {
     }
 }
 
-pub(crate) fn build(cx: &mut App) -> FullscreenTypesettingChrome {
-    let inspector = cx.new(InspectorHost::new);
-    ensure_tool_state(cx);
-    let weak = inspector.downgrade();
-    cx.update_global::<FullscreenToolState, _>(|state, _| {
-        state.hosts.retain(|h| h.upgrade().is_some());
-        state.hosts.push(weak);
-    });
+pub(crate) fn build(
+    tools: Entity<VisualToolsController>,
+    cx: &mut App,
+) -> FullscreenTypesettingChrome {
+    let inspector = cx.new(|cx| InspectorHost::new(tools.clone(), cx));
+    set_view_in(tools.read(cx).shell(), inspector.downgrade(), cx);
     FullscreenTypesettingChrome {
-        top: cx.new(|_| TopBar::default()).into(),
-        rail: cx.new(|_| NamedRail::default()).into(),
+        top: cx.new(|_| TopBar::new(tools.clone())).into(),
+        rail: cx.new(|_| NamedRail::new(tools.clone())).into(),
         inspector: inspector.into(),
-        line_box: cx.new(|_| LineBox::default()).into(),
-        status: cx.new(|_| StatusRow::default()).into(),
+        line_box: cx.new(|_| LineBox::new(tools.clone())).into(),
+        status: cx.new(|_| StatusRow::new(tools)).into(),
     }
 }
 
@@ -343,8 +312,8 @@ pub(crate) fn translate_args(cx: &App, ftl_id: &str, args: &[&str]) -> String {
     i18n.0.read(cx).format(ftl_id, &fluent)
 }
 
-fn video_state(cx: &App) -> VideoFullscreenState {
-    VideoFullscreenControl::state(cx).unwrap_or_default()
+fn video_state(shell: WindowId, cx: &App) -> VideoFullscreenState {
+    VideoFullscreenControl::state(shell, cx).unwrap_or_default()
 }
 
 fn run(command: &str, window: &mut Window, cx: &mut App) {
@@ -500,42 +469,54 @@ fn background(cx: &App) -> gpui::Rgba {
     colour_to_rgba(Palette::of(cx).roles.background())
 }
 
-fn document_title(cx: &App) -> String {
+fn document_title(shell: WindowId, cx: &App) -> String {
     let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
         return String::new();
     };
     let ws = ws.0.read(cx);
-    ws.active_document()
+    ws.active_in(shell)
         .and_then(|id| ws.tab_label(id, cx))
         .unwrap_or_default()
 }
 
-#[derive(Default)]
 struct TopBar {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     zoom_cell: Option<BoundsCell>,
-    zoom_menu: Option<Point<Pixels>>,
+    zoom_menu: MenuButton,
 }
 
-const ZOOM_LEVELS: [(&str, &str, &str); 7] = [
-    ("GLOBAL_VIDEO_ZOOM_FIT", "hotkeys-zoom-to-fit", "zoom-reset"),
-    ("GLOBAL_VIDEO_ZOOM_50", "video-50", "zoom"),
-    ("GLOBAL_VIDEO_ZOOM_100", "video-100", "zoom"),
-    ("GLOBAL_VIDEO_ZOOM_200", "video-200", "zoom"),
-    (
-        "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
-        "hotkeys-zoom-to-1-1-device",
-        "zoom",
-    ),
-    ("GLOBAL_VIDEO_ZOOM_IN", "hotkeys-zoom-in", "add"),
-    ("GLOBAL_VIDEO_ZOOM_OUT", "hotkeys-zoom-out", "remove"),
-];
+impl TopBar {
+    fn new(tools: Entity<VisualToolsController>) -> Self {
+        Self {
+            tools,
+            subs: None,
+            zoom_cell: None,
+            zoom_menu: MenuButton::default(),
+        }
+    }
+}
+
+fn zoom_levels() -> Vec<MenuItem> {
+    vec![
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_50", "video-50"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_100", "video-100"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_200", "video-200"),
+        MenuItem::command(
+            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
+            "main-window-1-1-device-pixels",
+        ),
+        MenuItem::Separator,
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
+        MenuItem::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
+    ]
+}
 
 impl TopBar {
     fn zoom_readout(
         &mut self,
         state: &VideoFullscreenState,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !state.has_video {
@@ -546,7 +527,7 @@ impl TopBar {
             .zoom_cell
             .get_or_insert_with(|| Rc::new(Cell::new(Bounds::default())))
             .clone();
-        let open = self.zoom_menu.is_some();
+        let open = self.zoom_menu.is_open();
         let hover = p.hover;
         let mut readout = div()
             .id("fullscreen-zoom-readout")
@@ -566,60 +547,32 @@ impl TopBar {
             ))
             .child(bounds_probe(cell.clone(), None))
             .child(state.zoom_text.clone())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.zoom_menu = match this.zoom_menu {
-                    Some(_) => None,
-                    None => Some(below(cell.get())),
-                };
-                cx.notify();
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.zoom_menu.press()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let at = cell.get();
+                let spec = ContextMenuSpec::new(at.origin, zoom_levels()).below(at);
+                click_menu_button(this, |bar| &mut bar.zoom_menu, spec, window, cx);
             }));
         if open {
             readout = readout.bg(p.hover);
         } else {
             readout = readout.tooltip(tip_builder(translate(cx, "video-video-zoom-dbfbb2a3")));
         }
-        let mut out = div().child(readout);
-        if let Some(at) = self.zoom_menu {
-            let entries = ZOOM_LEVELS
-                .iter()
-                .enumerate()
-                .map(|(i, &(_, ftl, role))| {
-                    let mut entry = MenuEntry::new(translate(cx, ftl));
-                    entry.icon = Some(SharedString::from(role));
-                    entry.separator_before = i == 5;
-                    entry
-                })
-                .collect();
-            let close_this = cx.entity().downgrade();
-            out = out.child(popup_menu(
-                "fullscreen-zoom-menu",
-                at,
-                entries,
-                Rc::new(|ix: usize, window: &mut Window, cx: &mut App| {
-                    run(ZOOM_LEVELS[ix].0, window, cx)
-                }),
-                None,
-                Rc::new(move |_: &mut Window, cx: &mut App| {
-                    let _ = close_this.update(cx, |bar, cx| {
-                        bar.zoom_menu = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-        Some(out.into_any_element())
+        Some(readout.into_any_element())
     }
 }
 
 impl Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            self.subs = Some(observe_visual_sources(cx));
+            self.subs = Some(observe_visual_sources(&self.tools, cx));
         }
         let p = Palette::of(cx);
-        let state = video_state(cx);
+        let state = video_state(self.tools.read(cx).shell(), cx);
+        let shell = self.tools.read(cx).shell();
         let title = translate(cx, "video-full-screen-typesetting");
         let mode = segmented(
             "fullscreen-mode",
@@ -632,9 +585,9 @@ impl Render for TopBar {
             1,
             true,
             false,
-            Rc::new(|index: usize, window: &mut Window, cx: &mut App| {
+            Rc::new(move |index: usize, window: &mut Window, cx: &mut App| {
                 if index == 0 {
-                    clear_tool(cx);
+                    clear_tool(shell, cx);
                     VideoFullscreenControl::request(
                         VideoFullscreenRequest::Simple,
                         Some(window),
@@ -660,8 +613,8 @@ impl Render for TopBar {
         )
         .a11y_button(leave)
         .tooltip(tip_builder(leave_tip))
-        .on_click(|_, window, cx| {
-            clear_tool(cx);
+        .on_click(move |_, window, cx| {
+            clear_tool(shell, cx);
             VideoFullscreenControl::request(VideoFullscreenRequest::Leave, Some(window), cx);
         });
         div()
@@ -689,31 +642,32 @@ impl Render for TopBar {
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
                     .text_color(p.muted)
-                    .child(document_title(cx)),
+                    .child(document_title(shell, cx)),
             )
-            .children(self.zoom_readout(&state, window, cx))
+            .children(self.zoom_readout(&state, cx))
             .child(exit)
     }
 }
 
-#[derive(Default)]
 struct NamedRail {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
+}
+
+impl NamedRail {
+    fn new(tools: Entity<VisualToolsController>) -> Self {
+        Self { tools, subs: None }
+    }
 }
 
 impl Render for NamedRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            self.subs = Some(observe_visual_sources(cx));
+            self.subs = Some(observe_visual_sources(&self.tools, cx));
         }
         let p = Palette::of(cx);
-        let (active, enabled) = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| {
-                let ctrl = h.0.read(cx);
-                (ctrl.active_family(), ctrl.rail_enabled(cx))
-            })
-            .unwrap_or((Family::Crosshair, false));
+        let tools = self.tools.read(cx);
+        let (active, enabled) = (tools.active_family(), tools.rail_enabled(cx));
         let narrow = f32::from(window.viewport_size().width) < 1400.0;
         let mut list = div()
             .id("fullscreen-tool-rail")
@@ -785,11 +739,12 @@ impl Render for NamedRail {
                     if !chosen {
                         row = row.hover(move |s| s.bg(hover));
                     }
-                    row = row
-                        .active(move |s| s.bg(pressed))
-                        .on_click(move |_, _, cx| {
-                            toggle_family(family, cx);
-                        });
+                    row = row.active(move |s| s.bg(pressed)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.tools
+                                .update(cx, |tools, cx| tools.toggle_family(family, cx));
+                        },
+                    ));
                 }
                 list = list.child(row);
             }
@@ -798,22 +753,28 @@ impl Render for NamedRail {
     }
 }
 
-#[derive(Default)]
 struct StatusRow {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
+}
+
+impl StatusRow {
+    fn new(tools: Entity<VisualToolsController>) -> Self {
+        Self { tools, subs: None }
+    }
 }
 
 impl Render for StatusRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            let mut subs = observe_visual_sources(cx);
+            let mut subs = observe_visual_sources(&self.tools, cx);
             if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
                 subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
             }
             self.subs = Some(subs);
         }
         let p = Palette::of(cx);
-        let state = video_state(cx);
+        let state = video_state(self.tools.read(cx).shell(), cx);
         let prev_text = translate(cx, "video-previous-frame");
         let next_text = translate(cx, "video-next-frame");
         let play_text = translate(
@@ -868,13 +829,14 @@ impl Render for StatusRow {
         } else {
             0
         });
-        let line_of = active_line_position(cx).map(|(number, total)| {
-            translate_args(
-                cx,
-                "video-line-of",
-                &[number.to_string().as_str(), total.to_string().as_str()],
-            )
-        });
+        let line_of =
+            active_line_position(self.tools.read(cx).shell(), cx).map(|(number, total)| {
+                translate_args(
+                    cx,
+                    "video-line-of",
+                    &[number.to_string().as_str(), total.to_string().as_str()],
+                )
+            });
         let size = (state.has_video && state.width > 0 && state.height > 0)
             .then(|| format!("{} × {}", state.width, state.height));
         div()
@@ -957,10 +919,8 @@ fn line_button(
         .tooltip(tip_builder(tip))
 }
 
-fn active_line_position(cx: &App) -> Option<(usize, usize)> {
-    let session = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_session_entity())?;
+fn active_line_position(shell: WindowId, cx: &App) -> Option<(usize, usize)> {
+    let session = session_entity(shell, cx)?;
     let session = session.read(cx);
     let active = session.selection().active?;
     let mut total = 0;
@@ -984,15 +944,13 @@ struct LineView {
     draft: bool,
 }
 
-fn line_view(cx: &App) -> Option<LineView> {
-    let entity = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_session_entity())?;
+fn line_view(shell: WindowId, cx: &App) -> Option<LineView> {
+    let entity = session_entity(shell, cx)?;
     let ent = entity.read(cx);
     let session = ent.session();
     let id = session.selection().active?;
     let line = session.document().line(id)?;
-    let (number, _) = active_line_position(cx)?;
+    let (number, _) = active_line_position(shell, cx)?;
     let draft = ent.draft_line() == Some(id);
     let text = match ent.draft_text().filter(|_| draft) {
         Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
@@ -1010,13 +968,13 @@ fn line_view(cx: &App) -> Option<LineView> {
         text,
         times,
         style: String::from_utf8_lossy(&line.style).into_owned(),
-        editable: editable_session_entity(cx).is_some(),
+        editable: editable_session_entity(shell, cx).is_some(),
         draft,
     })
 }
 
-#[derive(Default)]
 struct LineBox {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     session: Option<(gpui::EntityId, Subscription)>,
     focus: Option<FocusHandle>,
@@ -1024,10 +982,24 @@ struct LineBox {
 }
 
 impl LineBox {
+    fn new(tools: Entity<VisualToolsController>) -> Self {
+        Self {
+            tools,
+            subs: None,
+            session: None,
+            focus: None,
+            caret: None,
+        }
+    }
+}
+
+impl LineBox {
+    fn shell(&self, cx: &App) -> WindowId {
+        self.tools.read(cx).shell()
+    }
+
     fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|w| w.0.read(cx).active_session_entity());
+        let current = session_entity(self.shell(cx), cx);
         match (current, &self.session) {
             (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
             (Some(ent), _) => {
@@ -1040,10 +1012,7 @@ impl LineBox {
     }
 
     fn step(&mut self, direction: i32, cx: &mut Context<Self>) {
-        let Some(entity) = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity())
-        else {
+        let Some(entity) = session_entity(self.shell(cx), cx) else {
             return;
         };
         let target = {
@@ -1067,7 +1036,7 @@ impl LineBox {
     }
 
     fn set_text(&mut self, line: &LineView, text: String, caret: usize, cx: &mut Context<Self>) {
-        let Some(entity) = editable_session_entity(cx) else {
+        let Some(entity) = editable_session_entity(self.shell(cx), cx) else {
             return;
         };
         self.caret = Some((line.id, caret));
@@ -1078,7 +1047,7 @@ impl LineBox {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(line) = line_view(cx) else {
+        let Some(line) = line_view(self.shell(cx), cx) else {
             return;
         };
         let ks = &ev.keystroke;
@@ -1104,7 +1073,7 @@ impl LineBox {
         let handled = match key {
             "tab" => false,
             "enter" => {
-                if let Some(entity) = editable_session_entity(cx) {
+                if let Some(entity) = editable_session_entity(self.shell(cx), cx) {
                     entity.update(cx, |s, cx| {
                         s.commit_draft(cx);
                     });
@@ -1113,7 +1082,7 @@ impl LineBox {
             }
             "escape" => {
                 if line.draft {
-                    if let Some(entity) = editable_session_entity(cx) {
+                    if let Some(entity) = editable_session_entity(self.shell(cx), cx) {
                         entity.update(cx, |s, cx| s.discard_draft(cx));
                     }
                 } else {
@@ -1187,7 +1156,7 @@ impl LineBox {
 impl Render for LineBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            let mut subs = observe_visual_sources(cx);
+            let mut subs = observe_visual_sources(&self.tools, cx);
             if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
                 subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
             }
@@ -1197,7 +1166,7 @@ impl Render for LineBox {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let focused = focus.is_focused(window);
         let p = Palette::of(cx);
-        let line = line_view(cx);
+        let line = line_view(self.shell(cx), cx);
 
         let mut column = div()
             .w_full()

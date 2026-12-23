@@ -561,8 +561,6 @@ fonts-completed-copied-fonts-failed-to =
 
 fonts-completed-successfully-and-copied-fonts = 성공적으로 완료되었습니다. 글꼴 { $arg1 }개를 복사했습니다.
 
-fonts-added-1-font-to = “{ $arg1 }”에 글꼴 1개를 추가했습니다
-
 fonts-added-fonts-to = “{ $arg1 }”에 글꼴 { $count }개를 추가했습니다
 
 fonts-the-fonts-were-added-to = 글꼴을 “{ $arg1 }”에 추가했지만 저장하지 못했습니다.

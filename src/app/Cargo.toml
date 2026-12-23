@@ -30,6 +30,7 @@ vcpkg = [
 futures.workspace = true
 gpui.workspace = true
 hikari-a11y.workspace = true
+hikari-agent-catalog.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
@@ -45,6 +46,7 @@ hikari-document.workspace = true
 gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-export = { path = "../export" }
+hikari-external-aligner = { path = "../external-aligner" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts = { path = "../fonts" }
@@ -61,8 +63,10 @@ hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
 hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
+hikari-lua-protocol.workspace = true
 hikari-matroska = { path = "../matroska" }
 hikari-mecab = { path = "../mecab" }
+hikari-media-helper.workspace = true
 hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-net-sys = { path = "../net-sys" }
 hikari-node-effects = { path = "../node-effects" }

@@ -44,6 +44,10 @@ fn combo_chevron(face: Bounds<Pixels>, dir: LayoutDirection) -> Bounds<Pixels> {
     )
 }
 
+fn plain_row_label(text: &SharedString) -> Div {
+    div().flex_1().text_align_by(text).child(text.clone())
+}
+
 fn padded_for<E: Styled>(element: E, dir: LayoutDirection, start: f32, end: f32) -> E {
     element.ps_for(dir, px(start)).pe_for(dir, px(end))
 }
@@ -156,6 +160,7 @@ pub struct TextField {
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     error: bool,
     invalid: bool,
     align: FieldAlign,
@@ -179,6 +184,7 @@ impl TextField {
             label: None,
             description: None,
             disabled: false,
+            read_only: false,
             error: false,
             invalid: false,
             align: FieldAlign::Natural,
@@ -223,6 +229,12 @@ impl TextField {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Qt's `readOnly`: the text can be selected and copied, not changed.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
@@ -317,6 +329,7 @@ impl RenderOnce for TextField {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
+            .readonly(self.read_only)
             .dims_disabled(false)
             .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .px(px(0.0))
@@ -577,7 +590,7 @@ impl ComboPresets {
         cx: &App,
     ) -> Stateful<Div> {
         let Some(&ComboTier { tier, hidden }) = self.tiers.get(index) else {
-            return row.child(name.clone());
+            return row.child(plain_row_label(name));
         };
         let dir = program_direction(cx);
         let heading = self.heading(index).map(|tier| {
@@ -602,7 +615,7 @@ impl ComboPresets {
             .min_w_0()
             .overflow_hidden()
             .text_ellipsis()
-            .text_align_for(dir)
+            .text_align_by(name)
             .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
             .child(name.clone());
         let chip = self.show_tiers.then(|| {
@@ -643,6 +656,7 @@ pub struct ComboBox {
     id: ElementId,
     items: Vec<SharedString>,
     current: Option<usize>,
+    details: Rc<[SharedString]>,
     display_text: Option<SharedString>,
     label: SharedString,
     min_width: f32,
@@ -678,6 +692,7 @@ impl ComboBox {
             id: id.into(),
             items,
             current,
+            details: Rc::default(),
             display_text: None,
             label: SharedString::default(),
             min_width: Self::MIN_WIDTH,
@@ -686,6 +701,12 @@ impl ComboBox {
             presets: None,
             on_select: None,
         }
+    }
+
+    /// Muted text at the right end of each item's row in the open list.
+    pub fn details(mut self, details: Vec<SharedString>) -> Self {
+        self.details = details.into();
+        self
     }
 
     /// Text on the face in place of the current item's, as qt-final's `displayText`.
@@ -813,7 +834,7 @@ impl RenderOnce for ComboBox {
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_align_for(dir)
+                .text_align_by(&current_text)
                 .child(current_text),
         )
         .child(
@@ -913,6 +934,7 @@ impl RenderOnce for ComboBox {
                 items,
                 current,
             )
+            .details(self.details)
             .on_dismiss(move |window, cx| {
                 closer.update(cx, |p, _| p.open = false);
                 if let Some(face_focus) = &face_focus {
@@ -1206,6 +1228,7 @@ pub struct ComboPopupList {
     id: ElementId,
     anchor: Bounds<Pixels>,
     items: Rc<[SharedString]>,
+    details: Rc<[SharedString]>,
     current: Option<usize>,
     presets: Option<ComboPresets>,
     on_select: Option<SelectHandler>,
@@ -1224,11 +1247,18 @@ impl ComboPopupList {
             id: id.into(),
             anchor,
             items: items.into(),
+            details: Rc::default(),
             current,
             presets: None,
             on_select: None,
             on_dismiss: None,
         }
+    }
+
+    /// Muted text at the right end of each row.
+    pub fn details(mut self, details: Rc<[SharedString]>) -> Self {
+        self.details = details;
+        self
     }
 
     /// Called with the picked row; the list then also dismisses.
@@ -1384,10 +1414,18 @@ impl RenderOnce for ComboPopupList {
                 });
             row = match &self.presets {
                 Some(presets) => presets.row(row, &self.id, index, text, &c, cx),
-                None => row.child(text.clone()),
+                None => row.child(plain_row_label(text)),
             };
             if Some(index) == current && self.presets.is_none() {
                 row = row.font_weight(FontWeight::SEMIBOLD);
+            }
+            if let Some(detail) = self.details.get(index) {
+                row = row.justify_between().gap(px(12.0)).child(
+                    div()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(rgba(c.muted))
+                        .child(detail.clone()),
+                );
             }
             if Some(index) == highlighted {
                 let pressed = over(c.pressed, Some(c.select));
@@ -1641,7 +1679,8 @@ impl SpinBox {
         }
     }
 
-    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes the typed text as the value, as Qt does when editing finishes.
+    pub fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unread = if self.format.is_some() { 0 } else { self.value };
         let value = self.parse_text(cx).unwrap_or(unread);
         self.set_value(value, window, cx);

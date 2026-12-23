@@ -2796,7 +2796,18 @@ impl AgentThreads {
                 .as_ref()
                 .and_then(|a| a.write_target(&caller, p))
         };
-        let risk = always_ask(operation, params, write_target, &safe_refs, &thread.project);
+        let holds_code_or_settings = |path: &str| {
+            let api = self.state.wiring.api.as_ref();
+            api.is_none_or(|api| api.holds_code_or_settings(path))
+        };
+        let risk = always_ask(
+            operation,
+            params,
+            write_target,
+            &holds_code_or_settings,
+            &safe_refs,
+            &thread.project,
+        );
         let allowed = thread.allowed.contains(&allowance_key(operation, params));
         match decide(thread.mode, operation, risk.risk != Risk::None, allowed) {
             Decision::Run => self.admit_call(&thread.id, operation, params, false, admit),

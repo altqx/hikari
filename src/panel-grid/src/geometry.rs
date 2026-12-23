@@ -1,18 +1,31 @@
 use std::collections::HashMap;
 
-use gpui::{Bounds, Pixels, Point, Size, point, px, size};
-use hikari_grid_core::{GridColumn, LineFilterModel, LineTableModel};
+use gpui::{App, Bounds, Pixels, Point, Size, point, px, size};
+use hikari_grid_core::{FoldState, GridColumn, LineFilterModel, LineTableModel, SourceKind};
+use hikari_theme::UiFont;
 
-pub const DEFAULT_HEADER_HEIGHT: f32 = 21.0;
-pub const DEFAULT_ROW_HEIGHT: f32 = 21.0;
+use crate::karaoke_strip::KARAOKE_GUTTER;
+
 pub const SCROLLBAR_ROOM: f32 = 14.0;
 pub const MINIMAP_WIDTH: f32 = 44.0;
+pub(crate) const MINIMAP_EDGE_MARK: f32 = 3.0;
 pub const MINIMAP_MIN_PANEL_WIDTH: f32 = 280.0;
 pub const MINIMAP_MIN_PANEL_HEIGHT: f32 = 120.0;
 pub const MIN_COLUMN_WIDTH: f32 = 28.0;
 pub const MIN_TEXT_COLUMN_WIDTH: f32 = 120.0;
 pub const QC_GUTTER_EXTRA: f32 = 12.0;
 pub const ROW_MARKS_GUTTER_EXTRA: f32 = 8.0;
+pub const BLOCK_MARK_STRIP_WIDTH: f32 = 11.0;
+pub const GROUP_INDENT: f32 = 12.0;
+pub const FOLD_INDENT: f32 = 14.0;
+pub const FILTER_FIELD_WIDTH: f32 = 240.0;
+pub const FILTER_FIELD_MIN_WIDTH: f32 = 120.0;
+
+/// Width of the header's filter field, or `None` when the header has no room for it and `beside`.
+pub fn filter_field_width(header_room: f32, beside: f32) -> Option<f32> {
+    let left = header_room.floor() - beside;
+    (left >= FILTER_FIELD_MIN_WIDTH).then(|| left.min(FILTER_FIELD_WIDTH))
+}
 
 /// Pure vertical scroll-to-row geometry matching `LineGridTest::geometryMapsScrollToRows`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,13 +34,9 @@ pub struct GridGeometry {
     pub row_height: f32,
 }
 
-impl Default for GridGeometry {
-    fn default() -> Self {
-        Self {
-            header_height: DEFAULT_HEADER_HEIGHT,
-            row_height: DEFAULT_ROW_HEIGHT,
-        }
-    }
+/// Height of a Grid row and of the header: a line of the program font and 6 px.
+pub fn grid_row_height(cx: &App) -> f32 {
+    f32::from(UiFont::label_height(cx)).ceil() + 6.0
 }
 
 impl GridGeometry {
@@ -87,13 +96,30 @@ pub fn default_column_width(col: GridColumn) -> f32 {
         GridColumn::Number => 44.0,
         GridColumn::Layer => 30.0,
         GridColumn::Start | GridColumn::End => 88.0,
-        GridColumn::Style | GridColumn::Actor => 90.0,
+        GridColumn::Style | GridColumn::Actor | GridColumn::Speaker => 90.0,
         GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 38.0,
         GridColumn::Effect => 60.0,
+        GridColumn::Status => 72.0,
         GridColumn::Cps => 36.0,
         GridColumn::Wraps => 46.0,
         GridColumn::Text | GridColumn::Translation => MIN_TEXT_COLUMN_WIDTH,
     }
+}
+
+pub(crate) fn text_indent(model: &LineTableModel, row: usize) -> f32 {
+    let fold = if model.fold_state(row) == FoldState::NotRunFirst {
+        0.0
+    } else {
+        FOLD_INDENT
+    };
+    let part = match model
+        .source_row(row)
+        .and_then(|source| source.kind.as_ref())
+    {
+        Some(SourceKind::KaraokePart { .. }) => FOLD_INDENT + GROUP_INDENT,
+        _ => 0.0,
+    };
+    fold + part + GROUP_INDENT * model.group_depth_at(row) as f32
 }
 
 /// Manages visible columns, user/autofit widths, horizontal/vertical scroll offsets, and cell bounds.
@@ -110,20 +136,16 @@ pub struct ColumnLayout {
     fitted_widths: HashMap<GridColumn, f32>,
     qc_gutter_extra: f32,
     marks_gutter_extra: f32,
+    karaoke_gutter_extra: f32,
+    block_strip: f32,
     v_scroll_shown: bool,
     h_scroll_shown: bool,
 }
 
-impl Default for ColumnLayout {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ColumnLayout {
-    pub fn new() -> Self {
+    pub fn new(row_height: f32) -> Self {
         Self {
-            geometry: GridGeometry::default(),
+            geometry: GridGeometry::new(row_height, row_height),
             total_size: size(800.0, 400.0),
             content_x: 0.0,
             content_y: 0.0,
@@ -134,17 +156,28 @@ impl ColumnLayout {
             fitted_widths: HashMap::new(),
             qc_gutter_extra: 0.0,
             marks_gutter_extra: 0.0,
+            karaoke_gutter_extra: 0.0,
+            block_strip: 0.0,
             v_scroll_shown: false,
             h_scroll_shown: false,
         }
     }
 
-    pub fn number_indent(&self) -> f32 {
+    pub fn marks_gutter(&self) -> f32 {
+        self.marks_gutter_extra
+    }
+
+    pub fn karaoke_gutter(&self) -> f32 {
+        self.karaoke_gutter_extra
+    }
+
+    pub fn qc_gutter(&self) -> f32 {
         self.qc_gutter_extra
     }
 
-    pub fn marks_gutter(&self) -> f32 {
-        self.marks_gutter_extra
+    /// Width of the strip left of the columns that holds the hidden blocks' marks; 0 without filtering.
+    pub fn block_strip(&self) -> f32 {
+        self.block_strip
     }
 
     pub fn columns(&self) -> &[GridColumn] {
@@ -198,7 +231,7 @@ impl ColumnLayout {
     }
 
     pub fn content_width(&self) -> f32 {
-        self.widths.iter().sum()
+        self.block_strip + self.widths.iter().sum::<f32>()
     }
 
     pub fn content_height(&self, row_count: usize) -> f32 {
@@ -249,16 +282,14 @@ impl ColumnLayout {
             }
         }
 
-        self.qc_gutter_extra = if model.has_qc_marks() {
-            QC_GUTTER_EXTRA
-        } else {
-            0.0
-        };
-        self.marks_gutter_extra = if model.has_row_marks() {
-            ROW_MARKS_GUTTER_EXTRA
-        } else {
-            0.0
-        };
+        let room_if = |needed: bool, room: f32| if needed { room } else { 0.0 };
+        self.qc_gutter_extra = room_if(
+            model.has_qc_notes() || model.has_source_notes(),
+            QC_GUTTER_EXTRA,
+        );
+        self.karaoke_gutter_extra = room_if(model.has_karaoke_blocks(), KARAOKE_GUTTER);
+        self.marks_gutter_extra = room_if(model.has_row_marks(), ROW_MARKS_GUTTER_EXTRA);
+        self.block_strip = room_if(model.is_filtered(), BLOCK_MARK_STRIP_WIDTH);
 
         let content_h = self.content_height(row_count);
         let mut v_shown = content_h > self.total_size.height + 0.5;
@@ -300,7 +331,7 @@ impl ColumnLayout {
                 .or_else(|| self.fitted_widths.get(&col).copied())
                 .unwrap_or_else(|| default_column_width(col));
             if col == GridColumn::Number {
-                w += self.qc_gutter_extra + self.marks_gutter_extra;
+                w += self.qc_gutter_extra + self.marks_gutter_extra + self.karaoke_gutter_extra;
             }
             if col == GridColumn::Text {
                 text_idx = Some(idx);
@@ -312,7 +343,7 @@ impl ColumnLayout {
             self.widths.push(w);
         }
 
-        let remaining = (viewport_width - fixed_sum).max(0.0);
+        let remaining = (viewport_width - self.block_strip - fixed_sum).max(0.0);
         match (text_idx, translation_idx) {
             (Some(ti), None) => {
                 let target = self
@@ -372,7 +403,7 @@ impl ColumnLayout {
     }
 
     pub fn column_x(&self, vis_col: usize) -> f32 {
-        let mut x = -self.content_x;
+        let mut x = self.block_strip - self.content_x;
         for &w in self.widths.iter().take(vis_col) {
             x += w;
         }
@@ -380,10 +411,10 @@ impl ColumnLayout {
     }
 
     pub fn column_at(&self, x: f32) -> Option<usize> {
-        if x < 0.0 || x > self.viewport_width() {
+        if x < self.block_strip || x > self.viewport_width() {
             return None;
         }
-        let mut cur = -self.content_x;
+        let mut cur = self.block_strip - self.content_x;
         for (idx, &w) in self.widths.iter().enumerate() {
             if x >= cur && x < cur + w {
                 return Some(idx);
@@ -394,10 +425,14 @@ impl ColumnLayout {
     }
 
     pub fn divider_at(&self, x: f32, y: f32) -> Option<usize> {
-        if y < 0.0 || y > self.geometry.header_height || x < 0.0 || x > self.viewport_width() {
+        if y < 0.0
+            || y > self.geometry.header_height
+            || x < self.block_strip
+            || x > self.viewport_width()
+        {
             return None;
         }
-        let mut edge = -self.content_x;
+        let mut edge = self.block_strip - self.content_x;
         for (idx, &w) in self.widths.iter().enumerate() {
             edge += w;
             if (x - edge).abs() <= 4.0 {
@@ -441,6 +476,16 @@ impl ColumnLayout {
         }
     }
 
+    /// Leaves the view alone when the row is in it, else puts the row near the middle.
+    pub fn make_row_visible(&mut self, proxy_row: usize, row_count: usize) {
+        let rows = (self.viewport_height() / self.geometry.row_height) as usize;
+        let top = self.geometry.first_visible_row(self.content_y);
+        if top > proxy_row || top + rows < proxy_row + 2 {
+            let new_top = (proxy_row + 1).saturating_sub(rows / 2);
+            self.set_content_y(new_top as f32 * self.geometry.row_height, row_count);
+        }
+    }
+
     pub fn reveal_row(&mut self, proxy_row: usize, row_count: usize, center: bool) {
         if !center {
             self.ensure_row_visible(proxy_row, row_count);
@@ -464,11 +509,11 @@ impl ColumnLayout {
         };
         let left: f32 = self.widths.iter().take(vis_col).sum();
         let right = left + w;
-        let vw = self.viewport_width();
+        let room = self.viewport_width() - self.block_strip;
         if left < self.content_x {
             self.set_content_x(left);
-        } else if right > self.content_x + vw {
-            self.set_content_x(right - vw);
+        } else if right > self.content_x + room {
+            self.set_content_x((right - room).min(left));
         }
     }
 
@@ -481,13 +526,18 @@ impl ColumnLayout {
         char_width_px: f32,
     ) -> Option<f32> {
         let col = *self.columns.get(vis_col)?;
-        let header_len = model.header_text(col).chars().count();
-        let mut max_chars = header_len;
+        let mut content_width = model.header_text(col).chars().count() as f32 * char_width_px;
         let sample_limit = filter.row_count().min(512);
         for proxy in 0..sample_limit {
             if let Some(src) = filter.source_row(proxy) {
-                let text = model.display_text(src, col);
-                max_chars = max_chars.max(text.chars().count());
+                let text_width =
+                    model.display_text(src, col).chars().count() as f32 * char_width_px;
+                let indent = if col == GridColumn::Text {
+                    text_indent(model, src)
+                } else {
+                    0.0
+                };
+                content_width = content_width.max(text_width + indent);
             }
         }
         let min_w = if matches!(col, GridColumn::Text | GridColumn::Translation) {
@@ -495,7 +545,7 @@ impl ColumnLayout {
         } else {
             MIN_COLUMN_WIDTH
         };
-        let fitted = ((max_chars as f32) * char_width_px + 16.0).clamp(min_w, 640.0);
+        let fitted = (content_width + 16.0).clamp(min_w, 640.0);
         self.set_column_width(col, fitted);
         Some(fitted)
     }

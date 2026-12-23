@@ -85,6 +85,11 @@ impl NativeSource {
     pub fn format(&self) -> &dyn NativeFormat {
         &*self.0
     }
+
+    /// Whether both come from the same reading of a file.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl fmt::Debug for NativeSource {

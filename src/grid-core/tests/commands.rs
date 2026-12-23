@@ -49,7 +49,7 @@ fn insert_before_starts_four_seconds_earlier_and_copies_the_fields() {
     let b = LineId(2);
     select(&mut session, &[b], b);
     let steps = session.history_size();
-    insert_line(&mut session, InsertWhere::Before, None, None).expect("insert before");
+    insert_line(&mut session, InsertWhere::Before, None).expect("insert before");
     assert_eq!(texts(&session), vec!["a", "", "b", "c"]);
     let n = common::line_at(session.document(), 1);
     assert_eq!(ms(n.start.value), 1000);
@@ -85,7 +85,7 @@ fn insert_before_an_overlapped_line_takes_the_previous_end() {
         anchor: None,
         extent: None,
     });
-    insert_line(&mut overlap, InsertWhere::Before, None, None).expect("insert");
+    insert_line(&mut overlap, InsertWhere::Before, None).expect("insert");
     let n = common::line_at(overlap.document(), 1);
     assert_eq!(ms(n.start.value), 7000);
     assert_eq!(ms(n.end.value), 6500);
@@ -96,7 +96,7 @@ fn insert_with_video_time_starts_there_for_four_seconds() {
     let mut session = DocumentSession::new(load(THREE), false);
     let b = LineId(2);
     select(&mut session, &[b], b);
-    insert_line(&mut session, InsertWhere::After, Some(3456), None).expect("insert video time");
+    insert_line(&mut session, InsertWhere::After, Some(3456)).expect("insert video time");
     let l2 = common::line_at(session.document(), 2);
     assert_eq!(ms(l2.start.value), 3450);
     assert_eq!(ms(l2.end.value), 7450);
@@ -142,7 +142,7 @@ fn commands_are_refused_on_a_read_only_target() {
     select(&mut session, &[b], b);
     session.set_read_only(true);
     assert_eq!(
-        insert_line(&mut session, InsertWhere::Before, None, None).unwrap_err(),
+        insert_line(&mut session, InsertWhere::Before, None).unwrap_err(),
         CommandRefusal::ReadOnly
     );
     assert_eq!(

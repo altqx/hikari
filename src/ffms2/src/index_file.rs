@@ -34,7 +34,8 @@ pub fn read_or_index(
     Ok(index)
 }
 
-fn read_current(source: &Path, index_file: &Path) -> Option<Index> {
+/// The index in `index_file` if it belongs to `source` and isn't older.
+pub fn read_current(source: &Path, index_file: &Path) -> Option<Index> {
     let modified = |path: &Path| fs::metadata(path).and_then(|meta| meta.modified()).ok();
     let written = modified(index_file)?;
     if modified(source).is_some_and(|changed| changed > written) {

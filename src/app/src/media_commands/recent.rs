@@ -69,7 +69,8 @@ fn recent_rows(paths: &[String], command: &'static str, cx: &App) -> Vec<MenuIte
             let mut args = FluentArgs::new();
             args.set("arg1", path.clone());
             LiteralMenuItem::new(command, format!("{} {name}", index + 1))
-                .help(translate_args("main-window-opens", &args, cx))
+                .help("")
+                .tooltip(translate_args("main-window-open", &args, cx))
                 .args(json!({ "file": path }))
                 .enabled(true)
                 .into()

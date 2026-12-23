@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use hikari_document::{Command, DocumentId, DocumentSession, SubtitleDocument};
@@ -291,10 +291,11 @@ pub struct FindRecent {
     pub paths: Vec<Vec<u8>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindCount {
     pub total: usize,
     pub current: usize,
+    pub lines: HashSet<LineId>,
 }
 
 /// Host callbacks used by [`FindReplace`] without coupling L0 logic to any UI toolkit.
@@ -2038,6 +2039,14 @@ impl FindReplace {
         }
         let all = probe.places(host, id);
         out.total = all.len();
+        if let Some(session) = host.session(id) {
+            let rows: HashSet<usize> = all.iter().map(|place| place.row).collect();
+            let lines = session.document().lines().enumerate();
+            out.lines = lines
+                .filter(|(row, _)| rows.contains(row))
+                .map(|(_, line)| line.id)
+                .collect();
+        }
         if probe.find_string != self.oldfind {
             return out;
         }

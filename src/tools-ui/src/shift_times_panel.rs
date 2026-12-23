@@ -18,9 +18,9 @@ use hikari_shell::controls::{
     SegmentedButtons, rgba,
 };
 use hikari_shell::{
-    CommandRegistry, I18nEntity, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, WorkspaceHandle,
-    active_settings_window,
+    CommandRegistry, I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, WorkspaceHandle,
+    active_settings_window, program_direction,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings};
 use hikari_tools::timebase::LegacyTimebase;
@@ -31,7 +31,7 @@ use crate::shift_parts::{
     text_with,
 };
 use crate::shift_times_state::{
-    AudioMark, ShiftTimesStateEntity, audio_mark, has_exact_timebase, preview_shift, run_shift,
+    AudioMarks, ShiftTimesStateEntity, audio_mark, has_exact_timebase, preview_shift, run_shift,
     shift_target, shift_times_state,
 };
 use crate::time_field::{TimeField, TimeFieldChanged};
@@ -196,7 +196,7 @@ impl ShiftTimesPanel {
                 this.lines.update(cx, |_, cx| cx.notify());
                 this.schedule(cx);
             }),
-            cx.observe_global::<AudioMark>(Self::schedule),
+            cx.observe_global::<AudioMarks>(Self::schedule),
         ];
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subs.push(cx.observe(&workspace, |this, _, cx| {
@@ -371,7 +371,7 @@ impl ShiftTimesPanel {
                 .enabled(has_video(cx) || by == ShiftBy::Video),
             Segment::new(text("time-shift-to-audio-mark", cx))
                 .tip(text("time-shift-moves-the-active-line-to-73dcb9fd", cx))
-                .enabled(audio_mark(cx).is_some() || by == ShiftBy::AudioMark),
+                .enabled(audio_mark(self.window, cx).is_some() || by == ShiftBy::AudioMark),
         ];
         self.choices(
             "shift-by",
@@ -403,6 +403,7 @@ impl ShiftTimesPanel {
         let least_width = GAP + units.least_width(window);
         let row = div()
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(GAP))
             .child(div().flex_1().min_w_0().child(self.amount.clone()))
@@ -437,7 +438,7 @@ impl ShiftTimesPanel {
         set: fn(&mut ShiftTimesSettings, bool),
     ) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
-        div().flex().child(
+        div().flex().flex_row_for(program_direction(cx)).child(
             CheckBox::new(id, label)
                 .checked(checked)
                 .on_toggle(move |on, _, cx| {
@@ -480,9 +481,11 @@ impl ShiftTimesPanel {
             .map(|key| f32::from(text_width(window, &text(key, cx), false, cx)))
             .fold(0.0, f32::max);
         let muted = rgba(ControlColours::active(cx).muted);
+        let dir = program_direction(cx);
         let row = |label: Option<&str>, field: gpui::AnyElement, cx: &App| {
             div()
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(GAP))
                 .child(
@@ -498,7 +501,11 @@ impl ShiftTimesPanel {
         let least_field = Cell::new(units_width);
         let hug = |strip: SegmentedButtons| {
             least_field.set(least_field.get().max(strip.least_width(window)));
-            div().flex().child(strip).into_any_element()
+            div()
+                .flex()
+                .flex_row_for(dir)
+                .child(strip)
+                .into_any_element()
         };
         let need = |id: &'static str, reason: &str, cx: &App| {
             shift_need(
@@ -562,6 +569,7 @@ impl ShiftTimesPanel {
             .then(|| need("shift-end-need", "time-shift-needs-a-video", cx));
         let lines = div()
             .flex()
+            .flex_row_for(dir)
             .items_start()
             .gap(px(GAP))
             .child(
@@ -616,7 +624,9 @@ impl ShiftTimesPanel {
             .map(|label| BESIDE_CHECK_BOX_LABEL + f32::from(text_width(window, label, false, cx)))
             .into_iter()
             .fold(least_fields, f32::max);
+        let dir = program_direction(cx);
         let content = div()
+            .flex_1()
             .min_w(px(least_width + 2.0 * GAP))
             .p(px(GAP))
             .flex()
@@ -650,16 +660,12 @@ impl ShiftTimesPanel {
                     .overflow_x_hidden()
                     .overflow_y_scroll()
                     .track_scroll(&self.form_scroll)
+                    .when(dir.is_rtl(), |form| {
+                        form.flex().flex_row_for(dir).items_start()
+                    })
                     .child(content),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical("shift-form-bar", &self.form_scroll)),
-            )
+            .child(ScrollBar::vertical("shift-form-bar", &self.form_scroll).at_edge())
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -684,6 +690,7 @@ impl ShiftTimesPanel {
                 div()
                     .m(px(GAP))
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(GAP))
                     .child(
@@ -773,13 +780,15 @@ impl Render for ShiftTimesPanel {
             ))
             .child(self.footer(cx));
         let form = self.form(window, cx);
-        let body = div().size_full().flex();
+        let dir = program_direction(cx);
+        let body = div().size_full().flex().text_align_for(dir);
         let has_rows = self
             .preview
             .as_ref()
             .is_ok_and(|preview| !preview.rows.is_empty());
         let body = if wide {
-            body.child(form.w(px(WIDE_FORM)).h_full().flex_shrink_0())
+            body.flex_row_for(dir)
+                .child(form.w(px(WIDE_FORM)).h_full().flex_shrink_0())
                 .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(rgba(c.line)))
                 .child(
                     preview

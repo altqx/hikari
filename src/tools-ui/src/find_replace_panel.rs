@@ -24,9 +24,10 @@ use hikari_shell::{
     ActiveDocumentChanged, ChooseStylesEvent, ChooseStylesPopover, DocumentSessionChanged,
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, FileDialogOutcome, FileDialogRole,
     FileDialogService, I18nEntity, LineSelection, LineText, LocaleChanged, LogNoticeRequest,
-    LogSeverity, OpenFolderRequest, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    dialog_host_for, line_selection, post_notice, shell_window_of,
+    LogSeverity, OpenFolderRequest, PanelDescriptor, PanelRegistration, SearchHits,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle, dialog_host_for, line_selection, post_notice, set_search_hits,
+    shell_window_of, show_line_in_grid,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::find_replace::{
@@ -315,6 +316,7 @@ impl WorkspaceFindHost {
                     );
                 });
             }
+            show_line_in_grid(show.document, show.line, cx);
             if let Some(field) = show.field {
                 editor_focus.update(cx, |focus, cx| {
                     focus.select_only(None, field, Some(show.utf16), TextOffsetSpace::RawUtf16, cx);
@@ -663,6 +665,7 @@ pub struct FindReplacePanelView {
     field_subs: Vec<Subscription>,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _hits_sub: Subscription,
     _document_sub: Subscription,
     _session_sub: Option<Subscription>,
 }
@@ -733,10 +736,7 @@ impl FindReplacePanelView {
             styles_anchor: Rc::default(),
             _styles_sub: None,
             pattern_error: String::new(),
-            count: FindCount {
-                total: 0,
-                current: 0,
-            },
+            count: FindCount::default(),
             count_is_old: false,
             count_wait: None,
             host_window: None,
@@ -748,6 +748,7 @@ impl FindReplacePanelView {
             field_subs: Vec::new(),
             _i18n_sub,
             _settings_sub,
+            _hits_sub: cx.on_release(|_, cx| set_search_hits(None, cx)),
             _document_sub,
             _session_sub: None,
         };
@@ -1239,6 +1240,15 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
+    fn publish_hits(&mut self, cx: &mut Context<Self>) {
+        let lines = std::mem::take(&mut self.count.lines);
+        let document = self.workspace.read(cx).active_document();
+        let hits = document
+            .filter(|_| !lines.is_empty())
+            .map(|document| SearchHits { document, lines });
+        set_search_hits(hits, cx);
+    }
+
     pub fn refresh_probe(&mut self, cx: &mut Context<Self>) {
         self.count_is_old = false;
         self.count_wait = None;
@@ -1248,11 +1258,9 @@ impl FindReplacePanelView {
         self.count = if self.pattern_error.is_empty() {
             self.engine.count(&mut host, &self.opts)
         } else {
-            FindCount {
-                total: 0,
-                current: 0,
-            }
+            FindCount::default()
         };
+        self.publish_hits(cx);
         let now = self.spoken_count(cx);
         if now != before
             && let Some(announcements) = cx.try_global::<AnnouncementHostHandle>()

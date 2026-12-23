@@ -4,10 +4,10 @@ use gpui::{App, SharedString};
 use hikari_ass::{ConversionReport, ConversionResult};
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
 use hikari_seams::Timecodes;
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, DocumentSessionEntity, LogNoticeRequest, LogSeverity, MediaSessionHandle,
-    SettingsHandle, WorkspaceHandle, document_settings_window, post_notice,
+    CommandError, DocumentSessionEntity, LogNoticeRequest, LogSeverity, SettingsHandle,
+    WorkspaceHandle, document_settings_window, media_session_in, post_notice,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_tools::conversion::convert_document_with_collate_from_hub;
@@ -72,8 +72,9 @@ pub(super) fn format_of(id: DocumentId, cx: &App) -> Option<SubtitleFormat> {
     Some(session(id, cx)?.read(cx).parts().format)
 }
 
-fn video_frame_ms(cx: &App) -> Option<f64> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+fn video_frame_ms(window: WindowId, cx: &App) -> Option<f64> {
+    let media = media_session_in(window, cx)?;
+    let media = media.read(cx);
     media.timeline().video_path()?;
     match media.timeline().timecodes() {
         Timecodes::Cfr {
@@ -89,13 +90,14 @@ fn video_frame_ms(cx: &App) -> Option<f64> {
 /// `None` when Settings › Conversion has no valid frame rate.
 fn converted(id: DocumentId, source: &SubtitleDocument, cx: &App) -> Option<ConversionResult> {
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    let window = document_settings_window(id, cx);
     convert_document_with_collate_from_hub(
         source,
         SubtitleFormat::Ass,
         settings.hub(),
-        document_settings_window(id, cx),
+        window,
         &StyleCatalogs::new(super::style_catalog_folder(cx)),
-        video_frame_ms(cx),
+        video_frame_ms(window, cx),
         |a, b| {
             let lower = |text: &[u8]| String::from_utf8_lossy(text).to_lowercase();
             lower(a).cmp(&lower(b)).then_with(|| a.cmp(b))
@@ -376,6 +378,7 @@ mod tests {
             let notices = Rc::new(Cell::new(0));
             let posted = Rc::clone(&notices);
             set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1));
+            notices.take();
             assert!(save_document(id, Some(refused.clone()), cx).is_err());
             assert!(!refused.exists());
             assert_eq!(notices.take(), 1, "refused conversion");

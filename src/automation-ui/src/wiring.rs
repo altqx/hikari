@@ -1,37 +1,49 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString};
-use hikari_automation::measure_service_handler;
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Global, Modifiers,
+    SharedString,
+};
+use hikari_automation::{RecommendedScriptSpec, measure_service_handler, script_file_name};
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandCaller, CommandError, CommandRegistry, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, I18nHandle, LastDirMemory, MenuContributions,
-    MenuItem, MenuOpenHooks, MenuRowExtras, OpenFileRequest, PanelRegistrationStore,
-    ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel,
+    FileDialogRole, FileDialogService, FileFilter, I18nHandle, KeymapChanged, KeymapHandle,
+    LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
+    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle,
+    ToastLevel, ask_message, is_question_open, next_shell_window, register_panel_menu,
+    shell_window_handle,
 };
 use serde_json::{Value, json};
 
+use crate::macro_keys;
 use crate::manager_view::{
     AutomationPanelRegistration, COMMAND_LOAD_SCRIPT, COMMAND_RELOAD_AUTOLOAD, COMMAND_REPEAT_LAST,
     COMMAND_RERUN_LAST,
 };
 use crate::panel::build_macro_menu_tree;
 use crate::panel::{AutomationPanelController, MacroMenuNode, PANEL_AUTOMATION};
-use crate::progress::ProgressCardState;
+use crate::progress_card::ProgressCard;
 use crate::runtime::{
-    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
+    AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
+    AutomationRuntimeHandle, MacroNotice, ScriptAnswer, ScriptQuestion, edit_in_set_editor,
+    edit_script, show_unapproved,
 };
 
 pub const COMMAND_LOAD_LAST_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT";
 pub const COMMAND_CANCEL_MACRO: &str = "GLOBAL_AUTOMATION_CANCEL_MACRO";
 pub const COMMAND_SHOW_PANEL: &str = "GLOBAL_AUTOMATION_SHOW_PANEL";
+/// Opens the macros' rows in Settings; the app registers it because it owns the Settings window.
+pub const COMMAND_SHORTCUTS_IN_SETTINGS: &str = "automation.shortcuts_in_settings";
+const COMMAND_CLEAR_RUNS: &str = "automation.clear_runs";
 pub const MACRO_COMMAND_PREFIX: &str = "automation.macro:";
+const ASK_AGAIN: Duration = Duration::from_millis(250);
 const AUTOMATION_MENU: &str = "automation";
 
 /// Opens a panel in the dock; the app supplies it because the dock lives in the main window.
@@ -55,42 +67,40 @@ pub fn register_automation_runtime(
             store.register(AutomationPanelRegistration);
         });
     }
-    register_commands(show_panel, cx);
+    register_commands(Arc::clone(&show_panel), cx);
+    register_panel_menu(cx, PANEL_AUTOMATION, panel_rows);
 
-    let notice = Rc::new(RefCell::new(ProgressToast::default()));
-    let finished = Rc::clone(&notice);
+    let shows_panel = Arc::clone(&show_panel);
+    pin_progress_card(&runtime, show_panel, cx);
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
             match event {
-                AutomationRuntimeEvent::RunFinished { .. } => {
-                    finished.borrow_mut().finish(&runtime, cx);
+                AutomationRuntimeEvent::Notice(notice) => cx.defer({
+                    let notice = notice.clone();
+                    move |cx| show_notice(notice, cx)
+                }),
+                AutomationRuntimeEvent::Ask => cx.defer({
+                    let runtime = runtime.clone();
+                    move |cx| show_question(&runtime, cx)
+                }),
+                AutomationRuntimeEvent::Installed(script) => {
+                    tell_installed(script, &shows_panel, cx);
                 }
-                AutomationRuntimeEvent::Notice { error, message } => {
-                    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
-                        let level = if *error {
-                            ToastLevel::Error
-                        } else {
-                            ToastLevel::Info
-                        };
-                        let text = message.clone();
-                        toasts.update(cx, |host, cx| {
-                            host.push(level, text, Some(Duration::from_secs(8)), cx);
-                        });
-                    }
-                }
-                AutomationRuntimeEvent::Changed => {}
+                AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished(_) => {}
             }
             sync_macro_menu(&runtime, cx);
             cx.refresh_windows();
         },
     )
     .detach();
-    cx.observe(&runtime, move |runtime, cx| {
-        notice.borrow_mut().sync(&runtime, cx);
-    })
-    .detach();
-
+    if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+        let runtime = runtime.clone();
+        cx.subscribe(&keymap, move |_, _: &KeymapChanged, cx| {
+            sync_macro_menu(&runtime, cx);
+        })
+        .detach();
+    }
     let checks = runtime.clone();
     MenuOpenHooks::add(cx, AUTOMATION_MENU, move |cx| {
         checks.update(cx, |rt, cx| rt.menu_opened(cx));
@@ -98,14 +108,248 @@ pub fn register_automation_runtime(
 
     let shutdown = runtime.clone();
     cx.on_app_quit(move |cx| {
-        shutdown.update(cx, |rt, _| rt.shutdown());
+        shutdown.update(cx, |rt, cx| rt.shutdown(cx));
         async {}
     })
     .detach();
 
     let autoload = runtime.clone();
-    cx.defer(move |cx| autoload.update(cx, |rt, cx| rt.autoload(cx)));
+    cx.defer(move |cx| {
+        if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+            let runtime = autoload.clone();
+            cx.subscribe(&projects, move |_, _: &ProjectChanged, cx| {
+                runtime.update(cx, |rt, cx| rt.projects_changed(cx));
+            })
+            .detach();
+        }
+        autoload.update(cx, |rt, cx| rt.autoload(cx));
+    });
     runtime
+}
+
+fn show_notice(mut notice: MacroNotice, cx: &mut App) {
+    if !notice.error {
+        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
+            toasts.update(cx, |host, cx| {
+                host.push_notice(ToastLevel::Info, notice.title, notice.text, cx);
+            });
+        }
+        return;
+    }
+    let Some(window) = cx.active_window().or_else(|| shell_window(WindowId(0), cx)) else {
+        return;
+    };
+    let busy = window.update(cx, |_, window, cx| is_question_open(window, cx));
+    if busy.unwrap_or(true) {
+        ask_again_later(cx, move |cx| show_notice(notice, cx));
+        return;
+    }
+    notice.edit = notice.edit.and_then(|path| edit_in_set_editor(path, cx));
+    let again = notice.clone();
+    let ok = tr(cx, "automation-ok", &[]);
+    let spec = MessageBoxSpec {
+        title: notice.title,
+        text: notice.text,
+        severity: NoticeSeverity::Error,
+        details: notice.details,
+        choices: vec![MessageChoice::new(
+            "ok",
+            ok,
+            MessageChoiceRole::Accept,
+            true,
+        )],
+        ..MessageBoxSpec::default()
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        ask_message(spec, window, cx, move |choice, cx| {
+            if choice.is_none() {
+                show_notice(again, cx);
+            } else if let Some(path) = notice.edit {
+                edit_script(&path, false, cx);
+            }
+        });
+    });
+}
+
+fn tell_installed(
+    script: &'static RecommendedScriptSpec,
+    show_panel: &ShowPanelHook,
+    cx: &mut App,
+) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    let name = [("arg1", script.name.to_owned())];
+    let title = tr(cx, "automation-is-installed", &name);
+    let text = tr(cx, "automation-its-macros-are-in-automation", &name);
+    let show_panel = Arc::clone(show_panel);
+    let show: ToastAction = Arc::new(move |cx| {
+        let Ok(runtime) = runtime(cx) else {
+            return;
+        };
+        let Some(file) = runtime.read(cx).package_file(script).map(str::to_owned) else {
+            return;
+        };
+        show_panel(PANEL_AUTOMATION, cx);
+        runtime.update(cx, |rt, cx| rt.ask_script(&file, cx));
+    });
+    let actions = vec![ToastButton::new("automation-show", Some(show))];
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(ToastLevel::Info, title, text, actions, cx);
+    });
+}
+
+const PATHS_SHOWN: usize = 8;
+
+fn shown_paths(paths: &[String], cx: &App) -> String {
+    let mut shown = paths[..paths.len().min(PATHS_SHOWN)].join("\n");
+    let more = paths.len().saturating_sub(PATHS_SHOWN);
+    if more > 0 {
+        shown.push('\n');
+        shown.push_str(&tr_count(cx, "automation-and-more", more));
+    }
+    shown
+}
+
+fn question_spec(question: &ScriptQuestion, cx: &App) -> MessageBoxSpec {
+    let text = |id: &str| tr(cx, id, &[]);
+    let paths: Vec<String> = question
+        .files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect();
+    let project = question.in_project;
+    let count = |id: &str| tr_count(cx, id, paths.len());
+    let wants = match &question.about {
+        AskedAbout::Project => count("automation-this-project-wants-to-run"),
+        AskedAbout::SubtitleFile => count("automation-this-subtitle-file-wants-to"),
+        AskedAbout::NeededBy(script) => {
+            let name = script_file_name(script).to_owned();
+            tr(cx, "automation-needs-a-file-that-is-new", &[("arg1", name)])
+        }
+    };
+    let warning = if project {
+        "automation-load-project-scripts-only-if"
+    } else {
+        "automation-scripts-can-read-change-and"
+    };
+    let choice =
+        |id: &str, label: &str, role, default| MessageChoice::new(id, text(label), role, default);
+    let mut choices = Vec::new();
+    if matches!(question.about, AskedAbout::NeededBy(_)) {
+        let show = "automation-show-the-file";
+        choices.push(choice("show", show, MessageChoiceRole::Accept, false));
+    }
+    let load = "automation-load";
+    choices.push(choice("load", load, MessageChoiceRole::Accept, false));
+    if !project {
+        let always = if paths.len() == 1 {
+            "automation-always-load-this-script"
+        } else {
+            "automation-always-load-these-scripts"
+        };
+        choices.push(choice("always", always, MessageChoiceRole::Accept, false));
+    }
+    choices.push(choice(
+        "skip",
+        "automation-don-t-load",
+        MessageChoiceRole::Reject,
+        true,
+    ));
+    MessageBoxSpec {
+        title: text("automation-automation"),
+        text: wants,
+        detail: Some(format!("{}\n\n{}", text(warning), shown_paths(&paths, cx))),
+        severity: NoticeSeverity::Warning,
+        details: Some(paths.join("\n")),
+        choices,
+        ..MessageBoxSpec::default()
+    }
+}
+
+fn shell_window(window: WindowId, cx: &App) -> Option<AnyWindowHandle> {
+    shell_window_handle(window, cx)
+        .or_else(|| shell_window_handle(next_shell_window(window, cx), cx))
+}
+
+/// The question to the user is on the screen or waits for its turn.
+struct AskingUser;
+
+impl Global for AskingUser {}
+
+/// Asks the question whose turn it is, once no other question is open in its window.
+pub(crate) fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
+    if cx.has_global::<AskingUser>() {
+        return;
+    }
+    let Some(question) = runtime.read(cx).question().cloned() else {
+        return;
+    };
+    let Some(window) = shell_window(question.window, cx) else {
+        return;
+    };
+    cx.set_global(AskingUser);
+    let asked = window.update(cx, |_, window, cx| {
+        let free = !is_question_open(window, cx);
+        if free {
+            let spec = question_spec(&question, cx);
+            let runtime = runtime.clone();
+            ask_message(spec, window, cx, move |choice, cx| {
+                cx.remove_global::<AskingUser>();
+                if let Some(choice) = choice {
+                    take_answer(&runtime, &question, &choice, cx);
+                }
+                show_question(&runtime, cx);
+            });
+        }
+        free
+    });
+    if asked.unwrap_or(false) {
+        return;
+    }
+    let runtime = runtime.clone();
+    ask_again_later(cx, move |cx| {
+        cx.remove_global::<AskingUser>();
+        show_question(&runtime, cx);
+    });
+}
+
+fn ask_again_later(cx: &mut App, ask: impl FnOnce(&mut App) + 'static) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(ASK_AGAIN).await;
+        cx.update(ask);
+    })
+    .detach();
+}
+
+fn take_answer(
+    runtime: &Entity<AutomationRuntime>,
+    question: &ScriptQuestion,
+    choice: &str,
+    cx: &mut App,
+) {
+    let answer = match choice {
+        "show" => {
+            for file in &question.files {
+                show_unapproved(&file.path, cx);
+            }
+            return;
+        }
+        "load" => ScriptAnswer::Load,
+        "always" => ScriptAnswer::AlwaysLoad,
+        _ => ScriptAnswer::DontLoad,
+    };
+    runtime.update(cx, |rt, cx| rt.answer_question(question.id, answer, cx));
+}
+
+fn pin_progress_card(runtime: &Entity<AutomationRuntime>, show_panel: ShowPanelHook, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    let card = cx.new(|cx| ProgressCard::new(runtime.clone(), show_panel, cx));
+    toasts.update(cx, |toasts, cx| {
+        toasts.pin(0, card, ProgressCard::is_shown, cx);
+    });
 }
 
 fn when(on: bool) -> CommandAvailability {
@@ -116,14 +360,14 @@ fn when(on: bool) -> CommandAvailability {
     }
 }
 
-fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
+pub(crate) fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
     cx.try_global::<AutomationRuntimeHandle>()
         .map(|h| h.0.clone())
         .ok_or_else(|| CommandError::Execution("automation runtime is not installed".to_owned()))
 }
 
 /// Lets an API caller run a command only while the script it runs is one the user let in.
-fn script_guard(
+pub(crate) fn script_guard(
     script: impl Fn(&AutomationRuntime) -> Option<String> + Send + Sync + 'static,
 ) -> impl Fn(&App) -> Result<(), String> + Send + Sync + 'static {
     move |cx| {
@@ -136,6 +380,29 @@ fn script_guard(
             _ => Ok(()),
         }
     }
+}
+
+fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
+    let row = |command, label, icon| {
+        MenuItem::literal(command, tr(cx, label, &[]))
+            .icon(icon)
+            .into()
+    };
+    vec![
+        row(COMMAND_LOAD_SCRIPT, "automation-load-script", "automation"),
+        row(
+            COMMAND_RELOAD_AUTOLOAD,
+            "automation-refresh-autoload-scripts",
+            "refresh",
+        ),
+        row(
+            COMMAND_SHORTCUTS_IN_SETTINGS,
+            "automation-shortcuts-in-settings",
+            "hotkeys",
+        ),
+        MenuItem::Separator,
+        row(COMMAND_CLEAR_RUNS, "automation-clear-runs", "remove"),
+    ]
 }
 
 fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
@@ -162,7 +429,11 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             Ok(Value::Null)
         });
         registry.register_handler(COMMAND_LOAD_LAST_SCRIPT, |_, _, cx| {
-            let ran = runtime(cx)?.update(cx, |rt, cx| rt.run_last_loaded(cx));
+            let caller = CommandCaller::current(cx);
+            let ran = runtime(cx)?.update(cx, |rt, cx| {
+                rt.run_last_loaded(caller, cx);
+                rt.running()
+            });
             Ok(json!({ "ran": ran }))
         });
         registry.set_api_guard(
@@ -189,6 +460,14 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             runtime(cx)?.update(cx, |rt, cx| rt.cancel_run(cx));
             Ok(Value::Null)
         });
+        registry.register_handler(COMMAND_CLEAR_RUNS, |_, _, cx| {
+            runtime(cx)?.update(cx, |rt, cx| {
+                rt.progress_mut().clear_runs();
+                cx.emit(AutomationRuntimeEvent::Changed);
+                cx.notify();
+            });
+            Ok(Value::Null)
+        });
         let show = Arc::clone(&show_panel);
         registry.register_handler(COMMAND_SHOW_PANEL, move |_, _, cx| {
             show(PANEL_AUTOMATION, cx);
@@ -201,6 +480,10 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             }
         };
         registry.set_availability(COMMAND_RELOAD_AUTOLOAD, probe(|rt| when(!rt.running())));
+        registry.set_availability(
+            COMMAND_CLEAR_RUNS,
+            probe(|rt| when(rt.progress().runs().count() > usize::from(rt.running()))),
+        );
         registry.set_availability(COMMAND_LOAD_LAST_SCRIPT, probe(|rt| when(!rt.running())));
         registry.set_availability(COMMAND_RERUN_LAST, probe(|rt| when(rt.can_rerun())));
         registry.set_availability(COMMAND_REPEAT_LAST, probe(|rt| when(rt.can_repeat())));
@@ -290,7 +573,12 @@ pub fn macro_command_id(path: &str, ordinal: usize) -> String {
     format!("{MACRO_COMMAND_PREFIX}{ordinal}:{path}")
 }
 
-fn menu_items(nodes: &[MacroMenuNode]) -> Vec<MenuItem> {
+fn shown_keys(path: &str, ordinal: usize, cx: &App) -> String {
+    let keys = macro_keys::keys_of(&macro_keys::shortcut_id(path, ordinal), cx);
+    keys.map(|(shown, _)| shown).unwrap_or_default()
+}
+
+fn menu_items(nodes: &[MacroMenuNode], cx: &App) -> Vec<MenuItem> {
     nodes
         .iter()
         .map(|node| match node {
@@ -303,6 +591,7 @@ fn menu_items(nodes: &[MacroMenuNode]) -> Vec<MenuItem> {
                 macro_command_id(script_path, *ordinal),
                 label.replace('&', "&&"),
             )
+            .shortcut(shown_keys(script_path, *ordinal, cx))
             .closes_menu()
             .into(),
             MacroMenuNode::Submenu {
@@ -313,13 +602,14 @@ fn menu_items(nodes: &[MacroMenuNode]) -> Vec<MenuItem> {
             } => MenuItem::submenu(
                 object_name.clone(),
                 title.replace('&', "&&"),
-                menu_items(children),
+                menu_items(children, cx),
             ),
         })
         .collect()
 }
 
 fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
+    macro_keys::sync(handle, cx);
     let (nodes, macros) = {
         let rt = handle.read(cx);
         let mut controller = AutomationPanelController::new();
@@ -342,7 +632,16 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                     continue;
                 }
                 let run_path = path.clone();
-                registry.register_handler(&id, move |_, _, cx| {
+                registry.register_handler(&id, move |_, window, cx| {
+                    if window.is_some_and(|window| window.modifiers() == Modifiers::shift()) {
+                        runtime(cx)?.update(cx, |rt, cx| rt.ask_recording(&run_path, ordinal, cx));
+                        return CommandRegistry::dispatch_global(
+                            COMMAND_SHOW_PANEL,
+                            &Value::Null,
+                            None,
+                            cx,
+                        );
+                    }
                     let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&run_path, ordinal, cx));
                     Ok(json!({ "ran": ran }))
                 });
@@ -377,15 +676,9 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
     let mut items = Vec::new();
     if !nodes.is_empty() {
         items.push(MenuItem::Separator);
-        items.extend(menu_items(&nodes));
+        items.extend(menu_items(&nodes, cx));
     }
     MenuContributions::set(cx, AUTOMATION_MENU, "20-macros", items);
-}
-
-#[derive(Default)]
-struct ProgressToast {
-    id: u64,
-    shown_state: Option<ProgressCardState>,
 }
 
 fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
@@ -399,125 +692,13 @@ fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
     i18n.0.read(cx).runtime().format(id, &fluent)
 }
 
-impl ProgressToast {
-    fn sync(&mut self, runtime: &Entity<AutomationRuntime>, cx: &mut App) {
-        let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
-            return;
-        };
-        let rt = runtime.read(cx);
-        let state = rt.progress().card_state();
-        if state != ProgressCardState::Running {
-            return;
-        }
-        let title = rt.running_title().unwrap_or_default().to_owned();
-        let task = rt.progress().task().to_owned();
-        let known = rt.progress().progress_known();
-        let percent = rt.progress().progress_percent();
-        let message = match (task.is_empty(), known) {
-            (true, true) => format!("{title} · {} %", percent.round()),
-            (false, true) => format!("{title} · {task} · {} %", percent.round()),
-            (false, false) => format!("{title} · {task}"),
-            (true, false) => title,
-        };
-        let fraction = known.then_some((percent / 100.0) as f32);
-        if self.shown_state == Some(ProgressCardState::Running) && self.id != 0 {
-            let id = self.id;
-            toasts.update(cx, |host, cx| {
-                host.update_progress(id, message, fraction, cx)
-            });
-            return;
-        }
-        let cancel: ToastAction = Arc::new(|cx: &mut App| {
-            if let Some(rt) = cx
-                .try_global::<AutomationRuntimeHandle>()
-                .map(|h| h.0.clone())
-            {
-                rt.update(cx, |rt, cx| rt.cancel_run(cx));
-            }
-        });
-        self.id = toasts.update(cx, |host, cx| {
-            host.push_progress(
-                ToastLevel::Info,
-                message,
-                fraction,
-                Some(Cow::Borrowed("automation-cancel")),
-                Some(cancel),
-                cx,
-            )
-        });
-        self.shown_state = Some(ProgressCardState::Running);
-    }
-
-    fn finish(&mut self, runtime: &Entity<AutomationRuntime>, cx: &mut App) {
-        let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
-            return;
-        };
-        let rt = runtime.read(cx);
-        let state = rt.progress().card_state();
-        let card_text = rt.progress().card_text().to_owned();
-        let title = rt
-            .progress()
-            .runs()
-            .run_at(0)
-            .map(|r| r.macro_name.clone())
-            .unwrap_or_default();
-        let lines = rt.progress().runs().run_at(0).map_or(0, |r| r.lines.len());
-        if self.id != 0 {
-            let id = self.id;
-            toasts.update(cx, |host, cx| host.dismiss(id, cx));
-            self.id = 0;
-        }
-        self.shown_state = None;
-        let (level, text) = match state {
-            ProgressCardState::Hidden | ProgressCardState::Notice | ProgressCardState::Running => {
-                return;
-            }
-            ProgressCardState::Applied => {
-                let text = if lines == 1 {
-                    tr(cx, "automation-applied-the-script-wrote-1", &[])
-                } else {
-                    let mut fluent = FluentArgs::new();
-                    fluent.set("count", lines);
-                    cx.try_global::<I18nHandle>()
-                        .map(|i| {
-                            i.0.read(cx)
-                                .runtime()
-                                .format("automation-applied-the-script-wrote-lines", &fluent)
-                        })
-                        .unwrap_or_default()
-                };
-                (ToastLevel::Success, format!("{title}\n{text}"))
-            }
-            ProgressCardState::Cancelled => (
-                ToastLevel::Warning,
-                format!(
-                    "{}\n{card_text}",
-                    tr(cx, "automation-cancelled-4114730f", &[("arg1", title)])
-                ),
-            ),
-            ProgressCardState::Failed => (
-                ToastLevel::Error,
-                format!(
-                    "{}\n{}",
-                    tr(cx, "automation-failed-2b236e66", &[("arg1", title)]),
-                    first_meaningful_line(&card_text)
-                ),
-            ),
-        };
-        toasts.update(cx, |host, cx| {
-            host.push(level, text, Some(Duration::from_secs(8)), cx);
-        });
-    }
-}
-
-fn first_meaningful_line(text: &str) -> String {
-    let parts: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    parts
-        .iter()
-        .find(|l| !(l.starts_with("File \"") && l.contains("\", line ")))
-        .or(parts.first())
-        .map(|l| (*l).to_owned())
-        .unwrap_or_default()
+fn tr_count(cx: &App, id: &str, count: usize) -> String {
+    let Some(i18n) = cx.try_global::<I18nHandle>() else {
+        return id.to_owned();
+    };
+    let mut args = FluentArgs::new();
+    args.set("count", count as i64);
+    i18n.0.read(cx).runtime().format(id, &args)
 }
 
 #[cfg(test)]
@@ -542,6 +723,7 @@ mod tests {
                 helper_path: user.join("no-helper"),
                 shipped_dir: user.join("shipped"),
                 user_dir: Some(user.clone()),
+                behind_drive: None,
             };
             register_automation_runtime(config, Arc::new(|_, _| {}), cx)
         });
