@@ -737,6 +737,20 @@ impl FloatingHost {
         self.entries.get(panel_name).map(|entry| entry.window)
     }
 
+    /// Brings floating `panel_name` to the front of its tabs.
+    pub(crate) fn select_tab(&self, panel_name: &str, cx: &mut App) {
+        let Some(entry) = self.entries.get(panel_name) else {
+            return;
+        };
+        let Some(record) = self.windows.get(&entry.window.window_id()) else {
+            return;
+        };
+        let (area, panel) = (record.area.clone(), entry.entry.panel_id(cx));
+        let _ = entry.window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel, window, cx));
+        });
+    }
+
     pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {
         self.entries.get(panel_name)
     }
