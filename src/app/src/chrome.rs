@@ -1,26 +1,22 @@
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::Wording;
 use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::quick_open::{QuickOpen, store_recent_commands};
 use crate::translation_question::TranslationQuestion;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
-    Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    Focusable as _, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    WindowControlArea, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
+    accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
-use hikari_panel_explorer::{
-    QuickOpenController, QuickOpenOutcome, QuickOpenPopupView, QuickOpenShortcut,
-    QuickOpenTabDocument,
-};
 use hikari_panel_home::{
     GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, SAMPLE_FRAME_HEIGHT,
     SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
@@ -32,15 +28,15 @@ use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
 use hikari_shell::{
-    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
-    KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
-    MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
-    icon_tool_button, keep_shell_keys_reachable, shell_window_handle, text_tooltip, type_role_size,
+    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, I18nHandle, KeymapHandle,
+    LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId, WorkspaceChanged,
+    WorkspaceHandle, active_theme, colour_to_rgba, command_window, icon_tool_button,
+    keep_shell_keys_reachable, note_window_panel, panel_in, shell_window_handle, text_tooltip,
+    type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
-use hikari_workspace::{RecentFiles, RecentKind};
 use serde_json::{Value, json};
 
 static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -72,17 +68,6 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-struct ChromeHandle {
-    quick_open: WeakEntity<QuickOpenPopupView>,
-    dialogs: WeakEntity<DialogHost>,
-}
-
-impl Global for ChromeHandle {}
-
-pub(crate) fn dialog_host(cx: &App) -> Option<Entity<DialogHost>> {
-    cx.try_global::<ChromeHandle>()?.dialogs.upgrade()
-}
-
 fn register_chrome_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_ADD_PAGE", |_, _, cx| {
@@ -93,17 +78,18 @@ fn register_chrome_commands(cx: &mut App) {
             let id = ws.update(cx, |ws, cx| ws.create_new(cx));
             Ok(json!({ "document": id.0 }))
         });
-        for (command, shortcut) in [
-            ("GLOBAL_QUICK_OPEN", QuickOpenShortcut::QuickOpen),
-            ("GLOBAL_COMMAND_PALETTE", QuickOpenShortcut::CommandPalette),
-        ] {
+        for (command, prefix) in [("GLOBAL_QUICK_OPEN", ""), ("GLOBAL_COMMAND_PALETTE", ">")] {
             reg.register_handler(command, move |args, window, cx| {
                 let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
                 let typed = args.get("text").and_then(Value::as_str).unwrap_or_default();
-                show_quick_open(shortcut, typed, window, cx)?;
+                show_quick_open(prefix, typed, window, cx)?;
                 Ok(Value::Null)
             });
         }
+        reg.register_handler("GLOBAL_CLEAR_COMMAND_HISTORY", |_, _, cx| {
+            store_recent_commands(Vec::new(), cx);
+            Ok(Value::Null)
+        });
         reg.register_handler(HOME_STYLE_CATALOGUE, |_, window, cx| {
             let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
             open_setting("new.styleCatalog", window, cx);
@@ -323,7 +309,7 @@ pub struct WindowChrome {
     menu_bar: Entity<MenuBarHost>,
     context_menu: Entity<ContextMenuHost>,
     tabs: Entity<DocumentTabBar>,
-    quick_open: Entity<QuickOpenPopupView>,
+    quick_open: Entity<QuickOpen>,
     home_view: Entity<HomePageView>,
     strip: Entity<BannerStrip>,
     center: Option<Center>,
@@ -363,7 +349,6 @@ impl WindowChrome {
         dock: Entity<DockWorkspace>,
         menu_bar: Entity<MenuBarHost>,
         context_menu: Entity<ContextMenuHost>,
-        dialogs: Entity<DialogHost>,
         version: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -377,12 +362,8 @@ impl WindowChrome {
         let tabs = cx.new(DocumentTabBar::new);
         let home =
             cx.new(|cx| HomePageView::new(version, hikari_os_hooks::is_remote_drive, window, cx));
-        let quick_open =
-            cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), window, cx));
-        cx.set_global(ChromeHandle {
-            quick_open: quick_open.downgrade(),
-            dialogs: dialogs.downgrade(),
-        });
+        let quick_open = cx.new(|cx| QuickOpen::new(window, cx));
+        note_window_panel(&quick_open, window, cx);
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
                 DocumentTabBarEvent::CloseRequested(tab) => {
@@ -402,9 +383,6 @@ impl WindowChrome {
             }),
             cx.subscribe_in(&home, window, |this, _, event, window, cx| {
                 this.on_home(event, window, cx);
-            }),
-            cx.subscribe_in(&quick_open, window, |_, _, outcome, window, cx| {
-                run_quick_open_outcome(outcome, window, cx);
             }),
             cx.subscribe_in(&menu_bar, window, |this, _, event, window, cx| {
                 if let MenuBarEvent::TrailingStopActivated(stop) = event {
@@ -459,7 +437,7 @@ impl WindowChrome {
         }
     }
 
-    pub fn quick_open(&self) -> Entity<QuickOpenPopupView> {
+    pub fn quick_open(&self) -> Entity<QuickOpen> {
         self.quick_open.clone()
     }
 
@@ -858,97 +836,30 @@ pub(crate) fn title_height(window: &Window, cx: &App) -> f32 {
 }
 
 fn show_quick_open(
-    shortcut: QuickOpenShortcut,
+    prefix: &str,
     typed: &str,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<(), CommandError> {
-    let quick_open = cx
-        .try_global::<ChromeHandle>()
-        .and_then(|chrome| chrome.quick_open.upgrade())
-        .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
-    let recent: Vec<PathBuf> = {
-        let mut files = RecentFiles::new();
-        if let Some(settings) = cx.try_global::<SettingsHandle>() {
-            files.load_from_hub(
-                settings.0.read(cx).hub(),
-                WindowId(0),
-                RecentKind::Subtitles,
-            );
-        }
-        files.entries().iter().map(PathBuf::from).collect()
+    let not_open = || CommandError::Execution("the main window is not open".into());
+    let shell = command_window(Some(window), cx).ok_or_else(not_open)?;
+    let main = shell_window_handle(shell, cx).ok_or_else(not_open)?;
+    let quick_open = panel_in::<QuickOpen>(shell, cx).ok_or_else(not_open)?;
+    let show = |window: &mut Window, cx: &mut App| {
+        let title_height = title_height(window, cx);
+        quick_open.update(cx, |quick_open, cx| {
+            quick_open.show(prefix, typed, title_height, window, cx);
+        });
     };
-    let document = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
-        ws.0.read(cx)
-            .active_session(cx)
-            .map(|session| QuickOpenTabDocument::from_document(session.document().clone()))
-    });
-    let open_files: Vec<PathBuf> = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|ws| {
-            let ws = ws.0.read(cx);
-            ws.open_documents()
-                .iter()
-                .filter_map(|id| ws.destination(*id).map(|p| p.to_path_buf()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let top_inset = title_height(window, cx);
-    quick_open.update(cx, |view, cx| {
-        view.set_top_inset(top_inset);
-        if !view.controller().visible() {
-            let controller = view.controller_mut();
-            controller.set_recent_files(recent);
-            controller.set_open_files(open_files);
-            controller.set_document(document);
-        }
-        view.show(shortcut, typed, window, cx);
-    });
-    Ok(())
-}
-
-fn new_quick_open_controller(cx: &App) -> QuickOpenController {
-    let mut i18n = hikari_i18n::I18n::bundled();
-    if let Some(handle) = cx.try_global::<I18nHandle>() {
-        i18n.set_language(handle.0.read(cx).language());
+    if main == window.window_handle() {
+        show(window, cx);
+        return Ok(());
     }
-    let keymap = cx
-        .try_global::<hikari_shell::KeymapHandle>()
-        .map(|k| k.0.read(cx).keymap().clone())
-        .unwrap_or_else(hikari_shell::Keymap::with_defaults);
-    QuickOpenController::new(
-        hikari_settings::Settings::new(hikari_settings::MemoryStorage::default()),
-        i18n,
-        &keymap,
-    )
-}
-
-fn run_quick_open_outcome(outcome: &QuickOpenOutcome, window: &mut Window, cx: &mut App) {
-    let result = match outcome {
-        QuickOpenOutcome::ExecutedCommand(command) => {
-            CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
-        }
-        QuickOpenOutcome::OpenedFile(path) => CommandRegistry::dispatch_global(
-            "GLOBAL_OPEN_SUBS",
-            &json!({ "file": path.display().to_string() }),
-            Some(window),
-            cx,
-        ),
-        QuickOpenOutcome::SelectedLine { line_id, .. } => {
-            if let Some(session) = cx
-                .try_global::<WorkspaceHandle>()
-                .and_then(|ws| ws.0.read(cx).active_session_entity())
-            {
-                let line = *line_id;
-                session.update(cx, |s, cx| s.navigate_to(line, cx));
-            }
-            Ok(Value::Null)
-        }
-        _ => Ok(Value::Null),
-    };
-    if let Err(err) = result {
-        eprintln!("quick open: {err}");
-    }
+    main.update(cx, |_, window, cx| {
+        window.activate_window();
+        show(window, cx);
+    })
+    .map_err(|_| not_open())
 }
 
 /// Qt's `MainWindowEdges`: the boundary line and resize band around a custom-framed window.
@@ -1261,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn quick_open_opens_from_home_and_from_itself() {
+    fn quick_open_opens_in_its_window_from_home_and_from_itself() {
         run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
@@ -1273,16 +1184,16 @@ mod tests {
                     cx.new(|cx| ShellWindow::new(window, cx))
                 })
                 .await?;
+            session
+                .open_window(viewport(1280, 800), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
+                })
+                .await?;
             let popup = session.update_window(window, |root, _, cx| {
                 let shell = root.downcast::<ShellWindow>().ok().unwrap();
                 shell.read(cx).chrome.read(cx).quick_open()
             })?;
-            let shown = || {
-                session.update(|cx| {
-                    let controller = popup.read(cx).controller();
-                    controller.visible().then(|| controller.text().to_owned())
-                })
-            };
+            let shown = || session.update(|cx| popup.read(cx).shown_text(cx));
             let press = |key: &'static str| {
                 session.draw_window(window)?;
                 let key = Keystroke::parse(key).unwrap();
@@ -1322,13 +1233,12 @@ mod tests {
             assert_eq!(shown().as_deref(), Some("a"), "a letter typed on it");
             press("escape")?;
 
-            session.update(|cx| {
-                popup.update(cx, |_, cx| {
-                    cx.emit(QuickOpenOutcome::ExecutedCommand(
-                        "GLOBAL_COMMAND_PALETTE".into(),
-                    ));
+            session.update_window(window, |_, window, cx| {
+                popup.update(cx, |quick_open, cx| {
+                    quick_open.show(">", "Command palette", 0.0, window, cx);
                 });
-            });
+            })?;
+            press("enter")?;
             assert_eq!(shown().as_deref(), Some(">"), "a command picked in it");
             Ok(())
         })

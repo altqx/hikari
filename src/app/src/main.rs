@@ -41,6 +41,7 @@ mod panels;
 mod project_garbage;
 mod project_key_providers;
 mod projects;
+mod quick_open;
 mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
@@ -1234,7 +1235,7 @@ impl ShellWindow {
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
-        assistant_wiring::bind_assistant_hosts(&dialogs, cx);
+        assistant_wiring::bind_original_sync(cx);
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
@@ -1279,7 +1280,6 @@ impl ShellWindow {
                 dock.clone(),
                 menu_bar,
                 context_menu.clone(),
-                dialogs.clone(),
                 app_version(),
                 window,
                 cx,

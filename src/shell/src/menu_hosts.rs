@@ -5,6 +5,7 @@ pub use hikari_dock::ShowFocusedContextMenu;
 
 use crate::menu_bar::{MenuBarHost, MenuItem};
 use crate::overlays::{ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec, dialog_host_of};
+use crate::shell_windows::{command_window, shell_window_handle};
 
 #[derive(Default, Clone)]
 struct WindowMenus {
@@ -62,6 +63,12 @@ pub(crate) fn register_context_menu(
 /// The dialog host of `window`, or of the window a dialog `window` was opened over.
 pub fn dialog_host_for(window: WindowId, cx: &App) -> Option<Entity<DialogHost>> {
     dialog_host_of(window, cx)
+}
+
+/// The dialog host of the main window a command acts on, as [`command_window`] finds it.
+pub fn command_dialog_host(window: Option<&Window>, cx: &mut App) -> Option<Entity<DialogHost>> {
+    let shell = command_window(window, cx)?;
+    dialog_host_for(shell_window_handle(shell, cx)?.window_id(), cx)
 }
 
 /// Opens `spec` on top of `window`'s dialog stack, closing its menus first.

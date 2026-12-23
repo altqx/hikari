@@ -210,8 +210,8 @@ pub use menu_bar::{
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
-    MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
-    menu_bar_for, show_context_menu, show_dialog, update_context_menu,
+    MenuHosts, ShowFocusedContextMenu, command_dialog_host, context_menu_for, dialog_host_for,
+    dismiss_menus, menu_bar_for, show_context_menu, show_dialog, update_context_menu,
 };
 pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
