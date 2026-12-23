@@ -4,6 +4,7 @@ use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_file_port::{PermitId, WriteOptions, WriteOutcome, write_atomic};
+use hikari_hss::{HssDiffRow, diff_hss, stage_row};
 
 use crate::ass_diff::{apply_rows, revert_rows};
 use crate::engine::{GitEngine, TimeLimit, check_output, svec, validate_ref_syntax};
@@ -62,6 +63,8 @@ pub struct FileChange {
 pub enum ChangedPart<'a> {
     /// Rows of [`crate::diff_ass`] of the two sides.
     Lines(&'a [usize]),
+    /// A row of [`hikari_hss::diff_hss`] of the two sides.
+    Block(&'a HssDiffRow),
     /// Hunks of [`crate::diff_text`] of the two sides.
     Hunks(&'a [TextHunk]),
 }
@@ -123,6 +126,7 @@ impl GitEngine {
         let (old, new) = self.sides_for(repo, change, &Compared::WorkingTree)?;
         let contents = match part {
             ChangedPart::Lines(rows) => apply_rows(old, new, rows),
+            ChangedPart::Block(row) => stage_row(old, new, row).ok().map(String::into_bytes),
             ChangedPart::Hunks(hunks) => apply_hunks(old, new, hunks),
         };
         let mode = self.staged_mode(repo, &change.path)?;
@@ -191,6 +195,19 @@ impl GitEngine {
             ));
         }
         Ok((old, new))
+    }
+
+    /// The file as `revision` has it.
+    pub fn file_at(
+        &self,
+        repo: &Path,
+        revision: &str,
+        path: &str,
+    ) -> Result<FileVersion, VcsFailure> {
+        validate_ref_syntax(revision)?;
+        require_repository_path(path)?;
+        let [stored] = self.find_stored(repo, [format!("{revision}:{path}")])?;
+        self.stored(repo, stored)
     }
 
     fn stored_sides(
@@ -323,6 +340,11 @@ impl ChangedPart<'_> {
     fn reverted(self, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
         match self {
             Self::Lines(rows) => revert_rows(old, new, rows),
+            Self::Block(row) => {
+                let back = diff_hss(new, old).ok()?.rows;
+                let row = back.into_iter().find(|it| it.key == row.key)?;
+                stage_row(new, old, &row).ok().map(String::into_bytes)
+            }
             Self::Hunks(hunks) => revert_hunks(old, new, hunks),
         }
     }

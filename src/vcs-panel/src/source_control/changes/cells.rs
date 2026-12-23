@@ -9,8 +9,8 @@ use hikari_shell::controls::{ControlColours, rgba};
 use hikari_shell::{LocaleDirectionExt as _, UiFont, active_theme, colour_to_rgba};
 use hikari_theme::Colour;
 use hikari_vcs::{
-    AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
-    StyleDiff, TextDiffKind, TextDiffSpan,
+    AssDiff, AssLineSnapshot, ChangeKind, HssFieldChange, LineDiffKind, LineDiffRow, LineField,
+    PropertyDiff, StyleDiff, TextDiffKind, TextDiffSpan,
 };
 
 use super::super::panel::direction;
@@ -215,6 +215,7 @@ pub(super) fn line(
     base: Stateful<Div>,
     diff: &LineDiffRow,
     columns: &[Column],
+    others: &[&HssFieldChange],
     cx: &App,
 ) -> Stateful<Div> {
     let c = ControlColours::active(cx);
@@ -226,10 +227,12 @@ pub(super) fn line(
         .old_line
         .as_ref()
         .filter(|_| diff.kind == LineDiffKind::Changed);
+    let is_moved = diff.changed_fields.is_empty() && others.is_empty();
     let sign = match diff.kind {
         LineDiffKind::Unchanged => cell(GLYPH_WIDTH),
         LineDiffKind::Added => glyph("+", roles.success()),
         LineDiffKind::Removed => glyph("−", roles.danger()),
+        LineDiffKind::Changed if is_moved => glyph("↕", roles.accent()),
         LineDiffKind::Changed => glyph("~", roles.accent()),
     };
     let number = match (diff.old_index, diff.new_index) {
@@ -261,8 +264,25 @@ pub(super) fn line(
     base.child(sign)
         .child(cell(NUMBER_WIDTH).text_color(rgba(c.muted)).child(number))
         .children(values)
-        .child(text_cell().children(became).child(text))
+        .child(
+            text_cell()
+                .children(became)
+                .child(text)
+                .children(others.iter().map(|field| field_change(field, cx))),
+        )
         .when(is_quiet, |row| row.text_color(rgba(c.muted)))
+}
+
+fn field_change(field: &HssFieldChange, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    div()
+        .flex()
+        .flex_row_for(direction(cx))
+        .flex_wrap()
+        .gap_x(px(PADDING))
+        .child(div().text_color(rgba(c.muted)).child(field.name.clone()))
+        .children(field.old.clone().map(|old| struck(old, cx)))
+        .children(field.new.clone().map(|new| div().child(new)))
 }
 
 fn changed_text(spans: &[TextDiffSpan], cx: &App) -> StyledText {

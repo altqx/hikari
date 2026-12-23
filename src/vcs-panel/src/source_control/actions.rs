@@ -5,8 +5,9 @@ use gpui::{App, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
-    ChangedPart, CommitAction, Compared, FileChange, GitEngine, LARGE_FILE_BYTES, LargeFile,
-    RefName, StashEntry, StashedWork, TextHunk, VcsFailure, VcsProblem, starter_gitignore,
+    ChangedPart, CommitAction, Compared, FileChange, GitEngine, HssDiffRow, LARGE_FILE_BYTES,
+    LargeFile, RefName, StashEntry, StashedWork, TextHunk, VcsFailure, VcsProblem,
+    starter_gitignore,
 };
 
 use super::changes::{ShownFile, show_changes};
@@ -119,13 +120,24 @@ pub(super) struct PickedPart {
 #[derive(Clone)]
 pub(super) enum ChosenPart {
     Line([usize; 1]),
+    /// A Line or another block of an `.hss` file.
+    Block(HssDiffRow),
     Hunk([TextHunk; 1]),
 }
 
 impl ChosenPart {
+    pub fn is_line(&self) -> bool {
+        match self {
+            Self::Line(_) => true,
+            Self::Block(row) => row.old_row.is_some() || row.new_row.is_some(),
+            Self::Hunk(_) => false,
+        }
+    }
+
     fn for_git(&self) -> ChangedPart<'_> {
         match self {
             Self::Line(rows) => ChangedPart::Lines(rows),
+            Self::Block(row) => ChangedPart::Block(row),
             Self::Hunk(hunks) => ChangedPart::Hunks(hunks),
         }
     }
@@ -353,7 +365,7 @@ impl<'a> Actions<'a> {
 
     pub fn discard_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            let is_line = matches!(part.chosen, ChosenPart::Line(_));
+            let is_line = part.chosen.is_line();
             ask(cx, |_, cx| questions::discard_part(is_line, cx)).await?;
             change_files(flow, cx, move |git, root| {
                 git.discard_part(root, &part.of, part.chosen.for_git())

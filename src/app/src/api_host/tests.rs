@@ -659,7 +659,7 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
             grid.read(cx)
                 .marks_for_line(line)
                 .iter()
-                .map(|mark| mark.kind.clone())
+                .map(|mark| (mark.kind.clone(), mark.note.clone()))
                 .collect::<Vec<_>>()
         })
     };
@@ -675,10 +675,12 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(
         shown(cx),
-        [RowMarkKind::Noted {
-            colour: MarkColour::Warning,
-            note: "Chains: Overlaps".to_owned(),
-        }]
+        [(
+            RowMarkKind::Noted {
+                colour: MarkColour::Warning,
+            },
+            "Chains: Overlaps".to_owned(),
+        )]
     );
 
     call(cx, "marks.clear", json!({ "document": marked.0 }));

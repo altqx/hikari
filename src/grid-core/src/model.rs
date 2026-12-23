@@ -260,8 +260,19 @@ pub enum MarkColour {
     Muted,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowMarkKind {
+    /// A problem, or the mark of a plugin or a review.
+    Noted,
+    /// The row is new or different since the version it is compared with.
+    Changed,
+    RemovedAbove,
+    RemovedBelow,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowMark {
+    pub kind: RowMarkKind,
     pub colour: MarkColour,
     pub note: String,
 }

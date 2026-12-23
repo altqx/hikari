@@ -2000,6 +2000,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5382,
     },
     HotkeyActionDef {
+        symbol: "source_control.compare_rows_with",
+        id: 5390,
+    },
+    HotkeyActionDef {
         symbol: "source_control.fetch",
         id: 5385,
     },
@@ -2522,6 +2526,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5387, "source_control.new_branch"),
     (5388, "source_control.stash"),
     (5389, "source_control.open_changes"),
+    (5390, "source_control.compare_rows_with"),
     (5391, "source_control.next_change"),
     (5392, "source_control.previous_change"),
     (6001, "NODE_GRAPH_ADD_NODE"),
@@ -3034,6 +3039,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5387, "New branch…"),
     (5388, "Stash changes"),
     (5389, "Open changes"),
+    (5390, "Compare rows with…"),
     (5391, "Next change"),
     (5392, "Previous change"),
     (6001, "Add node…"),
@@ -4052,7 +4058,7 @@ pub const GLOBAL_ORDER: &[i32] = &[
     5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5334, 5335, 5303, 5336, 5168, 5373, 5167,
     5158, 5159, 5304, 5305, 5300, 5215, 5029, 5283, 5284, 5252, 5253, 5251, 5248, 5247, 5245, 5246,
     5249, 5250, 5254, 5243, 5242, 5345, 5379, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388, 5389,
-    5391, 5392,
+    5390, 5391, 5392,
 ];
 pub const GRID_ORDER: &[i32] = &[
     4514, 4515, 4516, 4517, 4518, 4519, 4527, 4526, 4559, 4560, 4528, 4529, 4530, 4547, 4521, 4522,
@@ -4532,6 +4538,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5387, "source-control-new-branch"),
     (5388, "source-control-stash-changes"),
     (5389, "source-control-open-changes"),
+    (5390, "source-control-compare-rows-with"),
     (5391, "source-control-next-change"),
     (5392, "source-control-previous-change"),
     (6001, "hotkeys-add-node"),

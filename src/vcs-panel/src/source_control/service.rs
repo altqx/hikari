@@ -89,6 +89,13 @@ impl Repository {
         }
     }
 
+    /// Where the last commit has a file that is staged under the new name `path`.
+    pub(super) fn staged_from(&self, path: &str) -> Option<&str> {
+        let mut entries = self.snapshot.as_ref()?.status.entries.iter();
+        let entry = entries.find(|entry| entry.path == path)?;
+        entry.orig_path.as_deref()
+    }
+
     /// A fetch, pull or push is at work.
     pub fn is_syncing(&self) -> bool {
         self.jobs.iter().any(|job| is_sync(job.doing))
@@ -208,9 +215,13 @@ impl SourceControl {
         self.repository(root)
     }
 
-    /// The changes of `window`'s current document that aren't staged, else its staged ones.
-    pub(super) fn changes_of_document(&self, window: WindowId) -> Option<ShownFile> {
-        let tab = self.places.get(&window)?.current_tab()?;
+    /// The repository that `document`'s file is in, and the file's path there.
+    pub(super) fn file_of(&self, document: DocumentId) -> Option<(&Repository, String)> {
+        let mut tabs = self.places.values().flat_map(|place| &place.tabs);
+        self.file_of_tab(tabs.find(|tab| tab.document == document)?)
+    }
+
+    fn file_of_tab(&self, tab: &Tab) -> Option<(&Repository, String)> {
         let folder = self.known_folder(tab)?;
         let repo = self.repository(&folder.around.as_ref()?.location.root)?;
         let file = folder.real.join(tab.path.file_name()?);
@@ -218,7 +229,13 @@ impl SourceControl {
         let parts: Vec<_> = parts
             .map(|part| part.as_os_str().to_string_lossy())
             .collect();
-        let path = parts.join("/");
+        Some((repo, parts.join("/")))
+    }
+
+    /// The changes of `window`'s current document that aren't staged, else its staged ones.
+    pub(super) fn changes_of_document(&self, window: WindowId) -> Option<ShownFile> {
+        let tab = self.places.get(&window)?.current_tab()?;
+        let (repo, path) = self.file_of_tab(tab)?;
         let is_in = |files: &[ChangedFile]| files.iter().any(|file| file.path == path);
         let compared = if is_in(&repo.groups.changes) {
             Compared::WorkingTree

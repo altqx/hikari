@@ -340,6 +340,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("source_control.clone", "clone-repository"),
     ("source_control.commit", "commit"),
     ("source_control.commit_and_push", "commit-push"),
+    ("source_control.compare_rows_with", "changes"),
     ("source_control.fetch", "fetch"),
     ("source_control.new_branch", "branch"),
     ("source_control.next_change", "change-next"),

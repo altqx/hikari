@@ -89,8 +89,8 @@ fn marks_of(id: DocumentId, cx: &App) -> Vec<RowMark> {
                     line: shown.mark.line,
                     kind: RowMarkKind::Noted {
                         colour: shown.mark.colour,
-                        note: i18n.format("grid-text-9c9b054a", &args),
                     },
+                    note: i18n.format("grid-text-9c9b054a", &args),
                     command_id: None,
                 }
             })

@@ -98,7 +98,7 @@ One file's diff between two sides. Each window has one Changes tab, and the next
 
 - **Unchanged Lines** fold into a row, "18 unchanged Lines", which opens on click. Three Lines of context show around each change.
 - **The header sections** (`[Script Info]` and its keys, Styles, and every other section) diff by key, in folding blocks above the Lines. A changed Style shows only its changed fields.
-- **Matching Lines across the two sides.** In `.hss`, a Line or Karaoke block with the same [id](../formats/hss.md#ids) on both sides is the same one. It is changed when a field differs, and moved when its place among the matched blocks differs. An id on one side only is added or removed. If one side holds an id twice (a hand edit), the second copy is matched by the `.ass` rule. Styles match by name, and the other blocks by id, in the header sections. For `.ass`, which has no ids (Q875):
+- **Matching Lines across the two sides.** In `.hss`, a Line or Karaoke block with the same [id](../formats/hss.md#ids) on both sides is the same one. It is changed when a field differs, and moved when its place among the matched blocks differs. An id on one side only is added or removed. If one side holds an id twice (a hand edit), the second copy is matched by the `.ass` rule. Styles match by name, and the other blocks by id, in the header sections. A changed block shows its changed fields under its first line, and it is staged, unstaged or discarded as a whole. When the two sides can't be compared by block, the file shows as Raw text. For `.ass`, which has no ids (Q875):
   1. Identical Lines are matched first, in order.
   2. Between the same two matched neighbours, a removed Line and an added Line become one changed Line when at least two of start, end, style and text are equal.
   3. Any other removed or added Line stays removed or added.
@@ -136,10 +136,11 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 | --- | --- | --- |
 | Added since the ref | 3-unit bar, `success` | "Added since HEAD" |
 | Changed since the ref | 3-unit bar, `accent` | "Changed since HEAD: Text, End" |
-| Removed here | a `danger` wedge between two rows | "2 Lines removed since HEAD" |
+| Removed here | a `danger` wedge at the row's edge, where the Lines were | "2 Lines removed since HEAD" |
 | Review thread | the `review-comment` glyph in `accent` (a resolved thread in `muted`) | "2 comments · Alex: The sign should fade in." |
 
-- **Against what.** The marks compare with HEAD. **Compare rows with…** (Global 5390) opens a quick pick of branches, tags and recent commits. The choice is the tab's, kept in the Session. While it isn't HEAD, the Grid's header shows a chip, "Marks: v1.2" with ×.
+- **Against what.** The marks compare the open Document, saved or not, with HEAD. **Compare rows with…** (Global 5390) opens a quick pick of the last commit, branches, tags and recent commits. The choice is the tab's, kept in the Session. While it isn't HEAD, the Grid's header shows a chip, "Marks: v1.2" with ×. A file that isn't in that version has no marks.
+- **Lines are matched** by the `.ass` rule of the Changes tab in every format. For `.ass`, times count as equal when the file would hold them the same.
 - **Next change** and **Previous change** (Alt+F5, Shift+Alt+F5) move to the next marked row in the Grid, and to the next change in the Changes and Merge tabs.
 - **Review threads (Q837)** mark rows only while a pull request's branch is checked out. A click on the mark opens the thread in a popup at the row: its comments, **Reply**, and **Resolve** or **Unresolve**, which Forgejo has no call for, so they don't show there. The Pull requests side bar's This branch section scrolls to the same thread. A thread on a Line that changed after the comment reads "Outdated".
 - **The plugin.** Its marketplace listing says "Built in since 0.1.0-beta.7" and is unlisted, so it can't be installed again. An installed copy still runs. `marks.*` and `vcs.*` stay open to every plugin.

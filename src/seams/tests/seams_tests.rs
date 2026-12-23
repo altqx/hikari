@@ -252,6 +252,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             RowMark {
                 line: LineId(5),
                 kind: RowMarkKind::Added,
+                note: String::new(),
                 command_id: None,
             },
             RowMark {
@@ -259,6 +260,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
                 kind: RowMarkKind::ReviewThread {
                     thread_id: "t1".to_owned(),
                 },
+                note: String::new(),
                 command_id: Some(Cow::Borrowed("vcs.open_thread")),
             },
         ],

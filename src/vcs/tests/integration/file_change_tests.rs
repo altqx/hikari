@@ -4,8 +4,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
-    ChangedPart, Compared, FileChange, FileVersion, GitEngine, TrustMode, VcsProblem, diff_ass,
-    diff_text, find_git_executable,
+    ChangedPart, Compared, FileChange, FileVersion, GitEngine, HssChanges, TrustMode, VcsProblem,
+    diff_ass, diff_text, find_git_executable,
 };
 
 const EPISODE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\n\r\n\
@@ -143,6 +143,36 @@ fn staging_unstaging_and_discarding_a_line_leave_every_other_byte_alone() {
     let on_disk = fs::read_to_string(folder.join("[v2],1.ass")).unwrap();
     let with_second = edited.replace(added, &format!("{second}{added}"));
     assert_eq!(on_disk, with_second);
+}
+
+#[test]
+fn an_hss_block_is_staged_unstaged_and_discarded_on_its_own() {
+    let block = |id: &str, second: usize, text: &str| {
+        format!("@{id} {second} {}\nstyle: Default\n> {text}\n", second + 1)
+    };
+    let (a, b) = (block("aaaaaaaa", 1, "One"), block("bbbbbbbb", 3, "Two"));
+    let file = |a: &str, b: &str| format!("HikariSub Source 1\n\n{a}\n{b}");
+    let changed = [&a, &b].map(|block| block.replace("> ", "> New "));
+    let repo = TestRepo::new();
+    let (folder, engine) = (&repo.folder, &repo.engine);
+    repo.commit("ep01.hss", file(&a, &b));
+    repo.write("ep01.hss", file(&changed[0], &changed[1]));
+
+    let change = repo.change("ep01.hss", Compared::WorkingTree);
+    let (old, new) = texts(&change);
+    let changes = HssChanges::new(old, new).unwrap();
+    let first = ChangedPart::Block(changes.of_line(0).unwrap());
+    engine.stage_part(folder, &change, first).unwrap();
+    assert_eq!(repo.staged("ep01.hss"), file(&changed[0], &b));
+
+    let change = repo.change("ep01.hss", Compared::Staged);
+    engine.unstage_part(folder, &change, first).unwrap();
+    assert_eq!(repo.staged("ep01.hss"), file(&a, &b));
+
+    let change = repo.change("ep01.hss", Compared::WorkingTree);
+    engine.discard_part(folder, &change, first).unwrap();
+    let on_disk = fs::read_to_string(folder.join("ep01.hss")).unwrap();
+    assert_eq!(on_disk, file(&a, &changed[1]));
 }
 
 #[test]

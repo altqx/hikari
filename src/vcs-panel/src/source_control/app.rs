@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Window};
-use hikari_document::DocumentId;
+use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 
 pub type Trash = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 pub type FolderChosen = Box<dyn FnOnce(PathBuf, &mut App)>;
@@ -30,6 +31,10 @@ pub trait SourceControlApp {
     fn reload_changed(&self, documents: Vec<DocumentId>, cx: &mut App);
 
     fn trash(&self) -> Trash;
+    /// The Lines that the Grid's filter shows; `None` without a Grid.
+    fn shown_lines(&self, cx: &App) -> Option<HashSet<LineId>>;
+    /// How files are read when they open.
+    fn load_options(&self) -> BackgroundLoadOptions;
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App);
     /// Opens subtitles with the Line at `index` in the file selected.
     fn open_at_line(&self, path: &Path, index: usize, window: &mut Window, cx: &mut App);

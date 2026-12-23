@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -8,7 +9,7 @@ use std::{env, fs, process};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, AppContext as _, Entity, Window};
-use hikari_document::DocumentId;
+use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_settings::WindowId;
 use hikari_shell::install_shell_globals;
 use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
@@ -38,6 +39,12 @@ impl SourceControlApp for TestApp {
     }
     fn trash(&self) -> Trash {
         Arc::new(|_| Err(io::ErrorKind::Unsupported.into()))
+    }
+    fn shown_lines(&self, _: &App) -> Option<HashSet<LineId>> {
+        None
+    }
+    fn load_options(&self) -> BackgroundLoadOptions {
+        BackgroundLoadOptions::default()
     }
     fn open_file(&self, _: &Path, _: &mut Window, _: &mut App) {}
     fn open_at_line(&self, _: &Path, _: usize, _: &mut Window, _: &mut App) {}

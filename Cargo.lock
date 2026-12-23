@@ -5173,6 +5173,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",
+ "hikari-seams",
  "hikari-settings",
  "hikari-shell",
  "hikari-test-support",

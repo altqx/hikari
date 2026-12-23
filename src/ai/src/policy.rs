@@ -760,7 +760,13 @@ mod tests {
     fn agent_policy_commands_that_change_the_repository_ask() {
         let table = hotkey_actions().iter().map(|action| action.symbol);
         let network = ["clone", "commit_and_push", "fetch", "pull", "push"];
-        let view = ["next_change", "open_changes", "previous_change", "show"];
+        let view = [
+            "compare_rows_with",
+            "next_change",
+            "open_changes",
+            "previous_change",
+            "show",
+        ];
         for command in table.filter(|name| name.starts_with("source_control.")) {
             let name = &command["source_control.".len()..];
             let expected = match name {

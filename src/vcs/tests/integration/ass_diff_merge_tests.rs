@@ -4,13 +4,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use hikari_seams::{RowMarkKind, RowMarksStore};
-use hikari_subtitle::LineId;
 use hikari_vcs::{
     ChangeKind, DriverSetupStatus, GitEngine, LineDiffKind, LineField, TextDiffKind, TrustMode,
-    VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass, diff_ass_text, find_git_executable,
-    format_ass_diff_for_terminal, install_gitattributes_and_drivers, publish_vcs_row_marks,
-    run_git_diff_driver, run_git_merge_driver,
+    check_driver_setup, diff_ass, diff_ass_text, find_git_executable, format_ass_diff_for_terminal,
+    install_gitattributes_and_drivers, run_git_diff_driver, run_git_merge_driver,
 };
 
 const BASE_ASS: &str = "\
@@ -154,36 +151,6 @@ fn inline_text_diff_treats_override_blocks_as_atomic_units() {
             .iter()
             .any(|s| s.kind == TextDiffKind::Added && s.text == "new")
     );
-}
-
-#[test]
-fn vcs_row_marks_project_onto_live_line_ids_and_publish_to_store() {
-    let edited = "\
-[Script Info]
-Title: Episode 01
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello edited!
-Dialogue: 0,0:00:07.00,0:00:09.00,Sign,,0,0,0,,Keep this line.
-Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Brand new line.
-";
-    let diff = diff_ass(BASE_ASS.as_bytes(), edited.as_bytes());
-    let live_ids = [LineId(10), LineId(20), LineId(30)];
-    let mut store = RowMarksStore::new();
-    let proj = publish_vcs_row_marks(&mut store, &diff, &live_ids);
-
-    assert_eq!(proj.removed_anchors.len(), 1);
-    assert_eq!(proj.removed_anchors[0].anchor_line, Some(LineId(20)));
-    assert_eq!(proj.removed_anchors[0].removed_count, 1);
-
-    let snap = store.snapshot();
-    assert_eq!(snap.for_line(LineId(10))[0].kind, RowMarkKind::Changed);
-    assert_eq!(snap.for_line(LineId(20))[0].kind, RowMarkKind::Removed);
-    assert_eq!(snap.for_line(LineId(30))[0].kind, RowMarkKind::Added);
-
-    store.clear_source(VCS_ROW_MARKS_SOURCE);
-    assert!(store.snapshot().is_empty());
 }
 
 #[test]

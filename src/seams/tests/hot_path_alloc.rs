@@ -91,6 +91,7 @@ fn hot_path_seams_allocate_nothing() {
         .map(|i| RowMark {
             line: LineId(i * 2 + 1),
             kind: RowMarkKind::Changed,
+            note: String::new(),
             command_id: None,
         })
         .collect();

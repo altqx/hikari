@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::{env, fs};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
-use hikari_document::DocumentId;
+use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
+use hikari_panel_grid::grid_action_lines;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
@@ -20,14 +21,15 @@ use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
 use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
     GitState, PANEL_SOURCE_CONTROL, SourceControl, SourceControlApp, SourceControlHandle,
-    SourceControlPanelRegistration, Tab, install_source_control_commands, status_actions,
+    SourceControlPanelRegistration, Tab, install_row_marks, install_source_control_commands,
+    status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
 use crate::document_commands::{SaveFailure, try_save_document};
-use crate::{file_bars, panels, projects};
+use crate::{background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
 
@@ -97,6 +99,14 @@ impl SourceControlApp for AppAround {
 
     fn trash(&self) -> Trash {
         Arc::new(|path| trash::delete(path).map_err(io::Error::other))
+    }
+
+    fn shown_lines(&self, cx: &App) -> Option<HashSet<LineId>> {
+        grid_action_lines(cx)
+    }
+
+    fn load_options(&self) -> BackgroundLoadOptions {
+        background_open::load_options()
     }
 
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App) {
@@ -306,6 +316,7 @@ pub(crate) fn install(cx: &mut App) {
     let source_control = cx.new(|cx| SourceControl::new(Rc::new(AppAround), git, cx));
     cx.set_global(SourceControlHandle(source_control.clone()));
     install_source_control_commands(cx);
+    install_row_marks(&source_control, cx);
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
             panels.register(SourceControlPanelRegistration);

@@ -25,8 +25,8 @@ use hikari_document::{
 use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, LineComparison, LineFilterModel, LineTableModel, MarkColour,
-    MinimapExternalMarks, OriginalColumns, PasteConversion, RowKind, SourceControlMark, column,
-    copy_columns, filter_by, label_slot, line_state, paste_columns,
+    MinimapExternalMarks, OriginalColumns, PasteConversion, RowKind, RowMarkKind as ShownMark,
+    SourceControlMark, column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -38,11 +38,11 @@ use hikari_shell::{
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
     StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
-    controls::{BODY_TEXT, TextField},
+    controls::{BODY_TEXT, ControlColours, TextField, ToolButton, rgba},
     document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
-use hikari_theme::{Colour, ResolvedTheme, UiFont};
+use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
@@ -73,6 +73,8 @@ pub const PANEL_GRID: &str = "grid";
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
+const WEDGE_WIDTH: f32 = 8.0;
+const WEDGE_HEIGHT: f32 = 6.0;
 const KEYBOARD_MENU_INSET: f32 = 12.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
@@ -1047,7 +1049,10 @@ impl GridView {
             parts.push(format!("{} QC note(s)", qc.len()));
         }
         for mark in self.model.row_marks_at(src) {
-            parts.push(format!("marked by {}", mark.note));
+            parts.push(match mark.kind {
+                ShownMark::Noted => format!("marked by {}", mark.note),
+                _ => mark.note.clone(),
+            });
         }
         if self.model.is_draft_row(src) && !self.model.run_folded(src) {
             parts.push(words.uncommitted.to_string());
@@ -2068,7 +2073,7 @@ struct PreparedRow {
     comparison_bg: Option<Colour>,
     comparison_marks: Vec<(f32, ShapedLine)>,
     qc_count: usize,
-    mark_colours: Vec<MarkColour>,
+    marks: Vec<(ShownMark, MarkColour)>,
     spell_spans: Vec<(f32, f32)>,
     current_spell_span: Option<(f32, f32)>,
     cells: Vec<Arc<ShapedLine>>,
@@ -2262,11 +2267,11 @@ impl Element for SubtitleGridElement {
                     palette.comparison_selection,
                 );
                 let qc_count = view.model.qc_notes_at(src).len();
-                let mark_colours: Vec<MarkColour> = view
+                let marks = view
                     .model
                     .row_marks_at(src)
                     .iter()
-                    .map(|m| m.colour)
+                    .map(|mark| (mark.kind, mark.colour))
                     .collect();
 
                 let mut cells = Vec::with_capacity(columns.len());
@@ -2448,7 +2453,7 @@ impl Element for SubtitleGridElement {
                     comparison_bg,
                     comparison_marks,
                     qc_count,
-                    mark_colours,
+                    marks,
                     spell_spans,
                     current_spell_span,
                     cells,
@@ -2977,12 +2982,14 @@ fn paint_number_cell(
             window.paint_path(path, ink);
         }
     }
-    if !row.mark_colours.is_empty() {
+    let is_bar = |kind| matches!(kind, ShownMark::Noted | ShownMark::Changed);
+    let bars = row.marks.iter().filter(|(kind, _)| is_bar(*kind));
+    let count = bars.clone().count() as f32;
+    if count > 0.0 {
         let gap = 1.0;
-        let count = row.mark_colours.len() as f32;
         let bar_top = y + 3.0;
         let part = ((h - 6.0) - gap * (count - 1.0)) / count;
-        for (i, &mc) in row.mark_colours.iter().enumerate() {
+        for (i, &(_, mc)) in bars.enumerate() {
             let top = bar_top + i as f32 * (part + gap);
             window.paint_quad(fill(
                 Bounds::new(
@@ -2991,6 +2998,27 @@ fn paint_number_cell(
                 ),
                 colour_to_hsla(palette.mark_colour(mc)),
             ));
+        }
+    }
+    for &(kind, colour) in &row.marks {
+        let edge = match kind {
+            ShownMark::RemovedAbove => y,
+            ShownMark::RemovedBelow => y + h,
+            ShownMark::Noted | ShownMark::Changed => continue,
+        };
+        let tip = if kind == ShownMark::RemovedAbove {
+            edge + WEDGE_HEIGHT
+        } else {
+            edge - WEDGE_HEIGHT
+        };
+        let right = x + w - 1.0;
+        let mut wedge = PathBuilder::fill();
+        wedge.move_to(point(px(right - WEDGE_WIDTH), px(edge)));
+        wedge.line_to(point(px(right), px(edge)));
+        wedge.line_to(point(px(right), px(tip)));
+        wedge.close();
+        if let Ok(path) = wedge.build() {
+            window.paint_path(path, colour_to_hsla(palette.mark_colour(colour)));
         }
     }
 }
@@ -3153,6 +3181,8 @@ pub struct GridPanelView {
     delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     comparison: Option<Arc<[LineComparison]>>,
+    /// What the row marks compare with, when that isn't the last commit.
+    marks_since: Option<SharedString>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -3213,6 +3243,7 @@ impl GridPanelView {
             delayed_frame_marks: None,
             filter_input: None,
             comparison: None,
+            marks_since: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -3608,7 +3639,9 @@ impl GridPanelView {
                     Some(match &mark.kind {
                         RowMarkKind::Added => SourceControlMark::Added,
                         RowMarkKind::Changed => SourceControlMark::Changed,
-                        RowMarkKind::Removed => SourceControlMark::Removed,
+                        RowMarkKind::RemovedAbove | RowMarkKind::RemovedBelow => {
+                            SourceControlMark::Removed
+                        }
                         RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
                         RowMarkKind::Noted { .. } => return None,
                     })
@@ -3619,6 +3652,11 @@ impl GridPanelView {
             }
             (marks, ext)
         };
+        let since = problems.read(cx).row_marks_since().cloned();
+        if self.marks_since != since {
+            self.marks_since = since;
+            cx.notify();
+        }
         self.grid.update(cx, |g, cx| {
             g.model.set_row_marks(row_marks);
             g.minimap.set_external_marks(external_minimap);
@@ -3821,7 +3859,46 @@ impl Render for GridPanelView {
             .size_full()
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_down))
+            .relative()
             .child(self.grid.clone())
+            .children(self.marks_since_chip(cx))
+    }
+}
+
+impl GridPanelView {
+    fn marks_since_chip(&self, cx: &App) -> Option<gpui::Div> {
+        let name = self.marks_since.as_ref()?;
+        let i18n = self.i18n.read(cx).runtime();
+        let mut args = FluentArgs::new();
+        args.set("name", name.as_ref());
+        let text = i18n.format("grid-marks-since", &args);
+        let stop = i18n.format("grid-stop-marks-since", &args);
+        let colours = ControlColours::active(cx);
+        let close = ToolButton::new("marks-since-stop", "clear", stop)
+            .side(18.0)
+            .icon_size(12.0)
+            .no_focus()
+            .on_click(|_, window, cx| {
+                let args = json!({ "with": "HEAD" });
+                let compare = "source_control.compare_rows_with";
+                let _ = CommandRegistry::dispatch_global(compare, &args, Some(window), cx);
+            });
+        let chip = div()
+            .absolute()
+            .top(px(1.0))
+            .right(px(SCROLLBAR_ROOM + CELL_PAD_X))
+            .occlude()
+            .flex()
+            .items_center()
+            .pl(px(6.0))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .bg(rgba(colours.raised))
+            .border_1()
+            .border_color(rgba(colours.line))
+            .text_color(rgba(colours.text))
+            .child(text)
+            .child(close);
+        Some(chip)
     }
 }
 

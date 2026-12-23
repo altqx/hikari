@@ -15,10 +15,12 @@ pub mod file_change;
 pub mod guards;
 pub mod history;
 pub mod hosts;
+mod hss_changes;
 pub mod porcelain;
 pub mod progress;
 pub mod prompts;
-pub mod runner;
+pub mod row_marks;
+mod runner;
 pub mod session;
 pub mod side_bar;
 pub mod snapshot;
@@ -36,9 +38,8 @@ pub use api::{
 pub use askpass::{AskpassBridge, askpass_client_exchange, run_as_askpass_helper};
 pub use ass_diff::{
     AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
-    RemovedAnchor, StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, VCS_ROW_MARKS_SOURCE,
-    VcsRowMarksProjection, apply_rows, diff_ass, diff_ass_text, diff_lines_q875,
-    project_vcs_row_marks, publish_vcs_row_marks, revert_rows, tokenize_ass_text,
+    StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, apply_rows, diff_ass, diff_ass_text,
+    diff_lines_q875, revert_rows, tokenize_ass_text,
 };
 pub use ass_merge::{
     AssMergeResult, ConflictResolution, HeaderConflict, HeaderResolution, LineConflict,
@@ -60,10 +61,13 @@ pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
 pub use guards::{
     IndexLock, LARGE_FILE_BYTES, LargeFile, StagedAll, is_video_or_audio, starter_gitignore,
 };
+pub use hikari_hss::{HssDiffRow, HssFieldChange};
 pub use history::{FileCommit, HistoryEnd, LineChange, LineHistory, LineHistoryEntry};
+pub use hss_changes::HssChanges;
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use prompts::SignInPrompt;
+pub use row_marks::{RowChange, RowChangeKind, VCS_ROW_MARKS_SOURCE, rows_since};
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use session::{JobId, RepoEvent, RepoSession};
 pub use side_bar::{

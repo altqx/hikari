@@ -361,13 +361,25 @@ source-control-megabytes = { $size } MB
 source-control-binary-file = Binary file · { $old } → { $new }
 source-control-large-file = This file is too large to compare · { $old } → { $new }
 source-control-stage-line = Stage this Line
-source-control-stage-hunk = Stage this part
+source-control-stage-change = Stage this change
 source-control-unstage-line = Unstage this Line
-source-control-unstage-hunk = Unstage this part
+source-control-unstage-change = Unstage this change
 source-control-discard-line = Discard this Line…
-source-control-discard-hunk = Discard this part…
+source-control-discard-change = Discard this change…
 source-control-discard-line-title = Discard this Line's change
 source-control-discard-line-question = Put this Line back as it was? This can't be undone.
-source-control-discard-hunk-title = Discard this part
-source-control-discard-hunk-question = Put this part of the file back as it was? This can't be undone.
+source-control-discard-change-title = Discard this change
+source-control-discard-change-question = Put this part of the file back as it was? This can't be undone.
 source-control-changed-meanwhile = The file changed after it was shown, so nothing was done. Look at it again first.
+
+source-control-compare-rows-with = Compare rows with…
+source-control-last-commit = Last commit (HEAD)
+source-control-recent-commits = Recent commits
+source-control-added-since = Added since { $name }
+source-control-changed-since = Changed since { $name }: { $fields }
+source-control-removed-since =
+    { $count ->
+        [one] { $count } Line removed since { $name }
+       *[other] { $count } Lines removed since { $name }
+    }
+source-control-field-comment = Comment

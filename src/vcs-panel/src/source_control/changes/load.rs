@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hikari_vcs::{
-    AssDiff, Compared, FileChange, FileVersion, GitEngine, TextHunk, VcsFailure, decode_text_bytes,
-    diff_ass, diff_text,
+    AssDiff, Compared, FileChange, FileVersion, GitEngine, HssChanges, TextHunk, VcsFailure,
+    decode_text_bytes, diff_ass, diff_text,
 };
 
 use super::super::service::Repository;
@@ -17,10 +17,33 @@ pub(in super::super) struct ShownFile {
     pub compared: Compared,
 }
 
+pub(super) enum LineChanges {
+    Ass(AssDiff),
+    Hss(HssChanges),
+}
+
+impl LineChanges {
+    fn between(old: &[u8], new: &[u8], path: &str) -> Option<Self> {
+        let path = path.to_lowercase();
+        if path.ends_with(".hss") {
+            return HssChanges::new(old, new).map(Self::Hss);
+        }
+        let is_ass = path.ends_with(".ass") || path.ends_with(".ssa");
+        is_ass.then(|| Self::Ass(diff_ass(old, new)))
+    }
+
+    pub fn shown(&self) -> &AssDiff {
+        match self {
+            Self::Ass(diff) => diff,
+            Self::Hss(changes) => &changes.shown,
+        }
+    }
+}
+
 pub(super) struct Loaded {
     pub change: Arc<FileChange>,
     /// `None` for a file that only shows as text.
-    pub lines: Option<AssDiff>,
+    pub lines: Option<LineChanges>,
     pub hunks: Vec<TextHunk>,
     pub old_text: Vec<String>,
     pub new_text: Vec<String>,
@@ -28,15 +51,12 @@ pub(super) struct Loaded {
 
 impl ShownFile {
     pub fn of_change(repo: &Repository, path: &str, compared: Compared) -> Self {
-        let entries = repo.snapshot.iter().flat_map(|it| &it.status.entries);
-        let was_at = entries
-            .filter(|_| compared == Compared::Staged)
-            .find(|entry| entry.path == path)
-            .and_then(|entry| entry.orig_path.clone());
+        let is_staged = compared == Compared::Staged;
+        let was_at = repo.staged_from(path).filter(|_| is_staged);
         Self {
             root: repo.root.clone(),
             path: path.to_owned(),
-            old_path: was_at,
+            old_path: was_at.map(str::to_owned),
             compared,
         }
     }
@@ -46,12 +66,9 @@ impl ShownFile {
         let change = git.file_change(&self.root, &self.path, old_path, self.compared.clone())?;
         let (old, new) = (text_of(&change.old), text_of(&change.new));
         let hunks = diff_text(old, new);
-        let name = self.path.to_lowercase();
-        let is_subtitles = [".ass", ".ssa"].iter().any(|end| name.ends_with(end));
         // MUST KILL: `diff_ass` doesn't show every change, such as one in UTF-16 or to a comment.
-        let lines = is_subtitles
-            .then(|| diff_ass(old, new))
-            .filter(|diff| diff.has_changes() || hunks.is_empty());
+        let lines = LineChanges::between(old, new, &self.path)
+            .filter(|lines| lines.shown().has_changes() || hunks.is_empty());
         Ok(Loaded {
             lines,
             hunks,

@@ -26,14 +26,14 @@ use super::super::rows::can_change;
 use super::super::service::{RepositoryChecked, SourceControl};
 use super::super::text::{tr, tr_args, tr_name};
 use super::cells::{self, Column};
-use super::load::{Loaded, ShownFile};
+use super::load::{LineChanges, Loaded, ShownFile};
 use super::rows::{Row, TextRow, line_rows, text_rows};
 
 const ROW_HEIGHT: f32 = 24.0;
 const OVERDRAW: f32 = 400.0;
 const GAP: f32 = 8.0;
-pub(super) const NEXT_CHANGE: &str = "source_control.next_change";
-pub(super) const PREVIOUS_CHANGE: &str = "source_control.previous_change";
+pub(in super::super) const NEXT_CHANGE: &str = "source_control.next_change";
+pub(in super::super) const PREVIOUS_CHANGE: &str = "source_control.previous_change";
 
 /// The tab that compares two sides of a file. A window has one for all files it shows.
 pub(in super::super) struct ChangesView {
@@ -155,6 +155,10 @@ impl ChangesView {
 
     /// The diff by Line, when that is what shows.
     fn lines(&self) -> Option<&AssDiff> {
+        self.line_changes().map(LineChanges::shown)
+    }
+
+    fn line_changes(&self) -> Option<&LineChanges> {
         self.shown()?.lines.as_ref().filter(|_| !self.shows_text)
     }
 
@@ -191,15 +195,26 @@ impl ChangesView {
         }
     }
 
-    /// Whether a changed Line, header entry or hunk starts at this row.
-    fn starts_change(&self, index: usize) -> bool {
-        let before = index.checked_sub(1).map(|before| &self.rows[before]);
-        match (&self.rows[index], before) {
-            (Row::Text(TextRow { hunk, .. }), Some(Row::Text(before))) => {
-                hunk.is_some() && *hunk != before.hunk
+    /// Whether this row belongs to the same hunk or block as the one above it.
+    fn continues(&self, index: usize) -> bool {
+        let above = index.checked_sub(1).and_then(|above| self.rows.get(above));
+        match (self.rows.get(index), above) {
+            (Some(Row::Text(row)), Some(Row::Text(above))) => {
+                row.hunk.is_some() && row.hunk == above.hunk
             }
-            (row, _) => row.is_change(self.lines()),
+            (Some(Row::Property(row)), Some(Row::Property(above))) => match self.line_changes() {
+                Some(LineChanges::Hss(changes)) => {
+                    let key = |property: usize| changes.of_property(property).map(|it| &it.key);
+                    key(*row) == key(*above)
+                }
+                _ => false,
+            },
+            _ => false,
         }
+    }
+
+    fn starts_change(&self, index: usize) -> bool {
+        self.rows[index].is_change(self.lines()) && !self.continues(index)
     }
 
     /// Selects the next or previous change, around the ends.
@@ -223,8 +238,17 @@ impl ChangesView {
         let shown = self.shown()?;
         let chosen = match self.rows.get(index)? {
             Row::Line(line) if self.rows[index].is_change(self.lines()) => {
-                ChosenPart::Line([*line])
+                match self.line_changes()? {
+                    LineChanges::Ass(_) => ChosenPart::Line([*line]),
+                    LineChanges::Hss(changes) => ChosenPart::Block(changes.of_line(*line)?.clone()),
+                }
             }
+            Row::Property(property) => match self.line_changes()? {
+                LineChanges::Ass(_) => return None,
+                LineChanges::Hss(changes) => {
+                    ChosenPart::Block(changes.of_property(*property)?.clone())
+                }
+            },
             Row::Text(TextRow {
                 hunk: Some(hunk), ..
             }) => ChosenPart::Hunk([shown.hunks[*hunk].clone()]),
@@ -620,7 +644,13 @@ impl ChangesView {
             (Row::Fold(hidden), _) => self.fold(base, hidden, window, cx),
             (Row::Property(at), Some(diff)) => cells::property(base, &diff.properties[*at], cx),
             (Row::Style(at), Some(diff)) => cells::style(base, &diff.styles[*at], cx),
-            (Row::Line(at), Some(diff)) => cells::line(base, &diff.lines[*at], &self.columns, cx),
+            (Row::Line(at), Some(diff)) => {
+                let others = match self.line_changes() {
+                    Some(LineChanges::Hss(changes)) => changes.other_fields(*at).collect(),
+                    _ => Vec::new(),
+                };
+                cells::line(base, &diff.lines[*at], &self.columns, &others, cx)
+            }
             (Row::Text(row), _) => cells::text(
                 base,
                 row,
@@ -662,22 +692,16 @@ impl ChangesView {
 
     /// The buttons on a changed Line, or on the first row of a hunk.
     fn row_buttons(&self, index: usize, cx: &mut Context<Self>) -> Option<Div> {
-        let hunk = |index: usize| match self.rows.get(index) {
-            Some(Row::Text(row)) => row.hunk,
-            _ => None,
-        };
-        let continues = hunk(index).is_some() && index > 0 && hunk(index - 1) == hunk(index);
-        if continues || !self.can_change(cx) {
+        if self.continues(index) || !self.can_change(cx) {
             return None;
         }
-        self.part_at(index)?;
-        let is_line = hunk(index).is_none();
+        let is_line = self.part_at(index)?.chosen.is_line();
         let is_staged = self.file.compared == Compared::Staged;
         let (icon, name) = match (is_staged, is_line) {
             (true, true) => ("unstage", "source-control-unstage-line"),
-            (true, false) => ("unstage", "source-control-unstage-hunk"),
+            (true, false) => ("unstage", "source-control-unstage-change"),
             (false, true) => ("stage", "source-control-stage-line"),
-            (false, false) => ("stage", "source-control-stage-hunk"),
+            (false, false) => ("stage", "source-control-stage-change"),
         };
         let stage = ToolButton::new(("stage-part", index), icon, tr(cx, name))
             .no_focus()
@@ -689,7 +713,7 @@ impl ChangesView {
             let name = if is_line {
                 "source-control-discard-line"
             } else {
-                "source-control-discard-hunk"
+                "source-control-discard-change"
             };
             ToolButton::new(("discard-part", index), "discard", tr(cx, name))
                 .no_focus()

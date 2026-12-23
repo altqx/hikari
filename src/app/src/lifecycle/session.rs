@@ -22,6 +22,7 @@ use hikari_shell::{
     WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
     session_save_filters, subtitles_filters, timecodes_filters, video_filters,
 };
+use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
 use hikari_workspace::{decode_session_bytes, parse_session};
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,9 @@ struct TabJson {
     active_line: i64,
     #[serde(default)]
     scroll: i64,
+    /// What the Grid marks changed rows against, when that isn't the last commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    marks_since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Value>,
 }
@@ -133,7 +137,7 @@ const WINDOW_KEYS: [KeyCheck; 6] = [
     ("project", Value::is_string),
 ];
 
-const TAB_KEYS: [KeyCheck; 12] = [
+const TAB_KEYS: [KeyCheck; 13] = [
     ("subtitles", Value::is_string),
     ("video", Value::is_string),
     ("position", is_int),
@@ -142,6 +146,7 @@ const TAB_KEYS: [KeyCheck; 12] = [
     ("timecodes", Value::is_string),
     ("activeLine", is_int),
     ("scroll", is_int),
+    ("marksSince", Value::is_string),
     ("layout", Value::is_object),
     ("active", Value::is_boolean),
     ("window", is_index),
@@ -601,6 +606,10 @@ fn current_session(cx: &mut App) -> SessionJson {
                 None => active_row(id, cx).unwrap_or(0) as i64,
             };
             tab.scroll = grid_scroll_position(id, cx).unwrap_or(0) as i64;
+            tab.marks_since = cx
+                .try_global::<RowMarksHandle>()
+                .and_then(|marks| marks.0.read(cx).since(id))
+                .map(str::to_owned);
             tab.subtitles = path.to_string_lossy().into_owned();
             tab
         })
@@ -766,6 +775,12 @@ fn media_exists(kind: &str, path: &str) -> bool {
 /// Gives a restored tab its media, to open when the tab is shown, and lists the files that are gone.
 fn restore_media(document: DocumentId, tab: &TabJson, cx: &mut App) {
     record_grid_scroll_position(document, usize::try_from(tab.scroll).unwrap_or(0), cx);
+    if let (Some(since), Some(marks)) = (&tab.marks_since, cx.try_global::<RowMarksHandle>()) {
+        let marks = marks.0.clone();
+        marks.update(cx, |marks, cx| {
+            marks.set_since(document, Some(since.clone()), cx);
+        });
+    }
     let mut found = |kind: &'static str, path: &str| {
         if path.is_empty() || media_exists(kind, path) {
             return path.to_owned();

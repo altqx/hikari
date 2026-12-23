@@ -4,4 +4,4 @@ mod rows;
 mod view;
 
 pub(super) use load::ShownFile;
-pub(super) use view::{ChangesView, show_changes};
+pub(super) use view::{ChangesView, NEXT_CHANGE, PREVIOUS_CHANGE, show_changes};

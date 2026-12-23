@@ -72,8 +72,8 @@ pub(super) fn discard_part(is_line: bool, cx: &App) -> DialogSpec {
         )
     } else {
         (
-            "source-control-discard-hunk-title",
-            "source-control-discard-hunk-question",
+            "source-control-discard-change-title",
+            "source-control-discard-change-question",
         )
     };
     danger(title, tr(cx, question), "source-control-discard")

@@ -231,9 +231,16 @@ impl ProblemMarkersStore {
 pub enum RowMarkKind {
     Added,
     Changed,
-    Removed,
-    ReviewThread { thread_id: String },
-    Noted { colour: MarkColour, note: String },
+    /// Lines were removed between this one and the one before it.
+    RemovedAbove,
+    /// Lines were removed after this one, the last.
+    RemovedBelow,
+    ReviewThread {
+        thread_id: String,
+    },
+    Noted {
+        colour: MarkColour,
+    },
 }
 
 /// A theme role a plugin colours its Grid row mark with.
@@ -251,6 +258,8 @@ pub enum MarkColour {
 pub struct RowMark {
     pub line: LineId,
     pub kind: RowMarkKind,
+    /// What the mark says when it is pointed at.
+    pub note: String,
     pub command_id: Option<Cow<'static, str>>,
 }
 

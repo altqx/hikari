@@ -165,7 +165,7 @@ fn is_hss(path: &str) -> bool {
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case("hss"))
 }
 
-fn line_of_block(block: &HssBlock) -> Option<(HssId, AssLineSnapshot)> {
+pub(crate) fn line_of_block(block: &HssBlock) -> Option<(HssId, AssLineSnapshot)> {
     macro_rules! line_with_text {
         ($block:ident, $text:expr) => {
             AssLineSnapshot {

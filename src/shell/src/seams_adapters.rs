@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{Context, Entity, EventEmitter, Global};
+use gpui::{Context, Entity, EventEmitter, Global, SharedString};
 use hikari_document::{DocumentId, LineId};
 use hikari_seams::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, EditorField, EditorFocusChannel,
@@ -418,6 +418,7 @@ pub struct ProblemsChanged {
 pub struct ProblemsEntity {
     problems: ProblemMarkersStore,
     row_marks: RowMarksStore,
+    row_marks_since: Option<SharedString>,
 }
 
 impl EventEmitter<ProblemsChanged> for ProblemsEntity {}
@@ -433,6 +434,7 @@ impl ProblemsEntity {
         Self {
             problems: ProblemMarkersStore::new(),
             row_marks: RowMarksStore::new(),
+            row_marks_since: None,
         }
     }
 
@@ -505,6 +507,25 @@ impl ProblemsEntity {
         cx: &mut Context<Self>,
     ) {
         self.row_marks.replace_source(source, marks);
+        cx.emit(ProblemsChanged {
+            problems_generation: self.problems.snapshot().generation(),
+            row_marks_generation: self.row_marks.snapshot().generation(),
+            problems_changed: false,
+            row_marks_changed: true,
+        });
+        cx.notify();
+    }
+
+    /// What the source control marks compare with, when that isn't the last commit.
+    pub fn row_marks_since(&self) -> Option<&SharedString> {
+        self.row_marks_since.as_ref()
+    }
+
+    pub fn set_row_marks_since(&mut self, since: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.row_marks_since == since {
+            return;
+        }
+        self.row_marks_since = since;
         cx.emit(ProblemsChanged {
             problems_generation: self.problems.snapshot().generation(),
             row_marks_generation: self.row_marks.snapshot().generation(),
