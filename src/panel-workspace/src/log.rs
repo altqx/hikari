@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use gpui::{
@@ -322,6 +323,10 @@ impl LogController {
         self.add(severity, title.into(), text.into(), String::new())
     }
 
+    pub fn last_entry(&self) -> Option<&LogEntry> {
+        self.entries.back()
+    }
+
     fn record_emitted_notice(&mut self, notice: LogNotice) {
         if self.emitted_notices.len() >= MAX_LOG_ENTRIES {
             self.emitted_notices.pop_front();
@@ -435,6 +440,22 @@ struct AppLogHandle(AppLog);
 
 impl Global for AppLogHandle {}
 
+type LogWatcher = Rc<dyn Fn(&LogEntry, &mut App)>;
+
+#[derive(Default)]
+struct LogWatchers(Vec<LogWatcher>);
+
+impl Global for LogWatchers {}
+
+/// Calls `watcher` with every entry of the application Log as it is stored, the ones it has already first.
+pub fn watch_app_log(cx: &mut App, watcher: impl Fn(&LogEntry, &mut App) + 'static) {
+    let stored: Vec<LogEntry> = app_log(cx).lock().entries.iter().cloned().collect();
+    for entry in &stored {
+        watcher(entry, cx);
+    }
+    cx.default_global::<LogWatchers>().0.push(Rc::new(watcher));
+}
+
 /// The installed application Log, installing it on first use.
 pub fn app_log(cx: &mut App) -> AppLog {
     if let Some(handle) = cx.try_global::<AppLogHandle>() {
@@ -467,6 +488,11 @@ pub fn app_log(cx: &mut App) -> AppLog {
                     window,
                 );
             }
+        }
+        let added = sink.lock().last_entry().cloned();
+        let watchers = cx.default_global::<LogWatchers>().0.clone();
+        for watcher in watchers {
+            added.iter().for_each(|entry| watcher(entry, cx));
         }
         cx.refresh_windows();
     });

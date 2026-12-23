@@ -524,14 +524,16 @@ impl<S: SettingsStorage> CrashReports<S> {
 
     /// Writes the current scrubbed log tail to disk inside its private folder.
     pub fn write_tail(&self) -> bool {
-        let Some(path) = &self.config.log_tail else {
-            return false;
-        };
-        if !in_private_folder(path) {
-            return false;
-        }
+        self.tail_write().is_some_and(|write| write())
+    }
+
+    /// [`Self::write_tail`] as work for another thread. `None` when the tail isn't kept.
+    pub fn tail_write(&self) -> Option<impl FnOnce() -> bool + Send + 'static> {
+        let path = self.config.log_tail.clone()?;
         let body = self.tail.join("\n");
-        write_file_atomically(path, body.as_bytes(), None).is_ok()
+        Some(move || {
+            in_private_folder(&path) && write_file_atomically(&path, body.as_bytes(), None).is_ok()
+        })
     }
 
     pub fn issue_system_text(&self, telemetry: &dyn TelemetrySink) -> String {
