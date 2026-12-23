@@ -89,6 +89,10 @@ pub enum MuxError {
     UnsupportedMtxcfgVersion {
         version: u32,
     },
+    /// The video isn't what the plan was made for any more.
+    VideoChanged {
+        file: PathBuf,
+    },
     BadQueueFile {
         reason: String,
     },

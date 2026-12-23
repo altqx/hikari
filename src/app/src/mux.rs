@@ -37,6 +37,7 @@ mod cli;
 mod fonts;
 mod hashes;
 mod hss;
+mod in_place_view;
 mod picks;
 mod presets;
 mod queue;

@@ -39,7 +39,7 @@ matroska-mux-export-recipe = Export recipe…
 matroska-mux-save-template = Save as template…
 matroska-mux-add-to-queue = Add to queue
 matroska-mux-start = Mux
-matroska-mux-edit-in-place = Edit this file in place
+matroska-mux-edit-in-place = Edit this file in place…
 matroska-mux-all = Mux all
 matroska-mux-changed = Mux changed
 matroska-mux-clear-finished = Clear finished
@@ -253,6 +253,10 @@ matroska-mux-hss-effects-left-out =
         [one] { $count } effect in this file doesn’t run here, so its lines are left out.
        *[other] { $count } effects in this file don’t run here, so their lines are left out.
     }
+matroska-mux-edit-now = Edit in place
+matroska-mux-edit-in-place-question = This changes { $file } itself. If the change doesn’t fit, the file may be left changed.
+matroska-mux-editing-in-place = Editing { $file }…
+matroska-mux-needs-full-mux = Needs a full mux
 matroska-mux-export = Export…
 matroska-mux-export-recipe-file = Recipe (.mux.hss), for other episodes to include
 matroska-mux-export-options-file = Options for mkvmerge (.options.json)
@@ -494,6 +498,7 @@ matroska-mux-queue-jobs-unreadable =
 matroska-mux-queue-not-saved = Could not save the mux queue
 matroska-mux-close-the-window-first = Another mux is open. Close it first.
 matroska-mux-job-not-opened = Could not open the mux again
+matroska-mux-error-video-changed = { $file } has changed since it was read. Choose it again.
 matroska-mux-error-bad-queue = Could not read the mux queue: { $reason }
 matroska-mux-error-bad-argument = Unknown argument { $argument }
 matroska-mux-error-missing-argument = A value is missing after { $after }

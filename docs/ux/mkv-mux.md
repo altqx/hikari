@@ -55,7 +55,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947).
   - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
   - **Chapters:** the [chapter editor](#the-chapter-editor).
-- **Edit this file in place** is in the ⋯ menu ([Edit in place](#edit-in-place)).
+- **Edit this file in place…** is in the Output tab ([Edit in place](#edit-in-place)).
 
 ### Existing tracks
 
@@ -210,12 +210,13 @@ Q944:
 
 ## Edit in place
 
-Q943. **Edit this file in place** (the Advanced view's ⋯) changes an existing MKV with `mkvpropedit`, without a remux:
+Q943. **Edit this file in place…** (the Advanced view's Output tab) changes the chosen MKV itself with `mkvpropedit`, without a remux and whatever the output's name is:
 
-- **Only for header changes:** the title, track names, languages and flags, chapters, tags, and adding, replacing or removing attachments. It is off with "Needs a full mux" when tracks are added, removed or reordered, or when the output isn't the source.
+- **Only for header changes:** the title, track names, languages, flags and tags, chapters, global tags, and adding, replacing or removing attachments. It is off with "Needs a full mux" when tracks are added, removed or reordered, or anything else is set.
 - **A warning first:** "This changes ep04.mkv itself. If the change doesn't fit, the file may be left changed." with **Edit in place** and **Cancel**.
 - **Every Default flag is set explicitly**, since mkvpropedit doesn't clear the others.
-- The check runs afterwards, as after a mux.
+- **A file that changed** since the window read it is left alone.
+- The check runs afterwards, as after a mux, and **Back** reads the file again.
 
 ## Recipes
 

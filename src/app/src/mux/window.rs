@@ -112,6 +112,8 @@ pub(super) enum Stage {
     AskingToReplace {
         for_queue: bool,
     },
+    AskingToEditInPlace,
+    EditingInPlace,
     Queuing,
     Running {
         percent: Option<u8>,
@@ -918,7 +920,7 @@ impl MuxWindow {
         }
     }
 
-    fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
+    pub(super) fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
         self.tools.is_some()
             && self.reading.is_none()
             && self.advanced.is_read(plan)
@@ -1116,7 +1118,7 @@ impl MuxWindow {
         cx.notify();
     }
 
-    fn finish(&mut self, outcome: Result<MuxRunOutcome, MuxError>) {
+    pub(super) fn finish(&mut self, outcome: Result<MuxRunOutcome, MuxError>) {
         self.stage = match outcome {
             Ok(outcome) => Stage::Finished(Box::new(outcome)),
             Err(MuxError::OutputExists { .. }) => Stage::AskingToReplace { for_queue: false },
@@ -1131,6 +1133,17 @@ impl MuxWindow {
         self.problem = Some(problem).filter(|problem| *problem != MuxError::Cancelled);
     }
 
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Finished(outcome) = mem::replace(&mut self.stage, Stage::Editing) else {
+            return;
+        };
+        let video = self.video.as_ref().map(|video| video.file.clone());
+        if let Some(edited) = video.filter(|video| *video == outcome.final_output) {
+            self.read_video(edited, window, cx);
+        }
+        cx.notify();
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Stage::Running { cancel, .. } = &self.stage {
             cancel.store(true, Ordering::SeqCst);
@@ -1142,6 +1155,7 @@ impl MuxWindow {
         match &mut self.stage {
             Stage::Editing | Stage::Finished(_) => close_window(window),
             Stage::AskingToReplace { .. }
+            | Stage::AskingToEditInPlace
             | Stage::SavingTemplate(_)
             | Stage::Exporting(_)
             | Stage::Exported(_) => {
@@ -1149,7 +1163,7 @@ impl MuxWindow {
                 self.stage = Stage::Editing;
             }
             Stage::WritingExport { cancel } => cancel.store(true, Ordering::SeqCst),
-            Stage::Queuing => {}
+            Stage::Queuing | Stage::EditingInPlace => {}
             Stage::Running { asking_to_stop, .. } => *asking_to_stop = !*asking_to_stop,
         }
         cx.notify();
@@ -1945,6 +1959,15 @@ impl MuxWindow {
                 Vec::new(),
             ),
             (Stage::Finished(outcome), _) => finished(outcome, cx),
+            (stage @ (Stage::AskingToEditInPlace | Stage::EditingInPlace), _) => {
+                let video = self.video.as_ref()?.file.file_name().unwrap_or_default();
+                let args = [("file", video.to_string_lossy().into_owned())];
+                let (role, id) = match stage {
+                    Stage::EditingInPlace => ("mux", "matroska-mux-editing-in-place"),
+                    _ => ("notice-warning", "matroska-mux-edit-in-place-question"),
+                };
+                (role, p.raw_warning, tr_args(cx, id, &args), Vec::new())
+            }
             (Stage::Exported(exported), _) => (
                 "karaoke-check",
                 p.raw_accent,
@@ -2072,7 +2095,7 @@ impl MuxWindow {
                     (FooterRole::Reject, close(cx)),
                 ]);
             }
-            Stage::Queuing => return Vec::new(),
+            Stage::Queuing | Stage::EditingInPlace => return Vec::new(),
             Stage::SavingTemplate(form) => (
                 primary_button(
                     "mux-template-save",
@@ -2100,6 +2123,23 @@ impl MuxWindow {
                 ),
                 plain_button(
                     "mux-export-cancel",
+                    tr(cx, "matroska-cancel"),
+                    true,
+                    cx,
+                    act(Self::escape),
+                )
+                .into_any_element(),
+            ),
+            Stage::AskingToEditInPlace => (
+                primary_button(
+                    "mux-edit-now",
+                    tr(cx, "matroska-mux-edit-now"),
+                    can_mux,
+                    cx,
+                    act(Self::edit_in_place),
+                ),
+                plain_button(
+                    "mux-edit-cancel",
                     tr(cx, "matroska-cancel"),
                     true,
                     cx,
@@ -2179,10 +2219,7 @@ impl MuxWindow {
                     tr(cx, "matroska-mux-back"),
                     true,
                     cx,
-                    act(|this, _, cx| {
-                        this.stage = Stage::Editing;
-                        cx.notify();
-                    }),
+                    act(Self::go_back),
                 );
                 return footer(vec![
                     (FooterRole::Accept, reveal.into_any_element()),

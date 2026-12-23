@@ -1000,7 +1000,7 @@ impl MuxWindow {
         tick.disabled(!is_known)
     }
 
-    fn output_page(&self, cx: &mut Context<Self>) -> Div {
+    fn output_page(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
         let column = || div().flex_1().min_w_0().flex().flex_col().gap(px(8.0));
         let mut more = column();
         for output in &self.advanced.outputs {
@@ -1042,7 +1042,11 @@ impl MuxWindow {
         row(cx)
             .items_start()
             .gap(px(24.0))
-            .child(column().child(self.output_step(cx)))
+            .child(
+                column()
+                    .child(self.output_step(cx))
+                    .child(self.in_place_row(plan, cx)),
+            )
             .child(more)
     }
 
@@ -1074,7 +1078,7 @@ impl MuxWindow {
                 });
             });
         let page = match self.advanced.page {
-            Page::Output => self.output_page(cx),
+            Page::Output => self.output_page(plan, cx),
             Page::Attachments => self.attachments_page(plan, window, cx),
             Page::Chapters => self.chapters_step(plan, cx),
         };

@@ -8,22 +8,22 @@ use hikari_matroska::mux::chapters::{
 };
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
+use hikari_matroska::mux::in_place::{can_edit_in_place, edit_in_place};
 use hikari_matroska::mux::presets::preset_from_plan;
+use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
 };
 #[cfg(windows)]
 use hikari_matroska::mux::runner::run_mkvmerge;
-use hikari_matroska::mux::runner::{
-    AttachmentEdit, GuiMessage, InPlaceTrackEdit, build_attachment_propedit_args,
-    build_header_propedit_args, edit_attachments_in_place, parse_gui_line,
-};
+use hikari_matroska::mux::runner::{GuiMessage, parse_gui_line};
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan, MuxError,
-    MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch, TrackType,
+    MuxMismatch, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens, TrackMismatch, TrackType,
     VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
-    font_mime_type, mkvmerge_version, parse_mkvmerge_version, verify_muxed_output,
+    find_mkvtoolnix, font_mime_type, mkvmerge_version, parse_mkvmerge_version, read_source,
+    verify_muxed_output,
 };
 use hikari_matroska::timecodes::Timecodes;
 
@@ -324,7 +324,7 @@ keep = false
 }
 
 #[test]
-fn verifier_propedit_queue_and_cli_work() {
+fn verifier_queue_and_cli_work() {
     assert_eq!(
         parse_gui_line("#GUI#progress 42%"),
         GuiMessage::Progress(42)
@@ -341,36 +341,26 @@ fn verifier_propedit_queue_and_cli_work() {
     fs::write(&sub_ass, b"[Script Info]\n").unwrap();
 
     #[cfg(unix)]
-    let (fake_merge, fake_propedit) = {
+    let fake_merge = {
         use std::os::unix::fs::PermissionsExt;
         let merge = tmp.path.join("mkvmerge");
         let script = "#!/bin/sh\necho \"mkvmerge v104.0 ('Fake') 64-bit\"\n";
         fs::write(&merge, script).unwrap();
-        let mut p = fs::metadata(&merge).unwrap().permissions();
-        p.set_mode(0o755);
-        fs::set_permissions(&merge, p).unwrap();
-
-        let prop = tmp.path.join("mkvpropedit");
-        fs::write(&prop, "#!/bin/sh\nexit 0\n").unwrap();
-        let mut p2 = fs::metadata(&prop).unwrap().permissions();
-        p2.set_mode(0o755);
-        fs::set_permissions(&prop, p2).unwrap();
-        (merge, prop)
+        fs::set_permissions(&merge, fs::Permissions::from_mode(0o755)).unwrap();
+        merge
     };
     #[cfg(windows)]
-    let (fake_merge, fake_propedit) = {
+    let fake_merge = {
         let merge = tmp.path.join("mkvmerge.cmd");
         let script = "@echo off\r\necho mkvmerge v104.0 ('Fake') 64-bit\r\n";
         fs::write(&merge, script).unwrap();
-        let prop = tmp.path.join("mkvpropedit.cmd");
-        fs::write(&prop, "@echo off\r\nexit /b 0\r\n").unwrap();
-        (merge, prop)
+        merge
     };
 
     let tools = MkvToolNixTools {
         mkvmerge: fake_merge,
         mkvextract: tmp.path.join("mkvextract"),
-        mkvpropedit: Some(fake_propedit),
+        mkvpropedit: None,
         version: NEWEST,
         bundled: false,
     };
@@ -389,40 +379,6 @@ fn verifier_propedit_queue_and_cli_work() {
         None,
         tmp.path.join("out.mkv"),
     );
-
-    let att_args = build_attachment_propedit_args(
-        &src_mkv,
-        &[
-            AttachmentEdit::Delete { uid: 9991 },
-            AttachmentEdit::Add {
-                file_path: tmp.path.join("NewFont.ttf"),
-                name: "NewFont.ttf".to_owned(),
-                mime_type: "font/ttf".to_owned(),
-                description: None,
-            },
-        ],
-    );
-    assert!(att_args.contains(&"--delete-attachment".to_owned()));
-    assert!(att_args.contains(&"=9991".to_owned()));
-    assert!(att_args.contains(&"--add-attachment".to_owned()));
-    edit_attachments_in_place(&tools, &src_mkv, &[AttachmentEdit::Delete { uid: 9991 }]).unwrap();
-
-    let hdr_args = build_header_propedit_args(
-        &src_mkv,
-        Some("New Title"),
-        &[InPlaceTrackEdit {
-            track_number_1based: 2,
-            name: Some("English".to_owned()),
-            language_bcp47: Some("en".to_owned()),
-            flags: TrackFlags {
-                default: Some(true),
-                ..TrackFlags::default()
-            },
-        }],
-        None,
-        &[],
-    );
-    assert!(hdr_args.contains(&"flag-default=1".to_owned()));
 
     let mut bad_actual = src.clone();
     bad_actual.tracks[2].from_earlier_hikarisub_mux = false;
@@ -684,4 +640,81 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
     let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}, |_| Ok(Vec::new())).unwrap_err();
     assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
+}
+
+#[test]
+fn a_video_is_edited_in_place_only_for_what_its_headers_hold() {
+    let Ok(tools) = find_mkvtoolnix(None, None) else {
+        return;
+    };
+    let tmp = TempDir::new("in-place");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let video = tmp.path.join("ep04.mkv");
+    fs::copy(fixtures.join("playback/h264-open-gop.mkv"), &video).unwrap();
+    let font = fixtures.join("attachments/HikariAttachedTest.ttf");
+    let chapters = tmp.path.join("chapters.xml");
+    let xml = "<?xml version=\"1.0\"?>\n<Chapters><EditionEntry><ChapterAtom><ChapterTimeStart>00:00:00.500000000\
+        </ChapterTimeStart><ChapterDisplay><ChapterString>Intro</ChapterString></ChapterDisplay>\
+        </ChapterAtom></EditionEntry></Chapters>";
+    fs::write(&chapters, xml).unwrap();
+
+    let first = read_source(&tools, &video, None).unwrap();
+    let plan_for = |source: &MuxSource, chapters: Option<&Path>| {
+        let inputs = MuxInputs {
+            source_file: &video,
+            source,
+            subtitles: &[],
+            hss_chapters: chapters,
+            tokens: &tokens(),
+        };
+        build_plan_from_preset(&MuxPreset::default(), inputs, tmp.path.join("out.mkv")).unwrap()
+    };
+    let mut plan = plan_for(&first, Some(&chapters));
+    assert!(can_edit_in_place(&plan, &first));
+    plan.title = Some("Episode 4".into());
+    plan.tracks[0].name = Some("Main = 1080p".into());
+    plan.tracks[0].language = Some("pt-BR".into());
+    plan.tracks[0].flags.default = Some(false);
+    plan.tracks[0].flags.original = Some(true);
+    plan.attachments.push(MuxAttachmentPlan {
+        path: font,
+        name: "Test.ttf".into(),
+        mime_type: "font/ttf".into(),
+        description: None,
+        keep: true,
+        is_font: true,
+    });
+    let edited = edit_in_place(&tools, &plan, &video, &first).unwrap();
+    assert_eq!(edited.state(), MuxJobState::Done, "{edited:?}");
+
+    let stale = edit_in_place(&tools, &plan, &video, &first);
+    assert!(matches!(stale, Err(MuxError::VideoChanged { .. })));
+    let second = read_source(&tools, &video, None).unwrap();
+    assert_eq!((second.chapter_count, second.attachments.len()), (1, 1));
+    assert_eq!(second.tracks[0].effective_language(), "pt-BR");
+    assert_eq!(second.tracks[0].flags.default, Some(false));
+
+    let mut plan = plan_for(&second, None);
+    plan.title = None;
+    plan.tracks[0].name = Some(String::new());
+    plan.chapters_choice = ChapterSourceChoice::None;
+    plan.source_attachments[0].keep = false;
+    let edited = edit_in_place(&tools, &plan, &video, &second).unwrap();
+    assert_eq!(edited.state(), MuxJobState::Done, "{edited:?}");
+    let third = read_source(&tools, &video, None).unwrap();
+    assert_eq!(
+        (third.title.clone(), third.tracks[0].name.clone()),
+        (None, None)
+    );
+    assert_eq!((third.chapter_count, third.attachments.len()), (0, 0));
+
+    let mut delayed = plan_for(&third, None);
+    delayed.tracks[0].delay_ms = Some(40);
+    let mut without_track = plan_for(&third, None);
+    without_track.tracks[0].keep = false;
+    let mut with_options = plan_for(&third, None);
+    with_options.additional_options = vec!["--no-date".into()];
+    for plan in [delayed, without_track, with_options] {
+        assert!(!can_edit_in_place(&plan, &third), "{plan:?}");
+    }
 }

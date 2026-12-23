@@ -133,6 +133,9 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
             "matroska-mux-error-mtxcfg-version",
             &[("version", version.to_string())],
         ),
+        MuxError::VideoChanged { file } => {
+            with("matroska-mux-error-video-changed", &[("file", name(file))])
+        }
         MuxError::BadQueueFile { reason } => with(
             "matroska-mux-error-bad-queue",
             &[("reason", reason.clone())],
