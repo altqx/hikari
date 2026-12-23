@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, BorrowAppContext as _, CursorStyle, Global, KeyDownEvent, KeyUpEvent, Modifiers,
-    MouseButton, SharedString, Window,
+    AnyView, App, BorrowAppContext as _, CursorStyle, FocusHandle, Global, KeyDownEvent,
+    KeyUpEvent, Modifiers, MouseButton, SharedString, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::WindowId;
@@ -19,14 +19,18 @@ pub struct VideoToolChrome {
     pub typesetting: FullscreenTypesettingChrome,
 }
 
+pub type FocusLookup = Rc<dyn Fn(&App) -> Option<FocusHandle>>;
+
 /// The panes full-screen typesetting lays around the frame: top bar, named tool rail, tool
 /// inspector, active-line box, and status row.
 #[derive(Clone)]
 pub struct FullscreenTypesettingChrome {
     pub top: AnyView,
     pub rail: AnyView,
+    pub rail_focus: FocusHandle,
     pub inspector: AnyView,
     pub line_box: AnyView,
+    pub line_text_focus: FocusLookup,
     pub status: AnyView,
 }
 

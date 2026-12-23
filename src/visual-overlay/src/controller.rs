@@ -128,7 +128,8 @@ pub struct VisualToolsController {
     shelf: ToolShelf,
     host: VisualHostState,
     viewport: VideoViewport,
-    viewport_needs_reset: bool,
+    tool_needs_reset: bool,
+    tool_fonts: u64,
     left_down: bool,
     right_down: bool,
     middle_down: bool,
@@ -155,7 +156,8 @@ impl VisualToolsController {
             shelf: ToolShelf::default(),
             host: VisualHostState::new(shell),
             viewport: VideoViewport::default(),
-            viewport_needs_reset: false,
+            tool_needs_reset: false,
+            tool_fonts: 0,
             left_down: false,
             right_down: false,
             middle_down: false,
@@ -423,6 +425,14 @@ impl VisualToolsController {
         self.host.shape_presets.tiered()
     }
 
+    pub(crate) fn has_project_shapes(&self) -> bool {
+        self.host.shape_presets.has_project()
+    }
+
+    pub(crate) fn has_project_tags(&self) -> bool {
+        self.host.all_tags_settings.has_project()
+    }
+
     /// Every tag definition, including the user's own that a project tag of the same name hides.
     pub fn all_tags_settings(&self) -> &[AllTagsSetting] {
         self.host.all_tags_settings.tiered()
@@ -647,8 +657,13 @@ impl VisualToolsController {
 
         self.follow_document(cx);
 
-        if self.viewport_needs_reset && !self.gesture_active() {
-            self.viewport_needs_reset = false;
+        self.host.sync_from_app(cx);
+        let fonts = self.host.fonts.generation;
+        self.tool_needs_reset |= std::mem::replace(&mut self.tool_fonts, fonts) != fonts
+            && self.family == Family::Perspective;
+
+        if self.tool_needs_reset && !self.gesture_active() {
+            self.tool_needs_reset = false;
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             self.tool.reset(&mut bridge);
             bridge.flush_preview(Some(self.tool.as_ref()));
@@ -713,7 +728,7 @@ impl VisualToolsController {
             return;
         }
         sync_video_view(&mut self.host.view, viewport);
-        self.viewport_needs_reset |= picture_changed(&before, viewport)
+        self.tool_needs_reset |= picture_changed(&before, viewport)
             || zoom_changed(&before, viewport) && !keeps_its_work_while_zooming(self.family);
         self.host.dirty_overlay = true;
     }
@@ -1875,10 +1890,10 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
         ] {
             let mut tools = VisualToolsController::new(WindowId(0));
             tools.sync_viewport(&shown());
-            tools.viewport_needs_reset = false;
+            tools.tool_needs_reset = false;
             tools.family = family;
             tools.sync_viewport(&now);
-            assert_eq!(tools.viewport_needs_reset, resets, "{family:?}");
+            assert_eq!(tools.tool_needs_reset, resets, "{family:?}");
         }
     }
 

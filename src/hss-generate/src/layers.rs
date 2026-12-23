@@ -1,12 +1,12 @@
 use crate::fields::{field, flag, has_flag, read, source_alone, values};
 use crate::{Inputs, Made, generated_line};
 use hikari_hss::{
-    EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, format_hss_number,
-    is_valid_ass_colour, parse_hss_number,
+    EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, MadePlace,
+    format_hss_number, is_valid_ass_colour, parse_hss_number,
 };
 use hikari_visual_tools::{
-    Colour, GlowLayer, LayerOptions, LayerProblem, MAX_GLOWS, MAX_SHADOW_STEPS, UnderBorder,
-    apply_layer_plan, decode_colour, plan_layers,
+    Colour, GlowLayer, LayerOptions, LayerPart, LayerProblem, MAX_GLOWS, MAX_SHADOW_STEPS,
+    UnderBorder, apply_layer_plan, decode_colour, plan_layers,
 };
 
 /// Stands for the Line's own colour.
@@ -202,13 +202,25 @@ pub(crate) fn lines(
     let mut document = source_alone(source, ctx)?;
     let shown = document.lines().filter(|line| !line.comment);
     let shown = shown.map(|line| line.id).collect();
+    let mut parts = Vec::new();
     match plan_layers(&document, &shown, &options, None) {
         Ok(plan) => {
             apply_layer_plan(&mut document, &plan);
+            let built = plan.sources.into_iter();
+            parts.extend(built.flat_map(|source| source.layers.parts));
         }
         Err(LayerProblem::NoLines) => {}
         Err(problem) => return Err(failure(problem)),
     }
-    let made = document.lines().map(|line| generated_line(line));
+    let place = MadePlace::new(effect.id.clone());
+    let places = parts.into_iter().map(|part| match part {
+        LayerPart::Glow(number) => place.clone().number("glow", number),
+        LayerPart::Shadow(number) => place.clone().number("shadow", number),
+        LayerPart::SecondBorder => place.clone().word("second-border"),
+        LayerPart::Border => place.clone().word("border"),
+    });
+    let places = places.chain([place.clone().word("text")]);
+    let made = document.lines().zip(places);
+    let made = made.map(|(line, place)| generated_line(line).at(place));
     Ok(Some(made.collect()))
 }

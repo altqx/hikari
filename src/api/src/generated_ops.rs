@@ -42,6 +42,11 @@ fn refused(why: &GeneratedEditError) -> ApiResult {
             "The Lines of this source aren't made for the Document as it is now. Try again in a moment.",
             json!({ "reason": "not_made", "block": block.as_str() }),
         ),
+        GeneratedEditError::NoPlace(line) => (
+            errors::REFUSED,
+            "The block doesn't say what this Line is for, so it can only be baked.",
+            json!({ "reason": "no_place", "line": line.0 }),
+        ),
         GeneratedEditError::Id(_) => (
             errors::UNAVAILABLE,
             "The system gave no random numbers.",

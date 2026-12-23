@@ -3,29 +3,34 @@ use std::rc::Rc;
 use gpui::accesskit;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FillOptions, FillRule,
-    FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, LineJoin, MouseButton, PathBuilder,
-    PathStyle, Pixels, Point, Render, Rgba, SharedString, StrokeOptions, Subscription, Window,
-    canvas, div, point, prelude::*, px, size,
+    FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, LineJoin, MouseButton, MouseDownEvent,
+    PathBuilder, PathStyle, Pixels, Point, Render, Rgba, ScrollHandle, SharedString, StrokeOptions,
+    Subscription, Window, canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ControlColours, FieldInput, Segment, SegmentedButtons, TextField,
-    ToolButton, padded_text_area, rgba,
+    BODY_TEXT, Button, ControlColours, FieldInput, Segment, SegmentedButtons, TextField, TierChip,
+    TierTransfer, ToolButton, padded_text_area, rgba,
 };
 use hikari_shell::{
     CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
     LocaleDirectionExt as _, Modality, TextMenu, colour_to_rgba, open_dialog_window,
 };
 use hikari_visual_tools::{
-    ShapeNameCheck, ShapesEdition, Tier, default_shape_presets, script::line_text,
+    ClashChoice, ShapeNameCheck, ShapePreset, ShapesEdition, Tier, default_shape_presets,
+    script::line_text,
 };
 
 use crate::dialog_kit::{DialogHandle, InputsHome, ask, history_buttons, question_button};
 use crate::host::editable_session_entity;
+use crate::tiered_editor::{
+    EditorWords, TieredEditor, is_menu_key, more_button, new_item_button, open_tier_menu,
+    settings_tier,
+};
 use crate::views::{translate, translate_count};
-use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
+use crate::widgets::{BoundsCell, MenuButton, Palette, icon};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of, visual_tools};
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
@@ -532,7 +537,8 @@ pub struct ShapesWindow {
     name_error: String,
     taken: String,
     text_error: String,
-    more_at: Option<Point<Pixels>>,
+    list_scroll: ScrollHandle,
+    more_menu: MenuButton,
     more_cell: BoundsCell,
     asking: bool,
     _subs: Vec<Subscription>,
@@ -541,6 +547,93 @@ pub struct ShapesWindow {
 impl Focusable for ShapesWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.list_focus.clone()
+    }
+}
+
+impl TieredEditor for ShapesWindow {
+    type Item = ShapePreset;
+    const WORDS: EditorWords = EditorWords {
+        clash_dialog: "shapeClashes",
+        save_list: "shapes",
+        copy_title: "visual-tools-copy-shape",
+        move_title: "visual-tools-move-shape",
+        project_has_it: "visual-tools-the-project-already-has-a-411b24b9",
+        you_have_it: "visual-tools-you-already-have-a-shape",
+        restore: "visual-tools-restore-default-shapes-e0f0ed90",
+    };
+
+    fn items(&self) -> &[ShapePreset] {
+        self.edition.presets()
+    }
+
+    fn selection(&self) -> i32 {
+        self.edition.selection()
+    }
+
+    fn more_menu(&mut self) -> &mut MenuButton {
+        &mut self.more_menu
+    }
+
+    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.name_error.is_empty() {
+            let name = self.inputs(window, cx).name.read(cx).value().to_string();
+            self.name_left(name, window, cx);
+        }
+        !self.asking
+    }
+
+    fn add_to(&mut self, tier: Tier, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
+        let line = active_line_text(self.shell, cx);
+        self.edition.add_shape(&line, tier);
+        self.kept(cx);
+        self.show_fields(cx);
+        self.edit_name(window, cx);
+    }
+
+    fn send(&mut self, transfer: TierTransfer, clash: &ClashChoice, cx: &mut Context<Self>) {
+        let moves = transfer == TierTransfer::Move;
+        self.edition
+            .send_to_other_tier(moves, clash, &clash.new_name);
+        self.kept(cx);
+        self.show_fields(cx);
+    }
+
+    fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.own_count();
+        let first = if own > 0 {
+            translate_count(cx, "visual-tools-your-shape-s-are-removed", own)
+        } else {
+            translate(cx, "visual-tools-the-five-default-shapes-come").to_string()
+        };
+        let undo = translate(cx, "visual-tools-undo-brings-yours-back-while");
+        let spec = DialogSpec::new("shapesRestore", TITLE)
+            .message(translate(cx, "visual-tools-restore-the-default-shapes"))
+            .detail(format!("{first} {undo}"))
+            .buttons(vec![
+                question_button(
+                    "restore",
+                    "visual-tools-restore-defaults",
+                    DialogButtonRole::Danger,
+                ),
+                question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
+            ]);
+        ask(spec, window, cx, |this, accepted, _, cx| {
+            if accepted {
+                this.edition.restore_defaults(default_shape_presets());
+                this.kept(cx);
+                this.show_fields(cx);
+            }
+        });
+    }
+
+    fn undo_all(&mut self, cx: &mut Context<Self>) {
+        if self.edition.undo_all() {
+            self.kept(cx);
+        }
+        self.show_fields(cx);
     }
 }
 
@@ -562,6 +655,8 @@ impl ShapesWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let published = edition.revision();
+        let list_scroll = ScrollHandle::new();
+        list_scroll.scroll_to_item(usize::try_from(edition.selection()).unwrap_or(0));
         Self {
             shell,
             host,
@@ -576,7 +671,8 @@ impl ShapesWindow {
             name_error: String::new(),
             taken: String::new(),
             text_error: String::new(),
-            more_at: None,
+            list_scroll,
+            more_menu: MenuButton::default(),
             more_cell: BoundsCell::default(),
             asking: false,
             _subs: Vec::new(),
@@ -673,6 +769,9 @@ impl ShapesWindow {
         self.name_error.clear();
         self.text_error.clear();
         self.fields_stale = true;
+        if let Some(row) = self.selected_row() {
+            self.list_scroll.scroll_to_item(row);
+        }
         cx.notify();
     }
 
@@ -757,43 +856,6 @@ impl ShapesWindow {
         });
     }
 
-    /// Asks about a refused name first; `false` while that question is open.
-    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.name_error.is_empty() {
-            let name = self.inputs(window, cx).name.read(cx).value().to_string();
-            self.name_left(name, window, cx);
-        }
-        !self.asking
-    }
-
-    fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let own = self.own_count();
-        let first = if own > 0 {
-            translate_count(cx, "visual-tools-your-shape-s-are-removed", own)
-        } else {
-            translate(cx, "visual-tools-the-five-default-shapes-come").to_string()
-        };
-        let undo = translate(cx, "visual-tools-undo-brings-yours-back-while");
-        let spec = DialogSpec::new("shapesRestore", TITLE)
-            .message(translate(cx, "visual-tools-restore-the-default-shapes"))
-            .detail(format!("{first} {undo}"))
-            .buttons(vec![
-                question_button(
-                    "restore",
-                    "visual-tools-restore-defaults",
-                    DialogButtonRole::Danger,
-                ),
-                question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
-            ]);
-        ask(spec, window, cx, |this, accepted, _, cx| {
-            if accepted {
-                this.edition.restore_defaults(default_shape_presets());
-                this.kept(cx);
-                this.show_fields(cx);
-            }
-        });
-    }
-
     fn text_typed(&mut self, text: &str, cx: &mut Context<Self>) {
         if text == self.edition.current().shape {
             return;
@@ -823,17 +885,6 @@ impl ShapesWindow {
         }
         self.edition.select(index);
         self.show_fields(cx);
-    }
-
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.name_settled(window, cx) {
-            return;
-        }
-        let line = active_line_text(self.shell, cx);
-        self.edition.add_shape(&line, Tier::Mine);
-        self.kept(cx);
-        self.show_fields(cx);
-        self.edit_name(window, cx);
     }
 
     fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -897,11 +948,17 @@ impl ShapesWindow {
         self.show_fields(cx);
     }
 
-    fn undo_all(&mut self, cx: &mut Context<Self>) {
-        if self.edition.undo_all() {
-            self.kept(cx);
-        }
-        self.show_fields(cx);
+    fn has_project(&self, cx: &mut App) -> bool {
+        visual_tools(self.shell, cx).read(cx).has_project_shapes()
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        usize::try_from(self.edition.selection()).ok()
+    }
+
+    fn selected_row_corner(&self) -> Option<Point<Pixels>> {
+        let row = self.list_scroll.bounds_for_item(self.selected_row()?)?;
+        Some(row.bottom_left() + self.list_scroll.offset())
     }
 
     fn own_count(&self) -> usize {
@@ -922,10 +979,6 @@ impl ShapesWindow {
         let in_list = self.list_focus.is_focused(window);
         let selection = self.edition.selection();
         match ks.key.as_str() {
-            "escape" if self.more_at.is_some() => {
-                self.more_at = None;
-                cx.notify();
-            }
             "escape" if self.is_column() => self.close_editor(window, cx),
             "z" | "y" if ctrl && typing => {}
             "z" if ctrl && !ks.modifiers.shift => self.undo(window, cx),
@@ -934,6 +987,11 @@ impl ShapesWindow {
             "enter" if in_list && self.is_column() => self.close_editor(window, cx),
             "up" if in_list => self.select_row(selection - 1, cx),
             "down" if in_list => self.select_row(selection + 1, cx),
+            _ if in_list && is_menu_key(ev) && self.has_project(cx) => {
+                if let Some(at) = self.selected_row_corner() {
+                    open_tier_menu(self, at, window, cx);
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -942,6 +1000,20 @@ impl ShapesWindow {
 
 fn heading(text: SharedString) -> Div {
     div().font_weight(gpui::FontWeight::SEMIBOLD).child(text)
+}
+
+fn tier_heading(tier: Tier, p: &Palette, cx: &App) -> Div {
+    let text = match tier {
+        Tier::Project => "visual-tools-this-project",
+        Tier::Mine => "visual-tools-yours-b3df9224",
+    };
+    heading(translate(cx, text))
+        .flex()
+        .flex_row_for(p.dir)
+        .ps_for(p.dir, px(8.0))
+        .pt(px(6.0))
+        .pb(px(2.0))
+        .text_color(p.muted)
 }
 
 fn rule(p: &Palette) -> Div {
@@ -984,9 +1056,13 @@ impl ShapesWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
             .flex()
             .flex_col();
+        let has_project = self.has_project(cx);
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
         let yours = translate(cx, "visual-tools-yours-10a84507");
+        let mut tier_above = None;
         for (i, preset) in self.edition.presets().iter().enumerate() {
             let selected = i as i32 == selection;
             let own = !defaults.contains(&preset.name);
@@ -1018,7 +1094,20 @@ impl ShapesWindow {
                     if !this.asking {
                         this.select_row(i as i32, cx);
                     }
-                }));
+                }))
+                .when(has_project, |row| {
+                    row.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            if !this.asking {
+                                this.select_row(i as i32, cx);
+                                open_tier_menu(this, ev.position, window, cx);
+                            }
+                        }),
+                    )
+                });
             if selected {
                 row = row.bg(p.select).child(
                     div()
@@ -1045,7 +1134,13 @@ impl ShapesWindow {
                         .when(selected, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                         .child(SharedString::from(preset.name.clone())),
                 );
-            if own {
+            let tier = preset.mark.tier;
+            if has_project {
+                row = row.children(i18n.as_ref().map(|i18n| {
+                    TierChip::new(("shape-row-tier", i), i18n, settings_tier(tier))
+                        .disabled(preset.mark.hidden)
+                }));
+            } else if own {
                 row = row.child(
                     div()
                         .text_size(px(11.0))
@@ -1053,7 +1148,13 @@ impl ShapesWindow {
                         .child(yours.clone()),
                 );
             }
-            rows = rows.child(row);
+            let starts_tier = has_project && tier_above.replace(tier) != Some(tier);
+            rows = rows.child(
+                div()
+                    .flex_shrink_0()
+                    .when(starts_tier, |d| d.child(tier_heading(tier, &p, cx)))
+                    .child(row),
+            );
         }
 
         let can_remove = self.edition.can_remove();
@@ -1062,17 +1163,18 @@ impl ShapesWindow {
         } else {
             translate(cx, "visual-tools-the-list-keeps-at-least-193c045a")
         };
-        let more_cell = self.more_cell.clone();
         let footer = div()
             .m(px(4.0))
             .flex()
             .flex_row_for(p.dir)
             .items_center()
             .gap(px(2.0))
-            .child(
-                ToolButton::new("shapes-add", "add", translate(cx, "visual-tools-new-shape"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-            )
+            .children(new_item_button(
+                "shapes-add",
+                translate(cx, "visual-tools-new-shape"),
+                has_project,
+                cx,
+            ))
             .child(
                 ToolButton::new(
                     "shapes-duplicate",
@@ -1092,27 +1194,13 @@ impl ShapesWindow {
                 .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .relative()
-                    .child(bounds_probe(self.more_cell.clone(), None))
-                    .child(
-                        ToolButton::new(
-                            "shapes-more",
-                            "panel-menu",
-                            translate(cx, "visual-tools-more-options"),
-                        )
-                        .checked(self.more_at.is_some())
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if this.name_settled(window, cx) {
-                                    this.more_at = Some(below(more_cell.get()));
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    ),
-            );
+            .child(more_button(
+                "shapes-more",
+                self,
+                &self.more_cell.clone(),
+                has_project,
+                cx,
+            ));
 
         let box_el = if self.is_column() {
             div().w_full().h(px(200.0))
@@ -1343,7 +1431,7 @@ impl Render for ShapesWindow {
                 .child(preview)
         };
 
-        let mut root = div()
+        div()
             .id("shapes-edition")
             .text_align_for(p.dir)
             .on_key_down(cx.listener(Self::on_key))
@@ -1352,44 +1440,7 @@ impl Render for ShapesWindow {
             .when(!column_mode, |d| {
                 d.flex_grow_1().min_h_0().flex().flex_col()
             })
-            .child(content);
-
-        if let Some(at) = self.more_at {
-            let mut restore = MenuEntry::new(translate(
-                cx,
-                "visual-tools-restore-default-shapes-e0f0ed90",
-            ));
-            restore.icon = Some("restore-default".into());
-            let mut undo_all = MenuEntry::new(translate(cx, "visual-tools-undo-all-changes"));
-            undo_all.icon = Some("undo".into());
-            undo_all.separator_before = true;
-            let this = cx.entity().downgrade();
-            let close = this.clone();
-            root = root.child(popup_menu(
-                "shapes-more-menu",
-                at,
-                vec![restore, undo_all],
-                Rc::new(move |ix, window, cx| {
-                    let _ = this.update(cx, |w, cx| {
-                        if ix == 0 {
-                            w.ask_restore(window, cx);
-                        } else {
-                            w.undo_all(cx);
-                        }
-                    });
-                }),
-                None,
-                Rc::new(move |_, cx| {
-                    let _ = close.update(cx, |w, cx| {
-                        w.more_at = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-        root
+            .child(content)
     }
 }
 

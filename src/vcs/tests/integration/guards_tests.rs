@@ -5,7 +5,7 @@ use std::{fs, io};
 
 use hikari_vcs::{
     FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StagedAgain, StashedWork,
-    TrustMode, VcsProblem, branch_name_problem, starter_gitignore,
+    TrustMode, VcsPort as _, VcsProblem, branch_name_problem, starter_gitignore,
 };
 
 pub(crate) struct Repo {
@@ -435,6 +435,27 @@ fn what_was_staged_is_staged_again_after_a_switch() {
     let entry = repo.entry("ep01.ass").unwrap();
     assert_eq!((entry.index_status, entry.worktree_status), ('M', 'M'));
     assert_eq!(repo.read("ep01.ass"), "staged\nedited\n");
+}
+
+#[test]
+fn a_stash_names_its_changed_and_its_new_files() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("a.ass", "one\n");
+    repo.commit(&["a.ass"]);
+    repo.write("a.ass", "two\n");
+    repo.write("new.ass", "new\n");
+    repo.git(&["stash", "push", "-q", "--include-untracked"]);
+    let stash = &git.stashes(root).unwrap()[0];
+    let files = git.files_in_stash(root, &stash.commit).unwrap();
+    let texts = files.iter().map(|(commit, file)| {
+        let path = root.join(&file.path);
+        let shown = git.show(&path.to_string_lossy(), commit).unwrap();
+        (&*file.path, shown.text)
+    });
+    let expected = [("a.ass", "two\n"), ("new.ass", "new\n")];
+    let expected = expected.map(|(path, text)| (path, text.to_owned()));
+    assert_eq!(texts.collect::<Vec<_>>(), expected);
 }
 
 #[test]

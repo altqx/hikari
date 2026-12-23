@@ -3,6 +3,7 @@ use gpui::{
     Styled as _, Window, accesskit, div, prelude::*, px,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_shell::controls::with_tooltip;
 use hikari_shell::font_checks::font_family_substitute;
 use hikari_shell::{
     I18nEntity, LocaleDirectionExt as _, TypeRole, UiFont, active_theme, colour_to_rgba,
@@ -266,11 +267,15 @@ pub(crate) fn style_row(
         );
     }
     let unapplied_dot = unapplied.then(|| {
+        let tip = opts.i18n.read(cx).get("styles-changes-not-applied");
+        let hovered = div().id("styleUnapplied").absolute().inset(px(-4.0));
         div()
+            .relative()
             .flex_none()
             .size(px(6.0))
             .rounded(px(3.0))
             .bg(colour_to_rgba(roles.accent()))
+            .child(with_tooltip(hovered, Some(tip.into_owned().into())))
     });
     let count = row.lines.filter(|_| opts.trailing_count).map(|lines| {
         div()

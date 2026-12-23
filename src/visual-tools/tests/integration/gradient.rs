@@ -1,5 +1,5 @@
 use hikari_visual_tools::gradient::{
-    LineIn, Mode, Problem, Spec, TagStops, by_char_text, strip_shapes,
+    LineIn, Mode, Problem, Spec, TagStops, by_char_text, strip_shapes, strips,
 };
 use hikari_visual_tools::gradient_geometry::{
     MaskFrame, Point, Rect, Shape, as_rect, box_mask, linear_frame, positive_region, rect_contour,
@@ -312,4 +312,29 @@ fn by_char_text_filters_unknown_tag_keys_without_panicking() {
     let out = by_char_text(&mixed, &line, None).unwrap();
     assert!(out.contains("\\bord1"));
     assert!(out.contains("\\bord3"));
+}
+
+#[test]
+fn strips_cover_the_gradients_way_from_end_to_end() {
+    let clipped = "{\\clip(m 0 0 l 100 0 100 100 0 100)}abc";
+    let line = line_in(clipped, Some(rect(0.0, 0.0, 100.0, 100.0)));
+    for mode in [Mode::Rect, Mode::Rotated, Mode::Skew, Mode::ClipEdge] {
+        let spec = Spec {
+            mode,
+            start: pt(0.0, 0.0),
+            end: pt(100.0, 0.0),
+            strip: 10.0,
+            overlap: 3.0,
+            tags: vec![TagStops {
+                key: "blur".to_owned(),
+                from: Value::scalar(0.0),
+                to: Value::scalar(9.0),
+            }],
+            ..Spec::default()
+        };
+        let made = strips(&spec, &line).unwrap();
+        assert_eq!(made[0].from, 0.0, "{mode:?}");
+        assert_eq!(made[made.len() - 1].to, 1.0, "{mode:?}");
+        assert!(made.windows(2).all(|two| two[0].to == two[1].from));
+    }
 }

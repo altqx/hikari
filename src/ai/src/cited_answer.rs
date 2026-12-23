@@ -1,4 +1,3 @@
-use crate::search_suggestions::parse_search_suggestions;
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,60 +88,5 @@ pub fn site_of(raw_url: &str) -> String {
         raw_url.to_owned()
     } else {
         trimmed.to_owned()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchSuggestionChipView {
-    pub text: String,
-    pub url: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SearchSuggestionsViewModel {
-    pub chips: Vec<SearchSuggestionChipView>,
-    pub light_logo_data_url: String,
-    pub dark_logo_data_url: String,
-}
-
-impl SearchSuggestionsViewModel {
-    pub fn is_empty(&self) -> bool {
-        self.chips.is_empty()
-    }
-
-    pub fn surface_color_rgb(dark: bool) -> (u8, u8, u8) {
-        if dark {
-            (0x1f, 0x1f, 0x1f)
-        } else {
-            (0xfa, 0xfa, 0xfa)
-        }
-    }
-}
-
-pub fn search_suggestions_view(html: &str) -> SearchSuggestionsViewModel {
-    let Some(parts) = parse_search_suggestions(html) else {
-        return SearchSuggestionsViewModel::default();
-    };
-    let svg_data_url = |svg: &str| {
-        if svg.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "data:image/svg+xml;base64,{}",
-                hikari_base64::encode(svg.as_bytes())
-            )
-        }
-    };
-    SearchSuggestionsViewModel {
-        chips: parts
-            .chips
-            .into_iter()
-            .map(|c| SearchSuggestionChipView {
-                text: c.text,
-                url: c.url,
-            })
-            .collect(),
-        light_logo_data_url: svg_data_url(&parts.light_logo),
-        dark_logo_data_url: svg_data_url(&parts.dark_logo),
     }
 }

@@ -2,7 +2,7 @@ use crate::fields::{field, read, source_alone};
 use crate::{Inputs, Made, generated_line};
 use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{FrameAnimations, LegacyTimebase, split_into_frames};
-use hikari_hss::{EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock};
+use hikari_hss::{EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, MadePlace};
 use hikari_motion_data::FrameTimes;
 
 const ANIMATIONS: &str = "animations";
@@ -51,6 +51,12 @@ pub(crate) fn lines(
     session.set_selection(Selection::single(line.id));
     split_into_frames(&mut session, &timebase(times, end_ms), animations, None)
         .map_err(|_| GeneratorFailure::Field("source".to_owned()))?;
-    let made = session.document().lines();
-    Ok(Some(made.map(|line| generated_line(line)).collect()))
+    let from_start = |time: i64| time - line.start.value.microseconds();
+    let made = session.document().lines().map(|made| {
+        let (start, end) = (made.start.value, made.end.value);
+        let (start, end) = (start.microseconds(), end.microseconds());
+        let place = MadePlace::new(effect.id.clone());
+        generated_line(made).at(place.stretch("time", from_start(start), from_start(end)))
+    });
+    Ok(Some(made.collect()))
 }

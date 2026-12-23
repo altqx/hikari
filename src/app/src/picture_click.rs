@@ -71,7 +71,7 @@ impl Click {
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
         let video = live_video(cx)?;
         let size = video.metadata()?;
-        let (width, height) = (size.width.try_into().ok()?, size.height.try_into().ok()?);
+        let (width, height) = (size.width, size.height);
         Some(Self {
             document: workspace.session(document, cx)?.document().clone(),
             view,
