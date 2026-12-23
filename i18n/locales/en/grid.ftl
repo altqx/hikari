@@ -439,6 +439,9 @@ grid-couldnt-make-lines = ! { $reason }
 # Tooltip of a line's generated lines after their eye was closed
 grid-hidden-in-the-preview = Hidden in the preview; exports keep it
 
+# In the menu of a generated line that was changed by hand
+grid-undo-this-change = Undo this change
+
 # What made lines, after their number. $class is a template keyword such as “syl”
 grid-made-by-template = template { $class }
 

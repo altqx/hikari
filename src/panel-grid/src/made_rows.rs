@@ -5,11 +5,14 @@ use gpui::{
     App, Bounds, Context, Entity, Font, Keystroke, Modifiers, Pixels, SharedString, TextAlign,
     Window, WindowTextSystem, point, px, size,
 };
-use hikari_grid_core::{FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool};
+use hikari_grid_core::{FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool, line_state};
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
-use hikari_hss_session::{GeneratedView, Generator, HssBinding, SourceState};
+use hikari_hss_session::{GeneratedView, Generator, HssBinding, SlowSource, SourceState};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_shell::{CommandRegistry, TOGGLE_GENERATED_IN_PICTURE, generator_failure_text};
+use hikari_shell::{
+    CommandRegistry, LiteralMenuItem, MenuItem, SlowSources, TOGGLE_GENERATED_IN_PICTURE,
+    generator_failure_text, slow_line_label,
+};
 use hikari_subtitle::LineId;
 use hikari_theme::Colour;
 use serde_json::json;
@@ -26,14 +29,14 @@ use crate::view::{
 /// Asks to bake a generated Line, with `{"line": source, "index": Line}` and what to do afterwards:
 /// `"then"`, a command, or `"key"` and `"text"`, a key press.
 pub const ASK_BAKE: &str = "hss.generated.ask_bake";
+const UNDO_CHANGE: &str = "hss.generated.undo_change";
 const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const MADE_LINE_ALPHA: u8 = 153;
 const MADE_NUMBER: &str = "↳";
 const LABEL_PAD: f32 = 7.0;
 const LABEL_ARROW: f32 = 12.0;
 const LABEL_GAP: f32 = 8.0;
-const LABEL_EYE: f32 = 12.0;
-const LABEL_EYE_ROOM: f32 = LABEL_EYE + 5.0;
+const LABEL_ICON_ROOM: f32 = 17.0;
 const LABEL_UNSEEN_ALPHA: u8 = 140;
 const LABEL_MARGIN_Y: f32 = 3.0;
 const LABEL_SHARE: f32 = 0.6;
@@ -62,6 +65,7 @@ pub(crate) struct MadeLabel {
     ink: Colour,
     /// Whether the picture shows its Lines; `None` without Lines.
     seen: Option<bool>,
+    slow: bool,
 }
 
 impl MadeLabel {
@@ -105,11 +109,16 @@ impl MadeLabel {
             let icon = if seen { SEEN_ICON } else { UNSEEN_ICON };
             paint_source_glyph(window, label, LABEL_PAD, icon, ink, cx);
         }
+        if self.slow {
+            let right = LABEL_PAD + self.seen.map_or(0.0, |_| LABEL_ICON_ROOM);
+            paint_source_glyph(window, label, right, SLOW_ICON, palette.warning, cx);
+        }
     }
 }
 
 const SEEN_ICON: &str = "hikari/icons/show.svg";
 const UNSEEN_ICON: &str = "hikari/icons/hide.svg";
+const SLOW_ICON: &str = "hikari/icons/render-cost.svg";
 
 fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     Bounds::new(
@@ -130,6 +139,7 @@ pub(crate) struct MadeRuns {
     words: HashMap<LineId, MadeWords>,
     label_widths: HashMap<LineId, f32>,
     unseen: BTreeSet<HssId>,
+    slow: Arc<SlowSources>,
     generation: u64,
     cursor: Option<MadeRow>,
 }
@@ -150,6 +160,20 @@ impl MadeRuns {
     fn is_seen(&self, source: LineId) -> bool {
         let info = self.info.get(&source);
         info.is_none_or(|info| !self.unseen.contains(&info.id))
+    }
+
+    fn slow(&self, source: LineId) -> Option<&SlowSource> {
+        let making = matches!(self.state(source), Some(SourceState::Making { .. }));
+        let slow = self.slow.get(&self.info.get(&source)?.id);
+        slow.filter(|_| !making)
+    }
+
+    /// Whether the user changed this Line after it was made.
+    pub(crate) fn is_changed(&self, row: MadeRow) -> bool {
+        let info = self.info.get(&row.source);
+        let made = info.and_then(|info| self.view.made.get(&info.id));
+        let origin = made.and_then(|made| made.origins.get(row.index));
+        origin.is_some_and(|origin| origin.change.is_some())
     }
 
     fn line(&self, row: MadeRow) -> Option<&GeneratedAssLine> {
@@ -273,6 +297,14 @@ impl GridView {
         if self.made.unseen != unseen {
             self.made.unseen = unseen;
             self.made.generation += 1;
+            self.made.words.clear();
+            cx.notify();
+        }
+    }
+
+    pub fn set_slow_sources(&mut self, slow: Arc<SlowSources>, cx: &mut Context<Self>) {
+        if self.made.slow != slow {
+            self.made.slow = slow;
             self.made.words.clear();
             cx.notify();
         }
@@ -429,12 +461,7 @@ impl GridView {
         only: bool,
         cx: &mut Context<Self>,
     ) {
-        let label = self.made_label_box(source);
-        let has_eye = self.filter.made_fold_state(source) != FoldState::NotRunFirst;
-        let on_eye = has_eye
-            && label
-                .is_some_and(|label| x >= f32::from(label.right()) - LABEL_PAD - LABEL_EYE_ROOM);
-        if on_eye {
+        if self.has_eye(source) && self.label_icon_at(source, x) == Some(0) {
             let args = json!({ "line": source.0, "only": only });
             cx.defer(move |cx| {
                 let _ =
@@ -447,6 +474,26 @@ impl GridView {
         } else {
             self.toggle_made_run(source, cx);
         }
+    }
+
+    fn has_eye(&self, source: LineId) -> bool {
+        self.filter.made_fold_state(source) != FoldState::NotRunFirst
+    }
+
+    /// Which icon of the label is at `x`, counted from its right end.
+    fn label_icon_at(&self, source: LineId, x: f32) -> Option<usize> {
+        let label = self.made_label_box(source)?;
+        let from_right = f32::from(label.right()) - LABEL_PAD - x;
+        Some((from_right.max(0.0) / LABEL_ICON_ROOM) as usize)
+    }
+
+    /// The source whose slow-to-play warning is at this point.
+    pub(crate) fn slow_warning_at(&self, x: f32, proxy_row: usize) -> Option<LineId> {
+        let source = self.line_at_row(proxy_row)?;
+        self.made_label_at(x, proxy_row)?;
+        self.made.slow(source)?;
+        let place = usize::from(self.has_eye(source));
+        (self.label_icon_at(source, x) == Some(place)).then_some(source)
     }
 
     fn open_what_fixes(
@@ -513,7 +560,13 @@ impl GridView {
             });
             named.collect()
         });
-        self.made.words.extend(words);
+        for (source, mut words) in words {
+            if let Some(slow) = self.made.slow(source) {
+                let slow = slow_line_label(slow, cx);
+                words.spoken = format!("{}\n{slow}", words.spoken).into();
+            }
+            self.made.words.insert(source, words);
+        }
     }
 
     pub(crate) fn forget_made_labels(&mut self) {
@@ -529,6 +582,7 @@ impl GridView {
         let failed = matches!(self.made.state(source), Some(SourceState::Failed(_)));
         let fold = self.filter.made_fold_state(source);
         let seen = (fold != FoldState::NotRunFirst).then(|| self.made.is_seen(source));
+        let slow = self.made.slow(source).is_some();
         let folded = match fold {
             FoldState::Folded if !failed => Some(true),
             FoldState::Unfolded if !failed => Some(false),
@@ -536,7 +590,8 @@ impl GridView {
         };
         let around = 2.0 * LABEL_PAD
             + folded.map_or(0.0, |_| LABEL_ARROW)
-            + seen.map_or(0.0, |_| LABEL_EYE_ROOM);
+            + seen.map_or(0.0, |_| LABEL_ICON_ROOM)
+            + if slow { LABEL_ICON_ROOM } else { 0.0 };
         let cell = self.layout.widths()[self.layout.index_of(GridColumn::Text)?];
         let room = ((cell - 2.0 * CELL_PAD_X) * LABEL_SHARE - around).floor();
         if room < LABEL_MIN_ROOM {
@@ -572,6 +627,7 @@ impl GridView {
             failed,
             ink,
             seen,
+            slow,
         })
     }
 
@@ -665,9 +721,26 @@ impl GridView {
             active: current,
             background: row_background(palette, proxy_row, false, current, false),
             label_ink: look.number_ink,
+            line_state: if self.made.is_changed(row) {
+                line_state::CHANGED
+            } else {
+                0
+            },
             cells,
             ..PreparedRow::at(top, palette)
         }
+    }
+
+    pub(crate) fn undo_change_row(&self, cx: &App) -> Option<MenuItem> {
+        let row = self.made.cursor.filter(|row| self.made.is_changed(*row))?;
+        let commands = cx.try_global::<CommandRegistry>()?;
+        commands.has_handler(UNDO_CHANGE).then(|| {
+            let text =
+                self.with_menu_i18n(cx, |i18n| i18n.get("grid-undo-this-change").into_owned());
+            let args = json!({ "line": row.source.0, "index": row.index });
+            let item = LiteralMenuItem::new(UNDO_CHANGE, text);
+            item.args(args).enabled(true).into()
+        })
     }
 
     pub(crate) fn open_source_tool(&self, tool: SourceTool, cx: &mut Context<Self>) {

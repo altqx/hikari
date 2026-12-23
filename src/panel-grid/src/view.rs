@@ -43,10 +43,11 @@ use hikari_shell::{
     MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
     ProblemsHandle, SHOW_GENERATED_LINES, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
     SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
-    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
+    SlowLinesChanged, SlowLinesStore, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
+    active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    shows_generated_lines, slow_line_menu, status_bar_in, unseen_generated_sources,
+    shows_generated_lines, slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources,
     window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
@@ -1161,8 +1162,13 @@ impl GridView {
     }
 
     pub(crate) fn row_state_text(&self, proxy_row: usize, words: &GridA11yStrings) -> String {
-        if self.made_row_at(proxy_row).is_some() {
-            return words.read_only.to_string();
+        if let Some(made) = self.made_row_at(proxy_row) {
+            let read_only = &words.read_only;
+            return if self.made.is_changed(made) {
+                format!("{}, {read_only}", words.changed)
+            } else {
+                read_only.to_string()
+            };
         }
         let Some(src) = self.filter.source_row(proxy_row) else {
             return String::new();
@@ -1208,7 +1214,12 @@ impl GridView {
             parts.push(words.runs_not_placed.to_string());
         }
         let source = self.model.line_at(src);
-        parts.extend(source.and_then(|line| self.made_run_words(line)));
+        let made = source.and_then(|line| self.made_run_words(line));
+        parts.extend(
+            made.iter()
+                .flat_map(|words| words.lines())
+                .map(str::to_owned),
+        );
         match self.row_fold_state(src) {
             GridFoldState::Folded => parts.push(words.folded.to_string()),
             GridFoldState::Unfolded => parts.push(words.unfolded.to_string()),
@@ -1986,7 +1997,8 @@ impl GridView {
             generated: self.generated_menu(cx),
         };
         let selected = self.selected_count();
-        let mut items = self.slow_line_rows(cx);
+        let mut items = self.slow_line_rows(self.model.selection().active, cx);
+        items.extend(self.undo_change_row(cx));
         items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
@@ -2009,12 +2021,27 @@ impl GridView {
         })
     }
 
-    fn slow_line_rows(&self, cx: &App) -> Vec<hikari_shell::MenuItem> {
+    fn slow_line_rows(&self, line: Option<LineId>, cx: &App) -> Vec<hikari_shell::MenuItem> {
         let workspace = cx.try_global::<WorkspaceHandle>();
         let document = workspace.and_then(|ws| ws.0.read(cx).active_in(self.window));
-        let shown = document.zip(self.model.selection().active);
-        let rows = shown.map(|(document, line)| slow_line_menu(document, line, cx));
+        let rows = document
+            .zip(line)
+            .map(|(document, line)| slow_line_menu(document, line, cx));
         rows.unwrap_or_default()
+    }
+
+    fn show_slow_menu(
+        &self,
+        source: LineId,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.defer_in(window, move |grid, window, cx| {
+            let items = grid.slow_line_rows(Some(source), cx);
+            let spec = grid.menu_spec(anchor, items, cx);
+            show_context_menu(window, cx, spec);
+        });
     }
 
     fn review_thread_on(line: LineId, cx: &App) -> Option<String> {
@@ -2183,6 +2210,14 @@ impl GridView {
             return;
         }
         window.focus(&self.focus_handle, cx);
+        let slow = self
+            .row_at(y)
+            .and_then(|row| self.slow_warning_at(x, row))
+            .filter(|_| y >= self.layout.geometry.header_height);
+        if let Some(source) = slow {
+            self.show_slow_menu(source, event.position, window, cx);
+            return;
+        }
         if let Some(thread) = self
             .review_thread_at(x, y, cx)
             .filter(|_| !event.modifiers.modified() && !double_click)
@@ -4163,6 +4198,15 @@ impl GridPanelView {
             }
         }));
 
+        let slow = SlowLinesStore::global(cx);
+        subs.push(
+            cx.subscribe(&slow, |this, _, event: &SlowLinesChanged, cx| {
+                if this.shown_document == Some(event.document) {
+                    this.sync_generated(cx);
+                }
+            }),
+        );
+
         let generated = GeneratedLinesStore::global(cx);
         subs.push(
             cx.subscribe(&generated, |this, _, event: &GeneratedLinesChanged, cx| {
@@ -4399,12 +4443,14 @@ impl GridPanelView {
         let document = self.shown_document;
         let shown = document.is_none_or(|document| shows_generated_lines(document, cx));
         let unseen = document.map(|document| unseen_generated_sources(document, cx));
+        let slow = document.map(|document| slow_sources(document, cx));
         if (self.makes_lines, self.shows_generated) != (makes_lines, shown) {
             (self.makes_lines, self.shows_generated) = (makes_lines, shown);
             cx.notify();
         }
         self.grid.update(cx, |grid, cx| {
             grid.set_unseen_sources(unseen.unwrap_or_default(), cx);
+            grid.set_slow_sources(slow.unwrap_or_default(), cx);
             grid.set_generated(view, shown, cx);
         });
     }
